@@ -39,7 +39,17 @@ from mcparr.kinds import (
     sonarr,
 )
 from mcparr.kinds import mediabrowser as mb
-from mcparr.kinds.common import fold
+from mcparr.kinds.common import (
+    ImdbId,
+    MusicBrainzId,
+    TitleIds,
+    TmdbId,
+    TvdbId,
+    fold,
+    imdb_id,
+    musicbrainz_id,
+    number_id,
+)
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import REDACTED
@@ -126,6 +136,15 @@ class Match(ToolItem):
         "disk. [] means OpenAudible listed no audio types for the book; null means the match is "
         "not from OpenAudible",
     )
+    tmdb_id: TmdbId = None
+    tvdb_id: TvdbId = None
+    imdb_id: ImdbId = None
+    musicbrainz_id: MusicBrainzId = None
+    asin: str | None = Field(
+        default=None,
+        description="The book's Audible ASIN, from ReadMeABook's stored request or OpenAudible's "
+        "library file, null where the app has none, and for every other app",
+    )
 
 
 class Source(ToolItem):
@@ -172,6 +191,16 @@ def _year(date: str | None) -> int | None:
     return int(head) if head.isascii() and head.isdigit() else None
 
 
+def _ids(found: TitleIds) -> dict[str, Any]:
+    """The ids of an item the media server or Plex answered with, as the match takes them."""
+    return {
+        "tmdb_id": found.tmdb_id,
+        "tvdb_id": found.tvdb_id,
+        "imdb_id": found.imdb_id,
+        "musicbrainz_id": found.musicbrainz_id,
+    }
+
+
 async def _sonarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
     found = await sonarr.item(context, sonarr.ItemInput(instance=instance, title=wanted))
     matches = []
@@ -191,6 +220,9 @@ async def _sonarr(context: ToolContext, instance: str, wanted: str, limit: int) 
                 title=s.title,
                 year=s.year,
                 detail=detail,
+                tmdb_id=number_id(s.tmdb_id),
+                tvdb_id=number_id(s.tvdb_id),
+                imdb_id=imdb_id(s.imdb_id),
             )
         )
     return matches, found.total > len(matches)
@@ -207,6 +239,8 @@ async def _radarr(context: ToolContext, instance: str, wanted: str, limit: int) 
             title=m.title,
             year=m.year,
             detail={True: "has its file", False: "no file", None: None}[m.has_file],
+            tmdb_id=number_id(m.tmdb_id),
+            imdb_id=imdb_id(m.imdb_id),
         )
         for m in found.items[:limit]
     ]
@@ -231,6 +265,7 @@ async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) 
                 title=a.name,
                 year=None,
                 detail=f"{a.status or 'status unknown'}{counted}",
+                musicbrainz_id=musicbrainz_id(a.foreign_artist_id),
             )
         )
     return matches, found.total > len(matches)
@@ -247,6 +282,7 @@ async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) ->
             title=i.title,
             year=i.year,
             detail=f"in {i.library}" if i.library else None,
+            **_ids(i),
         )
         for i in items
     ]
@@ -255,7 +291,7 @@ async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) ->
 
 def _media_server(
     service: Service,
-    find_titles: Callable[[ToolContext, str, str, int], Awaitable[tuple[list[mb.Item], bool]]],
+    find_titles: Callable[[ToolContext, str, str, int], Awaitable[tuple[list[mb.FoundItem], bool]]],
 ) -> Finder:
     """The finder of Jellyfin or Emby: each one's own title search, as its kind reads it."""
 
@@ -270,6 +306,7 @@ def _media_server(
                 title=i.title,
                 year=i.year,
                 detail=None,
+                **_ids(i),
             )
             for i in items
         ]
@@ -310,6 +347,7 @@ async def _readmeabook(context: ToolContext, instance: str, wanted: str, limit: 
                 part for part in (r.type, r.status, f"by {r.author}" if r.author else None) if part
             )
             or None,
+            asin=r.asin,
         )
         for r in requests
     ]
@@ -338,6 +376,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
                 year=b.year,
                 detail=", ".join(part for part in parts if part) or None,
                 audio_types=list(b.audio_types),
+                asin=b.asin,
             )
         )
     return matches, more
@@ -435,8 +474,13 @@ STACK_FIND: Final = ToolSpec(
         "Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
-        "title, author, narrator, series and its number, year and length, and the audio "
-        "types its library lists for it, not files checked on disk). Never an app's "
+        "title, author, narrator, series and its number, year, length and ASIN, and the audio "
+        "types its library lists for it, not files checked on disk). Each match also gives its "
+        "TMDB, TVDB and IMDB ids where the app stores them (null where it does not; an Emby item "
+        "may have none), an artist its MusicBrainz id and a book its Audible ASIN, so one title "
+        "can be followed from app to app by an equal id. TMDB and TVDB number movies and shows "
+        "separately, so an equal number is the same title only between two movies or between two "
+        "shows (a series is a show). Never an app's "
         "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
         "request, which counts toward its limit of three a minute."
     ),
