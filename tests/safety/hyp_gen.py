@@ -32,7 +32,7 @@ from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
 
 from mcparr.safety.fence import strip_invisible
-from mcparr.safety.redact import TRUNCATED, _prepared
+from mcparr.safety.redact import HELD_MARK, TRUNCATED, _prepared
 
 # --- settings ------------------------------------------------------------------------------------
 
@@ -253,7 +253,8 @@ def words_at_cut(value: str, limit: int) -> tuple[str, ...]:
         head = re.search(r"[A-Za-z0-9]+\Z", full[:end])
         goes_on = re.match(r"[A-Za-z0-9]*", full[end:])
         if head and goes_on:
-            found.append(head.group(0) + goes_on.group(0))
+            # A held value's mark is no part of a word: the parts around it are the words.
+            found.extend(w for w in (head.group(0) + goes_on.group(0)).split(HELD_MARK) if w)
     return tuple(dict.fromkeys(found))
 
 
