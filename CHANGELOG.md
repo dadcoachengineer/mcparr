@@ -5,6 +5,18 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
+  (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
+  category ("no category" its own entry), how many torrents there are and their size in bytes,
+  split into goal reached, not reached yet, no goal and still downloading (plus not checked, for a
+  torrent that is checking, moving or in error), and how many share files. Sizes are an upper
+  bound, and the answer says so: hard-linked and cross-seeded files count each time, and
+  snapshots or a recycle bin keep space. `qbittorrent_torrents` gives each torrent a `goal`: its
+  ratio, seeding time and inactive time limits (no limit told from not known), the share of the
+  goal reached, and the nearest limit. `past_goal` shows only torrents past their goal. A torrent
+  that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
+  comes from `torrents/info`, which was already read: no request was added, and nothing changes,
+  stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now

@@ -38,11 +38,13 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from typing import Any, ClassVar, Final
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any, ClassVar, Final, Literal
 from urllib.parse import unquote, urlsplit
 
-from mcparr.kinds.common import check_cancelled, redacted, text
+from mcparr.kinds.common import check_cancelled, number, redacted, text
 from mcparr.masking_policy import ValueKind
 from mcparr.safety import masker
 from mcparr.safety.redact import current_held
@@ -54,7 +56,7 @@ _HOST: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9-]
 _LONGEST_HOST: Final = 253  # characters: DNS allows no longer name
 
 type UrlsOf = Callable[[Mapping[str, Any], Budget], Iterator[str]]
-type Build = Callable[[Mapping[str, Any], masker.Declared | None], Torrent]
+type Build[T: Torrent] = Callable[[Mapping[str, Any], masker.Declared | None], T]
 type TextsOf = Callable[[Mapping[str, Any]], Iterable[object]]
 
 
@@ -100,7 +102,14 @@ class Torrents(ToolOutput):
         for t in self.items:
             progress = f"{t.progress * 100:.0f}%" if t.progress is not None else "?"
             lines.append(f"{t.name} [{t.state}] {progress}, ratio {t.ratio}, {t.tracker or ''}")
+            if extra := self.detail(t):
+                lines.append(f"  {extra}")
         return "\n".join(lines)
+
+    def detail(self, torrent: Torrent) -> str:
+        """A second line for a torrent, for a client whose torrents say more than the shared ones;
+        none for the shared :class:`Torrent`."""
+        return ""
 
 
 class Categories(ToolOutput):
@@ -288,26 +297,31 @@ def declare(
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
-def project(
+def project[T: Torrent](
     kind: str,
     listed: list[Any],
     limit: int,
     *,
     urls: UrlsOf,
-    build: Build,
+    build: Build[T],
     texts: TextsOf,
-) -> tuple[list[Torrent], str | None]:
+    keep: Callable[[Mapping[str, Any]], bool] | None = None,
+) -> tuple[list[T], str | None]:
     """The torrents shown, and the note if they are hidden. ``urls`` gives a torrent's tracker
     URLs, ``build`` makes a :class:`Torrent` of a client's torrent and what was declared (None:
     the answer is over the limits, so its masked fields are the redaction marker), and ``texts``
-    gives the texts of a torrent that must be at most :data:`MAX_NAME` characters. Runs in a worker
-    thread: the declaring and the masking are CPU work that no other request waits for (#352)."""
+    gives the texts of a torrent that must be at most :data:`MAX_NAME` characters. With ``keep``,
+    only the torrents it accepts are shown (the first ``limit`` of them); every torrent's URLs are
+    still declared. Runs in a worker thread: the declaring and the masking are CPU work that no
+    other request waits for (#352)."""
     deadline = _now() + DEADLINE
     shown_items = [i for i in listed[:limit] if isinstance(i, dict)]
+    if keep is not None:
+        shown_items = [i for i in listed if isinstance(i, dict) and keep(i)][:limit]
     declared: masker.Declared | None = None
     if not any(isinstance(v, str) and len(v) > MAX_NAME for i in shown_items for v in texts(i)):
         declared = declare(listed, MAX_DECLARED, urls, deadline=deadline)
-    shown: list[Torrent] = []
+    shown: list[T] = []
     if declared is not None:
         try:
             # The build is one step, and the first of the texts would make it: it is made and
@@ -323,3 +337,400 @@ def project(
         shown = [build(i, None) for i in shown_items]
     note = _OVER.format(cap=f"{MAX_DECLARED:,}", seconds=f"{DEADLINE:g}")
     return shown, note if declared is None else None
+
+
+# --- seeding goals and the space torrents hold (#453) ---------------------------------------------
+#
+# What a client needs to say how far a torrent is from its goal and how much space torrents hold,
+# in the units the fields use (bytes, seconds, a ratio) and with none of a client's own words in
+# them. A kind turns a torrent's fields into the inputs of :func:`assess` and the rows of
+# :func:`usage_of`; the output models here carry the answer. Nothing here is text from outside:
+# every value is a number, or a word from a fixed list of ours.
+
+type LimitState = Literal["none", "set", "unknown"]
+type GoalStatus = Literal["reached", "not_reached", "none", "forced", "downloading", "not_checked"]
+type LimitName = Literal["ratio", "seeding_time", "inactive_time"]
+type GoalMode = Literal["any", "all"]
+type GoalAction = Literal["stop", "remove", "remove_with_content", "super_seeding"]
+type Phase = Literal["seeding", "forced", "downloading", "unchecked"]
+
+_BELOW_ONE: Final = math.nextafter(1.0, 0.0)
+_ORDER: Final[tuple[LimitName, ...]] = ("ratio", "seeding_time", "inactive_time")
+
+
+class Limit(ToolItem):
+    """One limit of a torrent. ``state`` tells "no limit" (``none``) from "not known" (``unknown``:
+    the client did not say, or said something this tool does not read), which a null ``value``
+    alone could not. ``value`` is a ratio, or seconds. ``share`` is how much of the limit the
+    torrent has reached, from 0 to 1, and ``reached`` whether it has, by the client's own rule;
+    both are null for a limit that is not ``set`` or whose current value is not known."""
+
+    state: LimitState
+    value: int | float | None
+    share: float | None
+    reached: bool | None
+
+
+class Goal(ToolItem):
+    """How far a torrent is from the goal its client will act on.
+
+    ``status``: ``reached`` (past the goal), ``not_reached`` (short of it), ``none`` (no limit
+    applies: a torrent that a tool such as qbit_manage holds at "none" until its own rules are met
+    has no goal in the client and is this), ``forced`` (the client ignores its limits while a
+    torrent is forced), ``downloading`` (not finished, so limits do not apply yet) or
+    ``not_checked`` (checking, moving, in error, or a limit or mode that is not known, so no answer
+    is given). ``progress`` is the share of the goal reached, from 0 to 1: with ``mode`` any (the
+    first limit met is the goal) the largest share of any limit, with ``all`` the smallest.
+    ``nearest`` is the limit with the largest share. ``action`` is what the client does at the
+    goal, null where its list does not say."""
+
+    status: GoalStatus
+    progress: float | None
+    nearest: LimitName | None
+    mode: GoalMode | None
+    action: GoalAction | None
+    ratio: Limit
+    seeding_time: Limit
+    inactive_time: Limit
+
+
+@dataclass(frozen=True, slots=True)
+class LimitIn:
+    """A limit as a client reports it, before it is compared with anything."""
+
+    state: LimitState
+    value: float | None = None
+
+
+def read_limit(raw: object, *, seconds_per_unit: int | None = None) -> LimitIn:
+    """A limit a client reports: -1 is none, 0 or more is a limit, anything else (missing, text,
+    another negative, not finite) is unknown. With ``seconds_per_unit`` the value must be a whole
+    number of that many seconds (a limit in minutes: 60) and the result is in seconds."""
+    value = number(raw)
+    if value is None:
+        return LimitIn("unknown")
+    if value == -1:
+        return LimitIn("none")
+    if value < 0:
+        return LimitIn("unknown")
+    if seconds_per_unit is not None:
+        if not value.is_integer():
+            return LimitIn("unknown")
+        value *= seconds_per_unit
+    return LimitIn("set", value)
+
+
+def _measure(limit: LimitIn, now: float | None, *, seconds: bool) -> Limit:
+    if limit.state != "set" or limit.value is None:
+        return Limit(state=limit.state, value=None, share=None, reached=None)
+    shown = int(limit.value) if seconds else limit.value
+    if now is None or now < 0:
+        return Limit(state="set", value=shown, share=None, reached=None)
+    reached = now >= limit.value
+    share = 1.0 if reached else min(now / limit.value, _BELOW_ONE)
+    return Limit(state="set", value=shown, share=share, reached=reached)
+
+
+def assess(
+    phase: Phase,
+    *,
+    mode: GoalMode | None,
+    action: GoalAction | None,
+    ratio: tuple[LimitIn, float | None],
+    seeding_time: tuple[LimitIn, float | None],
+    inactive_time: tuple[LimitIn, float | None],
+) -> Goal:
+    """A torrent's goal. Each limit comes with the torrent's current value for it (a ratio, or
+    seconds; math.inf for an infinite ratio), null if the client did not give one.
+
+    A torrent that is ``seeding`` has reached its goal when, with mode ``any``, any limit that is
+    set is met, and with mode ``all``, every one that is set is met. A limit that is unknown, or
+    whose current value is not, is not guessed: where it could change the answer the status is
+    ``not_checked``. A limit of 0 is met at once."""
+    limits: dict[LimitName, Limit] = {
+        "ratio": _measure(ratio[0], ratio[1], seconds=False),
+        "seeding_time": _measure(seeding_time[0], seeding_time[1], seconds=True),
+        "inactive_time": _measure(inactive_time[0], inactive_time[1], seconds=True),
+    }
+
+    def goal(status: GoalStatus, progress: float | None = None, *, near: bool = False) -> Goal:
+        return Goal(
+            status=status,
+            progress=progress,
+            nearest=_nearest(limits) if near else None,
+            mode=mode,
+            action=action,
+            ratio=limits["ratio"],
+            seeding_time=limits["seeding_time"],
+            inactive_time=limits["inactive_time"],
+        )
+
+    if phase == "downloading":
+        return goal("downloading")
+    if phase == "unchecked" or mode is None:
+        return goal("not_checked")
+    if phase == "forced":
+        return goal("forced")
+    active = [limit for limit in limits.values() if limit.state == "set"]
+    unknown = any(limit.state == "unknown" for limit in limits.values())
+    if not active:
+        return goal("not_checked" if unknown else "none")
+    unmeasured = any(limit.reached is None for limit in active)
+    met = [limit.reached for limit in active if limit.reached is not None]
+    shares = [limit.share for limit in active if limit.share is not None]
+    if mode == "any":
+        if any(met):
+            return goal("reached", 1.0, near=True)
+        if unknown or unmeasured:
+            return goal("not_checked")
+        return goal("not_reached", max(shares), near=True)
+    if not all(met):
+        # A limit known to be short decides it, whatever the others are.
+        return goal("not_reached", min(shares), near=True)
+    if unknown or unmeasured:
+        return goal("not_checked")
+    return goal("reached", 1.0, near=True)
+
+
+def _nearest(limits: Mapping[LimitName, Limit]) -> LimitName | None:
+    best: LimitName | None = None
+    top = -1.0
+    for name in _ORDER:
+        share = limits[name].share
+        if limits[name].state == "set" and share is not None and share > top:
+            best, top = name, share
+    return best
+
+
+# --- the space torrents hold ----------------------------------------------------------------------
+
+CAUTION: Final = (
+    "Sizes are an upper bound on what is held, not what removing would free: hard-linked and "
+    "cross-seeded files count each time, and snapshots or a recycle bin keep space."
+)
+MAX_USAGES: Final = 200  # categories shown in one answer, so that it fits the result limit
+
+_BUCKET: Final[Mapping[GoalStatus, str]] = {
+    "reached": "goal_reached",
+    "not_reached": "goal_not_reached",
+    "none": "no_goal",
+    "forced": "no_goal",
+    "downloading": "downloading",
+    "not_checked": "not_checked",
+}
+_PARTS: Final = (*dict.fromkeys(_BUCKET.values()), "total", "shared")
+
+
+class Tally(ToolItem):
+    """A number of torrents, their size and the part of it that is downloaded, in bytes."""
+
+    torrents: int
+    size: int
+    completed: int
+
+
+class Usage(ToolItem):
+    """What one category's torrents hold, or all of them (``name`` null, ``uncategorized`` false;
+    "no category" is its own entry, ``name`` null and ``uncategorized`` true). ``total`` is split
+    into ``goal_reached``, ``goal_not_reached``, ``no_goal`` (no limit, or forced), ``downloading``
+    (not finished, so not yet at a goal) and ``not_checked`` (checking, moving or in error, or a
+    limit not known). ``sharing_files`` is the part of ``total`` whose files another torrent in the
+    answer also holds (the same path, or with none given the same name and size), so that double
+    counting shows."""
+
+    name: str | None
+    uncategorized: bool
+    total: Tally
+    goal_reached: Tally
+    goal_not_reached: Tally
+    no_goal: Tally
+    downloading: Tally
+    not_checked: Tally
+    sharing_files: Tally
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    """One torrent, as :func:`usage_of` counts it. ``files`` identifies what it holds on disk
+    (:func:`files_key`) and is never returned."""
+
+    category: str | None
+    status: GoalStatus
+    size: int | None
+    completed: int | None
+    files: Hashable | None = None
+
+
+class _Sums:
+    __slots__ = ("completed", "size", "torrents")
+
+    def __init__(self) -> None:
+        self.torrents = self.size = self.completed = 0
+
+    def add(self, size: int | None, completed: int | None) -> None:
+        self.torrents += 1
+        self.size += max(size or 0, 0)
+        self.completed += max(completed or 0, 0)
+
+    def tally(self) -> Tally:
+        return Tally(torrents=self.torrents, size=self.size, completed=self.completed)
+
+
+class _Group:
+    __slots__ = ("sums",)
+
+    def __init__(self) -> None:
+        self.sums = {part: _Sums() for part in _PARTS}
+
+    def usage(self, name: str | None, *, uncategorized: bool) -> Usage:
+        s = self.sums
+        return Usage(
+            name=name,
+            uncategorized=uncategorized,
+            total=s["total"].tally(),
+            goal_reached=s["goal_reached"].tally(),
+            goal_not_reached=s["goal_not_reached"].tally(),
+            no_goal=s["no_goal"].tally(),
+            downloading=s["downloading"].tally(),
+            not_checked=s["not_checked"].tally(),
+            sharing_files=s["shared"].tally(),
+        )
+
+
+def usage_of(
+    rows: Iterable[Row], known: Iterable[str], label: Callable[[str], str | None]
+) -> tuple[Usage, list[Usage], int]:
+    """The usage of all the rows; of each category (those in ``known`` too, with no torrents), with
+    "no category" its own entry, largest first and at most :data:`MAX_USAGES`; and how many
+    categories were left out. A torrent counts once, in its own category exactly: a subcategory
+    (``parent/child``) is not added to its parent. ``label`` makes a category's name as it is shown
+    (masked)."""
+    listed = list(rows)
+    held = Counter(row.files for row in listed if row.files is not None)
+    everything = _Group()
+    groups: dict[str | None, _Group] = {name: _Group() for name in known}
+    for row in listed:
+        group = groups.get(row.category)
+        if group is None:
+            group = groups[row.category] = _Group()
+        shared = row.files is not None and held[row.files] > 1
+        for sums in (everything.sums, group.sums):
+            sums["total"].add(row.size, row.completed)
+            sums[_BUCKET[row.status]].add(row.size, row.completed)
+            if shared:
+                sums["shared"].add(row.size, row.completed)
+    order = sorted(groups, key=lambda c: (-groups[c].sums["total"].size, c is None, c or ""))
+    shown = [
+        groups[c].usage(None if c is None else label(c), uncategorized=c is None)
+        for c in order[:MAX_USAGES]
+    ]
+    return everything.usage(None, uncategorized=False), shown, max(len(order) - MAX_USAGES, 0)
+
+
+def files_key(path: object, name: object, size: object) -> Hashable | None:
+    """What identifies the files of a torrent, for telling which torrents hold the same ones: its
+    content path, or if it has none, its name and size. Never returned."""
+    if isinstance(path, str) and path:
+        return ("path", path)
+    if isinstance(name, str) and name and isinstance(size, int) and not isinstance(size, bool):
+        return ("name", name, size) if size > 0 else None
+    return None
+
+
+class CategoryUsage(Categories):
+    """A client's category names and, for all torrents and for each category, how many there are
+    and the space they hold. ``unreadable`` is the number of entries in the client's list that were
+    not torrents and are not counted. ``categories_not_shown`` is how many categories were left out
+    of ``by_category`` (the smallest), which ``overall`` still counts. ``caution`` says what the
+    sizes are not."""
+
+    overall: Usage
+    by_category: list[Usage]
+    categories_not_shown: int
+    unreadable: int
+    caution: str
+
+    def text(self) -> str:
+        lines = [super().text().split("\n", 1)[0], self.caution]
+        lines.extend(usage_line(usage) for usage in (self.overall, *self.by_category))
+        if self.categories_not_shown:
+            lines.append(f"{self.categories_not_shown} smaller categories not shown")
+        if self.unreadable:
+            lines.append(f"{self.unreadable} entries were not torrents and are not counted")
+        return "\n".join(lines)
+
+
+# --- readable text --------------------------------------------------------------------------------
+
+
+def size_text(size: int | float) -> str:
+    """Bytes as a reader says them: 1.5 GiB."""
+    value = float(size)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if abs(value) < 1024:
+            return f"{value:.0f} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TiB"
+
+
+def duration_text(seconds: int | float) -> str:
+    """Seconds as a reader says them: 3d 4h, 5h 20m, 40s."""
+    days, rest = divmod(int(seconds), 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes, secs = divmod(rest, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m" if minutes else f"{secs}s"
+
+
+def _tally_text(tally: Tally) -> str:
+    return f"{tally.torrents} ({size_text(tally.size)})"
+
+
+def usage_line(usage: Usage) -> str:
+    name = "(no category)" if usage.uncategorized else (usage.name or "all")
+    parts = [
+        f"{label} {_tally_text(tally)}"
+        for label, tally in (
+            ("goal reached", usage.goal_reached),
+            ("not yet", usage.goal_not_reached),
+            ("no goal", usage.no_goal),
+            ("downloading", usage.downloading),
+            ("not checked", usage.not_checked),
+        )
+        if tally.torrents
+    ]
+    shared = (
+        f"; {usage.sharing_files.torrents} share files with another"
+        if usage.sharing_files.torrents
+        else ""
+    )
+    detail = f": {', '.join(parts)}" if parts else ""
+    return f"{name}: {_tally_text(usage.total)}{detail}{shared}"
+
+
+def _limit_text(name: str, limit: Limit) -> str:
+    if limit.state != "set" or limit.value is None:
+        return f"{name} {'no limit' if limit.state == 'none' else 'unknown'}"
+    shown = f"{limit.value:g}" if name == "ratio" else duration_text(limit.value)
+    share = f" ({limit.share * 100:.0f}%)" if limit.share is not None else ""
+    return f"{name} {shown}{share}"
+
+
+def goal_line(goal: Goal) -> str:
+    """A goal in a line: its status and, for each limit, what it is and how far the torrent is."""
+    head = goal.status.replace("_", " ")
+    if goal.progress is not None:
+        head += f" {goal.progress * 100:.0f}%"
+    if goal.nearest is not None:
+        head += f", nearest {goal.nearest.replace('_', ' ')}"
+    limits = ", ".join(
+        (
+            _limit_text("ratio", goal.ratio),
+            _limit_text("seeding time", goal.seeding_time),
+            _limit_text("inactive time", goal.inactive_time),
+        )
+    )
+    return f"goal {head}; {limits}"
