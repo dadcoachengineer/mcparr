@@ -104,15 +104,17 @@ or pushes.
    side silently and never stages or commits. `--dry-run` shows what it would do. Plain conflict
    markers work too: it reads the base from git's index. Settle what it leaves by hand, and read
    `git diff` before you `git add`.
-4. **`scripts/compare_changes.py OLD_HEAD NEW_HEAD NEW_BASE`** is for a reviewer. After the author
-   merged a newer base, it walks each merge since the head that was reviewed. It shows what
-   `git show --remerge-diff` finds in it (what the merge changed beyond git's own result, which
-   includes the work of a merge driver in `.gitattributes`), and lists any commit the merge
-   brought in that is not in `NEW_BASE`. It prints `SAME` and exits 0 when every commit since is a
-   merge with nothing of either kind. Anything else (a hand-made conflict resolution, an edit
-   inside a merge, a side branch, a commit that is not a merge) is shown with `DIFFERENT`, and a
-   rebase or a git older than 2.36 gives `CANNOT JUDGE`, both with exit 1. Git runs without your
-   own configuration. It does not judge whether the merged code works.
+4. **`scripts/compare_changes.py OLD_HEAD NEW_HEAD [NEW_BASE]`** is for a reviewer. After the
+   author merged a newer base (`origin/main` unless you name another), it walks each merge since
+   the head that was reviewed. It shows what `git show --remerge-diff` finds in it (what the merge
+   changed beyond git's own result, which includes the work of a merge driver in `.gitattributes`),
+   and lists any commit the merge brought in that is not in the base. It prints `SAME` and exits 0
+   when every commit since is a merge with nothing of either kind. Anything else is shown with
+   `DIFFERENT`. A rebase, a git older than 2.36, or a base that is the branch itself (the head, a
+   commit since the reviewed head, or one that holds it) gives `CANNOT JUDGE`; both exit 1. `SAME`
+   is only as good as the base: for one other than `origin/main` the answer says which commit it
+   measured against. A merge that changes what code means while its lines stay as they were is not
+   seen. Git runs without your own configuration.
 
 ## Pull requests
 

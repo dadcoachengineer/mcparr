@@ -185,11 +185,12 @@ is a mistake that has blocked more than one PR here.
   `scripts/settle_merge.py`, which settles only what is certain (changelog entries, list items,
   table rows, one `## Unreleased` heading), names each file it left, and changes nothing else.
   `uv run python scripts/sync_counts.py` sets the app and tool counts afterward. A merge changes
-  the base, so the verdict is invalid. `scripts/compare_changes.py OLD_HEAD NEW_HEAD NEW_BASE` shows
-  what the merges since the reviewed head changed beyond git's own result (`git show
-  --remerge-diff`, git 2.36 or later) and what they brought in that `NEW_BASE` lacks; `SAME`
-  means nothing, and anything else is what the reviewer reads. It does not
-  replace the review of the new pair.
+  the base, so the verdict is invalid. `scripts/compare_changes.py OLD_HEAD NEW_HEAD` shows what
+  the merges since the reviewed head changed beyond git's own result (`git show --remerge-diff`,
+  git 2.36 or later) and what they brought in that `origin/main` lacks; `SAME` means nothing, and
+  anything else is what the reviewer reads. A base other than `origin/main` is named in the
+  answer, and `SAME` is only as good as that choice. It does not replace the review of the new
+  pair.
 - **The release gate** is an independent adversarial review. Open each PR as a draft. A fresh subagent that
   did not write the change, defined in `.claude/agents/release-reviewer.md`, reviews the full diff between
   the exact base SHA and the exact head SHA, tasked to break it, and returns `SHIP` or `BLOCK`.

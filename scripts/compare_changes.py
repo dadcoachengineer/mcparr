@@ -1,10 +1,10 @@
 """Say whether the merges since a reviewed head changed anything beyond what git itself merged.
 
-    uv run python scripts/compare_changes.py OLD_HEAD NEW_HEAD NEW_BASE
+    uv run python scripts/compare_changes.py OLD_HEAD NEW_HEAD [NEW_BASE]
 
 A reviewer approved ``OLD_HEAD``. The author then merged a newer base into the branch, which gave
-``NEW_HEAD``, and ``NEW_HEAD`` holds ``NEW_BASE``. This walks the first-parent line from
-``NEW_HEAD`` back to ``OLD_HEAD``. For each merge on it:
+``NEW_HEAD``. ``NEW_BASE`` is that base, ``origin/main`` unless you name another. This walks the
+first-parent line from ``NEW_HEAD`` back to ``OLD_HEAD``. For each merge on it:
 
 - ``git show --remerge-diff`` merges the two parents again and shows how the commit differs from
   that result. Anything shown is what the reviewer must read: a hand-made conflict resolution, or
@@ -14,15 +14,19 @@ A reviewer approved ``OLD_HEAD``. The author then merged a newer base into the b
   empty), or an unreviewed side branch would pass. Commits that are not are listed.
 
 ``SAME`` (exit 0): every commit since ``OLD_HEAD`` is a merge with nothing beyond git's own and
-nothing outside ``NEW_BASE``, or there is none. ``DIFFERENT`` (exit 1): the remerge diffs, the
-commits outside the base, and the commits that are not merges and add changes of their own.
-``CANNOT JUDGE`` (exit 1): ``OLD_HEAD`` is not on the first-parent line of ``NEW_HEAD`` (a rebase,
-or a merge the other way round), ``NEW_BASE`` is not in ``NEW_HEAD``, or git is older than 2.36,
-which added ``--remerge-diff``.
+nothing outside ``NEW_BASE``, or there is none. It is only as good as ``NEW_BASE``: for a base other
+than ``origin/main`` the answer says which commit it measured against. ``DIFFERENT`` (exit 1): the
+remerge diffs, the commits outside the base, and the commits that are not merges. ``CANNOT JUDGE``
+(exit 1): ``OLD_HEAD`` is not on the first-parent line of ``NEW_HEAD`` (a rebase, or a merge the
+other way round), ``NEW_BASE`` is missing, is not in ``NEW_HEAD``, is ``NEW_HEAD`` or a commit of
+the branch since ``OLD_HEAD``, or holds ``OLD_HEAD`` (each would let a side branch pass as the
+base), or git is older than 2.36, which added ``--remerge-diff``.
 
-Git runs without the user's and the system's configuration, and with the diff and merge settings
-it needs on the command line, so a setting such as ``diff.ignoreSubmodules`` can't hide a change.
-Whether the merged code works is for the tests and the review. It changes nothing.
+Git runs without the user's and the system's configuration files, with ``--no-textconv`` and
+``--ignore-submodules=none``, so a setting can't hide a change. (``--remerge-diff`` ignores
+``diff.external``; the tests show it.) A merge
+that changes what code means while its lines stay as they were is not seen; the tests and the
+review are for that. It changes nothing.
 """
 
 from __future__ import annotations
@@ -53,27 +57,14 @@ class Step:
     outside: str  # commits a merge brought in that are not in the new base
 
 
-# What the check needs from git, whatever the user's or the repository's settings say.
-GIT_SETTINGS = (
-    "core.quotepath=off",
-    "diff.ignoreSubmodules=none",
-    "diff.external=",
-    "diff.renames=true",
-    "diff.algorithm=default",
-    "merge.renormalize=false",
-    "merge.renames=true",
-    "merge.directoryRenames=conflict",
-    "core.autocrlf=false",
-    "core.safecrlf=false",
-)
+DEFAULT_BASE = "origin/main"
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[bytes]:
-    """Git, run without the user's or the system's configuration, with the settings above."""
-    flags = [item for setting in GIT_SETTINGS for item in ("-c", setting)]
+    """Git, run without the user's or the system's configuration files."""
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(  # noqa: S603
-        ["git", *flags, *args],  # noqa: S607
+        ["git", *args],  # noqa: S607
         capture_output=True,
         check=False,
         env=env,
@@ -95,8 +86,8 @@ def check_git_version() -> None:
         raise CannotJudge(f"git {needed} or later is needed for --remerge-diff")
 
 
-def steps_since(old_head: str, new_head: str, new_base: str) -> list[Step]:
-    """The first-parent commits after ``old_head`` up to ``new_head``, oldest first."""
+def steps_since(old_head: str, new_head: str, new_base: str) -> tuple[list[Step], str]:
+    """The first-parent commits after ``old_head`` to ``new_head``, oldest first, and the base."""
     old, new, base = (
         _git("rev-parse", "--verify", f"{name}^{{commit}}").decode().strip()
         for name in (old_head, new_head, new_base)
@@ -106,15 +97,20 @@ def steps_since(old_head: str, new_head: str, new_base: str) -> list[Step]:
     line = _git("rev-list", "--first-parent", "--reverse", new).decode().split()
     if old not in line:
         raise CannotJudge("OLD_HEAD is not on the first-parent line of NEW_HEAD (a rebase?)")
+    since = line[line.index(old) + 1 :]
+    if base in since:
+        raise CannotJudge("NEW_BASE is NEW_HEAD, or a commit of the branch since OLD_HEAD")
+    if _run("merge-base", "--is-ancestor", old, base).returncode == 0:
+        raise CannotJudge("NEW_BASE holds OLD_HEAD, so it is the branch, not a base")
     found: list[Step] = []
-    for commit in line[line.index(old) + 1 :]:
+    for commit in since:
         parents = _git("rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
         subject = _git("show", "-s", "--format=%s", commit).decode("utf-8", "replace").strip()
         shown = b""
         outside = b""
         if len(parents) > 1:
             shown = _git(
-                "show", "--remerge-diff", "--format=", "--no-ext-diff", "--no-textconv",
+                "show", "--remerge-diff", "--format=", "--no-textconv",
                 "--ignore-submodules=none", commit,
             )  # fmt: skip
             outside = _git(
@@ -130,18 +126,22 @@ def steps_since(old_head: str, new_head: str, new_base: str) -> list[Step]:
                 outside.decode("utf-8", "replace"),
             )
         )
-    return found
+    return found, base
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("old_head", help="the head that was reviewed")
     parser.add_argument("new_head", help="the head after a newer base was merged in")
-    parser.add_argument("new_base", help="the base that was merged in")
+    parser.add_argument(
+        "new_base", nargs="?", default=DEFAULT_BASE, help=f"the base (default {DEFAULT_BASE})"
+    )
     args = parser.parse_args(argv)
     try:
         check_git_version()
-        steps = steps_since(args.old_head, args.new_head, args.new_base)
+        steps, base = steps_since(args.old_head, args.new_head, args.new_base)
+        default = _run("rev-parse", "--verify", f"{DEFAULT_BASE}^{{commit}}")
+        usual = default.stdout.decode().strip() if default.returncode == 0 else ""
     except CannotJudge as reason:
         sys.stdout.write(f"CANNOT JUDGE: {reason}\n")
         return 1
@@ -150,7 +150,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         step for step in steps if not step.is_merge or step.shown.strip() or step.outside.strip()
     ]
     if not odd:
-        sys.stdout.write(f"SAME: {len(merges)} merge(s) since OLD_HEAD, none beyond git's own\n")
+        which = ""
+        if base != usual:
+            which = f", measured against {base[:10]}, which isn't {DEFAULT_BASE}"
+        count = f"{len(merges)} merge(s) since OLD_HEAD, none beyond git's own"
+        sys.stdout.write(f"SAME{which}: {count}\n")
         return 0
     sys.stdout.write("DIFFERENT\n")
     for step in odd:
