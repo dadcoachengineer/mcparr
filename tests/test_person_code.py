@@ -7,14 +7,20 @@ the same account in each app is read from the apps' sources and set out in ``mcp
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import yaml
 from kind_harness import TEST_SECRET, call, dumped
+from mcp import Client
 from pydantic import ValidationError
 
 from mcparr import download_code, person_code
+from mcparr.cli import tool_names
+from mcparr.db import Database
+from mcparr.health import Health
 from mcparr.kinds import mediabrowser as mb
 from mcparr.kinds import plex as px
 from mcparr.kinds import seerr as se
@@ -23,9 +29,13 @@ from mcparr.kinds import tracearr as tr
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.plex import PLEX
+from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.seerr import SEERR
+from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tracearr import TRACEARR
+from mcparr.runtime import load_runtime
+from mcparr.service import McpService
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -651,3 +661,348 @@ def test_the_person_field_says_what_it_is_in_each_output() -> None:
         field = model.model_fields["person"]
         assert field.description is not None
         assert person_code.DESCRIPTION in field.description, model
+
+
+# --- the codes are pinned -------------------------------------------------------------------------
+
+PINNED_SECRET = b"a made-up secret for pinned codes"
+
+
+def test_the_download_codes_are_pinned_for_a_made_up_secret() -> None:
+    hashes = {
+        "8c212779b4abde7c6bc608063a0d008b7e40ce32": "dl-zzz5d6xvn",
+        "0123456789abcdef0123456789abcdef01234567": "dl-gdj7mvgw2",
+        "fedcba9876543210fedcba9876543210fedcba98": "dl-y2u85zaet",
+    }
+    with download_code.deriving(PINNED_SECRET):
+        assert {h: download_code.code(h) for h in hashes} == hashes
+
+
+def test_the_person_codes_are_pinned_for_a_made_up_secret() -> None:
+    with person_code.deriving(PINNED_SECRET):
+        assert person_code.code("plex", 4821377) == "pn-m9fz5ph8w"
+        assert person_code.code("jellyfin", GUID) == "pn-wuubveepq"
+        assert person_code.code("emby", GUID) == "pn-965pg2prk"
+
+
+# --- the wiring through the real service ----------------------------------------------------------
+
+SEERR_URL = "http://192.0.2.30:5055"
+TAUTULLI_URL = "http://192.0.2.31:8181"
+SONARR_URL = "http://192.0.2.10:8989"
+HASH = "8c212779b4abde7c6bc608063a0d008b7e40ce32"
+
+
+def _service_handler(request: httpx.Request) -> httpx.Response:
+    if request.url.host == "192.0.2.30" and request.url.path == "/api/v1/request":
+        row = {
+            "id": 1,
+            "status": 2,
+            "type": "movie",
+            "media": {"id": 1, "mediaType": "movie", "tmdbId": 603},
+            "requestedBy": seerr_user(),
+        }
+        return httpx.Response(200, json={"pageInfo": {"results": 1}, "results": [row]})
+    if request.url.host == "192.0.2.31" and request.url.path == "/api/v2":
+        play = {"user_id": ACCOUNT, "friendly_name": "Example Viewer", "full_title": "T"}
+        data = {"data": [play], "recordsFiltered": 1}
+        return httpx.Response(200, json={"response": {"result": "success", "data": data}})
+    if request.url.host == "192.0.2.10" and request.url.path == "/api/v3/queue":
+        row = {
+            "id": 1,
+            "title": "Show.S01E01",
+            "downloadId": HASH.upper(),
+            "status": "downloading",
+            "size": 100,
+            "sizeleft": 50,
+        }
+        body = {"page": 1, "pageSize": 500, "totalRecords": 1, "records": [row]}
+        return httpx.Response(200, json=body)
+    return httpx.Response(404)
+
+
+async def test_a_call_through_the_real_service_derives_both_kinds_of_code(tmp_path: Path) -> None:
+    """Taking either ``deriving`` out of ``McpService._run`` fails every tool that makes a code, in
+    production, and no test of a kind alone sees it (the harness derives the keys itself)."""
+    kinds = {"seerr": SEERR, "tautulli": TAUTULLI, "sonarr": SONARR, "radarr": RADARR}
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "instances": [
+                    {
+                        "kind": "seerr",
+                        "name": "req",
+                        "url": SEERR_URL,
+                        "credential": {"api_key": {"env": "FAKE_KEY"}},
+                    },
+                    {
+                        "kind": "tautulli",
+                        "name": "tt",
+                        "url": TAUTULLI_URL,
+                        "credential": {"api_key": {"env": "FAKE_KEY"}},
+                    },
+                    {
+                        "kind": "sonarr",
+                        "name": "tv",
+                        "url": SONARR_URL,
+                        "credential": {"api_key": {"env": "FAKE_KEY"}},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    db = Database(tmp_path / "mcparr.db")
+    for url in (SEERR_URL, TAUTULLI_URL, SONARR_URL):
+        db.confirm_binding("env:FAKE_KEY", url)
+    runtime = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in kinds.items()},
+        tools=tool_names(kinds),
+        env={"FAKE_KEY": "fake-api-key-0000"},
+        create_credentials=True,
+    )
+    service = McpService(
+        runtime=runtime,
+        kinds=kinds,
+        db=db,
+        health=Health(),
+        transport=httpx.MockTransport(_service_handler),
+    )
+    async with Client(service.server, mode="legacy") as client:
+        asked = await client.call_tool("seerr_requests", {})
+        played = await client.call_tool("tautulli_history", {})
+        queued = await client.call_tool("sonarr_queue", {})
+    for result in (asked, played, queued):
+        assert not result.is_error, result
+        assert result.structured_content is not None
+    secret = runtime.credentials.install_secret
+    with person_code.deriving(secret), download_code.deriving(secret):
+        expected = person_code.code("plex", ACCOUNT)
+        download = download_code.code(HASH)
+    assert expected is not None
+    assert asked.structured_content is not None
+    assert played.structured_content is not None
+    assert queued.structured_content is not None
+    assert asked.structured_content["requests"][0]["person"] == expected
+    assert played.structured_content["items"][0]["person"] == expected
+    assert queued.structured_content["items"][0]["download"] == download
+
+
+# --- when Tracearr's users cannot be read, or are not all read ------------------------------------
+
+
+def _failing(status: int) -> Any:
+    return lambda _request: httpx.Response(status, json={"message": "secret detail"})
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (401, "Tracearr refused the API key"),
+        (403, "the API key is not an owner account's"),
+        (404, "this Tracearr has no users route (an older release)"),
+        (429, "Tracearr's limit on requests for this key was reached"),
+        (500, "Tracearr answered HTTP 500"),
+    ],
+)
+async def test_a_filter_whose_users_cannot_be_read_says_so_and_not_that_none_is_the_person(
+    status: int, reason: str
+) -> None:
+    code = person_code.code("plex", ACCOUNT)
+    answers = {f"{API}/history": history(play_of(SU)), f"{API}/users": _failing(status)}
+    for name in ("tracearr_history", "tracearr_violations", "tracearr_watched"):
+        with pytest.raises(ToolError) as caught:
+            await call(TRACEARR, name, answers, {"person": code})
+        message = str(caught.value)
+        assert "Tracearr's users could not be read" in message, name
+        assert reason in message, name
+        assert "no Tracearr user has that code" not in message, name
+        assert "secret detail" not in message, name
+
+
+async def test_a_filter_whose_users_answer_is_not_a_list_says_it_could_not_read_them() -> None:
+    code = person_code.code("plex", ACCOUNT)
+    answers = {f"{API}/history": history(play_of(SU)), f"{API}/users": {"data": "x"}}
+    with pytest.raises(ToolError, match="could not be read: its answer was not in a form"):
+        await call(TRACEARR, "tracearr_history", answers, {"person": code})
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
+async def test_plays_say_why_person_is_null_when_the_users_could_not_be_read(status: int) -> None:
+    answers = {f"{API}/history": history(play_of(SU)), f"{API}/users": _failing(status)}
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert output.items[0].person is None
+    assert output.person_note is not None
+    assert output.person_note.startswith("person is null where Tracearr's users could not be read")
+    assert output.person_note in output.text()
+    assert "secret detail" not in dumped(output)
+
+
+async def test_a_failure_after_the_first_page_keeps_what_was_found_and_says_why() -> None:
+    first = users((IDENTITY, [account(SU, "plex", ACCOUNT)]))
+    first["meta"]["nextCursor"] = "bmV4dA"
+
+    def route(request: httpx.Request) -> httpx.Response:
+        if "cursor" in request.url.params:
+            return httpx.Response(500)
+        return httpx.Response(200, json=first)
+
+    answers = {f"{API}/history": history(play_of(SU), play_of(THIRD_SU)), f"{API}/users": route}
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert output.items[0].person == person_code.code("plex", ACCOUNT)
+    assert output.items[1].person is None
+    assert output.person_note is not None
+    assert "HTTP 500" in output.person_note
+
+
+async def test_violations_and_one_violation_say_why_person_is_null_too() -> None:
+    violation = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "severity": "high",
+        "created_at": "2026-12-16T16:00:00.000Z",
+        "rule": {"id": "r", "name": "Rule"},
+        "server": {"id": SERVER, "name": "Harbor", "type": "plex"},
+        "user": {"id": IDENTITY, "server_user_id": SU, "username": "Example Viewer"},
+        "data": {},
+    }
+    answers = {
+        f"{API}/violations": {"data": [violation], "meta": {"nextCursor": None}},
+        f"{API}/violations/{violation['id']}": violation,
+        f"{API}/users": _failing(404),
+    }
+    many, _ = await call(TRACEARR, "tracearr_violations", answers)
+    one, _ = await call(TRACEARR, "tracearr_violations", answers, {"violation_id": violation["id"]})
+    for output in (many, one):
+        assert isinstance(output, tr.Violations)
+        assert output.items[0].person is None
+        assert output.person_note is not None
+        assert "no users route" in output.person_note
+    ok, _ = await call(
+        TRACEARR,
+        "tracearr_violations",
+        {**answers, f"{API}/users": users((IDENTITY, [account(SU, "plex", ACCOUNT)]))},
+        {"violation_id": violation["id"]},
+    )
+    assert isinstance(ok, tr.Violations)
+    assert ok.items[0].person == person_code.code("plex", ACCOUNT)
+    assert ok.person_note is None
+
+
+def _crowd(page: int) -> dict[str, Any]:
+    """A page of 100 Tracearr users, none of whom is the one looked for."""
+    found = users(
+        *(
+            (
+                f"00000000-0000-4000-8000-{page:04d}{n:08d}",
+                [
+                    account(
+                        f"00000001-0000-4000-8000-{page:04d}{n:08d}", "plex", 500 + page * 100 + n
+                    )
+                ],
+            )
+            for n in range(tr.USERS_PAGE)
+        )
+    )
+    found["meta"]["nextCursor"] = f"cGFnZQ{page}"
+    return found
+
+
+def test_the_users_read_is_five_pages_of_a_hundred() -> None:
+    # A change of either number changes how many users a person code can reach.
+    assert (tr.MAX_USER_PAGES, tr.USERS_PAGE) == (5, 100)
+
+
+async def test_the_users_are_read_five_pages_and_no_more_and_the_filter_says_how_far() -> None:
+    pages: list[str | None] = []
+    sizes: list[str] = []
+
+    def route(request: httpx.Request) -> httpx.Response:
+        cursor = request.url.params.get("cursor")
+        pages.append(cursor)
+        sizes.append(request.url.params["pageSize"])
+        return httpx.Response(200, json=_crowd(len(pages)))
+
+    answers = {f"{API}/history": history(play_of(SU)), f"{API}/users": route}
+    with pytest.raises(ToolError) as caught:
+        await call(TRACEARR, "tracearr_history", answers, {"person": person_code.code("plex", 77)})
+    assert len(pages) == 5
+    assert pages[0] is None
+    assert pages[1:] == ["cGFnZQ1", "cGFnZQ2", "cGFnZQ3", "cGFnZQ4"]
+    assert set(sizes) == {"100"}
+    message = str(caught.value)
+    assert "not among the first 500 Tracearr users" in message
+    assert "no Tracearr user has that code" not in message
+    assert "give user_id" in message
+
+
+async def test_a_play_beyond_the_users_read_says_why_person_is_null() -> None:
+    pages: list[str | None] = []
+
+    def route(request: httpx.Request) -> httpx.Response:
+        pages.append(request.url.params.get("cursor"))
+        return httpx.Response(200, json=_crowd(len(pages)))
+
+    answers = {f"{API}/history": history(play_of(THIRD_SU)), f"{API}/users": route}
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert len(pages) == 5
+    assert output.items[0].person is None
+    assert output.person_note is not None
+    assert "not among the first 500 Tracearr users" in output.person_note
+    assert "which is all that is read" in output.person_note
+
+
+async def test_a_found_account_and_a_complete_list_give_no_note() -> None:
+    answers = {
+        f"{API}/history": history(play_of(SU), play_of(OTHER_SU)),
+        f"{API}/users": users(
+            (IDENTITY, [account(SU, "plex", ACCOUNT)]),
+            (OTHER_IDENTITY, [account(OTHER_SU, "plex", "1")]),  # the owner: no code, no fault
+        ),
+    }
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert output.items[1].person is None
+    assert output.person_note is None
+    # An account of no Tracearr user in a whole list is none of MCParr's doing either.
+    missing, _ = await call(
+        TRACEARR,
+        "tracearr_history",
+        {f"{API}/history": history(play_of(THIRD_SU)), f"{API}/users": users()},
+    )
+    assert isinstance(missing, tr.History)
+    assert missing.person_note is None
+
+
+# --- what the words say ---------------------------------------------------------------------------
+
+
+def test_the_marker_and_the_code_are_told_apart_in_the_sentence_every_tool_carries() -> None:
+    sentence = person_code.SENTENCE
+    assert "the same marker means the same name" in sentence
+    assert "the same code means the same account on a media server" in sentence
+    assert "one marker and two codes" in sentence
+
+
+def test_the_owner_is_said_to_be_missing_in_plexs_sessions_only() -> None:
+    text = person_code.DESCRIPTION
+    assert "plex_sessions gives the server's owner none" in text
+    assert "in Seerr, Tautulli and Tracearr" in text
+    plex = next(t for t in PLEX.tools if t.name == "plex_sessions").description
+    assert "here (Plex calls the owner 1)" in plex
+    assert "match Tautulli's and Tracearr's plays by code, not this tool's sessions" in plex
+    tracearr = tr._PERSON
+    assert "Plex server's owner" not in tracearr
+    assert "1. The same name on two servers" in tracearr
+
+
+def test_the_filter_says_it_also_returns_the_users_other_accounts() -> None:
+    for model in (tr.HistoryInput, tr.ViolationsInput, tr.WatchedInput):
+        description = model.model_fields["person"].description
+        assert description is not None
+        assert "also returns that user's plays on their other accounts" in description, model
+        assert "whose person codes differ" in description, model
+    assert "none is that person only when the whole list was read" in tr._PERSON_FILTER

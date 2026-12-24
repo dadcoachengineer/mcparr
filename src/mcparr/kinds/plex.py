@@ -849,8 +849,9 @@ TOOLS: Final = (
             "state and progress, whether it is transcoded, the app, lan or wan, and whether it is "
             "live TV (null if Plex does not say), with a count of live sessions. No addresses, "
             "device names or user ids. Needs the server owner's token. For the live TV side, pair "
-            "it with threadfin_status. " + person_code.SENTENCE + " The server's owner has none: "
-            "Plex gives the owner the local id 1."
+            "it with threadfin_status. " + person_code.SENTENCE + " The server's owner has none "
+            "here (Plex calls the owner 1): the owner's requests in Seerr match Tautulli's and "
+            "Tracearr's plays by code, not this tool's sessions."
         ),
         service=KIND,
         input_model=InstanceInput,

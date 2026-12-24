@@ -23,19 +23,23 @@ never gives one code:
   ``server/routes/auth.ts``), Tautulli's ``user_id`` (it looks a shared user up by the id of
   Plex's session user, and the server's owner by name, ``pmsconnect.py``), and the ``User`` id of
   Plex's sessions are this id for every user but the server's owner. **The owner is ``1`` in
-  Plex's own answers**, a local id that every Plex server gives its own owner and that is not a
-  person: 1 gets no code (null), never a wrong match.
+  Plex's own sessions** (``plex_sessions``), a local id that every Plex server gives its own owner
+  and that is not a person: 1 gets no code (null), never a wrong match. Seerr, Tautulli (by its
+  users table: the session's user is found by name for the owner) and Tracearr give the owner the
+  plex.tv number, so they give a code: the owner's requests match Tautulli's and Tracearr's plays
+  and not ``plex_sessions``.
 - ``jellyfin`` and ``emby``: the user's ``Id``, a GUID, compared as 32 lower case hex digits
   without dashes (Seerr's ``jellyfinUserId`` is ``account.User.Id`` as the server returned it, for
   both servers; Jellyfin writes it without dashes). The all-zero GUID, which a server uses for "no
   user", gets no code.
 
 A Plex account id is one plex.tv knows, so one person has one on every Plex server. A Jellyfin or
-Emby GUID is random, so two servers do not share one unless one is a copy of the other, whose
-people are then the same. The name of the server is not in the input, and neither is its address:
-MCParr's answers do not always know them, and a name or address in the input would give one person
-two codes where one server is reached two ways. The same name on two servers stays two people,
-unless the same id says it is one.
+Emby GUID is random, so two servers of one kind do not share one unless one was restored from the
+other's data (the same people then have the same codes, rightly), and a Jellyfin and an Emby never
+share one, since the kind of server is part of the code. The name of the server is not in the
+input, and neither is its address: MCParr's answers do not always know them, and a name or
+address in the input would give one person two codes where one server is reached two ways.
+The same name on two servers stays two people, unless the same id says it is one.
 
 An id that is not in its form gets no code (null): rather nothing than a guess, since a wrong match
 would say that somebody watched what they didn't.
@@ -57,13 +61,16 @@ PATTERN: Final = re.compile(rf"{PREFIX}[{download_code.ALPHABET}]{{{LENGTH}}}")
 DESCRIPTION: Final = (
     "A code for this person, the same in every app that knows their media server account: the "
     "same code in Seerr, Tracearr, Tautulli, Plex, Jellyfin and Emby means the same person. It is "
-    "not their name, email or id. Null where the app gives no account id for them (Plex gives "
-    "the server's owner none)."
+    "not their name, email or id. Null where the app gives no account id for them: plex_sessions "
+    "gives the server's owner none (Plex calls the owner 1), so the owner's code is in Seerr, "
+    "Tautulli and Tracearr and not there."
 )
 SENTENCE: Final = (
     "The person field is a code for the user, the same in every app, to tell who asked in Seerr "
     "from who watched in Tracearr, Tautulli or a media server: it is not an id and says nothing "
-    "of the user's name."
+    "of the user's name. If a text also shows a numbered marker for a name that is hidden, the "
+    "same marker means the same name, and the same code means the same account on a media "
+    "server: two accounts of one name (two servers) have one marker and two codes."
 )
 # A label no credential, id or download code has: it starts with a NUL byte.
 _LABEL: Final = b"\x00mcparr person code v1"

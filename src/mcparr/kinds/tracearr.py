@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
 
@@ -82,6 +83,7 @@ from mcparr.safety import masker
 from mcparr.safety.shown import declare, declared_names
 from mcparr.safety.urls import url_literals
 from mcparr.tools.registry import (
+    AppError,
     BadArguments,
     ToolContext,
     ToolError,
@@ -92,6 +94,9 @@ from mcparr.tools.registry import (
 
 KIND: Final = "tracearr"
 MAX_SESSIONS: Final = 100
+# Tracearr's users are read this many pages of this size at most, for a person code.
+MAX_USER_PAGES: Final = 5
+USERS_PAGE: Final = 100
 MAX_SERVERS: Final = 50
 MAX_PAGE: Final = 100
 DEFAULT_PAGE: Final = 25
@@ -180,14 +185,20 @@ def _user_id(description: str = "A Tracearr user id, from an earlier result") ->
 _PERSON: Final = (
     person_code.DESCRIPTION
     + " Made from the media server's id of the account, which Tracearr's users route gives: "
-    "null if that route cannot be read, for a Plex server's owner (Plex's local id 1 is not a "
-    "person), and for an account Tracearr has no longer. The same name on two servers is two "
-    "people unless the same account id says it is one"
+    "null if that route cannot be read (person_note says so), for an account beyond the first "
+    f"{MAX_USER_PAGES * USERS_PAGE} users, and for a Plex account Tracearr holds as the local id "
+    "1. The same name on two servers is two people unless the same account id says it is one"
+)
+_PERSON_NOTE: Final = (
+    "Why person is null for plays that have an account Tracearr's users should name: its users "
+    "could not be read, or the account is beyond the users MCParr reads. Empty otherwise"
 )
 _PERSON_FILTER: Final = (
     "Only this person's, by the `person` code of an earlier answer of any app (not an id). "
-    "Tracearr's users are looked up for it, so it fails if none is that person, and asks for "
-    "user_id when more than one Tracearr user is. Not with user_id"
+    "Tracearr's users are looked up for it, so it fails if its users cannot be read, and if "
+    "none is that person only when the whole list was read; it asks for user_id when more than "
+    "one Tracearr user is. It finds the Tracearr user, so it also returns that user's plays on "
+    "their other accounts (another media server), whose person codes differ. Not with user_id"
 )
 
 
@@ -278,17 +289,37 @@ def _rows(value: object, instance: str) -> tuple[list[dict[str, Any]], str | Non
     return rows, cursor
 
 
-MAX_USER_PAGES: Final = 5
-USERS_PAGE: Final = 100
+@dataclass(frozen=True)
+class _UserList:
+    """What a read of Tracearr's users gave: the rows, whether the whole list was read, and, if
+    a read failed, why (in words for the assistant, never Tracearr's own message)."""
+
+    rows: list[dict[str, Any]]
+    complete: bool
+    failure: str | None = None
+
+
+def _why(error: Exception) -> str:
+    """Why a read of the users failed, in a fixed phrase: the status Tracearr answered, or that its
+    answer was not in a form MCParr reads."""
+    status = error.status if isinstance(error, ServiceError) else None
+    reasons = {
+        401: "Tracearr refused the API key",
+        403: "the API key is not an owner account's",
+        404: "this Tracearr has no users route (an older release)",
+        429: "Tracearr's limit on requests for this key was reached",
+    }
+    if status is None:
+        return "its answer was not in a form MCParr reads"
+    return reasons.get(status, f"Tracearr answered HTTP {status}")
 
 
 async def _users(
     context: ToolContext, instance: str, done: Callable[[list[dict[str, Any]]], bool]
-) -> tuple[list[dict[str, Any]], bool]:
+) -> _UserList:
     """Tracearr's users, with the accounts each has on its media servers, read page by page until
     ``done`` says the rows read are enough, the list ends, or :data:`MAX_USER_PAGES` pages are
-    read. The second value is whether the whole list was read. A users route that cannot be read
-    (an older Tracearr has none) gives no rows and not an error: the person codes are null."""
+    read. A read that fails stops there and says why: it is never taken for a list that ended."""
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     for _ in range(MAX_USER_PAGES):
@@ -297,14 +328,14 @@ async def _users(
             query["cursor"] = cursor
         try:
             page, cursor = _rows(await _get(context, instance, "users", query=query), instance)
-        except (ServiceError, ToolError):
-            return rows, False
+        except (ServiceError, ToolError) as error:
+            return _UserList(rows, False, _why(error))
         rows.extend(page)
         if done(rows):
-            return rows, cursor is None
+            return _UserList(rows, cursor is None)
         if cursor is None:
-            return rows, True
-    return rows, False
+            return _UserList(rows, True)
+    return _UserList(rows, False)
 
 
 def _accounts(user: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -332,44 +363,62 @@ def _wanted(rows: Sequence[Mapping[str, Any]]) -> set[str]:
 
 async def _people(
     context: ToolContext, instance: str, rows: Sequence[Mapping[str, Any]]
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str | None]:
     """The person code of each account the rows name, by the account's Tracearr id: only those
-    that have one. An account whose server or id is not one a code can be made from is left out."""
+    that have one. An account whose server or id is not one a code can be made from is left out.
+    The second value says why codes are null, when the cause is MCParr's reading and not the
+    account: the users could not be read, or the account is beyond the users that are read."""
     wanted = _wanted(rows)
     if not wanted:
-        return {}
+        return {}, None
     found: dict[str, str] = {}
+    listed: set[str] = set()
 
     def done(users: list[dict[str, Any]]) -> bool:
         found.clear()
+        listed.clear()
         for user in users:
             for account in _accounts(user):
                 key = _identity(account.get("server_user_id"))
-                code = _account_person(account)
-                if key in wanted and code is not None:
-                    found[key] = code
-        return len(found) == len(wanted)
+                if key in wanted:
+                    listed.add(key)
+                    code = _account_person(account)
+                    if code is not None:
+                        found[key] = code
+        return len(listed) == len(wanted)
 
-    users, _ = await _users(context, instance, done)
-    done(users)
-    return found
+    users = await _users(context, instance, done)
+    done(users.rows)
+    if users.failure is not None:
+        return found, f"person is null where Tracearr's users could not be read: {users.failure}"
+    if not users.complete and len(listed) < len(wanted):
+        return found, (
+            f"person is null for plays whose account is not among the first {len(users.rows)} "
+            "Tracearr users, the most recent first, which is all that is read"
+        )
+    return found, None
 
 
 async def _person_user(context: ToolContext, instance: str, person: str) -> str:
     """The Tracearr user id of the one user who is this person: the filter ``user_id`` takes. A
-    code no Tracearr user has, or one that more than one has, is said, not guessed at."""
-    users, complete = await _users(context, instance, lambda _: False)
+    code no Tracearr user has, or one that more than one has, is said, not guessed at. Only a list
+    read to its end can say that no user has the code."""
+    users = await _users(context, instance, lambda _: False)
+    if users.failure is not None:
+        raise AppError(f"person: Tracearr's users could not be read: {users.failure}")
     found = [
         key
-        for user in users
+        for user in users.rows
         if (key := _identity(user.get("id"))) is not None
         and any(_account_person(a) == person for a in _accounts(user))
     ]
-    if not found:
+    if not found and not users.complete:
         raise BadArguments(
-            "person: no Tracearr user has that code"
-            + ("" if complete else f" in the first {len(users)} users, the most recent first")
+            f"person: not among the first {len(users.rows)} Tracearr users, the most recent "
+            "first, which is all that is read; it may be a user beyond them: give user_id"
         )
+    if not found:
+        raise BadArguments("person: no Tracearr user has that code")
     if len(found) > 1:
         raise BadArguments(
             f"person: {len(found)} Tracearr users are this person; give user_id for one of: "
@@ -830,10 +879,13 @@ class History(CursorPage):
     items_field = "items"
 
     items: list[Play]
+    person_note: str | None = Field(description=_PERSON_NOTE)
 
     def text(self) -> str:
         more = "; more follows" if self.truncated else ""
         lines = [f"{KIND} {self.instance}: {self.returned} plays{more}"]
+        if self.person_note:
+            lines.append(self.person_note)
         for p in self.items:
             how = (
                 "live"
@@ -912,10 +964,11 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "history", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    people = await _people(context, instance, rows)
+    people, note = await _people(context, instance, rows)
     plays = [_play(r, declared, people) for r in rows]
     return History(
         instance=instance,
+        person_note=note,
         returned=len(plays),
         truncated=cursor is not None,
         next_cursor=cursor,
@@ -1291,10 +1344,13 @@ class Violations(CursorPage):
     items_field = "items"
 
     items: list[Violation]
+    person_note: str | None = Field(description=_PERSON_NOTE)
 
     def text(self) -> str:
         more = "; more follows" if self.truncated else ""
         lines = [f"{KIND} {self.instance}: {self.returned} violations{more}"]
+        if self.person_note:
+            lines.append(self.person_note)
         for v in self.items:
             hit = "; ".join(c.sentence for c in v.conditions) or "no conditions recorded"
             lines.append(
@@ -1431,12 +1487,14 @@ async def violations(context: ToolContext, arguments: ViolationsInput) -> Violat
             instance,
         )
         declared = _calls_declared([one], _user_names([one]))
+        people, note = await _people(context, instance, [one])
         return Violations(
             instance=instance,
+            person_note=note,
             returned=1,
             truncated=False,
             next_cursor=None,
-            items=[_violation(one, declared)],
+            items=[_violation(one, declared, people)],
         )
     query = _query(arguments)
     filters: dict[str, str | None] = {
@@ -1453,10 +1511,11 @@ async def violations(context: ToolContext, arguments: ViolationsInput) -> Violat
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "violations", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    people = await _people(context, instance, rows)
+    people, note = await _people(context, instance, rows)
     found = [_violation(r, declared, people) for r in rows]
     return Violations(
         instance=instance,
+        person_note=note,
         returned=len(found),
         truncated=cursor is not None,
         next_cursor=cursor,

@@ -145,16 +145,21 @@ the code shows), and no tool takes an id to compare with a code: the `person` fi
 
 Not the same id, and not used: Seerr's own user id, Tracearr's `user.id` and `server_user_id`
 (Tracearr's own identifiers: two users of one name on two servers have different ones, and stay two
-people), and Tautulli's and Plex's names. **Plex's owner has no code:** Plex gives its own owner the
-local id 1 in its sessions, a different value from the owner's plex.tv id in Seerr and Tautulli, so
-1 gets null and not a match. A Plex id is a plex.tv account id, one per person on every Plex server; a
-Jellyfin or Emby GUID is random, so two servers do not share one unless one is a copy of the other.
+people), and Tautulli's and Plex's names. **Plex's sessions give the owner no code:** Plex gives its own owner the
+local id 1 there, a different value from the owner's plex.tv id in Seerr, Tautulli and Tracearr, so
+1 gets null and not a match: the owner's requests match Tautulli's and Tracearr's plays by code and
+not `plex_sessions`. A Plex id is a plex.tv account id, one per person on every Plex server; a
+Jellyfin or Emby GUID is random, so two servers of one kind do not share one unless one was restored
+from the other's data, and a Jellyfin and an Emby never do (the kind is hashed).
 An id that is not in its form (a Plex number of 1 to 12 digits and above 1, a 32-digit hex GUID that
 is not all zero) gets null: rather no code than a wrong match, which would say that somebody watched
 what they didn't. Tracearr's streams have no user id (only a name), so a stream has no `person`; and
 Tracearr's `/users` route, which `tracearr_history`, `tracearr_violations` and `tracearr_watched`
 read (a GET on its database, `include_removed=true`, at most 5 pages of 100), may be missing from an
-older Tracearr: the codes are then null and the answers are as before. Not confirmed on a running
+older Tracearr: the codes are then null, and `person_note` in the answer says so (and says when an
+account is beyond the first 500 users read). The `person` filter fails if the users cannot be read,
+and says "no Tracearr user has that code" only after reading the whole list. It finds the Tracearr
+user, so it also returns that user's plays on their other accounts, whose codes differ. Not confirmed on a running
 Tracearr with a Plex server: that a shared user's `external_user_id` is the plex.tv id (Tracearr's
 source calls the Plex id of its own `plex_account_id` a different one); a Plex user it holds under
 another id gets another code, never a wrong one.
