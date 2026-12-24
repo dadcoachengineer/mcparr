@@ -44,28 +44,33 @@ heading to the next, as the notes of that version's GitHub Release.
   `getrss.php`, read without the extension), or is `dl` or `d` or has `rss` or `dl` beside no
   letter (`cross` and `address` do not), unless it is digits alone or reads as words (a release's
   name, a slug, a file's name). A link may have no scheme (`t.example/download/KEY`) or be a path
-  alone, may sit in the query of another link, and may be plain, percent-encoded (twice too) or
-  JSON-escaped (in JSON in JSON too). A title written as words, each with one capital and two or
-  more small letters (two-letter words such as `Of` and Roman numerals such as `II` allowed), is
-  read as a name whatever its vowels (`TheHitchhikersGuideToTheGalaxy`). Measured on 2,000 made-up
-  keys of each kind, the share that still showed in that text, at 16, 20, 24, 32 and 40
-  characters: hex 0.6%, 0.1%, 0.1%, 0, 0; small letters and digits 1.2%, 0.4%, 0.2%, 0, 0;
-  capitals, small letters and digits 0.03%, 0, 0, 0, 0; small letters alone 3.9%, 1.7%, 0.6%,
-  0.1%, 0 (a key that reads as words is shown, hex and mixed keys too, at a lower rate). Before,
-  they were 200 of 200 at 16 characters for hex, small letters and digits, and small letters
-  alone. Of 20,000 random keys of mixed letters alone, 16 to 40 characters, 5 (0.025%) read as a
-  title and show. Of 3,997 names of 3 to 5 random dictionary words, 14 (0.35%) were hidden, and a
-  lower-case word of 4 or more consonants in a row does not read as a word. A link in the query of
-  a link nested more than 6 deep has its query read as a key's runs, so the time stays linear
-  (3,000 nested links took 0.06 s). A cut inside a nested link hides the front of its key at every
-  length. A last part ending in `.torrent` or `.nzb` names a download whatever comes before it.
-  540 realistic lines (names of films, series, books and music below `/downloads/`,
-  `/data/torrents/`, `/media/`, `/rss/`, release assets and docs links) did not change. A text of
-  20,000 links took 0.09 s. Still not recognized: a key of fewer than 16 characters; a key written
-  in pieces joined by dots (a part with dots is a name); a key split by `-`, `_`, `&` or `%` into
-  pieces under 16 (`fake-api-key-0000` reads as a slug); a path with none of those words, a key in
-  the host, and a link inside a link's path; a link broken over two lines; the front of a key in a
-  line another program cut.
+  alone, may sit in the query of another link, and may be plain, percent-encoded (any number of
+  times) or JSON-escaped (in JSON in JSON too). A title written as words, each with one capital
+  and two or more small letters (two-letter words such as `Of` and Roman numerals such as `II`
+  allowed), is read as a name whatever its vowels (`TheHitchhikersGuideToTheGalaxy`). Measured on
+  5,000 made-up keys of each kind, the share that still showed in that text, in percent, at 16,
+  20, 24, 32 and 40 characters: hex 0.58, 0.06, 0.02, 0, 0; small letters and digits 1.10, 0.36,
+  0.14, 0, 0; small letters alone 3.68, 1.44, 0.66, 0.16, 0; capitals and digits 0 at every
+  length; mixed letters and digits 0.02, 0, 0, 0, 0; Base32 (`A-Z2-7`) and capitals alone 0 at
+  every length. A run of 16 or more made of capitals, with or without digits, is never read as a
+  word, and a title word is at most 15 letters. Mixed letters alone: 0.38, 0.10, 0.02, 0.02, 0. A
+  key made of short capitalized chunks (`Abc` `Defgh`) cannot be told from a title and shows in
+  more than half of cases (56% measured, a reviewer measured 62 to 71%): the 0.025% below holds
+  for random mixed letters. Before, they were 200 of 200 at 16 characters for hex, small letters
+  and digits, and small letters alone. Of 20,000 random keys of mixed letters alone, 16 to 40
+  characters, 5 (0.025%) read as a title and show. Of 3,997 names of 3 to 5 random dictionary
+  words, 14 (0.35%) were hidden, and a lower-case word of 4 or more consonants in a row does not
+  read as a word. A link in the query of a link nested more than 6 deep has its query read as a
+  key's runs, so the time stays linear (3,000 nested links took 0.06 s). A cut inside a nested
+  link hides the front of its key at every length, for 1 to 5 levels of nesting each encoded 0 to
+  4 times (measured over every cut length). A last part ending in `.torrent` or `.nzb` names a
+  download whatever comes before it. 540 realistic lines (names of films, series, books and music
+  below `/downloads/`, `/data/torrents/`, `/media/`, `/rss/`, release assets and docs links) did
+  not change. A text of 20,000 links took 0.09 s. Still not recognized: a key of fewer than 16
+  characters; a key written in pieces joined by dots (a part with dots is a name); a key split by
+  `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000` reads as a slug); a path with
+  none of those words, a key in the host, and a link inside a link's path; a link broken over two
+  lines; the front of a key in a line another program cut.
 
 - **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push

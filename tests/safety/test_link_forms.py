@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import string
 import time
+from urllib.parse import quote
 
 import pytest
 
@@ -137,3 +138,45 @@ def test_a_deep_nest_of_links_is_hidden_without_a_deep_stack(depth: int) -> None
 def test_a_key_before_dot_torrent_is_hidden_whatever_the_parts_are() -> None:
     assert KEY not in redact(f"https://t.example/get/{KEY}/x.torrent")
     assert KEY not in redact(f"https://t.example/get/{KEY}/x.nzb")
+
+
+BASE32 = string.ascii_uppercase + "234567"
+
+
+@pytest.mark.parametrize(
+    ("alphabet", "length"),
+    [
+        (a, n)
+        for a in (BASE32, string.ascii_uppercase, string.ascii_uppercase + string.digits)
+        for n in (16, 20, 24, 32, 40)
+    ],
+)
+def test_a_key_of_capitals_is_never_read_as_a_word(alphabet: str, length: int) -> None:
+    rng = random.Random(length)  # noqa: S311
+    for _ in range(300):
+        key = "".join(rng.choice(alphabet) for _ in range(length))
+        if key.isdigit():
+            continue
+        assert not is_plain(key), key
+
+
+def test_one_capital_and_small_letters_alone_of_16_or_more_is_not_a_title() -> None:
+    assert not is_plain("Qkzxmtwbrnycpdhv")
+    assert not is_plain("Qkzxmtwbrnycpdhvjsfg")
+    assert is_plain("TheShawshankRedemption")
+
+
+@pytest.mark.parametrize("levels", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("encoded", [0, 1, 2, 3, 4])
+def test_the_cut_slid_over_nested_and_encoded_links_never_shows_the_front_of_the_key(
+    levels: int, encoded: int
+) -> None:
+    link = f"https://t.example/download/{KEY}"
+    for _ in range(levels):
+        link = "https://r.example/go?u=" + link
+        for _ in range(encoded):
+            link = quote(link, safe="")
+    text = f"x {link} y"
+    for length in range(10, len(text)):
+        found = redact(text, max_length=length)
+        assert not any(KEY[i : i + 6] in found for i in range(10)), (levels, encoded, length)
