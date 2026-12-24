@@ -189,12 +189,15 @@ def test_a_value_that_is_not_text_is_unknown(value: object) -> None:
     assert access_rules(value) == "unknown"
 
 
-def test_text_past_the_limit_is_unknown_and_at_it_is_read() -> None:
-    filler = "# " + "x" * 100 + "\n"
-    at = (filler * (npm_config.MAX_CHARS // len(filler)))[: npm_config.MAX_CHARS - 10] + "deny all;"
-    assert len(at) <= npm_config.MAX_CHARS
-    assert access_rules(at) == "rules"
-    assert access_rules(at + " " * 100) == "unknown"
+def test_text_one_character_past_four_mebibytes_is_unknown_and_exactly_that_is_read() -> None:
+    limit = 4 * 1024 * 1024
+    assert npm_config.MAX_CHARS == limit
+    tail = "deny all;"
+    exact = " " * (limit - len(tail)) + tail
+    assert len(exact) == limit
+    assert access_rules(exact) == "rules"
+    # One more character: the rule at the end is not read.
+    assert access_rules(" " + exact) == "unknown"
 
 
 def test_a_call_reads_a_bounded_amount_of_text() -> None:
@@ -284,6 +287,7 @@ async def test_a_location_with_no_config_of_its_own_has_none_and_an_odd_one_is_u
         place(3, "", "not a location"),
         place(4, "", {"path": "/a", "advanced_config": 5}),
         place(5, None),
+        place(7, None, {"path": "/a", "advanced_config": None}),
         place(6, 5),
     ]
     got = {
@@ -293,7 +297,9 @@ async def test_a_location_with_no_config_of_its_own_has_none_and_an_odd_one_is_u
     assert got[2] == ("no_rules", "no_rules")
     assert got[3] == ("no_rules", "unknown")
     assert got[4] == ("no_rules", "unknown")
-    assert got[5][0] == "unknown"
+    # A null config is an empty one, as a location's is: the template renders it as nothing.
+    assert got[5] == ("no_rules", None)
+    assert got[7] == ("no_rules", "no_rules")
     assert got[6][0] == "unknown"
 
 

@@ -1383,7 +1383,7 @@ async def test_odd_values_are_left_out_and_odd_rows_skipped() -> None:
         "access_list_id": None,
         "custom_locations": None,
         "has_advanced_config": None,
-        "config_access_rules": "unknown",
+        "config_access_rules": "no_rules",
         "location_access_rules": None,
     }
     assert second["domain_names"] == [fenced("proxy_host.domain", "ok.example.com")]

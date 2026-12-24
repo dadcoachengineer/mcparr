@@ -715,7 +715,7 @@ def _host(
         access_list_id=_id(row.get("access_list_id")),
         custom_locations=len(locations) if isinstance(locations, list) else None,
         has_advanced_config=bool(config.strip()) if isinstance(config, str) else None,
-        config_access_rules=budget.rules(config),
+        config_access_rules=NO_RULES if config is None else budget.rules(config),
         location_access_rules=_location_rules(locations, budget),
     )
 
@@ -1066,7 +1066,10 @@ TOOLS: Final = (
             "Proxy hosts, by domain name: each one's domain names, whether it is on, the "
             "scheme and port it forwards to, whether SSL is forced and websockets are allowed, "
             "its certificate id and access list id, how many custom locations it has, and "
-            "whether it has custom nginx config. An optional `search` keeps the hosts with a "
+            "whether it has custom nginx config, and whether that config and its custom locations' "
+            "configs hold access rules (allow, deny, auth_basic, auth_request, satisfy): rules, "
+            'no_rules or unknown, for "which hosts have access rules?". Only a hint that rules '
+            "exist, never who can reach the host. An optional `search` keeps the hosts with a "
             "domain name that holds the text. The upstream's host name shows and an IP address is "
             "masked. To find when a host's certificate expires, join its certificate id to the "
             "id from npm_certificates. Never the custom config, a location's upstream or an "
@@ -1084,7 +1087,12 @@ TOOLS: Final = (
         description=(
             "Certificates, the soonest to expire first: id, name, domain names, provider "
             "(letsencrypt or other), expiry time and days until it. The time can be hours off if "
-            "NPM runs in a time zone other than UTC. Never a certificate, a key "
+            'NPM runs in a time zone other than UTC. Also whether each is still used, for "which '
+            'certificates can go?": how many proxy hosts, redirection hosts, 404 hosts and '
+            "streams use it (switched off ones too, as they still use it) and `usage`: used, "
+            "unused or unknown (a kind an older NPM can't list is unknown, never unused). "
+            "`only_unused` keeps the unused ones. It can't see a custom nginx config that names "
+            "a certificate's files. Never a certificate, a key "
             "or a DNS provider's credentials. Join its id to a proxy host's certificate id from "
             "npm_proxy_hosts."
         ),

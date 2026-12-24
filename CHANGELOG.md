@@ -10,8 +10,8 @@ heading to the next, as the notes of that version's GitHub Release.
   proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
   (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
   Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
-  streams from v2.13.0), so a certificate is never called unused for want of an answer. `only_unused`
-  keeps the unused ones, and the answer totals the unused and the unknown. It can't see a custom
+  streams from v2.13.0), so a certificate is never called unused for want of an answer.
+  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It can't see a custom
   config that names a certificate's files. The tool asks for the host lists with the certificates
   (one request, or up to three against an older NPM, which answers HTTP 500 to a list it doesn't
   know), reads each certificate as it arrives and keeps only the counts. The account needs nothing
