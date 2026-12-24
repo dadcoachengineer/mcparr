@@ -66,7 +66,8 @@ The interface is a React and TypeScript (strict) app in `ui/`, built with Vite i
 it with hot reload and sends `/api` to a server on port 9797. Start that server with
 `MCPARR_ALLOWED_ORIGINS=http://localhost:5173`, so the dev page passes the Origin allowlist.
 
-`scripts/gate.sh` runs all of the above, as CI does (see [Scripts for contributors](#scripts-for-contributors)).
+`scripts/gate.sh` runs all of the above, as CI does (see
+[Scripts for contributors](#scripts-for-contributors)).
 
 `uv run pytest` runs the whole suite in one process. CI runs it in two parts: `uv run pytest -n 4
 -m "not timing"` in four processes, so a test must not share a port, a file, an environment variable
@@ -103,10 +104,13 @@ or pushes.
    side silently and never stages or commits. `--dry-run` shows what it would do. Plain conflict
    markers work too: it reads the base from git's index. Settle what it leaves by hand, and read
    `git diff` before you `git add`.
-4. **`scripts/compare_changes.py OLD_BASE OLD_HEAD NEW_BASE NEW_HEAD`** is for a reviewer. After
-   the author merged a newer base, it compares what the branch itself changes before and after,
-   file by file, and prints `SAME`, or the lines that are in only one of the two (exit 1). It does
-   not replace reading the merge.
+4. **`scripts/compare_changes.py OLD_HEAD NEW_HEAD`** is for a reviewer. After the author merged a
+   newer base, it lists each merge since the head that was reviewed and shows what
+   `git show --remerge-diff` finds in it: what the merge changed beyond git's own result. It
+   prints `SAME` when every commit since is a merge with nothing beyond git's own, and exit 0.
+   Anything else (a hand-made conflict resolution, an edit inside a merge, a commit that is not a
+   merge) is shown with `DIFFERENT`, and a rebase or a git older than 2.36 gives `CANNOT JUDGE`,
+   both with exit 1. It does not judge whether the merged code works.
 
 ## Pull requests
 

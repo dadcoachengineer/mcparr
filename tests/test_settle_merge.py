@@ -474,3 +474,108 @@ def test_a_count_line_that_also_changed_a_word_is_left(tmp_path: Path) -> None:
         {"README.md": "MCParr has 22 tools across these 7 apps.\n"},
     )
     assert run(repo) == 1
+
+
+def test_a_count_line_where_ours_also_changed_another_number_is_left(tmp_path: Path) -> None:
+    line = "Python {} and MCParr has {} tools across these {} apps.\n"
+    repo = conflict(
+        tmp_path,
+        {"README.md": line.format("3.12", 20, 5)},
+        {"README.md": line.format("3.13", 21, 6)},
+        {"README.md": line.format("3.12", 22, 7)},
+    )
+    before = text(repo, "README.md")
+    assert run(repo) == 1
+    assert text(repo, "README.md") == before
+
+
+def test_a_count_line_where_only_the_counts_differ_in_two_places_is_settled(
+    tmp_path: Path,
+) -> None:
+    lines = "An MCP server for {} apps.\nMCParr has {} tools across these {} apps.\n"
+    repo = conflict(
+        tmp_path,
+        {"README.md": lines.format(5, 20, 5)},
+        {"README.md": lines.format(6, 21, 6)},
+        {"README.md": lines.format(7, 22, 7)},
+    )
+    assert run(repo) == 0
+    assert text(repo, "README.md") == lines.format(7, 22, 7)
+
+
+RELEASED_COPY = "- beta entry\n"
+
+
+@pytest.mark.parametrize("theirs_moves", [False, True])
+def test_an_entry_that_an_old_release_also_holds_is_not_taken_for_the_moved_one(
+    tmp_path: Path, theirs_moves: bool
+) -> None:
+    base = log("- alpha entry\n- beta entry\n- gamma entry\n- delta entry\n", RELEASED_COPY)
+    gone = base.replace("- beta entry\n- gamma", "- gamma")
+    if theirs_moves:
+        gone = gone.replace("- delta entry\n", "- delta entry\n- beta entry\n")
+    repo = conflict(
+        tmp_path,
+        {"CHANGELOG.md": base},
+        {"CHANGELOG.md": base.replace("- beta entry\n- gamma", "- beta reworded\n- gamma")},
+        {"CHANGELOG.md": gone},
+    )
+    before = text(repo, "CHANGELOG.md")
+    assert run(repo) == 1
+    assert text(repo, "CHANGELOG.md") == before
+    assert RELEASED_COPY in before
+
+
+def test_a_moved_entry_that_is_not_found_once_is_left_even_if_the_index_says_so() -> None:
+    marked = (
+        "## Unreleased\n\n- a\n<<<<<<< HEAD\n- b reworded\n||||||| base\n- b\n=======\n"
+        ">>>>>>> other\n- c\n"
+    )
+    index = ("## Unreleased\n\n- a\n- b\n- c\n", "## Unreleased\n\n- a\n- b\n- c\n", "- a\n- b\n")
+    with pytest.raises(Left, match="not found once"):
+        settle_text("CHANGELOG.md", marked, index)
+
+
+def test_a_moved_entry_with_no_index_versions_is_left() -> None:
+    marked = (
+        "## Unreleased\n\n- a\n<<<<<<< HEAD\n- b reworded\n||||||| base\n- b\n=======\n"
+        ">>>>>>> other\n- c\n- b\n"
+    )
+    with pytest.raises(Left, match="can't be checked"):
+        settle_text("CHANGELOG.md", marked, None)
+
+
+def test_windows_line_ends_are_kept(tmp_path: Path) -> None:
+    base = "# Notes\r\n\r\n- one\r\n\r\nEnd.\r\n"
+    repo = conflict(
+        tmp_path,
+        {"docs/list.md": base},
+        {"docs/list.md": base.replace("- one\r\n", "- one\r\n- ours\r\n")},
+        {"docs/list.md": base.replace("- one\r\n", "- one\r\n- theirs\r\n")},
+    )
+    assert run(repo) == 0
+    expected = base.replace("- one\r\n", "- one\r\n- ours\r\n- theirs\r\n")
+    assert (repo / "docs/list.md").read_bytes() == expected.encode()
+
+
+def test_two_headings_in_a_file_with_windows_line_ends_become_one_with_the_same_ends(
+    tmp_path: Path,
+) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    two = "# C\r\n\r\n## Unreleased\r\n\r\n- a\r\n\r\n## Unreleased\r\n\r\n- b\r\n\r\n## 0.5.0\r\n"
+    _commit(tmp_path, {"CHANGELOG.md": two}, "two")
+    assert run(tmp_path) == 0
+    one = "# C\r\n\r\n## Unreleased\r\n\r\n- a\r\n- b\r\n\r\n## 0.5.0\r\n"
+    assert (tmp_path / "CHANGELOG.md").read_bytes() == one.encode()
+
+
+def test_a_file_outside_the_repository_is_named_in_one_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    outside = tmp_path / "outside.md"
+    outside.write_text("- a\n")
+    assert run(repo, str(outside)) == 1
+    assert capsys.readouterr().err == "a file is outside the repository\n"

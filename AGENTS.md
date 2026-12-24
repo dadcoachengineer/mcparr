@@ -179,14 +179,16 @@ is a mistake that has blocked more than one PR here.
 
 - **The gate before review:** `scripts/gate.sh` runs the steps CI runs (lint, format, types, hygiene,
   tests with the coverage floor, timing tests) and ends with `GATE OK <commit>`. An author runs it
-  on the head to be reviewed, and a reviewer runs it again (`--ui` when `ui/` changed).
+  on the head before asking for review (`--ui` when `ui/` changed). Where a review runs the gate is
+  set below.
 - **Bringing a branch up to date:** merge `main` into the branch and settle conflicts with
   `scripts/settle_merge.py`, which settles only what is certain (changelog entries, list items,
   table rows, one `## Unreleased` heading), names each file it left, and changes nothing else.
   `uv run python scripts/sync_counts.py` sets the app and tool counts afterward. A merge changes
-  the base, so the verdict is invalid; `scripts/compare_changes.py OLD_BASE OLD_HEAD NEW_BASE
-  NEW_HEAD` tells the reviewer whether the branch's own lines are the same, and the review of the
-  new pair starts from that answer.
+  the base, so the verdict is invalid. `scripts/compare_changes.py OLD_HEAD NEW_HEAD` shows what the
+  merges since the reviewed head changed beyond git's own result (`git show --remerge-diff`, git
+  2.36 or later); `SAME` means nothing, and anything else is what the reviewer reads. It does not
+  replace the review of the new pair.
 - **The release gate** is an independent adversarial review. Open each PR as a draft. A fresh subagent that
   did not write the change, defined in `.claude/agents/release-reviewer.md`, reviews the full diff between
   the exact base SHA and the exact head SHA, tasked to break it, and returns `SHIP` or `BLOCK`.

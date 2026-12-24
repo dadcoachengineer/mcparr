@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from compare_changes import compare, main
+import compare_changes
+from compare_changes import CannotJudge, check_git_version, main
 
 ENV = {
     "GIT_AUTHOR_NAME": "t",
@@ -47,6 +48,9 @@ class Repo:
                 target.write_text(content)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
+        return self.head()
+
+    def head(self) -> str:
         return self.git("rev-parse", "HEAD")
 
 
@@ -56,108 +60,149 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repo:
     return Repo(tmp_path)
 
 
-def _scenario(repo: Repo) -> tuple[str, str]:
-    """main with a.txt and b.txt, and a branch that changes both. Returns (base, head)."""
-    base = repo.commit("base", a_txt="one\ntwo\nthree\n", b_txt="x\ny\n")
+def _branch_and_main(repo: Repo) -> str:
+    """main has a.txt (many lines); feature changes one; main then moves on. Returns old head."""
+    lines = "".join(f"line {n}\n" for n in range(1, 21))
+    repo.commit("base", a_txt=lines, b_txt="x\n")
     repo.git("checkout", "-q", "-b", "feature")
-    head = repo.commit("feature", a_txt="one\nTWO\nthree\n", b_txt="x\ny\nz\n")
-    return base, head
-
-
-def test_the_same_change_on_a_newer_base_is_same(
-    repo: Repo, capsys: pytest.CaptureFixture[str]
-) -> None:
-    base, head = _scenario(repo)
+    old = repo.commit("feature", a_txt=lines.replace("line 3\n", "THREE\n"))
     repo.git("checkout", "-q", "main")
-    new_base = repo.commit("main moves", c_txt="other\n", a_txt="zero\none\ntwo\nthree\n")
+    repo.commit("main moves", b_txt="x\ny\n", c_txt="new\n")
     repo.git("checkout", "-q", "feature")
-    repo.git("merge", "-q", "--no-edit", "main")
-    new_head = repo.git("rev-parse", "HEAD")
-    assert main([base, head, new_base, new_head]) == 0
-    assert capsys.readouterr().out.startswith("SAME: 2 files, 3 changed lines")
+    return old
 
 
-def test_a_merge_that_resolved_a_line_another_way_shows_that_line(
+def test_a_clean_merge_of_a_newer_base_is_same(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head = _scenario(repo)
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "main")
+    assert main([old, repo.head()]) == 0
+    assert capsys.readouterr().out.startswith("SAME: 1 merge(s)")
+
+
+def test_the_same_head_twice_is_same(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    old = _branch_and_main(repo)
+    assert main([old, old]) == 0
+    assert "SAME: 0 merge(s)" in capsys.readouterr().out
+
+
+def test_a_conflict_settled_by_hand_is_shown(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _branch_and_main(repo)
     repo.git("checkout", "-q", "main")
-    new_base = repo.commit("main edits the line too", a_txt="one\nDeux\nthree\n")
+    numbered = "".join(f"line {n}\n" for n in range(1, 21))
+    repo.commit("main edits the line", a_txt=numbered.replace("line 3\n", "Drei\n"))
     repo.git("checkout", "-q", "feature")
     repo.git("merge", "--no-edit", "main", check=False)
-    (repo.path / "a_txt").write_text("one\nTWO and more\nthree\n")
+    (repo.path / "a_txt").write_text(numbered.replace("line 3\n", "THREE and Drei\n"))
     repo.git("add", "-A")
     repo.git("commit", "-q", "--no-edit")
-    new_head = repo.git("rev-parse", "HEAD")
-    assert main([base, head, new_base, new_head]) == 1
+    assert main([old, repo.head()]) == 1
     out = capsys.readouterr().out
     assert out.startswith("DIFFERENT")
-    assert "before only: +TWO\n" in out
-    assert "after only:  +TWO and more\n" in out
-    assert "b_txt" not in out
+    assert "merge with changes of its own" in out
+    assert "THREE and Drei" in out
 
 
-def test_a_line_added_in_the_merge_commit_is_after_only(
+def test_a_line_added_inside_a_merge_is_shown(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head = _scenario(repo)
-    repo.git("checkout", "-q", "main")
-    new_base = repo.commit("main moves", c_txt="other\n")
-    repo.git("checkout", "-q", "feature")
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "--no-commit", "main")
+    (repo.path / "d_txt").write_text("sneaked in\n")
+    repo.git("add", "-A")
+    repo.git("commit", "-q", "--no-edit")
+    assert main([old, repo.head()]) == 1
+    assert "sneaked in" in capsys.readouterr().out
+
+
+def test_a_mode_change_inside_a_merge_is_shown(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "--no-commit", "main")
+    (repo.path / "c_txt").chmod(0o755)
+    repo.git("add", "-A")
+    repo.git("commit", "-q", "--no-edit")
+    assert main([old, repo.head()]) == 1
+    assert "mode" in capsys.readouterr().out
+
+
+def test_bytes_that_are_not_utf8_changed_inside_a_merge_are_shown(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "--no-commit", "main")
+    (repo.path / "latin.txt").write_bytes(b"caf\xe9\n")
+    repo.git("add", "-A")
+    repo.git("commit", "-q", "--no-edit")
+    assert main([old, repo.head()]) == 1
+    assert "latin.txt" in capsys.readouterr().out
+
+
+def test_a_lost_last_newline_inside_a_merge_is_shown(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "--no-commit", "main")
+    (repo.path / "c_txt").write_text("new")
+    repo.git("add", "-A")
+    repo.git("commit", "-q", "--no-edit")
+    assert main([old, repo.head()]) == 1
+    assert "No newline at end of file" in capsys.readouterr().out
+
+
+def test_a_commit_that_is_not_a_merge_is_listed(
+    repo: Repo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = _branch_and_main(repo)
     repo.git("merge", "-q", "--no-edit", "main")
-    new_head = repo.commit("sneaks in", d_txt="new file\n")
-    assert main([base, head, new_base, new_head]) == 1
+    repo.commit("one more change", e_txt="e\n")
+    assert main([old, repo.head()]) == 1
     out = capsys.readouterr().out
-    assert "d_txt" in out
-    assert "after only:  +new file" in out
-    assert "before only" not in out
+    assert "a commit that is not a merge" in out
+    assert "one more change" in out
 
 
-def test_a_change_missing_after_the_merge_is_before_only(
+def test_a_rebase_cannot_be_judged(repo: Repo, capsys: pytest.CaptureFixture[str]) -> None:
+    old = _branch_and_main(repo)
+    repo.git("rebase", "-q", "main")
+    assert main([old, repo.head()]) == 1
+    assert capsys.readouterr().out.startswith("CANNOT JUDGE")
+
+
+def test_a_merge_the_other_way_round_cannot_be_judged(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base, head = _scenario(repo)
+    old = _branch_and_main(repo)
     repo.git("checkout", "-q", "main")
-    new_base = repo.commit("main moves", c_txt="other\n")
-    repo.git("checkout", "-q", "feature")
-    repo.git("merge", "-q", "--no-edit", "main")
-    new_head = repo.commit("drops a line", b_txt="x\ny\n")
-    assert main([base, head, new_base, new_head]) == 1
-    out = capsys.readouterr().out
-    assert "before only: +z" in out
+    repo.git("merge", "-q", "--no-edit", "feature")
+    assert main([old, repo.head()]) == 1
+    assert capsys.readouterr().out.startswith("CANNOT JUDGE")
 
 
-def test_a_repeated_line_is_compared_by_how_often_it_appears() -> None:
-    before = {"f": ["+dup", "+dup"]}
-    assert compare(before, {"f": ["+dup"]}) == {"f": (["+dup"], [])}
-
-
-def test_the_same_head_twice_is_same(repo: Repo) -> None:
-    base, head = _scenario(repo)
-    assert main([base, head, base, head]) == 0
-
-
-def test_a_binary_file_counts_as_different_and_is_named(
+def test_an_unknown_revision_cannot_be_judged(
     repo: Repo, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    base = repo.commit("base", a_txt="x\n")
-    repo.git("checkout", "-q", "-b", "feature")
-    head = repo.commit("binary", blob=b"\x00\x01\x02")
-    assert main([base, head, base, head]) == 1
-    assert "blob" in capsys.readouterr().out
+    old = _branch_and_main(repo)
+    assert main([old, "not-a-ref"]) == 1
+    assert "CANNOT JUDGE" in capsys.readouterr().out
 
 
-def test_an_unknown_revision_stops_with_git_s_message(repo: Repo) -> None:
-    base, head = _scenario(repo)
-    with pytest.raises(SystemExit, match="not-a-ref"):
-        main([base, head, "not-a-ref", head])
+def test_an_old_git_cannot_be_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(compare_changes, "_git", lambda *args: b"git version 2.35.9\n")
+    with pytest.raises(CannotJudge, match=r"2\.36"):
+        check_git_version()
 
 
 def test_the_script_runs_from_the_command_line(repo: Repo) -> None:
-    base, head = _scenario(repo)
+    old = _branch_and_main(repo)
+    repo.git("merge", "-q", "--no-edit", "main")
     script = Path(__file__).resolve().parent.parent / "scripts" / "compare_changes.py"
     done = subprocess.run(
-        [sys.executable, str(script), base, head, base, head],
+        [sys.executable, str(script), old, repo.head()],
         cwd=repo.path,
         capture_output=True,
         text=True,
@@ -165,16 +210,3 @@ def test_the_script_runs_from_the_command_line(repo: Repo) -> None:
     )
     assert done.returncode == 0
     assert done.stdout.startswith("SAME")
-
-
-def test_a_removed_line_that_the_merge_brought_back_is_shown(
-    repo: Repo, capsys: pytest.CaptureFixture[str]
-) -> None:
-    base, head = _scenario(repo)
-    repo.git("checkout", "-q", "main")
-    new_base = repo.commit("main moves", c_txt="other\n")
-    repo.git("checkout", "-q", "feature")
-    repo.git("merge", "-q", "--no-edit", "main")
-    new_head = repo.commit("restores a line", a_txt="one\ntwo\nTWO\nthree\n")
-    assert main([base, head, new_base, new_head]) == 1
-    assert "before only: -two" in capsys.readouterr().out

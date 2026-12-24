@@ -121,3 +121,17 @@ def test_every_place_finds_its_sentence_in_the_repository_documents() -> None:
     root = Path(__file__).resolve().parent.parent
     for place in PLACES:
         assert find_stated(root, place), place.pattern.pattern
+
+
+def test_windows_line_ends_survive_a_sync(tmp_path: Path) -> None:
+    root = _docs(tmp_path)
+    (root / "README.md").write_bytes(README.replace("\n", "\r\n").encode())
+    sync(root, COUNTS)
+    after = (root / "README.md").read_bytes()
+    assert (
+        after
+        == README.replace("5 apps", "7 apps")
+        .replace("20 tools", "31 tools")
+        .replace("\n", "\r\n")
+        .encode()
+    )

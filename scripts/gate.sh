@@ -29,6 +29,10 @@ done
 case "$JOBS" in ''|*[!0-9]*|0) echo "-j needs a number of 1 or more" >&2; exit 2 ;; esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null)" || {
+    echo "GATE FAILED (not inside a git repository with a commit)"
+    exit 1
+}
 mkdir -p gate-logs
 LOG="gate-logs/gate-$(date +%Y%m%d-%H%M%S)-$$.txt"
 STEP_OUT="$(mktemp)"
@@ -67,4 +71,4 @@ fi
 
 CHANGES=""
 [ -n "$(git status --porcelain)" ] && CHANGES="+changes"
-echo "GATE OK $(git rev-parse --short HEAD)$CHANGES"
+echo "GATE OK $COMMIT$CHANGES"

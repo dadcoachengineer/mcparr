@@ -198,6 +198,34 @@ def test_the_browser_dependencies_are_installed_when_missing(repo: Path) -> None
     assert calls[len(PLAIN_STEPS)] == "npm ci"
 
 
+def test_outside_a_git_repository_the_gate_fails_instead_of_passing(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(GATE, tmp_path / "scripts" / "gate.sh")
+    fakes = tmp_path / "fakes"
+    fakes.mkdir()
+    for tool in ("uv", "npm"):
+        (fakes / tool).write_text(FAKE_TOOL)
+        (fakes / tool).chmod(0o755)
+    env = {
+        **os.environ,
+        "GIT_CEILING_DIRECTORIES": str(tmp_path.parent),
+        "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+        "CALLS": str(tmp_path / "calls.log"),
+    }
+    done = subprocess.run(
+        ["bash", str(tmp_path / "scripts" / "gate.sh")],  # noqa: S607
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "GATE OK" not in done.stdout
+    assert done.stdout.splitlines()[-1].startswith("GATE FAILED")
+    assert not (tmp_path / "calls.log").exists()
+
+
 def test_help_prints_the_options_and_runs_nothing(repo: Path) -> None:
     done, calls = _run(repo, "--help")
     assert done.returncode == 0

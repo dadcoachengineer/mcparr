@@ -72,7 +72,7 @@ class Stated:
 
 def find_stated(root: Path, place: Place) -> list[Stated]:
     """Every number the place states in its file (a sentence may occur more than once)."""
-    text = (root / place.path).read_text(encoding="utf-8")
+    text = (root / place.path).read_bytes().decode("utf-8")
     return [
         Stated(place.path, name, int(match[name]), match.span(name))
         for match in place.pattern.finditer(text)
@@ -103,7 +103,7 @@ def sync(root: Path, counts: Mapping[str, int]) -> list[str]:
     changed: list[str] = []
     for path in dict.fromkeys(place.path for place in PLACES):
         file = root / path
-        text = file.read_text(encoding="utf-8")
+        text = file.read_bytes().decode("utf-8")
         edits = sorted(
             (item for place in PLACES if place.path == path for item in find_stated(root, place)),
             key=lambda item: item.span,
@@ -112,8 +112,8 @@ def sync(root: Path, counts: Mapping[str, int]) -> list[str]:
         for item in edits:
             start, end = item.span
             text = text[:start] + str(counts[item.name]) + text[end:]
-        if text != file.read_text(encoding="utf-8"):
-            file.write_text(text, encoding="utf-8")
+        if text != file.read_bytes().decode("utf-8"):
+            file.write_bytes(text.encode("utf-8"))
             changed.append(path)
     return changed
 

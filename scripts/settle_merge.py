@@ -16,10 +16,12 @@ What it settles, in Markdown files (``*.md``) only:
 - both sides changed lines of a table, each a different row: each row takes the side that
   changed it;
 - ``CHANGELOG.md``: both sides added entries (the same rule), an entry that one side reworded and
-  the other moved (the reworded text goes to the new place), and exactly one ``## Unreleased``
-  heading at the end;
-- a count of apps or tools that both sides changed in a place ``sync_counts.py`` knows: it takes
-  theirs and says to run ``sync_counts.py``, which sets it from the code.
+  the other moved (the reworded text goes to the new place, only if the base and the side that
+  moved it each hold that entry exactly once), and exactly one ``## Unreleased`` heading at the
+  end;
+- a count of apps or tools that both sides changed in a place ``sync_counts.py`` knows, when
+  those counts are all that differs: it takes theirs and says to run ``sync_counts.py``, which
+  sets them from the code.
 
 Anything else is left: both sides changed the same row or entry, a hunk that is not a list or a
 table, a file that is not Markdown, a conflict with no markers (a deleted or renamed file).
@@ -41,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import re
 import subprocess
 import sys
 import tempfile
@@ -81,7 +82,7 @@ class Hunk:
 class Resolution:
     lines: list[str]
     rule: str
-    move: tuple[list[str], list[str]] | None = None  # (old entry, reworded entry)
+    move: tuple[list[str], list[str], bool] | None = None  # old, reworded, other side is theirs
 
 
 def _marker(line: str) -> str:
@@ -130,10 +131,6 @@ def parse(text: str) -> list[str | Hunk] | None:
         return None
     parts.append("".join(clean))
     return [part for part in parts if part != ""]
-
-
-def _num(text: str) -> str:
-    return re.sub(r"\d+", "#", text)
 
 
 def _is_row(line: str) -> bool:
@@ -193,13 +190,28 @@ def _rule_trivial(hunk: Hunk, base: list[str], _name: str) -> Resolution | None:
     return None
 
 
-def _rule_counts(hunk: Hunk, base: list[str], name: str) -> Resolution | None:
-    texts = ["".join(side) for side in (hunk.ours, base, hunk.theirs)]
-    if len({_num(text) for text in texts}) != 1:
-        return None
+def _blank_counts(name: str, text: str) -> tuple[str, int]:
+    """The text with each count a place of the file states blanked, and how many it blanked."""
+    blanked = 0
     for place in PLACES:
-        if place.path == name and all(place.pattern.search(" ".join(t.split())) for t in texts):
-            return Resolution(hunk.theirs, "counts: took theirs, run sync_counts.py")
+        if place.path != name:
+            continue
+        pieces: list[str] = []
+        end = 0
+        for match in place.pattern.finditer(text):
+            blanked += 1
+            for lo, hi in sorted(match.span(group) for group in place.pattern.groupindex):
+                pieces += [text[end:lo], "#"]
+                end = hi
+        text = "".join(pieces) + text[end:]
+    return text, blanked
+
+
+def _rule_counts(hunk: Hunk, base: list[str], name: str) -> Resolution | None:
+    """Only the counts a place states differ: theirs is taken, and sync_counts.py sets them."""
+    blanked = [_blank_counts(name, "".join(side)) for side in (hunk.ours, base, hunk.theirs)]
+    if all(count for _, count in blanked) and len({text for text, _ in blanked}) == 1:
+        return Resolution(hunk.theirs, "counts: took theirs, run sync_counts.py")
     return None
 
 
@@ -244,7 +256,8 @@ def _rule_added_items(hunk: Hunk, base: list[str], name: str) -> Resolution | No
         # loses its blank line when another entry follows it.
         for index in added:
             if index + 1 < len(merged) and merged[index].startswith("- "):
-                merged[index] = merged[index].rstrip("\n") + "\n"
+                ending = "\r\n" if merged[index].endswith("\r\n") else "\n"
+                merged[index] = merged[index].rstrip("\r\n") + ending
     else:
         around_old = _items(hunk.before, False) or []
         below = _items(hunk.after, False) or []
@@ -262,11 +275,15 @@ def _rule_moved_entry(hunk: Hunk, base: list[str], name: str) -> Resolution | No
         return None
     if not base[0].startswith("- ") or _items(base, True) is None:
         return None
-    for kept, gone in ((hunk.ours, hunk.theirs), (hunk.theirs, hunk.ours)):
+    for kept, gone, theirs_moved in (
+        (hunk.ours, hunk.theirs, True),
+        (hunk.theirs, hunk.ours, False),
+    ):
         if not "".join(gone).strip() and "".join(kept).strip() and kept != base:
             if _items(kept, True) is None:
                 return None
-            return Resolution([], "reworded entry that the other side moved", (base, kept))
+            move = (base, kept, theirs_moved)
+            return Resolution([], "reworded entry that the other side moved", move)
     return None
 
 
@@ -288,16 +305,25 @@ def _one_heading(text: str) -> tuple[str, bool]:
     ends = {s: next((t for t in starts if t > s), len(lines)) for s in unreleased}
     if any(ends[a] != b for a, b in pairwise(unreleased)):
         raise Left("the '## Unreleased' headings are not next to each other")
-    bodies = ["".join(lines[s + 1 : ends[s]]).strip("\n") for s in unreleased]
-    body = "\n".join(part for part in bodies if part)
+    eol = "\r\n" if "\r\n" in text else "\n"
+    bodies = ["".join(lines[s + 1 : ends[s]]).strip("\r\n") for s in unreleased]
+    body = eol.join(part for part in bodies if part)
     tail = lines[ends[unreleased[-1]] :]
     head = lines[: unreleased[0]]
-    block = [UNRELEASED + "\n", "\n"] + ([body + "\n", "\n"] if body else [])
+    block = [UNRELEASED + eol, eol] + ([body + eol, eol] if body else [])
     return "".join(head + block + tail), True
 
 
-def settle_text(name: str, text: str) -> tuple[str, list[str]]:
-    """The settled text and what was done; raises ``Left`` if any part is uncertain."""
+def settle_text(
+    name: str, text: str, sides: tuple[str, str, str] | None = None
+) -> tuple[str, list[str]]:
+    """The settled text and what was done; raises ``Left`` if any part is uncertain.
+
+    ``sides`` are the whole file as ours, base and theirs (git's index stages). A reworded entry
+    that the other side moved is settled only with them: that side must hold the entry exactly
+    once now, and the base exactly once, so a same-named entry of an old release can't be taken
+    for the moved one.
+    """
     parts = parse(text)
     if parts is None:
         raise Left("its conflict markers are not well formed")
@@ -309,7 +335,7 @@ def settle_text(name: str, text: str) -> tuple[str, list[str]]:
                 part.after = _run(str(parts[index + 1]), last=False)
     notes: list[str] = []
     out: list[str] = []
-    moves: list[tuple[list[str], list[str]]] = []
+    moves: list[tuple[list[str], list[str], bool]] = []
     for part in parts:
         if isinstance(part, str):
             out.append(part)
@@ -326,7 +352,13 @@ def settle_text(name: str, text: str) -> tuple[str, list[str]]:
         if resolution.move:
             moves.append(resolution.move)
     lines = "".join(out).splitlines(keepends=True)
-    for old, new in moves:
+    for old, new, theirs_moved in moves:
+        if sides is None:
+            raise Left("a moved entry can't be checked without the versions in git's index")
+        other = sides[2] if theirs_moved else sides[0]
+        holds = [len(_find(side.splitlines(keepends=True), old)) for side in (sides[1], other)]
+        if holds != [1, 1]:
+            raise Left("a reworded entry: the other side's copy is not the one moved from here")
         places = _find(lines, old)
         if len(places) != 1:
             raise Left("a reworded entry that the other side moved is not found once, as it was")
@@ -412,7 +444,10 @@ class Repo:
             merged = self.git(
                 "merge-file", "-p", "--diff3", "-L", "ours", "-L", "base", "-L", "theirs", *files
             )
-        rebuilt = merged.stdout.decode("utf-8", "replace")
+        try:
+            rebuilt = merged.stdout.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise Left("it can't be read as UTF-8 text") from error
         again = parse(rebuilt)
         if merged.returncode < 0 or merged.returncode == 255 or again is None:
             raise Left("git could not rebuild the conflict from the index")
@@ -423,12 +458,26 @@ class Repo:
             )
         return rebuilt
 
+    def sides(self, name: str) -> tuple[str, str, str] | None:
+        """The file as ours, base and theirs from the index, or None if one is missing."""
+        stages = [self.stage(number, name) for number in (2, 1, 3)]
+        if any(stage is None for stage in stages):
+            return None
+        try:
+            ours, base, theirs = (stage.decode("utf-8") for stage in stages if stage is not None)
+        except UnicodeDecodeError:
+            return None
+        return ours, base, theirs
+
 
 def _heading_files(repo: Repo) -> list[str]:
     file = repo.root / CHANGELOG
     if not file.is_file():
         return []
-    count = sum(line.rstrip() == UNRELEASED for line in file.read_text("utf-8").splitlines())
+    count = sum(
+        line.rstrip() == UNRELEASED
+        for line in file.read_bytes().decode("utf-8", "replace").splitlines()
+    )
     return [CHANGELOG] if count > 1 else []
 
 
@@ -438,14 +487,14 @@ def settle_file(repo: Repo, name: str, *, write: bool) -> list[str]:
         raise Left("not a file type it knows (only Markdown)")
     path = repo.root / name
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise Left(f"it can't be read as text ({type(error).__name__})") from error
     if "<<<<<<<" in text:
         text = repo.with_base(name, text)
-    result, notes = settle_text(name, text)
+    result, notes = settle_text(name, text, repo.sides(name))
     if write:
-        path.write_text(result, encoding="utf-8")
+        path.write_bytes(result.encode("utf-8"))
     return notes
 
 
@@ -465,10 +514,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     repo = Repo(Path(top.stdout.strip()))
     if args.files:
-        names = [
-            str((Path.cwd() / name).resolve().relative_to(repo.root.resolve()))
-            for name in args.files
-        ]
+        try:
+            names = [
+                str((Path.cwd() / name).resolve().relative_to(repo.root.resolve()))
+                for name in args.files
+            ]
+        except ValueError:
+            sys.stderr.write("a file is outside the repository\n")
+            return 1
     else:
         names = repo.conflicted()
         names += [name for name in _heading_files(repo) if name not in names]
