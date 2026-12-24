@@ -353,7 +353,7 @@ async def serve_stdio(
         log.exception("tool memory not pruned")
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health, keep_numbers=False)
     reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
-    if not logged:
+    if not logged or reloader.missed(before):
         reloader.retry()
     log.info("mcparr %s serving MCP over stdio", __version__)
     async with anyio.create_task_group() as group:
@@ -526,7 +526,7 @@ async def serve_http(
         )
         # A save on the Masking or Tools page applies when it returns, through this reloader (#408).
         state.apply = reloader.reload
-        if not logged:
+        if not logged or reloader.missed(before):
             reloader.retry()
         settings = runtime.config.server
         bind = runtime.bind.value

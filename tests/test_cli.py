@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import socket
 import sqlite3
@@ -19,6 +20,7 @@ from fake_kinds import FAKE_SERVICE_KINDS
 from mcp import Client, StdioServerParameters
 
 from mcparr import cli
+from mcparr.applog import LOGGER_NAME
 from mcparr.cli import default_data_dir, main, prune_old_credentials
 from mcparr.config import Config, Instance
 from mcparr.credentials import (
@@ -29,6 +31,7 @@ from mcparr.credentials import (
     save_credential_file,
 )
 from mcparr.db import Database
+from mcparr.reload import Reloader
 from mcparr.runtime import Runtime
 
 
@@ -367,3 +370,52 @@ async def test_every_entry_point_creates_the_credential_file_before_the_database
     with pytest.raises(_Opened):
         await start()
     assert seen == [True]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("entry", ["http", "stdio"])
+async def test_a_config_finished_while_mcparr_started_is_read_at_the_first_poll(
+    entry: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #445: an editor emptied the file, MCParr started on it, and the editor finished it before
+    # the reloader first looked at it.
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    config = tmp_path / "config.yaml"
+    config.write_text(f"server: {{bind: 127.0.0.1, port: {port}}}\n")
+    stop = anyio.Event()
+    real = cli.process_reloader
+    applied: list[bool] = []
+
+    def finished_meanwhile(*args: Any, **kwargs: Any) -> Reloader:
+        config.write_text(f"server: {{bind: 127.0.0.1, port: {port}, log_level: error}}\n")
+        return real(*args, **kwargs)
+
+    async def first_poll(self: Reloader) -> None:
+        applied.append(self.check())
+        assert self.runtime.config.server.log_level == "error"
+        stop.set()
+
+    @contextlib.asynccontextmanager
+    async def closed_stdio() -> AsyncIterator[tuple[Any, Any]]:
+        send_in, read = anyio.create_memory_object_stream[Any](0)
+        write_out, receive_out = anyio.create_memory_object_stream[Any](10)
+        async with read, write_out, receive_out:
+            await stop.wait()
+            await send_in.aclose()
+            yield read, write_out
+
+    monkeypatch.setattr(cli, "process_reloader", finished_meanwhile)
+    monkeypatch.setattr(cli, "stdio_server", closed_stdio)
+    monkeypatch.setattr(Reloader, "run", first_poll)
+    logger = logging.getLogger(LOGGER_NAME)
+    previous = logger.level
+    try:
+        with anyio.fail_after(30):
+            if entry == "http":
+                await cli.serve_http(tmp_path, kinds=FAKE_SERVICE_KINDS, env={}, stop=stop)
+            else:
+                await cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
+    finally:
+        logger.setLevel(previous)
+    assert applied == [True]
