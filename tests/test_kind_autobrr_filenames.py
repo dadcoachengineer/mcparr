@@ -60,8 +60,6 @@ def shown(text: str, values: tuple[str, ...] = ()) -> str:
         "failed: {}!",
         "failed: `{}`",
         "failed: C:\\Users\\x\\{}",
-        "push rejected: https://example.org/download/12/{}",
-        "push rejected: https://example.org/download/12/{}?x=1",
         "x=y&file={}&z=1",
     ],
 )
@@ -106,11 +104,10 @@ def test_a_sites_address_before_a_name_is_hidden_with_the_front_of_it(name: str,
     assert found.endswith(f"failed: /data/{HIDDEN_HEAD[:-1]}{kept}<</>>")
 
 
-def test_the_example_of_the_issue() -> None:
+def test_the_path_of_a_link_is_hidden_with_the_name_in_it() -> None:
+    # #444: a path may hold a key, and says little the release's name does not, so none of it shows.
     found = shown("push rejected: https://example.org/download/12/Some.Release.Name.2023.mkv")
-    assert found.endswith(
-        f"push rejected: https://{REDACTED_HOST}/download/12/Some.Release.Name.2023.mkv<</>>"
-    )
+    assert found.endswith(f"push rejected: https://{REDACTED_HOST}/[REDACTED]<</>>")
 
 
 @pytest.mark.parametrize(

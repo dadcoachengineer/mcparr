@@ -65,6 +65,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import one_line, strip_invisible
+from mcparr.safety.links import hide_link_paths
 from mcparr.safety.masker import (
     _MARKER,
     Category,
@@ -517,6 +518,8 @@ def _own_passes(masker: Masker, short: re.Pattern[str] | None, masked: str) -> s
     """The kind's own passes over ``masked``: a value a marker makes a word, a short value as it
     has always been found, then the local part, host names and the redactor once more."""
     masked = _short(short, _beside_markers(masker, masked))
+    # The path of a link, where a tracker's passkey stands, never shows (#444).
+    masked = hide_link_paths(masked, REDACTED)
     # A host name taken out can leave a short value standing beside its marker: a word again.
     return _short(short, _hosts(masked))
 

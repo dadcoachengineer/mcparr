@@ -210,6 +210,26 @@ says in words which addresses the server listens on. Over-redacting never leaks 
 hides, and an allowance for one format would loosen a safety pass for a cosmetic gain, so I keep
 it as it is.
 
+**A passkey in a download link.** A tracker's download link often has the passkey in its path
+(`https://tracker.example/download/123/<key>`). In autobrr's errors, no link's path is shown. In
+other text, a run of 16 or more letters and digits in the path, query or fragment of a link is
+hidden when a part of its path has `download`, `torrent` or `rss` in its name (`rssdownload.php`,
+`getrss.php`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a release's
+name or a file's name does. The link may have no scheme, may sit in the query of another, and may be
+percent-encoded (any number of times) or JSON-escaped, also in JSON in JSON, and nested in other
+links: a cut is safe at 1 to 5 levels of nesting, each encoded 0 to 4 times, and past 6 levels the
+query is read as key runs only. Some keys are not recognized: one of fewer than 16 characters; one
+written in pieces joined by dots (a part with dots is a name, as a release's is); one that a `-`,
+`_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one that reads as
+words (at 16 characters: small letters alone 3.7 in 100, small letters and digits 1.1, hex 0.6,
+mixed letters 0.4, capitals and digits, Base32 and capitals alone none); one made of short
+capitalized chunks, which cannot be told from a title (more than half show); one in a path with none
+of those words, in a link's host, or in a link inside a link's path; one in a link broken over two
+lines; and the front of a key in a line that another program cut. A title written as words, each
+with one capital and two small letters or more and at most 15 letters, is read as a name (5 of
+20,000 random mixed-letter keys read as one). A run of 16 or more capitals is never read as a word.
+A lower-case word with few vowels may be hidden.
+
 ## What your assistant sees
 
 The **Tools and Masking** page has one setting for each app and each kind of value that its answers
