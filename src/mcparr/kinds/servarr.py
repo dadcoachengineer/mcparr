@@ -8,9 +8,8 @@ reports build information and ``/health`` the results of the app's last health c
 
 from __future__ import annotations
 
-import heapq
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -34,7 +33,6 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.outbound.client import ServiceClient
-from mcparr.outbound.rules import Scalar
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput
 
 MAX_STATUS_MESSAGES: Final = 5
@@ -204,7 +202,7 @@ async def read_window(
     items, total = await fetch(index + 1, limit)
     if skip and len(items) >= limit and total > (index + 1) * limit:
         more, total = await fetch(index + 2, limit)
-        items = [*items, *more]
+        items = _dedupe([*items, *more])
     return items[skip : skip + limit], total
 
 
@@ -243,53 +241,58 @@ async def filtered_window(
     return matched[offset : offset + limit], len(matched)
 
 
-async def stream_list(
-    context: ToolContext,
-    instance: str,
-    rule: str,
-    on_element: Callable[[Any], None],
-    query: Mapping[str, Scalar],
-) -> None:
-    """Send ``rule`` with ``query``, whose answer is a JSON array, and pass each element to
-    ``on_element`` as it arrives, keeping none of them."""
-    client = context.client(instance)
-    try:
-        await client.send_each(rule, on_element, query=query)
-    finally:
-        await client.aclose()
+def _dedupe(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``rows`` with a second sight of one ``id`` left out (a list that moved between two pages)."""
+    seen: set[int] = set()
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        identifier = row.get("id")
+        if isinstance(identifier, int) and not isinstance(identifier, bool):
+            if identifier in seen:
+                continue
+            seen.add(identifier)
+        kept.append(row)
+    return kept
 
 
-class Newest:
-    """The newest records of a list read in any order, by date and then id (the order the apps'
-    own history lists use: newest first), with a count of every record offered. It keeps at most
-    ``offset + limit`` records."""
-
-    def __init__(self, offset: int, limit: int) -> None:
-        self._size = offset + limit
-        self._offset = offset
-        self._limit = limit
-        self._heap: list[tuple[datetime, int, int, dict[str, Any]]] = []
-        self.count = 0
-
-    def add(self, date: datetime | None, identifier: object, record: dict[str, Any]) -> None:
-        self.count += 1
-        number = (
-            identifier if isinstance(identifier, int) and not isinstance(identifier, bool) else 0
-        )
-        entry = (date or datetime.min.replace(tzinfo=UTC), number, self.count, record)
-        if len(self._heap) < self._size:
-            heapq.heappush(self._heap, entry)
-        else:
-            heapq.heappushpop(self._heap, entry)
-
-    def window(self) -> list[dict[str, Any]]:
-        ordered = sorted(self._heap, reverse=True)
-        return [entry[3] for entry in ordered[self._offset : self._offset + self._limit]]
+async def history_window(
+    fetch: Callable[[int, int], Awaitable[Page]],
+    offset: int,
+    limit: int,
+    *,
+    since: datetime | None,
+    holds: Callable[[dict[str, Any]], bool] | None,
+    cannot_filter: str,
+) -> tuple[list[dict[str, Any]], int | None]:
+    """One page of a history the app lists newest first, with the rows older than ``since``
+    dropped, and the total where it is known. The total is the app's own when there is no
+    ``since``; with one it is exact (``offset`` plus the rows kept) when the page reached a row
+    older than ``since`` or the end of the list, and None otherwise: more rows may follow.
+    ``holds`` says whether a row is of the title asked for: an app that does not know the
+    parameter that filters by it answers for every title, and then ``cannot_filter`` is the
+    error's message."""
+    rows, total = await read_window(fetch, offset, limit)
+    if holds is not None and not all(holds(row) for row in rows):
+        raise ToolError(cannot_filter)
+    if since is None:
+        return rows, total
+    kept: list[dict[str, Any]] = []
+    older = False
+    for row in rows:
+        date = moment(row.get("date"))
+        if date is not None and date < since:
+            older = True
+            break
+        kept.append(row)
+    if older or offset + len(rows) >= total:
+        return kept, offset + len(kept)
+    return kept, None
 
 
 # --- storage: the disks an app sees and its root folders ----------------------------------------
 
 MAX_DISKS: Final = 64
+MAX_PATHS: Final = 8
 _UNITS: Final = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
 
 
@@ -306,7 +309,7 @@ def readable(size: float | None) -> str | None:
 
 
 class Space(ToolItem):
-    """What a disk or a folder's disk holds, by the plain numbers and in readable units."""
+    """What a disk holds, by the plain numbers and in readable units."""
 
     size_bytes: float | None
     used_bytes: float | None
@@ -319,8 +322,8 @@ class Space(ToolItem):
 
 def _space(size: object, free: object) -> dict[str, Any]:
     total, available = number(size), number(free)
-    used = total - available if total is not None and available is not None else None
-    percent = round(used / total * 100, 1) if used is not None and total else None
+    used = max(total - available, 0.0) if total is not None and available is not None else None
+    percent = min(round(used / total * 100, 1), 100.0) if used is not None and total else None
     return {
         "size_bytes": total,
         "used_bytes": used,
@@ -333,15 +336,25 @@ def _space(size: object, free: object) -> dict[str, Any]:
 
 
 class Disk(Space):
+    """One file system. The app lists a mount point for each folder it sees, and several of them
+    can be one file system: those rows have the same size and free space and are one disk here."""
+
     disk: int
+    mounts: int
+    paths: list[str]
     label: str | None
-    path: str | None
+    holds_root_folder: bool
 
 
-class RootFolder(Space):
+class RootFolder(ToolItem):
+    """A root folder has a free space and no size in either app, so its disk, where it is on a
+    disk the app lists, gives the size."""
+
     id: int | None
     path: str | None
     accessible: bool | None
+    free_bytes: float | None
+    free: str | None
     disk: int | None
 
 
@@ -350,26 +363,49 @@ class Storage(ToolOutput):
     disks: list[Disk]
     root_folders: list[RootFolder]
     truncated: bool
+    note: str | None
+
+    def _percent(self, disk: Disk) -> str:
+        return "?" if disk.percent_used is None else f"{disk.percent_used}%"
+
+    def _disk_line(self, d: Disk) -> str:
+        where = ", ".join(d.paths)
+        if d.mounts > 1:
+            where = f"{d.mounts} folders on one file system: {where}"
+        return (
+            f"{self._percent(d)} used: disk {d.disk} ({where}), {d.used or '?'} used, "
+            f"{d.free or '?'} free of {d.size or '?'}"
+        )
 
     def text(self) -> str:
-        fullest = [d for d in self.disks if d.percent_used is not None]
-        lines = [f"{self.instance}: {len(self.disks)} disks"]
-        if fullest:
-            top = fullest[0]
-            lines[0] += f", the fullest is {top.percent_used}% used (disk {top.disk})"
+        media = [d for d in self.disks if d.holds_root_folder]
+        loose = [r for r in self.root_folders if r.disk is None and r.free is not None]
+        parts: list[str] = []
+        for d in media:
+            parts.append(
+                f"{self._percent(d)} used on disk {d.disk}, which holds the media: "
+                f"{d.used or '?'} used, {d.free or '?'} free of {d.size or '?'}"
+            )
+        for r in loose:
+            parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
+        if not parts and self.disks:
+            top = self.disks[0]
+            parts.append(f"the fullest disk is {self._percent(top)} used (disk {top.disk})")
+        lines = [f"{self.instance}: " + "; ".join(parts or ["no disks listed"])]
+        if loose and self.note:
+            lines.append(self.note)
         lines.append(
             "Figures are what the app sees for the disk its folders are on, also over a network "
-            "share, and say nothing of snapshots or a recycle bin behind it. Another app on the "
-            "same disk shows the same figures: do not add them up."
+            "share where it lists one, and say nothing of snapshots or a recycle bin behind it. "
+            "Another app on the same disk shows the same figures: do not add them up."
         )
-        for d in self.disks:
-            used = "?" if d.percent_used is None else f"{d.percent_used}%"
-            lines.append(
-                f"{used} used: disk {d.disk} {d.path or ''}".rstrip()
-                + f", {d.used or '?'} used, {d.free or '?'} free of {d.size or '?'}"
-            )
+        lines.extend(self._disk_line(d) for d in self.disks)
         for r in self.root_folders:
-            state = "not accessible" if r.accessible is False else f"{r.free or '?'} free"
+            state = (
+                "not accessible, or no answer in time"
+                if r.accessible is False
+                else f"{r.free or '?'} free"
+            )
             where = f" on disk {r.disk}" if r.disk is not None else ""
             lines.append(f"root folder {r.id} {r.path or ''}{where}: {state}".replace("  ", " "))
         if self.truncated:
@@ -377,56 +413,100 @@ class Storage(ToolOutput):
         return "\n".join(lines)
 
 
-def _inside(path: str, disk_path: str) -> bool:
-    folder = path.replace("\\", "/").rstrip("/").casefold()
-    root = disk_path.replace("\\", "/").rstrip("/").casefold()
+def _folder(path: str) -> str:
+    """``path`` with one kind of separator and none at its end, its case as it is."""
+    return path.replace("\\", "/").rstrip("/")
+
+
+def _holds(mount: str, path: str) -> bool:
+    """Whether ``path`` is the mount point or inside it, at a separator."""
+    root, folder = _folder(mount), _folder(path)
     return folder == root or folder.startswith(root + "/")
 
 
-async def read_storage(context: ToolContext, kind: str, arguments: InstanceInput) -> Storage:
+async def read_storage(
+    context: ToolContext, kind: str, arguments: InstanceInput, *, unlisted: str
+) -> Storage:
     """The ``diskspace`` and ``rootfolder`` requests, projected. A root folder's unmapped folders,
-    which the app lists beside it, are never read. The disks come fullest first; each keeps the
-    number of its place in the app's own list, so two disks can be told apart when their paths are
-    hidden."""
+    which the app lists beside it, are never read. Rows of one size and free space are one disk,
+    numbered in the order the app lists them, so two disks can be told apart when their paths are
+    hidden. The disks that hold a root folder come first, each group fullest first; a root folder
+    is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
+    differs). ``unlisted`` is what the answer says when a root folder is on no listed disk."""
     instance = choose_instance(context, kind, arguments.instance)
     spaces = as_list(await read(context, instance, "diskspace"), kind, instance)
     folders = as_list(await read(context, instance, "rootfolder"), kind, instance)
-    raw = [d for d in spaces if isinstance(d, dict)]
-    numbered = [
-        (
-            n,
-            Disk(
-                disk=n,
-                label=text(kind, "disk.label", d.get("label"), max_length=80),
-                path=text(kind, "disk.path", d.get("path"), max_length=200),
-                **_space(d.get("totalSpace"), d.get("freeSpace")),
-            ),
-        )
-        for n, d in enumerate(raw[:MAX_DISKS], start=1)
-    ]
-    numbered.sort(
-        key=lambda pair: -(pair[1].percent_used if pair[1].percent_used is not None else -1)
-    )
-    roots: list[RootFolder] = []
+    rows = [d for d in spaces if isinstance(d, dict)]
+    groups: list[list[dict[str, Any]]] = []
+    where: dict[tuple[float, float], int] = {}
+    for row in rows:
+        size, free = number(row.get("totalSpace")), number(row.get("freeSpace"))
+        key = (size, free) if size is not None and free is not None else None
+        if key is not None and key in where:
+            groups[where[key]].append(row)
+            continue
+        if key is not None:
+            where[key] = len(groups)
+        groups.append([row])
+    roots: list[tuple[dict[str, Any], int | None]] = []
     for entry in [f for f in folders if isinstance(f, dict)][:MAX_DISKS]:
-        path = entry.get("path")
-        holders = [
-            (len(str(d.get("path"))), n)
-            for n, d in enumerate(raw[:MAX_DISKS], start=1)
-            if isinstance(path, str) and isinstance(d.get("path"), str) and _inside(path, d["path"])
-        ]
-        roots.append(
-            RootFolder(
-                id=whole(entry.get("id")),
-                path=text(kind, "rootfolder.path", path, max_length=200),
-                accessible=flag(entry.get("accessible")),
-                disk=max(holders)[1] if holders else None,
-                **_space(entry.get("totalSpace"), entry.get("freeSpace")),
-            )
+        path, free = entry.get("path"), number(entry.get("freeSpace"))
+        best: tuple[int, int, str] | None = None
+        for index, group in enumerate(groups):
+            for row in group:
+                mount = row.get("path")
+                if isinstance(path, str) and isinstance(mount, str) and _holds(mount, path):
+                    candidate = (len(_folder(mount)), index, _folder(mount))
+                    best = candidate if best is None or candidate[0] > best[0] else best
+        if best is not None and best[2] == "":
+            held = number(groups[best[1]][0].get("freeSpace"))
+            if free is not None and held != free:
+                best = None
+        roots.append((entry, None if best is None else best[1]))
+    holding = {index for _, index in roots if index is not None}
+    disks = [
+        Disk(
+            disk=index + 1,
+            mounts=len(group),
+            paths=[
+                shown
+                for row in group[:MAX_PATHS]
+                if (shown := text(kind, "disk.path", row.get("path"), max_length=200)) is not None
+            ],
+            label=next(
+                (
+                    shown
+                    for row in group
+                    if (shown := text(kind, "disk.label", row.get("label"), max_length=80))
+                ),
+                None,
+            ),
+            holds_root_folder=index in holding,
+            **_space(group[0].get("totalSpace"), group[0].get("freeSpace")),
         )
+        for index, group in enumerate(groups[:MAX_DISKS])
+    ]
+    disks.sort(
+        key=lambda d: (
+            not d.holds_root_folder,
+            -(-1.0 if d.percent_used is None else d.percent_used),
+            d.disk,
+        )
+    )
     return Storage(
         instance=instance,
-        disks=[disk for _, disk in numbered],
-        root_folders=roots,
-        truncated=len(raw) > MAX_DISKS or len(folders) > MAX_DISKS,
+        disks=disks,
+        root_folders=[
+            RootFolder(
+                id=whole(entry.get("id")),
+                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+                accessible=flag(entry.get("accessible")),
+                free_bytes=number(entry.get("freeSpace")),
+                free=readable(number(entry.get("freeSpace"))),
+                disk=None if index is None or index >= MAX_DISKS else index + 1,
+            )
+            for entry, index in roots
+        ],
+        truncated=len(groups) > MAX_DISKS or len(folders) > MAX_DISKS,
+        note=unlisted,
     )

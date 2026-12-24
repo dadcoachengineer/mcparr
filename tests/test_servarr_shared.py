@@ -12,10 +12,10 @@ from mcparr.kinds.servarr import (
     MAX_OFFSET,
     MAX_SCAN,
     SCAN_PAGE,
-    Newest,
     OffsetInput,
     SinceInput,
     filtered_window,
+    history_window,
     moment,
     read_window,
     readable,
@@ -119,31 +119,6 @@ def test_moment_is_a_datetime_in_utc_or_none() -> None:
     assert moment(5) is None
 
 
-def test_newest_keeps_the_window_of_a_list_read_in_any_order() -> None:
-    day = [datetime(2026, 12, d, tzinfo=UTC) for d in range(1, 11)]
-    newest = Newest(offset=2, limit=3)
-    # Read oldest first, as an app's own list is, and with two records on one day.
-    for n, date in enumerate(day, start=1):
-        newest.add(date, n, {"id": n})
-    newest.add(day[9], 99, {"id": 99})
-    assert newest.count == 11
-    assert [r["id"] for r in newest.window()] == [9, 8, 7]
-    # The same day: the higher id is newer, so the order is the same whatever the read order.
-    assert Newest(0, 3).window() == []
-    again = Newest(offset=0, limit=2)
-    for n in (99, 10):
-        again.add(day[9], n, {"id": n})
-    assert [r["id"] for r in again.window()] == [99, 10]
-
-
-def test_newest_puts_a_record_with_no_date_last_and_never_compares_records() -> None:
-    newest = Newest(offset=0, limit=5)
-    newest.add(None, None, {"a": 1})
-    newest.add(None, None, {"b": 2})
-    newest.add(datetime(2026, 1, 1, tzinfo=UTC), True, {"c": 3})
-    assert [list(r) for r in newest.window()] == [["c"], ["b"], ["a"]]
-
-
 def test_the_range_line_names_the_items_only_past_the_first_page() -> None:
     assert shown_range(10, 0) == ""
     assert shown_range(0, 50) == ""
@@ -215,3 +190,93 @@ async def test_a_list_too_long_to_read_whole_is_refused_after_one_request() -> N
 )
 def test_sizes_read_in_binary_units(size: int | None, shown: str | None) -> None:
     assert readable(size) == shown
+
+
+def _history(count: int) -> list[dict[str, Any]]:
+    """History rows newest first, a day apart, ids 1000 down."""
+    return [
+        {"id": 1000 - n, "date": f"2026-12-{20 - n:02d}T07:00:00Z", "seriesId": 7}
+        for n in range(count)
+    ]
+
+
+class App:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+        self.asked: list[tuple[int, int]] = []
+
+    async def fetch(self, page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        self.asked.append((page, size))
+        return self.rows[(page - 1) * size : page * size], len(self.rows)
+
+
+NO = "cannot filter"
+
+
+async def test_history_without_since_keeps_the_apps_own_total() -> None:
+    app = App(_history(15))
+    rows, total = await history_window(app.fetch, 0, 5, since=None, holds=None, cannot_filter=NO)
+    assert ([r["id"] for r in rows], total) == ([1000, 999, 998, 997, 996], 15)
+    assert app.asked == [(1, 5)]
+
+
+async def test_since_with_an_older_row_on_the_page_gives_an_exact_total() -> None:
+    since = datetime(2026, 12, 16, tzinfo=UTC)  # rows 0 to 4 are on or after it
+    rows, total = await history_window(
+        App(_history(15)).fetch, 0, 10, since=since, holds=None, cannot_filter=NO
+    )
+    assert (len(rows), total) == (5, 5)
+    later, total = await history_window(
+        App(_history(15)).fetch, 10, 5, since=since, holds=None, cannot_filter=NO
+    )
+    assert (later, total) == ([], 10)
+
+
+async def test_since_on_a_page_that_reaches_the_end_gives_an_exact_total() -> None:
+    rows, total = await history_window(
+        App(_history(8)).fetch,
+        0,
+        10,
+        since=datetime(2026, 1, 1, tzinfo=UTC),
+        holds=None,
+        cannot_filter=NO,
+    )
+    assert (len(rows), total) == (8, 8)
+
+
+async def test_since_on_a_full_page_of_newer_rows_does_not_count() -> None:
+    rows, total = await history_window(
+        App(_history(15)).fetch,
+        0,
+        5,
+        since=datetime(2026, 1, 1, tzinfo=UTC),
+        holds=None,
+        cannot_filter=NO,
+    )
+    assert (len(rows), total) == (5, None)
+
+
+async def test_rows_of_another_title_mean_the_app_cannot_filter() -> None:
+    rows = [*_history(3), {"id": 1, "date": "2026-12-01T00:00:00Z", "seriesId": 9}]
+    with pytest.raises(ToolError, match="cannot filter"):
+        await history_window(
+            App(rows).fetch,
+            0,
+            10,
+            since=None,
+            holds=lambda row: row.get("seriesId") == 7,
+            cannot_filter=NO,
+        )
+
+
+async def test_the_seam_of_two_pages_never_shows_a_row_twice() -> None:
+    class Moving:
+        async def fetch(self, page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+            # A row is added between the two requests: page 2 starts with page 1's last row.
+            if page == 1:
+                return [{"id": n} for n in range(1, 11)], 30
+            return [{"id": n} for n in range(10, 20)], 30
+
+    rows, _ = await read_window(Moving().fetch, 5, 10)
+    ids = [r["id"] for r in rows]
+    assert len(ids) == len(set(ids))
