@@ -129,25 +129,26 @@ stay as they are, and the result's last check still looks for a held credential 
 
 ### Before you change how text is masked
 
-Read this before writing the code, and go through it again before the PR leaves draft. Each point
-is a mistake that has blocked more than one PR here.
+Run the tools in this order, before the code and again before the PR leaves draft. Each judges
+only what it was given, so read what it lists.
 
-1. **Compare with main, not only with the goal.** Run `uv run python scripts/compare_masking.py`
-   before and after the change. Read "partly fixed" first: each line is a form the change fixes
-   and a neighbouring form it leaves showing. Finish each line, or say in the PR why not. Then
-   fix what is worse or explain it in the PR, look in "still shows" for relatives of what you
-   fix, and add a missing input to `tests/safety/shapes.py`. The tool does not fetch: bring
-   `origin/main` up to date first, or name the base with `--base`.
-2. **Two of a kind means change the approach.** When a second input of the same kind gets past a
-   fix, stop adding patterns, limits or cases. Find a form in which the rule holds for every
-   input: a parser, a union with the older output, a clock.
-3. **Name the yardstick.** Say what each result was compared with, in the words of the
-   requirement. An oracle built from the code under test, or from a changed copy of it, proves
-   nothing. List the kinds of input the test leaves out.
-4. **Break your own code first.** Break each new rule, each limit and each order of passes, one
-   at a time. A break that changes an output needs a test that fails.
-5. **Claim what was measured.** Give the number and what it covers. Don't write "every", "never"
-   or "by construction" in a PR, a docstring or the changelog unless it was shown.
+1. `uv run python scripts/compare_masking.py` (`--base` names the base; it does not fetch). Read
+   "partly fixed" first and finish each line, or say in the PR why not. Add a missing input to
+   `tests/safety/shapes.py`.
+2. `uv run pytest tests/safety/test_hyp_*.py`. Hypothesis makes up texts and shrinks a failure. A
+   new form of link, encoding or value needs a strategy in `tests/safety/hyp_gen.py`. Once, run it
+   long: `MCPARR_HYPOTHESIS_EXAMPLES=100000`.
+3. `uv run python scripts/break_changed_lines.py`. Read each break that no test noticed: a test
+   you lack, or a break that changes nothing.
+
+What no tool does for you:
+
+- **Two of a kind means change the approach.** When a second input of one kind gets past a fix,
+  find a form in which the rule holds for every input (a parser, a union with the older output).
+- **Name the yardstick.** An oracle built from the code under test proves nothing. List the kinds
+  of input the test leaves out.
+- **Claim what was measured.** Give the number and what it covers. No "every", "never" or "by
+  construction" in a PR, a docstring or the changelog unless it was shown.
 
 ## Git and pull requests
 
