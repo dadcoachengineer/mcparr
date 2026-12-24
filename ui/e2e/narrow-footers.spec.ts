@@ -113,9 +113,9 @@ for (const width of WIDTHS) {
       expect(readFileSync(CONFIG, "utf8")).not.toMatch(/narrow/);
     });
 
-    test("Masking and Lookup keep their buttons on the screen", async ({ page }) => {
+    test("Tools and Masking and Lookup keep their buttons on the screen", async ({ page }) => {
       await logIn(page);
-      for (const name of ["Masking", "Lookup"]) {
+      for (const name of ["Tools and Masking", "Lookup"]) {
         await page.getByRole("link", { name }).click();
         await expect(page.getByRole("heading", { name })).toBeAttached();
         await page.getByRole("link", { name }).waitFor();

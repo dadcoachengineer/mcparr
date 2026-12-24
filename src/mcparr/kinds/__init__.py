@@ -9,7 +9,9 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.docker import DOCKER
+from mcparr.kinds.emby import EMBY
 from mcparr.kinds.flaresolverr import FLARESOLVERR
+from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.maintainerr import MAINTAINERR
@@ -47,6 +49,8 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             KOMETA,
             RECYCLARR,
             PLEX,
+            JELLYFIN,
+            EMBY,
             TAUTULLI,
             MAINTAINERR,
             SEERR,

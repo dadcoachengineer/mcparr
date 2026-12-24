@@ -520,3 +520,44 @@ async def test_a_removed_destination_saves_no_place_after_it_is_forgotten(
         await anyio.sleep(0.2)
         assert db.export_cursors("collector") == {}
         running.scope.cancel()
+
+
+class _StopsAfter:
+    """A connection that takes ``sent`` records and then waits, as one to a collector that has
+    stopped reading does, until the call is cancelled."""
+
+    framing = None
+
+    def __init__(self, sent: int) -> None:
+        self._sent = sent
+        self.received: list[bytes] = []
+        self.waiting = anyio.Event()
+
+    async def send(self, data: bytes) -> None:
+        if len(self.received) >= self._sent:
+            self.waiting.set()
+            await anyio.sleep_forever()
+        self.received.append(data)
+
+
+async def test_a_batch_cut_short_by_a_stop_saves_the_place_of_the_last_record_sent(
+    db: Database,
+) -> None:
+    # #449: a stop that cancels the export in the middle of a batch must not leave the place at
+    # the start of it, or the next start sends the same records again.
+    destination = dest(1)
+    add(db, "one", "two", "three")
+    exporter = Exporter(db, lambda: [destination], Health(), hostname="test-host")
+    connection = _StopsAfter(2)
+    cursors = {"app": 0}
+    async with anyio.create_task_group() as group:
+
+        async def batch() -> None:
+            await exporter._batch(destination, connection, ["app"], cursors)  # type: ignore[arg-type]
+
+        group.start_soon(batch)
+        await connection.waiting.wait()
+        group.cancel_scope.cancel()
+    assert len(connection.received) == 2
+    assert cursors == {"app": 2}
+    assert db.export_cursors("collector") == {"app": 2}

@@ -1,0 +1,1321 @@
+"""What Jellyfin and Emby share: the same questions asked of two servers that descend from one.
+
+Each kind has its own request list, header, id pattern and tool names (``jellyfin.py``,
+``emby.py``). This module holds the reads that are the same in kind and differ only in a path, the
+case of a query name or an id's shape, each given by a :class:`Dialect`. A function here never
+sends a request the dialect's list does not name, and the tool that calls it holds only the rules
+the tool names (PRD R1).
+
+Reading items. ``GET /Items?ids=`` and never ``GET /Items/{id}``: in Jellyfin the second can run a
+full metadata refresh from the providers for a person with missing metadata
+(``UserLibraryController.cs``, ``RefreshOnDemandIfNeeded``). Neither server's ``/Items`` is sent a
+user: an API key has none, and the server then reads every library. Jellyfin ignores a query
+parameter it does not know, so a misspelt filter gives the wrong data with a 200. Every name sent is
+one the dialect's source or API description lists (each request's source is in docs/services.md,
+and ``tests/test_kind_jellyfin.py`` and ``tests/test_kind_emby.py`` hold the names), and each
+answer is checked against what
+was asked where that is cheap: the item's id for ``ids``, the types for a type filter, the number
+for a limit.
+
+A parent id. ``parentId`` takes any id and answers with a 200: an id that is no folder lists every
+library's items, and the id of a channel makes Jellyfin ask the channel plugin's remote server and
+write a cache file (``ChannelManager.GetChannelItemsInternal``). So an id is sent as ``parentId``
+only after the server's own list has named it: a library by the libraries' answer (channels
+left out), a collection by a read by ``ids`` that says its type is a box set. A collection's
+members need ``recursive=true`` as well.
+
+Never returned: file and folder paths (an item's or a media source's ``Path``, a library's
+``Locations``), addresses (``RemoteEndPoint``, a server's local and wide-area addresses), device
+names and ids, user ids, avatars, and the activity log's ``Name``, ``Overview`` and
+``ShortOverview``, which write the user, the item and the device into a sentence. Not one of them is
+read into a result. A user is named by the name the server gives it, as for Plex.
+
+Live TV: a session is live if its item is a channel or a program (Jellyfin's ``TvChannel`` and
+``Program`` types: ``BaseItemKind.cs`` says of ``TvChannel`` "Type is overridden"). A live session
+names no progress, as ``plex_sessions`` does not.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
+from typing import Any, Final, Self
+
+import anyio
+from pydantic import Field, PrivateAttr, create_model
+
+from mcparr.kinds.base import HeaderFunction, Probe, ProbeFunction, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    Paged,
+    PagedInput,
+    as_dict,
+    as_list,
+    choose_instance,
+    flag,
+    fold,
+    get_json,
+    number,
+    plain_word,
+    text,
+    when,
+    whole,
+    word,
+)
+from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.rules import RequestRule
+from mcparr.safety.shown import declare
+from mcparr.tools.registry import (
+    BadArguments,
+    NotFound,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+)
+
+MAX_LIBRARIES: Final = 200
+MAX_SESSIONS: Final = 100
+MAX_TASKS: Final = 100
+MAX_MEDIA: Final = 5
+MAX_HISTORY: Final = 100
+ACTIVITY_PAGE: Final = 200
+ACTIVITY_PAGES: Final = 3
+IDS_PER_READ: Final = 50
+CLOSE_SECONDS: Final = 5.0
+TICKS_PER_SECOND: Final = 10_000_000
+
+# What ``jellyfin_recent`` lists, and what ``stack_find`` searches: a film, an episode, an album, a
+# home video; a film, a show, an album, a home video.
+RECENT_TYPES: Final = ("Movie", "Episode", "MusicAlbum", "Video")
+FIND_TYPES: Final = ("Movie", "Series", "MusicAlbum", "Video")
+_ITEM_FIELDS: Final = "ProviderIds,MediaSources,DateCreated"
+
+
+@dataclass(frozen=True)
+class Dialect:
+    """How one of the two servers differs: where the rest of this module asks, and in what form.
+
+    ``param`` is the case a server's own documentation gives its query names in: Jellyfin's
+    OpenAPI description writes ``startIndex`` and Emby's reference ``StartIndex``.
+    """
+
+    kind: str
+    label: str
+    prefix: str
+    pascal: bool
+    libraries_path: str
+    # The list of users, which turns the activity log's user ids into names; None where the
+    # server does not give that list.
+    users_path: str | None
+    item_id: re.Pattern[str]
+    item_id_text: str
+    # An id as the server writes it may be a GUID with dashes: read it without them.
+    guid_ids: bool
+    item_fields: str
+    # The activity log's query as the server documents it, and the entry types that end a play.
+    activity_fixed: Mapping[str, str]
+    stop_types: Mapping[str, str | None]
+    headers: HeaderFunction
+    # One user by the whole number the activity log names them with (Emby's log does not use the
+    # user's id), as a path with a ``{user:int}`` placeholder; None where the log names the id.
+    user_path: str | None = None
+    # How many days the server keeps its activity log by default; None where that is not known.
+    log_days: int | None = None
+
+    def param(self, name: str) -> str:
+        return name[:1].upper() + name[1:] if self.pascal else name
+
+    def path(self, tail: str) -> str:
+        return f"{self.prefix}{tail}"
+
+
+# --- the request list ----------------------------------------------------------------------------
+
+
+def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
+    """The reads both servers answer. Each is a GET, and each is pinned by path and by every query
+    name (PRD R1); ``/Items`` is sent as five rules, each with its own fixed query, so a tool
+    that needs one cannot send another."""
+    q = d.param
+    slim = {q("enableImages"): "false", q("enableUserData"): "false"}
+    return (
+        RequestRule("public", "GET", d.path("/System/Info/Public")),
+        RequestRule("info", "GET", d.path("/System/Info")),
+        RequestRule("libraries", "GET", d.path(d.libraries_path)),
+        RequestRule(
+            "recent",
+            "GET",
+            d.path("/Items"),
+            fixed_query={
+                **slim,
+                q("recursive"): "true",
+                q("sortBy"): "DateCreated",
+                q("sortOrder"): "Descending",
+                q("includeItemTypes"): ",".join(RECENT_TYPES),
+                q("fields"): "DateCreated",
+            },
+            free_query=frozenset({q("limit"), q("parentId")}),
+        ),
+        RequestRule(
+            "item",
+            "GET",
+            d.path("/Items"),
+            fixed_query={**slim, q("recursive"): "true", q("fields"): d.item_fields},
+            free_query=frozenset({q("ids")}),
+        ),
+        RequestRule(
+            "by_ids",
+            "GET",
+            d.path("/Items"),
+            fixed_query={**slim, q("recursive"): "true"},
+            free_query=frozenset({q("ids")}),
+        ),
+        RequestRule(
+            "collections",
+            "GET",
+            d.path("/Items"),
+            fixed_query={
+                **slim,
+                q("recursive"): "true",
+                q("includeItemTypes"): "BoxSet",
+                q("sortBy"): "SortName",
+                q("fields"): "ChildCount,DateCreated",
+            },
+            free_query=frozenset({q("limit")}),
+        ),
+        RequestRule(
+            "collection",
+            "GET",
+            d.path("/Items"),
+            fixed_query={**slim, q("recursive"): "true", q("fields"): "ChildCount"},
+            free_query=frozenset({q("ids")}),
+        ),
+        RequestRule(
+            "collection_items",
+            "GET",
+            d.path("/Items"),
+            fixed_query={**slim, q("recursive"): "true", q("fields"): "DateCreated"},
+            free_query=frozenset({q("parentId"), q("limit")}),
+        ),
+        RequestRule(
+            "titles",
+            "GET",
+            d.path("/Items"),
+            fixed_query={
+                **slim,
+                q("recursive"): "true",
+                q("includeItemTypes"): ",".join(FIND_TYPES),
+            },
+            free_query=frozenset({q("searchTerm"), q("limit")}),
+        ),
+        RequestRule("sessions", "GET", d.path("/Sessions")),
+        RequestRule(
+            "activity",
+            "GET",
+            d.path("/System/ActivityLog/Entries"),
+            fixed_query=dict(d.activity_fixed),
+            free_query=frozenset({q("startIndex"), q("limit")}),
+        ),
+        RequestRule(
+            "tasks",
+            "GET",
+            d.path("/ScheduledTasks"),
+            fixed_query={q("isHidden"): "false"},
+        ),
+        *([RequestRule("users", "GET", d.path(d.users_path))] if d.users_path is not None else []),
+        *([RequestRule("user", "GET", d.path(d.user_path))] if d.user_path is not None else []),
+    )
+
+
+# --- reading answers -----------------------------------------------------------------------------
+
+
+def _rows(value: object, kind: str, instance: str) -> list[dict[str, Any]]:
+    """The objects of a list the app answers as a bare array (Jellyfin's libraries, users and
+    sessions) or as ``{"Items": [...]}`` (Emby's, and every ``/Items`` answer)."""
+    found = value.get("Items") if isinstance(value, dict) else value
+    return [i for i in as_list(found, kind, instance) if isinstance(i, dict)]
+
+
+def _total(value: object, shown: int) -> int:
+    """The total an answer reports, never fewer than it sent."""
+    reported = whole(value.get("TotalRecordCount")) if isinstance(value, dict) else None
+    return max(reported if reported is not None and reported >= 0 else 0, shown)
+
+
+def _id(d: Dialect, value: object) -> str | None:
+    """An item's id as the app writes it, in the form the dialect's pattern allows; else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        value = str(value)
+    if not isinstance(value, str):
+        return None
+    found = value.replace("-", "").lower() if d.guid_ids else value
+    return found if d.item_id.fullmatch(found) else None
+
+
+def _identifier(d: Dialect, value: object) -> str | None:
+    found = _id(d, value)
+    return None if found is None else word(found, max_length=40, identifier=True)
+
+
+def _seconds(ticks: object) -> float | None:
+    count = whole(ticks)
+    return round(count / TICKS_PER_SECOND, 2) if count is not None and count > 0 else None
+
+
+def _positive(value: object) -> int | None:
+    found = whole(value)
+    return found if found is not None and found > 0 else None
+
+
+def _year(value: object) -> int | None:
+    found = whole(value)
+    return found if found is not None and 1 <= found <= 9999 else None
+
+
+# The server's type names, in the words ``plex_*`` tools use for the same things.
+_TYPES: Final = {
+    "movie": "movie",
+    "series": "show",
+    "season": "season",
+    "episode": "episode",
+    "musicartist": "artist",
+    "musicalbum": "album",
+    "audio": "track",
+    "boxset": "collection",
+    "video": "video",
+    "tvchannel": "channel",
+    "livetvchannel": "channel",
+    "program": "program",
+    "livetvprogram": "program",
+    "tvprogram": "program",
+}
+_LIVE: Final = frozenset({"tvchannel", "livetvchannel", "program", "livetvprogram", "tvprogram"})
+_NOT_LIVE: Final = frozenset(
+    {"movie", "episode", "audio", "audiobook", "video", "musicvideo", "trailer", "recording"}
+)
+
+
+def _kind_of(value: object) -> str | None:
+    plain = plain_word(value, max_length=30)
+    return None if plain is None else plain.lower().replace(" ", "")
+
+
+class Item(ToolItem):
+    item_id: str | None = Field(description="The server's id for the item: the item tool takes it")
+    type: str | None = Field(description="movie, show, season, episode, artist, album, track...")
+    title: str | None
+    show: str | None = Field(description="The show or artist, for an episode, season or track")
+    season: int | None
+    episode: int | None
+    year: int | None
+    added: str | None = Field(description="When the server added it (UTC)")
+
+
+def _item(d: Dialect, meta: Mapping[str, Any]) -> Item:
+    kind = _kind_of(meta.get("Type"))
+    numbered = kind in ("episode", "audio")
+    artist = meta.get("AlbumArtist")
+    if not isinstance(artist, str) or not artist:
+        artists = meta.get("Artists")
+        artist = artists[0] if isinstance(artists, list) and artists else None
+    show = meta.get("SeriesName") if kind in ("episode", "season") else None
+    if kind in ("audio", "musicalbum"):
+        show = artist
+    return Item(
+        item_id=_identifier(d, meta.get("Id")),
+        type=word(None if kind is None else _TYPES.get(kind, kind), max_length=30),
+        title=text(d.kind, "item.title", meta.get("Name")),
+        show=text(d.kind, "item.show", show),
+        season=_positive_or_zero(meta.get("ParentIndexNumber"))
+        if numbered
+        else _season(kind, meta),
+        episode=_positive_or_zero(meta.get("IndexNumber")) if numbered else None,
+        year=_year(meta.get("ProductionYear")),
+        added=when(meta.get("DateCreated")),
+    )
+
+
+def _positive_or_zero(value: object) -> int | None:
+    found = whole(value)
+    return found if found is not None and found >= 0 else None
+
+
+def _season(kind: str | None, meta: Mapping[str, Any]) -> int | None:
+    return _positive_or_zero(meta.get("IndexNumber")) if kind == "season" else None
+
+
+def _item_text(item: Item) -> str:
+    number_ = ""
+    if item.type == "episode" and item.season is not None and item.episode is not None:
+        number_ = f" S{item.season:02d}E{item.episode:02d}"
+    title = item.title or "(unknown)"
+    return f"{item.show} -{number_} {title}" if item.show else title
+
+
+class MediaOutput(ToolOutput):
+    """A result that knows which of the two kinds made it, for its text."""
+
+    _service: str = PrivateAttr(default="")
+
+    def made_by(self, d: Dialect) -> Self:
+        self._service = d.kind
+        return self
+
+
+class MediaPage(Paged):
+    _service: str = PrivateAttr(default="")
+
+    def made_by(self, d: Dialect) -> Self:
+        self._service = d.kind
+        return self
+
+
+# --- the probe -----------------------------------------------------------------------------------
+
+
+def probe_for(d: Dialect) -> ProbeFunction:
+    async def probe(client: ServiceClient) -> Probe:
+        """The version from ``/System/Info/Public``, then ``/System/Info``, which needs the key."""
+        public = as_dict(await get_json(client, "public"), d.kind, client.instance)
+        info = as_dict(await get_json(client, "info"), d.kind, client.instance)
+        pending = flag(info.get("HasPendingRestart"))
+        return Probe(
+            version=clean_version(public.get("Version")),
+            note=f"{d.label} has a restart pending" if pending else None,
+        )
+
+    return probe
+
+
+# --- libraries -----------------------------------------------------------------------------------
+
+
+class Library(ToolItem):
+    library_id: str | None = Field(description="The recent tool takes it as library_id")
+    title: str | None
+    type: str | None = Field(description="movies, tvshows, music, boxsets... (null if mixed)")
+    refreshing: bool | None = Field(description="True while the server is scanning it")
+    refresh_percent: float | None
+
+
+class Libraries(MediaOutput):
+    instance: str
+    libraries: list[Library]
+    more_libraries: bool
+
+    def text(self) -> str:
+        lines = [f"{self._service} {self.instance}: {len(self.libraries)} libraries"]
+        lines.extend(
+            f"{lib.library_id or '?'}: {lib.title or '?'} ({lib.type or '?'})"
+            for lib in self.libraries
+        )
+        return "\n".join(lines)
+
+
+def _library(d: Dialect, folder: Mapping[str, Any]) -> Library:
+    status = folder.get("RefreshStatus")
+    progress = number(folder.get("RefreshProgress"))
+    return Library(
+        library_id=_identifier(d, folder.get("ItemId")),
+        title=text(d.kind, "library.title", folder.get("Name"), max_length=100),
+        type=word(folder.get("CollectionType"), max_length=30),
+        refreshing=None if not isinstance(status, str) else status == "Active",
+        refresh_percent=round(progress, 1)
+        if progress is not None and 0 <= progress <= 100
+        else None,
+    )
+
+
+def _folders(d: Dialect, answer: object, instance: str) -> list[dict[str, Any]]:
+    """The libraries an answer lists, without a channel library: a channel's id as a parent makes
+    the server ask the channel plugin's remote server (PRD R1), so none is offered or used."""
+    return [
+        f
+        for f in _rows(answer, d.kind, instance)
+        if _kind_of(f.get("CollectionType")) != "channels"
+    ]
+
+
+async def libraries(d: Dialect, context: ToolContext, arguments: InstanceInput) -> Libraries:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    client = context.client(instance)
+    try:
+        folders = _folders(d, await get_json(client, "libraries"), instance)
+    finally:
+        await client.aclose()
+    return Libraries(
+        instance=instance,
+        libraries=[_library(d, f) for f in folders[:MAX_LIBRARIES]],
+        more_libraries=len(folders) > MAX_LIBRARIES,
+    ).made_by(d)
+
+
+# --- the titles of recently added items, and the search for stack_find ---------------------------
+
+
+def _checked_types(
+    d: Dialect, items: Sequence[Mapping[str, Any]], allowed: Sequence[str], instance: str
+) -> None:
+    """Refuse an answer holding an item of a type that was not asked for: the server then ignored
+    the type filter (Jellyfin ignores a query name it does not know), and what came is not what the
+    question was."""
+    wanted = {t.lower() for t in allowed}
+    for meta in items:
+        if _kind_of(meta.get("Type")) not in wanted:
+            raise UnexpectedAnswer(
+                f"{d.kind} instance {instance!r}: the answer holds an item of a type that was "
+                "not asked for, so the server did not apply the filter"
+            )
+
+
+class RecentInput(PagedInput):
+    library_id: str | None = None
+
+
+class Recent(MediaPage):
+    items_field = "items"
+
+    library_id: str | None
+    items: list[Item]
+
+    def text(self) -> str:
+        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} recently added"]
+        lines.extend(f"{i.added or '?'}: {_item_text(i)} ({i.type or '?'})" for i in self.items)
+        return "\n".join(lines)
+
+
+async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Recent:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    query: dict[str, str | int] = {d.param("limit"): arguments.limit}
+    wanted = None if arguments.library_id is None else _scoped(d, arguments.library_id)
+    client = context.client(instance)
+    try:
+        if wanted is not None:
+            # Only an id the server's own list of libraries names is sent as a parent.
+            named = _folders(d, await get_json(client, "libraries"), instance)
+            if wanted not in {_id(d, f.get("ItemId")) for f in named}:
+                raise NotFound(
+                    f"{d.kind} instance {instance!r}: no library with that id; "
+                    f"{d.kind}_libraries lists them"
+                )
+            query[d.param("parentId")] = wanted
+        answer = await get_json(client, "recent", query=query)
+    finally:
+        await client.aclose()
+    rows = _rows(answer, d.kind, instance)
+    _checked_types(d, rows, RECENT_TYPES, instance)
+    items = [_item(d, m) for m in rows[: arguments.limit]]
+    total = _total(answer, len(rows))
+    return Recent(
+        instance=instance,
+        library_id=arguments.library_id,
+        total=total,
+        returned=len(items),
+        truncated=total > len(items),
+        items=items,
+    ).made_by(d)
+
+
+def _scoped(d: Dialect, value: str) -> str:
+    """An id from a tool's argument, in the form the dialect writes ids in, or an error."""
+    found = _id(d, value)
+    if found is None:
+        raise BadArguments(f"an id is {d.item_id_text}")
+    return found
+
+
+def _holds(meta: Mapping[str, Any], wanted: str) -> bool:
+    name = meta.get("Name")
+    return isinstance(name, str) and wanted in fold(name)
+
+
+async def find_titles(
+    d: Dialect, context: ToolContext, instance: str, wanted: str, limit: int
+) -> tuple[list[Item], bool]:
+    """Movies, shows and albums whose title holds ``wanted``, and whether there were more.
+
+    The server searches (from Jellyfin 12 through any search plugin the operator installed, and
+    otherwise its own database); every item is checked again here for its type and its title.
+    """
+    folded = fold(wanted)
+    client = context.client(instance)
+    try:
+        answer = await get_json(
+            client, "titles", query={d.param("searchTerm"): wanted, d.param("limit"): limit}
+        )
+    finally:
+        with anyio.move_on_after(CLOSE_SECONDS, shield=True):
+            await client.aclose()
+    rows = _rows(answer, d.kind, instance)
+    _checked_types(d, rows, FIND_TYPES, instance)
+    found = [_item(d, m) for m in rows[:limit] if _holds(m, folded)]
+    # Titles dropped by the second check are not "more": the server sent them.
+    return found, _total(answer, len(rows)) > min(len(rows), limit)
+
+
+# --- one item ------------------------------------------------------------------------------------
+
+
+class ItemInput(InstanceInput):
+    item_id: str
+
+
+class MediaVersion(ToolItem):
+    """One version of an item's media, as the server's database has it; never its file's path."""
+
+    duration_seconds: float | None = Field(description="Its running time")
+    size_bytes: int | None
+    container: str | None
+    bitrate: int | None = Field(description="Its overall bitrate, in kbit/s")
+    video_codec: str | None
+    width: int | None
+    height: int | None
+    video_bitrate: int | None = Field(description="The video stream's bitrate, in kbit/s")
+    video_frame_rate: float | None = Field(description="The video stream's frames per second")
+
+
+def _kbps(value: object) -> int | None:
+    found = _positive(value)
+    return None if found is None else max(1, found // 1000)
+
+
+def _video_stream(source: Mapping[str, Any]) -> Mapping[str, Any]:
+    streams = source.get("MediaStreams")
+    if isinstance(streams, list):
+        for stream in streams:
+            if isinstance(stream, dict) and plain_word(stream.get("Type")) == "Video":
+                return stream
+    return {}
+
+
+def _media(source: Mapping[str, Any]) -> MediaVersion:
+    stream = _video_stream(source)
+    rate = number(stream.get("RealFrameRate", stream.get("AverageFrameRate")))
+    return MediaVersion(
+        duration_seconds=_seconds(source.get("RunTimeTicks")),
+        size_bytes=_positive(source.get("Size")),
+        container=word(source.get("Container"), max_length=30),
+        bitrate=_kbps(source.get("Bitrate")),
+        video_codec=word(stream.get("Codec"), max_length=20),
+        width=_positive(stream.get("Width")),
+        height=_positive(stream.get("Height")),
+        video_bitrate=_kbps(stream.get("BitRate")),
+        video_frame_rate=round(rate, 3) if rate is not None and 0 < rate < 1000 else None,
+    )
+
+
+_EXTERNAL: Final = (("Imdb", "imdb"), ("Tmdb", "tmdb"), ("Tvdb", "tvdb"))
+_EXTERNAL_VALUE: Final = re.compile(r"[A-Za-z0-9._-]{1,40}")
+
+
+def _external_ids(meta: Mapping[str, Any]) -> list[str]:
+    """imdb://, tmdb:// and tvdb:// ids, in the form ``plex_item`` gives them."""
+    provided = meta.get("ProviderIds")
+    if not isinstance(provided, dict):
+        return []
+    lowered = {k.lower(): v for k, v in provided.items() if isinstance(k, str)}
+    found = []
+    for key, scheme in _EXTERNAL:
+        value = lowered.get(key.lower())
+        if isinstance(value, str) and _EXTERNAL_VALUE.fullmatch(value):
+            found.append(f"{scheme}://{value}")
+    return found
+
+
+class ItemDetail(MediaOutput):
+    instance: str
+    item: Item
+    external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
+    media: list[MediaVersion] = Field(
+        description="Each version of its media (an episode or film may have several): running "
+        "time, size, codec, size in pixels and bitrates"
+    )
+
+    def text(self) -> str:
+        return (
+            f"{self._service} {self.instance}: {_item_text(self.item)} ({self.item.type or '?'}): "
+            f"{', '.join(self.external_ids) or 'no external ids'}"
+        )
+
+
+async def item(d: Dialect, context: ToolContext, arguments: ItemInput) -> ItemDetail:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    wanted = _scoped(d, arguments.item_id)
+    client = context.client(instance)
+    try:
+        answer = await get_json(client, "item", query={d.param("ids"): wanted})
+    finally:
+        await client.aclose()
+    found = [m for m in _rows(answer, d.kind, instance) if _id(d, m.get("Id")) == wanted]
+    if not found:
+        raise NotFound(f"{d.kind} instance {instance!r}: no item with that id")
+    meta = found[0]
+    sources = meta.get("MediaSources")
+    versions = [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
+    return ItemDetail(
+        instance=instance,
+        item=_item(d, meta),
+        external_ids=_external_ids(meta),
+        media=[_media(s) for s in versions[:MAX_MEDIA]],
+    ).made_by(d)
+
+
+# --- collections ---------------------------------------------------------------------------------
+
+
+class Collection(ToolItem):
+    collection_id: str | None = Field(description="The collection tool takes it")
+    title: str | None
+    items: int | None = Field(description="How many items it holds")
+    added: str | None
+
+
+class Collections(MediaPage):
+    items_field = "collections"
+
+    collections: list[Collection]
+
+    def text(self) -> str:
+        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} collections"]
+        lines.extend(
+            f"{c.collection_id or '?'}: {c.title or '?'} "
+            f"({c.items if c.items is not None else '?'} items)"
+            for c in self.collections
+        )
+        return "\n".join(lines)
+
+
+async def collections(d: Dialect, context: ToolContext, arguments: PagedInput) -> Collections:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    client = context.client(instance)
+    try:
+        answer = await get_json(client, "collections", query={d.param("limit"): arguments.limit})
+    finally:
+        await client.aclose()
+    rows = _rows(answer, d.kind, instance)
+    _checked_types(d, rows, ("BoxSet",), instance)
+    found = [
+        Collection(
+            collection_id=_identifier(d, m.get("Id")),
+            title=text(d.kind, "collection.title", m.get("Name")),
+            items=_positive_or_zero(m.get("ChildCount")),
+            added=when(m.get("DateCreated")),
+        )
+        for m in rows[: arguments.limit]
+    ]
+    total = _total(answer, len(rows))
+    return Collections(
+        instance=instance,
+        total=total,
+        returned=len(found),
+        truncated=total > len(found),
+        collections=found,
+    ).made_by(d)
+
+
+class CollectionInput(PagedInput):
+    collection_id: str
+
+
+class CollectionItems(MediaPage):
+    items_field = "items"
+
+    collection_id: str
+    items: list[Item]
+
+    def text(self) -> str:
+        lines = [
+            f"{self._service} {self.instance}: {self.returned} of {self.total} in collection "
+            f"{self.collection_id}"
+        ]
+        lines.extend(
+            f"{i.item_id or '?'}: {_item_text(i)} ({i.type or '?'}, {i.year or '?'})"
+            for i in self.items
+        )
+        return "\n".join(lines)
+
+
+async def collection(
+    d: Dialect, context: ToolContext, arguments: CollectionInput
+) -> CollectionItems:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    wanted = _scoped(d, arguments.collection_id)
+    client = context.client(instance)
+    try:
+        parent = await get_json(client, "collection", query={d.param("ids"): wanted})
+        found = [m for m in _rows(parent, d.kind, instance) if _id(d, m.get("Id")) == wanted]
+        if not found:
+            raise NotFound(f"{d.kind} instance {instance!r}: no collection with that id")
+        if _kind_of(found[0].get("Type")) != "boxset":
+            raise BadArguments(f"{d.kind} instance {instance!r}: that id is not a collection")
+        promised = _positive_or_zero(found[0].get("ChildCount"))
+        answer = await get_json(
+            client,
+            "collection_items",
+            query={d.param("parentId"): wanted, d.param("limit"): arguments.limit},
+        )
+    finally:
+        await client.aclose()
+    rows = _rows(answer, d.kind, instance)
+    if promised and not rows:
+        raise UnexpectedAnswer(
+            f"{d.kind} instance {instance!r}: the collection says it holds {promised} items "
+            "and the server listed none"
+        )
+    members = [_item(d, m) for m in rows[: arguments.limit]]
+    total = _total(answer, len(rows))
+    return CollectionItems(
+        instance=instance,
+        collection_id=wanted,
+        total=total,
+        returned=len(members),
+        truncated=total > len(members),
+        items=members,
+    ).made_by(d)
+
+
+# --- sessions ------------------------------------------------------------------------------------
+
+
+class Session(ToolItem):
+    user: str | None = Field(description="The user's name on the server")
+    item: Item
+    state: str | None = Field(description="playing or paused")
+    progress_percent: float | None
+    transcoding: bool = Field(description="True if the server is transcoding it")
+    play_method: str | None = Field(description="DirectPlay, DirectStream or Transcode")
+    product: str | None = Field(description="The app playing it")
+    live: bool | None = Field(
+        description="True for live TV, False for a type that is not, None if the type is unknown"
+    )
+
+
+class Sessions(MediaOutput):
+    instance: str
+    count: int
+    live_count: int = Field(description="Sessions of live TV, of all, not only those shown")
+    live_unknown: int = Field(description="Sessions whose item has no type the server gives")
+    sessions: list[Session]
+    more_sessions: bool
+
+    def text(self) -> str:
+        live = f" ({self.live_count} live)" if self.live_count else ""
+        lines = [f"{self._service} {self.instance}: {self.count} sessions{live}"]
+        for s in self.sessions:
+            progress = "?%" if s.progress_percent is None else f"{s.progress_percent:.0f}%"
+            if s.live:
+                progress = "live"
+            lines.append(
+                f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}"
+                + (", transcoding)" if s.transcoding else ")")
+            )
+        return "\n".join(lines)
+
+
+def _live(playing: Mapping[str, Any]) -> bool | None:
+    kind = _kind_of(playing.get("Type"))
+    if kind in _LIVE:
+        return True
+    return False if kind in _NOT_LIVE or kind in _TYPES else None
+
+
+def _progress(position: object, duration: object) -> float | None:
+    at, total = whole(position), whole(duration)
+    if at is None or at < 0 or not total or total < 0 or at > total:
+        return None
+    return round(100 * at / total, 1)
+
+
+def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -> Session:
+    state = entry.get("PlayState")
+    play = state if isinstance(state, dict) else {}
+    method = word(play.get("PlayMethod"), max_length=20)
+    live = _live(playing)
+    paused = flag(play.get("IsPaused"))
+    transcoding = (
+        method == "Transcode"
+        if method is not None
+        else isinstance(entry.get("TranscodingInfo"), dict)
+    )
+    return Session(
+        user=text(d.kind, "session.user", entry.get("UserName"), max_length=100),
+        item=_item(d, playing),
+        state=None if paused is None else "paused" if paused else "playing",
+        progress_percent=(
+            None if live else _progress(play.get("PositionTicks"), playing.get("RunTimeTicks"))
+        ),
+        transcoding=transcoding,
+        play_method=method,
+        product=text(d.kind, "session.product", entry.get("Client"), max_length=100),
+        live=live,
+    )
+
+
+async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -> Sessions:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    client = context.client(instance)
+    try:
+        entries = _rows(await get_json(client, "sessions"), d.kind, instance)
+    finally:
+        await client.aclose()
+    playing = [
+        (e, e["NowPlayingItem"]) for e in entries if isinstance(e.get("NowPlayingItem"), dict)
+    ]
+    marks = [_live(p) for _, p in playing]
+    declare(ValueKind.DISPLAY_NAME, (e.get("UserName") for e, _ in playing))
+    return Sessions(
+        instance=instance,
+        count=len(playing),
+        live_count=marks.count(True),
+        live_unknown=marks.count(None),
+        sessions=[_session(d, e, p) for e, p in playing[:MAX_SESSIONS]],
+        more_sessions=len(playing) > MAX_SESSIONS,
+    ).made_by(d)
+
+
+# --- history -------------------------------------------------------------------------------------
+
+
+class HistoryInput(InstanceInput):
+    limit: int = Field(default=25, ge=1, le=MAX_HISTORY, description="Most plays (1 to 100)")
+
+
+class Play(ToolItem):
+    date: str | None = Field(description="When the play stopped (UTC)")
+    user: str | None = Field(description="The user's name on the server")
+    media_type: str | None = Field(description="video or audio, where the log says")
+    item: Item | None = Field(description="What was played; null if the log does not name it")
+
+
+class History(MediaPage):
+    items_field = "items"
+
+    scanned: int = Field(description="Log entries read, newest first, of every kind")
+    oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")
+    log_days: int | None = Field(
+        description="How many days the app keeps its log by default; null where that is not "
+        "known. An administrator may have set another number"
+    )
+    names_unread: int = Field(
+        description="Plays whose user's name was not read because the call reads at most 25 "
+        "users by name (a user the server no longer has is not counted)"
+    )
+    items: list[Play]
+
+    def text(self) -> str:
+        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} stops"]
+        for p in self.items:
+            what = _item_text(p.item) if p.item is not None else "(item not named)"
+            lines.append(f"{p.date or '?'}: {p.user or '?'} stopped {what}")
+        keeps = (
+            f"keeps {self.log_days} days of log by default"
+            if self.log_days is not None
+            else "how long it keeps its log is not known"
+        )
+        lines.append(
+            f"Read {self.scanned} log entries back to {self.oldest_entry or '?'}; the app {keeps}. "
+            "Every stop is logged, also one after a few seconds."
+        )
+        if self.names_unread:
+            lines.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class _Stop:
+    date: str | None
+    user: str | None
+    item: str | None
+    media_type: str | None
+
+
+def _moment(value: str | None) -> datetime:
+    """A time ``when()`` wrote, to compare as a time (its fraction may have any length)."""
+    try:
+        return datetime.fromisoformat(value) if value else _EPOCH
+    except ValueError:
+        return _EPOCH
+
+
+_EPOCH: Final = datetime.min.replace(tzinfo=UTC)
+
+
+def _stop(d: Dialect, entry: Mapping[str, Any]) -> _Stop | None:
+    kind = entry.get("Type")
+    if not isinstance(kind, str) or kind not in d.stop_types:
+        return None
+    user = entry.get("UserId")
+    if isinstance(user, int) and not isinstance(user, bool) and user > 0:
+        user = str(user)
+    if not isinstance(user, str) or not user.replace("-", "").strip("0"):
+        return None
+    return _Stop(
+        date=when(entry.get("Date")),
+        user=user.replace("-", "").lower(),
+        item=_id(d, entry.get("ItemId")),
+        media_type=d.stop_types[kind],
+    )
+
+
+MAX_USERS: Final = 25
+
+
+def _is_number(user: str) -> bool:
+    return user.isascii() and user.isdigit() and len(user) <= 12
+
+
+async def _names(
+    d: Dialect, client: ServiceClient, instance: str, users: Sequence[str]
+) -> tuple[dict[str, str], set[str]]:
+    """The names of the users the log names, never a user's other fields. A user the log names
+    with a whole number is read by that number (at most :data:`MAX_USERS` of them, and one the
+    server no longer has has no name); any other id is looked up in the one list of users. The
+    second value is the users that were not read because of the cap."""
+    names: dict[str, str] = {}
+    unread: set[str] = set()
+    distinct = list(dict.fromkeys(users))
+    if d.user_path is not None:
+        numbered = [u for u in distinct if _is_number(u)]
+        unread = set(numbered[MAX_USERS:])
+        for user in numbered[:MAX_USERS]:
+            try:
+                answer = as_dict(
+                    await get_json(client, "user", path={"user": int(user)}), d.kind, instance
+                )
+            except ServiceError as error:
+                if error.status == 404:
+                    continue
+                raise
+            if isinstance(answer.get("Name"), str):
+                names[user] = answer["Name"]
+    others = [u for u in distinct if not (d.user_path is not None and _is_number(u))]
+    if others and d.users_path is not None:
+        for entry in _rows(await get_json(client, "users"), d.kind, instance):
+            key, name = entry.get("Id"), entry.get("Name")
+            if isinstance(key, str) and isinstance(name, str):
+                names[key.replace("-", "").lower()] = name
+    return names, unread
+
+
+async def _played(
+    d: Dialect, client: ServiceClient, instance: str, ids: Sequence[str]
+) -> dict[str, Mapping[str, Any]]:
+    """The items the log names, by id: ``ids`` in reads of at most :data:`IDS_PER_READ`. An item
+    the answer holds that was not asked for is left out."""
+    found: dict[str, Mapping[str, Any]] = {}
+    for start in range(0, len(ids), IDS_PER_READ):
+        chunk = ids[start : start + IDS_PER_READ]
+        answer = await get_json(client, "by_ids", query={d.param("ids"): ",".join(chunk)})
+        for meta in _rows(answer, d.kind, instance):
+            key = _id(d, meta.get("Id"))
+            if key in chunk and key is not None:
+                found[key] = meta
+    return found
+
+
+async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> History:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    stops: list[_Stop] = []
+    scanned, logged = 0, 0
+    seen: set[str] = set()
+    oldest: str | None = None
+    received = 0
+    client = context.client(instance)
+    try:
+        for _ in range(ACTIVITY_PAGES):
+            answer = await get_json(
+                client,
+                "activity",
+                query={
+                    d.param("limit"): ACTIVITY_PAGE,
+                    # Where the last page ended, not a multiple of the page: a server may send
+                    # fewer rows than asked for (Jellyfin 12.4 did) with more behind them.
+                    d.param("startIndex"): received,
+                },
+            )
+            rows = _rows(answer, d.kind, instance)
+            received += len(rows)
+            fresh: list[dict[str, Any]] = []
+            for entry in rows:
+                # A page may repeat an entry that a newer one pushed down: it counts once.
+                key = entry.get("Id")
+                if isinstance(key, (int, str)) and not isinstance(key, bool):
+                    if str(key) in seen:
+                        continue
+                    seen.add(str(key))
+                fresh.append(entry)
+            entries = fresh
+            for entry in entries:
+                logged_at = when(entry.get("Date"))
+                if logged_at is not None and (
+                    oldest is None or _moment(logged_at) < _moment(oldest)
+                ):
+                    oldest = logged_at
+            scanned += len(entries)
+            logged = _total(answer, received)
+            stops.extend(s for s in (_stop(d, e) for e in entries) if s is not None)
+            if not rows or received >= logged or len(stops) >= arguments.limit:
+                break
+        stops.sort(key=lambda s: _moment(s.date), reverse=True)
+        shown = stops[: arguments.limit]
+        names, unread = (
+            await _names(d, client, instance, [s.user for s in shown if s.user])
+            if shown
+            else ({}, set())
+        )
+        ids = list(dict.fromkeys(s.item for s in shown if s.item is not None))
+        items = await _played(d, client, instance, ids) if ids else {}
+    finally:
+        await client.aclose()
+    declare(ValueKind.DISPLAY_NAME, (names.get(s.user or "") for s in shown))
+    plays = [
+        Play(
+            date=s.date,
+            user=text(d.kind, "play.user", names.get(s.user or ""), max_length=100),
+            media_type=word(s.media_type, max_length=10),
+            item=_item(d, items[s.item]) if s.item in items else None,
+        )
+        for s in shown
+    ]
+    return History(
+        instance=instance,
+        total=len(stops),
+        returned=len(plays),
+        truncated=len(stops) > len(plays) or received < logged,
+        scanned=scanned,
+        oldest_entry=oldest,
+        log_days=d.log_days,
+        names_unread=sum(1 for s in shown if s.user in unread),
+        items=plays,
+    ).made_by(d)
+
+
+# --- tasks ---------------------------------------------------------------------------------------
+
+
+class Task(ToolItem):
+    name: str | None
+    key: str | None
+    category: str | None
+    state: str | None = Field(description="Idle, Running or Cancelling")
+    progress_percent: float | None
+    last_status: str | None = Field(description="Completed, Failed, Cancelled or Aborted")
+    last_ended: str | None = Field(description="When it last ended (UTC)")
+
+
+class Tasks(MediaPage):
+    items_field = "tasks"
+
+    tasks: list[Task]
+
+    def text(self) -> str:
+        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} tasks"]
+        lines.extend(
+            f"{t.name or '?'}: {t.state or '?'}, last {t.last_status or 'never run'}"
+            f"{' ' + t.last_ended if t.last_ended else ''}"
+            for t in self.tasks
+        )
+        return "\n".join(lines)
+
+
+def _task(d: Dialect, meta: Mapping[str, Any]) -> Task:
+    last = meta.get("LastExecutionResult")
+    result = last if isinstance(last, dict) else {}
+    progress = number(meta.get("CurrentProgressPercentage"))
+    return Task(
+        name=text(d.kind, "task.name", meta.get("Name"), max_length=100),
+        key=word(meta.get("Key"), max_length=60),
+        category=text(d.kind, "task.category", meta.get("Category"), max_length=100),
+        state=word(meta.get("State"), max_length=20),
+        progress_percent=round(progress, 1)
+        if progress is not None and 0 <= progress <= 100
+        else None,
+        last_status=word(result.get("Status"), max_length=20),
+        last_ended=when(result.get("EndTimeUtc")),
+    )
+
+
+async def tasks(d: Dialect, context: ToolContext, arguments: PagedInput) -> Tasks:
+    instance = choose_instance(context, d.kind, arguments.instance)
+    client = context.client(instance)
+    try:
+        rows = _rows(await get_json(client, "tasks"), d.kind, instance)
+    finally:
+        await client.aclose()
+    # The filter is in the request; one that came all the same is a hidden task: left out.
+    visible = [t for t in rows if t.get("IsHidden") is not True]
+    found = [_task(d, t) for t in visible[: arguments.limit]]
+    return Tasks(
+        instance=instance,
+        total=len(visible),
+        returned=len(found),
+        truncated=len(visible) > len(found),
+        tasks=found,
+    ).made_by(d)
+
+
+# --- the tools -----------------------------------------------------------------------------------
+
+
+def inputs(d: Dialect) -> tuple[type[ItemInput], type[RecentInput], type[CollectionInput]]:
+    """The tools' input models for ``d``: each takes an id as the dialect writes ids."""
+    pattern = f"^{d.item_id.pattern}$"
+    required: Any = (str, Field(pattern=pattern, max_length=40, description=d.item_id_text))
+    optional: Any = (
+        str | None,
+        Field(default=None, pattern=pattern, max_length=40, description=d.item_id_text),
+    )
+    return (
+        create_model(f"{d.label}ItemInput", __base__=ItemInput, item_id=required),
+        create_model(f"{d.label}RecentInput", __base__=RecentInput, library_id=optional),
+        create_model(f"{d.label}CollectionInput", __base__=CollectionInput, collection_id=required),
+    )
+
+
+def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSpec, ...]:
+    """The eight tools of a kind, named ``<kind>_<thing>``. ``extra`` adds a sentence to the
+    description of the tool it is named for, where that server differs."""
+    notes = extra or {}
+    item_input, recent_input, collection_input = inputs(d)
+
+    def described(name: str, base: str) -> str:
+        return f"{base} {notes[name]}" if name in notes else base
+
+    label, kind = d.label, d.kind
+    return (
+        ToolSpec(
+            name=f"{kind}_libraries",
+            title=f"{label} libraries",
+            description=described(
+                "libraries",
+                f"{label}'s libraries: each one's id (for {kind}_recent), name, type and whether "
+                "it is being scanned. No folder paths.",
+            ),
+            service=kind,
+            input_model=InstanceInput,
+            output_model=Libraries,
+            run=partial(libraries, d),
+            requests=("libraries",),
+        ),
+        ToolSpec(
+            name=f"{kind}_recent",
+            title=f"{label} recently added",
+            description=described(
+                "recent",
+                f"What {label} added most recently (films, episodes, albums and home videos), "
+                f"newest first, from all libraries or one (an id {kind}_libraries lists): each "
+                f"item's id (for {kind}_item), title, show, season and episode, and when it "
+                "was added.",
+            ),
+            service=kind,
+            input_model=recent_input,
+            output_model=Recent,
+            run=partial(recent, d),
+            requests=("libraries", "recent"),
+        ),
+        ToolSpec(
+            name=f"{kind}_item",
+            title=f"{label} item",
+            description=described(
+                "item",
+                f"One {label} item by id: its title, type, year, external ids and, for each "
+                "version of its media, running time, size, container, video codec, size in "
+                "pixels and bitrates. Read from the database without a refresh; no file paths.",
+            ),
+            service=kind,
+            input_model=item_input,
+            output_model=ItemDetail,
+            run=partial(item, d),
+            requests=("item",),
+        ),
+        ToolSpec(
+            name=f"{kind}_collections",
+            title=f"{label} collections",
+            description=described(
+                "collections",
+                f"{label}'s collections (box sets): each one's id (for {kind}_collection), "
+                "title and how many items it holds.",
+            ),
+            service=kind,
+            input_model=PagedInput,
+            output_model=Collections,
+            run=partial(collections, d),
+            requests=("collections",),
+        ),
+        ToolSpec(
+            name=f"{kind}_collection",
+            title=f"{label} collection",
+            description=described(
+                "collection",
+                f"The items in one {label} collection, by its id: each one's id, type, title, "
+                "show, season and episode, and year. No file paths.",
+            ),
+            service=kind,
+            input_model=collection_input,
+            output_model=CollectionItems,
+            run=partial(collection, d),
+            requests=("collection", "collection_items"),
+        ),
+        ToolSpec(
+            name=f"{kind}_sessions",
+            title=f"{label} sessions",
+            description=described(
+                "sessions",
+                f"What {label} is playing now: for each session the user's name, the item, "
+                "paused or playing, progress, how it is played (direct or transcoded), the app, "
+                "and whether it is live TV, with a count of live sessions. A live session has "
+                "no progress. No addresses, device names or user ids. For the live TV side, pair "
+                "it with threadfin_status.",
+            ),
+            service=kind,
+            input_model=InstanceInput,
+            output_model=Sessions,
+            run=partial(sessions, d),
+            requests=("sessions",),
+        ),
+        ToolSpec(
+            name=f"{kind}_history",
+            title=f"{label} history",
+            description=described(
+                "history",
+                f"Who stopped playing what on {label}, newest first, from its activity log: "
+                "when, the user's name, the kind of play and the item. The log has every stop, "
+                "also one after a few seconds, so a stop is not a play watched to its end. The "
+                "answer "
+                "says how far back the log reached and how long the app keeps it. The log's own "
+                "sentences, which name the device, are never read.",
+            ),
+            service=kind,
+            input_model=HistoryInput,
+            output_model=History,
+            run=partial(history, d),
+            requests=(
+                "activity",
+                *(("users",) if d.users_path is not None else ()),
+                *(("user",) if d.user_path is not None else ()),
+                "by_ids",
+            ),
+        ),
+        ToolSpec(
+            name=f"{kind}_tasks",
+            title=f"{label} scheduled tasks",
+            description=described(
+                "tasks",
+                f"{label}'s scheduled tasks (library scans, cleanups): each one's name, key, "
+                "category, whether it is running and how far it has got, and how and when it "
+                "last ended. Error text is never returned.",
+            ),
+            service=kind,
+            input_model=PagedInput,
+            output_model=Tasks,
+            run=partial(tasks, d),
+            requests=("tasks",),
+        ),
+    )
