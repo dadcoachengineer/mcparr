@@ -405,6 +405,12 @@ class _Values:
             self.add(host_literals(name))
             if len(name.strip()) >= _MIN_NAME:
                 self.add([masker.Literal(name.strip(), masker.Category.ADDRESS)])
+            # SABnzbd's own keyword for a server is ``host:port`` (``init_server``), and its
+            # sentences write the host alone: the host part is declared too, even of one word.
+            kept = _KEYWORD_PORT.fullmatch(name.strip())
+            if kept is not None and len(kept.group(1)) >= _MIN_NAME:
+                self.add(host_literals(kept.group(1)))
+                self.add([masker.Literal(kept.group(1), masker.Category.ADDRESS)])
 
     def address(self, value: object) -> None:
         if isinstance(value, str) and value.strip():
@@ -497,11 +503,14 @@ def _release_name(run: str) -> bool:
 _PORT_AFTER: Final = re.compile(r":[0-9]{1,5}(?![0-9A-Za-z])")
 
 
-def _hide_hosts(*, keep_releases: bool) -> Callable[[str], str]:
+def _hide_hosts(
+    *, keep_releases: bool, known: frozenset[str] = frozenset()
+) -> Callable[[str], str]:
     """The pass of a text that may hold a news server's host in a sentence in any language: each
     word in the form of a host name (labels joined by dots, the last of letters), with or without
     a port, in brackets, quotes or parentheses, is masked. With ``keep_releases``, a word that is a
-    release's name (:func:`_release_name`) is not: warnings and failures name releases too. Where
+    release's name (:func:`_release_name`) or one of ``known`` (the names of the jobs the call has
+    read) is not: warnings and failures name releases too. Where
     the operator shows addresses, nothing is."""
 
     def then(masked: str) -> str:
@@ -510,10 +519,12 @@ def _hide_hosts(*, keep_releases: bool) -> Callable[[str], str]:
         pieces: list[str] = []
         done = 0
         for found in _names._HOST.finditer(masked):
-            if found.start() < done:
-                continue
             run = _names._RUN.match(masked, found.start())
-            if keep_releases and run is not None and _release_name(run.group()):
+            if (
+                keep_releases
+                and run is not None
+                and (run.group() in known or _release_name(run.group()))
+            ):
                 pieces.append(masked[done : run.end()])
                 done = run.end()
                 continue
@@ -556,6 +567,7 @@ _HOST_SENTENCES: Final = (
     re.compile(r"\b\d{1,6}@([^\s@:]{1,255}): Received unknown status code"),
 )
 _MIN_NAME: Final = 3
+_KEYWORD_PORT: Final = re.compile(r"([^:\s]{1,255}):[0-9]{1,5}")
 
 
 def unlink(value: object) -> tuple[object, list[str]]:
@@ -574,7 +586,12 @@ def unlink(value: object) -> tuple[object, list[str]]:
 
 
 def _message(
-    field: str, value: object, declared: masker.Declared | None, *, about_a_server: bool = False
+    field: str,
+    value: object,
+    declared: masker.Declared | None,
+    *,
+    about_a_server: bool = False,
+    known: frozenset[str] = frozenset(),
 ) -> str | None:
     """A message of the app (a failure, a warning, a server's complaint): no link in it, then
     masked with what the call declared, and every word in the form of a host name, whatever the
@@ -585,7 +602,7 @@ def _message(
         unlink(value)[0],
         declared,
         max_length=500,
-        then=_hide_hosts(keep_releases=not about_a_server),
+        then=_hide_hosts(keep_releases=not about_a_server, known=known),
     )
 
 
@@ -835,7 +852,9 @@ def _history_name(item: dict[str, Any]) -> object:
     return split_name(name)[0] or None
 
 
-def _history_job(item: dict[str, Any], declared: masker.Declared | None) -> HistoryJob:
+def _history_job(
+    item: dict[str, Any], declared: masker.Declared | None, known: frozenset[str] = frozenset()
+) -> HistoryJob:
     size = _scaled(item.get("bytes"), 1)
     # A job still in post-processing comes with ``completed`` set to now and ``postproc_time``
     # 0: neither is a fact until the job is Completed or Failed.
@@ -850,7 +869,7 @@ def _history_job(item: dict[str, Any], declared: masker.Declared | None) -> Hist
         size_bytes=size if size is not None else _size(item.get("size")),
         download_seconds=_seconds(item.get("download_time")),
         postprocess_seconds=_seconds(item.get("postproc_time")) if done else None,
-        error=_message("job.error", item.get("fail_message"), declared),
+        error=_message("job.error", item.get("fail_message"), declared, known=known),
     )
 
 
@@ -859,6 +878,9 @@ def _history_project(
 ) -> tuple[list[HistoryJob], str | None]:
     deadline = time.monotonic() + DEADLINE
     shown = items[:limit]
+    # The names of the jobs on this page: a word of a failure message that is one of them is a
+    # release's name and not a host, whatever tags it has.
+    known = frozenset(n for n in (_history_name(i) for i in items) if isinstance(n, str) and n)
     declared: masker.Declared | None = None
     if not _too_long(
         *(i.get("name") for i in shown),
@@ -872,12 +894,12 @@ def _history_project(
             declared.masker(frozenset(), current_held())
             for item in shown:
                 _check(deadline)
-                projected.append(_history_job(item, declared))
+                projected.append(_history_job(item, declared, known))
             _check(deadline)
         except _Late:
             declared = None
     if declared is None:
-        projected = [_history_job(item, None) for item in shown]
+        projected = [_history_job(item, None, known) for item in shown]
     return projected, None if declared is not None else _note()
 
 
@@ -1400,8 +1422,10 @@ async def probe(client: ServiceClient) -> Probe:
 
 
 _STILL: Final = (
-    " A news server's host in a message is hidden by its form in any language; a host of one "
-    "plain word in a translated sentence, or one a server's own reply names, can still show."
+    " A news server's host in a message is hidden by its form in any language, and so can a "
+    "release's name that has no tag SABnzbd's reader knows (it then shows as a host marker: "
+    "it is no server). A host of one plain word in a translated sentence shows where the "
+    "server's keyword is not `host:port`, and so can one a server's own reply names."
 )
 
 _PAGE_NOTE: Final = (

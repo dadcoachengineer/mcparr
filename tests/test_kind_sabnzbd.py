@@ -1481,3 +1481,108 @@ async def test_the_sentence_with_empty_parentheses_declares_a_host_of_one_word()
     entries = [recent("Failed to connect: timed out 4@usenetbox:563 ()")]
     output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
     assert "usenetbox" not in dumped(output)
+
+
+# --- the third review ----------------------------------------------------------------------------
+
+
+def _servers_keyed(keyword: str) -> dict[str, Any]:
+    return {
+        keyword: {
+            "total": 5,
+            "month": 4,
+            "week": 3,
+            "day": 2,
+            "daily": "",
+            "articles_tried": {},
+            "articles_failed": {},
+        }
+    }
+
+
+async def test_a_host_of_one_word_is_hidden_where_the_keyword_is_host_and_port() -> None:
+    fake = FakeSab(
+        servers=_servers_keyed("newsbox:563"), warnings=[recent("Fehler Server newsbox [x]")]
+    )
+    output, _ = await run("sabnzbd_warnings", fake)
+    assert "newsbox" not in dumped(output)
+    assert "Fehler" in dumped(output)
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[0]["serverwarning"] = "Fehler Server newsbox [x]"
+    status, _ = await run(
+        "sabnzbd_status", FakeSab(servers=_servers_keyed("newsbox:563"), full=rows)
+    )
+    assert "newsbox" not in dumped(status)
+    transfer, _ = await run("sabnzbd_transfer", FakeSab(servers=_servers_keyed("newsbox:563")))
+    assert "newsbox" not in dumped(transfer)
+
+
+async def test_a_host_of_one_word_shows_where_the_keyword_was_renamed() -> None:
+    fake = FakeSab(
+        servers=_servers_keyed("mainprovider"), warnings=[recent("Fehler Server newsbox [x]")]
+    )
+    output, _ = await run("sabnzbd_warnings", fake)
+    assert "newsbox" in dumped(output)
+
+
+async def test_a_job_name_of_the_page_is_kept_in_a_failure_message_though_it_has_no_tag() -> None:
+    name = "Album.Title.Disc.Two"
+    items = [
+        hist(1, status="Failed", name=name, fail_message=f"Aborted {name} (bad)"),
+        hist(2, status="Failed", name="Other", fail_message="Aborted Not.On.This.Page (bad)"),
+    ]
+    output, _ = await run("sabnzbd_history", FakeSab(history=items))
+    assert name in (output.items[0].error or "")
+    assert "Not.On.This.Page" not in (output.items[1].error or "")
+    # The warnings call read no job: the same name is a host to it.
+    warned, _ = await run("sabnzbd_warnings", FakeSab(warnings=[recent(f"Aborted {name} (bad)")]))
+    assert name not in dumped(warned)
+
+
+async def test_the_descriptions_say_a_release_name_can_be_hidden_as_a_host() -> None:
+    descriptions = {t.name: t.description for t in SABNZBD.tools}
+    for name in ("sabnzbd_history", "sabnzbd_warnings", "sabnzbd_status"):
+        assert "release's name" in descriptions[name]
+        assert "host marker" in descriptions[name]
+
+
+async def test_a_servers_error_hides_a_release_like_word_as_its_warning_does() -> None:
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[1]["serverwarning"] = ""
+    rows[1]["servererror"] = "Fehler bei Some.Show.S01E02.1080p.WEB-GRP gemeldet"
+    output, _ = await run("sabnzbd_status", FakeSab(full=rows))
+    assert "Some.Show" not in dumped(output)
+
+
+@pytest.mark.parametrize("extension", ["mkv", "mp4", "avi", "srt"])
+async def test_a_release_name_with_a_media_extension_stays_readable(extension: str) -> None:
+    release = f"Some.Show.S01E02.1080p.WEB-GRP.{extension}"
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=[recent(f"Bad file {release} now")]))
+    assert release in (output.items[0].text or "")
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "aB3xK9.S01E02.1080p.WEB",
+        "x7Qp2LmZ.2021.1080p.BluRay",
+        "www.Some.Show.S01E02.1080p.WEB",
+        "Some.Show.S01E02.1080p.WEB-GRP.example.net",
+        "Some.Show.S01E02.1080p.randomlabel",
+    ],
+)
+async def test_a_word_with_a_tag_is_still_a_host_where_its_other_labels_are_not_a_release(
+    word: str,
+) -> None:
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=[recent(f"Fehler {word} jetzt")]))
+    assert word not in dumped(output)
+
+
+def test_a_host_word_is_masked_and_a_release_is_not_by_the_pass_itself() -> None:
+    from mcparr.kinds.sabnzbd import _hide_hosts
+
+    then = _hide_hosts(keep_releases=True)
+    assert then("a Some.Show.S01E02.1080p.WEB-GRP b news.host.example c") == (
+        "a Some.Show.S01E02.1080p.WEB-GRP b [REDACTED-HOST] c"
+    )
+    assert _hide_hosts(keep_releases=False)("n.host.example:563") == "[REDACTED-HOST]"

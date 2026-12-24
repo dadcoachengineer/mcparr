@@ -162,3 +162,14 @@ def _sub(parent: Path, name: str) -> Path:
     made = parent / name
     made.mkdir()
     return made
+
+
+async def test_where_the_owner_shows_addresses_a_host_form_word_of_a_message_is_not_masked(
+    tmp_path: Path,
+) -> None:
+    entries = [recent("Verbindung zu news.realhost.example abgebrochen")]
+    hidden = await tool(serve(_sub(tmp_path, "a"), FakeSab(warnings=entries)), "sabnzbd_warnings")
+    assert "realhost" not in json.dumps(hidden.structured_content)
+    service = serve(_sub(tmp_path, "b"), FakeSab(warnings=entries), shown={"address": "show"})
+    shown = await tool(service, "sabnzbd_warnings")
+    assert "news.realhost.example" in json.dumps(shown.structured_content)
