@@ -59,7 +59,7 @@ test("adding an instance names the address, saves with no password, and follows 
   await expect(
     dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source"),
   ).toHaveValue("none");
-  await dialog.getByLabel("Name", { exact: true }).fill("main");
+  await dialog.getByLabel("Id", { exact: true }).fill("main");
   await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("Value").fill(SECRET);
   await dialog.getByLabel("Timeout (optional)").fill("45");
@@ -270,7 +270,7 @@ test("renaming an instance whose address is not confirmed says it confirms the a
   fake.instances = [{ ...SAVED, confirmed: false }];
   await open(page, fake);
   const dialog = await edit(page);
-  await dialog.getByLabel("Name", { exact: true }).fill("renamed");
+  await dialog.getByLabel("Id", { exact: true }).fill("renamed");
   await expect(dialog.getByRole("note")).toHaveText(
     `${URL} is not confirmed yet. Saving these changes, a rename included, confirms it for the credential. Test sends the credential there without confirming it.`,
   );
@@ -338,7 +338,7 @@ test("a kind that sends no alternatives still opens its form", async ({ page }) 
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
@@ -348,7 +348,7 @@ test("a kind with one credential shows no choice", async ({ page }) => {
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
@@ -516,7 +516,7 @@ test("Basic mode shows each credential as a labelled field and stores what is ty
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
   await expect(dialog.getByLabel("Source")).toHaveCount(0);
   await expect(dialog.getByLabel("User name (optional)")).toHaveAttribute("type", "text");
-  await dialog.getByLabel("Name", { exact: true }).fill("main");
+  await dialog.getByLabel("Id", { exact: true }).fill("main");
   await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("API key").fill(SECRET);
   // Typed and cleared, an optional part never set stays not set.

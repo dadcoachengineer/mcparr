@@ -53,7 +53,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.masker import MARKERS, mask_for_log, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
@@ -1076,14 +1076,22 @@ class McpService:
         enabled_kinds = {i.kind for i in self.runtime.config.instances if i.enabled}
         return self.registry.offered(self.runtime.config.tools, enabled_kinds.__contains__)
 
+    def _who(self, name: str) -> str:
+        """An instance as a health message names it: its friendly name first, where it has one,
+        masked like any text, with the name beside it (#468); the name alone otherwise."""
+        for instance in self.runtime.config.instances:
+            if instance.name == name and instance.friendly_name is not None:
+                return f"{mask_for_log(instance.friendly_name)} ({name})"
+        return name
+
     def _update_health(self) -> None:
         self._health.clear_prefix(BINDING_HEALTH_PREFIX)
         for name in self.runtime.unbound_instances(self._db):
             self._health.set(
                 f"{BINDING_HEALTH_PREFIX}{name}",
                 Severity.WARNING,
-                f"instance {name}: its credential is not confirmed for its URL, so nothing is "
-                "sent to it",
+                f"instance {self._who(name)}: its credential is not confirmed for its URL, "
+                "so nothing is sent to it",
             )
         self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
@@ -1107,7 +1115,7 @@ class McpService:
     def _short_credential_warning(self, name: str) -> str | None:
         """The warning for an instance that holds a short value, now or as an old one, or None."""
         if any(_short(v) for v in self.runtime.held_by_instance.get(name, ())):
-            return f"instance {name}: a credential value is short, {_MASKED_ON_ITS_OWN}"
+            return f"instance {self._who(name)}: a credential value is short, {_MASKED_ON_ITS_OWN}"
         # Old values: changed while MCParr ran, or old stored ones the credential file keeps.
         old = dict(self.runtime.changed.get(name, {}))
         if self.runtime.config.server.changed_credentials_held_days > 0:
@@ -1121,7 +1129,10 @@ class McpService:
         if not ends:
             return None
         held = _held_until(max(ends))
-        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
+        return (
+            f"instance {self._who(name)}: an old credential value, {held}, is short, "
+            f"{_MASKED_ON_ITS_OWN}"
+        )
 
     def _update_unsaved_health(self) -> None:
         """A warning for each instance a Test used a short value for that is still held, as for
@@ -1134,7 +1145,7 @@ class McpService:
                 self._health.set(
                     f"{SHORT_UNSAVED_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: a credential value used by Test and not saved, "
+                    f"instance {self._who(name)}: a credential value used by Test and not saved, "
                     f"{_held_until(max(ends))}, is short, {_MASKED_ON_ITS_OWN}",
                     until=max(ends),
                 )
@@ -1200,9 +1211,9 @@ class McpService:
                 self._health.set(
                     f"{USER_NAME_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: its user name was found in text MCParr returned or "
-                    "logged, and is masked wherever it stands (a word, or part of a container's "
-                    "or an image's name); "
+                    f"instance {self._who(name)}: its user name was found in text MCParr "
+                    "returned or logged, and is masked wherever it stands (a word, or part of a "
+                    "container's or an image's name); "
                     "a user name used for nothing else keeps such text readable",
                 )
 

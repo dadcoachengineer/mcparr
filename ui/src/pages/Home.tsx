@@ -238,6 +238,7 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
     }
     return found;
   }, [data, rows]);
+  const appOf = useMemo(() => Object.fromEntries(rows.map((row) => [row.instance, row.app])), [rows]);
   const asked = states.answer !== null;
   const configured = asked ? rows.length : null;
   const first = asked && rows.length === 0;
@@ -277,13 +278,13 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
                 status={status}
                 statusError={statusError}
               />
-              {list.length > 0 && <Attention ref={attention} list={list} labels={labels} />}
+              {list.length > 0 && <Attention ref={attention} list={list} labels={labels} appOf={appOf} />}
               <AppsTable rows={rows} asked={asked} busy={states.busy} checkedAt={states.answer?.checked_at ?? null} />
             </>
           )}
           {/* A place for the disk space of the apps that report it: filled when their tools exist. */}
           <div className="home-slot" data-slot="disk-space" />
-          <Lately data={data} configured={configured} />
+          <Lately data={data} configured={configured} labels={labels} appOf={appOf} />
         </div>
         <div className="home-side">
           <Connect data={data} onMade={() => void load()} />
@@ -448,10 +449,12 @@ function Figures({
 function Attention({
   list,
   labels,
+  appOf,
   ref,
 }: {
   list: Concern[];
   labels: Record<string, string>;
+  appOf: Record<string, string>;
   ref: Ref<HTMLElement>;
 }): ReactNode {
   const heading = useId();
@@ -482,7 +485,7 @@ function Attention({
                 )}
               </td>
               <td data-label="App">
-                <InstanceName id={c.app} label={labels[c.app]} />
+                <InstanceName id={c.app} label={labels[c.app]} app={labels[c.app] ? appOf[c.app] : undefined} />
               </td>
               <td data-label="Check">
                 <code>{c.check}</code>
@@ -571,12 +574,16 @@ function AppsTable({
                 <th scope="row" data-label="App" className="app-cell">
                   <AppIcon name={row.icon} />
                   <a href="#/instances">
-                    <InstanceName id={row.instance} label={row.label} />
+                    <InstanceName
+                      id={row.instance}
+                      label={row.label}
+                      app={
+                        row.label || !row.instance.toLowerCase().includes(row.app.toLowerCase())
+                          ? row.app
+                          : undefined
+                      }
+                    />
                   </a>
-                  {!row.instance.toLowerCase().includes(row.app.toLowerCase()) &&
-                    !(row.label ?? "").toLowerCase().includes(row.app.toLowerCase()) && (
-                    <span className="hint"> {row.app}</span>
-                  )}
                 </th>
                 <td data-label="Version">{row.version ?? ""}</td>
                 <td data-label="Answered in" className="nowrap">
@@ -635,9 +642,13 @@ function FirstSteps({ data }: { data: HomeData | null }): ReactNode {
 function Lately({
   data,
   configured,
+  labels,
+  appOf,
 }: {
   data: HomeData | null;
   configured: number | null;
+  labels: Record<string, string>;
+  appOf: Record<string, string>;
 }): ReactNode {
   const heading = useId();
   const activity = data?.activity;
@@ -696,7 +707,8 @@ function Lately({
                       {failure.instance !== null && failure.instance !== undefined && (
                         <InstanceName
                           id={failure.instance}
-                          label={data?.labels?.[failure.instance]}
+                          label={labels[failure.instance]}
+                          app={labels[failure.instance] ? appOf[failure.instance] : undefined}
                         />
                       )}
                     </td>

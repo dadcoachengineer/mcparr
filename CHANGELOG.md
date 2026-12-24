@@ -9,8 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
   any language, spaces and common signs, up to 60 characters, one line), the first field in the
   Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
   `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
-  name small beside it. `stack_health` gives both, and the answer that asks which instance to read
-  lists both, but a tool still takes the name only. Two instances can't share one, nor use another's
+  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give it with the id in
+  brackets. The form calls the name the Id. `stack_health` gives both, and the answer that asks which instance to read
+  lists both, but a tool still takes the id only. Two instances can't share one, nor use another's
   name. Changing it changes nothing else. A stored password or key in it is hidden as anywhere. An
   older MCParr refuses a `config.yaml` that has one (`docs/install.md`).
 - **Over HTTP, one held user name has one numbered marker in every app

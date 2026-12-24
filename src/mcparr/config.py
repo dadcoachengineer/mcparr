@@ -53,8 +53,8 @@ _NAME = r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
 # What the interface says about a name, and offers in its place. The pattern above is the one rule:
 # the words and the suggestion come from here, so no page repeats it.
 NAME_RULE: Final = (
-    "A name has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending "
-    "with a letter or a digit."
+    "An instance's id (its name) has 1 to 32 characters: lowercase letters, digits and hyphens, "
+    "starting and ending with a letter or a digit."
 )
 _NAME_RE = re.compile(_NAME)
 

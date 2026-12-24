@@ -34,7 +34,6 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 import { AppIcon } from "../components/AppIcon";
-import { InstanceName } from "../components/InstanceName";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
 import {
@@ -287,10 +286,12 @@ export function InstancesPage(): ReactNode {
               <span className="instance-head">
                 <AppIcon name={kind?.icon} />
                 <span className="instance-text">
-                  <span className="instance-name">
-                    <InstanceName id={instance.name} label={instance.label} />
-                  </span>
-                  {says(instance) && <span className="instance-kind">{instance.app}</span>}
+                  <span className="instance-name">{instance.label ?? instance.name}</span>
+                  {instance.label ? (
+                    <span className="instance-kind">{`${instance.app} · ${instance.name}`}</span>
+                  ) : (
+                    says(instance) && <span className="instance-kind">{instance.app}</span>
+                  )}
                   <span className="instance-url">
                     {instance.url !== null ? instance.url : "Reads files, no address"}
                   </span>
@@ -361,7 +362,7 @@ const SEARCH_FROM = 12;
 
 // The app's proper name on a card only where it says more than the instance's own name does.
 function says(instance: Instance): boolean {
-  return !searchable(`${instance.label ?? ""} ${instance.name}`).includes(searchable(instance.app));
+  return !searchable(instance.name).includes(searchable(instance.app));
 }
 
 function matches(instance: Instance, filter: string): boolean {
@@ -699,7 +700,7 @@ function InstanceEditor({
           />
         </label>
         <p className="hint field-note" id={friendlyHint}>
-          Optional. Shown first, with the name below small beside it. Any letters, spaces and common
+          Optional. Shown first, with the id below small beside it. Any letters, spaces and common
           signs, up to 60 characters.
         </p>
         {friendlyProblem !== null && (
@@ -708,7 +709,7 @@ function InstanceEditor({
           </p>
         )}
         <label>
-          Name
+          Id
           <input
             name="name"
             value={name}
@@ -723,7 +724,7 @@ function InstanceEditor({
           />
         </label>
         <p className="hint field-note" id={nameHint}>
-          {nameRule()}
+          What an assistant uses to name this instance. {nameRule()}
         </p>
         {nameProblem !== null && (
           <p className="field-error" id={nameError} role="alert">

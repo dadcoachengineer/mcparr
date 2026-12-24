@@ -1353,3 +1353,17 @@ async def test_a_real_call_masks_for_the_assistant_and_for_the_record_apart(
     # A tool's own name is MCParr's constant, and neither masker sees it (#409).
     assert (failed.tool, failed.instance) == ("fakearr_status", "R(ghost)")
     assert failed.arguments == 'R({"instance": "ghost"})'
+
+
+async def test_a_health_message_names_the_friendly_name_first_with_the_name_beside_it(
+    tmp_path: Path,
+) -> None:
+    """#468: the warning about an unconfirmed credential says which instance in the words its
+    operator uses, and keeps the name an assistant passes to a tool."""
+    named = {**ARR, "friendly_name": "Kids' shows"}
+    setup = make_setup(tmp_path, {"instances": [named]}, bind=False)
+    async with client(setup) as c:
+        result = await c.call_tool("stack_health", {})
+    assert result.structured_content is not None
+    [message] = result.structured_content["messages"]
+    assert message["message"].startswith("instance Kids' shows (main): its credential is not")

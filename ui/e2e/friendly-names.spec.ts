@@ -107,20 +107,21 @@ test("Home, the attention list and the failures show the friendly name first, as
   await logIn(page);
   const apps = page.locator("table.apps");
   const first = apps.locator("th[scope=row]").filter({ hasText: "Movies UHD" });
-  await expect(first.locator(".iname")).toHaveText("Movies UHD movies-uhd");
-  await expect(first.locator(".iname-id")).toHaveText("movies-uhd");
+  await expect(first.locator(".iname-main")).toHaveText("Movies UHD");
+  await expect(first.locator(".iname-sub")).toHaveText("Fakearr · movies-uhd");
   // The text is shown as written, never as markup.
   await expect(apps.getByText(TRICKY)).toBeVisible();
   await expect(page.locator("main b")).toHaveCount(0);
   // Without a friendly name, the id alone.
-  await expect(apps.locator("th[scope=row]").filter({ hasText: "plain" }).locator(".iname-id")).toHaveCount(0);
+  await expect(apps.locator("th[scope=row]").filter({ hasText: "plain" }).locator(".iname-sub")).toHaveCount(0);
   // Sorted by what is shown: Film..., Movies UHD, plain.
   const names = await apps.locator("th[scope=row] .iname").allTextContents();
   expect(names.map((n) => n.trim().split(" ")[0])).toEqual(["Film", "Movies", "plain"]);
   const attention = page.getByRole("region", { name: "Needs attention" });
-  await expect(attention.getByRole("row").nth(1).locator(".iname-id")).toHaveText("tv");
+  await expect(attention.getByRole("row").nth(1).locator(".iname-sub")).toHaveText("Fakearr · tv");
   const failures = page.getByRole("row").filter({ hasText: "sonarr_queue" });
-  await expect(failures.locator(".iname")).toHaveText("Movies UHD movies-uhd");
+  await expect(failures.locator(".iname-main")).toHaveText("Movies UHD");
+  await expect(failures.locator(".iname-sub")).toHaveText("Fakearr · movies-uhd");
 });
 
 test("Activity and its filter show the friendly name with the id", async ({ page }) => {
@@ -128,7 +129,8 @@ test("Activity and its filter show the friendly name with the id", async ({ page
   await logIn(page);
   await page.goto("./#/activity");
   const rows = page.locator("table.activity tbody tr");
-  await expect(rows.nth(0).locator(".iname")).toHaveText("Movies UHD movies-uhd");
+  await expect(rows.nth(0).locator(".iname-main")).toHaveText("Movies UHD");
+  await expect(rows.nth(0).locator(".iname-sub")).toHaveText("movies-uhd");
   await expect(rows.nth(1).locator(".iname")).toHaveText("plain");
   const filter = page.locator("select[name=instance]");
   await expect(filter.locator("option")).toHaveText(["all", "Movies UHD (movies-uhd)", "plain"]);
@@ -146,11 +148,12 @@ test("Instances cards show it, and a card with none shows the id alone", async (
   await logIn(page);
   await page.goto("./#/instances");
   const cards = page.locator(".instance-card .instance-name");
-  await expect(cards).toHaveText(["Movies UHD movies-uhd", "plain"]);
+  await expect(cards).toHaveText(["Movies UHD", "plain"]);
+  await expect(page.locator(".instance-card .instance-kind")).toHaveText(["fakearr · movies-uhd", "fakearr"]);
   await page.getByRole("button", { name: /Movies UHD/ }).click();
   const dialog = page.getByRole("dialog", { name: "Edit Movies UHD" });
   await expect(dialog.getByLabel("Friendly name")).toHaveValue("Movies UHD");
-  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("movies-uhd");
+  await expect(dialog.getByLabel("Id", { exact: true })).toHaveValue("movies-uhd");
 });
 
 test("the dialog asks for the friendly name first and suggests the id from it", async ({ page }) => {
@@ -170,11 +173,11 @@ test("the dialog asks for the friendly name first and suggests the id from it", 
     "name",
   ]);
   await dialog.getByLabel("Friendly name").fill("Radarr UHD");
-  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("radarr-uhd");
+  await expect(dialog.getByLabel("Id", { exact: true })).toHaveValue("radarr-uhd");
   // A name typed by hand is left alone from then on.
-  await dialog.getByLabel("Name", { exact: true }).fill("uhd");
+  await dialog.getByLabel("Id", { exact: true }).fill("uhd");
   await dialog.getByLabel("Friendly name").fill("Radarr 4K");
-  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("uhd");
+  await expect(dialog.getByLabel("Id", { exact: true })).toHaveValue("uhd");
   await dialog.getByLabel("URL").fill("http://192.0.2.10:7878");
   await dialog.getByLabel("Value").fill("fake-api-key-0000");
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -182,7 +185,7 @@ test("the dialog asks for the friendly name first and suggests the id from it", 
   const sent = fake.writes()[0]?.body?.["instance"] as Record<string, unknown>;
   expect(sent["friendly_name"]).toBe("Radarr 4K");
   expect(sent["name"]).toBe("uhd");
-  await expect(page.locator(".instance-card .instance-name")).toHaveText(["Radarr 4K uhd"]);
+  await expect(page.locator(".instance-card .instance-name")).toHaveText(["Radarr 4K"]);
 });
 
 test("the server's refusal of a friendly name shows at its field", async ({ page }) => {
@@ -212,4 +215,106 @@ test("the server's refusal of a friendly name shows at its field", async ({ page
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toHaveText("Another instance has this friendly name.");
   await expect(dialog.getByLabel("Friendly name")).toHaveAttribute("aria-invalid", "true");
+});
+
+test("a 60-character friendly name without a space fits at 320 pixels everywhere", async ({
+  page,
+}) => {
+  const long = "W".repeat(60);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const rows = [
+    { ...state("movies-uhd", long), state: "unreachable" },
+    state("tv", null),
+  ];
+  await page.route(/\/api\/v1\/states(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: { complete: true, checked_at: Date.now() / 1000 - 5, instances: rows, warnings: [], setup: [] },
+    }),
+  );
+  await page.route(/\/api\/v1\/home$/, (route) =>
+    route.fulfill({
+      json: {
+        mcp: { path: "/mcp", enabled: true, token_set: false },
+        instructions: "x",
+        labels: { "movies-uhd": long },
+        activity: {
+          calls_24h: 1,
+          failed_24h: 1,
+          clients: [],
+          failures: [
+            {
+              id: 7,
+              time: Date.now() / 1000 - 600,
+              client: "example-assistant",
+              tool: "sonarr_queue",
+              instance: "movies-uhd",
+              outcome: "error",
+              reason: "unreachable",
+            },
+          ],
+        },
+        tools: { on: 1, total: 2 },
+        masking: [],
+        log_export: { destinations: 0, enabled: 0 },
+      },
+    }),
+  );
+  await page.route(/\/api\/v1\/activity\?/, (route) =>
+    route.fulfill({
+      json: {
+        entries: [
+          {
+            id: 1,
+            time: 1_700_000_000,
+            client: "fake-client",
+            tool: "sonarr_queue",
+            instance: "movies-uhd",
+            arguments: "{}",
+            outcome: "ok",
+            duration_ms: 12,
+            result_bytes: 10,
+            transport: null,
+            address: null,
+            masking_shown: null,
+            reason: null,
+          },
+        ],
+        next_before: null,
+        values: { tool: ["sonarr_queue"], instance: ["movies-uhd"], outcome: ["ok"], reason: [] },
+        labels: { "movies-uhd": long },
+      },
+    }),
+  );
+  const fake = new FakeInstances();
+  fake.instances = [
+    { kind: "fakearr", name: "movies-uhd", friendly_name: long, label: long, url: "http://192.0.2.10:1", enabled: true, credential: {}, options: {}, confirmed: true },
+  ];
+  await fake.install(page);
+  await logIn(page);
+
+  const fits = async (where: string): Promise<void> => {
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        { message: where },
+      )
+      .toBeLessThanOrEqual(0);
+  };
+  await expect(page.locator(".iname-main").first()).toHaveText(long);
+  await fits("Home");
+  await page.goto("./#/activity");
+  await expect(page.locator("table.activity .iname-main")).toHaveText(long);
+  await fits("Activity");
+  await page.goto("./#/instances");
+  await expect(page.locator(".instance-card .instance-name")).toHaveText(long);
+  await fits("Instances");
+  await page.getByRole("button", { name: new RegExp(long.slice(0, 10)) }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Friendly name")).toHaveValue(long);
+  await fits("the dialog");
+  const box = await dialog.boundingBox();
+  expect(box !== null && box.x >= 0 && box.x + box.width <= 320).toBe(true);
 });
