@@ -5,7 +5,8 @@ Confirmed in Sonarr's source (``src/Sonarr.Api.V3``, branch ``develop``, read 20
 
 - ``GET /api/v3/system/status`` and ``GET /api/v3/health``: build information, and the results
   of Sonarr's last health checks (``Results()``, not a new check);
-- ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory;
+- ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory (and, with
+  ``includeUnknownSeriesItems=true``, those it has matched to no series: a filter on that list);
 - ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
   ``GET /api/v3/series`` and ``GET /api/v3/series/{id}``: database reads.
 
@@ -81,7 +82,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeSeries": "true", "includeEpisode": "true"},
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"pageSize", "includeUnknownSeriesItems"}),
         ),
         RequestRule(
             "history",
@@ -166,6 +167,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class QueueItem(ToolItem):
     release: str | None
+    unknown: bool
     item: EpisodeRef
     status: str | None
     tracked_status: str | None
@@ -184,24 +186,52 @@ class QueueItem(ToolItem):
 class Queue(Paged):
     items_field = "items"
 
+    known_total: int
+    unknown_total: int
     items: list[QueueItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        if self.unknown_total:
+            head += (
+                f" ({self.known_total} known to Sonarr, {self.unknown_total} not recognized by it)"
+            )
+        lines = [head]
         for q in self.items:
             state = q.tracked_state or q.status or "?"
-            lines.append(f"{state}: {_ref_text(q.item)}")
+            what = f"not recognized by Sonarr: {q.release}" if q.unknown else _ref_text(q.item)
+            lines.append(f"{state}: {what}")
         return "\n".join(lines)
+
+
+def _unknown(item: Mapping[str, Any]) -> bool:
+    """A download the app tracks but has matched to nothing in its library: no series id, and
+    no series (``QueueResourceMapper``: ``seriesId`` is the matched series's id, or null)."""
+    return item.get("seriesId") is None and not isinstance(item.get("series"), dict)
+
+
+async def _unknown_total(
+    context: ToolContext, instance: str, total: int, shown: list[dict[str, Any]]
+) -> int:
+    """How many of the ``total`` queued downloads the app does not recognize. A page that holds
+    the whole queue is counted as it is. Else the queue is asked once more, for one record and
+    without those downloads, and its total is the number of the others."""
+    if total <= len(shown):
+        return sum(1 for item in shown if _unknown(item))
+    asked: dict[str, str | int] = {"pageSize": 1, "includeUnknownSeriesItems": "false"}
+    _, recognized = records(await read(context, instance, "queue", query=asked), KIND, instance)
+    return max(total - min(recognized, total), 0)
 
 
 async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+    query: dict[str, str | int] = {"pageSize": arguments.limit, "includeUnknownSeriesItems": "true"}
+    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(KIND, "queue.title", item.get("title")),
+            unknown=_unknown(item),
             item=_episode(item),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -218,11 +248,14 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
+    unknown_total = await _unknown_total(context, instance, total, items[: arguments.limit])
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
         truncated=total > len(projected),
+        known_total=total - unknown_total,
+        unknown_total=unknown_total,
         items=projected,
     )
 
@@ -530,8 +563,10 @@ TOOLS: Final = (
         name="sonarr_queue",
         title="Sonarr queue",
         description=(
-            "Downloads Sonarr is tracking for series in its library: release, episode, state, "
-            "progress and errors, as Sonarr last saw them."
+            "Downloads Sonarr is tracking: release, episode, state, progress and errors, as "
+            "Sonarr last saw them. Downloads it does not recognize (added to the client by hand, "
+            "or a release it could not match to a series) are listed too, with `unknown` true "
+            "and Sonarr's messages; `known_total` and `unknown_total` say how many are which."
         ),
         service=KIND,
         input_model=PagedInput,

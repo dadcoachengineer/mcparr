@@ -148,8 +148,10 @@ async def test_queue_projects_each_download_without_ids_or_paths() -> None:
         "page": "1",
         "pageSize": "5",
         "includeMovie": "true",
+        "includeUnknownMovieItems": "true",
     }
     [item] = output.model_dump()["items"]
+    assert item["unknown"] is False
     assert item["movie"]["year"] == 2019
     assert (item["tracked_state"], item["quality"]) == ("importBlocked", "Bluray-2160p")
     body = dumped(output)
@@ -270,3 +272,90 @@ async def test_names_and_titles_are_redacted_before_they_are_fenced() -> None:
     for body in (dumped(output), dumped(found)):
         assert "user@example.com" not in body
         assert "192.0.2.77" not in body
+
+
+UNKNOWN_DOWNLOAD = {
+    "title": "Some.Other.Film.2020.1080p.WEB-DL",
+    "status": "completed",
+    "trackedDownloadStatus": "warning",
+    "trackedDownloadState": "importBlocked",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "downloadId": "FEDCBA9876543210FEDCBA9876543210FEDCBA98",
+    "outputPath": "/downloads/complete/Some.Other.Film",
+    "statusMessages": [
+        {
+            "title": "Some.Other.Film.2020.1080p.WEB-DL",
+            "messages": ["Unknown Movie. Unable to identify correct movie"],
+        }
+    ],
+}
+
+
+def _queue_answers(whole: dict[str, Any], recognized: int) -> Any:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["includeUnknownMovieItems"] == "true":
+            return httpx.Response(200, json=whole)
+        return httpx.Response(200, json={"totalRecords": recognized, "records": []})
+
+    return answer
+
+
+async def test_downloads_the_app_does_not_recognize_are_listed_and_marked() -> None:
+    whole = {"totalRecords": 2, "records": [QUEUE["records"][0], UNKNOWN_DOWNLOAD]}
+    output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": whole})
+    [request] = context.sent
+    assert request.url.params["includeUnknownMovieItems"] == "true"
+    data = output.model_dump()
+    assert [i["unknown"] for i in data["items"]] == [False, True]
+    assert (data["total"], data["known_total"], data["unknown_total"]) == (2, 1, 1)
+    assert data["items"][1]["messages"] == [
+        "<<untrusted:radarr.queue.message>>Unknown Movie. Unable to identify correct movie<</>>"
+    ]
+    lines = output.text().splitlines()
+    assert lines[0] == "radarr main: 2 of 2 queued (1 known to Radarr, 1 not recognized by it)"
+    assert lines[1].startswith("importBlocked: <<untrusted:radarr.movie.title>>Example Film")
+    assert lines[2].startswith("importBlocked: not recognized by Radarr: <<untrusted:radarr.queue")
+    body = dumped(output)
+    for leaked in ("FEDCBA98", "/downloads/complete/Some.Other.Film"):
+        assert leaked not in body
+
+
+async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
+    whole = {"totalRecords": 1, "records": [QUEUE["records"][0]]}
+    output, context = await call(RADARR, "radarr_queue", {"/api/v3/queue": whole})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert (data["known_total"], data["unknown_total"]) == (1, 0)
+    assert output.text().splitlines()[0] == "radarr main: 1 of 1 queued"
+
+
+async def test_a_page_short_of_the_queue_asks_for_the_others_alone_to_count_them() -> None:
+    whole = {"totalRecords": 7, "records": [UNKNOWN_DOWNLOAD, QUEUE["records"][0]]}
+    output, context = await call(
+        RADARR, "radarr_queue", {"/api/v3/queue": _queue_answers(whole, 4)}, {"limit": 2}
+    )
+    asked = [dict(r.url.params) for r in context.sent]
+    assert [(a["pageSize"], a["includeUnknownMovieItems"]) for a in asked] == [
+        ("2", "true"),
+        ("1", "false"),
+    ]
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (7, 2, True)
+    assert (data["known_total"], data["unknown_total"]) == (4, 3)
+    assert [i["unknown"] for i in data["items"]] == [True, False]
+
+
+async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
+    rule = next(r for r in REQUESTS.rules if r.name == "queue")
+    assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
+    assert rule.free_query == {"pageSize", "includeUnknownMovieItems"}
+    base = BASE + "/api/v3/queue?page=1&includeMovie=true"
+    REQUESTS.match(httpx.Request("GET", base + "&includeUnknownMovieItems=true"))
+    for refused in (
+        httpx.Request("POST", base),
+        httpx.Request("DELETE", BASE + "/api/v3/queue/1?removeFromClient=false"),
+        httpx.Request("GET", base + "&blocklist=true"),
+    ):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(refused)

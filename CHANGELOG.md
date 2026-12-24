@@ -3,6 +3,17 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
+  by hand, or a release the app could not match to a series or movie, used to be left out, and the
+  tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
+  result has `known_total` and `unknown_total`, so a count says how many are which. The tools ask the
+  app with `includeUnknownSeriesItems=true` (Sonarr) or `includeUnknownMovieItems=true` (Radarr), which
+  only stop the app dropping those entries from its in-memory queue. When a page is shorter than the
+  queue, one more request, for a single record, counts the recognized ones.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

@@ -178,18 +178,34 @@ async def test_status_shows_the_version_and_redacted_fenced_health() -> None:
     assert issue["message"].startswith("<<untrusted:sonarr.health.message>>")
 
 
+def _queue_answers(whole: dict[str, Any], recognized: int) -> Any:
+    """The queue as Sonarr answers it: the whole of it with ``includeUnknownSeriesItems=true``,
+    and only ``recognized`` records' worth of total without."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["includeUnknownSeriesItems"] == "true":
+            return httpx.Response(200, json=whole)
+        return httpx.Response(200, json={"totalRecords": recognized, "records": []})
+
+    return answer
+
+
 async def test_queue_projects_each_download_without_ids_or_paths() -> None:
-    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": QUEUE}, {"limit": 2})
-    [sent] = context.sent
-    assert dict(sent.url.params) == {
+    output, context = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": _queue_answers(QUEUE, 2)}, {"limit": 2}
+    )
+    first_sent = context.sent[0]
+    assert dict(first_sent.url.params) == {
         "page": "1",
         "pageSize": "2",
         "includeSeries": "true",
         "includeEpisode": "true",
+        "includeUnknownSeriesItems": "true",
     }
     data = output.model_dump()
     assert (data["total"], data["returned"], data["truncated"]) == (3, 2, True)
     first = data["items"][0]
+    assert first["unknown"] is False
     assert (first["item"]["season"], first["item"]["episode"]) == (2, 5)
     assert first["tracked_state"] == "importPending"
     assert (
@@ -368,3 +384,87 @@ async def test_every_text_field_is_redacted_before_it_is_fenced() -> None:
         for leaked in ("user@example.com", "192.0.2.77", "203.0.113.5", "fake-api-key-5555"):
             assert leaked not in body
         assert "<<untrusted:sonarr." in body
+
+
+UNKNOWN_DOWNLOAD = {
+    "title": "Some.Other.Show.S01E01.720p.HDTV",
+    "status": "completed",
+    "trackedDownloadStatus": "warning",
+    "trackedDownloadState": "importBlocked",
+    "protocol": "torrent",
+    "downloadClient": "qBittorrent",
+    "downloadId": "FEDCBA9876543210FEDCBA9876543210FEDCBA98",
+    "outputPath": "/downloads/complete/Some.Other.Show",
+    "statusMessages": [
+        {
+            "title": "Some.Other.Show.S01E01.720p.HDTV",
+            "messages": ["Download wasn't grabbed by Sonarr and not in a category, Skipping"],
+        }
+    ],
+}
+
+
+async def test_downloads_the_app_does_not_recognize_are_listed_and_marked() -> None:
+    whole = {"totalRecords": 2, "records": [QUEUE["records"][0], UNKNOWN_DOWNLOAD]}
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": whole})
+    [request] = context.sent
+    assert request.url.params["includeUnknownSeriesItems"] == "true"
+    data = output.model_dump()
+    assert [i["unknown"] for i in data["items"]] == [False, True]
+    assert (data["total"], data["known_total"], data["unknown_total"]) == (2, 1, 1)
+    unknown = data["items"][1]
+    assert unknown["messages"] == [
+        "<<untrusted:sonarr.queue.message>>Download wasn't grabbed by Sonarr and not in a "
+        "category, Skipping<</>>"
+    ]
+    assert unknown["tracked_state"] == "importBlocked"
+    lines = output.text().splitlines()
+    assert lines[0] == ("sonarr main: 2 of 2 queued (1 known to Sonarr, 1 not recognized by it)")
+    assert lines[1].startswith("importPending: <<untrusted:sonarr.series.title>>Example Show")
+    assert lines[2].startswith("importBlocked: not recognized by Sonarr: <<untrusted:sonarr.queue")
+    body = dumped(output)
+    for leaked in ("FEDCBA98", "/downloads/complete/Some.Other.Show"):
+        assert leaked not in body
+
+
+async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
+    whole = {"totalRecords": 1, "records": [QUEUE["records"][0]]}
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": whole})
+    assert len(context.sent) == 1
+    data = output.model_dump()
+    assert (data["known_total"], data["unknown_total"]) == (1, 0)
+    assert output.text().splitlines()[0] == "sonarr main: 1 of 1 queued"
+
+
+async def test_a_page_short_of_the_queue_asks_for_the_others_alone_to_count_them() -> None:
+    whole = {"totalRecords": 7, "records": [UNKNOWN_DOWNLOAD, QUEUE["records"][0]]}
+    output, context = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": _queue_answers(whole, 4)}, {"limit": 2}
+    )
+    asked = [dict(r.url.params) for r in context.sent]
+    assert [(a["pageSize"], a["includeUnknownSeriesItems"]) for a in asked] == [
+        ("2", "true"),
+        ("1", "false"),
+    ]
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (7, 2, True)
+    assert (data["known_total"], data["unknown_total"]) == (4, 3)
+    # One unknown among the two shown, three in all.
+    assert [i["unknown"] for i in data["items"]] == [True, False]
+    assert "3 not recognized by it" in output.text()
+
+
+async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
+    rule = next(r for r in REQUESTS.rules if r.name == "queue")
+    assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
+    assert rule.free_query == {"pageSize", "includeUnknownSeriesItems"}
+    base = BASE + "/api/v3/queue?page=1&includeSeries=true&includeEpisode=true"
+    REQUESTS.match(httpx.Request("GET", base + "&includeUnknownSeriesItems=true"))
+    for refused in (
+        httpx.Request("POST", base),
+        httpx.Request("DELETE", BASE + "/api/v3/queue/1?removeFromClient=false"),
+        httpx.Request("GET", base + "&blocklist=true"),
+        httpx.Request("GET", BASE + "/api/v3/queue/details"),
+    ):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(refused)

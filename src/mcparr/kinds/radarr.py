@@ -5,7 +5,8 @@ Confirmed in Radarr's source (``src/Radarr.Api.V3``, branch ``develop``, commit 
 2026-12-16):
 
 - ``GET /api/v3/system/status`` and ``GET /api/v3/health`` (cached results, no new check);
-- ``GET /api/v3/queue``: the tracked downloads Radarr holds in memory, never a download client call;
+- ``GET /api/v3/queue``: the tracked downloads Radarr holds in memory, never a download client call
+  (and, with ``includeUnknownMovieItems=true``, those it has matched to no movie: a filter on it);
 - ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
   ``GET /api/v3/movie`` and ``GET /api/v3/movie/{id}``: database reads.
 
@@ -81,7 +82,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeMovie": "true"},
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"pageSize", "includeUnknownMovieItems"}),
         ),
         RequestRule(
             "history",
@@ -150,6 +151,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class QueueItem(ToolItem):
     release: str | None
+    unknown: bool
     movie: MovieRef
     status: str | None
     tracked_status: str | None
@@ -169,23 +171,52 @@ class QueueItem(ToolItem):
 class Queue(Paged):
     items_field = "items"
 
+    known_total: int
+    unknown_total: int
     items: list[QueueItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        if self.unknown_total:
+            head += (
+                f" ({self.known_total} known to Radarr, {self.unknown_total} not recognized by it)"
+            )
+        lines = [head]
         for q in self.items:
-            lines.append(f"{q.tracked_state or q.status or '?'}: {_ref_text(q.movie)}")
+            state = q.tracked_state or q.status or "?"
+            what = f"not recognized by Radarr: {q.release}" if q.unknown else _ref_text(q.movie)
+            lines.append(f"{state}: {what}")
         return "\n".join(lines)
+
+
+def _unknown(item: Mapping[str, Any]) -> bool:
+    """A download the app tracks but has matched to nothing in its library: no movie id, and
+    no movie (``QueueResourceMapper``: ``movieId`` is the matched movie's id, or null)."""
+    return item.get("movieId") is None and not isinstance(item.get("movie"), dict)
+
+
+async def _unknown_total(
+    context: ToolContext, instance: str, total: int, shown: list[dict[str, Any]]
+) -> int:
+    """How many of the ``total`` queued downloads the app does not recognize. A page that holds
+    the whole queue is counted as it is. Else the queue is asked once more, for one record and
+    without those downloads, and its total is the number of the others."""
+    if total <= len(shown):
+        return sum(1 for item in shown if _unknown(item))
+    asked: dict[str, str | int] = {"pageSize": 1, "includeUnknownMovieItems": "false"}
+    _, recognized = records(await read(context, instance, "queue", query=asked), KIND, instance)
+    return max(total - min(recognized, total), 0)
 
 
 async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+    query: dict[str, str | int] = {"pageSize": arguments.limit, "includeUnknownMovieItems": "true"}
+    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(KIND, "queue.title", item.get("title")),
+            unknown=_unknown(item),
             movie=_movie_ref(item.get("movie")),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -203,11 +234,14 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
+    unknown_total = await _unknown_total(context, instance, total, items[: arguments.limit])
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
         truncated=total > len(projected),
+        known_total=total - unknown_total,
+        unknown_total=unknown_total,
         items=projected,
     )
 
@@ -508,8 +542,10 @@ TOOLS: Final = (
         name="radarr_queue",
         title="Radarr queue",
         description=(
-            "Downloads Radarr is tracking for movies in its library: release, movie, state, "
-            "progress and errors, as Radarr last saw them."
+            "Downloads Radarr is tracking: release, movie, state, progress and errors, as "
+            "Radarr last saw them. Downloads it does not recognize (added to the client by hand, "
+            "or a release it could not match to a movie) are listed too, with `unknown` true "
+            "and Radarr's messages; `known_total` and `unknown_total` say how many are which."
         ),
         service=KIND,
         input_model=PagedInput,
