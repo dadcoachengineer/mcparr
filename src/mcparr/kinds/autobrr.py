@@ -115,7 +115,7 @@ _FILE_EXTENSIONS: Final = _SUBTITLE_EXTENSIONS | {
 # resolution (``1080p``), an episode (``S01E02``) or a known source or codec. A year (``2023``)
 # alone is not enough to show the label before it.
 _RESOLUTION: Final = re.compile(r"[0-9]{3,4}[pi]|4k|8k", re.IGNORECASE)
-_EPISODE: Final = re.compile(r"s[0-9]{1,3}(?:e[0-9]{1,4})*", re.IGNORECASE)
+_EPISODE: Final = re.compile(r"s[0-9]{1,3}(?:e[0-9]{1,4})*|[0-9]{1,2}x[0-9]{2,3}", re.IGNORECASE)
 _YEAR: Final = re.compile(r"(?:19|20)[0-9]{2}")
 _STRONG_WORDS: Final = frozenset(
     {
@@ -131,9 +131,20 @@ _TAG_WORDS: Final = _STRONG_WORDS | {
     *("hdr", "hdr10", "dv", "sdr", "proper", "repack", "internal", "extended", "uncut"),
     *("unrated", "remastered", "theatrical", "imax", "limited", "multi", "dual", "dubbed"),
     *("subbed", "complete", "atmos", "truehd", "dts", "aac", "ac3", "eac3", "ddp", "dd"),
-    *("flac", "opus", "lpcm", "h", "x", "forced", "sdh"),
+    *("flac", "opus", "lpcm", "h", "x", "forced", "sdh", "dl", "hdr10", "rerip", "real"),
+    # Streaming services, the languages of a release, and its other usual tags.
+    *("amzn", "hulu", "dsnp", "atvp", "hmax", "max", "pcok", "dcu", "stan", "crav"),
+    *("german", "french", "italian", "spanish", "english", "dutch", "russian", "swedish"),
+    *("japanese", "korean", "chinese", "hindi", "nordic", "polish", "danish", "norwegian"),
+    *("readnfo", "3d", "hsbs", "hybrid", "retail", "criterion", "colorized", "cut", "directors"),
+    *("edition", "special", "collectors", "ultimate", "final", "uncensored", "anniversary"),
+    *("restored", "batch", "funi", "adn", "hidive", "sample", "hdcam", "hdts", "hra"),
+    *("telesync", "screener", "dvdscr", "webscr"),
 }
-_AUDIO: Final = re.compile(r"(?:ddp?|aac|e?ac|dts|flac|opus|lpcm|mp)[0-9]{1,3}", re.IGNORECASE)
+_EXACT: Final = frozenset({"NF", "iT", "CR"})
+_AUDIO: Final = re.compile(
+    r"(?:ddp?|aac|e?ac|dts|flac|opus|lpcm|mp)[0-9]{1,3}|[0-9]{1,2}bit", re.IGNORECASE
+)
 _LANGUAGES: Final = frozenset(
     {
         *("en", "zh", "ja", "ko", "eng", "fre", "fra", "ger", "deu", "spa", "ita", "por", "dut"),
@@ -170,13 +181,17 @@ def _strong(label: str) -> bool:
     return bool(shown in _STRONG_WORDS or _RESOLUTION.fullmatch(shown) or _EPISODE.fullmatch(shown))
 
 
-def _tail(label: str, before: str, subtitle: bool) -> bool:
+def _tail(label: str, before: str, subtitle: bool, extension: str) -> bool:
     """Whether ``label``, after the first sign and after the label ``before``, is one a release
     has: a sign, a tag, digits (``5.1``, ``264``), an audio format (``DDP5``), a year, and in a
     subtitle's name a language code after a label with a digit in it (``S01E02.en``)."""
     shown = _tag(label)
     if not shown:
         return False
+    # Two-letter tags that are also a country's domain: only as written, ``NF``, ``iT`` and ``MA``
+    # (after ``DTS-HD``).
+    if label in _EXACT or (label == "MA" and before.lower().startswith("dts")):
+        return True
     if (
         shown in _TAG_WORDS
         or shown.isdigit()
@@ -185,7 +200,13 @@ def _tail(label: str, before: str, subtitle: bool) -> bool:
         or _YEAR.fullmatch(shown)
     ):
         return True
-    return subtitle and shown in _LANGUAGES and any(c.isdigit() for c in before)
+    if extension == "torrent" and shown in _FILE_EXTENSIONS:
+        return True
+    return (
+        subtitle
+        and shown in _LANGUAGES
+        and (any(c.isdigit() for c in before) or before.lower() in ("forced", "sdh"))
+    )
 
 
 def release(name: str) -> str | None:
@@ -214,7 +235,7 @@ def release(name: str) -> str | None:
         label = labels[index]
         if titled and _TITLE_WORD.fullmatch(label):
             continue
-        if not _tail(label, labels[index - 1], subtitle):
+        if not _tail(label, labels[index - 1], subtitle, extension):
             return None
         titled = _EPISODE.fullmatch(_tag(label)) is not None
     ends = [i for i, label in enumerate(labels[:first]) if label.lower() in _ADDRESS_ENDS]

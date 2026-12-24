@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -478,6 +479,54 @@ async def test_two_reloads_at_once_never_run_over_each_other(harness: Harness) -
 
 
 @pytest.mark.anyio
+async def test_a_reload_that_applied_says_so_while_the_next_one_is_at_work(
+    harness: Harness,
+) -> None:
+    settled = harness.reloader.settled
+    load = harness.reloader.load_and_log
+
+    def late() -> bool:
+        time.sleep(0.05)  # Long enough for the next reload to begin, if it may.
+        return settled()
+
+    def slow() -> Runtime | None:
+        with harness.reloader._busy:
+            time.sleep(0.1)
+        return load()
+
+    harness.reloader.settled = late  # type: ignore[method-assign]
+    harness.reloader.load_and_log = slow  # type: ignore[method-assign]
+    harness.write({"server": {"log_level": "error"}})
+    results: list[bool] = []
+
+    async def one() -> None:
+        results.append(await harness.reloader.reload())
+
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(one)
+    assert results == [True] * 3
+
+
+@pytest.mark.anyio
+async def test_a_disk_that_is_slow_to_say_whether_it_applied_does_not_hold_a_save(
+    harness: Harness,
+) -> None:
+    settled = harness.reloader.settled
+
+    def stalled() -> bool:
+        time.sleep(1.5)
+        return settled()
+
+    harness.reloader.settled = stalled  # type: ignore[method-assign]
+    harness.write({"server": {"log_level": "error"}})
+    began = time.monotonic()
+    assert await harness.reloader.reload(timeout=0.5) is False
+    assert time.monotonic() - began < 1.2
+    assert len(harness.applied) == 1
+
+
+@pytest.mark.anyio
 async def test_a_reload_that_takes_too_long_gives_up_and_the_next_serves_what_was_loaded(
     harness: Harness,
 ) -> None:
@@ -560,3 +609,39 @@ async def test_settled_is_false_when_a_file_changed_after_the_reload(harness: Ha
 def test_settled_does_not_wait_for_a_worker_thread(harness: Harness) -> None:
     with harness.reloader._busy:
         assert harness.reloader.settled() is False
+
+
+@pytest.mark.anyio
+async def test_a_timeout_does_not_look_at_files_on_the_loop(harness: Harness) -> None:
+    import threading
+    import time
+
+    release = threading.Event()
+    original = harness.reloader._load
+    harness.reloader._load = lambda: (release.wait(10), original())[1]
+
+    def slow_watch() -> list[Path]:
+        time.sleep(2)
+        return []
+
+    harness.reloader._watch = slow_watch
+    harness.write({"server": {"log_level": "error"}})
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while True:
+            await anyio.sleep(0.05)
+            ticks += 1
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(ticker)
+        began = anyio.current_time()
+        with pytest.raises(TimeoutError):
+            await harness.reloader.reload(timeout=0.3)
+        assert anyio.current_time() - began < 1.5
+        before = ticks
+        await anyio.sleep(0.5)
+        assert ticks - before >= 5
+        group.cancel_scope.cancel()
+    release.set()
