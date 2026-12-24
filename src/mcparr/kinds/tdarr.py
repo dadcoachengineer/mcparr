@@ -45,12 +45,15 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   read them, ``Tdarr_Plugins``). ``GET /api/v2/job-reports/{jobId}`` (in the ``3.12.00``
   document): one report's text, and its job record (outcome, start and end).
 
-Tdarr stores no error message for a failed file: the error is in its job report. So a failure's
-error is the last line that names an error or a failure in its latest report of the check that
-failed (or its latest report, when no report's name gives a check), and none when that job succeeded
-or its outcome is ``Not required``, or the file has no report of that check. Flow names are not
-read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which can hold another app's
-API key.
+Tdarr's release log (https://tdarr.io/download) says 3.10.00 added an "Error Reason" column to
+the two tables, and a 3.11 install's rows keep it as ``transcodeErrorReason`` (``table3``) and
+``healthCheckErrorReason`` (``table6``): a failure's error is that reason when the row has one.
+Else it is the last line of its latest report of the check that failed (or its latest report, when
+no report's name gives a check) that names the reason: Tdarr's lines that only point elsewhere or
+name the file do not count when a line that names the reason stands above them (#442). None when
+that job succeeded or its outcome is ``Not required``, or the file has no report of that check.
+Flow names are not read: they are in ``FlowsJSONDB``, beside each flow plugin's inputs, which
+can hold another app's API key.
 
 A file being transcoded or health-checked keeps its ``Queued`` status, and no answer says which
 library a worker's file is in, so the queue reports processing per instance, from the workers.
@@ -101,11 +104,14 @@ from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
     MAX_STRING_LENGTH,
+    BadArguments,
+    NotFound,
     ToolContext,
     ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 KIND: Final = "tdarr"
@@ -287,6 +293,7 @@ _FLOW_CODE: Final = re.compile(
 FLOW_CODE_LEFT_OUT: Final = "[a flow function's code left out]"
 # A job record's status that says it succeeded ("Transcode success", "Success", "Successfully
 # transcoded"): its error is none. Other words that start with "success" ("Successes") are not.
+_CANCELLED: Final = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
 _SUCCEEDED: Final = re.compile(r"\bsuccess(?:ful(?:ly)?)?\b", re.IGNORECASE)
 # ... unless the status anywhere negates it or names a failure ("Not successful", "No success",
 # "Did not complete successfully", "Failed to transcode successfully").
@@ -1013,11 +1020,11 @@ async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]
         if isinstance(raw, str) and raw.casefold() == wanted.casefold()
     ]
     if not chosen:
-        raise ToolError(f"{KIND} instance {client.instance!r} has no library with that id or name")
+        raise NotFound(f"{KIND} instance {client.instance!r} has no library with that id or name")
     if len(chosen) > 1:
         ids = ", ".join(library.library_id for library in chosen[:MAX_LIBRARIES])
         more = ", ..." if len(chosen) > MAX_LIBRARIES else ""
-        raise ToolError(
+        raise BadArguments(
             f"{KIND} instance {client.instance!r} has {len(chosen)} libraries with that name "
             f"(case ignored): give one of their ids instead: {ids}{more}"
         )
@@ -1342,7 +1349,109 @@ def _no_error(outcome: str | None) -> bool:
 _BLOCK_CHARS: Final = 60_000
 # A report line that can hold what a tool looks for in it, as written: the masker only takes text
 # out of a line, so a line without it is not looked at.
-_AN_ERROR: Final = re.compile("error|fail", re.IGNORECASE)
+_AN_ERROR: Final = re.compile("error|fail|unknown|unrecognized", re.IGNORECASE)
+# What a line must hold to name a reason: an error or a failure, or ffmpeg's words for a missing
+# encoder, decoder or filter or an option it does not know ("Unknown encoder 'x'"), which say
+# neither (#442). A reason in other words that says neither is not found.
+_ERROR_WORDS: Final = re.compile(
+    r"\b(?:error|errors|failed|failure)\b"
+    r"|\bunknown (?:encoder|decoder|filter)\b|\bunrecognized option\b",
+    re.IGNORECASE,
+)
+# The same without "failure", which ffmpeg's codecs write at the end of a chain of lines whose
+# first says what went wrong ("error while decoding MB 17 16" ... "mmco: unref short failure"):
+# a line that says only that is the answer where no other line names a reason, as before (#442).
+_NAMES_A_REASON: Final = re.compile(
+    r"\b(?:error|errors|failed)\b"
+    r"|\bunknown (?:encoder|decoder|filter)\b|\bunrecognized option\b",
+    re.IGNORECASE,
+)
+# A line gives way only if it is recognized as a whole, never because a piece of it looks like a
+# count or a statistic: in doubt it stays a cause, as a closing line shown by mistake is a smaller
+# harm than a cause lost (#442).
+#
+# A count of nothing is a complete clause, from the start of the line or after ``;``, ``,`` or
+# ``(`` to the next of them, ``)`` or the end: ``0 decode errors``, ``0 errors``, ``errors=0``,
+# ``Errors: 0``, ``no errors``, ``finished without any errors``. The rest of the line is judged as
+# written, so ``Process exited with code 0 but failed to write output`` and ``0 frames decoded; 3
+# decode errors`` are what they say. Every repeat is bounded, so a line costs time linear in its
+# length.
+_CLAUSE_END: Final = re.compile(r"([;,()])")
+_WORD: Final = r"(?:(?!error|fail)[A-Za-z-]{1,20}\s+)"
+_NOTHING: Final = re.compile(
+    r"\s*(?:"
+    r"0+\s+(?:[A-Za-z-]{1,20}\s+){0,2}errors?"
+    r"|errors?\s*[=:]\s*0+"
+    rf"|{_WORD}{{0,3}}(?:no|without(?:\s+any)?|zero)\s+{_WORD}{{0,2}}errors?"
+    r")\s*\.?\s*",
+    re.IGNORECASE,
+)
+# ffmpeg's and HandBrake's closing statistics, which name no reason when a line above says what
+# failed, whatever number they hold (#442): a line that is one of these forms from end to end.
+# From the sources, read for facts only: ffmpeg 4.4 to 8.0 (``fftools``: ``Input file #0 (x):``,
+# ``Input stream #0:0 (video): N packets read (B bytes); N frames decoded; N decode errors``,
+# ``Total: N packets (B bytes) demuxed``, ``Output stream ...: N frames encoded ...; N packets
+# muxed (B bytes)``, ``video:NkB audio:NkB ... muxing overhead: N%``, ``Exiting normally,
+# received signal N.``, the ``frame= ... size= ... time=`` progress line) and HandBrake
+# (``Encode done!``, ``HandBrake has exited.``, ``libhb: work result = N``, ``Finished work at:``).
+_N: Final = r"[0-9]{1,20}"
+_COUNT: Final = (
+    rf"(?:{_N} frames decoded(?: \({_N} samples\))?|{_N} packets read \({_N} bytes\)"
+    rf"|{_N} decode errors|{_N} frames encoded(?: \(from {_N} frames decoded\))?"
+    rf"|{_N} packets muxed(?: \({_N} bytes\))?|{_N} packets \({_N} bytes\) (?:de)?muxed)"
+)
+_STATISTICS: Final = re.compile(
+    r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{1,16}Z\s+)?\s*(?:"
+    rf"(?:(?:Input|Output) (?:file|stream) #{_N}(?::{_N})?(?: \([^\n]{{0,300}}\))?:|Total:)"
+    rf"(?:\s*{_COUNT}(?:\s*;\s*{_COUNT})*\s*;?)?"
+    rf"|{_COUNT}(?:\s*;\s*{_COUNT})*\s*;?"
+    r"|video:\S{1,20} audio:\S{1,20}(?: subtitle:\S{1,20})?(?: other streams:\S{1,20})?"
+    r"(?: global headers:\S{1,20})? muxing overhead: \S{1,20}"
+    rf"|Exiting normally, received signal {_N}\."
+    r"|frame=\s{0,16}[0-9]{1,20}(?:\s+[A-Za-z_]{1,20}=\s{0,16}\S{1,40}){1,20}"
+    rf"|Encode done!|Rip done!|HandBrake has exited\.|libhb: work result = {_N}"
+    r"|Finished work at: [^\n]{0,80}"
+    r")\s*",
+    re.IGNORECASE,
+)
+
+
+def _without_counts(text: str) -> str:
+    """``text`` with each clause that is a count of nothing taken out (see :data:`_NOTHING`)."""
+    parts = _CLAUSE_END.split(text)
+    return "".join(
+        " " if i % 2 == 0 and _NOTHING.fullmatch(part) is not None else part
+        for i, part in enumerate(parts)
+    )
+
+
+def _says(pattern: re.Pattern[str], text: str) -> bool:
+    """Whether ``text`` holds ``pattern``'s words, a count of nothing taken out first."""
+    return pattern.search(_without_counts(text)) is not None
+
+
+def _weak(text: str) -> bool:
+    """Whether a line only points elsewhere, names the file, or is a closing statistic."""
+    return _POINTS_ELSEWHERE.search(text) is not None or _STATISTICS.fullmatch(text) is not None
+
+
+# A codec's own line in ffmpeg's log, ``[eac3 @ 0x55d0c4a8e000] error decoding the audio block``,
+# and the address in it, which says nothing and is left out of the detail (#362).
+_CODEC_LINE: Final = re.compile(r"\s{0,8}\[[A-Za-z0-9_,.:#-]{1,40} @ 0x[0-9A-Fa-f]{1,16}\]")
+_ADDRESS: Final = re.compile(r" @ 0x[0-9A-Fa-f]{1,16}\]")
+# A line that points elsewhere or names the file, which a line naming the reason above it beats
+# (#442): Tdarr's "Check sections above" and "Error encountered when processing <file>", the
+# line that says a check was detected, the plugin cycle's JSON, ffmpeg's own command line (its
+# ``-v error`` is a setting), and Tdarr's step lines with nothing else in them (``[-error-]``,
+# ``[Step W07] [C1] Worker [-error-]``, ``[Step W09] [-error-] Job end``).
+_POINTS_ELSEWHERE: Final = re.compile(
+    r"\bCheck sections above\b|\bError encountered when processing\b"
+    r"|\bdetected when processing file\b|\bpluginCycleLogJSONString:"
+    r"|\s-(?:v|loglevel)\s+(?:error|fatal|quiet|panic)\b"
+    r"|\A(?:\s|\[-error-\]|\[Step [A-Za-z0-9]{1,4}\]|\[C[0-9]{1,3}\]|Worker|Job end"
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{1,16}Z)*\Z",
+    re.IGNORECASE,
+)
 # A line with the word that says nothing: the heading ``Worker config [-error-]:`` with nothing
 # after it, which Tdarr writes last for a job that a plugin failed, and a plugin's setting
 # (``"error": true``) (#439).
@@ -1353,7 +1462,7 @@ _SAYS_NOTHING: Final = re.compile(
 
 
 def _may_name_an_error(raw: str) -> bool:
-    return _AN_ERROR.search(raw) is not None and _SAYS_NOTHING.search(raw) is None
+    return _says(_AN_ERROR, raw) and _SAYS_NOTHING.search(raw) is None
 
 
 def _a_record(raw: str) -> bool:
@@ -1586,23 +1695,80 @@ class _Report:
         self._fill(range(len(self._raw)))
         return [line for line in self._shown if line]
 
-    def error(self) -> str | None:
-        """The last line that names an error or a failure, and says more than that there was one:
-        Tdarr stores no error message."""
+    def error(self, strong_only: bool = False) -> str | None:
+        """The last line that names the reason of a failure, and says more than that there was
+        one: a line that only points elsewhere or names the file (see :data:`_POINTS_ELSEWHERE`),
+        a closing statistic (see :data:`_STATISTICS`), or one that says only "failure" (see
+        :data:`_NAMES_A_REASON`) does not count when a line that names the reason stands above
+        it, and is the answer otherwise (#442). With ``strong_only``, None unless a line names
+        the reason."""
+        _, found, strong = self._pick()
+        return found if strong or not strong_only else None
+
+    def _pick(self) -> tuple[int | None, str | None, bool]:
+        """Where the line :meth:`error` gives stands, the line, and whether it names the reason
+        and is no pointer or statistic."""
+        pointer: tuple[int, str] | None = None
         for i in self.indexes(_may_name_an_error):
-            answer = self._answer[i] or ""
-            if i in self._hidden and _ERROR.search(self._raw[i]):
-                # The line that holds the error is hidden: that is the answer, not an earlier one.
-                return fence(KIND, "report.error", REDACTED, max_length=MESSAGE_LENGTH)
-            if _ERROR.search(answer):
-                return fence(
+            # A hidden line is judged as written: it is the answer, not an earlier one.
+            text = self._raw[i] if i in self._hidden else self._answer[i] or ""
+            if not _says(_ERROR_WORDS, text):
+                continue
+            if i in self._hidden:
+                found = fence(KIND, "report.error", REDACTED, max_length=MESSAGE_LENGTH)
+            else:
+                found = fence(
                     KIND,
                     "report.error",
                     self._shown[i] or "",
                     max_length=MESSAGE_LENGTH,
                     cut=self._cut_shown[i],
                 )
+            if _says(_NAMES_A_REASON, text) and not _weak(text):
+                return i, found, True
+            pointer = pointer or (i, found)
+        if pointer is None:
+            return None, None, False
+        return pointer[0], pointer[1], False
+
+    def detail(self) -> str | None:
+        """The codec's own line that stands above :meth:`error`'s line and names a reason, as
+        ``[eac3 @ 0x...] error decoding the audio block``, without its address: which decoder
+        failed and why (#362). None when there is none."""
+        at, _, _ = self._pick()
+        if at is None:
+            return None
+        for i in self.indexes(lambda raw: _CODEC_LINE.match(raw) is not None):
+            if i >= at or i in self._hidden:
+                continue
+            answer = self._answer[i] or ""
+            if _CODEC_LINE.match(answer) is None or not _says(_NAMES_A_REASON, answer):
+                continue
+            shown = _ADDRESS.sub("]", self._shown[i] or "", count=1)
+            return fence(
+                KIND,
+                "report.line",
+                shown,
+                max_length=MESSAGE_LENGTH,
+                cut=self._cut_shown[i],
+            )
         return None
+
+    def whole(self) -> tuple[str | None, bool]:
+        """The one line of a text that Tdarr itself kept as a failure's reason, as the tool shows
+        it: masked and reduced as a report line is, and whether it only points elsewhere or is a
+        statistic (see :func:`_weak`); None where nothing is left (#442)."""
+        for i in self.indexes():
+            text = self._raw[i] if i in self._hidden else self._answer[i] or ""
+            shown = fence(
+                KIND,
+                "report.error",
+                self._shown[i] or "",
+                max_length=MESSAGE_LENGTH,
+                cut=self._cut_shown[i],
+            )
+            return shown, _weak(text)
+        return None, False
 
     def decoded(self) -> Decoded | None:
         """The frame count and decoded time of the last ffmpeg progress record: from a line's last
@@ -1644,8 +1810,28 @@ def _report_decoded(report: dict[str, Any]) -> Decoded | None:
     return _Report(report).decoded()
 
 
-def _report_error(report: dict[str, Any]) -> str | None:
-    return _Report(report).error()
+def _report_error(report: dict[str, Any], strong_only: bool = False) -> str | None:
+    return _Report(report).error(strong_only)
+
+
+# The reason Tdarr 3.10.00 and later keeps in a failed file's row, by the check that failed (#442).
+_REASON_KEYS: Final = {
+    "transcode": "transcodeErrorReason",
+    "health_check": "healthCheckErrorReason",
+}
+
+
+def _row_reason(check: str, row: Mapping[str, Any], status: str | None) -> tuple[str | None, bool]:
+    """The reason Tdarr keeps in a failed file's row, masked and reduced as a report line is, and
+    cut where one is, and whether it only points elsewhere (the report may name a better one);
+    None when the row has none, or nothing of it is left, or its status says no error: a job that
+    succeeded or was not required, or was cancelled, whose reason may be an earlier job's."""
+    value = row.get(_REASON_KEYS[check])
+    if not isinstance(value, str) or not value.strip():
+        return None, False
+    if _no_error(status) or (status is not None and _CANCELLED.search(status)):
+        return None, False
+    return _Report({"text": " ".join(value.splitlines())}).whole()
 
 
 # --- the failed files
@@ -1682,12 +1868,14 @@ class FailedFile(ToolItem):
     failed_at: str | None = Field(description="When the transcode or health check last ran")
     footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
     error: str | None = Field(
-        description="The last line that names an error or a failure in the file's latest job "
-        "report of the check that failed, or in its latest report when no report's name gives a "
-        "check: Tdarr stores no error message. Null when that job's outcome says it succeeded "
-        "or is Not required, or when the file has no report of that check, or when its report "
-        "could not be read, or was not read before the call ran out of time (counted in "
-        "reports_unavailable)"
+        description="The reason Tdarr keeps in the file's row (Tdarr 3.10.00 and later), when it "
+        "has one. Else the last line of the file's latest job report of the check that failed, "
+        "or of its latest report when no report's name gives a check, that names the reason: a "
+        'line that only points elsewhere ("Check sections above") or names the file does not '
+        "count when a better line stands above it. Null when that job's outcome says it "
+        "succeeded or is Not required, or when the file has no report of that check, or when "
+        "its report could not be read, or was not read before the call ran out of time (counted "
+        "in reports_unavailable)"
     )
 
 
@@ -1720,19 +1908,24 @@ class Failed(ToolOutput):
 
 def _failed_file(
     check: Check, row: dict[str, Any], names: Mapping[str, str | None]
-) -> tuple[float | None, FailedFile]:
+) -> tuple[float | None, FailedFile, bool]:
     _, status_key, date_key = _TABLES[check]
     library_id = _id(row.get("DB"))
     when = _seconds(row.get(date_key))
-    return when, FailedFile(
-        check=check,
-        file=_file_name(row.get("file")),
-        library_id=library_id,
-        library=names.get(library_id) if library_id is not None else None,
-        status=word(row.get(status_key), max_length=60),
-        failed_at=_iso(when),
-        footprint_id=_id(row.get("footprintId")),
-        error=None,
+    reason, weak = _row_reason(check.value, row, plain_word(row.get(status_key), max_length=60))
+    return (
+        when,
+        FailedFile(
+            check=check,
+            file=_file_name(row.get("file")),
+            library_id=library_id,
+            library=names.get(library_id) if library_id is not None else None,
+            status=word(row.get(status_key), max_length=60),
+            failed_at=_iso(when),
+            footprint_id=_id(row.get("footprintId")),
+            error=reason,
+        ),
+        weak,
     )
 
 
@@ -1745,7 +1938,9 @@ def _check_of(kind: str) -> Check | None:
     return {"transcode": Check.TRANSCODE, "healthcheck": Check.HEALTH_CHECK}.get(letters)
 
 
-async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str | None:
+async def _error_of(
+    client: ServiceClient, footprint: str, check: Check, strong_only: bool = False
+) -> str | None:
     """The error line of a file's latest job report of the check that failed (#137), or of its
     latest report when no report's kind can be read; None when there is no such report, or when
     that job's outcome says it succeeded or is ``Not required``."""
@@ -1758,14 +1953,14 @@ async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str 
     outcome = plain_word(_obj(report.get("jobRecord")).get("status"), max_length=60)
     if _no_error(outcome):
         return None
-    return await anyio.to_thread.run_sync(_report_error, report)
+    return await anyio.to_thread.run_sync(_report_error, report, strong_only)
 
 
 async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
     instance = choose_instance(context, KIND, arguments.instance)
     checks = [arguments.check] if arguments.check is not None else list(Check)
     client = context.client(instance)
-    rows: list[tuple[float | None, FailedFile]] = []
+    rows: list[tuple[float | None, FailedFile, bool]] = []
     total = 0
     unavailable = 0
     try:
@@ -1781,25 +1976,30 @@ async def failed(context: ToolContext, arguments: FailedInput) -> Failed:
             rows.extend(_failed_file(check, row, names) for row in items)
         # Newest first; a file with no readable time last.
         rows.sort(key=lambda row: (row[0] is not None, row[0] or 0.0), reverse=True)
-        chosen = [found for _, found in rows[: arguments.limit]]
+        chosen = [(found, weak) for _, found, weak in rows[: arguments.limit]]
         files: list[FailedFile] = []
         # The reports are read one file at a time, until shortly before the call's deadline; the
         # files whose report was not read by then are returned without an error line (#65).
         stop = anyio.current_effective_deadline() - REPORTS_MARGIN_SECONDS
         with anyio.move_on_at(stop):
-            for found in chosen:
+            for found, weak in chosen:
                 if anyio.current_time() >= stop:
                     break
-                if found.footprint_id is not None:
+                # A row's reason is the error, unless it only points elsewhere: then a line of
+                # the report that names the reason beats it.
+                if (found.error is None or weak) and found.footprint_id is not None:
                     try:
-                        error = await _error_of(client, found.footprint_id, found.check)
-                        found = found.model_copy(update={"error": error})
+                        error = await _error_of(client, found.footprint_id, found.check, weak)
+                        if error is not None:
+                            found = found.model_copy(update={"error": error})
                     except (ToolError, ServiceError):
-                        unavailable += 1
+                        unavailable += found.error is None
                 files.append(found)
         late = chosen[len(files) :]
-        unavailable += sum(1 for found in late if found.footprint_id is not None)
-        files.extend(late)
+        unavailable += sum(
+            1 for found, _ in late if found.error is None and found.footprint_id is not None
+        )
+        files.extend(found for found, _ in late)
     finally:
         await client.aclose()
     return Failed(
@@ -1844,9 +2044,16 @@ class JobReport(ToolItem):
     ended: str | None
     error: str | None = Field(
         description=(
-            "The last line of the report that names an error or a failure; null for a job whose "
-            "outcome says it succeeded or is Not required"
+            "The last line of the report that names the reason of an error or a failure: a line "
+            'that only points elsewhere ("Check sections above") or names the file does not '
+            "count when a better line stands above it; null for a job whose outcome says it "
+            "succeeded or is Not required"
         )
+    )
+    detail: str | None = Field(
+        description="The codec's own line above the error line that names a reason, without its "
+        "address, as `[eac3] error decoding the audio block` (which decoder failed and why); "
+        "null when there is none, or for a job whose outcome says it succeeded or is Not required"
     )
     frames: int | None = Field(
         description="Video frames decoded, from the last ffmpeg progress line of the report; "
@@ -1925,6 +2132,7 @@ def _job_report(
         # A job that succeeded, or was not required, has no error, though its report may name
         # one in passing (#131, #150).
         error=None if _no_error(outcome) else lines.error(),
+        detail=None if _no_error(outcome) else lines.detail(),
         frames=decoded.frames if decoded is not None else None,
         decoded_seconds=decoded.seconds if decoded is not None else None,
         implied_fps=decoded.rate if decoded is not None else None,
@@ -2078,7 +2286,11 @@ class MissingVideo(ToolOutput):
     returned: int
     truncated: bool
     judged: int = Field(description="Files judged so far, on this call and earlier ones")
-    judged_now: int = Field(description="Files judged on this call")
+    judged_now: int = Field(
+        description="Files this call looked at: each is judged, or counted in not_judged when "
+        "it could not be (no report, no successful check, an unreadable report), so this can be "
+        "more than the files newly judged"
+    )
     requests_sent: int = Field(description="Requests this call sent to Tdarr, one at a time")
     not_judged: dict[Unjudged, int] = Field(
         description="Files that could not be judged, by reason: an empty suspect list with many "
@@ -2104,8 +2316,9 @@ class MissingVideo(ToolOutput):
     def text(self) -> str:
         unjudged = sum(self.not_judged.values())
         lines = [
-            f"{self.instance}: {self.total_suspects} suspects of {self.judged} files judged "
-            f"({self.judged_now} now), {unjudged} not judged, "
+            f"{self.instance}: {self.total_suspects} suspects of {self.judged} files judged in "
+            f"all, {unjudged} not judged; this call looked at {self.judged_now} "
+            f"file{'' if self.judged_now == 1 else 's'}, "
             + ("scan complete" if self.scan_complete else "scan goes on: call again")
         ]
         lines.extend(
@@ -2725,7 +2938,7 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     try:
         row = _file_record(response.content, arguments.file_path)
     except _NotARecord:
-        raise ToolError(f"{instance}: Tdarr's answer is not that file's record") from None
+        raise UnexpectedAnswer(f"{instance}: Tdarr's answer is not that file's record") from None
     if row is None:
         return TdarrFile(
             instance=instance,
@@ -2829,10 +3042,11 @@ TOOLS: Final = (
         title="Tdarr failed files",
         description="Files whose last Tdarr transcode or health check failed or was cancelled: "
         "the first ones Tdarr lists of each, newest first. Each file's name, library, status, "
-        "time, footprint id, and the last line that names an error in its latest job report of "
-        "the check that failed, or in its latest report when no report's name gives a check "
-        "(Tdarr stores no error message). A slow Tdarr can give a partial answer: the files "
-        "whose reports were not read in time have no error line and are counted in "
+        "time, footprint id, and why it failed: the reason Tdarr keeps in the file's row (Tdarr "
+        "3.10.00 and later), else the last line that names the reason in its latest job report "
+        "of the check that failed, or in its latest report when no report's name gives a check. "
+        "A slow Tdarr can give a partial answer: the files whose reports were not read in time "
+        "have no error line unless their row holds a reason, and are counted in "
         "reports_unavailable.",
         service=KIND,
         input_model=FailedInput,
@@ -2844,7 +3058,8 @@ TOOLS: Final = (
         name="tdarr_job",
         title="Tdarr job reports",
         description="One file's Tdarr jobs, latest first, by its footprint id: each job's kind, "
-        "outcome, start and end, its error line, and the end of its report, redacted.",
+        "outcome, start and end, the line of its report that names the reason it failed (and the "
+        "codec's own line above it, when there is one), and the end of its report, redacted.",
         service=KIND,
         input_model=JobInput,
         output_model=Jobs,

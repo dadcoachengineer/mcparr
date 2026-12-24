@@ -53,7 +53,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec, UnexpectedAnswer
 
 KIND: Final = "maintainerr"
 
@@ -95,7 +95,7 @@ async def probe(client: ServiceClient) -> Probe:
         found = None
     version = clean_version(found)
     if version is None:
-        raise ToolError(f"{KIND} instance {client.instance!r}: the answer is not a version")
+        raise UnexpectedAnswer(f"{KIND} instance {client.instance!r}: the answer is not a version")
     return Probe(version=None if version == "0.0.0" else version)
 
 

@@ -395,7 +395,7 @@ def test_the_kinds_only_some_services_have() -> None:
         for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
     }
     assert having[V.IRC_NICK] == {"autobrr"}
-    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
+    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
         "recyclarr", "openaudible",
@@ -413,6 +413,7 @@ DOC_NAMES = {
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
     "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
     "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
+    "Tracearr": "tracearr",
 }  # fmt: skip
 
 
