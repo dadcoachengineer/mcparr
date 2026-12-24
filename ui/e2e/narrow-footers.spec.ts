@@ -7,7 +7,8 @@ import { FakeInstances, logIn } from "./fake-api";
 
 // #385: on a screen 320 pixels wide a dialog's footer buttons ran past the dialog's edge and Save
 // was cut off. Each button is measured against the dialog's own box, in every state a footer takes,
-// at the narrowest width the interface supports and again at 390, where it always fitted.
+// at the narrowest width the interface supports and again at 390, where two of the four cases
+// that fail without the change are.
 
 const dataDir = process.env["MCPARR_E2E_DIR"] ?? "";
 const WIDTHS = [320, 390];

@@ -12,7 +12,6 @@ import pytest
 from autobrr_before import error_as_before, unfenced
 from kind_harness import FAKE_KEY, call, dumped, tool
 from masking_autobrr import read_errors
-from masking_timing import traced
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -740,10 +739,10 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
 def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
     # #43: an address's local part or a short nick's digits, read once, not from every start. The
     # masker reads each of the 400,000 matches of a one-character value: 0.4 s plain, which is
-    # under the 1 s the code before was held to, and 1.1 s with the tracer of a run under coverage.
+    # under the 1 s the code before was held to.
     started = time.perf_counter()
     read_errors("network.error", [text], [secret])
-    assert time.perf_counter() - started < (2.0 if traced() else 1.0)
+    assert time.perf_counter() - started < 1.0
 
 
 def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> None:

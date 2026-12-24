@@ -387,6 +387,21 @@ PATHS = (
         "Missing root folder: /tv/\u041a\u0438\u043d\u043e \u0421\u0442\u0430\u0440",
         "Missing root folder: [REDACTED]",
     ),
+    # Georgian is lower case for Python, but its letters have no capital in writing.
+    (
+        "Missing root folder: /media/\u10eb\u10d5\u10d4\u10da\u10d8 "
+        "\u10e4\u10d8\u10da\u10db\u10d4\u10d1\u10d8 [\u10d0\u10e0\u10e5\u10d8\u10d5\u10d8]",
+        "Missing root folder: [REDACTED]",
+    ),
+    # Thai has no capitals either.
+    (
+        "Missing root folder: /tv/\u0e0b\u0e35\u0e23\u0e35\u0e2a\u0e4c \u0e40\u0e01\u0e48\u0e32",
+        "Missing root folder: [REDACTED]",
+    ),
+    # A digit begins a word of a name, a mark that is no letter or digit does not.
+    ("/tv/Show 2020 is gone", "[REDACTED] is gone"),
+    ("/tv/Show - more ok", "[REDACTED] - more ok"),
+    ("/tv/Show \u2014 more ok", "[REDACTED] \u2014 more ok"),
     # A word in small letters still ends it, in any script that has them.
     ("/movies/\u65e5\u672c not found", "[REDACTED] not found"),
     (

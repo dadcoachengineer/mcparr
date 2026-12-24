@@ -27,7 +27,7 @@ heading to the next, as the notes of that version's GitHub Release.
   torrent file, has a sign as a label of its own after the first (a resolution such as `1080p`, an
   episode such as `S01E02`, a known source or codec, or a year), every label before the sign is a
   word as a title has them (no mix of cases or of letters and digits, as a key has), and every label
-  after it is one a release has (an episode's title may stand after the episode). A site's address
+  after it is one a release has: a tag from a fixed list such as `AMZN`, `DTS-HD.MA`, `German.DL`, `REPACK`, `10bit`, an episode as `1x03` (an episode's title may stand after the episode). A two-letter tag that is also a country's domain (`NF`, `iT`) reads only as written. A site's address
   before a name (`www.example.org.Some.Movie.2023.mkv`) is hidden with the front of the name, up to
   the last label that is `www` or the end of an address (`com`, `net`, `org`, `to`, `me`, `cc` and
   a few more), so `Come.to.Me.2015.1080p.WEB.mkv` reads from `.2015` on. Anything else stays hidden

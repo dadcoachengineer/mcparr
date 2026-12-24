@@ -140,9 +140,10 @@ class Reloader:
         # A credential that changed is still held for a while: old log lines may hold it (#148).
         return carry_changed(self.runtime, runtime)
 
-    def _refuse(self, reason: str, *, once: bool = False) -> None:
+    def _refuse(self, reason: str, *, once: bool = False, watch: bool = True) -> None:
         """Keep the running runtime, say why, and also watch the files the failed config names.
-        With ``once``, nothing is said again if the last refusal had this very reason."""
+        With ``once``, nothing is said again if the last refusal had this very reason. Without
+        ``watch``, no file is looked at: for the event loop, which a slow disk must not hold."""
         if once and reason == self._last_refusal:
             return
         self._last_refusal = reason
@@ -152,7 +153,7 @@ class Reloader:
             f"configuration not reloaded, the running one is kept: {reason}",
         )
         _log.warning("configuration not reloaded: %s", reason)
-        if self._watch is None:
+        if self._watch is None or not watch:
             return
         try:
             extra = [path for path in self._watch() if path not in self._seen]
@@ -269,13 +270,17 @@ class Reloader:
         serves what it loaded, and the health message says the change is waiting. MCP clients are
         not waited for: see :meth:`tell_clients`."""
         try:
-            await self._cycle(timeout)
+            return await self._cycle(timeout, ask=True)
         except TimeoutError:
-            self._refuse("the change is saved and is applied as soon as it can be", once=True)
+            self._refuse(
+                "the change is saved and is applied as soon as it can be", once=True, watch=False
+            )
             raise
-        return await anyio.to_thread.run_sync(self.settled)
 
-    async def _cycle(self, timeout: float | None) -> None:
+    async def _cycle(self, timeout: float | None, *, ask: bool = False) -> bool:
+        """One reload. With ``ask``, returns whether it :meth:`settled`: asked before the turn is
+        given up, as the next reload at work would make the answer no, and False if the disk takes
+        longer than what is left of ``timeout``."""
         end = None if timeout is None else anyio.current_time() + timeout
 
         def left() -> float | None:
@@ -289,6 +294,11 @@ class Reloader:
             runtime, self._ready = self._ready, None
             if runtime is not None and self.serve(runtime):
                 self._to_tell = True
+            settled = False
+            if ask:
+                with anyio.move_on_after(left()):
+                    settled = await anyio.to_thread.run_sync(self.settled, abandon_on_cancel=True)
+            return settled
         finally:
             self._turn.release()
 
