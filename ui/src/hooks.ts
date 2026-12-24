@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // --- hash routing: the page itself never changes, so relative asset paths and the URL base hold.
 
@@ -45,7 +45,7 @@ export function useRoute(): Route {
 // --- this browser's storage: blocked (a privacy setting) or full storage throws, even on read.
 // A choice still applies to this page; it is only not kept (#17, #31).
 
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
   } catch {
@@ -53,7 +53,7 @@ function readStored(key: string): string | null {
   }
 }
 
-function writeStored(key: string, value: string): void {
+export function writeStored(key: string, value: string): void {
   try {
     window.localStorage.setItem(key, value);
   } catch {
@@ -191,4 +191,101 @@ export function useAdvanced(): [boolean, (next: boolean) => void] {
     setAdvanced(next);
   }, []);
   return [advanced, choose];
+}
+
+// --- leaving a page with unsaved changes (#463): the browser asks before the tab or window closes
+// or reloads, and a move to another page of the interface asks first too. A move is already done
+// when the hash changes, so a refusal puts the old address back before the page has drawn the new
+// route, and the unsaved changes stay where they are. The listener is added when this file loads,
+// ahead of the router's own, so it runs first (the router would otherwise draw the new page and
+// drop the old one with its changes before a refusal could be heard).
+interface Guard {
+  active: boolean;
+  // Which routes are the same page as the guarded one.
+  stays: (route: string) => boolean;
+}
+
+let guard: Guard = { active: false, stays: () => false };
+const LEAVE_QUESTION = "You have unsaved changes. Leave this page and lose them?";
+// A link click that was answered "leave" is let through; its hash change is not asked again.
+let leaveAllowedUntil = 0;
+let knownLength = typeof window === "undefined" ? 0 : window.history.length;
+
+function routeOf(url: string): string {
+  return (url.split("#")[1] ?? "").split("?")[0] ?? "";
+}
+
+export function hasUnsavedChanges(): boolean {
+  return guard.active;
+}
+
+// For a move that is not a link to another page of the interface, such as logging out.
+export function confirmLeave(): boolean {
+  return !guard.active || window.confirm(LEAVE_QUESTION);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", (event) => {
+    if (guard.active) {
+      event.preventDefault();
+    }
+  });
+  // A click on a link to another page is asked before the address changes, so that a refusal
+  // leaves the history as it was and Back goes where it went before.
+  document.addEventListener(
+    "click",
+    (event) => {
+      const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey);
+      const link = (event.target as Element | null)?.closest?.('a[href^="#/"]');
+      if (!guard.active || !plain || !link) {
+        return;
+      }
+      if (guard.stays(routeOf(link.getAttribute("href") ?? ""))) {
+        return;
+      }
+      if (window.confirm(LEAVE_QUESTION)) {
+        leaveAllowedUntil = Date.now() + 1000;
+      } else {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
+  window.addEventListener("hashchange", (event) => {
+    const pushed = window.history.length > knownLength;
+    knownLength = window.history.length;
+    if (!guard.active || guard.stays(routeOf(event.newURL))) {
+      return;
+    }
+    if (Date.now() < leaveAllowedUntil) {
+      leaveAllowedUntil = 0;
+      return;
+    }
+    if (window.confirm(LEAVE_QUESTION)) {
+      return;
+    }
+    if (pushed) {
+      // A new entry came in (an address typed or set): put the old address in it, and step back
+      // over it, so the history reads as it did.
+      window.history.replaceState(window.history.state, "", event.oldURL);
+      window.history.back();
+    } else {
+      // Back or Forward moved to an entry the page cannot stay away from: a new entry for the
+      // page it was on, so that the entry moved to is not overwritten.
+      window.history.pushState(window.history.state, "", event.oldURL);
+      knownLength = window.history.length;
+    }
+  });
+}
+
+export function useLeaveGuard(active: boolean, stays: (route: string) => boolean): void {
+  const staysRef = useRef(stays);
+  staysRef.current = stays;
+  useEffect(() => {
+    guard = { active, stays: (route) => staysRef.current(route) };
+    return () => {
+      guard = { active: false, stays: () => false };
+    };
+  }, [active]);
 }

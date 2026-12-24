@@ -6,9 +6,9 @@ helped and where it fell short.
 
 ## What MCParr does, and doesn't, while you test
 
-Today MCParr only reads: each tool sends the read-only requests listed for it on the Tools page, and
-each app's Test sends that app's read-only probe, listed in `docs/services.md`; nothing
-else. No tool makes an app search an indexer, contact a tracker, test a connection, scan a
+Today MCParr only reads: each tool sends the read-only requests listed for it on the Tools and
+Masking page, and each app's Test sends that app's read-only probe, listed in
+`docs/services.md`; nothing else. No tool makes an app search an indexer, contact a tracker, test a connection, scan a
 library or change a download. The Activity page lists every tool call it served. If you see MCParr
 send any request that is not on those lists, that is a security issue: report it privately, as
 [`SECURITY.md`](../SECURITY.md) says.
@@ -29,7 +29,8 @@ send any request that is not on those lists, that is a security issue: report it
    - If you run Tdarr: *Did any transcodes or health checks fail recently, and why?*
 4. **Compare** an answer with what the app's own interface shows. A wrong or missing field is the
    most useful thing you can report.
-5. **Look at the interface:** the Tools page's request lists, the Activity page, and Settings.
+5. **Look at the interface:** the request lists on the Tools and Masking page, the Activity page,
+   and Settings.
 
 ## How to report
 

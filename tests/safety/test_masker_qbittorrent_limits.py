@@ -17,6 +17,7 @@ from test_kind_kuma import METRICS, labels, metrics
 
 from mcparr.kinds import kuma as km
 from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds import torrents as tq
 from mcparr.kinds.common import check_cancelled, masking
 from mcparr.kinds.kuma import KUMA
 from mcparr.safety import masker
@@ -37,9 +38,9 @@ def declaring(monkeypatch: pytest.MonkeyPatch) -> Any:
         def literals(url: str, *args: Any, **kwargs: Any) -> Iterator[Literal]:
             yield Literal(urls[url], Category.CREDENTIAL)
 
-        monkeypatch.setattr(qb, "url_literals", literals)
+        monkeypatch.setattr(tq, "url_literals", literals)
         listed = [_torrent(f"T{i}", tracker=url) for i, url in enumerate(urls)]
-        return qb._declared(listed, qb.MAX_DECLARED if cap is None else cap)
+        return qb._declared(listed, tq.MAX_DECLARED if cap is None else cap)
 
     return declare
 
@@ -53,19 +54,19 @@ def test_the_number_of_values(declaring: Any) -> None:
 
 
 def test_the_characters_in_all_the_values(declaring: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(qb, "MAX_CHARS", 12)
+    monkeypatch.setattr(tq, "MAX_CHARS", 12)
     assert declaring("aaaa", "bbbb", "cccc") is not None
     assert declaring("aaaa", "bbbb", "cccc", "d") is None
 
 
 def test_the_characters_in_one_value(declaring: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(qb, "MAX_VALUE", 8)
+    monkeypatch.setattr(tq, "MAX_VALUE", 8)
     assert declaring("a" * 8) is not None
     assert declaring("a" * 9) is None
 
 
 def test_the_punctuation_in_all_the_values(declaring: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(qb, "MAX_ORDINARY", 4)
+    monkeypatch.setattr(tq, "MAX_ORDINARY", 4)
     # ``=`` ending a passkey, ``%`` of an escape, ``~``, ``/``: each counts one, a letter none.
     assert declaring("abc=", "abc%", "a~c/") is not None  # four
     assert declaring("abc=", "abc%", "a~c/", "abc+") is None
@@ -76,10 +77,10 @@ def test_the_punctuation_in_all_the_values(declaring: Any, monkeypatch: pytest.M
 def test_the_characters_that_are_not_plain_in_all_the_values(
     declaring: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DEAR", 3)
+    monkeypatch.setattr(tq, "MAX_DEAR", 3)
     # A character past ASCII, a control and ``"'<>&`` count here and not as punctuation, and an
     # invisible one too: ``MAX_ORDINARY`` is left at 0 to show they are not counted twice.
-    monkeypatch.setattr(qb, "MAX_ORDINARY", 0)
+    monkeypatch.setattr(tq, "MAX_ORDINARY", 0)
     assert declaring("abcé", "ab\u200b\x00") is not None
     assert declaring("abcé", "ab\u200b\x00", '"') is None
     assert declaring("a<>&", "a'\x7f") is None
@@ -90,8 +91,8 @@ def test_the_characters_that_are_not_plain_in_all_the_values(
 def test_a_plain_value_is_not_counted_as_anything_else(
     declaring: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_ORDINARY", 0)
-    monkeypatch.setattr(qb, "MAX_DEAR", 0)
+    monkeypatch.setattr(tq, "MAX_ORDINARY", 0)
+    monkeypatch.setattr(tq, "MAX_DEAR", 0)
     assert declaring("Aa0._-" * 20) is not None
 
 
@@ -205,16 +206,16 @@ def test_the_check_is_between_urls_and_between_names(monkeypatch: pytest.MonkeyP
         return check
 
     listed = [_torrent(f"T{i}", tracker=f"https://h.example.org/u{i}") for i in range(10)]
-    monkeypatch.setattr(qb, "check_cancelled", stop_after(4))
+    monkeypatch.setattr(tq, "check_cancelled", stop_after(4))
     with pytest.raises(Stop):  # in the middle of reading the tracker URLs
         qb._declared(listed, 100)
     assert len(calls) == 4
     calls.clear()
-    monkeypatch.setattr(qb, "check_cancelled", stop_after(10**9))
+    monkeypatch.setattr(tq, "check_cancelled", stop_after(10**9))
     qb._project(listed, 10)
     assert len(calls) == 10 + 10 + 1  # 10 URLs, 10 names, and the end
     calls.clear()
-    monkeypatch.setattr(qb, "check_cancelled", stop_after(14))
+    monkeypatch.setattr(tq, "check_cancelled", stop_after(14))
     with pytest.raises(Stop):  # after the URLs, in the middle of the names
         qb._project(listed, 10)
 
@@ -235,7 +236,7 @@ def test_kuma_checks_between_monitors_and_urls(monkeypatch: pytest.MonkeyPatch) 
 
 
 class Clock:
-    """What ``qb._now`` reads: ``now``, moved by the test, and by ``tick`` at each read."""
+    """What ``tq._now`` reads: ``now``, moved by the test, and by ``tick`` at each read."""
 
     def __init__(self, tick: float = 0.0) -> None:
         self.now = 0.0
@@ -246,13 +247,13 @@ class Clock:
         return self.now
 
     def late(self) -> None:
-        self.now += qb.DEADLINE + 1
+        self.now += tq.DEADLINE + 1
 
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     found = Clock()
-    monkeypatch.setattr(qb, "_now", found)
+    monkeypatch.setattr(tq, "_now", found)
     return found
 
 
@@ -282,7 +283,7 @@ def test_time_up_while_reading_hides_everything_and_builds_nothing(
     def built(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("the masker was built")
 
-    monkeypatch.setattr(qb, "url_literals", literals)
+    monkeypatch.setattr(tq, "url_literals", literals)
     monkeypatch.setattr(masker.Declared, "masker", built)
     projected, note = qb._project(_library_of_urls(4), 4)
     assert note is not None
@@ -367,13 +368,13 @@ def test_the_shape_of_nested_values_and_near_misses_hides_on_a_ticking_clock(
     values = [c * n + "1" for n in range(8, 40) for c in "abc"]
     urls = {f"https://h.example.org/{i}": v for i, v in enumerate(values)}
     monkeypatch.setattr(
-        qb, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
+        tq, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
     )
     names = ["a" * 30 + "2" + "b" * 30 + "2"] * 20
     listed = [_torrent(n, tracker=u) for n, u in zip(names, urls, strict=False)]
     projected, note = qb._project(listed, 20)
     assert note is None  # the real clock: it fits, and the names are masked
-    monkeypatch.setattr(qb, "_now", Clock(tick=qb.DEADLINE / 6))
+    monkeypatch.setattr(tq, "_now", Clock(tick=tq.DEADLINE / 6))
     projected, note = qb._project(listed, 20)
     assert note is not None
     assert _all_hidden(projected)
@@ -385,11 +386,11 @@ def test_one_long_name_of_one_letter_hides_on_a_ticking_clock(
     values = ["a" * n + "1" for n in range(8, 40)]
     urls = {f"https://h.example.org/{i}": v for i, v in enumerate(values)}
     monkeypatch.setattr(
-        qb, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
+        tq, "url_literals", lambda url, *a, **k: iter([Literal(urls[url], Category.CREDENTIAL)])
     )
-    listed = [_torrent("a" * qb.MAX_NAME, tracker=next(iter(urls)))]
+    listed = [_torrent("a" * tq.MAX_NAME, tracker=next(iter(urls)))]
     assert qb._project(listed, 1)[1] is None
-    monkeypatch.setattr(qb, "_now", Clock(tick=qb.DEADLINE / 2))
+    monkeypatch.setattr(tq, "_now", Clock(tick=tq.DEADLINE / 2))
     projected, note = qb._project(listed, 1)
     assert note is not None
     assert _all_hidden(projected)
@@ -400,14 +401,16 @@ def test_a_host_longer_than_a_host_name_can_be_is_not_masked_or_shown(
 ) -> None:
     # Masking a host of a megabyte took 34 seconds in one step, which no clock can stop (#352).
     masked: list[object] = []
-    text = qb._text
+    field = tq.field
 
-    def recorded(field: str, value: object, declared: masker.Declared | None) -> str | None:
-        if field == "torrent.tracker":
+    def recorded(
+        kind: str, name: str, value: object, declared: masker.Declared | None
+    ) -> str | None:
+        if name == "torrent.tracker":
             masked.append(value)
-        return text(field, value, declared)
+        return field(kind, name, value, declared)
 
-    monkeypatch.setattr(qb, "_text", recorded)
+    monkeypatch.setattr(tq, "field", recorded)
     longest = "a." * 126 + "a"
     hosts = [longest, "b" + longest, "a." * 500_000 + "a"]
     assert [len(h) for h in hosts] == [253, 254, 1_000_001]
@@ -423,4 +426,4 @@ def test_a_host_longer_than_a_host_name_can_be_is_not_masked_or_shown(
 def test_the_reader_stops_at_the_cost_a_single_read_may_take() -> None:
     """With no cost limit, a single URL takes minutes: it bounds the longest step of reading,
     which the clock can not interrupt."""
-    assert qb.MAX_SCAN <= 3_000_000_000
+    assert tq.MAX_SCAN <= 3_000_000_000

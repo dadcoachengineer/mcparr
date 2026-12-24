@@ -15,8 +15,8 @@ Works included
 
 Lucide icons (lucide-react), in the web interface's bundle
   https://github.com/lucide-icons/lucide
-  Icons used: heart-pulse, laptop, log-out, moon, refresh-cw, scroll-text,
-  server, sun.
+  Icons used: chevron-down, chevron-right, chevrons-down-up, chevrons-up-down, file-text, heart-pulse,
+  laptop, lock, log-out, moon, refresh-cw, save, scroll-text, search, server, sun, x.
   The website (site/index.html) also inlines these, as SVG symbols: chevron-left,
   chevron-right, code, house, life-buoy, map, server, shield-check, star,
   terminal.

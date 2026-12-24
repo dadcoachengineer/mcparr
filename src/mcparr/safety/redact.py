@@ -1534,6 +1534,16 @@ def _both(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
     return HeldSecrets(values, watch=current.watch | process.watch, user_names=names)
 
 
+def held_union(first: HeldSecrets, second: HeldSecrets) -> HeldSecrets:
+    """``first`` where it holds every value of ``second``; else both sets together (see
+    :func:`_both`). For a call that ends holding more than it began with, or other values, as a
+    session id taken during it, or a key a save replaced: its text is checked for what it was
+    given at its start and what is held at its end."""
+    if set(second.values) <= set(first.values):
+        return first
+    return _both(first, second)
+
+
 def _held_together(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets | None:
     """The set for a log line written in a call that holds ``current`` while the process holds
     ``process``, or None where ``current`` has every value of the process's (the same one as
@@ -1567,6 +1577,16 @@ def holding_for_log() -> Iterator[None]:
                 yield
             finally:
                 current.seen |= both.seen
+
+
+def without_held(text: str) -> str:
+    """``text`` with every held value removed: the values of the call or Test that is running
+    and those of the process together, as :func:`holding_for_log` has them, so a value taken
+    during it (a session id the app gave in its first answer) is hidden too. For the answer of
+    a Test, which a kind masked with the values held when it began."""
+    with holding_for_log():
+        held = _HELD.get() or _PROCESS_HELD
+        return held.scrub(text) if held is not None else text
 
 
 def held_margin() -> int:
