@@ -200,7 +200,8 @@ def _agent(value: object) -> str | None:
 
 
 def _guid(value: object) -> str | None:
-    return fixed(value if isinstance(value, str) and _GUID.fullmatch(value) else None)
+    """As Plex wrote it, to read the match from: what is shown is ``fixed()`` of it."""
+    return value if isinstance(value, str) and _GUID.fullmatch(value) else None
 
 
 type Match = Literal["matched", "unmatched"]
@@ -538,7 +539,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
     return ItemDetail(
         instance=instance,
         item=_item(meta),
-        guid=guid,
+        guid=fixed(guid),
         match=_match(guid),
         agent=agent,
         external_ids=external[:MAX_EXTERNAL_IDS],
