@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from mcparr.kinds.common import word
+from mcparr.kinds import openaudible, plex
+from mcparr.kinds.common import plain_word, word
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.safety.shown import fixed
 
@@ -64,3 +65,35 @@ def test_an_id_a_client_passes_back_is_read_as_an_identifier(module: str, field:
     reads = [line for line in source.splitlines() if f'"{field}"' in line and "word(" in line]
     assert reads
     assert all("identifier=True" in read for read in reads), reads
+
+
+@pytest.mark.parametrize("held", ["episode", "season", "track", "album"])
+def test_what_an_item_is_does_not_change_where_a_held_value_is_the_same_word(held: str) -> None:
+    meta = {
+        "type": held,
+        "title": "Pilot",
+        "parentTitle": "Example Parent",
+        "grandparentTitle": "Example Show",
+        "parentIndex": 1,
+        "index": 2,
+    }
+    plain = plex._item(meta)
+    assert plain.show is not None
+    with holding(HeldSecrets([held])):
+        item = plex._item(meta)
+    assert item.type == "[REDACTED]"
+    assert (item.show, item.season, item.episode) == (plain.show, plain.season, plain.episode)
+
+
+def test_a_state_that_is_a_held_value_is_hidden_and_not_left_out() -> None:
+    assert openaudible._state("Valid") == "Valid"
+    with holding(HeldSecrets(["valid"])):
+        assert openaudible._state("Valid") == "[REDACTED]"
+    assert openaudible._state("a1b2") is None
+
+
+def test_the_word_to_compare_is_read_as_the_word_to_show() -> None:
+    for value in ("playing", "a/b", "", "x" * 41, 7, None, "naïve"):
+        assert plain_word(value) == word(value)
+    with holding(HeldSecrets(["playing"])):
+        assert plain_word("playing") == "playing"

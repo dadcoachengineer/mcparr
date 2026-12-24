@@ -343,15 +343,20 @@ def message(service: str, field: str, value: object) -> str | None:
     return text(service, field, value, max_length=MESSAGE_LENGTH)
 
 
+def plain_word(value: object, *, max_length: int = 40) -> str | None:
+    """:func:`word` as the service wrote it, for the kind to compare. Never for a result: what a
+    word means does not change where a held credential is the same word, and what is shown does."""
+    if not isinstance(value, str) or not 0 < len(value) <= max_length:
+        return None
+    return value if all(c.isascii() and (c.isalnum() or c in "-_ ") for c in value) else None
+
+
 def word(value: object, *, max_length: int = 40, identifier: bool = False) -> str | None:
     """An enumeration value a service reports (a status, a protocol): plain letters only. It is
     text from outside, so a held credential in it is masked as in any text, in any case; with
     ``identifier`` it is an id that a client passes back, and is kept as it is."""
-    if not isinstance(value, str) or not 0 < len(value) <= max_length:
-        return None
-    if not all(c.isascii() and (c.isalnum() or c in "-_ ") for c in value):
-        return None
-    return value if identifier else mask_held(value)
+    plain = plain_word(value, max_length=max_length)
+    return plain if plain is None or identifier else mask_held(plain)
 
 
 def whole(value: object) -> int | None:

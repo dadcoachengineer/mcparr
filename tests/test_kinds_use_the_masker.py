@@ -5,7 +5,7 @@ is a tripwire for the plain case, not a proof: it reads each module under ``mcpa
 fails where one *calls* ``redact``, ``redact_within``, ``fence``, ``one_line`` or ``bounded_text``
 by name, also when imported under another name. It does not see a helper that returns raw text,
 ``fn = redact``, an f-string or a list of raw text, or ``ToolError(str(error))``: review looks for
-those, and the masking checklist in AGENTS.md says to.
+those.
 """
 
 from __future__ import annotations
