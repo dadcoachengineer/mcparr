@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **An answer that can't be read is no longer shown as an empty list
+  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
+  in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
+  showed no rows and no error, so "nothing queued" could mean "MCParr couldn't read it". They now
+  say the answer is not in the expected shape, as `stack_health` has since #506. A row that is
+  not an object, or lacks the key every row of that app has, is left out from among good ones, and
+  the result begins with a line saying how many. A list the app sends empty is still empty.
+  `qbittorrent_transfer`, `seerr_request_counts` and `tdarr_nodes` refuse an object that lacks what
+  the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
+  the same rule, and a test gives every tool of every kind these answers, so a new tool is held to
+  it too.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the

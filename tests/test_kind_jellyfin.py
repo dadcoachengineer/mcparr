@@ -1483,7 +1483,13 @@ async def test_no_sessions() -> None:
 
 
 async def test_a_session_with_odd_fields_has_nulls() -> None:
-    entry = {"NowPlayingItem": {"Type": "Movie"}, "UserName": 5, "Client": None, "PlayState": "x"}
+    entry = {
+        "Id": "s1",
+        "NowPlayingItem": {"Type": "Movie"},
+        "UserName": 5,
+        "Client": None,
+        "PlayState": "x",
+    }
     output, _ = await call(
         JELLYFIN, "jellyfin_sessions", answers(**{"/Sessions": [entry, "x", None]})
     )

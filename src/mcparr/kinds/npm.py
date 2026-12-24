@@ -110,6 +110,7 @@ from typing import Any, Final, Literal
 import anyio
 from pydantic import Field
 
+from mcparr import left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -124,6 +125,7 @@ from mcparr.kinds.common import (
     get_json,
     masking,
     text,
+    unexpected,
     when,
     whole,
     word,
@@ -923,15 +925,19 @@ async def _attempt(
     client: ServiceClient, rule: str
 ) -> tuple[list[dict[str, Any]], int, tuple[str, ...]]:
     kept: list[dict[str, Any]] = []
-    seen = 0
+    seen = readable = 0
 
     def take(element: Any) -> None:
-        nonlocal seen
+        nonlocal seen, readable
         seen += 1
+        readable += isinstance(element, dict) and "id" in element
         if seen <= MAX_ROWS and isinstance(element, dict):
             kept.append(_kept(element))
 
     await client.send_each(rule, take, max_element_chars=MAX_CERTIFICATE_CHARS)
+    if seen and not readable:  # not one row of the app's: never "no certificates" (#540)
+        raise unexpected(client.kind, client.instance)
+    left_out.note(seen - readable)
     token = (client.session_value or "").removeprefix("Bearer ")
     return kept, seen, (token,) if token else ()
 

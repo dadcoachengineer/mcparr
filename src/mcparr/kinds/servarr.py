@@ -32,6 +32,7 @@ from mcparr.kinds.common import (
     message,
     number,
     read,
+    read_rows,
     records,
     text,
     when,
@@ -606,9 +607,8 @@ async def read_storage(
     is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
     differs). ``unlisted`` is what the answer says when a root folder is on no listed disk."""
     instance = choose_instance(context, kind, arguments.instance)
-    spaces = as_list(await read(context, instance, "diskspace"), kind, instance)
-    folders = as_list(await read(context, instance, "rootfolder"), kind, instance)
-    rows = [d for d in spaces if isinstance(d, dict)]
+    rows = read_rows(await read(context, instance, "diskspace"), kind, instance, "path")
+    folders = read_rows(await read(context, instance, "rootfolder"), kind, instance, "path")
     groups: list[list[dict[str, Any]]] = []
     where: dict[tuple[float, float], int] = {}
     for row in rows:
@@ -621,7 +621,7 @@ async def read_storage(
             where[key] = len(groups)
         groups.append([row])
     roots: list[tuple[dict[str, Any], int | None]] = []
-    for entry in [f for f in folders if isinstance(f, dict)]:
+    for entry in folders:
         path, free = entry.get("path"), number(entry.get("freeSpace"))
         best: tuple[int, int] | None = None
         for index, group in enumerate(groups):

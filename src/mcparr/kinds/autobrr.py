@@ -56,6 +56,7 @@ from mcparr.kinds.common import (
     get_json,
     number,
     read,
+    read_rows,
     text,
     when,
     whole,
@@ -514,11 +515,7 @@ def _channel(item: Mapping[str, Any], declared: Declared | None = None) -> Chann
 
 async def irc(context: ToolContext, arguments: PagedInput) -> Irc:
     instance = choose_instance(context, KIND, arguments.instance)
-    listed = [
-        item
-        for item in as_list(await read(context, instance, "irc"), KIND, instance)
-        if isinstance(item, dict)
-    ]
+    listed = read_rows(await read(context, instance, "irc"), KIND, instance, "id", "name")
     # A network's errors are read in a worker thread: a long one must not hold up the event loop
     # (#134).
     networks = await anyio.to_thread.run_sync(_networks, listed[: arguments.limit])
@@ -703,11 +700,7 @@ async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
             truncated=False,
             items=[_filter(one, detail=True)],
         )
-    listed = [
-        i
-        for i in as_list(await read(context, instance, "filters"), KIND, instance)
-        if isinstance(i, dict)
-    ]
+    listed = read_rows(await read(context, instance, "filters"), KIND, instance, "id", "name")
     # The indexers' names first, so that every text of the call has them masked where a setting
     # hides them.
     declare(ValueKind.TRACKER_NAME, _indexer_names(listed[: arguments.limit]))

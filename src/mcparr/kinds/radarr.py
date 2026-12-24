@@ -32,7 +32,6 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     as_dict,
-    as_list,
     choose_instance,
     flag,
     fold,
@@ -40,6 +39,7 @@ from mcparr.kinds.common import (
     number,
     read,
     read_each,
+    read_rows,
     records,
     text,
     when,
@@ -547,7 +547,7 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
     start = (today - timedelta(days=arguments.days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = (today + timedelta(days=arguments.days_ahead + 1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = await read(context, instance, "calendar", query={"start": start, "end": end})
-    items = [item for item in as_list(data, KIND, instance) if isinstance(item, dict)]
+    items = read_rows(data, KIND, instance, "id", "title")
     projected = [_movie(item) for item in items[: arguments.limit]]
     return Calendar(
         instance=instance,
@@ -654,7 +654,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                 if len(found) < MAX_ITEMS:
                     found.append(entry)
 
-        await read_each(context, instance, "library", take)
+        await read_each(context, instance, "library", take, rows=("id", "title"))
     projected = [_movie_item(m) for m in found]
     return Items(
         instance=instance,
