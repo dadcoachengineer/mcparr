@@ -68,19 +68,27 @@ export function CopyButton({
   const [state, setState] = useState<"no" | "yes" | "failed" | "manual">("no");
   const button = useRef<HTMLButtonElement>(null);
 
-  function done(copied: boolean): void {
-    setState(copied ? "yes" : "failed");
-    if (copied) {
-      onCopied?.();
-    }
-  }
-
-  function manual(): void {
+  function select(): void {
     // The text this button copies stands before it: the nearest code or pre text back from it.
     const source = textBefore(button.current);
     if (source !== null) {
       selectContents(source);
     }
+  }
+
+  function done(copied: boolean): void {
+    setState(copied ? "yes" : "failed");
+    if (copied) {
+      onCopied?.();
+    } else {
+      // A browser that refuses the write (a prompt turned down, a policy) still lets a person copy
+      // what is selected by hand.
+      select();
+    }
+  }
+
+  function manual(): void {
+    select();
     setState("manual");
   }
 
@@ -105,7 +113,7 @@ export function CopyButton({
         <Copy size={14} aria-hidden />
         {{ no: "Copy", yes: "Copied", failed: "Copy failed", manual: "Copy" }[state]}
       </button>
-      {state === "manual" && (
+      {(state === "manual" || state === "failed") && (
         <span className="hint copy-note" role="status">
           This browser doesn't allow copying here. The text is selected: press Ctrl+C (Command+C
           on a Mac).

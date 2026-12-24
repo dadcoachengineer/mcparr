@@ -345,6 +345,30 @@ test("a copy the browser refuses says so", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "Copy the token" }).click();
   await expect(dialog.getByRole("button", { name: "Copy the token" })).toContainText("Copy failed");
+  // The text is selected, so a person can copy it by hand.
+  const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(token);
+  await expect(dialog.getByText(/The text is selected: press Ctrl\+C/)).toBeVisible();
+});
+
+test("a token that is made and not yet in force says so, and that the old one still works", async ({
+  page,
+}) => {
+  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
+  });
+  await logIn(page);
+  await makeToken(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("alert")).toContainText("not in force yet");
+  await expect(dialog.getByRole("alert")).toContainText("The old token still works");
+});
+
+test("a token that is in force says nothing of it", async ({ page }) => {
+  await logIn(page);
+  await makeToken(page);
+  await expect(page.getByRole("dialog").getByText(/not in force yet/)).toHaveCount(0);
 });
 
 test.describe("in a locale that joins the date and time its own way", () => {

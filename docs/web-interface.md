@@ -69,7 +69,11 @@ since and data directory, so Status is gone from the sidebar.
      neither way works, the text is selected, with a line that says to press Ctrl+C. One click on
      the token or on a setup text selects all of it. The token is in force when the dialog shows it,
      and the token it replaces is out of force: the request that makes it returns once the server
-     has applied it, as a save does.
+     has applied it, as a save does. Where it can't within 8 seconds (the reload is refused), the
+     dialog says it is saved and not in force yet, and that the old token still works until it is.
+     Every save in the interface waits the same way (the transport switched off, an allowed host, an
+     instance), so what a page reports as saved is in force, or says it is not yet. Where the
+     browser refuses the copy, the text is selected for a copy by hand.
      Closing the dialog (Escape, the close button or Done) asks first if the token was neither
      copied nor marked as saved, and so do Back, a link to another page, a reload and closing the
      tab. If another session makes a newer token meanwhile, the dialog says that this one no longer

@@ -96,6 +96,7 @@ export function TokenDialog({
   const [saved, setSaved] = useState(false);
   const copyToken = useRef<HTMLButtonElement>(null);
   const [tag, setTag] = useState<string | null>(null);
+  const [notInForce, setNotInForce] = useState(false);
   const { seen: first, replaced } = useFirstCall(token !== null, tag);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
@@ -111,6 +112,7 @@ export function TokenDialog({
     try {
       const made = await newBearerToken();
       setTag(made.tag ?? null);
+      setNotInForce(made.applied === false);
       setToken(made.token);
       onMade();
     } catch (caught) {
@@ -192,6 +194,12 @@ export function TokenDialog({
               </p>
             ) : (
               <p role="status">Copy it now. It is not shown again.</p>
+            )}
+            {notInForce && !replaced && (
+              <p role="alert" className="warn-line">
+                Saved, but not in force yet. The old token still works until MCParr applies the
+                new one, within a few seconds. System says why if it does not.
+              </p>
             )}
             <div className="copy-line">
               <code

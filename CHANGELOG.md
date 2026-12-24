@@ -11,7 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   works the text is selected with a line that says how to copy it. An app that accepts the
   connection and never answers reads "Didn't answer in time" and no longer "Can't be reached". A
   new bearer token is in force when the dialog shows it: it was refused for up to 2 seconds, and
-  the token it replaced still worked for as long.
+  the token it replaced still worked for as long. Every save waits the same way, so a transport
+  switched off, an allowed host or an instance changed is in force when the page says it is saved,
+  and the answer says `applied: false` where it is not yet (a token made then says so, and that the
+  old one still works). A copy the browser refuses selects the text for a copy by hand.
 - **An answer that can't be read is no longer shown as an empty list
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
   in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools

@@ -14,7 +14,7 @@ pytestmark = pytest.mark.anyio
 # The fixtures of the apply-at-save tests, used here by name.
 _FIXTURES = (lab, web)
 
-_INITIALIZE = {
+INITIALIZE_BODY = {
     "jsonrpc": "2.0",
     "id": 1,
     "method": "initialize",
@@ -30,7 +30,7 @@ async def status_with(lab: Lab, token: str) -> int:
     async with httpx.AsyncClient(base_url=lab.base, timeout=30) as client:
         answer = await client.post(
             "/mcp",
-            json=_INITIALIZE,
+            json=INITIALIZE_BODY,
             headers={
                 "authorization": f"Bearer {token}",
                 "accept": "application/json, text/event-stream",

@@ -587,8 +587,9 @@ export function saveGeneralSettings(
   return request<GeneralSettings>("PUT", "settings/general", { revision, server });
 }
 
-export function newBearerToken(): Promise<{ token: string; tag?: string }> {
-  return request<{ token: string; tag?: string }>("POST", "settings/token", {});
+// ``applied`` is false where the token is made and not yet in force: the old one still works.
+export function newBearerToken(): Promise<{ token: string; tag?: string; applied?: boolean }> {
+  return request<{ token: string; tag?: string; applied?: boolean }>("POST", "settings/token", {});
 }
 
 // Every other session ends; this one goes on with a new session id and CSRF token.

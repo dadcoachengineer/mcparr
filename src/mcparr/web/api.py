@@ -192,8 +192,45 @@ async def _applied(state: WebState) -> bool | None:
     return False
 
 
-def _with_applied(view: dict[str, Any], applied: bool | None) -> dict[str, Any]:
-    return view if applied is None else {**view, "applied": applied}
+# What a save is, for the one place that waits for it: every route that changes something the
+# running server reads (config.yaml, the credential file, a binding) and that the page reports as
+# saved. A route is such a save unless it is named here, so one added later waits too (#530).
+NOT_SAVES: Final = frozenset(
+    {
+        ("POST", "/setup"),
+        ("POST", "/login"),
+        ("POST", "/logout"),
+        ("PUT", "/settings/login"),
+        ("POST", "/settings/logging/test"),
+        ("POST", "/lookup"),
+        ("POST", "/instances/test"),
+    }
+)
+
+
+async def _with_applied(state: WebState, response: Response) -> Response:
+    """The answer of a save that succeeded, once what it saved is in force in this process (the
+    reloader has served it, #408), with ``applied``: True, or False where it is not yet (the file
+    was refused, or it took longer than :data:`APPLY_SECONDS`). A token made, a transport switched
+    off, an address or an instance changed were each in force only at the reloader's next poll, up
+    to 2 seconds later: the old token let in, the new one refused (#530). Left as it is where this
+    process has no reloader."""
+    if not 200 <= response.status_code < 300:
+        return response
+    applied = await _applied(state)
+    if applied is None or not isinstance(response, JSONResponse):
+        return response
+    try:
+        body = json.loads(bytes(response.body))
+    except ValueError:
+        return response
+    if not isinstance(body, dict) or "applied" in body:
+        return response
+    skipped = {"content-length", "content-type"}
+    headers = {k: v for k, v in response.headers.items() if k.lower() not in skipped}
+    return JSONResponse(
+        {**body, "applied": applied}, status_code=response.status_code, headers=headers
+    )
 
 
 class _Refused(Exception):
@@ -316,7 +353,7 @@ type Handler = Callable[[Request, WebState], Awaitable[Response]]
 
 
 def _route(
-    state: WebState, handler: Handler, *, login: bool
+    state: WebState, handler: Handler, *, login: bool, saves: bool = False
 ) -> Callable[[Request], Awaitable[Response]]:
     """Wrap a handler with the checks every route shares."""
 
@@ -332,13 +369,16 @@ def _route(
                     sent = request.headers.get(CSRF_HEADER, "")
                     if not hmac.compare_digest(sent.encode("utf-8", "replace"), csrf.encode()):
                         raise _Refused(403, "the CSRF token is missing or wrong")
-            return await handler(request, state)
+            response = await handler(request, state)
+            return await _with_applied(state, response) if saves else response
         except _Refused as refused:
             return _error(refused.status, refused.message, refused.headers)
         except DatabaseError:
             _log.exception("web request failed: database unavailable")
             return _error(503, "the database is unavailable; see MCParr's log")
 
+    # Whether this route waits for what it saved to be in force: a test looks for one that does not.
+    endpoint.saves = saves  # type: ignore[attr-defined]
     return endpoint
 
 
@@ -686,16 +726,12 @@ async def _save_tools(request: Request, state: WebState) -> Response:
             ) from None
     except inst.InstanceError as error:
         return _instance_error(error)
-    applied = await _applied(state)
     return JSONResponse(
-        _with_applied(
-            {
-                "revision": inst.revision_of(raw),
-                "default": config.tools.default.value,
-                "tools": tools_page.tool_views(state.kinds, config),
-            },
-            applied,
-        )
+        {
+            "revision": inst.revision_of(raw),
+            "default": config.tools.default.value,
+            "tools": tools_page.tool_views(state.kinds, config),
+        }
     )
 
 
@@ -795,13 +831,9 @@ async def _new_token(request: Request, state: WebState) -> Response:
     except inst.InstanceError as error:
         return _instance_error(error)
     _log.info("a new bearer token was created for the HTTP transport")
-    # The answer comes once the token is in force, as a save's does (#408): the transport checks
-    # the token of the runtime it serves, which the reloader replaces. Until then the new token
-    # was refused and the old one still let in.
-    applied = await _applied(state)
     # Shown this once; only its hash is kept.
     return JSONResponse(
-        _with_applied({"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]}, applied),
+        {"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -963,8 +995,7 @@ async def _save_masking(request: Request, state: WebState) -> Response:
         written = dataclasses.replace(ws, raw=raw, config=config)
     except inst.InstanceError as error:
         return _instance_error(error)
-    applied = await _applied(state)
-    return JSONResponse(_with_applied(masking_page.masking_view(written, caps), applied))
+    return JSONResponse(masking_page.masking_view(written, caps))
 
 
 async def _masking_changes(request: Request, state: WebState) -> Response:
@@ -1024,8 +1055,7 @@ async def _save_apps(request: Request, state: WebState) -> Response:
         written = dataclasses.replace(ws, raw=raw, config=config)
     except inst.InstanceError as error:
         return _instance_error(error)
-    applied = await _applied(state)
-    return JSONResponse(_with_applied(apps_page.apps_view(written, state.kinds, caps), applied))
+    return JSONResponse(apps_page.apps_view(written, state.kinds, caps))
 
 
 # --- Lookup (#333, 4h) ---------------------------------------------------------------------------
@@ -1236,7 +1266,12 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
 
     def route(path: str, handler: Handler, methods: list[str], *, login: bool = True) -> Route:
         known.add(f"{API_PREFIX}{path}")
-        return Route(f"{API_PREFIX}{path}", _route(state, handler, login=login), methods=methods)
+        saves = any(
+            method not in ("GET", "HEAD") and (method, path) not in NOT_SAVES for method in methods
+        )
+        return Route(
+            f"{API_PREFIX}{path}", _route(state, handler, login=login, saves=saves), methods=methods
+        )
 
     async def api_fallback(request: Request) -> Response:
         # A known path reached with another method lands here too.
