@@ -154,7 +154,7 @@ def test_fingerprint_of_a_missing_file_is_none(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_run_polls_and_applies_on_the_loop(harness: Harness) -> None:
     harness.write({"server": {"log_level": "error"}})
-    with anyio.move_on_after(2):
+    with anyio.fail_after(30):
         async with anyio.create_task_group() as group:
             group.start_soon(harness.reloader.run, 0.01)
             while not harness.applied:
@@ -265,7 +265,7 @@ def test_fingerprint_of_an_impossible_path_is_none() -> None:
 async def test_the_run_loop_survives_a_bad_edit(harness: Harness) -> None:
     path = harness.data_dir / "config.yaml"
     path.write_text("? [a]\n: 1\n", encoding="utf-8")
-    with anyio.move_on_after(1):
+    with anyio.fail_after(30):
         async with anyio.create_task_group() as group:
             group.start_soon(harness.reloader.run, 0.01)
             while not harness.health.messages():
@@ -301,7 +301,7 @@ async def test_notify_follows_a_successful_apply_only(harness: Harness) -> None:
 
     harness.reloader._on_change = on_change
     harness.reloader._notify = notify
-    with anyio.move_on_after(2):
+    with anyio.fail_after(30):
         async with anyio.create_task_group() as group:
             group.start_soon(harness.reloader.run, 0.01)
             harness.write({"server": {"log_level": "error"}})
@@ -617,37 +617,23 @@ def test_settled_does_not_wait_for_a_worker_thread(harness: Harness) -> None:
 @pytest.mark.anyio
 async def test_a_timeout_does_not_look_at_files_on_the_loop(harness: Harness) -> None:
     import threading
-    import time
 
     release = threading.Event()
     original = harness.reloader._load
     harness.reloader._load = lambda: (release.wait(10), original())[1]
+    looked: list[int] = []
 
-    def slow_watch() -> list[Path]:
-        time.sleep(2)
+    def watch() -> list[Path]:
+        looked.append(threading.get_ident())
         return []
 
-    harness.reloader._watch = slow_watch
+    harness.reloader._watch = watch
     harness.write({"server": {"log_level": "error"}})
-    ticks = 0
-
-    async def ticker() -> None:
-        nonlocal ticks
-        while True:
-            await anyio.sleep(0.05)
-            ticks += 1
-
-    async with anyio.create_task_group() as group:
-        group.start_soon(ticker)
-        began = anyio.current_time()
-        with pytest.raises(TimeoutError):
-            await harness.reloader.reload(timeout=0.3)
-        assert anyio.current_time() - began < 1.5
-        before = ticks
-        await anyio.sleep(0.5)
-        assert ticks - before >= 5
-        group.cancel_scope.cancel()
+    with pytest.raises(TimeoutError):
+        await harness.reloader.reload(timeout=0.3)
     release.set()
+    assert threading.get_ident() not in looked  # the loop's own thread, which a slow disk holds
+    assert "applied as soon as it can be" in harness.health.messages()[0].message
 
 
 # --- a file written while it is loaded (#445) --------------------------------------------------
