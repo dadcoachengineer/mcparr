@@ -88,12 +88,21 @@ from mcparr.kinds.torrents import (
     MAX_VALUE,
 )
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.redact import current_held
 from mcparr.safety.urls import Budget, OverBudget, host_literals, url_literals
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    AppError,
+    Refused,
+    ToolContext,
+    ToolError,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+)
 
 KIND: Final = "sabnzbd"
 
@@ -156,26 +165,38 @@ def _error_for(instance: str, error: object) -> ToolError:
     request held)."""
     said = error.casefold() if isinstance(error, str) else ""
     if said in {"api key incorrect", "api key required"}:
-        return ToolError(
-            f"{KIND} instance {instance!r}: the API key was refused. Use the API key of "
-            "Config, General: the NZB key can read nothing"
-        )
-    return ToolError(f"{KIND} instance {instance!r}: SABnzbd answered with an error")
+        return Refused(f"{KIND} instance {instance!r}: {_KEY_REFUSED}")
+    return AppError(f"{KIND} instance {instance!r}: SABnzbd answered with an error")
 
 
 def _answer(data: Any, instance: str) -> dict[str, Any]:
     """The JSON object of an answer. HTTP 200 with ``status: false`` is an error."""
     if not isinstance(data, dict):
-        raise ToolError(f"{KIND} instance {instance!r}: the answer is not in the expected shape")
+        raise UnexpectedAnswer(
+            f"{KIND} instance {instance!r}: the answer is not in the expected shape"
+        )
     if data.get("status") is False:
         raise _error_for(instance, data.get("error"))
     return data
 
 
+_KEY_REFUSED: Final = (
+    "the API key was refused. Use the API key of Config, General: the NZB key can read nothing"
+)
+
+
 async def _post(
     client: ServiceClient, rule: str, instance: str, body: Mapping[str, str | int] | None = None
 ) -> dict[str, Any]:
-    return _answer(await get_json(client, rule, body=body), instance)
+    """Send one read. SABnzbd 5.x answers a missing, wrong or NZB key with HTTP 403 and plain
+    text; older releases answered 200 with ``status: false`` (:func:`_answer`)."""
+    try:
+        data = await get_json(client, rule, body=body)
+    except ServiceError as error:
+        if error.status in (401, 403):
+            raise Refused(f"{KIND} instance {instance!r}: {_KEY_REFUSED}") from None
+        raise
+    return _answer(data, instance)
 
 
 async def _section(
@@ -190,7 +211,9 @@ async def _section(
     data = await _post(client, rule, instance, body)
     section = data.get(key)
     if not isinstance(section, dict):
-        raise ToolError(f"{KIND} instance {instance!r}: the answer is not in the expected shape")
+        raise UnexpectedAnswer(
+            f"{KIND} instance {instance!r}: the answer is not in the expected shape"
+        )
     return section
 
 
@@ -345,9 +368,14 @@ class _Values:
             self.add([masker.Literal(value.strip(), masker.Category.CREDENTIAL)])
 
     def hosts(self, name: object) -> None:
-        """A news server's name, as an address where it names a machine."""
+        """A news server's name, hidden whole: the name of a news server is the person's own
+        text (``servername`` is a display name and the ``server_stats`` key is a config keyword,
+        and either can be a host), so it is declared as it is, and as an address where it names
+        a machine."""
         if isinstance(name, str) and name.strip():
             self.add(host_literals(name))
+            if len(name.strip()) >= _MIN_NAME:
+                self.add([masker.Literal(name.strip(), masker.Category.ADDRESS)])
 
     def address(self, value: object) -> None:
         if isinstance(value, str) and value.strip():
@@ -396,6 +424,7 @@ def _field(
 
 _LINK: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://[^\s\"'<>]*")
 _MESSAGE_CHARS: Final = 2000
+_MIN_NAME: Final = 3
 
 
 def unlink(value: object) -> tuple[object, list[str]]:
@@ -493,7 +522,7 @@ def _category_asked(
     for item in items:
         got = item.get(key)
         if isinstance(got, str) and got.casefold() != asked.casefold():
-            raise ToolError(
+            raise UnexpectedAnswer(
                 f"{KIND} instance {instance!r}: the answer ignored the category that was asked for"
             )
 
@@ -883,7 +912,7 @@ async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
     client = context.client(instance)
     try:
         head = await _section(client, "queue", instance, "queue", {"limit": 1})
-        stats = _answer(await get_json(client, "server_stats"), instance)
+        stats = await _post(client, "server_stats", instance)
         paused = marked(head.get("paused"))
         timer = _timer(head.get("pause_int"))
         everything = marked(head.get("paused_all"))
@@ -907,7 +936,9 @@ async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
     speed = _scaled(head.get("kbpersec"), 1024)
     left = _scaled(head.get("mbleft"), _MIB)
     eta = _clock(head.get("timeleft"))
-    limit = _count(head.get("speedlimit_abs"))
+    # ``speedlimit`` can stay at "100" after a limit is taken off, so only ``speedlimit_abs``
+    # (bytes per second, "0" for none) says whether there is one.
+    limit = _count(head.get("speedlimit_abs")) or None
     return Transfer(
         instance=instance,
         paused=paused,
@@ -987,8 +1018,16 @@ def _status_servers(section: dict[str, Any]) -> list[dict[str, Any]]:
     return [s for s in as_list_or_empty(section.get("servers")) if isinstance(s, dict)][:100]
 
 
-def _status_values(rows: list[dict[str, Any]]) -> masker.Declared | None:
+def _status_values(
+    rows: list[dict[str, Any]], stats: dict[str, Any] | None = None
+) -> masker.Declared | None:
+    """Every name SABnzbd gives a news server. ``server_stats`` keys are the config keyword and
+    ``servername`` is the display name: they are different strings, so they are never matched
+    to each other, and both are hidden."""
     values = _Values()
+    if stats is not None:
+        for name, _ in _stats_servers(stats):
+            values.hosts(name)
     for row in rows:
         values.hosts(row.get("servername"))
         values.hosts(row.get("servercanonname"))
@@ -1031,10 +1070,12 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     client = context.client(instance)
     try:
         section = await _section(client, "fullstatus", instance, "status")
+        # The config keywords, for masking only: a warning of a server may name either.
+        stats = await _post(client, "server_stats", instance)
     finally:
         await client.aclose()
     rows = _status_servers(section)
-    declared = await masking(POOL, _status_values, rows)
+    declared = await masking(POOL, _status_values, rows, stats)
     servers = await masking(POOL, _state, rows, declared)
     return Status(
         instance=instance,
@@ -1109,11 +1150,18 @@ def _recent(data: object, since: float) -> list[dict[str, Any]]:
     return sorted(recent, key=lambda e: whole(e.get("time")) or 0, reverse=True)
 
 
-def _warning_values(stats: dict[str, Any], entries: list[dict[str, Any]]) -> masker.Declared | None:
-    """The news servers' names and the links in the warnings."""
+def _warning_values(
+    stats: dict[str, Any], rows: list[dict[str, Any]], entries: list[dict[str, Any]]
+) -> masker.Declared | None:
+    """The news servers' names (the config keywords of ``server_stats`` and the display names of
+    ``fullstatus``, never matched to each other) and the links in the warnings."""
     values = _Values()
     for name, _ in _stats_servers(stats):
         values.hosts(name)
+    for row in rows:
+        values.hosts(row.get("servername"))
+        values.hosts(row.get("servercanonname"))
+        values.address(row.get("serveripaddress"))
     for entry in entries[:500]:
         values.messages(entry.get("text"))
     return values.declared()
@@ -1123,13 +1171,15 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        data = _answer(await get_json(client, "warnings"), instance)
+        data = await _post(client, "warnings", instance)
         # The server names, for masking: a warning about a server names its host.
-        stats = _answer(await get_json(client, "server_stats"), instance)
+        stats = await _post(client, "server_stats", instance)
+        shown = await _section(client, "fullstatus", instance, "status")
     finally:
         await client.aclose()
+    rows = _status_servers(shown)
     entries = _recent(data.get("warnings"), time.time() - arguments.since_hours * 3600)
-    declared = await masking(POOL, _warning_values, stats, entries)
+    declared = await masking(POOL, _warning_values, stats, rows, entries)
     made = await masking(POOL, _log_entries, entries, declared, arguments.limit)
     return Warnings(
         instance=instance,
@@ -1160,7 +1210,7 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        data = _answer(await get_json(client, "categories"), instance)
+        data = await _post(client, "categories", instance)
     finally:
         await client.aclose()
     names = as_list(data.get("categories"), KIND, instance)
@@ -1174,9 +1224,9 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
 
 async def probe(client: ServiceClient) -> Probe:
     """The version, then a read that needs the key: ``version`` answers without one."""
-    version = _answer(await get_json(client, "version"), client.instance).get("version")
+    version = (await _post(client, "version", client.instance)).get("version")
     try:
-        _answer(await get_json(client, "queue", body={"limit": 1}), client.instance)
+        await _post(client, "queue", client.instance, {"limit": 1})
     except ToolError as error:
         return Probe(version=clean_version(version), problem=str(error))
     return Probe(version=clean_version(version))
@@ -1228,8 +1278,7 @@ TOOLS: Final = (
             "Whether SABnzbd is paused and why (SABnzbd also reports paused while it waits for "
             "post-processing, and a resume does not end that wait), speed and limit, queue size "
             "and time left, free space of the download and complete folders, quota, warnings "
-            "kept and each news server's traffic and article counts, numbered, with the name "
-            "masked."
+            "kept and each news server's traffic and article counts, numbered, the name hidden."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1242,14 +1291,14 @@ TOOLS: Final = (
         title="SABnzbd news servers",
         description=(
             "SABnzbd's version and each news server's state: active, connections, TLS, priority, "
-            "speed, warning and error, numbered, with the name masked. Never the server's "
+            "speed, warning and error, numbered, the name hidden. Never the server's "
             "address, folders or log paths."
         ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
         run=status,
-        requests=("fullstatus",),
+        requests=("fullstatus", "server_stats"),
     ),
     ToolSpec(
         name="sabnzbd_warnings",
@@ -1263,7 +1312,7 @@ TOOLS: Final = (
         input_model=WarningsInput,
         output_model=Warnings,
         run=warnings,
-        requests=("warnings", "server_stats"),
+        requests=("warnings", "server_stats", "fullstatus"),
     ),
     ToolSpec(
         name="sabnzbd_categories",

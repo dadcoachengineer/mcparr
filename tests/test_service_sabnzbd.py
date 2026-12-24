@@ -62,19 +62,19 @@ async def tool(service: McpService, name: str, arguments: dict[str, Any] | None 
     )
 
 
-async def test_two_news_servers_get_two_numbers_over_http_and_no_host(tmp_path: Path) -> None:
+async def test_two_news_servers_get_two_numbers_over_http_and_no_name(tmp_path: Path) -> None:
     service = serve(tmp_path, FakeSab())
     result = await tool(service, "sabnzbd_transfer")
     assert not result.is_error
-    names = [s["name"] for s in result.structured_content["servers"]]
-    assert names[0] != names[1]
-    assert "provider-one" not in json.dumps(result.structured_content) + ms.text_of(result)
+    assert [s["number"] for s in result.structured_content["servers"]] == [1, 2, 3]
+    shown = json.dumps(result.structured_content) + ms.text_of(result)
+    for name in ("provideone", "providetwo", "backupnews"):
+        assert name not in shown
     status = await tool(service, "sabnzbd_status")
     shown = json.dumps(status.structured_content) + ms.text_of(status)
-    assert "provider-one" not in shown
-    assert "provider-two" not in shown
-    first, second = status.structured_content["servers"]
-    assert first["name"] != second["name"]
+    for name in ("Provider One", "Provider Two", "provideone", "provider-one"):
+        assert name not in shown
+    assert [s["number"] for s in status.structured_content["servers"]] == [1, 2]
 
 
 async def test_a_failed_jobs_link_and_key_are_in_no_part_of_the_result(tmp_path: Path) -> None:

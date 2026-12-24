@@ -24,6 +24,7 @@ from sabnzbd_fixtures import (
     slot,
 )
 
+from mcparr import reasons
 from mcparr.kinds import sabnzbd as sab
 from mcparr.kinds.sabnzbd import REQUESTS, SABNZBD, probe, split_name
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -299,8 +300,8 @@ async def test_the_modes_a_tool_sends_are_its_own() -> None:
     spec_modes = {
         "sabnzbd_queue": {"queue"},
         "sabnzbd_history": {"history"},
-        "sabnzbd_status": {"fullstatus"},
-        "sabnzbd_warnings": {"warnings", "server_stats"},
+        "sabnzbd_status": {"fullstatus", "server_stats"},
+        "sabnzbd_warnings": {"warnings", "server_stats", "fullstatus"},
         "sabnzbd_categories": {"get_cats"},
     }
     for name, modes in spec_modes.items():
@@ -670,7 +671,7 @@ async def test_transfer_reads_speed_limit_queue_disk_and_servers() -> None:
     assert output.paused is False
     assert output.paused_because is None
     assert output.download_speed == 2048 * 1024
-    assert output.download_limit == 5242880
+    assert output.download_limit is None  # speedlimit_abs "0": none, whatever speedlimit says
     assert output.queued_jobs == 6
     assert output.queue_size_bytes == round(6144.75 * 1024**2)
     assert output.queue_left_bytes == round(1536.5 * 1024**2)
@@ -693,10 +694,11 @@ async def test_the_servers_are_numbered_and_a_host_name_is_masked() -> None:
     names = [s.name for s in output.servers]
     assert names[0] is not None
     assert "[REDACTED" in names[0]
-    assert "provider-one" not in dumped(output)
-    assert "provider-two" not in dumped(output)
-    assert names[2] is not None
-    assert "Backup" in names[2]
+    for name in names:
+        assert name is not None
+        assert "[REDACTED" in name
+    for never in ("provideone", "providetwo", "backupnews", "Provider One"):
+        assert never not in dumped(output)
     first = output.servers[0]
     assert first.downloaded_total_bytes == 10 * 1024**3
     assert (first.articles_tried, first.articles_failed) == (1000, 10)
@@ -763,7 +765,8 @@ async def test_status_lists_each_server_numbered_with_no_address_or_folder() -> 
     assert one.download_speed == round(1.5 * 1024**2)
     assert (two.active, two.ssl, two.optional, two.connections_active) == (False, False, True, 0)
     assert fake.seen == [
-        {"mode": "fullstatus", "output": "json", "skip_dashboard": "1", "apikey": KEY}
+        {"mode": "fullstatus", "output": "json", "skip_dashboard": "1", "apikey": KEY},
+        {"mode": "server_stats", "output": "json", "apikey": KEY},
     ]
 
 
@@ -773,6 +776,10 @@ async def test_status_shows_nothing_a_server_or_a_folder_would_tell() -> None:
     for never in (
         "provider-one",
         "provider-two",
+        "Provider One",
+        "Provider Two",
+        "provideone",
+        "providetwo",
         "203.0.113",
         "edge1",
         "/config",
@@ -791,7 +798,7 @@ async def test_status_shows_nothing_a_server_or_a_folder_would_tell() -> None:
 
 async def test_a_server_warning_that_names_another_servers_host_is_masked_too() -> None:
     rows = [dict(r) for r in FULLSTATUS_SERVERS]
-    rows[1]["serverwarning"] = "Fell back from news.provider-one.example"
+    rows[1]["serverwarning"] = "Fell back from Provider One"
     output, _ = await run("sabnzbd_status", FakeSab(full=rows))
     assert "provider-one" not in dumped(output)
 
@@ -819,7 +826,7 @@ async def test_warnings_are_newest_first_from_the_hours_asked_and_leave_the_orig
     assert output.total == 2
     assert output.truncated is False
     assert "newswrapper" not in dumped(output)
-    assert {f["mode"] for f in fake.seen} == {"warnings", "server_stats"}
+    assert {f["mode"] for f in fake.seen} == {"warnings", "server_stats", "fullstatus"}
     wide, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"since_hours": 100})
     assert wide.total == 3
     few, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"limit": 1})
@@ -829,10 +836,24 @@ async def test_warnings_are_newest_first_from_the_hours_asked_and_leave_the_orig
 
 
 async def test_a_warning_that_names_a_news_server_has_the_name_masked() -> None:
-    entries = [recent("Server news.provider-one.example:563 has timeouts")]
+    entries = [recent("Server Provider One has timeouts"), recent("Server provideone is slow")]
     output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
-    assert "provider-one" not in dumped(output)
+    # The display name of fullstatus and the config keyword of server_stats are two strings,
+    # never matched to each other: each one is hidden by its own.
+    assert "Provider One" not in dumped(output)
+    assert "provideone" not in dumped(output)
     assert "timeouts" in dumped(output)
+    assert "slow" in dumped(output)
+
+
+async def test_the_two_names_of_a_server_are_never_joined() -> None:
+    transfer, _ = await run("sabnzbd_transfer")
+    status, _ = await run("sabnzbd_status")
+    shown = dumped(transfer) + dumped(status)
+    for name in ("provideone", "providetwo", "Provider One", "Provider Two"):
+        assert name not in shown
+    assert [s.number for s in transfer.servers] == [1, 2, 3]
+    assert [s.number for s in status.servers] == [1, 2]
 
 
 async def test_warnings_hold_a_link_key_and_traceback_and_show_only_a_masked_message() -> None:
@@ -892,7 +913,7 @@ async def test_a_wrong_key_through_the_app_is_refused(name: str) -> None:
         )
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 500, 502])
+@pytest.mark.parametrize("status", [404, 500, 502])
 async def test_an_http_error_is_a_service_error_with_no_body_in_it(status: int) -> None:
     body = f"<html>{KEY} {LINK}</html>".encode()
     with pytest.raises(ServiceError) as caught:
@@ -1026,3 +1047,91 @@ async def test_a_link_in_a_message_that_is_not_the_jobs_own_is_left_out_whole() 
     rows[0]["servererror"] = f"See {other}"
     status, _ = await run("sabnzbd_status", FakeSab(full=rows))
     assert "id=99" not in dumped(status)
+
+
+# --- the word Activity records for a failure -----------------------------------------------------
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("name", [t.name for t in SABNZBD.tools])
+async def test_a_403_in_plain_text_says_the_key_was_refused(name: str, status: int) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status, content=b"API Key Incorrect", headers={"content-type": "text/plain"}
+        )
+
+    with pytest.raises(ToolError, match="API key was refused") as caught:
+        await call(SABNZBD, name, {"/api": answer})
+    assert reasons.of(caught.value) == reasons.REFUSED
+    assert "Incorrect" not in str(caught.value)
+
+
+async def test_a_running_5_2_answers_a_wrong_key_with_403_and_plain_text() -> None:
+    fake = FakeSab()
+    with pytest.raises(ToolError) as caught:
+        await call(
+            SABNZBD, "sabnzbd_queue", {"/api": fake}, credentials={"api_key": "fake-wrong-key-0000"}
+        )
+    assert reasons.of(caught.value) == reasons.REFUSED
+    assert len(fake.seen) == 1
+
+
+@pytest.mark.parametrize("said", ["API Key Incorrect", "API Key Required"])
+async def test_an_old_release_refuses_a_key_with_status_false_and_the_same_word(said: str) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": False, "error": said})
+
+    with pytest.raises(ToolError, match="API key was refused") as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": answer})
+    assert reasons.of(caught.value) == reasons.REFUSED
+
+
+async def test_any_other_status_false_is_an_app_error_that_shows_none_of_its_text() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": False, "error": f"boom {LINK}"})
+
+    with pytest.raises(ToolError) as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": answer})
+    assert reasons.of(caught.value) == reasons.APP_ERROR
+    assert "boom" not in str(caught.value)
+    assert LINK not in str(caught.value)
+
+
+@pytest.mark.parametrize("body", [[], "text", None, {"queue": []}, {"queue": "x"}])
+async def test_an_answer_of_another_shape_is_an_unexpected_answer(body: object) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    with pytest.raises(ToolError) as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": answer})
+    assert reasons.of(caught.value) == reasons.UNEXPECTED_ANSWER
+
+
+async def test_an_answer_that_is_not_json_is_an_unexpected_answer() -> None:
+    with pytest.raises(ToolError) as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": lambda r: httpx.Response(200, text="<html>")})
+    assert reasons.of(caught.value) == reasons.UNEXPECTED_ANSWER
+
+
+async def test_an_ignored_category_is_an_unexpected_answer_not_bad_arguments() -> None:
+    with pytest.raises(ToolError) as caught:
+        await call(
+            SABNZBD,
+            "sabnzbd_queue",
+            {"/api": FakeSab(ignore_category=True)},
+            arguments={"category": "movies"},
+        )
+    assert reasons.of(caught.value) == reasons.UNEXPECTED_ANSWER
+
+
+async def test_an_unknown_instance_and_a_missing_name_keep_their_words() -> None:
+    with pytest.raises(ToolError) as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": FakeSab()}, arguments={"instance": "nope"})
+    assert reasons.of(caught.value) == reasons.UNKNOWN_INSTANCE
+
+
+async def test_a_speed_limit_is_read_from_speedlimit_abs_alone() -> None:
+    free, _ = await run("sabnzbd_transfer", FakeSab(limit_abs="1048576"))
+    assert free.download_limit == 1048576
+    none, _ = await run("sabnzbd_transfer", FakeSab(limit_abs="0"))
+    assert none.download_limit is None
