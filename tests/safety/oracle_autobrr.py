@@ -68,6 +68,7 @@ RELEASES = ("Show.Name", "Show.Name.S01E02.720p.WEB-DL-GRP", "A.B", "v1.2.3")
 TAILS = ("", "", "", "1", "12", "007", "_", "_0", "x", "-2", ".example.net", ":6697", "\u0661")
 HEADS = ("", "", "irc.", "ops@", "user:", "x", "~")
 # The fields of a network that hold a host, a nick, and any other value.
+RELEASE = "Show.Name.S01E02.720p.WEB-DL-GRP"
 ADDRESS_FIELDS = ("server", "bouncer_addr", "paddr", "pname")
 NICK_FIELDS = ("nick", "current_nick", "preferred_nick", "account")
 FIELDS = (*ADDRESS_FIELDS, *NICK_FIELDS, "pass", "invite", "password", "puser", "ppass")
@@ -246,8 +247,10 @@ def answers(module: ModuleType, case: Case) -> list[str]:
         )
         found = [channel[0].channels[0].name, *channel[0].channels[0].errors]
     elif case["kind"] == "rej":
+        # The release's own name is a name (not the error's text: a host inside a name is shown
+        # now, as its ``name`` field shows it, #443); the text is in the error and the indexer.
         release = module._releases(
-            [{"name": text, "rejections": [text], "indexer": {"name": text}}]
+            [{"name": RELEASE, "rejections": [text], "indexer": {"name": text}}]
         )[0]
         found = [release.name, release.indexer, *release.rejections]
     else:

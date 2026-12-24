@@ -473,21 +473,25 @@ def _name_spans(text_: str, names: tuple[str, ...]) -> list[tuple[int, int]]:
 
 
 def _in_a_name(
-    spans: list[tuple[int, int]], starts: list[int], start: int, end: int
+    spans: list[tuple[int, int]], starts: list[int], text_: str, start: int, end: int
 ) -> tuple[bool, bool]:
     """Whether ``start:end`` lies inside one of the ``spans``, which are sorted by ``starts``, and
-    if so whether it is the whole of that span: only a run that is a name from its first to its
-    last character is judged as a host name from end to end."""
+    if so whether it is a whole word of the name, from its first to its last character: only such
+    a run is judged as a host name from end to end. A word is what white space or an end of the
+    name sets apart."""
     at = bisect.bisect_right(starts, start) - 1
     if at < 0 or spans[at][1] < end:
         return False, False
-    return True, spans[at] == (start, end)
+    first, last = spans[at]
+    apart_before = start == first or text_[start - 1].isspace()
+    apart_after = end == last or text_[end].isspace()
+    return True, apart_before and apart_after
 
 
 def _known_name(pattern: re.Pattern[str], run: str, whole: bool) -> str | None:
     """What of ``run``, a dotted run inside the release's own name, shows, or None to read it as
-    any other run: all of it, but where it is the whole name and a host name from end to end
-    (``bnc.example.net``) or starts with ``www.``, which are hidden as they are elsewhere. A run
+    any other run: all of it, but where it is a whole word of the name and a host name from end to
+    end (``bnc.example.net``) or starts with ``www.``, which are hidden as they are elsewhere. A run
     that goes on after what looks like a host (``Some.Movie.2023.1080p.x264-GRP``, where the
     pass matched ``Some.Movie``) is the name's own."""
     if whole and pattern.fullmatch(run) is not None:
@@ -518,7 +522,9 @@ def _host_names(pattern: re.Pattern[str], text_: str, names: tuple[str, ...] = (
         shown: str | None = None
         if run is not None:
             inside, whole = (
-                _in_a_name(spans, starts, run.start(), run.end()) if spans else (False, False)
+                _in_a_name(spans, starts, text_, run.start(), run.end())
+                if spans
+                else (False, False)
             )
             if inside:
                 shown = _known_name(pattern, run.group(), whole)
