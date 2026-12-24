@@ -42,7 +42,7 @@ export const CLIENTS: readonly Client[] = [
     docs: { label: "Codex's MCP documentation", url: "https://learn.chatgpt.com/docs/extend/mcp?surface=cli" },
   },
   {
-    id: "open-webui",
+    id: "openwebui",
     label: "Open WebUI",
     lead: "In Open WebUI, open Admin Settings, then External Tools, and add a server with these values:",
     text: (address, secret) =>
