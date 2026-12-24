@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from mcparr.config import KindSchema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import DEFAULT_MAX_RESPONSE_BYTES, ServiceClient
-from mcparr.outbound.login import LoginForm
+from mcparr.outbound.login import LoginForm, SessionHandshake
 from mcparr.outbound.rules import RequestList
 from mcparr.tools.registry import ToolSpec
 
@@ -76,6 +76,9 @@ class ServiceKind:
     # For a kind that logs in before it reads (qBittorrent): its login, on its request list. Every
     # client of an instance of the kind holds the login rule as well as its own (R1).
     login: LoginForm | None = None
+    # For a kind whose API refuses a request until it carries a session id that the refusal offers
+    # (Transmission's 409): the client takes the id and repeats the request once.
+    handshake: SessionHandshake | None = None
     # The largest answer a client of the kind reads whole: lower for a kind whose answers cost
     # many times their size to parse.
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
@@ -96,6 +99,8 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
+        if self.request_list is None and self.handshake is not None:
+            raise ValueError(f"{self.schema.name}: a kind read from files has no request to sign")
         if ValueKind.CREDENTIAL in self.values:
             raise ValueError(
                 f"{self.schema.name}: a credential can never be shown, so it is no setting"

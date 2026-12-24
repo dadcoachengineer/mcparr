@@ -444,6 +444,8 @@ class _Context:
             config.url,
             kind.narrowed(allowed),
             headers=kind.headers(credentials),
+            handshake=kind.handshake,
+            sessions=self._login_locks.sessions,
             max_response_bytes=kind.max_response_bytes,
             transport=self._transport,
             login=login_gate(

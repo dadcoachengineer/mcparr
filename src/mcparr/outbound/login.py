@@ -14,6 +14,7 @@ credential and to the rejection store as a :class:`LoginGate`, which a
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -124,9 +125,37 @@ class LoginForm:
         return self.parts <= credentials.keys()
 
 
+@dataclass(frozen=True)
+class SessionHandshake:
+    """An API that refuses a request with ``status`` and offers a session id in a ``header`` of
+    that answer (Transmission's 409 and ``X-Transmission-Session-Id``). The client takes the id,
+    sends it on this and every later request, and repeats the refused request once: a second
+    refusal is an error. No login is sent, so nothing is stored as a rejection. The id is held
+    like a session: masked in every text. An id that does not match ``pattern`` is not taken: the
+    default is 8 to 128 letters and digits, which is what Transmission 4.0.6 makes
+    (``libtransmission/session-id.cc``, read 2026-12-24: a pool of the ten digits and the 52
+    letters). Its ``docs/rpc-spec.md``, 2.3.1, says to take the id from the 409 and resend."""
+
+    header: str
+    status: int = 409
+    pattern: re.Pattern[str] = field(default_factory=lambda: re.compile(r"[A-Za-z0-9]{8,128}"))
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,64}", self.header):
+            raise ValueError("a handshake header is a plain header name")
+        if not 400 <= self.status < 500:
+            raise ValueError("a handshake status is a client error")
+
+    def offered(self, headers: Mapping[str, str]) -> str | None:
+        """The id in ``headers``, or None if there is none, or it is not the shape expected."""
+        value = headers.get(self.header)
+        return value if value is not None and self.pattern.fullmatch(value) else None
+
+
 type SessionKey = tuple[str, str, str, int, str]
 
 MAX_SEEN = 64
+_COOKIE = re.compile(r"[A-Za-z0-9_.-]{1,64}=([^\s=;,]{8,})")
 
 
 class SessionCache:
@@ -151,8 +180,18 @@ class SessionCache:
     def held_values(self) -> tuple[str, ...]:
         return tuple(self._seen)
 
+    def hold(self, value: str) -> None:
+        """Hold ``value`` (a session id the service gave, not a login's) in every text, without
+        keeping it for use."""
+        self._note(Session(value))
+
     def _note(self, session: Session) -> None:
-        fresh = [v for v in {session.value, session.value.rpartition(" ")[2]} if v]
+        value = session.value
+        # A cookie (``name=value``): the value alone is held too, since a text may show only it.
+        cookie = _COOKIE.fullmatch(value)
+        fresh = [
+            v for v in {value, value.rpartition(" ")[2], cookie.group(1) if cookie else ""} if v
+        ]
         if all(v in self._seen for v in fresh):
             return
         for value in fresh:

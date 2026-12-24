@@ -776,6 +776,8 @@ async def run_test(
             instance.url,
             kind.narrowed(kind.probe_requests),
             headers=kind.headers(values),
+            handshake=kind.handshake,
+            sessions=login_locks.sessions,
             max_response_bytes=kind.max_response_bytes,
             transport=transport,
             # The same stored rejections as every tool call (R1): a credential whose login was
