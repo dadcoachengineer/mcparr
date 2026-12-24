@@ -37,6 +37,9 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | Step | From | To | Join | What joins them | The smallest addition |
 | --- | --- | --- | --- | --- | --- |
 | request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id | none needed |
+| find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id and imdb_id of the movie, and the Radarr id | none needed |
+| find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `sonarr_item: tvdb_id, imdb_id, title, file_name` | **id** | tvdb_id, imdb_id and the Sonarr id of the series | none needed |
+| find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **id**: glass, hard, lantern, unseen; **name**: paper | the Plex rating key is the id of the match; for a show it is the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
 | request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `sonarr_item: tvdb_id, imdb_id, title, file_name` | **id** | tvdb_id | none needed |
 | library to request | `radarr_item (hd): tmdb_id, imdb_id, title` | `seerr_requests (tmdb_id asked): tmdb_id, title` | **id** | tmdb_id: seerr_requests takes it as an argument and finds the title's requests | none needed |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `plex_item: external_ids, title, show` | **id**: glass, lantern; **name**: paper | rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
@@ -96,6 +99,14 @@ made-up stack and finds the rest by itself. `tests/scenarios/test_discovery.py` 
   changed line, whether or not the table knows it. Add a `Link` for it.
 * `never_filled.txt`: fields that no made-up app fills. A field a tool returns but the made-up app
   does not send cannot be measured, so it is listed here until the app sends it.
+
+The survey asks every tool the service offers, a tool that needs an id or a name with one taken
+from an earlier answer, as an assistant would. A tool it cannot ask is named in `NOT_CALLED` in
+`discover.py` with the reason, and the test fails for any other. A new tool joins by itself.
+
+Ids and names count whatever their value, so each app of the world keeps its ids in a range of
+its own (Emby 7001 and up, Tdarr and Plex theirs). If two apps' ids meet, change the world, not the
+rule.
 
 When one of these lists changes, do it in this order:
 

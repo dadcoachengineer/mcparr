@@ -199,6 +199,8 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
             ]
         return ok(_container(totalSize=len(found), Metadata=found[start : start + size]))
 
+    if path.startswith("/library/sections/") and path.endswith("/collections"):
+        return ok(_container(size=0, Metadata=[]))  # the world has no collection
     if section:
         return titled()
     return route(
@@ -292,7 +294,7 @@ EMBY = Dialect(
     "/emby",
     "4.9.1.80",
     frozenset({"lantern", "glass"}),
-    lambda n: str(100 + n),
+    lambda n: str(7000 + n),
     only_if_asked=True,
 )
 LEFT_OUT = ("ProductionYear", "IndexNumber", "SeriesName")

@@ -177,6 +177,22 @@ def movie_file_name(answers: Answers) -> dict[str, Any]:
     return {"file_name": bare(answers.first("radarr_item")["items"][0]["file_name"])}
 
 
+def plex_key_found(answers: Answers) -> dict[str, Any]:
+    """The Plex id of the match stack_find gives: plex_item takes it as the rating key (#508)."""
+    for row in answers.first("stack_find")["matches"]:
+        if row["service"] == "plex" and row["type"] == "movie":
+            return {"rating_key": row["id"]}
+    raise LookupError("stack_find names no Plex movie")
+
+
+def tmdb_found(answers: Answers) -> dict[str, Any]:
+    """The TMDB id of the Radarr match: Tracearr takes it as it is."""
+    for row in answers.first("stack_find")["matches"]:
+        if row["service"] == "radarr":
+            return {"tmdb_id": row["tmdb_id"]}
+    raise LookupError("stack_find names no Radarr movie")
+
+
 def artist_of_missing(answers: Answers) -> dict[str, Any]:
     return {"artist_id": answers.first("lidarr_missing")["items"][0]["item"]["artist_id"]}
 
@@ -457,6 +473,25 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("remux", "plex_item"),
         max_calls=2,
+        needs_situation=False,
+    ),
+    Question(
+        id="find-its-ids",
+        ask="Which ids does the stack hold for Lantern Harbor, to look it up in other apps?",
+        situation="Radarr, Plex, Jellyfin and Emby hold the film.",
+        change=same,
+        path=(
+            Step("stack_find", {"title": "Lantern Harbor"}),
+            Step("plex_item", plex_key_found),
+            Step("tracearr_history", tmdb_found),
+        ),
+        facts=(
+            says('tmdb_id":910001', "stack_find"),
+            says("lantern harbor", "plex_item"),
+            says("anna r played lantern harbor (38.0%)", "tracearr_history"),
+        ),
+        trap=claims("stack_find: 0 matches", "stack_find"),
+        max_calls=3,
         needs_situation=False,
     ),
     Question(

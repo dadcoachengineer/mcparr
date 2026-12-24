@@ -169,7 +169,7 @@ def kuma(world: World, request: httpx.Request) -> httpx.Response:
         'app_version{version="2.0.2",major="2",minor="0",patch="2"} 1',
         "# TYPE monitor_status gauge",
     ]
-    for number, monitor in enumerate(world.monitors, start=1):
+    for number, monitor in enumerate(world.monitors, start=40):
         labels = (
             f'{{monitor_id="{number}",monitor_name="{monitor.name}",monitor_type="{monitor.kind}",'
             'monitor_url="https://example.com",monitor_hostname="null",monitor_port="null"}'

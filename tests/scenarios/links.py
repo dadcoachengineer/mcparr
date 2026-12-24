@@ -220,6 +220,23 @@ def _plex_rows(world: World, _: dict[str, Any], data: dict[str, Any]) -> list[Ro
 PLEX_ITEM = End("plex_item: external_ids, title, show", _plex_calls, _plex_rows)
 
 
+def _find_calls(world: World) -> list[Call]:
+    """Ask for each title that is in the library by its name, as an assistant does."""
+    return [("stack_find", {"title": t.name}) for t in world.titles if t.kind in ("movie", "show")]
+
+
+def _find_rows(world: World, _: dict[str, Any], data: dict[str, Any]) -> list[Row]:
+    out: list[Row] = []
+    for row in data["matches"]:
+        subject = title_of(world, row)
+        if subject is not None:
+            out.append((subject, row))
+    return out
+
+
+STACK_FIND = End("stack_find: id, tmdb_id, tvdb_id, imdb_id, title", _find_calls, _find_rows)
+
+
 def _mb_calls(tool: str, only: str) -> Callable[[World], list[Call]]:
     def calls(world: World) -> list[Call]:
         from scenarios.apps_media import EMBY, JELLYFIN, library_rows
@@ -497,6 +514,34 @@ USER_FIX = (
 LINKS: list[Link] = [
     # --- request
     Link("seerr-radarr", "request to library", SEERR_TITLES, RADARR_HD, "id", "tmdb_id", ""),
+    Link(
+        "stack-find-radarr",
+        "find to library",
+        STACK_FIND,
+        RADARR_HD,
+        "id",
+        "tmdb_id and imdb_id of the movie, and the Radarr id",
+        "",
+    ),
+    Link(
+        "stack-find-sonarr",
+        "find to library",
+        STACK_FIND,
+        SONARR,
+        "id",
+        "tvdb_id, imdb_id and the Sonarr id of the series",
+        "",
+    ),
+    Link(
+        "stack-find-plex",
+        "find to library",
+        STACK_FIND,
+        PLEX_ITEM,
+        {"glass": "id", "hard": "id", "lantern": "id", "paper": "name", "unseen": "id"},
+        "the Plex rating key is the id of the match; for a show it is the show's key, and "
+        "plex_item is asked for an episode, which has a key of its own",
+        "return the show's key (grandparent_rating_key) in plex_item for an episode",
+    ),
     Link("seerr-sonarr", "request to library", SEERR_TITLES, SONARR, "id", "tvdb_id", ""),
     Link(
         "radarr-seerr-lookup",

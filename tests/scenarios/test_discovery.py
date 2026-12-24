@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from scenarios.discover import SNAPSHOTS, survey
+from scenarios.discover import NOT_CALLED, SNAPSHOTS, survey, uncalled
 
 HOW = "PYTHONPATH=tests uv run python -m scenarios.discover --write"
 
@@ -59,3 +59,11 @@ def test_emby_gives_its_year_like_the_others(surveyed: tuple[list[str], list[str
     years = next(line for line in surveyed[0] if "plex_item.year" in line)
     assert "emby_item.year" in years
     assert "emby_recent.year" in years
+
+
+def test_no_tool_is_left_out_without_a_reason() -> None:
+    """Every tool the service offers gets an answer in the survey, as an assistant would ask it
+    (its required arguments from earlier answers), unless NOT_CALLED says why it cannot."""
+    left_out, offered = uncalled()
+    assert left_out == sorted(NOT_CALLED), "a tool is not asked, or is asked and needs no reason"
+    assert set(NOT_CALLED) <= set(offered)

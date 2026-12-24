@@ -492,7 +492,7 @@ def build_world() -> World:
         Monitor("Disk check media", "push", True, "Media Services", watches="/media"),
     )
     jobs = (NightlyJob("qbit_manage", ago(hours=9), True, "Run finished"),)
-    indexers = (Indexer(1, "Example Indexer"), Indexer(2, "Other Indexer"))
+    indexers = (Indexer(51, "Example Indexer"), Indexer(52, "Other Indexer"))
     transcodes = (
         Transcode(
             PAPER,
