@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import random
 from typing import Any
 
 import httpx
@@ -185,7 +184,6 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/queue"),
         ("GET", "/api/v1/history"),
-        ("GET", "/api/v1/history/since"),
         ("GET", "/api/v1/wanted/missing"),
         ("GET", "/api/v1/calendar"),
         ("GET", "/api/v1/artist"),
@@ -221,7 +219,7 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/album?artistId=7&includeAllArtistAlbums=true"),
         ("GET", "/api/v1/album?foreignAlbumId=x"),
         ("GET", "/api/v1/calendar?tags=1&start=x&end=y"),
-        ("GET", "/api/v1/history/since?date=2026-12-01&includeTrack=false"),
+        ("GET", "/api/v1/history/since?date=2026-12-01"),
         ("GET", "/api/v1/queue?page=2&includeArtist=true"),
         ("GET", "/api/v1/wanted/missing?monitored=false"),
         ("GET", "/api/v1/wanted/missing?sortKey=artists.sortName"),
@@ -399,7 +397,8 @@ async def test_an_unknown_event_or_a_malformed_since_is_refused_before_any_reque
         {"since": "2026-13-01"},
         {"since": "2026-02-30"},
         {"since": "2026-12-01T25:00:00Z"},
-        {"since": "2026-12-01T08:00:00+02:00"},
+        {"since": "2026-12-01T08:00:00+2"},
+        {"since": "2026-12-01 08"},
         {"since": "2026-12-01&x=1"},
         {"artist_id": 0},
         {"artist_id": "7"},
@@ -409,81 +408,134 @@ async def test_an_unknown_event_or_a_malformed_since_is_refused_before_any_reque
             model.model_validate_json(json.dumps(bad))
 
 
-async def test_history_since_reads_the_dated_route_and_keeps_the_newest_first() -> None:
-    # Lidarr answers oldest first. 1,500 events, 2 of 3 of them one artist's.
-    rows = [history_row(n, artist_id=7 if n % 3 else 8) for n in range(1, 1501)]
+def paged(rows: list[dict[str, Any]]) -> Any:
+    """Lidarr's paged answer over ``rows`` (newest first), as the app cuts it."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        size, page = int(request.url.params["pageSize"]), int(request.url.params["page"])
+        window = rows[(page - 1) * size : page * size]
+        return httpx.Response(200, json={"totalRecords": len(rows), "records": window})
+
+    return answer
+
+
+NEWEST_FIRST = [history_row(n) for n in range(1500, 0, -1)]
+
+
+async def history_since(since: str, **arguments: Any) -> tuple[dict[str, Any], Any]:
     output, context = await call(
         LIDARR,
         "lidarr_history",
-        {"/api/v1/history/since": rows},
-        {"since": "2026-12-01", "limit": 5, "event": "grabbed"},
+        {"/api/v1/history": paged(NEWEST_FIRST)},
+        {"since": since, **arguments},
     )
-    [sent] = context.sent
-    assert sent.url.path == "/api/v1/history/since"
-    assert dict(sent.url.params) == {
-        "date": "2026-12-01T00:00:00Z",
-        "eventType": "grabbed",
-        "includeArtist": "true",
-        "includeAlbum": "true",
-        "includeTrack": "true",
-    }
-    data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"]) == (1500, 5, True)
-    assert [unfenced(h["release"]) for h in data["items"]] == [
-        f"Release {n}" for n in range(1500, 1495, -1)
-    ]
-    dates = [h["date"] for h in data["items"]]
-    assert dates == sorted(dates, reverse=True)
+    return output.model_dump(), context
 
 
-async def test_history_since_filters_by_artist_and_does_not_depend_on_the_order_it_comes_in() -> (
+def releases(data: dict[str, Any]) -> list[str]:
+    return [unfenced(h["release"]) for h in data["items"]]
+
+
+async def test_history_since_counts_exactly_when_the_page_reaches_an_older_event() -> None:
+    # Events 1400 to 1500 (101 of them) are at or after the time; the list is newest first.
+    since = history_row(1400)["date"]
+    data, context = await history_since(since, limit=50, offset=100)
+    assert releases(data) == ["Release 1400"]
+    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+        101,
+        1,
+        False,
+        100,
+    )
+    assert {r.url.path for r in context.sent} == {"/api/v1/history"}  # no route that answers whole
+    assert [(r.url.params["page"], r.url.params["pageSize"]) for r in context.sent] == [("3", "50")]
+    assert context.sent[0].url.params["sortDirection"] == "descending"
+
+
+async def test_history_since_with_more_to_come_has_no_total_and_says_truncated() -> None:
+    data, _ = await history_since(history_row(1400)["date"], limit=50)
+    assert releases(data)[0] == "Release 1500"
+    assert (data["total"], data["returned"], data["truncated"]) == (None, 50, True)
+    assert "an unknown number" in LIDARR_TEXT(data)
+
+
+def LIDARR_TEXT(data: dict[str, Any]) -> str:
+    from mcparr.kinds.lidarr import History
+
+    return History.model_validate(data).text()
+
+
+async def test_history_since_counts_exactly_when_the_page_reaches_the_end() -> None:
+    data, _ = await history_since("2026-01-01", limit=50, offset=1480)
+    assert (data["total"], data["returned"], data["truncated"]) == (1500, 20, False)
+    # An offset past every event: nothing was read, so nothing before it is known to match.
+    data, _ = await history_since("2026-01-01", limit=50, offset=1500)
+    assert (data["total"], data["returned"], data["truncated"]) == (None, 0, False)
+
+
+async def test_history_since_after_every_event_is_zero_and_before_the_offset_is_not_counted() -> (
     None
 ):
-    rows = [history_row(n, artist_id=7 if n % 3 else 8) for n in range(1, 301)]
-    random.Random(4).shuffle(rows)  # noqa: S311 - a repeatable test order
+    data, _ = await history_since("2027-01-01")
+    assert (data["total"], data["returned"], data["truncated"]) == (0, 0, False)
+    # The first event read is older than the time: those before the offset are not known to
+    # match, so there is no count, and nothing more to read.
+    data, _ = await history_since(history_row(1400)["date"], limit=50, offset=150)
+    assert (data["total"], data["returned"], data["truncated"]) == (None, 0, False)
+
+
+async def test_history_since_compares_times_not_text() -> None:
+    # Event 10 is at 00:10:00Z. As text "00:10:00.500Z" sorts before "00:10:00Z"; as a time it is
+    # after it, so event 10 is older than that since.
+    rows = {"limit": 30, "offset": 1480}
+    before, _ = await history_since("2026-12-01T00:09:59.999Z", **rows)
+    exact, _ = await history_since("2026-12-01T00:10:00Z", **rows)
+    later, _ = await history_since("2026-12-01T00:10:00.500Z", **rows)
+    zone, _ = await history_since("2026-12-01T02:10:00+02:00", **rows)
+    assert releases(before)[-1] == releases(exact)[-1] == "Release 10"
+    assert releases(later)[-1] == "Release 11"
+    assert releases(zone) == releases(exact)
+    assert (later["total"], exact["total"]) == (1490, 1491)
+
+
+async def test_history_since_sends_the_event_and_artist_to_lidarr_and_filters_nothing_here() -> (
+    None
+):
+    mine = [row for row in NEWEST_FIRST if row["artistId"] == 7]
+    _, context = await call(
+        LIDARR,
+        "lidarr_history",
+        {"/api/v1/history": paged(mine)},
+        {"since": "2026-12-01", "artist_id": 7, "event": "downloadFailed", "limit": 5},
+    )
+    [sent] = context.sent
+    assert (sent.url.params["artistIds"], sent.url.params["eventType"]) == ("7", "4")
+
+
+async def test_history_keeps_an_event_whose_artist_or_album_is_gone() -> None:
+    bare = {k: v for k, v in history_row(5).items() if k not in ("artist", "album", "track")}
     output, _ = await call(
         LIDARR,
         "lidarr_history",
-        {"/api/v1/history/since": rows},
-        {"since": "2026-12-01T00:00:00Z", "artist_id": 8, "limit": 3},
+        {"/api/v1/history": {"totalRecords": 1, "records": [bare]}},
+        {"since": "2026-12-01"},
     )
     data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"]) == (100, 3, True)
-    assert {h["item"]["artist_id"] for h in data["items"]} == {8}
-    assert [h["date"] for h in data["items"]] == [history_row(n)["date"] for n in (300, 297, 294)]
+    assert (data["total"], data["returned"]) == (1, 1)
+    assert data["items"][0]["item"]["artist"] is None
+    assert data["items"][0]["track"] is None
 
 
-async def test_history_since_sends_the_event_by_name_and_reads_nothing_it_can_not_parse() -> None:
-    answers = {"/api/v1/history/since": [history_row(1), "not a row", 5, None, {"id": 2}]}
-    output, _ = await call(LIDARR, "lidarr_history", {**answers}, {"since": "2026-12-01"})
-    data = output.model_dump()
-    assert data["total"] == 2
-    assert [h["date"] for h in data["items"]] == ["2026-12-01T00:01:00Z", None]
+async def test_history_with_a_wrong_shape_or_not_json_is_an_error() -> None:
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(LIDARR, "lidarr_history", {"/api/v1/history": [1]}, {"since": "2026-12-01"})
+    with pytest.raises(ToolError, match="not JSON"):
+        await call(LIDARR, "lidarr_history", {"/api/v1/history": b"<html>login</html>"})
 
 
-async def test_history_since_with_a_wrong_shape_or_not_json_is_an_error() -> None:
-    with pytest.raises(ServiceError, match="answer is not a JSON list"):
-        await call(
-            LIDARR,
-            "lidarr_history",
-            {"/api/v1/history/since": {"records": []}},
-            {"since": "2026-12-01"},
-        )
-    with pytest.raises(ServiceError):
-        await call(
-            LIDARR,
-            "lidarr_history",
-            {"/api/v1/history/since": b"<html>login</html>"},
-            {"since": "2026-12-01"},
-        )
-
-
-async def test_history_since_never_returns_a_rows_data() -> None:
+async def test_history_never_returns_a_rows_data() -> None:
     output, _ = await call(
-        LIDARR,
-        "lidarr_history",
-        {"/api/v1/history/since": HISTORY["records"]},
-        {"since": "2026-12-01"},
+        LIDARR, "lidarr_history", {"/api/v1/history": HISTORY}, {"since": "2026-12-01"}
     )
     body = dumped(output)
     for leaked in ("indexer.example.com", "fake-api-key-2222", "fake-passkey-3333", "/music"):
@@ -542,24 +594,31 @@ async def test_missing_reads_on_from_an_offset_that_is_a_page() -> None:
     )
 
 
-async def test_missing_reads_on_from_an_offset_that_is_not_a_page() -> None:
-    everything = missing_rows(120)
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        size, page = int(request.url.params["pageSize"]), int(request.url.params["page"])
-        window = everything[(page - 1) * size : page * size]
-        return httpx.Response(200, json={"totalRecords": 120, "records": window})
-
+async def test_missing_reads_on_from_an_offset_that_is_not_a_page_in_two_pages_of_the_limit() -> (
+    None
+):
     output, context = await call(
-        LIDARR, "lidarr_missing", {"/api/v1/wanted/missing": answer}, {"limit": 20, "offset": 45}
+        LIDARR,
+        "lidarr_missing",
+        {"/api/v1/wanted/missing": paged(missing_rows(120))},
+        {"limit": 20, "offset": 45},
     )
-    assert (context.sent[0].url.params["page"], context.sent[0].url.params["pageSize"]) == (
-        "1",
-        "65",
-    )
+    assert [(r.url.params["page"], r.url.params["pageSize"]) for r in context.sent] == [
+        ("3", "20"),
+        ("4", "20"),
+    ]
     data = output.model_dump()
     assert [i["item"]["album_id"] for i in data["items"]] == list(range(45, 65))
     assert (data["total"], data["returned"], data["truncated"]) == (120, 20, True)
+    last, context = await call(
+        LIDARR,
+        "lidarr_missing",
+        {"/api/v1/wanted/missing": paged(missing_rows(120))},
+        {"limit": 20, "offset": 110},
+    )
+    assert len(context.sent) == 1  # the last page holds the rest: no second request
+    assert last.model_dump()["truncated"] is False
+    assert last.model_dump()["returned"] == 10
 
 
 async def test_missing_past_the_end_is_an_empty_page_not_an_error() -> None:
@@ -722,6 +781,27 @@ async def test_an_answer_that_is_not_json_or_not_the_shape_is_a_tool_error() -> 
         await call(LIDARR, "lidarr_item", {"/api/v1/artist/7": [ARTIST]}, {"id": 7})
 
 
+async def test_a_404_whose_body_is_a_stack_trace_gives_the_status_and_nothing_of_the_body() -> None:
+    trace = "System.Exception: boom\n   at NzbDrone.Core.Music.ArtistService.GetArtist(Int32 id)"
+
+    def missing_artist(_: httpx.Request) -> httpx.Response:
+        body = {"message": "Artist with ID 999999 does not exist", "description": trace}
+        return httpx.Response(404, json=body)
+
+    with pytest.raises(ServiceError, match="HTTP 404") as raised:
+        await call(LIDARR, "lidarr_item", {"/api/v1/artist/999999": missing_artist}, {"id": 999999})
+    for leaked in ("NzbDrone", "System.Exception", "boom", "999999 does not exist"):
+        assert leaked not in str(raised.value)
+        assert leaked not in repr(raised.value)
+
+
+async def test_a_wrong_key_with_an_empty_body_is_a_401_not_a_parse_error() -> None:
+    with pytest.raises(ServiceError, match="HTTP 401"):
+        await call(
+            LIDARR, "lidarr_status", {"/api/v1/system/status": lambda _: httpx.Response(401)}
+        )
+
+
 async def test_a_wrong_key_and_an_app_that_is_down_are_service_errors() -> None:
     def refuse(_: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"error": "Unauthorized"})
@@ -737,9 +817,7 @@ async def test_a_wrong_key_and_an_app_that_is_down_are_service_errors() -> None:
         await call(LIDARR, "lidarr_missing", {"/api/v1/wanted/missing": down})
     assert "192.0.2.10" not in str(unreachable.value)
     with pytest.raises(ServiceError, match="HTTP 401"):
-        await call(
-            LIDARR, "lidarr_history", {"/api/v1/history/since": refuse}, {"since": "2026-12-01"}
-        )
+        await call(LIDARR, "lidarr_history", {"/api/v1/history": refuse}, {"since": "2026-12-01"})
 
 
 async def test_odd_values_are_dropped_not_passed_through() -> None:
@@ -826,10 +904,7 @@ async def test_every_text_field_is_redacted_before_it_is_fenced() -> None:
         (await call(LIDARR, "lidarr_history", {"/api/v1/history": history}))[0],
         (
             await call(
-                LIDARR,
-                "lidarr_history",
-                {"/api/v1/history/since": history["records"]},
-                {"since": "2026-12-01"},
+                LIDARR, "lidarr_history", {"/api/v1/history": history}, {"since": "2026-12-01"}
             )
         )[0],
         (await call(LIDARR, "lidarr_missing", {"/api/v1/wanted/missing": {"records": [album]}}))[0],

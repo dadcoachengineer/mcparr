@@ -58,3 +58,19 @@ async def test_more_artists_than_the_limit_are_reported() -> None:
     output, _ = await run({"title": "example", "limit": 1})
     assert [m.id for m in output.matches] == ["7"]
     assert output.sources[0].more is True
+
+
+async def test_a_held_value_in_an_artist_name_is_masked_in_the_match() -> None:
+    from mcparr.safety.redact import HeldSecrets, holding
+
+    held = HeldSecrets(("Zq9-fake-key-0000", "jsmith"), user_names=("jsmith",))
+    named = [{**LIBRARY[0], "artistName": "Band Zq9-fake-key-0000 jsmith 192.0.2.50"}]
+    context = FakeContext(
+        KUMA, STACK_FIND, {}, instances=(), others={"mus": (LIDARR, {"/api/v1/artist": named})}
+    )
+    with holding(held):
+        output = await STACK_FIND.run(context, FindInput.model_validate({"title": "band"}))
+    shown = output.model_dump_json()
+    for leaked in ("Zq9-fake-key-0000", "jsmith", "192.0.2.50"):
+        assert leaked not in shown
+    assert "<<untrusted:lidarr.artist.name>>" in shown

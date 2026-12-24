@@ -8,7 +8,7 @@ read 2026-12-24; see docs/services.md for each request):
   of Lidarr's last health checks (``Results()``, not a new check);
 - ``GET /api/v1/queue``: the tracked downloads Lidarr already holds in memory, and its pending
   releases, with the ones it cannot match to an artist (``includeUnknownArtistItems``);
-- ``GET /api/v1/history``, ``GET /api/v1/history/since``, ``GET /api/v1/wanted/missing``,
+- ``GET /api/v1/history``, ``GET /api/v1/wanted/missing``,
   ``GET /api/v1/calendar``, ``GET /api/v1/artist``, ``GET /api/v1/artist/{id}`` and
   ``GET /api/v1/album``: database reads.
 
@@ -23,9 +23,7 @@ URLs, a path). Each result is projected field by field.
 
 from __future__ import annotations
 
-import heapq
-import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
@@ -101,20 +99,12 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v1/history",
             fixed_query={
-                **_PAGE,
                 **_WITH,
                 "includeTrack": "true",
                 "sortKey": "date",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize", "eventType", "artistIds"}),
-        ),
-        RequestRule(
-            "history_since",
-            "GET",
-            "/api/v1/history/since",
-            fixed_query={**_WITH, "includeTrack": "true"},
-            free_query=frozenset({"date", "eventType"}),
+            free_query=frozenset({"page", "pageSize", "eventType", "artistIds"}),
         ),
         RequestRule(
             "missing",
@@ -285,24 +275,35 @@ class HistoryEvent(StrEnum):
 
 
 _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
-_SINCE: Final = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?")
 _TIME: Final = "%Y-%m-%dT%H:%M:%SZ"
+# A date, or a date and a time, with seconds, a fraction and a zone as options.
+_ISO: Final = r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}:\d{2})?$"
+
+Offset = Annotated[
+    int,
+    Field(
+        ge=0,
+        le=MAX_OFFSET,
+        description=(
+            "Items to skip before the first one returned. To read the next page, pass the number "
+            "already read; stop when truncated is false"
+        ),
+    ),
+]
 
 
-class HistoryInput(PagedInput):
+class OffsetInput(PagedInput):
+    offset: Offset = 0
+
+
+class HistoryInput(OffsetInput):
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
-    since: (
-        Annotated[
-            str,
-            Field(
-                pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$",
-                max_length=20,
-                description="Only events from this UTC date (2026-12-01) or time "
-                "(2026-12-01T08:00:00Z) on, newest first",
-            ),
-        ]
-        | None
-    ) = None
+    since: str | None = Field(
+        default=None,
+        max_length=40,
+        pattern=_ISO,
+        description="Only events at or after this ISO 8601 date or time (UTC when it has no zone)",
+    )
     artist_id: (
         Annotated[
             int,
@@ -313,16 +314,13 @@ class HistoryInput(PagedInput):
 
     @field_validator("since")
     @classmethod
-    def _real_time(cls, value: str | None) -> str | None:
+    def _iso(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if not _SINCE.fullmatch(value):
-            raise ValueError("since: give a date such as 2026-12-01")
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            raise ValueError("since: not a real date or time") from None
-        return parsed.replace(tzinfo=UTC).strftime(_TIME)
+        normal = when(value)
+        if normal is None:
+            raise ValueError("since: give an ISO 8601 date or time, such as 2026-12-01")
+        return normal
 
 
 class HistoryItem(ToolItem):
@@ -334,13 +332,25 @@ class HistoryItem(ToolItem):
     quality: str | None
 
 
-class History(Paged):
+class History(ToolOutput):
     items_field = "items"
 
+    instance: str
+    total: int | None = Field(
+        description="Events that match, counted exactly; null when not counted: when there are "
+        "more (truncated is true), or when the offset starts past the first event older than since"
+    )
+    returned: int
+    truncated: bool
+    offset: int
     items: list[HistoryItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        counted = "an unknown number" if self.total is None else str(self.total)
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {counted} history events"
+            + (f" from {self.offset}" if self.offset else "")
+        ]
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.item)}" for h in self.items)
         return "\n".join(lines)
 
@@ -374,76 +384,70 @@ def _instant(value: object) -> datetime:
     )
 
 
-async def _stream(
-    context: ToolContext, instance: str, rule: str, on_element: Any, query: Mapping[str, Any]
-) -> None:
-    """``read_each`` for a rule with a query: each element of the answer's array goes to
-    ``on_element`` as it arrives."""
-    client = context.client(instance)
-    try:
-        await client.send_each(rule, on_element, query=query)
-    finally:
-        await client.aclose()
+type Page = tuple[list[dict[str, Any]], int]
+
+
+async def _window(fetch: Callable[[int, int], Awaitable[Page]], offset: int, limit: int) -> Page:
+    """``limit`` records from ``offset`` of a list Lidarr pages by page number and size, and its
+    total. ``fetch(page, size)`` returns one page (pages start at 1). An offset that is not a
+    multiple of ``limit`` takes the page it falls in and the next, so no request is larger than
+    ``limit``."""
+    index, skip = divmod(offset, limit)
+    items, total = await fetch(index + 1, limit)
+    if skip and len(items) >= limit and total > (index + 1) * limit:
+        more, total = await fetch(index + 2, limit)
+        items = [*items, *more]
+    return items[skip : skip + limit], total
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    if arguments.since is None:
-        query: dict[str, int | str] = {"pageSize": arguments.limit}
-        if arguments.event is not None:
-            query["eventType"] = _EVENT_IDS[arguments.event]
-        if arguments.artist_id is not None:
-            query["artistIds"] = arguments.artist_id
-        data = await read(context, instance, "history", query=query)
-        items, total = records(data, KIND, instance)
-        rows = items[: arguments.limit]
-    else:
-        # Lidarr answers this with every event from the date on, oldest first, in one array
-        # that has no paging: it is read as it arrives, and only the newest rows are kept.
-        since_query: dict[str, int | str] = {"date": arguments.since}
-        if arguments.event is not None:
-            since_query["eventType"] = arguments.event.value
-        kept: list[tuple[datetime, int, dict[str, Any]]] = []
-        seen = 0
+    filters: dict[str, int] = {}
+    if arguments.event is not None:
+        filters["eventType"] = _EVENT_IDS[arguments.event]
+    if arguments.artist_id is not None:
+        filters["artistIds"] = arguments.artist_id
 
-        def take(entry: Any) -> None:
-            nonlocal seen
-            if not isinstance(entry, dict):
-                return
-            if (
-                arguments.artist_id is not None
-                and whole(entry.get("artistId")) != arguments.artist_id
-            ):
-                return
-            seen += 1
-            row = (_instant(entry.get("date")), seen, entry)
-            if len(kept) < arguments.limit:
-                heapq.heappush(kept, row)
-            else:
-                heapq.heappushpop(kept, row)
+    async def fetch(page: int, size: int) -> Page:
+        query = {"page": page, "pageSize": size, **filters}
+        return records(await read(context, instance, "history", query=query), KIND, instance)
 
-        await _stream(context, instance, "history_since", take, since_query)
-        total = seen
-        rows = [row for _, _, row in sorted(kept, key=lambda r: (r[0], r[1]), reverse=True)]
+    rows, app_total = await _window(fetch, arguments.offset, arguments.limit)
+    total: int | None = app_total
+    truncated = app_total > arguments.offset + len(rows)
+    if arguments.since is not None:
+        # The list is newest first, so the first row older than since ends the matching events.
+        start = _instant(arguments.since)
+        kept = []
+        older = False
+        for row in rows:
+            if _instant(row.get("date")) < start:
+                older = True
+                break
+            kept.append(row)
+        # The events before the offset match only if the first one read does.
+        reached = arguments.offset == 0 or (bool(rows) and _instant(rows[0].get("date")) >= start)
+        at_end = arguments.offset + len(rows) >= app_total
+        rows = kept
+        if reached and (older or at_end):
+            total, truncated = arguments.offset + len(rows), False
+        elif not reached:
+            total, truncated = None, False
+        else:
+            total, truncated = None, True
     _declare_indexers(rows)
     projected = [_history_item(row) for row in rows]
     return History(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=truncated,
+        offset=arguments.offset,
         items=projected,
     )
 
 
 # --- lidarr_missing -------------------------------------------------------------------------------
-
-
-class MissingInput(PagedInput):
-    offset: Annotated[
-        int,
-        Field(ge=0, le=MAX_OFFSET, description="Albums to skip from the newest, to read on"),
-    ] = 0
 
 
 class MissingItem(ToolItem):
@@ -469,23 +473,16 @@ class Missing(Paged):
         return "\n".join(lines)
 
 
-def _paging(offset: int, limit: int) -> tuple[int, int, int]:
-    """The ``page``, ``pageSize`` and rows to skip that read ``limit`` rows from ``offset``.
-
-    Lidarr pages by number. An offset that is a multiple of the limit is a page of its own; any
-    other is read from the first page, with a page size that reaches it, and cut here."""
-    if offset % limit == 0:
-        return offset // limit + 1, limit, 0
-    return 1, offset + limit, offset
-
-
-async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
+async def missing(context: ToolContext, arguments: OffsetInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
-    page, size, skip = _paging(arguments.offset, arguments.limit)
-    data = await read(context, instance, "missing", query={"page": page, "pageSize": size})
-    items, total = records(data, KIND, instance)
+
+    async def fetch(page: int, size: int) -> Page:
+        query = {"page": page, "pageSize": size}
+        return records(await read(context, instance, "missing", query=query), KIND, instance)
+
+    items, total = await _window(fetch, arguments.offset, arguments.limit)
     projected = []
-    for item in items[skip : skip + arguments.limit]:
+    for item in items:
         tracks, with_files = _tracks(item.get("statistics"))
         projected.append(
             MissingItem(
@@ -700,13 +697,12 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         listed: list[Mapping[str, Any]] | None = None
         listed_total = 0
         if arguments.albums:
-            every: list[dict[str, Any]] = []
-
-            def keep(entry: Any) -> None:
-                if isinstance(entry, dict):
-                    every.append(_slim(entry))
-
-            await _stream(context, instance, "albums", keep, {"artistId": arguments.id})
+            listed_albums = as_list(
+                await read(context, instance, "albums", query={"artistId": arguments.id}),
+                KIND,
+                instance,
+            )
+            every = [_slim(a) for a in listed_albums if isinstance(a, dict)]
             every.sort(key=lambda a: _instant(a.get("releaseDate")), reverse=True)
             listed, listed_total = list(every[:MAX_ALBUMS]), len(every)
         projected = [_artist(one, listed, listed_total)]
@@ -769,14 +765,14 @@ TOOLS: Final = (
         title="Lidarr history",
         description=(
             "Lidarr's history, newest first: grabs, imports, failures, deletions. Narrow it "
-            "with an event type, an artist id, or a date to read events from. A date reads "
-            "every event since then, and a long span of a busy library can be too large."
+            "with an event type, an artist id, or a date to read events from. Read on with offset; "
+            "total is null while more events remain to be counted."
         ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
         run=history,
-        requests=("history", "history_since"),
+        requests=("history",),
     ),
     ToolSpec(
         name="lidarr_missing",
@@ -786,7 +782,7 @@ TOOLS: Final = (
             "first, so a partly downloaded album is listed. Read on with offset."
         ),
         service=KIND,
-        input_model=MissingInput,
+        input_model=OffsetInput,
         output_model=Missing,
         run=missing,
         requests=("missing",),
