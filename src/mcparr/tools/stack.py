@@ -153,6 +153,16 @@ class StackHealth(ToolOutput):
     installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
+    only: str | None = Field(
+        default=None,
+        description="Set when the call asked for one instance or one kind, as 'instance s03' or "
+        "'kind radarr': the counts then cover only those, and the others were not checked",
+    )
+    not_checked: int = Field(
+        default=0,
+        description="How many other instances were not checked, because the call asked for one "
+        "instance or one kind; 0 for a call with no arguments",
+    )
     not_shown_with_problem: list[str] = Field(
         default_factory=list,
         description="The instances with a problem that are not shown, to keep the answer short "
@@ -235,11 +245,21 @@ class StackHealth(ToolOutput):
             )
         )
         head = f"{healthy} of {len(whole.instances)} instances healthy; "
+        if self.only is not None:
+            head = f"Only {self.only} was asked for: {head}"
         if reporting:
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
             head += f"{unread} not fully checked (their own warnings could not be read); "
-        lines = [head + f"{len(self.messages)} health messages"]
+        first = head + f"{len(self.messages)} health messages"
+        if self.only is not None and self.not_checked:
+            others = (
+                "The other instance wasn't"
+                if self.not_checked == 1
+                else f"The other {self.not_checked} weren't"
+            )
+            first += f". {others} checked."
+        lines = [first]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
@@ -573,14 +593,28 @@ async def check_install(health: Health, read: Callable[[], str | None] = install
 def stack_health_tool(sources: StackSources) -> ToolSpec:
     async def run(context: ToolContext, arguments: HealthInput) -> StackHealth:
         instances = list(sources.instances())
+        everyone = len(instances)
         if arguments.instance is not None:
             instances = [i for i in instances if i.name == arguments.instance]
             if not instances:
                 raise UnknownInstance(f"no enabled instance named {arguments.instance!r}")
         if arguments.kind is not None:
-            instances = [i for i in instances if i.kind == arguments.kind]
-            if not instances:
+            found = [i for i in instances if i.kind == arguments.kind]
+            if not found and arguments.instance is not None:
+                raise UnknownInstance(
+                    f"{arguments.instance!r} is not a {arguments.kind} instance: it is a "
+                    f"{instances[0].kind} instance"
+                )
+            if not found:
                 raise UnknownInstance(f"no enabled instance of the kind {arguments.kind!r}")
+            instances = found
+        only = None
+        if arguments.instance is not None and arguments.kind is not None:
+            only = f"instance {arguments.instance} (kind {arguments.kind})"
+        elif arguments.instance is not None:
+            only = f"instance {arguments.instance}"
+        elif arguments.kind is not None:
+            only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
 
         gaps = _incomplete(setup_gaps(instances, sources.kinds, sources.tools()))
@@ -636,6 +670,8 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             installed_version=installed,
             instances=[r for r in named if r is not None],
             messages=messages,
+            only=only,
+            not_checked=everyone - len(instances) if only is not None else 0,
         )
 
     return ToolSpec(

@@ -19,7 +19,7 @@ heading to the next, as the notes of that version's GitHub Release.
   A log keeps its newest lines. `stack_health` shortens each app's own warnings before it drops
   an instance, drops one with a problem only when more have a problem than fit, names every
   instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
-  `kind` to read one. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
+  `kind` to read one, and says then that the others were not checked. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
   or more. Nothing changes for an answer that fits.
 - **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
   option "Containers whose logs may be read" lists the containers by name, each with a checkbox,

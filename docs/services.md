@@ -424,10 +424,11 @@ older lines are not shown. `stack_health` first shortens each app's own warnings
 counted in `more`), then does not show instances that are well, then, only if there are more with a
 problem than fit, those with a problem, and names each in `not_shown_well` or
 `not_shown_with_problem`. The sentence then says to ask again with `instance` (one instance) or
-`kind`, which `stack_health` takes like the other tools do. A tool that does not name its list is
-cut at its largest. The lines of a log, report or feed that a tool puts in one answer share 24 KiB.
-A result with no list to cut, or whose first item alone is over the limit, is refused with a message
-that says which.
+`kind`, which `stack_health` takes like the other tools do; an answer for one of them says so in its
+first line and in `only`, and how many others were not checked. A tool that does not name its list
+is cut at its largest. The lines of a log, report or feed that a tool puts in one answer share 24
+KiB. A result with no list to cut, or whose first item alone is over the limit, is refused with a
+message that says which.
 
 ## The rules behind it
 

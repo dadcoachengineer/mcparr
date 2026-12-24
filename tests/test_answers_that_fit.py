@@ -719,3 +719,53 @@ async def test_asking_again_with_the_instance_shows_one_that_was_left_out(
         await spec.run(context, HealthInput(instance="nope"))
     with pytest.raises(UnknownInstance, match="no enabled instance of the kind"):
         await spec.run(context, HealthInput(kind="radarr"))
+
+
+async def test_a_narrowed_stack_health_says_what_it_covers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcparr.config import Instance
+    from mcparr.tools import stack as stack_module
+
+    configured = [
+        *(Instance(kind="sonarr", name=f"s{n:02d}", url="http://192.0.2.1") for n in range(20)),
+        *(Instance(kind="radarr", name=f"r{n:02d}", url="http://192.0.2.2") for n in range(4)),
+    ]
+
+    async def probed(_: Any, found: Instance, __: Any) -> InstanceHealth:
+        made = instance(int(found.name[1:]), 0, "unreachable")
+        return made.model_copy(update={"instance": found.name, "kind": found.kind})
+
+    monkeypatch.setattr(stack_module, "_probe", probed)
+    sources = StackSources(
+        instances=lambda: configured, kinds=KINDS, messages=list, installed_version=lambda: None
+    )
+    spec = stack_health_tool(sources)
+    context = cast(ToolContext, object())
+
+    whole = await spec.run(context, HealthInput())
+    assert isinstance(whole, StackHealth)
+    assert (whole.only, whole.not_checked) == (None, 0)
+    assert "asked for" not in whole.text()
+    assert "weren't checked" not in whole.text()
+
+    one = await spec.run(context, HealthInput(instance="s03"))
+    assert isinstance(one, StackHealth)
+    assert (one.only, one.not_checked) == ("instance s03", 23)
+    assert one.text().splitlines()[0] == (
+        "Only instance s03 was asked for: 0 of 1 instances healthy; 0 health messages. "
+        "The other 23 weren't checked."
+    )
+
+    radarr = await spec.run(context, HealthInput(kind="radarr"))
+    assert isinstance(radarr, StackHealth)
+    assert (radarr.only, radarr.not_checked) == ("kind radarr", 20)
+    assert radarr.text().splitlines()[0].startswith("Only kind radarr was asked for: 0 of 4 ")
+    assert radarr.text().splitlines()[0].endswith("The other 20 weren't checked.")
+
+    sonarr = await spec.run(context, HealthInput(kind="sonarr", instance="s05"))
+    assert isinstance(sonarr, StackHealth)
+    assert sonarr.only == "instance s05 (kind sonarr)"
+
+    with pytest.raises(UnknownInstance, match="'s05' is not a radarr instance"):
+        await spec.run(context, HealthInput(instance="s05", kind="radarr"))
