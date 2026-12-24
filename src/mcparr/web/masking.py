@@ -44,9 +44,9 @@ from mcparr.masking_policy import (
     resolve,
 )
 from mcparr.web.instances import (
-    KIND_LABELS,
     InstanceError,
     Workspace,
+    app_name,
     config_document,
     kind_schemas,
 )
@@ -114,8 +114,7 @@ def default_state(kind: ValueKind) -> str:
 
 
 def _title(service: str) -> str:
-    label = KIND_LABELS.get(service)
-    return label.title if label is not None else service
+    return app_name(service)
 
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")

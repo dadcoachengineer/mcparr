@@ -261,6 +261,13 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
 }
 
 
+def app_name(kind: str) -> str:
+    """The app's proper name ("Calibre-Web", "Uptime Kuma") for a kind, or the kind's own word where
+    MCParr has no label for it. Every page that names an app takes it from here (#463)."""
+    label = KIND_LABELS.get(kind)
+    return label.title if label is not None else kind
+
+
 def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
     """Each kind's form: the instance form is generated from this, so a new kind needs no UI."""
     views = []
@@ -270,7 +277,7 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
         views.append(
             {
                 "name": name,
-                "title": label.title,
+                "title": app_name(name),
                 "group": label.group,
                 "group_rank": KIND_GROUPS.index(label.group),
                 "also": list(label.also),
@@ -323,6 +330,7 @@ def instance_view(instance: Instance, credentials: CredentialFile, db: Database)
     stored = credentials.stored.get(instance.name, {})
     return {
         "kind": instance.kind,
+        "app": app_name(instance.kind),
         "name": instance.name,
         "url": instance.url,
         "enabled": instance.enabled,

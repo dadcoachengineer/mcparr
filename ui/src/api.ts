@@ -218,6 +218,8 @@ export type SourceView =
 
 export interface Instance {
   kind: string;
+  // The app's proper name ("Calibre-Web"), from the one list (#463).
+  app: string;
   name: string;
   url: string | null;
   enabled: boolean;
@@ -327,6 +329,8 @@ export interface ToolView {
   title: string;
   description: string;
   service: string;
+  // The service's proper name, from the one list (#463).
+  service_title: string;
   enabled: boolean;
   override: Switch | null;
   has_instance: boolean;
