@@ -241,6 +241,7 @@ class ServiceClient:
         login: LoginGate | None = None,
         handshake: SessionHandshake | None = None,
         sessions: SessionCache | None = None,
+        body_credentials: Mapping[str, str] | None = None,
     ) -> None:
         if not math.isfinite(deadline) or deadline < timeout:
             raise ValueError("deadline must be finite and at least the timeout")
@@ -265,6 +266,7 @@ class ServiceClient:
             raise ValueError(f"{self.kind}: the header {handshake.header!r} cannot be set")
         # Where a session id the service offers is held, so that it is masked in every text.
         self._sessions = sessions if sessions is not None else (login.sessions if login else None)
+        self._body_credentials = dict(body_credentials or {})
         self._logged_in = False
         # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
         self._token: str | None = None
@@ -303,9 +305,7 @@ class ServiceClient:
         query: Mapping[str, Scalar] | None = None,
         body: Mapping[str, Scalar] | None = None,
     ) -> Response:
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-        )
+        request = self._build(rule_name, path=path, query=query, body=body)
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None
@@ -335,16 +335,29 @@ class ServiceClient:
         key = gate.form.body_key
         rule = self._request_list.rule(rule_name)
         if key is None or key not in rule.free_body:
-            return build_request(
-                self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-            )
+            return self._build(rule_name, path=path, query=query, body=body)
+        return self._build(
+            rule_name, path=path, query=query, body={**(body or {}), key: self._token}
+        )
+
+    def _build(
+        self,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+        body: Mapping[str, Scalar] | None = None,
+    ) -> httpx.Request:
+        """The request of ``rule_name``, with the kind's body credential if its rule takes one."""
+        rule = self._request_list.rule(rule_name)
         return build_request(
             self._request_list,
             rule_name,
             self._base_url,
             path=path,
             query=query,
-            body={**(body or {}), key: self._token},
+            body=body,
+            auth=self._body_credentials if rule.auth_body else None,
         )
 
     async def send_each(
@@ -362,9 +375,7 @@ class ServiceClient:
         (a whole library, read to match a title). An answer that is not one array is a
         :class:`ServiceError`.
         """
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query
-        )
+        request = self._build(rule_name, path=path, query=query)
         reader = ArrayReader(on_element)
         with anyio.move_on_after(self._deadline):
             if (

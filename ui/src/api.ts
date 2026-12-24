@@ -318,6 +318,8 @@ export interface RequestView {
   fixed_arrays: Record<string, Record<string, unknown>[]>;
   // A pinned JSON body (a JSON-RPC API): a free place shows as {free, type, ...}. Null if none.
   json_body: Record<string, unknown> | null;
+  // Form fields that carry the credential, on a rule that takes it.
+  auth_body: string[];
 }
 
 export type Switch = "enabled" | "disabled";

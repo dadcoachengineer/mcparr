@@ -188,6 +188,9 @@ class RequestRule:
     :class:`FreeInt` and :class:`FreeStr` vary, each by its own type, range or pattern, and a
     caller gives them as the body arguments of that name. It cannot be combined with the keys
     above. Rules that share one path are told apart by the body alone.
+
+    ``auth_body`` lets the client add the credential of the request list's ``auth_body`` names to
+    a form body (SABnzbd's ``apikey``). A tool never gives it: it is not a free key.
     """
 
     name: str
@@ -201,6 +204,7 @@ class RequestRule:
     empty_arrays: frozenset[str] = frozenset()
     fixed_arrays: Mapping[str, PinnedArray] = field(default_factory=dict)
     json_body: Mapping[str, JsonPin] | None = None
+    auth_body: bool = False
 
     def __post_init__(self) -> None:
         if self.method not in {"GET", "POST"}:
@@ -258,6 +262,8 @@ class RequestRule:
             if not isinstance(frozen, Mapping):
                 raise ValueError(f"{self.name}: a pinned JSON body is an object")
             object.__setattr__(self, "json_body", frozen)
+        if self.auth_body and self.body is not BodyKind.FORM:
+            raise ValueError(f"{self.name}: a credential in the body needs a form body")
         key_pattern = _DOTTED if self.body is BodyKind.JSON else _NAME
         keys = [*self.fixed_body, *self.free_body, *self.empty_arrays, *self.fixed_arrays]
         for key in keys:
@@ -301,12 +307,15 @@ class RequestList:
     """The closed list of requests MCParr may send to one service kind.
 
     ``auth_query`` names query parameters that carry a credential (Tautulli's ``apikey``): the
-    client may add them to any request, with any value.
+    client may add them to any request, with any value. ``auth_body`` names the form fields that
+    carry a credential, which the client adds to the requests of the rules that say ``auth_body``
+    (SABnzbd's ``apikey``); no rule's own keys may reuse them.
     """
 
     kind: str
     rules: tuple[RequestRule, ...]
     auth_query: frozenset[str] = frozenset()
+    auth_body: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         names = [rule.name for rule in self.rules]
@@ -315,6 +324,13 @@ class RequestList:
         for rule in self.rules:
             if self.auth_query & (set(rule.fixed_query) | rule.free_query):
                 raise ValueError(f"{self.kind}: {rule.name} reuses a credential parameter name")
+            if self.auth_body & (set(rule.fixed_body) | rule.free_body):
+                raise ValueError(f"{self.kind}: {rule.name} reuses a credential body key")
+            if rule.auth_body and not self.auth_body:
+                raise ValueError(f"{self.kind}: {rule.name} takes a credential the list lacks")
+
+    def _body_names(self, rule: RequestRule) -> frozenset[str]:
+        return self.auth_body if rule.auth_body else frozenset()
 
     def rule(self, name: str) -> RequestRule:
         for rule in self.rules:
@@ -325,7 +341,7 @@ class RequestList:
     def match(self, request: httpx.Request, base_path: str = "") -> RequestRule:
         """Return the rule ``request`` matches, or raise :class:`RequestNotAllowed`."""
         for rule in self.rules:
-            if _matches(rule, request, base_path, self.auth_query):
+            if _matches(rule, request, base_path, self.auth_query, self._body_names(rule)):
                 return rule
         raise RequestNotAllowed(
             f"{self.kind}: a {request.method} request is not on the request list"
@@ -496,7 +512,7 @@ def _body_fields(
     return dict(pairs), frozenset(), frozenset()
 
 
-def _body_matches(rule: RequestRule, request: httpx.Request) -> bool:
+def _body_matches(rule: RequestRule, request: httpx.Request, auth_body: frozenset[str]) -> bool:
     if rule.json_body is not None:
         content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
         parsed = _json_value(request.content) if content_type == "application/json" else None
@@ -514,7 +530,7 @@ def _body_matches(rule: RequestRule, request: httpx.Request) -> bool:
         expected: Scalar = str(value) if rule.body is BodyKind.FORM else value
         if type(actual) is not type(expected) or actual != expected:
             return False
-    return set(fields) <= set(rule.fixed_body) | rule.free_body
+    return set(fields) <= set(rule.fixed_body) | rule.free_body | auth_body
 
 
 def _matches(
@@ -522,6 +538,7 @@ def _matches(
     request: httpx.Request,
     base_path: str,
     auth_query: frozenset[str],
+    auth_body: frozenset[str] = frozenset(),
 ) -> bool:
     if request.method != rule.method:
         return False
@@ -537,7 +554,7 @@ def _matches(
         return False
     if not _query_matches(rule, raw_query, auth_query):
         return False
-    return _body_matches(rule, request)
+    return _body_matches(rule, request, auth_body)
 
 
 def encode_segment(value: ArgValue) -> str:
@@ -582,8 +599,12 @@ def build_request(
     path: Mapping[str, ArgValue] | None = None,
     query: Mapping[str, Scalar] | None = None,
     body: Mapping[str, Scalar] | None = None,
+    auth: Mapping[str, str] | None = None,
 ) -> httpx.Request:
     """Build the request ``rule_name`` describes, with each argument as a single encoded value.
+
+    ``auth`` is the credential of a form body (the list's ``auth_body``), which only the client
+    gives, and only to a rule that takes it.
 
     Raises :class:`RequestNotAllowed` if the result does not match its own rule, which means an
     argument tried to add a segment, a parameter or a key.
@@ -627,7 +648,10 @@ def build_request(
         raise ValueError(
             f"{request_list.kind}: {rule_name} needs body arguments {sorted(rule.free_places)}"
         )
-    fields: dict[str, Scalar] = {**rule.fixed_body, **body_args}
+    auth_args = dict(auth or {})
+    if auth_args and (not rule.auth_body or set(auth_args) - request_list.auth_body):
+        raise ValueError(f"{request_list.kind}: {rule_name} does not take a credential")
+    fields: dict[str, Scalar] = {**rule.fixed_body, **body_args, **auth_args}
 
     url = httpx.URL(base_url.rstrip("/") + "/" + "/".join(segments)).copy_with(
         params=params or None
@@ -655,6 +679,6 @@ def build_request(
         headers["content-type"] = "application/x-www-form-urlencoded"
     request = httpx.Request(rule.method, url, content=content, headers=headers)
     base_path = httpx.URL(base_url).raw_path.decode("ascii").split("?")[0]
-    if not _matches(rule, request, base_path, frozenset()):
+    if not _matches(rule, request, base_path, frozenset(), request_list._body_names(rule)):
         raise RequestNotAllowed(f"{request_list.kind}: {rule_name} built a request off its rule")
     return request

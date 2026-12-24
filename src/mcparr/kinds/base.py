@@ -79,6 +79,10 @@ class ServiceKind:
     # For a kind whose API refuses a request until it carries a session id that the refusal offers
     # (Transmission's 409): the client takes the id and repeats the request once.
     handshake: SessionHandshake | None = None
+    # For a kind whose credential goes in a form body (SABnzbd's ``apikey``), as ``headers`` gives
+    # a header: the field values from the credential parts. A field must be on the request list's
+    # ``auth_body``, and only a rule that says so carries it; no tool code sees the key.
+    body_credentials: HeaderFunction = no_headers
     # The largest answer a client of the kind reads whole: lower for a kind whose answers cost
     # many times their size to parse.
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
@@ -99,7 +103,9 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
-        if self.request_list is None and self.handshake is not None:
+        if self.request_list is None and (
+            self.handshake or self.body_credentials is not no_headers
+        ):
             raise ValueError(f"{self.schema.name}: a kind read from files has no request to sign")
         if ValueKind.CREDENTIAL in self.values:
             raise ValueError(

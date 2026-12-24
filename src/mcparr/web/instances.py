@@ -776,6 +776,7 @@ async def run_test(
             instance.url,
             kind.narrowed(kind.probe_requests),
             headers=kind.headers(values),
+            body_credentials=kind.body_credentials(values),
             handshake=kind.handshake,
             sessions=login_locks.sessions,
             max_response_bytes=kind.max_response_bytes,

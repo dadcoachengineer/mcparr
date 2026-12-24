@@ -71,6 +71,7 @@ async def test_every_tool_is_listed_with_the_requests_it_may_send(site: Site) ->
             "empty_arrays": [],
             "fixed_arrays": {},
             "json_body": None,
+            "auth_body": [],
         }
     ]
     # stack_health sends each kind's status request only.
