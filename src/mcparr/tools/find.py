@@ -5,8 +5,8 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 - Sonarr and Radarr: their own library (``GET /api/v3/series``, ``/api/v3/movie``), matched here
   as ``sonarr_item`` and ``radarr_item`` match it, never their lookup, which asks TVDB or TMDB.
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
-- Jellyfin: its own title search (``GET /Items?searchTerm=``) over movies, shows and albums,
-  each title checked again here.
+- Jellyfin and Emby: their own title search (``GET /Items`` with ``searchTerm``) over movies, shows
+  and albums, each title checked again here.
 - Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
 - ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
 - OpenAudible: its ``books.json`` (at most 32 MiB), from the read-only mount its administrator
@@ -25,7 +25,17 @@ from typing import Annotated, Any, Final, Literal
 import anyio
 from pydantic import Field
 
-from mcparr.kinds import calibreweb, jellyfin, openaudible, plex, radarr, readmeabook, sonarr
+from mcparr.kinds import (
+    calibreweb,
+    emby,
+    jellyfin,
+    openaudible,
+    plex,
+    radarr,
+    readmeabook,
+    sonarr,
+)
+from mcparr.kinds import mediabrowser as mb
 from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.masker import mask_text
@@ -51,6 +61,7 @@ READS: Final = (
     ("radarr", ("library",)),
     ("plex", ("sections", "titles", "albums")),
     ("jellyfin", ("titles",)),
+    ("emby", ("titles",)),
     ("calibreweb", ("search",)),
     ("readmeabook", ("requests",)),
     # Its library file only: it has no request list.
@@ -81,7 +92,7 @@ class FindInput(ToolInput):
 # The kinds stack_find reads: fixed values, so a held value equal to one is not cleaned out of
 # them, as an instance's name is not.
 type Service = Literal[
-    "sonarr", "radarr", "plex", "jellyfin", "calibreweb", "readmeabook", "openaudible"
+    "sonarr", "radarr", "plex", "jellyfin", "emby", "calibreweb", "readmeabook", "openaudible"
 ]
 
 
@@ -204,21 +215,29 @@ async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) ->
     return matches, more
 
 
-async def _jellyfin(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
-    items, more = await jellyfin.find_titles(context, instance, wanted, limit)
-    matches = [
-        Match(
-            service="jellyfin",
-            instance=instance,
-            type=i.type,
-            id=i.item_id,
-            title=i.title,
-            year=i.year,
-            detail=None,
-        )
-        for i in items
-    ]
-    return matches, more
+def _media_server(
+    service: Service,
+    find_titles: Callable[[ToolContext, str, str, int], Awaitable[tuple[list[mb.Item], bool]]],
+) -> Finder:
+    """The finder of Jellyfin or Emby: each one's own title search, as its kind reads it."""
+
+    async def finder(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+        items, more = await find_titles(context, instance, wanted, limit)
+        matches = [
+            Match(
+                service=service,
+                instance=instance,
+                type=i.type,
+                id=i.item_id,
+                title=i.title,
+                year=i.year,
+                detail=None,
+            )
+            for i in items
+        ]
+        return matches, more
+
+    return finder
 
 
 async def _calibreweb(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
@@ -290,7 +309,8 @@ FINDERS: Final[Sequence[tuple[Service, Finder]]] = (
     ("sonarr", _sonarr),
     ("radarr", _radarr),
     ("plex", _plex),
-    ("jellyfin", _jellyfin),
+    ("jellyfin", _media_server("jellyfin", jellyfin.find_titles)),
+    ("emby", _media_server("emby", emby.find_titles)),
     ("calibreweb", _calibreweb),
     ("readmeabook", _readmeabook),
     ("openaudible", _openaudible),
@@ -368,7 +388,8 @@ STACK_FIND: Final = ToolSpec(
     title="Find a title",
     description=(
         "A title across the stack's stored data: Sonarr's and Radarr's libraries, Plex's movie, "
-        "show and music libraries (a music library's albums), Jellyfin's own title search, "
+        "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
+        "title search, "
         "Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "

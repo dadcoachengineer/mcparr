@@ -16,6 +16,7 @@ from kind_harness import Answer
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
@@ -116,6 +117,11 @@ def _jellyfin(value: str) -> Mapping[str, Answer]:
         "PlayState": {"IsPaused": False},
     }
     return {"/Sessions": [playing]}
+
+
+def _emby(value: str) -> Mapping[str, Answer]:
+    answers = _jellyfin(value)
+    return {"/emby/Sessions": answers["/Sessions"]}
 
 
 def _tautulli(value: str) -> Mapping[str, Answer]:
@@ -246,6 +252,7 @@ CASES: tuple[NameCase, ...] = (
     NameCase(AUTOBRR, ValueKind.IRC_NICK, "autobrr_irc", "NimbusNick", _autobrr_irc),
     NameCase(PLEX, DISPLAY, "plex_sessions", VIEWER, _plex),
     NameCase(JELLYFIN, DISPLAY, "jellyfin_sessions", VIEWER, _jellyfin),
+    NameCase(EMBY, DISPLAY, "emby_sessions", VIEWER, _emby),
     NameCase(TAUTULLI, DISPLAY, "tautulli_activity", VIEWER, _tautulli),
     NameCase(TAUTULLI, DISPLAY, "tautulli_history", VIEWER, _tautulli_history),
     NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),

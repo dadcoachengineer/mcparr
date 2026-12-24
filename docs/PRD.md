@@ -48,7 +48,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Jellyfin, Tautulli, Kometa, Threadfin |
+| Media server and stats | Plex, Jellyfin, Emby, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
 | Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
@@ -79,6 +79,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Maintainerr | `maintainerr_collections`, `maintainerr_pending` (items scheduled for removal or another of its actions, such as unmonitoring, and when) |
 | Plex | `plex_libraries`, `plex_recent`, `plex_item` (title, agent, GUID, matched or not, added, and each media version's running time, size, codec, resolution and bitrates), `plex_sessions` (title, user display name, state; no address), `plex_collections` (a library's collections: title, item count, smart or not) and `plex_collection` (a collection's members) |
 | Jellyfin | `jellyfin_libraries`, `jellyfin_recent`, `jellyfin_item` (title, type, added, external ids, and each media version's running time, size, codec, resolution and bitrates), `jellyfin_collections`, `jellyfin_collection` (a collection's members), `jellyfin_sessions` (title, user name, state, play method; no address, device or user id; a live TV stream is marked live and has no progress), `jellyfin_history` (each finished play: when, who, what, from the activity log; never the log's own sentences) and `jellyfin_tasks` (scheduled tasks: state, progress, last result). Items are read through `ids`, never through an item's own path; no request starts a task, a scan or a refresh |
+| Emby | `emby_libraries`, `emby_recent`, `emby_item`, `emby_collections`, `emby_collection`, `emby_sessions`, `emby_history` and `emby_tasks`: the same reads as Jellyfin's tools, with Emby's own paths under `/emby`, query names and `X-Emby-Token` header; `emby_history` reads each user the activity log names by that user's number. Items are read through `Ids`, never through an item's own path; no request starts a task, a scan or a refresh |
 | Tautulli | `tautulli_activity`, `tautulli_history`, `tautulli_libraries` (no addresses, emails or tokens) |
 | Kometa | `kometa_last_run` (from its log: time, errors, summary) |
 | Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |

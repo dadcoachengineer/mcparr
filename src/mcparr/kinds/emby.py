@@ -29,6 +29,12 @@ from mcparr.tools.registry import ToolContext
 
 KIND: Final = "emby"
 
+# What the instance form shows under the URL: MCParr adds the /emby path Emby documents itself.
+URL_NOTE: Final = (
+    "Give Emby's address and port, such as http://emby.example:8096, without /emby: MCParr adds "
+    "that path to each request"
+)
+
 
 def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     return {"X-Emby-Token": credentials["api_key"], "Accept": "application/json"}

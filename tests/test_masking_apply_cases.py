@@ -19,6 +19,7 @@ SERVICES = {
     "recyclarr",
     "plex",
     "jellyfin",
+    "emby",
     "tautulli",
     "seerr",
     "maintainerr",

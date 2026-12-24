@@ -7,10 +7,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
   `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
-  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. It is 25 apps and 75
-  tools. Jellyfin's API key has no scope, so it acts as an administrator; MCParr's request list is
-  what keeps every call a read. `docs/services.md` says which Jellyfin versions were read (10.8 to
-  10.11 and 12) and what differs between them.
+  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
+  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
+  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
+  between them.
+- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
+  is closed, so `docs/services.md` lists what was read in its public documentation and what could
+  not be confirmed. With Jellyfin that makes 26 apps and 83 tools.
 
 ## 0.5.0
 

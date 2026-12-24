@@ -40,6 +40,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.docker import DOCKER
+from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
@@ -114,6 +115,11 @@ def _jellyfin(text: str) -> Mapping[str, Answer]:
     return {
         "/Library/VirtualFolders": [{"Name": text, "CollectionType": "movies", "ItemId": "b" * 32}]
     }
+
+
+def _emby(text: str) -> Mapping[str, Answer]:
+    folder = {"Name": text, "CollectionType": "movies", "ItemId": "101"}
+    return {"/emby/Library/VirtualFolders/Query": {"Items": [folder], "TotalRecordCount": 1}}
 
 
 def _tautulli(text: str) -> Mapping[str, Answer]:
@@ -309,6 +315,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(PLEX, "plex_libraries", {}, _plex),
     Case(JELLYFIN, "jellyfin_libraries", {}, _jellyfin),
+    Case(EMBY, "emby_libraries", {}, _emby),
     Case(TAUTULLI, "tautulli_activity", {}, _tautulli),
     Case(SEERR, "seerr_requests", {}, _seerr),
     Case(MAINTAINERR, "maintainerr_collections", {}, _maintainerr),
