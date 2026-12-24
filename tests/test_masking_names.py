@@ -24,7 +24,12 @@ from mcparr.tools.registry import ToolOutput
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
 
-NAMES = (ValueKind.TRACKER_NAME, ValueKind.DISPLAY_NAME, ValueKind.IRC_NICK)
+NAMES = (
+    ValueKind.TRACKER_NAME,
+    ValueKind.DISPLAY_NAME,
+    ValueKind.IRC_NICK,
+    ValueKind.DEVICE_NAME,
+)
 
 
 def forms(value: str) -> set[str]:

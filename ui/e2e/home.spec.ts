@@ -405,7 +405,7 @@ test("a name the server refuses is explained, marked, and the nearest allowed na
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  const name = dialog.getByRole("textbox", { name: "Name", exact: true });
+  const name = dialog.getByRole("textbox", { name: "Id", exact: true });
   // The rule is under the field before anything is typed.
   await expect(dialog.getByText("A name has lowercase letters, digits and hyphens.")).toBeVisible();
   await name.fill("Fakearr 4K");

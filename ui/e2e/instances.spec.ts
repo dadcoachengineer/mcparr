@@ -59,7 +59,7 @@ test("adding an instance names the address, saves with no password, and follows 
   await expect(
     dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source"),
   ).toHaveValue("none");
-  await dialog.getByLabel("Name").fill("main");
+  await dialog.getByLabel("Id", { exact: true }).fill("main");
   await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("Value").fill(SECRET);
   await dialog.getByLabel("Timeout (optional)").fill("45");
@@ -79,6 +79,8 @@ test("adding an instance names the address, saves with no password, and follows 
     instance: {
       kind: "fakearr",
       name: "main",
+      // Blank: none, and a blank one clears a friendly name that was set (#468).
+      friendly_name: "",
       url: URL,
       enabled: true,
       credential: { api_key: { source: "stored", value: SECRET } },
@@ -122,6 +124,7 @@ test("editing keeps a stored value it never shows, and Test results are text", a
     instance: {
       kind: "fakearr",
       name: "main",
+      friendly_name: "",
       url: URL,
       enabled: true,
       credential: { api_key: { source: "stored" } },
@@ -267,7 +270,7 @@ test("renaming an instance whose address is not confirmed says it confirms the a
   fake.instances = [{ ...SAVED, confirmed: false }];
   await open(page, fake);
   const dialog = await edit(page);
-  await dialog.getByLabel("Name", { exact: true }).fill("renamed");
+  await dialog.getByLabel("Id", { exact: true }).fill("renamed");
   await expect(dialog.getByRole("note")).toHaveText(
     `${URL} is not confirmed yet. Saving these changes, a rename included, confirms it for the credential. Test sends the credential there without confirming it.`,
   );
@@ -335,7 +338,7 @@ test("a kind that sends no alternatives still opens its form", async ({ page }) 
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
@@ -345,7 +348,7 @@ test("a kind with one credential shows no choice", async ({ page }) => {
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
@@ -513,7 +516,7 @@ test("Basic mode shows each credential as a labelled field and stores what is ty
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
   await expect(dialog.getByLabel("Source")).toHaveCount(0);
   await expect(dialog.getByLabel("User name (optional)")).toHaveAttribute("type", "text");
-  await dialog.getByLabel("Name", { exact: true }).fill("main");
+  await dialog.getByLabel("Id", { exact: true }).fill("main");
   await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("API key").fill(SECRET);
   // Typed and cleared, an optional part never set stays not set.
@@ -712,4 +715,31 @@ test("a kind's note about its address shows under the URL field", async ({ page 
   await page.getByRole("dialog", { name: "Add instance" }).getByRole("button", { name: "Fake Books" }).click();
   await expect(page.getByRole("dialog", { name: "Add Fake Books" })).toBeVisible();
   await expect(page.getByText(note)).toHaveCount(0);
+});
+
+test("a saved name that holds a stored password leaves the field empty and says why", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [
+    {
+      kind: "fakearr",
+      name: "main",
+      friendly_name: null,
+      friendly_name_hidden: true,
+      label: "Sonarr [REDACTED]",
+      url: "http://192.0.2.10:1",
+      enabled: true,
+      credential: {},
+      options: {},
+      confirmed: true,
+    },
+  ];
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.getByRole("button", { name: /main/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Friendly name")).toHaveValue("");
+  await expect(dialog.getByText(/contains a stored password or key, so pages show it hidden/)).toBeVisible();
+  await dialog.getByLabel("Friendly name").fill("Main");
+  await expect(dialog.getByText(/contains a stored password or key/)).toHaveCount(0);
 });

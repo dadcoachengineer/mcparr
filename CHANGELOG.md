@@ -16,7 +16,56 @@ heading to the next, as the notes of that version's GitHub Release.
   the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
   the same rule, and `left_out` in the structured result says how many rows were left out. A test gives every tool of every kind these answers, so a new tool is held to
   it too.
-||||||| 25b2cd2c
+- **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
+  any language, spaces and common signs, up to 60 characters, one line), the first field in the
+  Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
+  `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
+  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give
+  it with the id in brackets. The form calls the name the Id. `stack_health` gives both, and the
+  answer that asks which instance to read lists both (a quote or backslash in the name is escaped
+  there), but a tool still takes the id only. Two instances can't share one, nor use another's
+  name, and names that look alike (full width letters, another case, extra spaces) count as the
+  same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
+  the joiner inside an emoji such as a family. A stored password or key can't be saved in it, in
+  any case or encoding the pages would hide: the form refuses it at the field, without repeating it
+  or saying whose it is. A `config.yaml` edited by hand shows it hidden, and the form leaves the
+  field empty with a sentence. A user name is hidden where it is part of a longer friendly name, and readable where it
+  is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
+  (`docs/install.md`).
+- **One code for a person in every app
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
+  letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
+  and the sessions and histories of Plex, Jellyfin and Emby is the same for the same person, made from
+  their media server account id with the installation's secret, so "who asked for this, and did they
+  watch it?" can be matched. No name, email or id is added, and the code shows where names are
+  hidden. `plex_sessions` gives the server's owner none (Plex calls the owner 1), so the owner's
+  requests match Tautulli's and Tracearr's plays and not Plex's sessions. Tracearr's streams have none
+  (no user id), and its history says why when a code is null because its users could not be read. `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
+  and read Tracearr's `/users`.
+- **Say what an answer doesn't cover
+  ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)):** `stack_health` says it covers
+  reachability, version and health checks only; Recyclarr and qbit_manage say that their schedule is
+  not known; `tracearr_history` says that a search by TMDB id leaves out unmatched plays and how to
+  find them, and that it answers who played an artist.
+- **The name of a device, hidden by default
+  ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
+  TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
+  Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
+  (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
+  Jellyfin and Emby activity log has no device field, so their histories have none. It is the name the player
+  reports: what a person called the device or, if nobody did, its model or browser. The separate
+  model, id and address fields are not returned. It is hidden unless you show it, for
+  all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
+  over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
+  `[REDACTED]` over stdio. Only the `device` field is hidden: the same word in another field (a browser the app calls
+  "Chrome", a title) stays readable. An existing
+  `config.yaml` needs no change: without an entry, the name is hidden.
+- **`item_id` for the history of Jellyfin and Emby
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and
+  `emby_history` can be asked for one item, by the id `jellyfin_item` or `emby_item` takes. The log
+  has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
+  that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
+  where to go on.
 - **Why a download does not move, in one set of words
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
   of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by

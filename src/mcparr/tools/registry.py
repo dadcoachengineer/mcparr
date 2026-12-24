@@ -170,6 +170,18 @@ class BadArguments(ToolError):
     code: ClassVar[str] = reasons.BAD_ARGUMENTS
 
 
+class NameAnInstance(BadArguments):
+    """The answer that asks which instance to read. ``spans`` are the places in the message of
+    MCParr's own names (the kind, each instance's name, each friendly name), so a held user name
+    that is exactly one of them can stay readable there (#517, #468)."""
+
+    code: ClassVar[str] = reasons.BAD_ARGUMENTS
+
+    def __init__(self, message: str, spans: tuple[tuple[int, int], ...]) -> None:
+        super().__init__(message)
+        self.spans = spans
+
+
 class NotFound(ToolError):
     code: ClassVar[str] = reasons.NOT_FOUND
 
@@ -225,6 +237,11 @@ class ToolContext(Protocol):
 
     def instances(self, kind: str) -> list[str]:
         """Names of the enabled instances of ``kind``, in config order."""
+        ...
+
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        """The friendly name of each enabled instance of ``kind`` that has one, by name (#468): for
+        telling a person's wording from the id, which a tool alone takes."""
         ...
 
     def client(self, instance: str) -> ServiceClient:

@@ -470,6 +470,13 @@ MODULES = (plex, tautulli, seerr, maintainerr, kometa)
 # The check reads a call's field and counts it as the module's: Seerr's titles are held as
 # Sonarr's and Radarr's, the kinds the call passes, and count here as Seerr's.
 CASES = [("seerr" if e[0] in ARR else e[0], e[1], e[3]) for e in SNAPSHOT["entries"]]
+# A device's name, a field added after the snapshot was made (#535): hidden by default, and its
+# masking is tested in tests/test_masking_devices.py, where it is declared and numbered.
+CASES += [
+    ("plex", "session.device", "Example's Living Room TV"),
+    ("tautulli", "session.device", "Example's Living Room TV"),
+    ("tautulli", "play.device", "Example's Living Room TV"),
+]
 # Text these services return that goes through neither ``text()`` nor ``message()``, on main too,
 # and is left alone on purpose. Each is a value of a fixed shape, not free text, and the service's
 # last check, ``McpService._run`` (it looks for held values in the whole result and
@@ -515,6 +522,8 @@ def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
     session = plex.Session.model_validate(
         {
             "user": None,
+            "person": None,
+            "device": None,
             "item": {
                 "rating_key": None,
                 "type": corpus.TAUTULLI_KEY,
