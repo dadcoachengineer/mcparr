@@ -12,11 +12,14 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
 from fake_transmission import FakeTransmission, torrent, tracker
 from kind_harness import Answer
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.plex import PLEX
@@ -95,6 +98,12 @@ def _qbittorrent(value: str) -> Mapping[str, Answer]:
         "tracker": f"https://{value}/announce",
     }
     return {"/api/v2/torrents/info": [torrent], "/api/v2/torrents/count": b"1"}
+
+
+def _deluge(value: str) -> Mapping[str, Answer]:
+    item = deluge_torrent(f"[{value.upper()}] linux {BESIDE}", tracker_host=value)
+    item["trackers"] = [{"url": f"https://{value}/announce"}]
+    return {"/json": Deluge({"a" * 40: item})}
 
 
 def _transmission(value: str) -> Mapping[str, Answer]:
@@ -289,6 +298,7 @@ CASES: tuple[NameCase, ...] = (
     NameCase(
         QBITTORRENT, TRACKER, "qbittorrent_torrents", "tracker.nimbus.example.org", _qbittorrent
     ),
+    NameCase(DELUGE, TRACKER, "deluge_torrents", "tracker.nimbus.example.org", _deluge),
     NameCase(
         TRANSMISSION,
         TRACKER,

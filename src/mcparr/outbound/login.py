@@ -85,6 +85,11 @@ class LoginForm:
     kept in memory (:class:`SessionCache`) and used until it is near its end, so a login is not
     sent for each call. ``ended_statuses`` are the statuses of a read that mean the session is no
     longer good: it is forgotten, and the next call logs in (the read is not sent again).
+    ``ended_answer``, if given, is asked of the answer to a read that succeeded (HTTP 200) and says
+    whether it is the service's way of saying the session is no longer good (Deluge's
+    ``error.code`` 1): the session is forgotten, one login is sent, and the read is sent again once.
+    A second such answer is an error, and no login is sent again for ``backoff_seconds``, so a
+    service that refuses every session cannot make a login for every call.
     ``rejected_body``, if given, is asked of the first bytes of an error answer whose status is in
     ``checked_statuses`` (a subset of ``rejected_statuses``; any other status there is a rejection
     whatever the body). Where it says yes the credential is rejected, as the service's own answer
@@ -113,6 +118,7 @@ class LoginForm:
     body_key: str | None = None
     header: str = "Cookie"
     ended_statuses: frozenset[int] = frozenset()
+    ended_answer: Callable[[Response], bool] | None = None
     session_required: bool = False
     backoff_seconds: float = 0.0
 
@@ -230,8 +236,13 @@ class SessionCache:
         if session.expires is not None and session.expires - self._margin > now:
             self._sessions[key] = session
 
-    def drop(self, key: SessionKey) -> None:
-        self._sessions.pop(key, None)
+    def drop(self, key: SessionKey, only: str | None = None) -> None:
+        """Forget the session kept for ``key``. With ``only``, forget it just if it is still that
+        value: a call whose session ended must not drop the newer one another call has logged in
+        and stored since."""
+        kept = self._sessions.get(key)
+        if kept is not None and (only is None or kept.value == only):
+            del self._sessions[key]
 
     def block(self, key: SessionKey, seconds: float) -> None:
         now = self._clock()

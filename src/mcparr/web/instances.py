@@ -241,6 +241,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "prowlarr": KindLabel("Prowlarr", "Arr apps"),
     "recyclarr": KindLabel("Recyclarr", "Arr apps"),
     "qbittorrent": KindLabel("qBittorrent", "Downloads"),
+    "deluge": KindLabel("Deluge", "Downloads"),
     "qbitmanage": KindLabel("qbit_manage", "Downloads"),
     "transmission": KindLabel("Transmission", "Downloads"),
     "autobrr": KindLabel("autobrr", "Downloads"),
