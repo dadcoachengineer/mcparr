@@ -27,8 +27,9 @@ heading to the next, as the notes of that version's GitHub Release.
   and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
   `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
   `free-space` asks only for the download folder that `session-get` named in the same call.
-  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text, which the Masking page's `file_path` setting hides. A wrong user name or password is sent
-  once and never again until it changes.
+  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
+  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
+  and never again until it changes.
 
 ## 0.5.0
 

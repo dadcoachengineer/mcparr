@@ -643,9 +643,10 @@ TOOLS: Final = (
         description=(
             "Torrents, newest first: name, labels (as category), state, progress, ratio, size, "
             "seeding time, times, the tracker's host and the error Transmission reports. The total "
-            "is exact. Never a tracker URL, magnet link, hash, path or peer. An answer that is "
-            "more than one call can mask (many or long tracker values, a name or URL that is too "
-            "long, or over 10 seconds of work) hides every name, category, error and host, and "
+            "is exact. Never a tracker URL, magnet link, hash or peer. The error can name a folder "
+            "or file, unless the owner hides file paths. An answer that is more than one call can "
+            "mask (many or long tracker values, a name or URL that is too long, or over 10 "
+            "seconds of work) hides every name, category, error and host, and "
             "says so in `note`."
         ),
         service=KIND,
