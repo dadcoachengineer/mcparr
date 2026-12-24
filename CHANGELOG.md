@@ -3,6 +3,16 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **`docker_containers` and `docker_container` show an image's version
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
+  `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
+  The tag, after the last `:` of the image's name, is no longer read as an address. A registry named
+  by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with a four-number tag behind
+  it, and so are a value MCParr holds and an address in any other field. An address written as a
+  tag (`x:192.0.2.10`) can't be told from a version and is shown.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user
