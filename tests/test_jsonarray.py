@@ -154,3 +154,58 @@ def test_a_long_element_in_small_pieces_costs_time_in_proportion_to_its_length()
         len(read([document[at : at + 1] for at in range(0, 200_000)] + [document[200_000:]])) == 1
     )
     assert time.perf_counter() - started < 5
+
+
+# --- an array inside an object (``within``), as a JSON-RPC answer holds it
+
+ENVELOPE = (
+    b'{\n"version" : "1.1",\n"id" : 7,\n"meta" : {"a": [1, {"result": [9]}], "b": "]}"},\n'
+    b'"result" : [ {"a": "x]},[\\"y"} , 12, "s\\u00e9", [ ], { } ],\n"after" : [1, 2]\n}\n'
+)
+
+
+def test_the_array_of_a_member_is_read_at_every_split_and_the_rest_is_skipped() -> None:
+    expected = [{"a": 'x]},["y'}, 12, "sé", [], {}]
+    assert read([ENVELOPE], within="result") == expected
+    for at in range(len(ENVELOPE) + 1):
+        assert read([ENVELOPE[:at], ENVELOPE[at:]], within="result") == expected, at
+    assert read([ENVELOPE[i : i + 1] for i in range(len(ENVELOPE))], within="result") == expected
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"[1]",  # an array where an object stands
+        b"{}",  # no member of that name
+        b'{"version": "1.1"}',
+        b'{"error": {"code": 1, "message": "no"}}',
+        b'{"result": null}',  # not an array
+        b'{"result": {"a": 1}}',
+        b'{"result": [1], "result": [2]}',  # twice
+        b'{"result": [1]',  # ends early
+        b'{"result": [1,',
+        b'{"result": [1]} x',
+        b'{"result": [1]} {}',
+        b'{"result" [1]}',
+        b"{result: [1]}",
+        b'{"version": "1.1" "result": [1]}',
+        b'{"version": "1.1", }',
+    ],
+)
+def test_an_answer_that_is_not_an_object_with_one_array_of_that_name_is_refused(
+    document: bytes,
+) -> None:
+    with pytest.raises(NotAnArray):
+        read([document], within="result")
+
+
+def test_a_member_before_the_array_is_no_longer_than_an_element_may_be() -> None:
+    document = b'{"note": "' + b"x" * 200 + b'", "result": [1]}'
+    reader = ArrayReader(lambda _: None, max_element_chars=100, within="result")
+    with pytest.raises(NotAnArray):
+        reader.feed(document)
+
+
+def test_a_reader_without_within_still_refuses_an_object() -> None:
+    with pytest.raises(NotAnArray):
+        read([b'{"result": [1]}'])

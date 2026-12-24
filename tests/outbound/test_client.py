@@ -172,6 +172,25 @@ async def test_a_streamed_array_is_read_element_by_element_past_the_response_lim
     assert [r.url.path for r in net.requests] == ["/api/v3/system/status"]
 
 
+async def test_the_array_of_a_member_is_streamed_with_within() -> None:
+    body = json.dumps({"version": "1.1", "result": LIBRARY, "after": 1}, indent=1).encode()
+    net = Recorder(httpx.Response(200, stream=Chunks(body, 97)))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport, max_response_bytes=1024)
+    seen: list[Any] = []
+    await client.send_each("status", seen.append, within="result")
+    await client.aclose()
+    assert len(body) > 1024
+    assert seen == LIBRARY
+
+
+async def test_an_answer_without_that_member_is_a_service_error() -> None:
+    net = Recorder(httpx.Response(200, json={"version": "1.1", "error": {"code": 1}}))
+    client = ServiceClient("main", BASE, SONARR, transport=net.transport)
+    with pytest.raises(ServiceError, match="answer is not a JSON list"):
+        await client.send_each("status", lambda _: None, within="result")
+    await client.aclose()
+
+
 async def test_a_streamed_array_over_its_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(client_module, "MAX_STREAMED_BYTES", 1024)
     net = Recorder(httpx.Response(200, stream=Chunks(json.dumps(LIBRARY).encode(), 97)))
