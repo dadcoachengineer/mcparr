@@ -40,6 +40,7 @@ from mcparr.tools.registry import (
     BadArguments,
     Internal,
     NotFound,
+    TooLarge,
     ToolError,
     UnknownInstance,
 )
@@ -308,6 +309,8 @@ def test_every_error_class_has_a_word_of_the_list() -> None:
     every: list[type[ToolError]] = [ToolError, *subclasses(ToolError)]
     for cls in every:
         assert cls.code in reasons.REASONS, cls
+        # Each class says its word itself: one that only inherits it would pass for another's.
+        assert "code" in vars(cls), f"{cls.__qualname__} must set `code` itself"
 
 
 # --- review of #454 ------------------------------------------------------------------------------
@@ -471,24 +474,58 @@ ROOT = Path(__file__).parent.parent
 PLAIN_TOOL_ERROR_ALLOWED: frozenset[str] = frozenset()
 
 
+def plain_tool_errors(tree: ast.AST) -> list[int]:
+    """The lines of ``tree`` that build a ToolError itself: by its name, by a name it is imported
+    as, or through a module (``registry.ToolError``)."""
+    names = {"ToolError"} | {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name == "ToolError" and alias.asname
+    }
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id in names)
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "ToolError")
+        )
+    ]
+
+
 def test_no_kind_or_tool_raises_a_plain_tool_error() -> None:
     found: list[str] = []
     for folder in ("kinds", "tools"):
         for path in sorted((ROOT / "src" / "mcparr" / folder).glob("*.py")):
+            if path.name == "registry.py":
+                continue
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "ToolError"
-                    and path.name != "registry.py"
-                ):
-                    place = f"{folder}/{path.name}:{node.lineno}"
-                    if place not in PLAIN_TOOL_ERROR_ALLOWED:
-                        found.append(place)
+            for line in plain_tool_errors(tree):
+                place = f"{folder}/{path.name}:{line}"
+                if place not in PLAIN_TOOL_ERROR_ALLOWED:
+                    found.append(place)
     assert not found, (
         "a plain ToolError is recorded as `internal` in Activity: raise the class of "
         "mcparr.tools.registry that says why (BadArguments, NotFound, TooLarge, "
         "UnexpectedAnswer, Unreadable, Refused, AppError, UnknownInstance, NotConfirmed), "
         "or Internal on purpose, in " + ", ".join(found)
     )
+
+
+def test_the_detector_sees_a_tool_error_under_another_name_or_through_a_module() -> None:
+    plain = "from m import ToolError as Oops\nOops('x')\nregistry.ToolError('x')\nToolError('x')\n"
+    assert plain_tool_errors(ast.parse(plain)) == [2, 3, 4]
+    assert plain_tool_errors(ast.parse("BadArguments('x')\nother.Oops('x')")) == []
+
+
+async def test_a_full_quota_is_too_large(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcparr.tools import memory as memory_module
+
+    monkeypatch.setattr(memory_module, "MAX_MEMORY_ROWS", 1)
+    memory = DatabaseMemory(Database(tmp_path / "mcparr.db"), "sonarr", "tv")
+    await memory.write({"a": 1})
+    with pytest.raises(ToolError, match="keeps no more") as raised:
+        await memory.write({"b": 2})
+    assert type(raised.value) is TooLarge
