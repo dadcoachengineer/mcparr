@@ -109,10 +109,6 @@ QUEUE: dict[str, Any] = {
         {
             "id": 2,
             "title": "Some.Unmatched.Release-FLAC",
-            "artistId": None,
-            "albumId": None,
-            "artist": None,
-            "album": None,
             "quality": {"quality": {"name": "MP3-320"}},
             "status": "completed",
             "trackedDownloadStatus": "warning",

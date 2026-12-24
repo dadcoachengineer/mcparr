@@ -276,7 +276,7 @@ async def test_storage_reads_the_two_v1_routes_and_leads_with_the_root_folders_f
         ("GET", "/api/v1/rootfolder"),
     ]
     first = output.text().splitlines()[0]
-    assert first.startswith("main: root folder 1 has 1.8 TiB free, on disk 2 (")
+    assert first.startswith("main: root folder 1 has 1.8 TiB free (80.0% used of 9.1 TiB)")
     assert first.index("root folder 1") < first.index("root folder 2")
     data = output.model_dump()
     # A network share Lidarr lists is a disk here, and the root folder on it is placed on it.
@@ -286,11 +286,25 @@ async def test_storage_reads_the_two_v1_routes_and_leads_with_the_root_folders_f
     assert "Share" not in body
 
 
-async def test_storage_for_a_root_folder_on_no_listed_disk_says_its_size_is_not_known() -> None:
+async def test_storage_gives_a_root_folders_own_size_though_it_is_on_no_listed_disk() -> None:
     answers = {"/api/v1/diskspace": DISKS[:1], "/api/v1/rootfolder": ROOTS[:1]}
+    output, _ = await call(LIDARR, "lidarr_storage", answers)
+    assert "root folder 1 has 1.8 TiB free (80.0% used of 9.1 TiB)" in output.text()
+    [folder] = output.model_dump()["root_folders"]
+    assert (folder["size_bytes"], folder["used_percent"], folder["size"]) == (
+        10 * TB,
+        80.0,
+        "9.1 TiB",
+    )
+
+
+async def test_storage_without_a_root_folder_total_still_says_its_size_is_not_known() -> None:
+    bare = [{k: v for k, v in ROOTS[0].items() if k != "totalSpace"}]
+    answers = {"/api/v1/diskspace": DISKS[:1], "/api/v1/rootfolder": bare}
     output, _ = await call(LIDARR, "lidarr_storage", answers)
     assert "root folder 1 has 1.8 TiB free, its size is not known" in output.text()
     assert "none of the disks Lidarr lists" in output.text()
+    assert "size_bytes" not in output.model_dump()["root_folders"][0]
 
 
 async def test_storage_names_a_root_folder_that_did_not_answer_first() -> None:

@@ -418,9 +418,15 @@ class Disk(Space):
     holds_root_folder: bool
 
 
+def _none(value: object) -> bool:
+    return value is None
+
+
 class RootFolder(ToolItem):
-    """A root folder has a free space and no size in either app, so its disk, where it is on a
-    disk the app lists, gives the size."""
+    """A root folder has a free space and, in Sonarr and Radarr, no size, so its disk, where it is
+    on a disk the app lists, gives the size. An app that brings its own total (Lidarr's
+    ``totalSpace``) gives ``size_bytes``, ``used_percent`` and ``size`` here, and the folder needs
+    no disk; those three are left out of the result when there is none."""
 
     id: int | None
     path: str | None
@@ -428,6 +434,9 @@ class RootFolder(ToolItem):
     free_bytes: float | None
     free: str | None
     disk: int | None
+    size_bytes: float | None = Field(default=None, exclude_if=_none)
+    used_percent: float | None = Field(default=None, exclude_if=_none)
+    size: str | None = Field(default=None, exclude_if=_none)
 
 
 class Storage(ToolOutput):
@@ -471,7 +480,11 @@ class Storage(ToolOutput):
         named_known = known[: 3 - len(named_unknown)]
         for r in named_known:
             disk = next((d for d in self.disks if d.disk == r.disk), None)
-            if disk is None:
+            if r.size is not None:
+                parts.append(
+                    f"root folder {r.id} has {r.free} free ({r.used_percent}% used of {r.size})"
+                )
+            elif disk is None:
                 parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
             else:
                 parts.append(
@@ -535,6 +548,22 @@ def _holds(mount: str, path: str) -> bool:
     if _WINDOWS.match(mount) or _WINDOWS.match(path):
         root, folder = root.casefold(), folder.casefold()
     return folder == root or folder.startswith(root + "/")
+
+
+def _sized(folder: RootFolder, total: object) -> RootFolder:
+    """``folder`` with the size its own app reported. A total that is missing, 0 or smaller than
+    the free space counts for nothing: the folder then has no size of its own."""
+    size, free = number(total), folder.free_bytes
+    if size is None or free is None or size <= 0 or size < free:
+        return folder
+    used = size - free
+    return folder.model_copy(
+        update={
+            "size_bytes": size,
+            "used_percent": min(round(used / size * 100, 1), 100.0),
+            "size": readable(size),
+        }
+    )
 
 
 async def read_storage(
@@ -613,13 +642,16 @@ async def read_storage(
         )
     )
     built = [
-        RootFolder(
-            id=whole(entry.get("id")),
-            path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
-            accessible=flag(entry.get("accessible")),
-            free_bytes=number(entry.get("freeSpace")),
-            free=readable(number(entry.get("freeSpace"))),
-            disk=None if index is None or index >= MAX_DISKS else index + 1,
+        _sized(
+            RootFolder(
+                id=whole(entry.get("id")),
+                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+                accessible=flag(entry.get("accessible")),
+                free_bytes=number(entry.get("freeSpace")),
+                free=readable(number(entry.get("freeSpace"))),
+                disk=None if index is None or index >= MAX_DISKS else index + 1,
+            ),
+            entry.get("totalSpace"),
         )
         for entry, index in roots
     ]
