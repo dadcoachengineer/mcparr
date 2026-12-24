@@ -4,11 +4,13 @@ server with the real Sonarr kind over a fake network."""
 
 from __future__ import annotations
 
+import ast
 import sqlite3
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import mcp_types as types
 import pytest
@@ -16,14 +18,32 @@ import yaml
 from mcp import Client
 
 from mcparr import reasons
+from mcparr import service as service_module
 from mcparr.cli import tool_names
 from mcparr.db import ActivityEntry, Database
 from mcparr.health import Health
+from mcparr.kinds import KINDS as ALL_KINDS
 from mcparr.kinds.sonarr import SONARR
-from mcparr.outbound.client import LoginWithheld, ResponseTooLarge, ServiceError
+from mcparr.outbound.client import (
+    LoginConfiguration,
+    LoginPaused,
+    LoginWithheld,
+    ResponseTooLarge,
+    ServiceClient,
+    ServiceError,
+)
+from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.runtime import load_runtime
 from mcparr.service import McpService
-from mcparr.tools.registry import BadArguments, NotFound, ToolError, UnknownInstance
+from mcparr.tools.memory import DatabaseMemory
+from mcparr.tools.registry import (
+    BadArguments,
+    Internal,
+    NotFound,
+    ToolError,
+    UnknownInstance,
+)
+from mcparr.tools.stack import run_probe
 
 pytestmark = pytest.mark.anyio
 
@@ -33,7 +53,9 @@ KINDS = {"sonarr": SONARR}
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def serve(tmp_path: Path, handler: Handler, tools: dict[str, Any] | None = None) -> McpService:
+def serve(
+    tmp_path: Path, handler: Handler, tools: dict[str, Any] | None = None, *, confirmed: bool = True
+) -> McpService:
     config: dict[str, Any] = {
         "instances": [
             {
@@ -48,7 +70,8 @@ def serve(tmp_path: Path, handler: Handler, tools: dict[str, Any] | None = None)
         config["tools"] = tools
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
     db = Database(tmp_path / "mcparr.db")
-    db.confirm_binding("env:SONARR_KEY", URL)
+    if confirmed:
+        db.confirm_binding("env:SONARR_KEY", URL)
     runtime = load_runtime(
         tmp_path,
         kinds={k: v.schema for k, v in KINDS.items()},
@@ -285,3 +308,187 @@ def test_every_error_class_has_a_word_of_the_list() -> None:
     every: list[type[ToolError]] = [ToolError, *subclasses(ToolError)]
     for cls in every:
         assert cls.code in reasons.REASONS, cls
+
+
+# --- review of #454 ------------------------------------------------------------------------------
+
+BASE = "http://192.0.2.10:8989"
+LIST = RequestList(kind="sonarr", rules=(RequestRule("status", "GET", "/api/v3/system/status"),))
+
+
+def test_a_login_that_cannot_be_used_is_refused_and_a_paused_one_is_an_app_error() -> None:
+    assert LoginConfiguration("npm", "main", "two-factor").code == "refused"
+    assert LoginPaused("npm", "main", 5.0).code == "app error"
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [(httpx.ReadTimeout("slow"), "timed out"), (httpx.ReadError("reset"), "unreachable")],
+)
+async def test_an_answer_cut_off_midway_has_the_word_of_how(error: Exception, reason: str) -> None:
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"partial"
+            raise error
+
+    client = ServiceClient(
+        "main",
+        BASE,
+        LIST,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, stream=Broken())),
+    )
+    with pytest.raises(ServiceError, match="response interrupted") as raised:
+        await client.send("status")
+    await client.aclose()
+    assert raised.value.code == reason
+
+
+async def test_a_request_past_the_clients_deadline_is_timed_out() -> None:
+    async def drip() -> AsyncIterator[bytes]:
+        while True:
+            yield b"x"
+            await anyio.sleep(0.05)
+
+    client = ServiceClient(
+        "main",
+        BASE,
+        LIST,
+        timeout=0.1,
+        deadline=0.3,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=drip())),
+    )
+    with pytest.raises(ServiceError) as raised:
+        await client.send("status")
+    await client.aclose()
+    assert raised.value.code == "timed out"
+
+
+async def test_a_call_past_the_servers_deadline_is_timed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service_module, "CALL_DEADLINE_SECONDS", 0.2)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep(10)
+        return httpx.Response(200)
+
+    service = serve(tmp_path, slow)  # type: ignore[arg-type]
+    result = await call(service, "sonarr_status", {"instance": "tv"})
+    assert result.is_error
+    [entry] = service._db.recent_activity()
+    assert (entry.outcome, entry.reason) == ("error", "timed out")
+
+
+async def test_a_credential_not_yet_confirmed_is_not_confirmed(tmp_path: Path) -> None:
+    service = serve(tmp_path, answering(200), confirmed=False)
+    result = await call(service, "sonarr_status", {"instance": "tv"})
+    assert result.is_error
+    [entry] = service._db.recent_activity()
+    assert (entry.outcome, entry.reason) == ("error", "not confirmed")
+
+
+def test_a_call_that_succeeded_or_was_cancelled_has_no_reason() -> None:
+    assert service_module._failure_reason("ok", None) is None
+    assert service_module._failure_reason("cancelled", None) is None
+    assert service_module._failure_reason("cancelled", "timed out") is None
+    assert service_module._failure_reason("error", None) == "internal"
+    assert service_module._failure_reason("refused", "switched off") == "switched off"
+
+
+async def test_a_probe_gives_the_word_of_what_failed() -> None:
+    async def probing(raised: Exception | None) -> Any:
+        async def probe(client: ServiceClient) -> Any:
+            if raised is not None:
+                raise raised
+            await anyio.sleep(10)
+
+        kind = ALL_KINDS["sonarr"]
+        patched = type(kind)(**{**kind.__dict__, "probe": probe})
+        client = ServiceClient("main", BASE, LIST, transport=httpx.MockTransport(answering(200)))
+        return await run_probe(patched, client, "main")
+
+    result = await probing(UnexpectedAnswerForTest("the answer is not Uptime Kuma's metrics"))
+    assert (result.state, result.detail, result.reason) == (
+        "error",
+        "unexpected response",
+        "unexpected answer",
+    )
+    assert (await probing(RuntimeError("boom"))).reason == "internal"
+    assert (await probing(ServiceError("sonarr", "main", "x", 500, "app error"))).reason == (
+        "app error"
+    )
+    assert (await probing(ServiceError("sonarr", "main", "x"))).reason == "internal"
+
+
+class UnexpectedAnswerForTest(ToolError):
+    code = "unexpected answer"
+
+
+async def test_the_kinds_that_read_files_say_unreadable(tmp_path: Path) -> None:
+    from kind_harness import call as kind_call
+
+    # A folder that is not there (a wrong mount) is an error; a file missing from one is not.
+    gone = tmp_path / "gone" / "file.log"
+    for kind, tool in (
+        ("kometa", "kometa_last_run"),
+        ("recyclarr", "recyclarr_last_run"),
+        ("qbitmanage", "qbitmanage_last_run"),
+        ("calibreweb", "calibreweb_ingest"),
+    ):
+        with pytest.raises(ToolError) as raised:
+            await kind_call(ALL_KINDS[kind], tool, {}, {}, files=[gone])
+        assert reasons.of(raised.value) == "unreadable", kind
+
+
+async def test_the_memory_says_too_large_and_a_store_fault_internal(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    memory = DatabaseMemory(db, "sonarr", "tv")
+    with pytest.raises(ToolError) as raised:
+        await memory.write({"k": "x" * 5000})
+    assert reasons.of(raised.value) == "too large"
+    with pytest.raises(ToolError) as raised:
+        await memory.write({"k": float("nan")})
+    assert reasons.of(raised.value) == "internal"
+    assert isinstance(raised.value, Internal)
+
+
+def _index_names(path: Path) -> set[str]:
+    with sqlite3.connect(path) as conn:
+        return {row[1] for row in conn.execute("PRAGMA index_list(activity)")}
+
+
+def test_the_reason_has_an_index_in_a_new_database_and_in_one_from_0_5_0(tmp_path: Path) -> None:
+    assert "activity_reason" in _index_names(Database(tmp_path / "new.db").path)
+    old = tmp_path / "old.db"
+    _database_of_0_5_0(old)
+    assert "activity_reason" not in _index_names(old)
+    Database(old)
+    assert "activity_reason" in _index_names(old)
+
+
+ROOT = Path(__file__).parent.parent
+# Places where a plain ToolError is meant (none yet): "path:line" entries.
+PLAIN_TOOL_ERROR_ALLOWED: frozenset[str] = frozenset()
+
+
+def test_no_kind_or_tool_raises_a_plain_tool_error() -> None:
+    found: list[str] = []
+    for folder in ("kinds", "tools"):
+        for path in sorted((ROOT / "src" / "mcparr" / folder).glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "ToolError"
+                    and path.name != "registry.py"
+                ):
+                    place = f"{folder}/{path.name}:{node.lineno}"
+                    if place not in PLAIN_TOOL_ERROR_ALLOWED:
+                        found.append(place)
+    assert not found, (
+        "a plain ToolError is recorded as `internal` in Activity: raise the class of "
+        "mcparr.tools.registry that says why (BadArguments, NotFound, TooLarge, "
+        "UnexpectedAnswer, Unreadable, Refused, AppError, UnknownInstance, NotConfirmed), "
+        "or Internal on purpose, in " + ", ".join(found)
+    )

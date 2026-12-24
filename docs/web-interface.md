@@ -136,7 +136,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | --- | --- |
 | `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
 | `timed out` | The app, or the whole call, took longer than MCParr waits. |
-| `refused` | The app rejected the login or the key (HTTP 401 or 403), or MCParr sends no login because the same credential was rejected before. |
+| `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
 | `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
 | `unknown instance` | The call named an instance that doesn't exist or is switched off. |
 | `not confirmed` | The instance's credential is not yet confirmed for its address, so nothing was sent. |
@@ -144,7 +144,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | `too large` | The answer, or the result, was bigger than MCParr returns. |
 | `switched off` | The tool is on MCParr's list but switched off on the Tools page, or its service has no enabled instance. |
 | `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
-| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is pausing logins after one. |
+| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
 | `unreadable` | A file or folder MCParr reads for the instance could not be read. |
 | `internal` | Anything else: a fault in MCParr, or a failure with no word of its own. |
 

@@ -51,6 +51,7 @@ def for_status(status: int) -> str:
 
 
 def of(error: BaseException) -> str:
-    """The word for ``error``: the ``reason`` a MCParr error carries, else ``internal``."""
+    """The word for ``error``: the ``code`` its class or its raise site gave it when that is a word
+    of :data:`REASONS`, else ``internal``. It never reads the error's message."""
     code = getattr(error, "code", None)
     return code if isinstance(code, str) and code in REASONS else INTERNAL

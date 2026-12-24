@@ -142,9 +142,10 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         reason = error.code
     except (RequestNotAllowed, ValueError):
         state, detail, reason = "error", "unexpected response", reasons.INTERNAL
-    except Exception:  # noqa: BLE001 - one odd instance must not hide the others
+    except Exception as error:  # noqa: BLE001 - one odd instance must not hide the others
         _log.exception("probe of %s failed", name)
-        state, detail, reason = "error", "unexpected response", reasons.INTERNAL
+        # A ToolError of the kind (an answer not its own) has its word; any other is internal.
+        state, detail, reason = "error", "unexpected response", reasons.of(error)
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()

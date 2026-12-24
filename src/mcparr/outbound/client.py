@@ -640,6 +640,7 @@ class ServiceClient:
             content = bytearray()
             size = 0
             interrupted = False
+            late = False
             try:
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
@@ -649,11 +650,16 @@ class ServiceClient:
                         content.extend(chunk)
                     else:
                         reader.feed(chunk)
+            except httpx.TimeoutException:
+                interrupted = late = True
             except httpx.HTTPError:
                 interrupted = True
             if interrupted:
                 raise ServiceError(
-                    self.kind, self.instance, "response interrupted", code=reasons.UNREACHABLE
+                    self.kind,
+                    self.instance,
+                    "response interrupted",
+                    code=reasons.TIMED_OUT if late else reasons.UNREACHABLE,
                 )
             if size > limit:
                 raise ResponseTooLarge(self.kind, self.instance, "response too large")
