@@ -19,6 +19,7 @@ from urllib.parse import quote
 import pytest
 
 from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds import torrents as tq
 from mcparr.safety.urls import MAX_URL, Budget, OverBudget, url_literals
 from safety.reference_urls import url_literals as reference
 from safety.test_masker_qbittorrent import _N, _torrent
@@ -211,7 +212,7 @@ CRAFTED = {
 def test_a_crafted_tracker_hides_every_name_within_the_time_of_a_call(
     crafted: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_SCAN", 100_000_000)
+    monkeypatch.setattr(tq, "MAX_SCAN", 100_000_000)
     listed = [_torrent("Other", **CRAFTED[crafted]), _torrent("Plain")]
     projected, note = _timed(lambda: qb._project(listed, 50))
     assert note is not None
@@ -227,9 +228,9 @@ def test_many_separators_cost_nothing_to_read() -> None:
 
 
 def test_a_value_longer_than_a_credential_hides_the_names() -> None:
-    listed = [_torrent("Show", tracker=f"https://u:{'a' * (qb.MAX_VALUE + 1)}@h/")]
+    listed = [_torrent("Show", tracker=f"https://u:{'a' * (tq.MAX_VALUE + 1)}@h/")]
     assert qb._declared(listed, 100) is None
-    listed = [_torrent("Show", tracker=f"https://u:{'a' * qb.MAX_VALUE}@h/")]
+    listed = [_torrent("Show", tracker=f"https://u:{'a' * tq.MAX_VALUE}@h/")]
     assert qb._declared(listed, 100) is not None
 
 

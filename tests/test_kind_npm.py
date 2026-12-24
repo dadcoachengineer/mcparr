@@ -277,11 +277,13 @@ def test_npm_is_registered() -> None:
     ]
 
 
-def test_the_request_list_is_the_login_and_four_reads_and_only_the_login_is_a_post() -> None:
+def test_the_request_list_is_the_login_and_the_reads_and_only_the_login_is_a_post() -> None:
     assert [(r.method, r.path) for r in REQUESTS.rules] == [
         ("POST", LOGIN),
         ("GET", STATUS),
         ("GET", HOSTS),
+        ("GET", CERTS),
+        ("GET", CERTS),
         ("GET", CERTS),
         ("GET", LISTS),
     ]
@@ -870,6 +872,8 @@ async def test_proxy_hosts_project_each_field() -> None:
         "access_list_id": 2,
         "custom_locations": 1,
         "has_advanced_config": True,
+        "config_access_rules": "no_rules",
+        "location_access_rules": "no_rules",
     }
     assert second["enabled"] is False
     assert second["forward_scheme"] == "https"
@@ -1379,6 +1383,8 @@ async def test_odd_values_are_left_out_and_odd_rows_skipped() -> None:
         "access_list_id": None,
         "custom_locations": None,
         "has_advanced_config": None,
+        "config_access_rules": "no_rules",
+        "location_access_rules": None,
     }
     assert second["domain_names"] == [fenced("proxy_host.domain", "ok.example.com")]
     assert (second["forward_host"], second["forward_port"]) == (None, None)
@@ -1409,6 +1415,13 @@ async def test_certificates_come_soonest_to_expire_first_with_days_left() -> Non
         "expires_on": "2026-12-20T06:00:00Z",
         "days_until_expiry": -3,
         "expired": True,
+        # The fixture has no host lists in it, as an NPM that does not expand would answer.
+        "usage": "unknown",
+        "proxy_hosts": None,
+        "redirection_hosts": None,
+        "dead_hosts": None,
+        "streams": None,
+        "disabled_hosts": None,
     }
     assert current["id"] == 3
     assert current["provider"] == "letsencrypt"
@@ -1420,7 +1433,7 @@ async def test_certificates_come_soonest_to_expire_first_with_days_left() -> Non
 async def test_a_certificate_shows_no_pem_key_or_dns_credential() -> None:
     output, ctx = await call(NPM, "npm_certificates", answers(), credentials=CREDENTIALS)
     assert paths(ctx.sent) == [LOGIN, CERTS]
-    assert ctx.sent[1].url.query == b""
+    assert ctx.sent[1].url.params["expand"] == "proxy_hosts,redirection_hosts,dead_hosts,streams"
     shown = dumped(output) + output.text()
     for secret in [*SECRETS, TOKEN, PASSWORD, "BEGIN", "cloudflare", "ecdsa"]:
         assert secret not in shown

@@ -27,6 +27,7 @@ import pytest
 from kind_harness import call
 
 from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds import torrents as tq
 from mcparr.kinds.common import text, unfenced
 from mcparr.kinds.kuma import KUMA, Monitors
 from mcparr.kinds.qbittorrent import QBITTORRENT, Categories, Torrents
@@ -483,7 +484,7 @@ async def test_each_distinct_tracker_url_is_read_once(monkeypatch: pytest.Monkey
         read.append(url)
         return real(url, *args, **kwargs)
 
-    monkeypatch.setattr(qb, "url_literals", counting)
+    monkeypatch.setattr(tq, "url_literals", counting)
     url = PLACES["a path segment"](PASSKEY)
     listed = [_torrent(f"T{i}", tracker=url, magnet_uri=_magnet(url, url)) for i in range(5)]
     await _torrents(listed)
@@ -496,7 +497,7 @@ SWEPT = ("Pk7vQ2xLm9TzB4nR", "k3Zq9Wm2", "pk\u00e9Zq9Wm2xLt4Bn7R")
 
 
 def _declared_of(listed: list[dict[str, Any]]) -> Declared:
-    declared = qb._declared(listed, qb.MAX_DECLARED)
+    declared = qb._declared(listed, tq.MAX_DECLARED)
     assert declared is not None
     return declared
 
