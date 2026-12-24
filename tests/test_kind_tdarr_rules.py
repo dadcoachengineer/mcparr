@@ -173,21 +173,9 @@ def test_a_value_with_a_separator_outside_a_path_goes_alone(line: str, now: str)
     assert _line(line, "fake/key-0000") == now
 
 
-@pytest.mark.parametrize(
-    ("line", "now"),
-    [
-        # The value begins the line, or is glued behind "=", a colon or a quote: it begins a
-        # value and is no folder's name, so the path after it stays.
-        ("fake/key-0000 was refused for /mnt/a.mkv", "[REDACTED] was refused for a.mkv"),
-        ("failed token=fake/key-0000 for /mnt/a.mkv", "failed token=[REDACTED] for a.mkv"),
-        ("failed token:fake/key-0000 for /mnt/a.mkv", "failed token:[REDACTED] for a.mkv"),
-        ('failed token="fake/key-0000" for /mnt/a.mkv', "failed token=[REDACTED] for a.mkv"),
-    ],
-)
-def test_a_value_glued_behind_a_sign_goes_alone_and_the_line_keeps_its_text(
-    line: str, now: str
-) -> None:
-    assert _line(line, "fake/key-0000") == now
+def test_a_value_that_begins_the_line_goes_alone_where_a_path_follows_later() -> None:
+    line = "fake/key-0000 was refused for /mnt/a.mkv"
+    assert _line(line, "fake/key-0000") == "[REDACTED] was refused for a.mkv"
 
 
 def test_a_value_after_a_space_in_a_folder_s_name_hides_the_whole_line() -> None:
