@@ -199,7 +199,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: AlbumRef
     status: str | None
     tracked_status: str | None
@@ -341,7 +341,7 @@ class HistoryItem(ToolItem):
     date: str | None
     event: str | None
     release: str | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: AlbumRef
     track: str | None
     quality: str | None

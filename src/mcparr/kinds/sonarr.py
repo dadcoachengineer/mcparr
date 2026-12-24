@@ -215,7 +215,7 @@ class QueueItem(ToolItem):
     unknown: bool
     series_id: int | None
     episode_id: int | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: EpisodeRef
     status: str | None
     tracked_status: str | None
@@ -339,7 +339,7 @@ class HistoryItem(ToolItem):
     release: str | None
     series_id: int | None
     episode_id: int | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     item: EpisodeRef
     quality: str | None
 

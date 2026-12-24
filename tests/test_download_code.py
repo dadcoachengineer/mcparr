@@ -695,9 +695,13 @@ async def test_every_kind_gives_the_same_code_for_the_same_id(
         assert found.model_dump()["total"] == 1
 
 
+def _item_model(spec: Any) -> Any:
+    items: Any = spec.output_model.model_fields["items"].annotation
+    return items.__args__[0]
+
+
 def _item_fields(spec: Any) -> set[str]:
-    items = spec.output_model.model_fields["items"].annotation
-    return set(items.__args__[0].model_fields)
+    return set(_item_model(spec).model_fields)
 
 
 # Kinds that list downloads: each of these tools must name its download, and be in TABLE.
@@ -769,8 +773,6 @@ async def test_a_job_with_no_drone_has_no_code_not_one_made_of_its_number() -> N
         415: None,
         416: download_code.code(DRONE),
     }
-    # A code of the job's number would be the same in every NZBGet: none is made of it.
-    assert download_code.code("412") not in codes.values()
 
 
 async def test_only_the_drone_parameter_is_read_and_nothing_else_of_parameters_is_shown() -> None:
@@ -806,3 +808,143 @@ async def test_only_the_drone_parameter_is_read_and_nothing_else_of_parameters_i
         download=download_code.code("a" * 40),
     )
     assert _rows(found) == []
+
+
+# --- a short id has no code and is not hidden -----------------------------------------------------
+
+# 24 letters and digits, so no key-shaped rule of the masker takes it, and above the shortest id.
+LONG_ID = "k3m9x2pq7n4v8w5t6r2y3c9a"
+
+
+def test_an_id_under_the_shortest_has_no_code_and_hides_nothing() -> None:
+    assert download_code.MIN_ID == 16
+    assert download_code.code("a" * 15) is None
+    assert download_code.code("a" * 16) is not None
+    assert download_code.code(" " + "a" * 15 + " ") is None
+    title = "Example.Show.S02E12.1080p"
+    assert download_code.hide(title, "12") == title
+    assert download_code.hide(title, "E12") == title
+
+
+async def test_a_short_download_id_gives_null_and_leaves_the_title_alone() -> None:
+    row = _sonarr_row("12", title="Example.Show.S02E12.1080p")
+    out, _ = await call(SONARR, "sonarr_queue", {"/api/v3/queue": _page_of([row])})
+    [item] = _rows(out)
+    assert item["download"] is None
+    assert "S02E12.1080p" in item["release"]
+
+
+def test_the_field_says_once_for_every_kind_what_a_null_means() -> None:
+    said = download_code.DESCRIPTION
+    assert str(download_code.MIN_ID) in said
+    for kind in ALL_KINDS.values():
+        for spec in kind.tools:
+            if "items" not in spec.output_model.model_fields:
+                continue
+            if "download" not in _item_fields(spec):
+                continue
+            model = _item_model(spec)
+            assert model.model_fields["download"].description == said, spec.name
+
+
+# --- a title that holds the id shows the code, in every kind that names one -----------------------
+
+
+def _titled(path: str, row_for: Any) -> Any:
+    def make(title: str) -> dict[str, Any]:
+        return {path: _page_of([row_for(LONG_ID.upper(), title)])}
+
+    return make
+
+
+TITLED = [
+    pytest.param(
+        SONARR, "sonarr_queue", _titled("/api/v3/queue", lambda i, t: _sonarr_row(i, title=t))
+    ),
+    pytest.param(
+        SONARR,
+        "sonarr_history",
+        _titled("/api/v3/history", lambda i, t: _sonarr_row(i, sourceTitle=t, title=None)),
+    ),
+    pytest.param(
+        RADARR,
+        "radarr_queue",
+        _titled("/api/v3/queue", lambda i, t: {**_radarr_row(i), "title": t}),
+    ),
+    pytest.param(
+        RADARR,
+        "radarr_history",
+        _titled("/api/v3/history", lambda i, t: {**_radarr_row(i), "sourceTitle": t}),
+    ),
+    pytest.param(
+        LIDARR,
+        "lidarr_queue",
+        _titled("/api/v1/queue", lambda i, t: {**_lidarr_row(i), "title": t}),
+    ),
+    pytest.param(
+        LIDARR,
+        "lidarr_history",
+        _titled("/api/v1/history", lambda i, t: {**_lidarr_row(i), "sourceTitle": t}),
+    ),
+]
+
+
+@pytest.mark.parametrize(("kind", "tool", "answers"), TITLED)
+async def test_a_title_that_is_the_id_shows_the_code_in_the_arrs(
+    kind: Any, tool: str, answers: Any
+) -> None:
+    out, _ = await call(kind, tool, answers(f"Show [{LONG_ID}] 1080p"))
+    blob = json.dumps(out.model_dump()) + out.text()
+    assert LONG_ID not in blob.lower()
+    assert download_code.code(LONG_ID) in _rows(out)[0]["release"]
+
+
+async def test_a_torrent_named_by_an_id_the_masker_does_not_take_shows_the_code() -> None:
+    out, _ = await _qb_list([_qb(f"Show {LONG_ID}", LONG_ID)])
+    blob = json.dumps(out.model_dump()) + out.text()
+    assert LONG_ID not in blob.lower()
+    assert download_code.code(LONG_ID) in out.model_dump()["items"][0]["name"]
+
+
+# --- SABnzbd: found where it is, refused only when not found within the limit -----------------
+
+
+async def _sab_find(count: int, at: int, tool: str = "sabnzbd_history") -> tuple[Any, Any]:
+    from sabnzbd_fixtures import FakeSab, hist
+
+    rows = [hist(n) for n in range(count)]
+    rows[at] = hist(at, nzo_id=NZO)
+    fake = FakeSab(history=rows)
+    out, _ = await call(SABNZBD, tool, {"/api": fake}, {"download": download_code.code(NZO)})
+    return out, fake
+
+
+async def test_a_job_on_the_third_page_of_a_history_is_found() -> None:
+    out, fake = await _sab_find(1300, 1100)
+    [item] = _rows(out)
+    assert (item["id"], out.total) == (NZO, 1)
+    assert sum(1 for f in fake.seen if f.get("mode") == "history") == 3
+
+
+async def test_a_recent_job_is_found_in_a_history_of_over_10000_jobs() -> None:
+    out, fake = await _sab_find(10_001, 3)
+    assert [i["id"] for i in _rows(out)] == [NZO]
+    assert sum(1 for f in fake.seen if f.get("mode") == "history") == 1
+
+
+async def test_a_job_past_10000_is_refused_and_one_that_is_not_there_is_empty() -> None:
+    from mcparr.tools.registry import TooLarge
+
+    with pytest.raises(TooLarge, match="first 10000 jobs"):
+        await _sab_find(10_001, 10_000)
+    out, _ = await _sab_find(300, 5)
+    assert _rows(out)[0]["id"] == NZO
+    from sabnzbd_fixtures import FakeSab, hist
+
+    none, _ = await call(
+        SABNZBD,
+        "sabnzbd_history",
+        {"/api": FakeSab(history=[hist(n) for n in range(300)])},
+        {"download": download_code.code(NZO)},
+    )
+    assert _rows(none) == []

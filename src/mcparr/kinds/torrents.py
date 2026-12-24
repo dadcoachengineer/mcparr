@@ -47,6 +47,7 @@ from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.kinds.common import check_cancelled, number, redacted, text, whole
 from mcparr.masking_policy import ValueKind
 from mcparr.safety import masker
@@ -68,11 +69,7 @@ type TextsOf = Callable[[Mapping[str, Any]], Iterable[object]]
 
 class Torrent(ToolItem):
     name: str | None
-    download: str | None = Field(
-        default=None,
-        description="A code for this download, the same in every app that has it: the same code in"
-        " a queue or history of Sonarr or Radarr means the same download. Not the torrent's hash.",
-    )
+    download: str | None = Field(default=None, description=download_code.DESCRIPTION)
     category: str | None
     state: str | None
     progress: float | None

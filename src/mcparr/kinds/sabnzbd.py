@@ -602,7 +602,7 @@ class QueueInput(OffsetInput):
 
 class QueueJob(ToolItem):
     id: str | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
     state: str | None
@@ -738,25 +738,26 @@ async def _with_download(
     body: Mapping[str, str | int],
     wanted: str,
 ) -> list[dict[str, Any]]:
-    """The jobs of a list that have the download code ``wanted``: a code can't be turned back into
-    a job id, so every job is read, :data:`SCAN_PAGE` at a time, and refused past
-    :data:`MAX_SCAN_JOBS`."""
-    found: list[dict[str, Any]] = []
+    """The jobs of a list that have the download code ``wanted``. A code can't be turned back into
+    a job id, so the list is read in its own order (a history is newest first), :data:`SCAN_PAGE`
+    jobs at a time, and the search ends with the page that holds the job. A job not found within
+    :data:`MAX_SCAN_JOBS` jobs is refused as too far back to look for, and not found."""
     start = 0
     while True:
         section = await _section(
             client, rule, instance, key, {**body, "start": start, "limit": SCAN_PAGE}
         )
         page = _slots(section)
-        found.extend(j for j in page if download_code.is_for(wanted, j.get("nzo_id")))
+        if found := [j for j in page if download_code.is_for(wanted, j.get("nzo_id"))]:
+            return found
         total = _count(section.get("noofslots"))
         start += SCAN_PAGE
         if len(page) < SCAN_PAGE or (total is not None and start >= total):
-            return found
+            return []
         if start >= MAX_SCAN_JOBS:
             raise TooLarge(
-                f"{KIND} instance {instance!r}: more than {MAX_SCAN_JOBS} jobs, too many to "
-                "search by a download code"
+                f"{KIND} instance {instance!r}: the download was not among the first "
+                f"{MAX_SCAN_JOBS} jobs, which is as far as a search by a download code looks"
             )
 
 
@@ -804,7 +805,7 @@ class HistoryInput(QueueInput):
 
 class HistoryJob(ToolItem):
     id: str | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
     state: str | None

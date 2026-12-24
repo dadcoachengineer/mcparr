@@ -32,7 +32,16 @@ NZBGet's kind reads ``drone`` (:func:`mcparr.kinds.nzbget._drone`), and only tha
 job's ``Parameters``, which may also hold an archive's password. In a test installation the arrs'
 ``downloadId`` was NZBGet's ``drone`` value for 35 of 35 jobs. Made of the ``NZBID`` (a small
 number such as ``412``) a code would never equal the one an arr shows, and would be the same in
-every NZBGet. So a job with no ``drone``, or one under 16 characters, has no code.
+every NZBGet. So a job with no ``drone`` has no code.
+
+One limit holds for every kind: an id under :data:`MIN_ID` characters gets no code (null) and is
+not hidden in a title, where ``12`` would turn ``S02E12`` into nonsense. Sonarr's source shows
+two clients whose ``downloadId`` can be that short: NZBGet, for a job with no ``drone`` (its NZB
+id, ``item.NzbId.ToString()``), and NzbVortex, which uses its ``AddUUID`` and only else its
+numeric id (``vortexQueueItem.Id.ToString()``). Read at ``develop``, 2026-12-24. The others give
+a hash, a GUID or a job id of 16 characters or more (qBittorrent, Deluge, Transmission, Aria2,
+Hadouken and uTorrent a hash; SABnzbd its ``nzo_id``); Flood's key, Pneumatic's and Download
+Station's ids were not checked for their length.
 
 A code names an id, not an app. The same torrent in two clients has the same code, which is right.
 Two installations of one app could in principle hold the same id (an NZBGet's ``drone`` is a GUID
@@ -40,8 +49,8 @@ and a torrent's hash is 160 bits, so only a deliberate copy; SABnzbd's ``nzo_id`
 characters, so a chance match is possible but very unlikely). An answer that matters should be
 checked against the client's name, which the arrs' queue rows give as ``download_client``.
 
-The id itself is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
-nothing of it.
+A torrent's hash is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
+nothing of it. SABnzbd's job id (``nzo_id``) is not a secret and is still shown as its ``id``.
 """
 
 from __future__ import annotations
@@ -58,6 +67,17 @@ PREFIX: Final = "dl-"
 # No i, l or o, and no 0 or 1: nothing in a code is mistaken for something else.
 ALPHABET: Final = "abcdefghjkmnpqrstuvwxyz23456789"
 LENGTH: Final = 9
+# An id shorter than this gets no code and is not hidden in a title. A short id (an NZB id such as
+# ``12``) is the same in every app of its kind, could match another download, and replaced in a
+# title (``S02E12``) would garble it. Every torrent hash (40 or 64 characters), SABnzbd's job id
+# (``SABnzbd_nzo_`` and more) and an arr's GUID are longer.
+MIN_ID: Final = 16
+DESCRIPTION: Final = (
+    "A code for this download, the same in every app that has it: the same code in a queue, "
+    "history or list of Sonarr, Radarr, Lidarr or a download client means the same download. "
+    "It is not the download's id. Null where the app gives no id, or one shorter than "
+    f"{MIN_ID} characters, which is too short to tell one download from another."
+)
 PATTERN: Final = re.compile(rf"{PREFIX}[{ALPHABET}]{{{LENGTH}}}")
 # A label no credential or id has: it starts with a NUL byte.
 _LABEL: Final = b"\x00mcparr download code v1"
@@ -78,7 +98,8 @@ def deriving(secret: bytes) -> Iterator[None]:
 
 
 def code(identifier: object) -> str | None:
-    """The code for a download's id, or None for an id that is not a non-empty string. It is an
+    """The code for a download's id, or None for an id that is not a string of at least
+    :data:`MIN_ID` characters. It is an
     error to call it outside a tool call, which has the installation's key."""
     key = _KEY.get()
     if key is None:
@@ -86,7 +107,7 @@ def code(identifier: object) -> str | None:
     if not isinstance(identifier, str):
         return None
     normal = identifier.strip().casefold()
-    if not normal:
+    if len(normal) < MIN_ID:
         return None
     digest = hmac.new(key, normal.encode("utf-8"), hashlib.sha256).digest()
     number = int.from_bytes(digest[:16], "big")

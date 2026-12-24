@@ -451,11 +451,9 @@ _KEEP: Final = (
 
 # The post-processing parameter an arr sets on the job it adds, a GUID it keeps as the job's
 # ``downloadId`` (Sonarr's source: ``drone`` if there is one, else the NZB id). Only this one name
-# is read, and only a value that can't be mistaken for another app's id: an NZB id is a small
-# number, the same in every NZBGet, so a job with no ``drone`` (no arr added it, and none lists it)
-# gets no code, and never one made of its NZB id.
+# is read. A job with no ``drone`` (no arr added it, and none lists it) gets no code, and never
+# one made of its NZB id, a small number the same in every NZBGet (``download_code.MIN_ID``).
 DRONE: Final = "drone"
-MIN_DRONE: Final = 16
 
 
 def _drone(item: Mapping[str, Any]) -> str | None:
@@ -463,9 +461,7 @@ def _drone(item: Mapping[str, Any]) -> str | None:
     for parameter in parameters if isinstance(parameters, list) else ():
         if isinstance(parameter, dict) and parameter.get("Name") == DRONE:
             value = parameter.get("Value")
-            if isinstance(value, str) and len(value.strip()) >= MIN_DRONE:
-                return value
-            return None
+            return value if isinstance(value, str) else None
     return None
 
 
@@ -598,17 +594,9 @@ class QueueInput(DownloadInput):
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET, description="Jobs to skip")
 
 
-DOWNLOAD_NOTE: Final = (
-    "A code for the download, made from the job's `drone` parameter, which Sonarr, Radarr and "
-    "Lidarr set when they add it: the same code as their queue and history give. Null for a job "
-    "no arr added (no `drone`, or one too short to be one): NZBGet's own job number is a small "
-    "number, the same in every NZBGet, so a code made of it could match another download."
-)
-
-
 class Job(ToolItem):
     id: int | None = Field(description="NZBGet's id of the job (NZBID)")
-    download: str | None = Field(description=DOWNLOAD_NOTE)
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     kind: str | None = Field(description="NZB, or URL for a job still being fetched")
     category: str | None
@@ -725,7 +713,7 @@ class HistoryInput(QueueInput):
 
 class HistoryJob(ToolItem):
     id: int | None = Field(description="NZBGet's id of the job (NZBID)")
-    download: str | None = Field(description=DOWNLOAD_NOTE)
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     kind: str | None = Field(description="NZB, URL for a failed fetch, or DUP for a hidden entry")
     category: str | None

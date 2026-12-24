@@ -169,7 +169,7 @@ class QueueItem(ToolItem):
     release: str | None
     unknown: bool
     movie_id: int | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     movie: MovieRef
     status: str | None
     tracked_status: str | None
@@ -302,7 +302,7 @@ class HistoryItem(ToolItem):
     event: str | None
     release: str | None
     movie_id: int | None
-    download: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     movie: MovieRef
     quality: str | None
 
