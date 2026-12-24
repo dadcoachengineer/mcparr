@@ -21,8 +21,8 @@ heading to the next, as the notes of that version's GitHub Release.
   have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
   `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
   `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
-  dropped. With `since`, `total` is exact when the page reached an older row or the end, and null
-  otherwise. An app too old to filter by id (Radarr before 5.2) is named. A call without the new
+  dropped. With `since`, `total` is exact when the page held a row on or after it and reached an
+  older row or the end, and null otherwise (also for a page past every match). An app too old to filter by id (Radarr before 5.2) is named. A call without the new
   arguments gives the answer it gave.
 - **`sonarr_storage` and `radarr_storage`: how full is the disk
   ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
@@ -35,7 +35,31 @@ heading to the next, as the notes of that version's GitHub Release.
   it. Paths follow the file path setting, and each disk has a number so two can be told apart when
   paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
   `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
-  Radarr lists network drives too. The tools count goes from 67 to 69.
+  Radarr lists network drives too. When anything about where the media is cannot be told (a root
+  folder not accessible or without a free space, or none set), the first line says so before it
+  names a figure. The tools count goes up by two.
+- **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
+  encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
+  and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
+  `tdarr_failed` gives the reason Tdarr keeps in the file's row (`transcodeErrorReason`,
+  `healthCheckErrorReason`; Tdarr 3.10.00 and later) when it has one and the job did not succeed
+  or get cancelled, with no request for the report. Else, and in `tdarr_job`, the error is the
+  last line of the report that names the reason: `Unknown encoder 'no_such_encoder'`, or `error
+  while decoding MB 17 16`. A line that only points elsewhere, names the file, or is one of
+  ffmpeg's or HandBrake's closing statistics (`0 frames decoded; 0 decode errors`) counts only
+  when no better line stands above it, and a clause that is a count of nothing (`0 errors`,
+  `errors=0`, `no errors`) is no error. A line gives way only when it is recognized whole, so
+  `Process exited with code 0 but failed to write output` stays a cause. A row's reason that only
+  points elsewhere gives way to a better line of the report. The reason is masked, and its paths
+  cut to a file's name, like any report line.
+  ffmpeg's `Unknown encoder`, `Unknown decoder`, `Unknown filter` and `Unrecognized option` now
+  count as naming a reason; a line that says only `failure` yields to a line above it that says
+  `error` or `failed`. `tdarr_job` also gives a `detail`: the codec's own line above the error,
+  without its address, as `[eac3] error decoding the audio block`. The tool descriptions,
+  `docs/PRD.md` and `docs/services.md` no longer say Tdarr stores no error message.
+  `tdarr_missing_video`'s summary said `0 files judged (1 now)` when the one file it looked at
+  could not be judged: it now says `0 suspects of 0 files judged in all, 1 not judged; this call
+  looked at 1 file`.
 - **`stack_health` says what an app reports about itself
   ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
   answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
@@ -75,6 +99,12 @@ heading to the next, as the notes of that version's GitHub Release.
   address. A registry named by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with
   a four-number tag behind it, and so are a value MCParr holds and an address in any other field. An address written as a
   tag (`x:192.0.2.10`) can't be told from a version and is shown.
+- **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
+  five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
+  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
+  condition as the test it was (what was measured, how it was compared, the limit) and never shows
+  the address, the error text of an action or the evidence. The watched and history tools say what
+  Tracearr leaves out of their lists.
 
 ## 0.5.0
 

@@ -335,18 +335,17 @@ def _disk(number: int, percent: float | None = 50.0) -> Disk:
     )  # fmt: skip
 
 
-def _folder(
-    number: int, *, accessible: bool | None, free: str | None, disk: int | None
-) -> RootFolder:
+def _folder(number: int, disk: int | None, state: tuple[bool | None, str | None]) -> RootFolder:
+    accessible, free = state
     return RootFolder(
         id=number, path=f"/f{number}", accessible=accessible,
         free_bytes=None if free is None else 5.0, free=free, disk=disk,
     )  # fmt: skip
 
 
-_OK = {"accessible": True, "free": "5 B"}
-_DOWN = {"accessible": False, "free": None}
-_SILENT = {"accessible": None, "free": None}
+_OK = (True, "5 B")
+_DOWN = (False, None)
+_SILENT = (None, None)
 NOT_KNOWN = "not accessible, or no answer in time"
 
 
@@ -364,54 +363,54 @@ NOT_KNOWN = "not accessible, or no answer in time"
         # on a listed disk, accessible
         (
             [_disk(1)],
-            [_folder(1, disk=1, **_OK)],
+            [_folder(1, 1, _OK)],
             ["50.0% used on disk 1, which holds"],
             ["not known"],
         ),
         # on an unlisted disk
         (
             [_disk(1)],
-            [_folder(1, disk=None, **_OK)],
+            [_folder(1, None, _OK)],
             ["root folder 1 has 5 B free, its size is not known"],
             ["which holds the media"],
         ),
         (
             [],
-            [_folder(1, disk=None, **_OK)],
+            [_folder(1, None, _OK)],
             ["root folder 1 has 5 B free, its size is not known"],
             ["no disks listed"],
         ),
         # none accessible: said before any figure, on a listed disk or not
         (
             [_disk(1)],
-            [_folder(1, disk=None, **_DOWN)],
+            [_folder(1, None, _DOWN)],
             [NOT_KNOWN, "media is not known"],
             ["which holds"],
         ),
         (
             [_disk(1)],
-            [_folder(1, disk=1, **_DOWN)],
+            [_folder(1, 1, _DOWN)],
             [NOT_KNOWN, "media is not known"],
             ["which holds"],
         ),
-        ([], [_folder(1, disk=None, **_DOWN)], [NOT_KNOWN, "no disks listed"], ["% used"]),
+        ([], [_folder(1, None, _DOWN)], [NOT_KNOWN, "no disks listed"], ["% used"]),
         # a free space that is not reported
         (
             [_disk(1)],
-            [_folder(1, disk=None, **_SILENT)],
+            [_folder(1, None, _SILENT)],
             ["no free space reported"],
             ["which holds"],
         ),
         # some accessible
         (
             [_disk(1), _disk(2)],
-            [_folder(1, disk=1, **_OK), _folder(2, disk=None, **_DOWN)],
+            [_folder(1, 1, _OK), _folder(2, None, _DOWN)],
             [NOT_KNOWN, "50.0% used on disk 1, which holds"],
             [],
         ),
         (
             [_disk(1)],
-            [_folder(1, disk=None, **_OK), _folder(2, disk=None, **_DOWN)],
+            [_folder(1, None, _OK), _folder(2, None, _DOWN)],
             [NOT_KNOWN, "root folder 1 has 5 B free"],
             [],
         ),

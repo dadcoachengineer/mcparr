@@ -29,6 +29,7 @@ from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tdarr import TDARR
 from mcparr.kinds.threadfin import THREADFIN
+from mcparr.kinds.tracearr import TRACEARR
 
 KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
     {
@@ -58,6 +59,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             KUMA,
             THREADFIN,
             NPM,
+            TRACEARR,
         )
     }
 )
