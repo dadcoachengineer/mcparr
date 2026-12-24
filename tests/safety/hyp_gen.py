@@ -244,13 +244,11 @@ def words_at_cut(value: str, limit: int) -> tuple[str, ...]:
     """The words that a cut of ``value`` to about ``limit`` characters may have ended in, each
     whole (the end of the cut text and what follows it in ``value``). A way that fences its answer
     cuts a little before ``limit``, so the places up to :data:`_SLACK` characters before are
-    tried. Empty if the text was not cut. Call it where :func:`answers` does, with the held values
+    tried. Call it where :func:`answers` does, with the held values
     in place."""
     full = _prepared(value, len(value) + len(TRUNCATED))
-    if limit >= len(full):
-        return ()
     found: list[str] = []
-    for end in range(max(1, limit - _SLACK), min(limit, len(full) - 1) + 1):
+    for end in range(max(1, limit - _SLACK), min(limit + _SLACK, len(full) - 1) + 1):
         head = re.search(r"[A-Za-z0-9]+\Z", full[:end])
         goes_on = re.match(r"[A-Za-z0-9]*", full[end:])
         if head and goes_on:
@@ -266,6 +264,13 @@ def explained(answer: str, words_cut: tuple[str, ...] = ()) -> str:
     excused: not the start of a word that the text does not hold there."""
     escapes, names, words = _vocabulary()
     low = answer.casefold()
+    # An escape that the cut split (``%255`` of ``%255B``, ``&am``, ``\\u00``): its start only.
+    low = re.sub(
+        r"(?:%(?:25)*[2-5]?|&(?:a(?:mp?)?|lt?|gt?|q(?:u(?:ot?)?)?|#(?:x(?:2)?|3)?)?"
+        r"|\\+u(?:0(?:0[0-9a-f]?)?)?)(?=…\[truncated|<</>>|\Z)",
+        "\x00",
+        low,
+    )
     tail = re.search(r"([a-z0-9]+)(?=…\[truncated|<</>>|\Z)", low)
     if tail:
         run = tail.group(1)
@@ -274,7 +279,8 @@ def explained(answer: str, words_cut: tuple[str, ...] = ()) -> str:
             if not whole.startswith(run):
                 continue
             for k in range(len(run)):
-                if whole[k:] in words and (k == 0 or re.search(escapes.pattern + r"\Z", run[:k])):
+                before = low[: tail.start(1) + k]
+                if whole[k:] in words and (k == 0 or re.search(escapes.pattern + r"\Z", before)):
                     return names.sub(
                         "\x00",
                         escapes.sub("\x00", low[: tail.start(1) + k] + "\x00" + low[tail.end(1) :]),

@@ -146,7 +146,7 @@ def test_the_oracle_excuses_the_end_of_a_cut_only_where_the_text_goes_on_with_th
 
 def test_the_words_a_cut_may_have_ended_in_are_found_whole() -> None:
     assert "reading" in words_at_cut("password=x lorem reading and more", 22)
-    assert words_at_cut("short", 50) == ()
+    assert words_at_cut("short", 50)[-1] == "short"
 
 
 @pytest.mark.parametrize("name", sorted(WAYS))

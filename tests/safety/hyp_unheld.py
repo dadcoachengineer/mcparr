@@ -256,7 +256,12 @@ def keyed(draw: st.DrawFn, suffix: str | None = None) -> KeyedCase:
     # A name tells a value whatever its length. A ``Bearer`` value needs its 8 characters and a
     # digit, and a user part its ``@`` and a host, so a text cut inside a ``Bearer`` value, or
     # anywhere inside a URL's user part and host, is not one the redactor reads.
-    return value, secret, {"bearer": "whole", "userinfo": "all or none"}.get(kind, "anywhere")
+    where = {"bearer": "whole", "userinfo": "all or none"}.get(kind, "anywhere")
+    if f"'{secret}" in value:
+        # An apostrophe before small letters is read as one in a word (``'tis``), not as a quote
+        # (``quoted_values``), so a single-quoted value that a cut leaves open is not read.
+        where = "whole"
+    return value, secret, where
 
 
 def _looks_random(run: str) -> bool:
