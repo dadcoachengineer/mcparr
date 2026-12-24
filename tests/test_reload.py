@@ -12,7 +12,7 @@ import yaml
 
 from mcparr import reload as reload_module
 from mcparr.config import KindSchema
-from mcparr.credentials import CredentialFile, save_credential_file
+from mcparr.credentials import CREDENTIAL_FILE, CredentialFile, save_credential_file
 from mcparr.health import Health, Severity
 from mcparr.reload import HEALTH_KEY, Reloader, fingerprint
 from mcparr.runtime import Runtime, load_runtime, watch_candidates
@@ -648,3 +648,61 @@ async def test_a_timeout_does_not_look_at_files_on_the_loop(harness: Harness) ->
         assert ticks - before >= 5
         group.cancel_scope.cancel()
     release.set()
+
+
+# --- a file written while it is loaded (#445) --------------------------------------------------
+
+
+def test_a_config_finished_while_it_was_read_is_read_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (harness.data_dir / "config.yaml").write_text("")  # emptied, not written yet
+    load = harness.reloader._load
+
+    def finished_meanwhile() -> Runtime:
+        runtime = load()
+        monkeypatch.setattr(harness.reloader, "_load", load)
+        harness.write({"server": {"log_level": "debug"}})
+        return runtime
+
+    monkeypatch.setattr(harness.reloader, "_load", finished_meanwhile)
+    assert harness.reloader.check() is False
+    assert harness.applied == []  # what was read halfway is not served
+    assert harness.reloader.settled() is False
+    assert harness.reloader.check() is True
+    assert [r.config.server.log_level for r in harness.applied] == ["debug"]
+    assert harness.reloader.settled() is True
+    assert harness.reloader.check() is False
+
+
+def test_a_credential_file_written_while_it_was_read_is_read_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.write({"server": {"log_level": "warning"}})
+    load, path = harness.reloader._load, harness.data_dir / CREDENTIAL_FILE
+
+    def written_meanwhile() -> Runtime:
+        runtime = load()
+        monkeypatch.setattr(harness.reloader, "_load", load)
+        path.write_text(path.read_text() + "\n")
+        return runtime
+
+    monkeypatch.setattr(harness.reloader, "_load", written_meanwhile)
+    assert harness.reloader.check() is False
+    assert harness.applied == []
+    assert harness.reloader.check() is True
+    assert [r.config.server.log_level for r in harness.applied] == ["warning"]
+
+
+def test_a_config_that_was_whole_when_read_is_read_once(harness: Harness) -> None:
+    loads: list[int] = []
+    load = harness.reloader._load
+
+    def counted() -> Runtime:
+        loads.append(1)
+        return load()
+
+    harness.reloader._load = counted
+    harness.write({"server": {"log_level": "debug"}})
+    assert [harness.reloader.check() for _ in range(3)] == [True, False, False]
+    assert len(loads) == 1

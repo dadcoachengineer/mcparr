@@ -108,7 +108,8 @@ class Reloader:
         return {path: fingerprint(path) for path in paths}
 
     def _poll(self) -> Runtime | None:
-        """A new runtime if a watched file changed and loads; otherwise None."""
+        """A new runtime if a watched file changed and loads, and none changed again meanwhile;
+        otherwise None."""
         self._log_unlogged()
         current = self._fingerprints(list(self._seen))
         if current == self._seen:
@@ -135,7 +136,13 @@ class Reloader:
             self._refuse(reason, once=True)
             self.retry()
             return None
-        self._seen = self._fingerprints(runtime.watched)
+        after = self._fingerprints(runtime.watched)
+        if any(after.get(path, seen) != seen for path, seen in current.items()):
+            # A file was written while it was loaded, so what was read may be half of it (an editor
+            # empties a file and then writes it). It is not served, and the next poll reads the
+            # files again, as ``_seen`` holds what they were before this load (#445).
+            return None
+        self._seen = after
         self._unchanged = lambda: fingerprint(config) == before
         # A credential that changed is still held for a while: old log lines may hold it (#148).
         return carry_changed(self.runtime, runtime)
@@ -167,6 +174,12 @@ class Reloader:
         """Read the config file again at the next poll, though it has not changed: the runtime
         being served was held back because its policy could not be logged."""
         self._seen[self.runtime.watched[0]] = _RETRY
+
+    def missed(self, before: Fingerprint) -> bool:
+        """Whether the config file has changed since ``before``, its fingerprint from before the
+        runtime a process starts with was read, and this first looked at it: a change that no
+        poll would find (#445)."""
+        return self._seen[self.runtime.watched[0]] != before
 
     def _log_unlogged(self) -> None:
         """Log a served policy that could not be logged when it was served, once the log works.
