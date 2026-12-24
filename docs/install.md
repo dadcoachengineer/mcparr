@@ -197,6 +197,18 @@ slowly the client sends it; after that it gets a 408. An MCP request is one smal
 client that works needs a fraction of a second, and one that takes 30 seconds is stalled. The limit
 is also what lets a stop end when a client has stopped sending.
 
+A tool call still running when a stop begins is ended at once and answered with an error result
+(`interrupted: MCParr is stopping`), and Activity shows it as an error with the reason `stopped`;
+the log line then names the tool and never its arguments. A call that arrives after the stop began
+is refused the same way. A request that is cut off before it was answered gets HTTP 503, with
+`Connection: close`, and not a 500.
+
+**Over stdio.** The MCP specification has a client end a stdio server by closing the server's
+input ([Lifecycle, Shutdown](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle#shutdown),
+read 2026-12-24) and says nothing of requests that were already read. MCParr answers every request it
+has read before the input closed, for at most 3 seconds; what is still open then is cut off, and
+one log line says how many. With nothing open, it ends at once, as before (#493).
+
 ## Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.

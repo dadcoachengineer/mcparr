@@ -14,15 +14,17 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import anyio
+import httpx
 import pytest
 import uvicorn
 import yaml
 from loop_clock import LoopClock, loop_clock
+from test_http import INITIALIZE, Harness
 
 from mcparr import cli
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
 from mcparr.db import Database
-from mcparr.http import MCP_BODY_SECONDS
+from mcparr.http import MCP_BODY_SECONDS, HttpApp
 from mcparr.kinds import KINDS
 from mcparr.stop import EXIT_CUT, GRACE_SECONDS, Server, StopGuard, watch_uvicorn
 
@@ -161,6 +163,19 @@ def test_a_signal_ends_the_server_by_itself_and_starts_the_clock() -> None:
     assert not server.force_exit
     server.handle_exit(signal.SIGINT, None)
     assert server.force_exit
+
+
+def test_the_server_stays_up_for_its_streams_until_the_calls_in_flight_have_ended() -> None:
+    # #491: a call's error result is written to a stream that is still open, since the MCP
+    # library's streams end when ``should_exit`` is true.
+    guard = StopGuard()
+    server = Server(uvicorn.Config(lambda *args: None), guard)
+    server.calls_ended = False
+    server.handle_exit(signal.SIGTERM, None)
+    assert guard.begun
+    assert not server.should_exit
+    server.calls_ended = True
+    assert server.should_exit
 
 
 async def test_main_gives_the_server_a_guard_that_ends_the_process(
@@ -403,3 +418,161 @@ def test_sigterm_with_a_stalled_client_ends_the_process_by_itself(tmp_path: Path
             process.wait()
     lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
     assert any(CUT_LINE in line and "1 open requests cancelled" in line for line in lines)
+
+
+# --- #491, #492: what a client of a stop is told --------------------------------------------------
+
+
+async def _web_call(app: HttpApp, sent: list[Any], outside: anyio.CancelScope) -> None:
+    async def receive() -> dict[str, Any]:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/page",
+        "headers": [(b"host", b"localhost")],
+    }
+    with outside:
+        await app(scope, receive, send)
+
+
+def _app(tmp_path: Path, web: Any) -> HttpApp:
+    harness = Harness(tmp_path, {"http_transport": {"enabled": True}})
+    return HttpApp(harness.service.server, lambda: harness.runtime, web)
+
+
+async def test_a_request_cancelled_before_it_answered_is_told_503_and_close(
+    tmp_path: Path,
+) -> None:
+    entered = anyio.Event()
+
+    async def hanging(scope: Any, receive: Any, send: Any) -> None:
+        entered.set()
+        await anyio.sleep_forever()
+
+    sent: list[Any] = []
+    outside = anyio.CancelScope()
+    async with anyio.create_task_group() as group:
+        group.start_soon(_web_call, _app(tmp_path, hanging), sent, outside)
+        with anyio.fail_after(30):
+            await entered.wait()
+        outside.cancel()
+    [start, body] = sent
+    assert start["status"] == 503
+    assert (b"connection", b"close") in start["headers"]
+    assert body["body"] == b"MCParr is stopping\n"
+
+
+async def test_a_request_that_failed_is_not_told_503(tmp_path: Path) -> None:
+    async def failing(scope: Any, receive: Any, send: Any) -> None:
+        raise ValueError("a fault of the server")
+
+    sent: list[Any] = []
+    with pytest.raises(ValueError, match="a fault of the server"):
+        await _web_call(_app(tmp_path, failing), sent, anyio.CancelScope())
+    assert sent == []
+
+
+async def test_a_request_cancelled_after_it_began_to_answer_is_not_told_503(
+    tmp_path: Path,
+) -> None:
+    began = anyio.Event()
+
+    async def answering_then_hanging(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        began.set()
+        await anyio.sleep_forever()
+
+    sent: list[Any] = []
+    outside = anyio.CancelScope()
+    async with anyio.create_task_group() as group:
+        group.start_soon(_web_call, _app(tmp_path, answering_then_hanging), sent, outside)
+        with anyio.fail_after(30):
+            await began.wait()
+        outside.cancel()
+    assert [m["type"] for m in sent] == ["http.response.start"]
+
+
+def test_sigterm_during_a_tool_call_ends_it_with_an_error_the_client_reads(
+    tmp_path: Path,
+) -> None:
+    # The app never answers, so the call is in flight when the signal comes: it is known to be when
+    # the app has accepted the connection.
+    port = _free_port()
+    token = _write_server(tmp_path, port)
+    app = socket.create_server(("127.0.0.1", 0))
+    app.settimeout(120)
+    config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    config["instances"] = [
+        {"name": "flare", "kind": "flaresolverr", "url": f"http://127.0.0.1:{app.getsockname()[1]}"}
+    ]
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    env = {**os.environ, "MCPARR_DATA_DIR": str(tmp_path)}
+    process = subprocess.Popen(
+        [sys.executable, "-m", "mcparr"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    answers: list[str] = []
+    try:
+        for _ in range(600):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                threading.Event().wait(0.05)
+        url = f"http://127.0.0.1:{port}/mcp"
+        headers = {
+            "authorization": f"Bearer {token}",
+            "accept": "application/json, text/event-stream",
+            "content-type": "application/json",
+        }
+        opened = httpx.post(url, headers=headers, timeout=120, json=INITIALIZE)
+        headers["mcp-session-id"] = opened.headers["mcp-session-id"]
+        httpx.post(
+            url,
+            headers=headers,
+            timeout=120,
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        )
+
+        def call() -> None:
+            reply = httpx.post(
+                url,
+                headers=headers,
+                timeout=120,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "flaresolverr_health", "arguments": {}},
+                },
+            )
+            answers.append(reply.text)
+
+        caller = threading.Thread(target=call)
+        caller.start()
+        connection, _ = app.accept()
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(timeout=120) == 0
+        caller.join(120)
+        connection.close()
+    finally:
+        app.close()
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert len(answers) == 1
+    assert "interrupted: MCParr is stopping" in answers[0]
+    assert '"isError":true' in answers[0].replace(" ", "")
+    database = Database(tmp_path / "mcparr.db")
+    [entry] = database.recent_activity()
+    assert (entry.tool, entry.outcome, entry.reason) == ("flaresolverr_health", "error", "stopped")
+    lines = [r.message for r in database.logs_after(0)]
+    assert any(CUT_LINE in m and "1 tool calls ended: flaresolverr_health" in m for m in lines)
