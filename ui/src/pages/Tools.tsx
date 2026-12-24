@@ -12,7 +12,7 @@ import {
   type ToolView,
   tools as loadTools,
 } from "../api";
-import { ErrorNote, PageToolbar } from "../components/Layout";
+import { ErrorNote, NotAppliedNote, PageToolbar } from "../components/Layout";
 
 // The Tools page (PRD section 7): every tool, the requests it may send (the R1 list its client
 // holds, read-only), and a switch per tool, which is the allowlist.
@@ -61,6 +61,7 @@ export function ToolsPage(): ReactNode {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDrop, setConfirmDrop] = useState(false);
+  const [notApplied, setNotApplied] = useState(false);
 
   const show = useCallback((loaded: ToolList): void => {
     setList(loaded);
@@ -71,6 +72,7 @@ export function ToolsPage(): ReactNode {
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
+    setNotApplied(false);
     try {
       show(await loadTools());
     } catch (caught) {
@@ -101,13 +103,14 @@ export function ToolsPage(): ReactNode {
       return;
     }
     setBusy(true);
+    setNotApplied(false);
     try {
-      show(
-        await saveTools(list.revision, {
-          default: defaultSwitch,
-          overrides: stored(shown),
-        }),
-      );
+      const answer = await saveTools(list.revision, {
+        default: defaultSwitch,
+        overrides: stored(shown),
+      });
+      show(answer);
+      setNotApplied(answer.applied === false);
     } catch (caught) {
       const message = describeError(caught);
       setError(
@@ -180,6 +183,7 @@ export function ToolsPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
+      <NotAppliedNote shown={notApplied} />
       {unknown.length > 0 && unknownRevision !== undefined && (
         <section className="card" aria-label="Unknown tools">
           <p>

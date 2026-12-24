@@ -27,7 +27,9 @@ def kinds(data_dir: Path) -> dict[str, ServiceKind]:
     async def read(context: ToolContext, arguments: PagedInput) -> ms.Items:
         raw = json.loads((data_dir / "case.json").read_text(encoding="utf-8"))
         ms.CASE = ms.Case(
-            texts=raw["texts"], declared=[Literal(v, Category(c)) for v, c in raw["declared"]]
+            texts=raw["texts"],
+            sleep=raw.get("sleep", 0.0),
+            declared=[Literal(v, Category(c)) for v, c in raw["declared"]],
         )
         return await ms.read(context, arguments)
 

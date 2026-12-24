@@ -158,9 +158,35 @@ class WebState:
     markers: Callable[[], Table | None] = field(default=lambda: None, repr=False)
     # Without it the page does not answer (fail closed): it must be given where the table is.
     credentials: Callable[[], Collection[str]] | None = field(default=None, repr=False)
+    # Applies what a save wrote to config.yaml in this process, now and not at the next poll
+    # (#408): the server's reloader. None where the process has none.
+    apply: Callable[[float], Awaitable[bool]] | None = field(default=None, repr=False)
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
+
+
+APPLY_SECONDS: Final = 8.0
+
+
+async def _applied(state: WebState) -> bool | None:
+    """Apply what a save just wrote to ``config.yaml`` in this process, through its reloader, and
+    say whether it has applied: False if the file was refused, the log of changes could not be
+    written, or it took longer than :data:`APPLY_SECONDS`. The save is done either way, and the
+    reloader's next poll tries again. None where this process has no reloader (#408)."""
+    if state.apply is None:
+        return None
+    try:
+        return await state.apply(APPLY_SECONDS)
+    except TimeoutError:
+        _log.warning("a saved change was not applied within %g seconds", APPLY_SECONDS)
+    except Exception as error:  # noqa: BLE001 - the save is done; say that it is not applied
+        _log.error("a saved change was not applied: %s", type(error).__name__)
+    return False
+
+
+def _with_applied(view: dict[str, Any], applied: bool | None) -> dict[str, Any]:
+    return view if applied is None else {**view, "applied": applied}
 
 
 class _Refused(Exception):
@@ -638,12 +664,16 @@ async def _save_tools(request: Request, state: WebState) -> Response:
             ) from None
     except inst.InstanceError as error:
         return _instance_error(error)
+    applied = await _applied(state)
     return JSONResponse(
-        {
-            "revision": inst.revision_of(raw),
-            "default": config.tools.default.value,
-            "tools": tools_page.tool_views(state.kinds, config),
-        }
+        _with_applied(
+            {
+                "revision": inst.revision_of(raw),
+                "default": config.tools.default.value,
+                "tools": tools_page.tool_views(state.kinds, config),
+            },
+            applied,
+        )
     )
 
 
@@ -893,7 +923,8 @@ async def _save_masking(request: Request, state: WebState) -> Response:
         written = dataclasses.replace(ws, raw=raw, config=config)
     except inst.InstanceError as error:
         return _instance_error(error)
-    return JSONResponse(masking_page.masking_view(written, caps))
+    applied = await _applied(state)
+    return JSONResponse(_with_applied(masking_page.masking_view(written, caps), applied))
 
 
 async def _masking_changes(request: Request, state: WebState) -> Response:

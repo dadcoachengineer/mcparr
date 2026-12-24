@@ -71,6 +71,8 @@ class Case:
     # A text put in the result as it is, which no masker has seen.
     raw_note: str | None = None
     max_length: int = 300
+    # Seconds the tool waits after the call began, before it masks its texts.
+    sleep: float = 0.0
     # The instance's name as the tool reports it (the configured one).
     instance: str = "main"
     delays: Sequence[float] = ()
@@ -102,6 +104,8 @@ async def read(context: ToolContext, arguments: PagedInput) -> Items:
         )
     )
     results: list[str | None] = [None] * len(case.texts)
+    if case.sleep:
+        await anyio.sleep(case.sleep)
 
     async def one(index: int, value: str) -> None:
         results[index] = await masking(POOL, _mask, index, value, declared, case.max_length, case)

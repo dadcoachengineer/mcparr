@@ -545,6 +545,40 @@ async def test_the_page_reads_the_table_a_reload_builds_and_not_the_old_one(tmp_
     assert after["given"]["IP"] == 0
 
 
+async def test_a_save_that_applies_at_once_and_builds_a_new_table_is_read_by_the_page(
+    tmp_path: Path,
+) -> None:
+    """A save asks the reloader to apply it before it answers, and a reload that cannot clean the
+    table builds a new one (#408). The page reads the table the service has when it is asked, so a
+    number of the old table is never shown as a value after the save (#333)."""
+    lab = Lab(tmp_path)
+    old = lab.service.markers
+    assert old.number("IP", "192.0.2.9", ["fakenum"]) == 1
+
+    async def apply(seconds: float) -> bool:
+        lab.service._stop_numbering()
+        lab.service._hold_for_log()
+        return True
+
+    lab.state.apply = apply
+    async with lab.client() as c:
+        headers = await signed_in(c)
+        assert (await ask(c, headers, "[REDACTED-IP-1]"))["results"][0]["status"] == "found"
+        url = "/api/v1/settings/masking"
+        current = (await c.get(url)).json()
+        saved = await c.put(
+            url,
+            json={"revision": current["revision"], "services": {ms.KIND: {"address": "show"}}},
+            headers=headers,
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["applied"] is True
+        assert lab.service.markers is not old
+        after = await ask(c, headers, "[REDACTED-IP-1]")
+    assert after["results"][0]["status"] == "never"
+    assert "value" not in after["results"][0]
+
+
 async def test_a_number_pushed_out_is_never_given_to_another_value(tmp_path: Path) -> None:
     lab = Lab(tmp_path, table_cap=2)
     table = lab.service.markers
