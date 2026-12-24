@@ -210,7 +210,7 @@ def _blank_counts(name: str, text: str) -> tuple[str, int]:
 def _rule_counts(hunk: Hunk, base: list[str], name: str) -> Resolution | None:
     """Only the counts a place states differ: theirs is taken, and sync_counts.py sets them."""
     blanked = [_blank_counts(name, "".join(side)) for side in (hunk.ours, base, hunk.theirs)]
-    if all(count for _, count in blanked) and len({text for text, _ in blanked}) == 1:
+    if len({text for text, _ in blanked}) == 1:
         return Resolution(hunk.theirs, "counts: took theirs, run sync_counts.py")
     return None
 
