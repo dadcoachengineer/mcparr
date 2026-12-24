@@ -3,6 +3,17 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## 0.6.0 (not released)
+
+- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
+  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
+  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
+  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
+  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
+  `free-space` asks only for the download folder that `session-get` named in the same call.
+  No path, hash, magnet link or tracker URL is returned. A wrong user name or password is sent
+  once and never again until it changes.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

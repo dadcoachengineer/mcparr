@@ -409,7 +409,7 @@ def test_the_kinds_only_some_services_have() -> None:
         "recyclarr", "openaudible",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr",
+        "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr", "transmission",
     }  # fmt: skip
 
 
@@ -421,6 +421,7 @@ DOC_NAMES = {
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
     "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
     "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
+    "Transmission": "transmission",
 }  # fmt: skip
 
 
