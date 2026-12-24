@@ -11,29 +11,52 @@ from __future__ import annotations
 import json
 import math
 import time
+from email.utils import formatdate
 from typing import Any
 
 import httpx
 import pytest
-from kind_harness import call, dumped, tool
+from kind_harness import call as plain_call
+from kind_harness import dumped, tool
 
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.qbittorrent import QBITTORRENT, REQUESTS
 from mcparr.outbound.client import DEFAULT_MAX_RESPONSE_BYTES
+from mcparr.tools.registry import ToolOutput
 
 pytestmark = pytest.mark.anyio
 
 NOW = 1_800_000_000
 INFO = "/api/v2/torrents/info"
 CATEGORIES = "/api/v2/torrents/categories"
+COUNT = "/api/v2/torrents/count"
 GIB = 1024**3
 CAUTION_START = "Sizes are an upper bound"
 
 
-@pytest.fixture(autouse=True)
-def _fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(qb, "_now", lambda: float(NOW))
+def http_date(moment: float) -> str:
+    return formatdate(moment, usegmt=True)
+
+
+def dated(listed: object, date: str | None = None) -> Any:
+    """An answer of ``torrents/info`` that carries qBittorrent's own ``Date``, as it does."""
+    headers = {"date": http_date(NOW) if date is None else date}
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=listed, headers=headers)
+
+    return answer
+
+
+async def call(
+    kind: Any, name: str, answers: dict[str, Any], *rest: Any, **kw: Any
+) -> tuple[ToolOutput, Any]:
+    """The harness's call, with a ``Date`` on the torrent list unless the test gives its own."""
+    given = dict(answers)
+    if INFO in given and not callable(given[INFO]):
+        given[INFO] = dated(given[INFO])
+    return await plain_call(kind, name, given, *rest, **kw)
 
 
 def seed(name: str = "Show.S01", **extra: Any) -> dict[str, Any]:
@@ -152,8 +175,15 @@ async def test_a_limit_in_minutes_is_given_in_seconds_with_the_share_reached() -
         "value": 172800,
         "share": 0.5,
         "reached": False,
+        "why": None,
     }
-    assert result["ratio"] == {"state": "set", "value": 2.0, "share": 0.25, "reached": False}
+    assert result["ratio"] == {
+        "state": "set",
+        "value": 2.0,
+        "share": 0.25,
+        "reached": False,
+        "why": None,
+    }
     assert result["progress"] == 0.5
     assert result["nearest"] == "seeding_time"
     assert result["mode"] == "any"
@@ -186,13 +216,25 @@ async def test_a_met_goal_names_the_first_limit_that_is_met_in_qbittorrent_s_ord
 
 async def test_a_limit_that_is_none_is_told_from_one_that_is_not_known() -> None:
     none = await goal(max_ratio=-1)
-    assert none["ratio"] == {"state": "none", "value": None, "share": None, "reached": None}
+    assert none["ratio"] == {
+        "state": "none",
+        "value": None,
+        "share": None,
+        "reached": None,
+        "why": None,
+    }
     missing = {k: v for k, v in seed().items() if k != "max_ratio"}
     output, _ = await call(
         QBITTORRENT, "qbittorrent_torrents", {INFO: [missing], "/api/v2/torrents/count": b"1"}
     )
     unknown = output.model_dump()["items"][0]["goal"]
-    assert unknown["ratio"] == {"state": "unknown", "value": None, "share": None, "reached": None}
+    assert unknown["ratio"] == {
+        "state": "unknown",
+        "value": None,
+        "share": None,
+        "reached": None,
+        "why": None,
+    }
     # Nothing is guessed from a limit that is not known: the other two being none is not enough.
     assert unknown["status"] == "not_checked"
     assert none["status"] == "none"
@@ -228,10 +270,12 @@ async def test_a_limit_without_what_it_is_measured_against_is_not_judged() -> No
     assert (await goal(max_inactive_seeding_time=1, last_activity=0))["status"] == "not_checked"
 
 
-async def test_an_infinite_ratio_is_past_any_ratio_limit() -> None:
-    # 5.x writes a ratio of upload with nothing downloaded as -1.
+async def test_a_ratio_of_minus_one_is_never_taken_to_be_infinite() -> None:
+    # 5.x writes a ratio past what it can say as -1, but nothing here tells it from another case,
+    # and "reached" is said only where qBittorrent would act.
     result = await goal(max_ratio=9999.0, ratio=-1)
-    assert result["status"] == "reached"
+    assert result["status"] == "not_checked"
+    assert result["ratio"]["why"] == "ratio_unknown"
 
 
 async def test_a_ratio_below_minus_one_is_not_a_ratio() -> None:
@@ -422,6 +466,7 @@ async def test_a_goal_adds_no_free_text_or_path() -> None:
         "ratio",
         "seeding_time",
         "inactive_time",
+        "why",
     }
 
 
@@ -438,6 +483,10 @@ async def usage(listed: list[Any], cats: Any = None) -> dict[str, Any]:
     )
     result: dict[str, Any] = output.model_dump()
     return result
+
+
+def tally(torrents: int, size: int, completed: int, unsized: int = 0) -> dict[str, int]:
+    return {"torrents": torrents, "size": size, "completed": completed, "unsized": unsized}
 
 
 def entry(result: dict[str, Any], name: str | None) -> dict[str, Any]:
@@ -462,12 +511,12 @@ async def test_each_category_and_all_together_are_split_by_goal() -> None:
     ]
     result = await usage(listed)
     tv = entry(result, "tv")
-    assert tv["total"] == {"torrents": 5, "size": 11 * GIB, "completed": 8 * GIB}
-    assert tv["goal_reached"] == {"torrents": 1, "size": 3 * GIB, "completed": 3 * GIB}
-    assert tv["goal_not_reached"] == {"torrents": 1, "size": 2 * GIB, "completed": 2 * GIB}
-    assert tv["no_goal"] == {"torrents": 1, "size": GIB, "completed": GIB}
-    assert tv["downloading"] == {"torrents": 1, "size": 4 * GIB, "completed": GIB}
-    assert tv["not_checked"] == {"torrents": 1, "size": GIB, "completed": GIB}
+    assert tv["total"] == tally(5, 11 * GIB, 8 * GIB)
+    assert tv["goal_reached"] == tally(1, 3 * GIB, 3 * GIB)
+    assert tv["goal_not_reached"] == tally(1, 2 * GIB, 2 * GIB)
+    assert tv["no_goal"] == tally(1, GIB, GIB)
+    assert tv["downloading"] == tally(1, 4 * GIB, GIB)
+    assert tv["not_checked"] == tally(1, GIB, GIB)
     movies = entry(result, "movies")
     assert movies["goal_reached"]["torrents"] == 1
     overall = result["overall"]
@@ -522,7 +571,7 @@ async def test_a_category_with_no_torrents_is_there_with_nothing_and_one_not_lis
     None
 ):
     result = await usage([seed("a", category="gone")])
-    assert entry(result, "movies")["total"] == {"torrents": 0, "size": 0, "completed": 0}
+    assert entry(result, "movies")["total"] == tally(0, 0, 0)
     assert entry(result, "gone")["total"]["torrents"] == 1
 
 
@@ -555,11 +604,7 @@ async def test_torrents_that_share_files_are_counted_and_no_path_is_returned() -
         seed("f", content_path="/data/three", size=GIB),
     ]
     result = await usage(listed)
-    assert result["overall"]["sharing_files"] == {
-        "torrents": 5,
-        "size": 5 * GIB,
-        "completed": 5 * GIB,
-    }
+    assert result["overall"]["sharing_files"] == tally(5, 5 * GIB, 5 * GIB)
     assert entry(result, "movies")["sharing_files"]["torrents"] == 1  # its twin is in another
     assert entry(result, "tv")["sharing_files"]["torrents"] == 4
     assert "/data" not in json.dumps(result)
@@ -587,14 +632,14 @@ async def test_a_path_and_a_name_that_look_alike_are_not_the_same_files() -> Non
     assert (await usage(listed))["overall"]["sharing_files"]["torrents"] == 0
 
 
-async def test_the_answer_says_the_sizes_are_an_upper_bound_in_one_sentence() -> None:
+async def test_the_answer_says_the_sizes_are_an_upper_bound_in_two_short_sentences() -> None:
     output, _ = await call(
         QBITTORRENT, "qbittorrent_categories", {CATEGORIES: CATS, INFO: [seed("a")]}
     )
     assert isinstance(output, qb.Categories)
     caution = output.caution
     assert caution.startswith(CAUTION_START)
-    assert caution.count(". ") == 0
+    assert caution.count(". ") == 1  # two short sentences
     assert caution.endswith(".")
     for word in ("hard-linked", "cross-seeded", "snapshots", "recycle bin"):
         assert word in caution
@@ -626,7 +671,7 @@ async def test_odd_sizes_count_the_torrent_and_add_nothing() -> None:
     result = await usage(
         [seed("a", size="big", completed=None), seed("b", size=-5, completed=True)]
     )
-    assert result["overall"]["total"] == {"torrents": 2, "size": 0, "completed": 0}
+    assert result["overall"]["total"] == tally(2, 0, 0, 2)
 
 
 async def test_the_largest_categories_come_first_and_the_most_shown_is_capped(
@@ -659,11 +704,257 @@ async def test_the_text_gives_sizes_a_reader_knows() -> None:
 
 
 async def test_a_categories_list_of_the_wrong_shape_is_an_error_of_its_class() -> None:
+    from mcparr.outbound.client import ServiceError
     from mcparr.tools.registry import UnexpectedAnswer
 
-    for cats, listed in (([], []), ({}, {"a": 1}), ({}, "x")):
-        with pytest.raises(UnexpectedAnswer):
+    for cats, listed, error in (
+        ([], [], UnexpectedAnswer),
+        ({}, {"a": 1}, ServiceError),
+        ({}, "x", ServiceError),
+    ):
+        with pytest.raises(error):
             await call(QBITTORRENT, "qbittorrent_categories", {CATEGORIES: cats, INFO: listed})
+
+
+# --- "reached" only where qBittorrent itself would act (#453 review) ------------------------------
+
+YEAR = 525_600  # minutes
+
+
+async def test_a_torrent_that_was_never_active_does_not_meet_an_inactive_limit() -> None:
+    # qBittorrent writes the time added as last_activity when there was no activity, and its own
+    # check then never meets the limit, so a torrent with last_activity at or before added_on is
+    # not called reached by it.
+    for last in (NOW - 200000, NOW - 300000):
+        result = await goal(max_inactive_seeding_time=1, added_on=NOW - 200000, last_activity=last)
+        assert result["status"] == "not_checked"
+        assert result["inactive_time"]["why"] == "never_active"
+        assert result["inactive_time"]["share"] is None
+        assert result["why"] == "limit_unmeasured"
+
+
+async def test_a_torrent_with_no_added_time_has_no_inactive_time_to_measure() -> None:
+    result = await goal(max_inactive_seeding_time=1, added_on=None, last_activity=NOW - 9999)
+    assert result["status"] == "not_checked"
+    assert result["inactive_time"]["why"] == "no_value"
+
+
+async def test_one_second_after_it_was_added_is_activity() -> None:
+    result = await goal(max_inactive_seeding_time=1, added_on=NOW - 500, last_activity=NOW - 499)
+    assert result["status"] == "reached"
+
+
+async def test_another_limit_met_still_makes_a_never_active_torrent_reached() -> None:
+    result = await goal(
+        max_inactive_seeding_time=1,
+        added_on=NOW - 200000,
+        last_activity=NOW - 200000,
+        max_ratio=1.0,
+        ratio=2.0,
+    )
+    assert result["status"] == "reached"
+    assert result["nearest"] == "ratio"
+
+
+async def test_a_time_past_a_year_is_not_acted_on_by_4x_and_is_by_5x() -> None:
+    long_seed: dict[str, Any] = {"max_seeding_time": 1, "seeding_time": YEAR * 60}
+    four = await goal(**long_seed)
+    assert four["status"] == "not_checked"
+    assert four["seeding_time"]["why"] == "over_a_year"
+    five = await goal(**long_seed, share_limit_action="Stop")
+    assert five["status"] == "reached"
+    just_under = await goal(max_seeding_time=1, seeding_time=(YEAR - 1) * 60 + 59)
+    assert just_under["status"] == "reached"
+
+
+async def test_an_inactive_time_past_a_year_is_not_acted_on_by_4x_either() -> None:
+    old: dict[str, Any] = {
+        "max_inactive_seeding_time": 1,
+        "added_on": NOW - YEAR * 120,
+        "last_activity": NOW - YEAR * 60,
+    }
+    four = await goal(**old)
+    assert (four["status"], four["inactive_time"]["why"]) == ("not_checked", "over_a_year")
+    assert (await goal(**old, share_limit_action="Remove"))["status"] == "reached"
+
+
+async def test_the_clock_is_the_date_of_qbittorrent_s_answer_not_this_machine_s() -> None:
+    fields: dict[str, Any] = {"max_inactive_seeding_time": 10, "last_activity": NOW - 300}
+    for date, share in ((http_date(NOW), 0.5), (http_date(NOW + 300), 1.0)):
+        output, _ = await call(
+            QBITTORRENT,
+            "qbittorrent_torrents",
+            {INFO: dated([seed(**fields)], date), COUNT: b"1"},
+        )
+        assert isinstance(output, qb.Torrents)
+        assert output.items[0].goal.inactive_time.share == share
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        None,
+        "",
+        "not a date",
+        "Tue, 99 Foo 2030 25:61:61 GMT",
+        "Mon, 01 Jan 1990 00:00:00 GMT",
+        "x" * 500,
+    ],
+)
+async def test_without_a_date_that_is_one_the_inactive_time_is_not_measured(
+    date: str | None,
+) -> None:
+    def answer(_: httpx.Request) -> httpx.Response:
+        headers = {} if date is None else {"date": date}
+        return httpx.Response(200, json=[seed(max_inactive_seeding_time=1)], headers=headers)
+
+    output, _ = await call(QBITTORRENT, "qbittorrent_torrents", {INFO: answer, COUNT: b"1"})
+    assert isinstance(output, qb.Torrents)
+    goal_ = output.items[0].goal
+    assert goal_.status == "not_checked"
+    assert goal_.inactive_time.why == "no_clock"
+
+
+async def test_a_date_with_no_zone_is_not_a_clock() -> None:
+    assert qb.clock_of(httpx.Headers({"date": "Tue, 15 Nov 2030 08:12:31 -0000"})) is None
+    assert qb.clock_of(httpx.Headers({"date": "Tue, 15 Nov 2030 08:12:31 GMT"})) is not None
+
+
+async def test_the_other_limits_do_not_need_a_clock() -> None:
+    def answer(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[seed(max_ratio=1.0, ratio=2.0)])
+
+    output, _ = await call(QBITTORRENT, "qbittorrent_torrents", {INFO: answer, COUNT: b"1"})
+    assert isinstance(output, qb.Torrents)
+    assert output.items[0].goal.status == "reached"
+
+
+async def test_a_goal_that_is_not_checked_says_why() -> None:
+    assert (await goal(state="moving", max_ratio=0.0))["why"] == "state"
+    assert (await goal(share_limits_mode="Odd", max_ratio=0.0))["why"] == "mode"
+    assert (await goal(max_ratio=None))["why"] == "limit_unknown"
+    assert (await goal(max_ratio=1.0, ratio=-1))["why"] == "limit_unmeasured"
+    assert (await goal(max_ratio=1.0, ratio=2.0))["why"] is None
+
+
+async def test_the_words_say_what_a_goal_is_and_is_not() -> None:
+    caution = tq.CAUTION
+    for part in ("tracker", "minimum seeding time", "only stop", "goal_reached_by_action"):
+        assert part in caution
+    for name in ("qbittorrent_categories", "qbittorrent_torrents"):
+        description = tool(QBITTORRENT, name).description
+        assert "tracker's own rules" in description
+        assert "only stop" in description
+    assert "the goal its client will act on" not in (tq.Goal.__doc__ or "")
+    assert "the limits set in its client" in (tq.Goal.__doc__ or "").replace("\n   ", " ")
+
+
+async def test_the_torrents_past_their_goal_are_split_by_what_happens_there() -> None:
+    def reached(name: str, action: object, size: int) -> dict[str, Any]:
+        extra = {} if action == "absent" else {"share_limit_action": action}
+        return seed(name, max_ratio=1.0, ratio=2.0, size=size, completed=size, **extra)
+
+    listed = [
+        reached("a", "Stop", GIB),
+        reached("b", "Remove", 2 * GIB),
+        reached("c", "RemoveWithContent", 3 * GIB),
+        reached("d", "EnableSuperSeeding", 4 * GIB),
+        reached("e", "absent", 5 * GIB),
+        reached("f", "Default", 6 * GIB),
+        reached("g", "Stop", GIB),
+        seed("h", max_ratio=5.0, ratio=1.0, share_limit_action="Remove"),
+    ]
+    by = (await usage(listed))["overall"]["goal_reached_by_action"]
+    assert by["stop"] == tally(2, 2 * GIB, 2 * GIB)
+    assert by["remove"] == tally(1, 2 * GIB, 2 * GIB)
+    assert by["remove_with_content"] == tally(1, 3 * GIB, 3 * GIB)
+    assert by["super_seeding"] == tally(1, 4 * GIB, 4 * GIB)
+    assert by["unknown"] == tally(2, 11 * GIB, 11 * GIB)
+    reached_total = (await usage(listed))["overall"]["goal_reached"]
+    assert sum(t["torrents"] for t in by.values()) == reached_total["torrents"] == 7
+
+
+async def test_the_text_says_what_happens_at_the_goal() -> None:
+    output, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_categories",
+        {CATEGORIES: CATS, INFO: [seed(max_ratio=0.0, share_limit_action="Stop")]},
+    )
+    assert "at the goal: stop 1" in output.text()
+
+
+async def test_a_torrent_with_no_size_is_counted_and_flagged() -> None:
+    result = await usage([seed("a", size=None), seed("b", size=GIB), seed("c", size="x")])
+    assert result["overall"]["total"]["unsized"] == 2
+    assert entry(result, "tv")["total"]["unsized"] == 2
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_categories", {CATEGORIES: CATS, INFO: [seed("a", size=None)]}
+    )
+    assert "1 with no size given" in output.text()
+
+
+@pytest.mark.parametrize(
+    ("past", "limit", "truncated"), [(1, 3, False), (3, 3, False), (4, 3, True)]
+)
+async def test_past_goal_is_truncated_by_those_past_it_not_by_those_listed(
+    past: int, limit: int, truncated: bool
+) -> None:
+    # Ten are listed, more than the limit: the page is cut only if more are past their goal.
+    library = [seed(f"n{i}", max_ratio=1.0, ratio=2.0 if i < past else 0.1) for i in range(10)]
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: library}, {"past_goal": True, "limit": limit}
+    )
+    assert isinstance(output, qb.Torrents)
+    assert output.truncated is truncated
+    assert output.returned == min(past, limit)
+
+
+async def test_a_list_larger_than_is_read_gives_the_names_and_says_the_sizes_were_not_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcparr.outbound import client as outbound
+
+    monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 2000)
+    output, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_categories",
+        {CATEGORIES: CATS, INFO: [seed(f"t{i}") for i in range(50)]},
+    )
+    assert isinstance(output, qb.Categories)
+    assert len(output.categories) == 3
+    assert output.overall is None
+    assert output.by_category == []
+    assert output.sizes_note == tq.SIZES_NOT_READ
+    assert "sizes were not read" in output.text()
+
+
+@pytest.mark.timing
+async def test_the_torrent_list_is_read_as_it_arrives_so_a_large_library_is_not_refused() -> None:
+    # 20,000 torrents are far over the 16 MiB a whole answer may be, and are counted all the same.
+    library = _library(20_000)
+    wire = len(json.dumps(library).encode())
+    assert wire > DEFAULT_MAX_RESPONSE_BYTES
+    started = time.perf_counter()
+    output, context = await call(
+        QBITTORRENT, "qbittorrent_categories", {CATEGORIES: CATS, INFO: library}
+    )
+    assert time.perf_counter() - started < 10.0
+    assert isinstance(output, qb.Categories)
+    assert output.overall is not None
+    assert output.overall.total.torrents == 20_000
+    assert sum(r.url.path == INFO for r in context.sent) == 1
+    started = time.perf_counter()
+    listed, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_torrents",
+        {INFO: library},
+        {"past_goal": True, "limit": 200},
+    )
+    assert time.perf_counter() - started < 10.0
+    assert isinstance(listed, qb.Torrents)
+    assert listed.returned == 200
+    assert {t.goal.status for t in listed.items} == {"reached"}
+    assert listed.note is None
 
 
 # --- the request list does not grow -----------------------------------------------------------

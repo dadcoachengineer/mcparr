@@ -18,6 +18,7 @@ from typing import Annotated, Any, Final
 
 import anyio.from_thread
 import anyio.to_thread
+import httpx
 from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
@@ -109,6 +110,24 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
 
 
+async def get_response_json(
+    client: ServiceClient,
+    rule: str,
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
+    body: Mapping[str, Scalar] | None = None,
+) -> tuple[Any, httpx.Headers]:
+    """Send ``rule``; the answer parsed as JSON, and its headers."""
+    response: Response = await client.send(rule, path=path, query=query, body=body)
+    try:
+        return json.loads(response.content), response.headers
+    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
+        raise UnexpectedAnswer(
+            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
+        ) from None
+
+
 async def get_json(
     client: ServiceClient,
     rule: str,
@@ -118,13 +137,7 @@ async def get_json(
     body: Mapping[str, Scalar] | None = None,
 ) -> Any:
     """Send ``rule`` and parse the answer as JSON."""
-    response: Response = await client.send(rule, path=path, query=query, body=body)
-    try:
-        return json.loads(response.content)
-    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
-        raise UnexpectedAnswer(
-            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
-        ) from None
+    return (await get_response_json(client, rule, path=path, query=query, body=body))[0]
 
 
 async def read(

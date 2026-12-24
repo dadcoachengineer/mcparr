@@ -46,7 +46,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 |---|---|
 | Library managers | Sonarr, Radarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
+| Download | qBittorrent, qbit_manage, Transmission, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -73,6 +73,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
+| Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |
 | Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's or Radarr's stored library holds that id (Plex is not used: it has no read by an external id short of listing a whole library with its GUIDs); requester display name only; no email) |

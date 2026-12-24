@@ -50,14 +50,15 @@ import logging
 import math
 import re
 import secrets
-import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from datetime import UTC, datetime
+from contextvars import ContextVar
+from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any, Final
 
 import anyio
+import httpx
 from pydantic import Field
 
 from mcparr.config import KindSchema
@@ -71,6 +72,7 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    get_response_json,
     masking,
     number,
     read,
@@ -80,7 +82,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import Response, ServiceClient
+from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient
 from mcparr.outbound.login import LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
@@ -90,10 +92,6 @@ from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec
 KIND: Final = "qbittorrent"
 _COOKIE_NAME: Final = re.compile(r"SID|QBT_SID_[0-9]{1,5}")
 _COOKIE_VALUE: Final = re.compile(r"[A-Za-z0-9+/=_.-]{1,256}")
-# 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time (qBittorrent sends -1 or
-# 0 for never).
-_EARLIEST: Final = 946684800
-_LATEST: Final = 4102444800
 
 _log = logging.getLogger(__name__)
 _API_KEY: Final = re.compile(r"qbt_[A-Za-z0-9]{28}")
@@ -189,14 +187,6 @@ async def probe(client: ServiceClient) -> Probe:
     return Probe(version=clean_version(version))
 
 
-def _time(value: object) -> str | None:
-    """A Unix time qBittorrent reports, as ISO 8601 in UTC; -1 and 0 mean never."""
-    seconds = whole(value)
-    if seconds is None or not _EARLIEST <= seconds <= _LATEST:
-        return None
-    return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
-
-
 # --- qbittorrent_transfer -------------------------------------------------------------------------
 
 
@@ -288,7 +278,9 @@ class Torrents(tq.Torrents):
     """A page of torrents. ``total`` is known only when no filter, category or ``past_goal`` was
     asked for: qBittorrent counts every torrent, and a filtered count would mean reading them all.
     Each torrent's ``goal`` gives its limits (ratio, seeding time and inactive time, null told from
-    "no limit"), how much of its goal it has reached and which limit is nearest. A torrent that a
+    "no limit"), how much of its goal it has reached and which limit is nearest. A goal is only
+    the limits set in qBittorrent, not a tracker's own rules. A limit it cannot measure says why,
+    and the goal is not called reached then. A torrent that a
     tool such as qbit_manage holds at "no limit" until its own rules are met has no goal here.
     ``note`` says why every name, category and tracker host is hidden, when the answer holds more
     tracker values than one call can mask (:data:`MAX_DECLARED`)."""
@@ -352,10 +344,6 @@ _ACTIONS: Final[Mapping[str, tq.GoalAction]] = {
 _MINUTE: Final = 60
 
 
-def _now() -> float:
-    return time.time()
-
-
 def _phase(state: object) -> tq.Phase:
     if state == "forcedUP":
         return "forced"
@@ -382,32 +370,130 @@ def _action(item: Mapping[str, Any]) -> tq.GoalAction | None:
     return _ACTIONS.get(action) if isinstance(action, str) else None
 
 
-def _goal(item: Mapping[str, Any], now: float) -> tq.Goal:
+# The clock the inactive time is measured by: the ``Date`` header of qBittorrent's own answer, so
+# that a skew between this machine and qBittorrent's does not move it. Set by the tool for the
+# worker thread that builds the answer (it runs in a copy of the call's context).
+_CLOCK: Final[ContextVar[float | None]] = ContextVar("qbittorrent_clock", default=None)
+_YEAR_MINUTES: Final = 525_600  # 4.6.7 does not act on a time limit once the time is past this
+
+
+def clock_of(headers: httpx.Headers) -> float | None:
+    """qBittorrent's time, from the ``Date`` header of its answer (``responseserialization.cpp``
+    writes it on every answer, read at 5.3.1): None where it is missing, not a date, has no zone
+    or is no real time, so that nothing is measured from a clock that is not known."""
+    value = headers.get("date")
+    if value is None or len(value) > 100:
+        return None
+    try:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment.timestamp() if tq.real_seconds(int(moment.timestamp())) is not None else None
+
+
+def _goal(item: Mapping[str, Any], clock: float | None) -> tq.Goal:
     """A torrent's goal from the fields ``torrents/info`` gives: ``max_ratio``,
     ``max_seeding_time`` and ``max_inactive_seeding_time`` (minutes, the limit that applies, the
     global or category one where the torrent has none of its own), against ``ratio``,
-    ``seeding_time`` (seconds) and the time since ``last_activity``."""
+    ``seeding_time`` (seconds) and the time since ``last_activity`` at qBittorrent's ``clock``.
+
+    "Reached" is said only where qBittorrent itself would act. So a value that qBittorrent would
+    not compare, or that this tool cannot measure, is left unmeasured with its reason:
+
+    - a ratio of -1 (5.x writes an infinite one so, but nothing here tells it from another);
+    - an inactive limit of a torrent that was never active: qBittorrent then writes the time it
+      was added as ``last_activity`` and its own check never meets the limit;
+    - a time past 525,600 minutes where the list has no ``share_limit_action`` (4.6.7, whose
+      check ignores such a time; 5.3.1 does not);
+    - an inactive time with no clock.
+    """
+    four = "share_limit_action" not in item
     ratio = number(item.get("ratio"))
-    if ratio is not None and ratio == -1:
-        ratio = math.inf  # 5.x writes an infinite ratio (uploaded, nothing downloaded) as -1
-    elif ratio is not None and ratio < 0:
-        ratio = None
+    ratio_now: float | tq.Unmeasured | None = ratio
+    if ratio is not None and ratio < 0:
+        ratio_now = "ratio_unknown"
     seeding = whole(item.get("seeding_time"))
-    last = whole(item.get("last_activity"))
+    seeding_now: float | tq.Unmeasured | None = None
+    if seeding is not None and seeding >= 0:
+        seeding_now = "over_a_year" if four and seeding // _MINUTE >= _YEAR_MINUTES else seeding
+    last = tq.real_seconds(item.get("last_activity"))
+    added = tq.real_seconds(item.get("added_on"))
+    inactive_now: float | tq.Unmeasured | None = None
+    if last is not None:
+        if added is None:
+            inactive_now = None
+        elif last <= added:
+            inactive_now = "never_active"
+        elif clock is None:
+            inactive_now = "no_clock"
+        else:
+            idle = max(int(clock) - last, 0)
+            inactive_now = "over_a_year" if four and idle // _MINUTE >= _YEAR_MINUTES else idle
     return tq.assess(
         _phase(item.get("state")),
         mode=_mode(item),
         action=_action(item),
-        ratio=(tq.read_limit(item.get("max_ratio")), ratio),
+        ratio=(tq.read_limit(item.get("max_ratio")), ratio_now),
         seeding_time=(
             tq.read_limit(item.get("max_seeding_time"), seconds_per_unit=_MINUTE),
-            seeding if seeding is not None and seeding >= 0 else None,
+            seeding_now,
         ),
         inactive_time=(
             tq.read_limit(item.get("max_inactive_seeding_time"), seconds_per_unit=_MINUTE),
-            max(int(now) - last, 0) if last is not None and _EARLIEST <= last <= _LATEST else None,
+            inactive_now,
         ),
     )
+
+
+# The fields of a torrent that are read, when every torrent is read as the answer arrives: the
+# rest of each (paths, hashes, comment) is dropped at once, so a library of thousands is held as
+# a few hundred bytes each.
+_KEEP: Final = frozenset(
+    {
+        "name",
+        "category",
+        "state",
+        "progress",
+        "ratio",
+        "size",
+        "completed",
+        "seeding_time",
+        "added_on",
+        "completion_on",
+        "last_activity",
+        "tracker",
+        "magnet_uri",
+        "private",
+        "content_path",
+        "max_ratio",
+        "max_seeding_time",
+        "max_inactive_seeding_time",
+        "share_limits_mode",
+        "share_limit_action",
+    }
+)
+
+
+async def _read_all(
+    client: ServiceClient, query: Mapping[str, str | int] | None
+) -> tuple[list[dict[str, Any]], int, httpx.Headers]:
+    """Every torrent, read as the answer arrives (up to 128 MiB, where a whole answer is read to
+    16 MiB): its fields in :data:`_KEEP`, the number of entries that were not torrents, and the
+    answer's headers."""
+    kept: list[dict[str, Any]] = []
+    odd = 0
+
+    def take(item: Any) -> None:
+        nonlocal odd
+        if isinstance(item, dict):
+            kept.append({k: v for k, v in item.items() if k in _KEEP})
+        else:
+            odd += 1
+
+    headers = await client.send_each("torrents", take, query=query)
+    return kept, odd, headers
 
 
 def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torrent:
@@ -421,12 +507,12 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         ratio=number(item.get("ratio")),
         size=whole(item.get("size")),
         seeding_time=whole(item.get("seeding_time")),
-        added=_time(item.get("added_on")),
-        completed=_time(item.get("completion_on")),
-        last_activity=_time(item.get("last_activity")),
+        added=tq.unix_time(item.get("added_on")),
+        completed=tq.unix_time(item.get("completion_on")),
+        last_activity=tq.unix_time(item.get("last_activity")),
         tracker=tq.tracker_host(KIND, item.get("tracker"), declared),
         private=flag(item.get("private")),
-        goal=_goal(item, _now()),
+        goal=_goal(item, _CLOCK.get()),
     )
 
 
@@ -453,8 +539,8 @@ def _project(
 def _project_past_goal(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None, int]:
     """:func:`_project` for only the torrents past their goal, and how many there are in all.
     Runs in a worker thread."""
-    now = _now()
-    reached = {id(i): _goal(i, now).status == "reached" for i in listed if isinstance(i, dict)}
+    clock = _CLOCK.get()
+    reached = {id(i): _goal(i, clock).status == "reached" for i in listed if isinstance(i, dict)}
     shown, note = _project(listed, limit, lambda item: reached.get(id(item), False))
     return shown, note, sum(reached.values())
 
@@ -475,17 +561,27 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     )
     client = context.client(instance)  # one client, so one login, for both reads
     try:
-        listed = as_list(await get_json(client, "torrents", query=query), KIND, instance)
+        if arguments.past_goal:
+            listed, _, headers = await _read_all(client, query)
+        else:
+            answer, headers = await get_response_json(client, "torrents", query=query)
+            listed = as_list(answer, KIND, instance)
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
-    # and a user name it notes is noted in the same set (#300).
+    # and a user name it notes is noted in the same set (#300); the clock goes the same way.
     matched: int | None = None
-    if arguments.past_goal:
-        projected, note, matched = await masking(POOL, _project_past_goal, listed, arguments.limit)
-    else:
-        projected, note = await masking(POOL, _project, listed, arguments.limit)
+    reset = _CLOCK.set(clock_of(headers))
+    try:
+        if arguments.past_goal:
+            projected, note, matched = await masking(
+                POOL, _project_past_goal, listed, arguments.limit
+            )
+        else:
+            projected, note = await masking(POOL, _project, listed, arguments.limit)
+    finally:
+        _CLOCK.reset(reset)
     return Torrents(
         instance=instance,
         total=whole(counted),
@@ -513,29 +609,29 @@ class Categories(tq.CategoryUsage):
     kind = KIND
 
 
-def _row(item: Mapping[str, Any], now: float) -> tq.Row:
+def _row(item: Mapping[str, Any], clock: float | None) -> tq.Row:
     category = item.get("category")
+    goal = _goal(item, clock)
     return tq.Row(
         category=category if isinstance(category, str) and category else None,
-        status=_goal(item, now).status,
+        status=goal.status,
         size=whole(item.get("size")),
         completed=whole(item.get("completed")),
         files=tq.files_key(item.get("content_path"), item.get("name"), item.get("size")),
+        action=goal.action,
     )
 
 
 def _usage(
-    categories: Mapping[str, Any], listed: list[Any], now: float
-) -> tuple[tq.Usage, list[tq.Usage], int, int]:
-    """The usage of every torrent and of each category, and how many entries were not torrents.
-    Runs in a worker thread, as the torrent list does."""
-    rows = [_row(item, now) for item in listed if isinstance(item, dict)]
-    overall, by_category, not_shown = tq.usage_of(
-        rows,
+    categories: Mapping[str, Any], listed: list[dict[str, Any]], clock: float | None
+) -> tuple[tq.Usage, list[tq.Usage], int]:
+    """The usage of every torrent and of each category. Runs in a worker thread, as the torrent
+    list does."""
+    return tq.usage_of(
+        (_row(item, clock) for item in listed),
         (name for name in categories if isinstance(name, str)),
         lambda name: next(iter(tq.category_names(KIND, [name])), None),
     )
-    return overall, by_category, not_shown, len(listed) - len(rows)
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -543,16 +639,36 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     client = context.client(instance)  # one client, so one login, for both reads
     try:
         data = await get_json(client, "categories")
-        # Every torrent, with no filter or limit: the sizes are of all of them.
-        listed = as_list(await get_json(client, "torrents"), KIND, instance)
+        if not isinstance(data, dict):
+            raise unexpected(KIND, instance)
+        try:
+            # Every torrent, with no filter or limit, read as it arrives: the sizes are of all.
+            listed, unreadable, headers = await _read_all(client, None)
+        except ResponseTooLarge:
+            listed, unreadable, headers = None, 0, httpx.Headers()
     finally:
         await client.aclose()
-    if not isinstance(data, dict):
-        raise unexpected(KIND, instance)
-    overall, by_category, not_shown, unreadable = await masking(POOL, _usage, data, listed, _now())
+    names = tq.category_names(KIND, sorted(data))
+    if listed is None:
+        # More than MCParr reads: the names, as before, and a say that the sizes were not read.
+        return Categories(
+            instance=instance,
+            categories=names,
+            overall=None,
+            by_category=[],
+            categories_not_shown=0,
+            unreadable=0,
+            caution=tq.CAUTION,
+            sizes_note=tq.SIZES_NOT_READ,
+        )
+    reset = _CLOCK.set(clock_of(headers))
+    try:
+        overall, by_category, not_shown = await masking(POOL, _usage, data, listed, _CLOCK.get())
+    finally:
+        _CLOCK.reset(reset)
     return Categories(
         instance=instance,
-        categories=tq.category_names(KIND, sorted(data)),
+        categories=names,
         overall=overall,
         by_category=by_category,
         categories_not_shown=not_shown,
@@ -581,8 +697,11 @@ TOOLS: Final = (
             "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
             "times and the tracker's host, and each one's goal: its ratio, seeding time and "
             "inactive time limits (no limit told from not known), how much of the goal is reached "
-            'and which limit is nearest. A torrent that qbit_manage holds at "no limit" until '
-            "its own rules are met has no goal in qBittorrent. `past_goal` shows only torrents "
+            "and which limit is nearest. A goal is only the limits set in qBittorrent, not a "
+            "tracker's own rules (a minimum seeding time), and reaching it may only stop the "
+            "torrent. A limit that cannot be measured says why, and the goal is not called "
+            'reached then. A torrent that qbit_manage holds at "no limit" until its own rules '
+            "are met has no goal in qBittorrent. `past_goal` shows only torrents "
             "past their goal. The total is given only without a filter, category or past_goal. "
             "Never a tracker URL, magnet link, hash or path. An answer that is more than one call "
             "can mask (many or long tracker values, a name or URL that is too long, or over 10 "
@@ -604,9 +723,12 @@ TOOLS: Final = (
             "once, in its own category; a subcategory is not added to its parent. The sizes are "
             "an upper bound on what is held, never what removing would free (hard-linked and "
             "cross-seeded files count each time, snapshots and a recycle bin keep space); how "
-            'many torrents share files is given. A torrent that qbit_manage holds at "no '
-            'limit" until its own rules are met has no goal in qBittorrent and counts as none. '
-            "Never a save path."
+            "many torrents share files is given. A goal is only the limits set in qBittorrent, "
+            "not a tracker's own rules (a minimum seeding time): removing a torrent early can "
+            "cost the account. Reaching it may only stop the torrent; where qBittorrent says "
+            "(5.x), the torrents past their goal are split by what happens. A torrent that "
+            'qbit_manage holds at "no limit" until its own rules are met has no goal in '
+            "qBittorrent and counts as none. Never a save path."
         ),
         service=KIND,
         input_model=InstanceInput,

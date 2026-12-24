@@ -17,6 +17,14 @@ heading to the next, as the notes of that version's GitHub Release.
   that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
   comes from `torrents/info`, which was already read: no request was added, and nothing changes,
   stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
+  A goal is called reached only where qBittorrent itself would act: a torrent never active (its
+  `last_activity` is its added time), a time past a year on 4.x, a ratio of -1 and an inactive
+  time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
+  only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
+  torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
+  with no size is counted and flagged. `qbittorrent_categories` reads the list as it arrives, so
+  a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
+  says the sizes were not read.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
   by hand, or a release the app could not match to a series or movie, used to be left out, and the
@@ -190,6 +198,16 @@ heading to the next, as the notes of that version's GitHub Release.
   condition as the test it was (what was measured, how it was compared, the limit) and never shows
   the address, the error text of an action or the evidence. The watched and history tools say what
   Tracearr leaves out of their lists.
+
+- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
+  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
+  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
+  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
+  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
+  `free-space` asks only for the download folder that `session-get` named in the same call.
+  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
+  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
+  and never again until it changes.
 
 ## 0.5.0
 
