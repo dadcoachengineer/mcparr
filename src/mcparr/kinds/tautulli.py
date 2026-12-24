@@ -28,9 +28,9 @@ which Tautulli reads from its item's media and may leave empty. A live play's ``
 is set to 100 and its watched status to 1, so MCParr returns neither for it. History rows carry
 ``live`` but no channel, and the ``media_type`` filter takes ``live``.
 
-Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, player (device)
-names, user ids, user names, emails, avatars, file paths, Plex's server id, and Tautulli's host
-name.
+Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, user ids, user
+names, emails, avatars, file paths, Plex's server id, and Tautulli's host name. A device's name
+(``player``) is returned, and hidden unless the Device names setting shows it.
 """
 
 from __future__ import annotations
@@ -179,6 +179,7 @@ class Session(ToolItem):
     quality_profile: str | None
     video_resolution: str | None
     product: str | None = Field(description="The Plex app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
@@ -243,6 +244,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
+        device=text(KIND, "session.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         bandwidth_kbps=_int(item.get("bandwidth")),
         live=live,
@@ -262,6 +264,7 @@ async def activity(context: ToolContext, arguments: InstanceInput) -> Activity:
     count = _int(found.get("stream_count"))
     marks = [marked(i.get("live")) for i in items]
     declare(ValueKind.DISPLAY_NAME, (i.get("friendly_name") for i in items))
+    declare(ValueKind.DEVICE_NAME, (i.get("player") for i in items))
     return Activity(
         instance=instance,
         stream_count=count if count is not None else len(items),
@@ -306,6 +309,7 @@ class Play(ToolItem):
     watched: bool | None = Field(description="True if it was played to Tautulli's watched mark")
     transcode_decision: str | None
     product: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None
     live: bool | None = Field(
         description="True if the play was live TV. False if Tautulli says 0, which it also does "
@@ -355,6 +359,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         watched=None if live or watched is None else watched >= 1,
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         product=text(KIND, "play.product", item.get("product"), max_length=100),
+        device=text(KIND, "play.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         live=live,
     )
@@ -377,6 +382,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         _data(await read(context, instance, "history", query=query), instance), instance
     )
     declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in rows[: arguments.limit]))
+    declare(ValueKind.DEVICE_NAME, (r.get("player") for r in rows[: arguments.limit]))
     plays = [_play(r) for r in rows[: arguments.limit]]
     return History(
         instance=instance,
@@ -462,8 +468,8 @@ TOOLS: Final = (
             "stream, the user's display name, the title, its state and progress, whether it is "
             "direct played or transcoded, and whether it is live TV (false also when Plex "
             "did not say) with the channel's name and call sign when it has them, and a count of "
-            "live streams. No addresses, device names or emails. For the live TV side, pair it "
-            "with threadfin_status."
+            "live streams. No addresses or emails; a device's name is hidden unless Masking shows "
+            "it. For the live TV side, pair it with threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -502,7 +508,13 @@ TOOLS: Final = (
 
 TAUTULLI: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

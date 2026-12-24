@@ -56,6 +56,7 @@ VALUES = {
     "USER": ("alice", Category.USER_NAME),
     "TRACKER": ("Example Tracker", Category.TRACKER_NAME),
     "NAME": ("Pat Example", Category.DISPLAY_NAME),
+    "DEVICE": ("Example Living Room TV", Category.DEVICE_NAME),
 }
 KEPT = {
     "IP": "192.0.2.7",
@@ -64,6 +65,7 @@ KEPT = {
     "USER": "alice",
     "TRACKER": "Example Tracker",
     "NAME": "Pat Example",
+    "DEVICE": "Example Living Room TV",
 }
 
 

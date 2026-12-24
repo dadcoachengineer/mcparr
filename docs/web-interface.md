@@ -386,7 +386,7 @@ reads the value itself.
 | Kind of value | At first |
 | --- | --- |
 | Passwords, keys and tokens that MCParr stores | always masked, with no setting |
-| Addresses and some host names, email addresses, user names, IRC nicks | masked |
+| Addresses and some host names, email addresses, user names, IRC nicks, device names | masked |
 | Folder and file paths, tracker and indexer names, display names | shown |
 
 Credentials are said once, at the top of the page, since no app has a setting for them. A change
@@ -414,6 +414,9 @@ one.
 
 **Numbers and Lookup.** When your assistant connects over HTTP, the placeholders have numbers:
 `[REDACTED-IP-1]` is the same address in the answers of every app, and `[REDACTED-IP-2]` is another.
+A device's name ("Living Room TV", in the sessions and histories of Plex, Jellyfin, Emby, Tautulli and
+Tracearr) is masked at first, since it often holds a person's name, and reads `[REDACTED-DEVICE-1]`,
+so two plays on one device can be told from plays on two. The Device names setting shows it.
 So your assistant can tell that two apps talk to one machine without learning which. To find out
 yourself, paste the placeholder, or the sentence with it, into the **Lookup** page. It shows the
 value, the apps it was seen in and when. The values are kept in memory only and are gone after a

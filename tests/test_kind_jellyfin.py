@@ -1352,7 +1352,6 @@ async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None
         "192.0.2",
         "203.0.113",
         "fake-device-id",
-        "Living Room",
         USER_ID,
         "/media/",
         "Idle Viewer",
@@ -2498,3 +2497,72 @@ async def test_a_failure_stops_the_reads_not_yet_started() -> None:
     assert isinstance(output, mb.ItemDetail)
     assert output.played_by_anyone is None
     assert len(context.sent) < 2 + 20
+
+
+# --- the history of one item (#531) --------------------------------------------------------------
+
+
+def _mixed(count: int, every: int, item: str) -> list[dict[str, Any]]:
+    """``count`` stops, newest first, of which every ``every``-th is of ``item`` and the rest of
+    the example movie."""
+    base = datetime(2025, 12, 16, tzinfo=UTC)
+    return [
+        stop(
+            (base - timedelta(minutes=n)).isoformat().replace("+00:00", "Z"),
+            item=item if n % every == 0 else MOVIE_ID,
+        )
+        for n in range(count)
+    ]
+
+
+async def test_the_history_of_one_item_keeps_only_that_items_stops_and_says_how_far_it_read() -> (
+    None
+):
+    entries = _mixed(900, 50, EPISODE_ID)
+    output, context = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries)}),
+        {"item_id": EPISODE_ID, "limit": 100},
+    )
+    assert isinstance(output, mb.History)
+    assert output.returned == 18  # 900 entries, one in 50
+    assert {p.item.item_id for p in output.items if p.item} == {EPISODE_ID}
+    assert (output.scanned, output.next_offset, output.truncated) == (900, None, False)
+    assert output.oldest_entry is not None
+    assert len(context.sent) > 4 + 1  # more than the 3 pages a history without an item reads
+
+
+async def test_the_history_of_one_item_reads_at_most_ten_pages_and_gives_where_to_go_on() -> None:
+    entries = _mixed(5000, 1000, EPISODE_ID)
+    output, context = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries)}),
+        {"item_id": EPISODE_ID, "limit": 100},
+    )
+    assert isinstance(output, mb.History)
+    pages = [r for r in context.sent if r.url.path == "/System/ActivityLog/Entries"]
+    assert len(pages) == mb.ACTIVITY_PAGES_FOR_ITEM
+    assert output.scanned == 2000
+    assert output.truncated is True
+    assert output.next_offset == 2000
+    assert output.returned == 2  # entries 0 and 1000
+
+
+async def test_a_history_without_an_item_still_reads_three_pages() -> None:
+    entries = [{**LOGIN, "Id": n} for n in range(5000)]
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries)}),
+        {"limit": 100},
+    )
+    assert isinstance(output, mb.History)
+    assert output.scanned == 600
+
+
+@pytest.mark.parametrize("item_id", ["x", "../Users", hexid(1)[:-1], hexid(1) + "0"])
+async def test_the_item_of_a_history_is_an_id_as_the_server_writes_it(item_id: str) -> None:
+    with pytest.raises(ValidationError):
+        await call(JELLYFIN, "jellyfin_history", answers(), {"item_id": item_id})

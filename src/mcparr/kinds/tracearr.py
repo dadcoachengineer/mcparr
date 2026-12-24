@@ -343,6 +343,7 @@ def _calls_declared(rows: Sequence[Mapping[str, Any]], names: Sequence[object]) 
     return, and the client address a violation records and never returns (an address is hidden by
     its shape too)."""
     declare(ValueKind.DISPLAY_NAME, names)
+    declare(ValueKind.DEVICE_NAME, (row.get("player") for row in rows))
     found: set[masker.Literal] = set()
     for row in rows:
         for url in _urls_of(row):
@@ -490,6 +491,7 @@ class Session(ToolItem):
     )
     source_resolution: str | None = Field(description="The file's resolution, such as 1080p")
     product: str | None = Field(description="The app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     bandwidth_kbps: int | None
     live: bool | None = Field(description="True for live TV")
     server: str | None
@@ -583,6 +585,7 @@ def _session(item: Mapping[str, Any], declared: masker.Declared) -> Session:
         product=text(
             KIND, "session.product", item.get("product"), max_length=100, declared=declared
         ),
+        device=text(KIND, "session.device", item.get("player"), max_length=100, declared=declared),
         bandwidth_kbps=_count(item.get("bitrate")),
         live=None if media_type is None else media_type == "live",
         server=text(
@@ -670,6 +673,7 @@ class Play(ToolItem):
     watched: bool | None = Field(description="True if it was played to Tracearr's watched mark")
     transcode_decision: str | None
     product: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     live: bool | None = Field(description="True if the play was live TV")
     server: str | None
     server_type: str | None
@@ -725,6 +729,7 @@ def _play(item: Mapping[str, Any], declared: masker.Declared) -> Play:
         watched=None if media_type == "live" else _flag(item.get("watched")),
         transcode_decision=_decision(item),
         product=text(KIND, "play.product", item.get("product"), max_length=100, declared=declared),
+        device=text(KIND, "play.device", item.get("player"), max_length=100, declared=declared),
         live=None if media_type is None else media_type == "live",
         server=text(
             KIND, "play.server", item.get("server_name"), max_length=100, declared=declared
@@ -1405,7 +1410,13 @@ TOOLS: Final = (
 
 TRACEARR: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

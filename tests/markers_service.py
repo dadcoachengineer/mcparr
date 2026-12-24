@@ -39,6 +39,7 @@ KIND = "fakenum"
 NAME_KINDS = {
     Category.TRACKER_NAME: ValueKind.TRACKER_NAME,
     Category.DISPLAY_NAME: ValueKind.DISPLAY_NAME,
+    Category.DEVICE_NAME: ValueKind.DEVICE_NAME,
 }
 
 
@@ -145,6 +146,7 @@ FAKENUM = ServiceKind(
             ValueKind.USER_NAME,
             ValueKind.TRACKER_NAME,
             ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
         }
     ),
     tools=(

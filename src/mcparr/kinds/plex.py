@@ -29,8 +29,10 @@ plexapi takes a missing ``live`` as false, which MCParr does not: a missing fiel
 Plex's description names no channel on a session, so none is returned.
 
 Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
-(``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
+(``address``, ``remotePublicAddress``), machine ids, user ids and avatars, and the
 plex.tv account name. A user is named by their display name only.
+A player's ``title``, the name of the device, is returned as ``device`` and is hidden unless the
+Device names setting shows it.
 
 Whether an item is matched is read from its GUID's scheme (``plex://`` and a legacy
 ``com.plexapp.agents.<agent>://`` matched; ``local://`` and ``com.plexapp.agents.none://`` not).
@@ -717,6 +719,7 @@ class Session(ToolItem):
     transcoding: bool = Field(description="True if Plex is transcoding it")
     product: str | None = Field(description="The Plex app playing it")
     platform: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
@@ -768,6 +771,7 @@ def _session(meta: Mapping[str, Any]) -> Session:
         transcoding=bool(_one(meta.get("TranscodeSession"))),
         product=text(KIND, "session.product", player.get("product"), max_length=100),
         platform=text(KIND, "session.platform", player.get("platform"), max_length=100),
+        device=text(KIND, "session.device", player.get("title"), max_length=100),
         location=word(session.get("location"), max_length=10),
         bandwidth_kbps=_id(session.get("bandwidth")),
         live=live,
@@ -784,6 +788,7 @@ async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:
     metadata = _items(container, "Metadata", instance)
     marks = [marked(m.get("live")) for m in metadata]
     declare(ValueKind.DISPLAY_NAME, (_one(m.get("User")).get("title") for m in metadata))
+    declare(ValueKind.DEVICE_NAME, (_one(m.get("Player")).get("title") for m in metadata))
     return Sessions(
         instance=instance,
         count=len(metadata),
@@ -844,9 +849,9 @@ TOOLS: Final = (
         description=(
             "What Plex is playing now: for each session the user's display name, the item, its "
             "state and progress, whether it is transcoded, the app, lan or wan, and whether it is "
-            "live TV (null if Plex does not say), with a count of live sessions. No addresses, "
-            "device names or user ids. Needs the server owner's token. For the live TV side, pair "
-            "it with threadfin_status."
+            "live TV (null if Plex does not say), with a count of live sessions. No addresses "
+            "or user ids; a device's name is hidden unless Masking shows it. Needs the server "
+            "owner's token. For the live TV side, pair it with threadfin_status."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -884,7 +889,13 @@ TOOLS: Final = (
 
 PLEX: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

@@ -103,6 +103,13 @@ VALUES: Final[Mapping[ValueKind, ValueInfo]] = {
         "The names a media server shows for its users, who say who is watching",
         "display names",
     ),
+    ValueKind.DEVICE_NAME: ValueInfo(
+        "Device names",
+        "The names a person gave a phone, a TV or a player, which often hold a person's name",
+        "device names",
+        "Hidden unless you show it. Two plays on one device keep one marker, so they can be "
+        "told from plays on two devices.",
+    ),
 }
 
 # What a note means is said once, by the log.
