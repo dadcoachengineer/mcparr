@@ -9,9 +9,12 @@ API 1.47, and v28.0.0, API 1.48; Apache-2.0), unversioned so the daemon answers 
 - ``GET /containers/json?all=true``: every container, running or not (``docker_containers``).
 - ``GET /containers/{name}/json``: one container's inspection (``docker_container``, and the
   check before ``docker_logs``).
-- ``GET /containers/{name}/logs?stdout=true&stderr=true&timestamps=true&tail=N``: the last lines
-  of a container's log, for a container the administrator named in the instance's
-  ``log_containers`` option (``docker_logs``). ``follow`` is never sent, so the answer ends.
+- ``GET /containers/{name}/logs?stdout=true&stderr=true&timestamps=true&tail=N[&since=T]``: the
+  last lines of a container's log, for a container the administrator named in the instance's
+  ``log_containers`` option (``docker_logs``). ``since`` (a whole number of seconds, Docker's
+  Unix time) is sent only when a call asks for it, and ``tail`` a second time at most, to make up
+  for the blank lines the first answer held (see :func:`logs`). ``follow`` is never sent, so the
+  answer ends.
 
 Never returned: a container's environment, command, entrypoint and arguments, labels other than
 Compose's project and service, mounts' host paths, and published ports' host addresses; any of
@@ -30,7 +33,9 @@ Every log line is redacted and fenced.
 from __future__ import annotations
 
 import heapq
+import ipaddress
 import json
+import math
 import re
 import struct
 from collections import deque
@@ -138,7 +143,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/containers/{name}/logs",
             fixed_query={"stdout": "true", "stderr": "true", "timestamps": "true"},
-            free_query=frozenset({"tail"}),
+            free_query=frozenset({"tail", "since"}),
         ),
     ),
 )
@@ -196,6 +201,44 @@ class Port(ToolItem):
     private: int
     public: int | None = Field(description="The port published on the host, if any")
     protocol: str | None
+    bindings: int = Field(
+        description="On how many host addresses the port is published: 0 if it is not. The "
+        "address for IPv4 and the one for IPv6 that mean every address count as one. The "
+        "addresses themselves are never returned"
+    )
+
+
+type Health = Literal["none", "starting", "healthy", "unhealthy"]
+_HEALTHS: Final = ("none", "starting", "healthy", "unhealthy")
+# What Docker writes in a container's status text when it has a health check (moby
+# container/state.go, State.String and Health.String, the same in v27.5.1 and docker-v29.10.2): a
+# running container that is neither paused nor restarting reads "Up <duration> (healthy)",
+# "(unhealthy)" or "(health: starting)", and with no health check just "Up <duration>".
+_UP: Final = re.compile(r"Up [^()]+?(?: \((healthy|unhealthy|health: starting)\))?")
+
+
+def _health_of(item: Mapping[str, Any], state: State | None) -> Health | None:
+    """A container's health, from the summary's own ``Health.Status`` (API 1.52 and later, which
+    gives ``none`` for a container with no check or not running), else from its status text, as
+    far as the text tells it: ``none`` for a running container whose text names no check and for
+    one that is not running (as 1.52 does), and unknown (None) for one that is paused or
+    restarting, whose text leaves its check out, and for any text that is not Docker's."""
+    own = item.get("Health")
+    if isinstance(own, dict):
+        status = own.get("Status")
+        return next((h for h in _HEALTHS if h == status), None)
+    if state in (State.created, State.exited, State.dead, State.removing):
+        return "none"
+    status_text = item.get("Status")
+    if state is not State.running or not isinstance(status_text, str):
+        return None
+    found = _UP.fullmatch(status_text)
+    if found is None:
+        return None
+    check = found.group(1)
+    if check is None:
+        return "none"
+    return "healthy" if check == "healthy" else "unhealthy" if check == "unhealthy" else "starting"
 
 
 class Container(ToolItem):
@@ -206,6 +249,11 @@ class Container(ToolItem):
     )
     state: State | None
     status: str | None = Field(description="Docker's own summary, such as 'Up 3 hours'")
+    health: Health | None = Field(
+        description="none, starting, healthy or unhealthy, read from Docker's summary; null where "
+        "it can't be told (a paused or restarting container). The restart count needs a request "
+        "for each container: docker_container has it"
+    )
     created: str | None
     compose_project: str | None
     compose_service: str | None
@@ -252,14 +300,41 @@ def _port_key(item: object) -> tuple[int, str, int] | None:
     return (private, word(item.get("Type")) or "", shown)
 
 
+def _host(value: object) -> str:
+    """Which host address a port is published on, as a key and never shown: every address, in
+    IPv4 (``0.0.0.0``) or IPv6 (``::``), is one; another is itself, in one spelling."""
+    if not isinstance(value, str):
+        return "?"
+    try:
+        address = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return value.strip().casefold() or "?"
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return "*" if address.is_unspecified else str(address)
+
+
 def _ports(value: object) -> list[Port]:
-    """A container's ports, by container port, protocol and published port. Docker doesn't keep
-    the order of its list from one call to the next, so the ports are sorted before the first
+    """A container's ports, by container port, protocol and published port, each once: Docker lists
+    a port published on every address twice, for IPv4 and for IPv6. Ports on different host
+    addresses are one entry with ``bindings`` for how many, and no address. Docker doesn't keep the
+    order of its list from one call to the next, so the ports are sorted before the first
     ``MAX_PORTS`` are taken, and the same ones are shown each time."""
-    keys = (key for key in map(_port_key, _items(value)) if key is not None)
+    hosts: dict[tuple[int, str, int], set[str]] = {}
+    for item in _items(value):
+        key = _port_key(item)
+        if key is not None:
+            found = hosts.setdefault(key, set())
+            if key[2]:
+                found.add(_host(item.get("IP")))
     return [
-        Port(private=private, public=public or None, protocol=protocol or None)
-        for private, protocol, public in heapq.nsmallest(MAX_PORTS, keys)
+        Port(
+            private=private,
+            public=public or None,
+            protocol=protocol or None,
+            bindings=len(hosts[(private, protocol, public)]),
+        )
+        for private, protocol, public in heapq.nsmallest(MAX_PORTS, hosts)
     ]
 
 
@@ -322,6 +397,7 @@ def _image(value: object) -> tuple[str | None, str | None]:
 
 
 def _summary(item: Mapping[str, Any]) -> Container:
+    state = _state(item.get("State"))
     names = _items(item.get("Names"))
     project, service = _compose(item.get("Labels"))
     image, digest = _image(item.get("Image"))
@@ -329,8 +405,9 @@ def _summary(item: Mapping[str, Any]) -> Container:
         name=_name(_primary(names)),
         image=image,
         image_digest=digest,
-        state=_state(item.get("State")),
+        state=state,
         status=text(KIND, "container.status", item.get("Status"), max_length=100),
+        health=_health_of(item, state),
         created=_created(item.get("Created")),
         compose_project=project,
         compose_service=service,
@@ -549,13 +626,72 @@ async def container(context: ToolContext, arguments: ContainerInput) -> Detail:
     return _detail(instance, found)
 
 
+# The most lines one answer is asked for, to make up for blank lines (see :func:`logs`).
+TAIL_LIMIT: Final = 2000
+# The longest time ``since`` may reach back, and the units a duration is written in.
+MAX_SINCE_SECONDS: Final = 366 * 86400
+_UNITS: Final = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+_DURATION: Final = re.compile(r"(?:[0-9]{1,6}[smhdw]){1,6}")
+_TIME: Final = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?"
+    r"(?:[Zz]|[+-][0-9]{2}:[0-9]{2})"
+)
+
+
+def since_seconds(value: str, now: datetime) -> int:
+    """``value``, a duration (``90s``, ``30m``, ``2h``, ``1d``, ``1w``, or several, ``1h30m``) back
+    from ``now`` or an RFC 3339 time with its zone (``2026-12-24T06:00:00Z``), as the whole seconds
+    of Unix time Docker's ``since`` takes. :class:`BadArguments` for anything else, a time that
+    is not past or not after 1970, and a duration of nothing or of more than 366 days. Checked
+    here, before it goes into a request."""
+    if _DURATION.fullmatch(value):
+        seconds = sum(int(n) * _UNITS[u] for n, u in re.findall(r"([0-9]+)([smhdw])", value))
+        if not 0 < seconds <= MAX_SINCE_SECONDS:
+            raise BadArguments("since: a duration is from 1 second to 366 days")
+        return math.floor(now.timestamp()) - seconds
+    if _TIME.fullmatch(value):
+        try:
+            moment = datetime.fromisoformat(value.replace("z", "Z").replace("t", "T"))
+            moved = moment.astimezone(UTC)
+        except (ValueError, OverflowError) as error:
+            raise BadArguments("since: not a time of the day") from error
+        seconds = math.floor(moved.timestamp())
+        if seconds <= 0 or seconds > math.floor(now.timestamp()):
+            raise BadArguments("since: a time after 1970-01-01 and not in the future")
+        return seconds
+    raise BadArguments(
+        "since: a duration such as 90s, 30m, 2h, 1d or 1h30m, or a time with its zone such as "
+        "2026-12-24T06:00:00Z"
+    )
+
+
 class LogsInput(InstanceInput):
     container: str = Field(
         pattern=NAME_PATTERN,
         max_length=128,
         description="The container's name, as listed in the instance's log_containers",
     )
-    lines: int = Field(default=100, ge=1, le=MAX_LINES, description="How many of the last lines")
+    lines: int = Field(
+        default=100,
+        ge=1,
+        le=MAX_LINES,
+        description="How many of the last lines, not counting blank ones, which are left out. "
+        "With since, the last lines Docker holds, of which only those since that time are read",
+    )
+    since: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Only lines from this time on: a duration back from now (90s, 30m, 2h, 1d, "
+        "1h30m; at most 366 days) or a time with its zone (2026-12-24T06:00:00Z)",
+    )
+    contains: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        description="Only the lines of those read whose text, as it is shown here, holds this "
+        "text, in any letter case. A plain text, no pattern. A value that is hidden can't be "
+        "found by it: [REDACTED] can. lines_searched says how many lines were searched",
+    )
 
 
 class LogLine(ToolItem):
@@ -571,13 +707,48 @@ class Logs(ToolOutput):
     container: str
     lines: list[LogLine] = Field(description="Oldest first")
     truncated: bool = Field(description="True if older lines were left out to fit the result")
+    blank_lines_left_out: int = Field(
+        description="Blank lines (nothing but spaces, or nothing that shows) among the lines "
+        "read, back to the oldest one returned or searched, which are not returned"
+    )
+    lines_read: int = Field(description="How many lines Docker's last answer held, blank included")
+    count_reached: bool = Field(
+        description="True if as many lines as asked for were read, blank ones not counted; "
+        "false if the log, or its part since the time asked for, has fewer, or if more than "
+        f"{TAIL_LIMIT} lines had to be read to find them"
+    )
+    older_lines_unread: bool = Field(
+        description="True if Docker may hold older lines that were not read: it gave every line "
+        "it was asked for"
+    )
+    since: str | None = Field(description="The time since was read as, in UTC, to the second")
+    lines_searched: int | None = Field(
+        description="With contains, how many lines were searched: the lines read, blank ones "
+        "not counted. Null without it"
+    )
 
     def text(self) -> str:
-        head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
+        if self.lines_searched is None and self.since is None:
+            head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
+        else:
+            what = "matching " if self.lines_searched is not None else ""
+            head = f"{KIND} {self.instance}: {len(self.lines)} {what}lines of {self.container}"
+            if self.lines_searched is not None:
+                head += f", of {self.lines_searched} searched"
+            if self.since:
+                head += f", since {self.since}"
         if self.truncated:
             head += " (older lines left out)"
+        notes = []
+        if self.blank_lines_left_out:
+            notes.append(f"{self.blank_lines_left_out} blank lines left out")
+        if not self.count_reached and (self.blank_lines_left_out or self.since):
+            notes.append(
+                "fewer lines than asked for: "
+                + ("older ones were not read" if self.older_lines_unread else "the log has no more")
+            )
         body = [f"{ln.time or '?'} {ln.stream or '-'}: {ln.text or ''}" for ln in self.lines]
-        return "\n".join([head, *body])
+        return "\n".join([head, *([f"({'; '.join(notes)})"] if notes else []), *body])
 
 
 _STREAMS: Final[Mapping[int, Literal["stdout", "stderr"]]] = {0: "stdout", 1: "stdout", 2: "stderr"}
@@ -729,7 +900,60 @@ def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:
     return kept, len(kept) < len(lines)
 
 
+def _shown(line: LogLine) -> str:
+    """What a line's text shows: inside its fence, with the fence's escapes undone."""
+    return (
+        unfenced(line.text).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+        if line.text is not None
+        else ""
+    )
+
+
+def _blank(line: LogLine) -> bool:
+    """Whether a line shows nothing: no text, or only spaces after the fence has removed its
+    control and invisible characters. A line that was hidden is ``[REDACTED]``, which is not
+    blank; a line of control characters alone is, since it shows nothing either."""
+    return line.text is None or _shown(line).strip() == ""
+
+
+# A sentinel is what a numbered marker is written as until the call's last step (see
+# :mod:`mcparr.safety.markers`): searched as the marker without a number, which it has in a
+# call that has none.
+_SENTINEL: Final = re.compile(r"\[REDACTED(?:-([A-Z]+)~|\^)[0-9a-f]{8}\]")
+
+
+def _searchable(line: LogLine) -> str:
+    """The text of ``line`` as an assistant reads it, for a search: the masked text, escapes
+    undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
+    shown = _shown(line).removesuffix(TRUNCATION_MARKER)
+    shown = _SENTINEL.sub(lambda m: f"[REDACTED-{m.group(1)}]" if m.group(1) else REDACTED, shown)
+    return shown.casefold()
+
+
+def _wanted(read: int, kept: int, lines: int) -> int:
+    """How many lines to ask for the second time, when ``kept`` of the ``read`` lines of the first
+    answer were not blank and ``lines`` are wanted: as many as the share of blank lines says, a
+    quarter more, within :data:`TAIL_LIMIT`."""
+    ratio = read / max(kept, 1)
+    return min(TAIL_LIMIT, math.ceil(lines * ratio * 1.25))
+
+
+async def _read_lines(
+    client: ServiceClient, name: str, tty: bool, tail: int, since: int | None
+) -> list[LogLine]:
+    query: dict[str, int] = {"tail": tail}
+    if since is not None:
+        query["since"] = since
+    response = await client.send("logs", path={"name": name}, query=query)
+    return await anyio.to_thread.run_sync(parse_logs, response.content, tty, tail)
+
+
 async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
+    """The last ``lines`` lines of a container's log that are not blank. Docker's ``tail`` counts
+    blank lines, so when the answer to ``tail=lines`` holds some and Docker gave every line asked
+    for, one more request asks for as many as the share of blank lines says, within
+    :data:`TAIL_LIMIT`: never a third. What is searched for (``contains``) changes nothing that is
+    asked, and is looked for in the lines as they are shown, masked and cut."""
     instance = choose_instance(context, KIND, arguments.instance)
     options = context.options(instance)
     if not isinstance(options, Options) or arguments.container not in options.log_containers:
@@ -737,6 +961,8 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             f"{KIND} instance {instance!r}: the logs of {arguments.container!r} may not be read; "
             "its administrator can add it to the instance's log_containers"
         )
+    since = None if arguments.since is None else since_seconds(arguments.since, datetime.now(UTC))
+    wanted = arguments.lines
     client = context.client(instance)
     try:
         found = await _inspect(client, arguments.container)
@@ -749,14 +975,48 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             raise UnexpectedAnswer(
                 f"{KIND} instance {instance!r}: the inspection has no TTY setting"
             )
-        response = await client.send(
-            "logs", path={"name": arguments.container}, query={"tail": arguments.lines}
-        )
+        asked = wanted
+        parsed = await _read_lines(client, arguments.container, tty, asked, since)
+        kept = sum(not _blank(line) for line in parsed)
+        if kept < wanted == len(parsed):
+            again = _wanted(len(parsed), kept, wanted)
+            if again > asked:
+                asked = again
+                parsed = await _read_lines(client, arguments.container, tty, asked, since)
     finally:
         await client.aclose()
-    parsed = await anyio.to_thread.run_sync(parse_logs, response.content, tty, arguments.lines)
-    shown, cut = _fit(parsed)
-    return Logs(instance=instance, container=arguments.container, lines=shown, truncated=cut)
+    # The newest ``wanted`` lines that are not blank; the blank ones among them, and the ones
+    # between them and the oldest, are counted and left out.
+    shown_lines: list[LogLine] = []
+    start = len(parsed)
+    for at in range(len(parsed) - 1, -1, -1):
+        if len(shown_lines) == wanted:
+            break
+        start = at
+        if not _blank(parsed[at]):
+            shown_lines.append(parsed[at])
+    shown_lines.reverse()
+    blanks = sum(_blank(line) for line in parsed[start:])
+    searched: int | None = None
+    if arguments.contains is not None:
+        needle = arguments.contains.casefold()
+        searched = len(shown_lines)
+        shown_lines = [line for line in shown_lines if needle in _searchable(line)]
+    fitted, cut = _fit(shown_lines)
+    return Logs(
+        instance=instance,
+        container=arguments.container,
+        lines=fitted,
+        truncated=cut,
+        blank_lines_left_out=blanks,
+        lines_read=len(parsed),
+        count_reached=len(shown_lines) >= wanted if searched is None else searched >= wanted,
+        older_lines_unread=len(parsed) == asked,
+        since=None
+        if since is None
+        else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
+        lines_searched=searched,
+    )
 
 
 TOOLS: Final = (
@@ -764,8 +1024,9 @@ TOOLS: Final = (
         name="docker_containers",
         title="Docker containers",
         description="Every container, running or not, through a read-only socket proxy: each "
-        "one's name, image, state, Docker's status summary, creation time, Compose project and "
-        "service, and ports. Never its environment, command or other labels.",
+        "one's name, image, state, Docker's status summary, health, creation time, Compose project "
+        "and service, and ports. The restart count needs a request for each container: "
+        "docker_container has it. Never its environment, command or other labels.",
         service=KIND,
         input_model=ContainersInput,
         output_model=Containers,
@@ -788,7 +1049,10 @@ TOOLS: Final = (
         name="docker_logs",
         title="Docker logs",
         description="The last lines of a container's log, with times and streams, redacted. "
-        "Only for a container its administrator listed in the instance's log_containers.",
+        "Blank lines are left out and counted, and older lines take their place. since (a "
+        "duration or a time) keeps lines from then on; contains searches the lines read, as "
+        "they are shown, so a hidden value can't be found. Only for a container its "
+        "administrator listed in the instance's log_containers.",
         service=KIND,
         input_model=LogsInput,
         output_model=Logs,

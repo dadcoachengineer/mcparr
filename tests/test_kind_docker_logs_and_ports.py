@@ -1,0 +1,576 @@
+"""Docker's tools: blank log lines, ports once, health, ``since`` and ``contains`` (#477).
+
+The log is served by a fake Docker that answers ``tail`` and ``since`` as the Engine does (moby
+daemon/logger/loggerutils/logfile.go: the last ``tail`` lines first, then only those from the first
+one at or after ``since``), so the requests a call makes are the ones counted here.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import call
+from test_kind_docker import ALLOWED, LIST, LOGS, frame, inspection, summary
+
+from mcparr.kinds import docker as dk
+from mcparr.kinds.docker import DOCKER, REQUESTS
+from mcparr.safety import markers
+from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.tools.registry import BadArguments
+
+pytestmark = pytest.mark.anyio
+
+ANY_V4 = "0.0.0.0"  # noqa: S104 - what Docker writes for a port on every IPv4 address
+FENCE = "<<untrusted:docker.log.line>>"
+CLOSE = "<</>>"
+
+
+def stamp(index: int) -> str:
+    moment = datetime(2026, 12, 24, 6, 0, 0, tzinfo=UTC) + timedelta(minutes=index)
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+class Engine:
+    """A container's log, which answers ``tail`` and ``since`` and keeps the requests it saw."""
+
+    def __init__(self, texts: list[str]) -> None:
+        self.rows = [(stamp(i), text) for i, text in enumerate(texts)]
+        self.tails: list[str] = []
+        self.queries: list[dict[str, str]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        query = dict(request.url.params)
+        self.queries.append(query)
+        self.tails.append(query["tail"])
+        rows = self.rows if query["tail"] == "all" else self.rows[-int(query["tail"]) :]
+        if "since" in query:
+            floor = int(query["since"])
+            rows = [r for r in rows if datetime.fromisoformat(r[0]).timestamp() >= floor]
+        body = "".join(f"{when} {text}\n" for when, text in rows)
+        return httpx.Response(200, content=frame(1, body.encode()))
+
+
+async def logs(
+    texts: list[str], arguments: dict[str, Any] | None = None, *, engine: Engine | None = None
+) -> tuple[dk.Logs, Engine]:
+    engine = engine or Engine(texts)
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(), LOGS: engine},
+        {"container": "web", **(arguments or {})},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    return output, engine
+
+
+def shown(output: dk.Logs) -> list[str]:
+    return [str(ln.text).removeprefix(FENCE).removesuffix(CLOSE) for ln in output.lines]
+
+
+# --- blank lines ----------------------------------------------------------------------------------
+
+
+async def test_blank_lines_are_left_out_counted_and_made_up_by_one_more_request() -> None:
+    texts = [f"line {i}" if i % 2 else "" for i in range(400)]  # every other line is blank
+    output, engine = await logs(texts, {"lines": 100})
+    assert shown(output) == [f"line {i}" for i in range(201, 400, 2)]
+    assert len(output.lines) == 100
+    # 100 lines asked for, 50 of them blank: ask for 250, as the share says, and never a third.
+    assert engine.tails == ["100", "250"]
+    assert output.lines_read == 250
+    assert output.blank_lines_left_out == 99  # from the oldest line returned on
+    assert output.count_reached
+    assert output.older_lines_unread
+    assert "blank lines left out" in output.text()
+
+
+async def test_a_log_with_no_blank_line_is_read_once_and_answers_as_before() -> None:
+    texts = [f"line {i}" for i in range(300)]
+    output, engine = await logs(texts, {"lines": 100})
+    assert engine.tails == ["100"]
+    assert output.blank_lines_left_out == 0
+    assert output.count_reached
+    assert output.text().startswith("docker main: the last 100 lines of web\n")
+    assert "left out" not in output.text()
+
+
+async def test_a_log_that_has_no_more_lines_is_not_asked_again() -> None:
+    texts = ["", "one", "", "two"]
+    output, engine = await logs(texts, {"lines": 100})
+    assert engine.tails == ["100"]
+    assert shown(output) == ["one", "two"]
+    assert (output.blank_lines_left_out, output.lines_read) == (2, 4)
+    assert not output.count_reached
+    assert not output.older_lines_unread
+    assert "the log has no more" in output.text()
+
+
+async def test_the_second_request_stays_within_the_fixed_limit_and_says_the_count_is_short() -> (
+    None
+):
+    texts = [("line" if i % 40 == 0 else "") for i in range(5000)]  # one line in forty has text
+    output, engine = await logs(texts, {"lines": 100})
+    assert engine.tails == ["100", str(dk.TAIL_LIMIT)]
+    assert len(output.lines) == dk.TAIL_LIMIT // 40
+    assert not output.count_reached
+    assert output.older_lines_unread
+    assert output.lines_read == dk.TAIL_LIMIT
+    assert "older ones were not read" in output.text()
+
+
+@pytest.mark.parametrize(
+    "blank",
+    ["", "   ", "\t", "\x1b\x07", "\u200b", " \u00a0 "[:1] * 2],
+)
+async def test_a_line_that_shows_nothing_is_blank(blank: str) -> None:
+    output, _ = await logs(["one", blank, "two"], {"lines": 3})
+    assert shown(output) == ["one", "two"]
+    assert output.blank_lines_left_out == 1
+
+
+@pytest.mark.parametrize("text", ["\x1b[0m", ".", "0", "[REDACTED]"])
+async def test_a_line_that_shows_something_is_not_blank(text: str) -> None:
+    output, _ = await logs(["one", text, "two"], {"lines": 3})
+    assert len(output.lines) == 3
+    assert output.blank_lines_left_out == 0
+
+
+async def test_a_line_that_is_only_a_hidden_value_is_not_blank() -> None:
+    secret = "Zq7-fake-password-0000"
+    with holding(HeldSecrets([secret])):
+        output, _ = await logs(["one", secret, "two"], {"lines": 3})
+    assert shown(output) == ["one", "[REDACTED]", "two"]
+    assert output.blank_lines_left_out == 0
+
+
+# --- ports ----------------------------------------------------------------------------------------
+
+
+def port(ip: str | None, private: int = 80, public: int | None = 8080) -> dict[str, Any]:
+    found: dict[str, Any] = {"PrivatePort": private, "Type": "tcp"}
+    if ip is not None:
+        found["IP"] = ip
+    if public is not None:
+        found["PublicPort"] = public
+    return found
+
+
+async def ports_of(*entries: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    listed = [summary("web", "running", Ports=list(entries))]
+    output, _ = await call(DOCKER, "docker_containers", {LIST: listed})
+    assert isinstance(output, dk.Containers)
+    dump = json.dumps(output.model_dump())
+    return [p.model_dump() for p in output.containers[0].ports], dump + output.text()
+
+
+async def test_the_ipv4_and_ipv6_binding_of_one_port_are_one_entry() -> None:
+    ports, _ = await ports_of(port(ANY_V4), port("::"))
+    assert ports == [{"private": 80, "public": 8080, "protocol": "tcp", "bindings": 1}]
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [port(ANY_V4), port(ANY_V4)],
+        [port("::ffff:0.0.0.0"), port("::")],
+        [port("::ffff:192.0.2.10"), port("192.0.2.10")],
+        [port(None), port("")],
+        [port("192.0.2.10"), port("192.0.2.10")],
+        [port("2001:db8::1"), port("2001:0db8:0:0:0:0:0:1")],
+    ],
+)
+async def test_one_host_address_in_any_spelling_is_one_binding(entries: list[Any]) -> None:
+    ports, _ = await ports_of(*entries)
+    assert [(p["public"], p["bindings"]) for p in ports] == [(8080, 1)]
+
+
+async def test_two_host_addresses_for_one_port_are_counted_and_named_nowhere() -> None:
+    ports, out = await ports_of(
+        port("192.0.2.10"), port("127.0.0.1"), port("2001:db8::1"), port(ANY_V4)
+    )
+    assert [(p["private"], p["public"], p["bindings"]) for p in ports] == [(80, 8080, 4)]
+    for hidden in ("192.0.2.10", "127.0.0.1", "2001:db8::1", ANY_V4):
+        assert hidden not in out
+
+
+async def test_ports_that_differ_in_the_published_port_or_the_protocol_stay_apart() -> None:
+    udp = port(ANY_V4) | {"Type": "udp"}
+    ports, _ = await ports_of(
+        port(ANY_V4), port("::"), port(ANY_V4, public=8081), udp, port(None, public=None)
+    )
+    assert [(p["private"], p["public"], p["protocol"], p["bindings"]) for p in ports] == [
+        (80, None, "tcp", 0),
+        (80, 8080, "tcp", 1),
+        (80, 8081, "tcp", 1),
+        (80, 8080, "udp", 1),
+    ]
+
+
+async def test_the_cap_on_ports_counts_each_port_once() -> None:
+    entries = [
+        port(ip, private=1000 + n, public=2000 + n) for n in range(60) for ip in (ANY_V4, "::")
+    ]
+    ports, _ = await ports_of(*entries)
+    assert len(ports) == dk.MAX_PORTS
+    assert ports[-1]["private"] == 1000 + dk.MAX_PORTS - 1
+
+
+# --- health ---------------------------------------------------------------------------------------
+
+
+async def health_of(**extra: Any) -> str | None:
+    output, _ = await call(
+        DOCKER, "docker_containers", {LIST: [summary("web", "running", **extra)]}
+    )
+    assert isinstance(output, dk.Containers)
+    return output.containers[0].health
+
+
+@pytest.mark.parametrize(
+    ("state", "status", "health"),
+    [
+        # moby container/state.go State.String and Health.String, v27.5.1 and docker-v29.10.2.
+        ("running", "Up 3 hours (healthy)", "healthy"),
+        ("running", "Up 2 minutes (unhealthy)", "unhealthy"),
+        ("running", "Up 5 seconds (health: starting)", "starting"),
+        ("running", "Up About an hour (healthy)", "healthy"),
+        ("running", "Up Less than a second (health: starting)", "starting"),
+        ("running", "Up 3 hours", "none"),
+        ("running", "Up 3 days", "none"),
+        ("paused", "Up 3 hours (Paused)", None),
+        ("restarting", "Restarting (1) 5 seconds ago", None),
+        ("exited", "Exited (1) 2 hours ago", "none"),
+        ("created", "Created", "none"),
+        ("dead", "Dead", "none"),
+        # Not Docker's text: no answer rather than a guess.
+        ("running", "Up 3 hours (healthy) (healthy)", None),
+        ("running", "Up 3 hours (health: ok)", None),
+        ("running", "healthy", None),
+        ("running", None, None),
+    ],
+)
+async def test_health_is_read_from_the_status_text(
+    state: str, status: str | None, health: str | None
+) -> None:
+    assert await health_of(State=state, Status=status) == health
+
+
+@pytest.mark.parametrize("own", ["none", "starting", "healthy", "unhealthy"])
+async def test_health_is_read_from_its_own_field_where_the_api_has_it(own: str) -> None:
+    # Added in API 1.52; it wins over the text, and covers a paused container.
+    assert (
+        await health_of(State="paused", Status="Up 3 hours (Paused)", Health={"Status": own}) == own
+    )
+    assert await health_of(State="running", Status="Up 3 hours", Health={"Status": own}) == own
+
+
+@pytest.mark.parametrize("own", [{"Status": "fine"}, {"Status": 3}, {}, "healthy"])
+async def test_a_health_field_that_is_not_docker_s_is_unknown(own: Any) -> None:
+    got = await health_of(State="running", Status="Up 3 hours (healthy)", Health=own)
+    assert got == (None if isinstance(own, dict) else "healthy")
+
+
+def test_the_description_points_to_docker_container_for_the_restart_count() -> None:
+    tool = next(t for t in DOCKER.tools if t.name == "docker_containers")
+    assert "docker_container has it" in tool.description
+    assert "restart" in tool.description
+
+
+# --- since ----------------------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+EPOCH = int(NOW.timestamp())
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        ("90s", EPOCH - 90),
+        ("30m", EPOCH - 1800),
+        ("2h", EPOCH - 7200),
+        ("1d", EPOCH - 86400),
+        ("1w", EPOCH - 604800),
+        ("1h30m", EPOCH - 5400),
+        ("366d", EPOCH - 366 * 86400),
+        ("2026-12-24T06:00:00Z", EPOCH - 6 * 3600),
+        ("2026-12-24t06:00:00z", EPOCH - 6 * 3600),
+        ("2026-12-24 06:00:00Z", EPOCH - 6 * 3600),
+        ("2026-12-24T01:00:00-05:00", EPOCH - 6 * 3600),
+        ("2026-12-24T06:00:00.9Z", EPOCH - 6 * 3600),
+        ("2026-12-24T12:00:00Z", EPOCH),
+    ],
+)
+def test_since_is_a_duration_or_a_time_in_whole_seconds(value: str, seconds: int) -> None:
+    assert dk.since_seconds(value, NOW) == seconds
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "0s",
+        "0d",
+        "367d",
+        "99999d",
+        "1h1h1h1h1h1h1h",
+        "-5m",
+        "5",
+        "5 m",
+        "1.5h",
+        "1y",
+        "h",
+        "1700000000",
+        "yesterday",
+        "now",
+        "06:00",
+        "2026-12-24",
+        "2026-12-24T06:00:00",
+        "2026-12-24T06:00:00+0100",
+        "2026-13-24T06:00:00Z",
+        "2026-12-24T25:00:00Z",
+        "2026-12-24T12:00:01Z",
+        "2027-01-01T00:00:00Z",
+        "1969-12-31T23:59:59Z",
+        "1970-01-01T00:00:00Z",
+        "0001-01-01T00:00:00Z",
+        "9999-12-31T23:59:59Z",
+        "2026-12-24T06:00:00Z&follow=true",
+        "1h\n",
+        "1h ",
+        "1h&until=1",
+        "\uff11h",
+        "2026-12-24T06:00:00Z\n",
+    ],
+)
+def test_a_since_that_is_not_one_is_refused(value: str) -> None:
+    with pytest.raises(BadArguments):
+        dk.since_seconds(value, NOW)
+
+
+async def test_since_goes_into_the_request_as_whole_seconds_beside_tail() -> None:
+    now = int(datetime.now(UTC).timestamp())
+    output, engine = await logs([f"line {i}" for i in range(10)], {"since": "1h", "lines": 7})
+    [query] = engine.queries
+    assert set(query) == {"stdout", "stderr", "timestamps", "tail", "since"}
+    assert query["tail"] == "7"
+    assert query["since"].isdigit()
+    assert abs(int(query["since"]) - (now - 3600)) <= 5
+    assert output.since is not None
+    assert output.since.endswith("Z")
+    assert "since " in output.text()
+
+
+async def test_without_since_none_is_sent() -> None:
+    _, engine = await logs(["one"])
+    assert set(engine.queries[0]) == {"stdout", "stderr", "timestamps", "tail"}
+
+
+async def test_since_filters_the_last_lines_as_docker_does() -> None:
+    # 10 lines, one a minute from 06:00. tail=4 takes 06:06 to 06:09, and since 06:08 keeps two.
+    output, engine = await logs(
+        [f"line {i}" for i in range(10)], {"since": "2026-12-24T06:08:00Z", "lines": 4}
+    )
+    assert shown(output) == ["line 8", "line 9"]
+    assert output.since == "2026-12-24T06:08:00Z"
+    assert not output.count_reached  # fewer than 4 since that time
+    assert not output.older_lines_unread
+    assert "since 2026-12-24T06:08:00Z" in output.text()
+    assert "the log has no more" in output.text()
+    assert engine.tails == ["4"]
+
+
+async def test_since_with_blank_lines_asks_again_with_since_too() -> None:
+    texts = [f"line {i}" if i % 2 else "" for i in range(200)]
+    output, engine = await logs(texts, {"since": "2026-12-24T06:00:00Z", "lines": 50})
+    assert engine.tails == ["50", "125"]
+    assert [q["since"] for q in engine.queries] == [
+        str(int(datetime(2026, 12, 24, 6, tzinfo=UTC).timestamp()))
+    ] * 2
+    assert len(output.lines) == 50
+
+
+@pytest.mark.parametrize("bad", ["until", "yesterday", "5", "1h&follow=true"])
+async def test_a_bad_since_fails_before_any_request(bad: str) -> None:
+    engine = Engine(["one"])
+    seen: list[str] = []
+
+    def inspected(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(200, json=inspection())
+
+    with pytest.raises(BadArguments):
+        await call(
+            DOCKER,
+            "docker_logs",
+            {"/containers/web/json": inspected, LOGS: engine},
+            {"container": "web", "since": bad},
+            options=ALLOWED,
+        )
+    assert seen == []
+    assert engine.queries == []
+
+
+def test_the_request_list_allows_since_and_nothing_more() -> None:
+    base = "http://192.0.2.10:2375/containers/web/logs?stdout=true&stderr=true&timestamps=true"
+    REQUESTS.match(httpx.Request("GET", f"{base}&tail=5&since=1766556000"))
+    for extra in ("until=1", "follow=true", "details=true", "since=1&since=2&x=1"):
+        with pytest.raises(Exception, match="not on the request list"):
+            REQUESTS.match(httpx.Request("GET", f"{base}&tail=5&{extra}"))
+
+
+# --- contains -------------------------------------------------------------------------------------
+
+SECRET = "Zq7-fake-password-0000"
+CONTAINS_LOG = [
+    "[Info] Sync started",
+    "[Error] Login failed for user mcparr from 192.0.2.50",
+    "[Info] Fetch <GetTorrents> done",
+    "[Warn] Disk at 91% & rising",
+    "",
+    f"[Error] Bad password {SECRET}",
+    "[Info] Sync finished",
+]
+
+
+async def found(arguments: dict[str, Any], texts: list[str] | None = None) -> dk.Logs:
+    output, _ = await logs(texts or CONTAINS_LOG, {"lines": 100, **arguments})
+    return output
+
+
+@pytest.mark.parametrize(
+    ("needle", "expected"),
+    [
+        ("sync", ["[Info] Sync started", "[Info] Sync FINISHED".replace("FINISHED", "finished")]),
+        ("SYNC STARTED", ["[Info] Sync started"]),
+        ("<gettorrents>", ["[Info] Fetch &lt;GetTorrents&gt; done"]),
+        ("& rising", ["[Warn] Disk at 91% &amp; rising"]),
+        ("91%", ["[Warn] Disk at 91% &amp; rising"]),
+        ("nothing like it", []),
+        ("[REDACTED]", ["[Error] Bad password [REDACTED]"]),
+        ("[redacted-ip]", ["[Error] Login failed for user mcparr from [REDACTED-IP]"]),
+    ],
+)
+async def test_contains_is_a_plain_text_in_any_letter_case_over_the_text_as_shown(
+    needle: str, expected: list[str]
+) -> None:
+    with holding(HeldSecrets([SECRET])):
+        output = await found({"contains": needle})
+    assert shown(output) == expected
+    assert output.lines_searched == 6  # the blank line is not searched
+    assert output.blank_lines_left_out == 1
+
+
+async def test_contains_is_not_a_pattern() -> None:
+    for needle in (".*", "^\\[Info", "(Sync|Fetch)", "[A-Z]+", "\\d"):
+        assert (await found({"contains": needle})).lines == []
+
+
+async def test_without_contains_nothing_is_searched() -> None:
+    output = await found({})
+    assert output.lines_searched is None
+    assert len(output.lines) == 6
+
+
+async def test_contains_searches_the_lines_read_and_says_how_many() -> None:
+    texts = [f"line {i} {'needle' if i == 3 else ''}".strip() for i in range(300)]
+    output = await found({"contains": "needle", "lines": 50}, texts)
+    assert output.lines == []  # line 3 is not among the last 50
+    assert output.lines_searched == 50
+    assert "of 50 searched" in output.text()
+    output = await found({"contains": "needle", "lines": 500}, texts)
+    assert [ln.text for ln in output.lines] == [f"{FENCE}line 3 needle{CLOSE}"]
+    assert output.lines_searched == 300
+
+
+async def test_contains_changes_no_request() -> None:
+    texts = [f"line {i}" if i % 2 else "" for i in range(400)]
+    with_search, engine_a = await logs(texts, {"lines": 100, "contains": "line 3"})
+    without, engine_b = await logs(texts, {"lines": 100})
+    assert engine_a.queries == engine_b.queries
+    assert (with_search.lines_read, with_search.blank_lines_left_out) == (
+        without.lines_read,
+        without.blank_lines_left_out,
+    )
+    assert with_search.lines_searched == len(without.lines)
+
+
+async def test_the_cut_notice_and_a_marker_s_number_are_not_searched() -> None:
+    long = "x" * 600
+    output = await found({"contains": "truncated"}, [long, "a truncated line"])
+    assert shown(output) == ["a truncated line"]
+    texts = ["from 192.0.2.50", "from 198.51.100.7"]
+    with markers.numbering(markers.Table()):
+        output, _ = await logs(texts, {"contains": "[redacted-ip]"})
+        both = [ln.text for ln in output.lines]
+        assert len(both) == 2
+        for needle in ("~", "[redacted-ip~", "-1]"):
+            none, _ = await logs(texts, {"contains": needle})
+            assert none.lines == []
+
+
+# The point of the search: what is hidden is not found, in whole or in pieces, and nothing in the
+# answer (lines, counts, times) tells whether it is there. Two logs that read the same once masked
+# are searched: one holds a value that is hidden, the other has the marker that stands for it.
+HIDDEN = [
+    (SECRET, "[REDACTED]", HeldSecrets([SECRET])),
+    ("192.0.2.50", "[REDACTED-IP]", None),
+    ("198.51.100.7", "[REDACTED-IP]", None),
+]
+
+
+def pieces(value: str) -> list[str]:
+    return sorted({value[i : i + n] for n in range(1, 9) for i in range(len(value) - n + 1)})
+
+
+def world(text: str, held: HeldSecrets | None) -> Callable[[dict[str, Any]], Any]:
+    texts = ["start", f"user logged in from {text} ok", "", "end"]
+
+    async def run(arguments: dict[str, Any]) -> dk.Logs:
+        if held is None:
+            output, _ = await logs(texts, arguments)
+        else:
+            with holding(held):
+                output, _ = await logs(texts, arguments)
+        return output
+
+    return run
+
+
+@pytest.mark.parametrize(("value", "marker", "held"), HIDDEN)
+async def test_a_hidden_value_is_not_found_whole_or_in_pieces_and_nothing_tells_it_is_there(
+    value: str, marker: str, held: HeldSecrets | None
+) -> None:
+    hidden = world(value, held)
+    plain = world(marker, None)
+    tried = [value, value.lower(), value.upper(), *pieces(value)]
+    for needle in tried:
+        a = await hidden({"contains": needle, "lines": 100})
+        b = await plain({"contains": needle, "lines": 100})
+        # The same answer, whole: lines, texts, counts, times, and the text a person reads.
+        assert a.model_dump() == b.model_dump(), needle
+        assert a.text() == b.text(), needle
+        # And a piece of the value finds a line only where the text shown holds the piece.
+        for line in a.lines:
+            assert needle.casefold() in str(line.text).casefold()
+        assert all(value not in str(ln.text) for ln in a.lines)
+
+
+async def test_a_hidden_value_searched_for_whole_finds_nothing_in_a_log_that_holds_it() -> None:
+    output, _ = await logs(
+        ["login by hunter2-fake-password"], {"contains": "hunter2-fake-password", "lines": 5}
+    )
+    # Not held, so shown: what is shown can be found.
+    assert len(output.lines) == 1
+    with holding(HeldSecrets(["hunter2-fake-password"])):
+        hidden, _ = await logs(
+            ["login by hunter2-fake-password"], {"contains": "hunter2-fake-password", "lines": 5}
+        )
+    assert hidden.lines == []
+    assert hidden.lines_searched == 1

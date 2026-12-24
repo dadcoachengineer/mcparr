@@ -144,7 +144,7 @@ def test_the_request_list_is_four_reads() -> None:
             "GET",
             "/containers/{name}/logs",
             {"stdout": "true", "stderr": "true", "timestamps": "true"},
-            frozenset({"tail"}),
+            frozenset({"tail", "since"}),
         ),
     ]
 
@@ -152,6 +152,7 @@ def test_the_request_list_is_four_reads() -> None:
 @pytest.mark.parametrize(
     "target",
     [
+        "/containers/web/logs?stdout=true&stderr=true&timestamps=true&tail=5&until=1",
         "/containers/web/logs?stdout=true&stderr=true&timestamps=true&tail=5&follow=true",
         "/containers/web/logs?stdout=true&stderr=true&tail=5",
         "/containers/web/archive?path=/etc",  # a file from the container
@@ -264,8 +265,8 @@ async def test_containers_are_listed_by_name_without_secrets() -> None:
     assert web.created == "2025-12-16T10:13:20Z"
     assert web.compose_project == "<<untrusted:docker.compose.project>>media<</>>"
     assert [p.model_dump() for p in web.ports] == [
-        {"private": 8080, "public": 18080, "protocol": "tcp"},
-        {"private": 9090, "public": None, "protocol": "udp"},
+        {"private": 8080, "public": 18080, "protocol": "tcp", "bindings": 1},
+        {"private": 9090, "public": None, "protocol": "udp", "bindings": 0},
     ]
     assert output.counts == {"running": 2, "exited": 1}
     out = dumped(output) + output.text()
@@ -297,7 +298,7 @@ async def test_odd_containers_are_kept_with_unknown_fields() -> None:
     first, second = output.containers
     assert (first.name, first.state, first.created, first.ports) == (None, None, None, [])
     assert [p.model_dump() for p in second.ports] == [
-        {"private": 80, "public": None, "protocol": None}
+        {"private": 80, "public": None, "protocol": None, "bindings": 0}
     ]
 
 
@@ -628,7 +629,9 @@ async def test_a_flood_of_lines_builds_only_those_asked_for(
         options=ALLOWED,
     )
     assert isinstance(output, dk.Logs)
-    assert built[0] <= 3
+    # The first answer is read for 3 lines, and a second, at most once, for as many as the blank
+    # lines among them say (never more than the bounds of ``_wanted``).
+    assert built[0] <= 3 + dk._wanted(3, 0, 3)
     assert len(output.lines) <= 3
     assert output.lines[-1].text == "<<untrusted:docker.log.line>>last<</>>"
 
