@@ -208,13 +208,13 @@ async def test_an_app_that_works_stays_ok_and_says_what_its_tool_lacks() -> None
 async def test_the_note_is_no_warning_of_the_app_and_no_message() -> None:
     output, _ = await health([calibre()])
     text = output.text()
-    assert text.startswith("1 of 1 instances healthy; ")
+    # The first line is the one of an app with nothing missing: a note is no reason to worry.
+    assert text.splitlines()[0] == "1 of 1 instances healthy; 0 health messages"
     assert "reporting warnings" not in text
     assert "not fully checked" not in text
     assert output.messages == []
     assert "calibreweb books: ok" in text
     assert "  not set up: calibreweb_ingest cannot be used until" in text
-    assert "needs an option set" not in text.splitlines()[0]
     assert "switch the tool off" in text
 
 
@@ -250,8 +250,7 @@ async def test_two_instances_each_have_their_own_note() -> None:
     output, _ = await health([calibre("a"), docker("b"), calibre("c", ingest_folder="/x")])
     by_name = {i.instance: [n.tool for n in i.incomplete] for i in output.instances}
     assert by_name == {"a": ["calibreweb_ingest"], "b": ["docker_logs"], "c": []}
-    assert "needs an option set" not in output.text().splitlines()[0]
-    assert output.text().splitlines()[0].startswith("0 of 3 instances healthy") or True
+    assert output.text().splitlines()[0] == "3 of 3 instances healthy; 0 health messages"
 
 
 async def test_the_note_is_in_the_structured_result_and_the_description_says_so() -> None:
