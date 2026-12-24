@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **MCParr stops within Docker's 10 seconds
+  ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
+  a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
+  killed it. Now an open request is cut off 3 seconds after the signal, a request to `/mcp` whose
+  body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
+  done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
+  line. The log export saves its place also for a batch a stop cut short.
 - **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
   Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
   are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with

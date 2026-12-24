@@ -178,6 +178,20 @@ An `MCPARR_BIND` that isn't an IP address stops startup. A port already in use e
 and exit code 2. The log removes IP addresses, so its startup line says in words which addresses the
 server listens on, and where that setting came from (#12).
 
+## Stopping
+
+MCParr ends by itself within about 7 seconds of SIGTERM, which is before the 10 seconds that
+`docker stop` waits. A request still open after 3 seconds is cut off, and a stop that is not done
+after 7 seconds ends the process. When something had to be cut off, the log has one line that
+starts `stop cut something off` and says what kind of thing it was. It never holds what a client
+sent. When the process is ended after 7 seconds, the line is written on a best-effort basis and
+may be missing, if the log itself is what was stuck (#449).
+
+A POST to `/mcp` has 30 seconds, counted from when it began, to send its whole body, however
+slowly the client sends it; after that it gets a 408. An MCP request is one small JSON message, so a
+client that works needs a fraction of a second, and one that takes 30 seconds is stalled. The limit
+is also what lets a stop end when a client has stopped sending.
+
 ## Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
