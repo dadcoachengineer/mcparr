@@ -216,7 +216,7 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
     });
   });
   await logIn(page);
-  await page.getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Activity" }).click();
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
   await expect(page.getByText("<img src=x onerror=", { exact: false })).toBeVisible();
   await expect(page.locator("main img")).toHaveCount(0);

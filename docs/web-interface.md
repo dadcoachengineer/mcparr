@@ -30,9 +30,72 @@ trusted proxy. Without that setting the header is ignored, because any client ca
 Refused logins are written to MCParr's log at most once a minute, with a count of the ones in
 between (#12).
 
+## Home
+
+**Home** is the first page and the one that opens after signing in. The address of the old Status
+page, `#/system/status`, opens it too: Home took in its health messages and its version, running
+since and data directory, so Status is gone from the sidebar.
+
+- **A row of figures** at the top: the apps that answer, the warnings and from which apps, the calls
+  of the last 24 hours and how many failed, and the tools that are on. A figure that needs attention
+  has a warning-colored edge and says why in words; the others stay plain. Each leads to its page.
+- **Needs attention** lists one row for each problem: MCParr's own health messages, an app that
+  can't be reached, refused its login or has an address not yet confirmed, and the warnings an app
+  gives of itself. Each row has the severity, the app, a short name for the check, the sentence, and
+  a link to the page where it is fixed. The section is gone when there is nothing.
+- **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
+  app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login
+  refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
+  its answer is still on the way. A state is a word, an icon and a color, never a color alone.
+- **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
+  whether a token is set, and the button that makes one. A new token is shown once, and replacing
+  one asks first, because every client stops working until it has the new one. It is made here and
+  not on General, which links to it. The commands for Claude Code, Claude Desktop and other clients
+  are those of the README, with `<token>` in place of a token MCParr can't show, and the new token
+  in its place for as long as the page shows it.
+- **What was it asked lately** counts the calls and failed calls of the last 24 hours, names the
+  last clients seen and lists the latest failures with their reason.
+- **What may it see** says how many tools are on and which apps show more than their defaults.
+- **System** has the version, how long MCParr has run, the state of log export and the data
+  directory.
+
+On an install with no app, Home shows three first steps instead of the figures and the table: add
+an app, make a token, connect an assistant. The page is there at once, and the states fill in.
+
+**The states of the apps** come from one route, `GET /api/v1/states`, that Home and Instances both
+read. It sends the probes of `stack_health` (never the app's own connection test) through the same
+clients, confirmed addresses and login gate as a tool call, so an address that isn't confirmed gets
+no credential, and a login an app rejected is not sent again. The answer is kept for 60 seconds and
+shared: pages that ask meanwhile get it, askers who come while a run is under way wait for that run,
+and **Refresh** (`?refresh=1`) asks anew, unless a run began less than 5 seconds ago. Nothing is
+sent unless someone asks. A request waits at most 3 seconds, then answers with `checking` for the
+apps that haven't answered, and the page asks again; the run goes on without the request that began
+it. The answer holds `complete`, `checked_at`, one row for each instance (`state`, `version`, `ms`,
+`detail`, the app's name, icon and group) and `warnings`, a list that may be empty, for the apps'
+own warnings (#450). A row's `detail` is masked as the application log is.
+
+`GET /api/v1/home` holds the rest of what Home shows. It is made from MCParr's own data and sends no
+request to an app.
+
+**Apps' names and icons.** Every page names an app as the app picker does (`Calibre-Web`, not
+`calibreweb`), from one list on the server (`KIND_LABELS`). The same list names a neutral icon for
+each app, from the Lucide set, saying what it does. No brand's logo is used; an app with no icon
+gets a plain box.
+
 ## Instances
 
 The Instances page edits `config.yaml` and the credential file for you.
+
+- **Cards** are sorted by name, without regard to case and with numbers in their natural order
+  (`radarr2` before `radarr10`). That is the page's order, not `config.yaml`'s. Each card has the
+  app's icon, its name, the app's proper name where that says more than the name does, its address
+  (or *Reads files* for an app that has none), its state in words and its version. The states are
+  those of Home, from the same kept answer, so opening the page sends no request of its own. From 12
+  instances on there is a search box.
+- **A name** has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending with
+  a letter or a digit. The form says so under the field. A name that doesn't fit is refused in those
+  words (not as a pattern), the field is marked, and the nearest allowed name (`Radarr 4K` gives
+  `radarr-4k`) is offered to take or leave. The words and the suggestion come from the server.
 
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
@@ -209,8 +272,9 @@ numbers.
 
 ## Settings
 
-**General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,
-and changes the administrator's login. Only changing the username or the password asks for your
+**General** edits the `server` section of `config.yaml` and changes the administrator's login. The
+HTTP transport's bearer token is made on Home. A page with unsaved changes asks before it is left
+by a link, the back button or a reload. Only changing the username or the password asks for your
 password again. Every other change applies when you save it, except replacing a bearer token that
 is already set: that asks once more in place, with no password, since it disconnects every client.
 

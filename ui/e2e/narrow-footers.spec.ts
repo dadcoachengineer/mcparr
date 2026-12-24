@@ -95,7 +95,7 @@ for (const width of WIDTHS) {
 
     test("a log destination's footer stays inside its dialog", async ({ page }) => {
       await logIn(page);
-      await page.getByRole("link", { name: "Logging" }).click();
+      await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logging" }).click();
       await page.getByRole("button", { name: "Add destination" }).click();
       const form = page.getByRole("dialog");
       await form.getByLabel("Name", { exact: true }).fill("narrow");
@@ -116,9 +116,9 @@ for (const width of WIDTHS) {
     test("Masking and Lookup keep their buttons on the screen", async ({ page }) => {
       await logIn(page);
       for (const name of ["Masking", "Lookup"]) {
-        await page.getByRole("link", { name }).click();
+        await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name }).click();
         await expect(page.getByRole("heading", { name })).toBeAttached();
-        await page.getByRole("link", { name }).waitFor();
+        await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name }).waitFor();
         expect(await strays(page.locator("main"), page.locator("body"))).toEqual([]);
         await noSidewaysScroll(page);
       }

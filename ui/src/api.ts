@@ -4,12 +4,23 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter: number | null;
+  // The form field a refusal is about, and a value the server offers in its place (#463).
+  readonly field: string | null;
+  readonly suggestion: string | null;
 
-  constructor(status: number, message: string, retryAfter: number | null) {
+  constructor(
+    status: number,
+    message: string,
+    retryAfter: number | null,
+    field: string | null = null,
+    suggestion: string | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
+    this.field = field;
+    this.suggestion = suggestion;
   }
 }
 
@@ -104,7 +115,16 @@ async function request<T>(method: Method, path: string, body?: object): Promise<
       csrfToken = null;
       signedOut?.();
     }
-    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null);
+    const body = (data ?? {}) as Record<string, unknown>;
+    const named = (key: string): string | null =>
+      typeof body[key] === "string" ? body[key] : null;
+    throw new ApiError(
+      response.status,
+      message,
+      Number.isFinite(retry) && retry > 0 ? retry : null,
+      named("field"),
+      named("suggestion"),
+    );
   }
   return data as T;
 }
@@ -163,6 +183,81 @@ export function systemLogs(level: LogLevel, before: number | null): Promise<LogP
   return request<LogPage>("GET", `system/logs?${query.toString()}`);
 }
 
+// --- Home and the state of each instance (#460, #462).
+
+export type StateName =
+  | "ok"
+  | "unreachable"
+  | "refused"
+  | "error"
+  | "not_confirmed"
+  | "disabled"
+  | "files"
+  | "checking";
+
+export interface StateRow {
+  instance: string;
+  kind: string;
+  app: string;
+  // A neutral icon's name from the server's one list of apps; the interface draws a box for a
+  // name it does not know.
+  icon: string;
+  group: string;
+  group_rank: number;
+  state: StateName;
+  version: string | null;
+  detail: string | null;
+  // How long the app took to answer, in milliseconds; null where nothing was sent.
+  ms: number | null;
+}
+
+// A warning an app gives of itself (#450): the app it is about, a short name for the check, and
+// the sentence. The list may be empty.
+export interface AppWarning {
+  instance: string | null;
+  check: string;
+  severity: "warning" | "error";
+  message: string;
+}
+
+export interface States {
+  // False while some apps have not answered yet: ask again in a moment.
+  complete: boolean;
+  checked_at: number | null;
+  instances: StateRow[];
+  warnings: AppWarning[];
+}
+
+export function states(refresh: boolean): Promise<States> {
+  return request<States>("GET", refresh ? "states?refresh=1" : "states");
+}
+
+export interface HomeData {
+  error?: string;
+  mcp?: { path: string; enabled: boolean; token_set: boolean };
+  activity: {
+    calls_24h: number;
+    failed_24h: number;
+    clients: { client: string; last: number }[];
+    failures: {
+      id: number;
+      time: number;
+      client: string;
+      tool: string;
+      instance: string | null;
+      outcome: string;
+      reason: string | null;
+    }[];
+  };
+  tools?: { on: number; total: number };
+  masking?: { kind: string; title: string; shown: string[] }[];
+  log_export?: { destinations: number; enabled: number };
+}
+
+export function home(): Promise<HomeData> {
+  return request<HomeData>("GET", "home");
+}
+
 // --- instances (PRD section 7): forms come from each kind's schema.
 
 export interface JsonSchema {
@@ -195,6 +290,8 @@ export interface Kind {
   // The app's own name, its group in the kind picker (shown in group_rank order), and other names
   // it covers.
   title: string;
+  // A neutral icon's name, from the one list of apps.
+  icon: string;
   group: string;
   group_rank: number;
   also: string[];
@@ -260,8 +357,17 @@ export interface TestResult {
   login_withheld?: boolean;
 }
 
+// What a name may have, in the server's words: the rule is the server's, never written here.
+let nameRuleText = "";
+
+export function nameRule(): string {
+  return nameRuleText;
+}
+
 export async function kinds(): Promise<Kind[]> {
-  return (await request<{ kinds: Kind[] }>("GET", "kinds")).kinds;
+  const answer = await request<{ kinds: Kind[]; name_rule?: string }>("GET", "kinds");
+  nameRuleText = answer.name_rule ?? nameRuleText;
+  return answer.kinds;
 }
 
 export function instances(): Promise<InstanceList> {

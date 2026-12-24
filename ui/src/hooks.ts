@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+import { type States, states as loadStates } from "./api";
 
 // --- hash routing: the page itself never changes, so relative asset paths and the URL base hold.
 
 export type Route =
+  | "/home"
   | "/activity"
   | "/instances"
   | "/tools"
@@ -11,10 +14,12 @@ export type Route =
   | "/settings/logging"
   | "/settings/masking"
   | "/settings/ui"
-  | "/system/status"
   | "/system/logs";
-export const DEFAULT_ROUTE: Route = "/system/status";
+// Home is the page after signing in. The address of the old Status page, which Home took in,
+// still opens it.
+export const DEFAULT_ROUTE: Route = "/home";
 const ROUTES: readonly Route[] = [
+  "/home",
   "/activity",
   "/instances",
   "/tools",
@@ -23,7 +28,6 @@ const ROUTES: readonly Route[] = [
   "/settings/logging",
   "/settings/masking",
   "/settings/ui",
-  "/system/status",
   "/system/logs",
 ];
 
@@ -191,4 +195,141 @@ export function useAdvanced(): [boolean, (next: boolean) => void] {
     setAdvanced(next);
   }, []);
   return [advanced, choose];
+}
+
+// --- leaving a page with unsaved changes (#463). The route is the URL's fragment, so a link, the
+// back button or a typed address all end in a hashchange. This listener is added when the module
+// loads, before the router's own, and stops the event for the router when the person decides to
+// stay: the page is never unmounted, so what was typed is kept.
+
+export const UNSAVED = "You have unsaved changes on this page. Leave without saving?";
+let unsaved = 0;
+let settledHash = window.location.hash;
+let reverting = false;
+
+window.addEventListener("hashchange", (event) => {
+  if (reverting) {
+    reverting = false;
+    event.stopImmediatePropagation();
+    return;
+  }
+  if (unsaved > 0 && !window.confirm(UNSAVED)) {
+    event.stopImmediatePropagation();
+    reverting = true;
+    window.location.hash = settledHash;
+    return;
+  }
+  settledHash = window.location.hash;
+});
+
+// Ask before the page is left while ``dirty``: on a link inside the interface, and on a reload or
+// a closed tab.
+export function useUnsavedGuard(dirty: boolean): void {
+  useEffect(() => {
+    if (!dirty) {
+      return undefined;
+    }
+    unsaved += 1;
+    const ask = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      unsaved -= 1;
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [dirty]);
+}
+
+// --- the state of each instance (#460, #462): one kept answer on the server, so a page asks once
+// and again, shortly, while some apps have not answered. Refresh asks anew.
+
+const POLL_MS = 1500;
+const MAX_POLLS = 20;
+
+export interface StatesView {
+  answer: States | null;
+  error: string | null;
+  // True from a Refresh until every app has answered.
+  busy: boolean;
+  refresh: () => void;
+}
+
+export function useStates(): StatesView {
+  const [answer, setAnswer] = useState<States | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+  const generation = useRef(0);
+  const timer = useRef<number | null>(null);
+
+  const ask = useCallback(async (refresh: boolean, polls: number): Promise<void> => {
+    const mine = ++generation.current;
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+    }
+    setBusy(true);
+    try {
+      const next = await loadStates(refresh);
+      if (mine !== generation.current) {
+        return;
+      }
+      // An app that has not answered yet keeps the state the page had for it.
+      setAnswer((before) => {
+        if (next.complete || before === null) {
+          return next;
+        }
+        const known = new Map(before.instances.map((row) => [row.instance, row]));
+        return {
+          ...next,
+          instances: next.instances.map((row) =>
+            row.state === "checking" ? (known.get(row.instance) ?? row) : row,
+          ),
+        };
+      });
+      setError(null);
+      if (!next.complete && polls < MAX_POLLS) {
+        timer.current = window.setTimeout(() => void ask(false, polls + 1), POLL_MS);
+      } else {
+        setBusy(false);
+      }
+    } catch {
+      if (mine === generation.current) {
+        setError("the states of the apps could not be loaded");
+        setBusy(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void ask(false, 0);
+    return () => {
+      generation.current += 1;
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current);
+      }
+    };
+  }, [ask]);
+
+  return { answer, error, busy, refresh: () => void ask(true, 0) };
+}
+
+// --- times: how long ago, and the exact time for hover and for assistive technology (#463).
+
+export function ago(epochSeconds: number, now: number = Date.now() / 1000): string {
+  const seconds = Math.max(0, Math.round(now - epochSeconds));
+  if (seconds < 45) {
+    return "just now";
+  }
+  const units: [number, string][] = [
+    [86400, "day"],
+    [3600, "hour"],
+    [60, "minute"],
+  ];
+  for (const [size, name] of units) {
+    if (seconds >= size) {
+      const count = Math.floor(seconds / size);
+      return `${count} ${name}${count === 1 ? "" : "s"} ago`;
+    }
+  }
+  return "just now";
 }

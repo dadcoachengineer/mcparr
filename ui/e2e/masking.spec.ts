@@ -18,7 +18,7 @@ function configText(): string {
 
 async function masking(page: Page): Promise<void> {
   await logIn(page);
-  await page.getByRole("link", { name: "Masking" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Masking" }).click();
   await expect(page.getByRole("heading", { name: "Masking" })).toBeVisible();
   await expect(page.getByLabel("qBittorrent addresses")).toBeVisible();
   await loaded(page);

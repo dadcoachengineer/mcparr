@@ -1,0 +1,752 @@
+import { ArrowRight, Copy, KeyRound, Plug, Plus, RefreshCw } from "lucide-react";
+import { type ReactNode, type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
+
+import {
+  type AppWarning,
+  describeError,
+  home as loadHome,
+  type HomeData,
+  type StateRow,
+  type SystemStatus,
+} from "../api";
+import { Ago } from "../components/Ago";
+import { AppIcon } from "../components/AppIcon";
+import { ErrorNote, PageToolbar } from "../components/Layout";
+import { StateLabel, stateWord } from "../components/StateLabel";
+import { TokenForm } from "../components/Token";
+import { formatTime, useStates } from "../hooks";
+
+// Home (#460): is it working, what may the assistant see, and how do I connect it. Everything but
+// the apps' states comes from MCParr's own data, so the page is there at once and the states fill
+// in. Nothing is loaded from outside: the two links at the foot of the sidebar are plain links.
+
+interface HomeProps {
+  status: SystemStatus | null;
+  statusError: string | null;
+  onRefreshStatus: () => void;
+}
+
+// A row of "Needs attention": a health message of MCParr's, a state an app is in, or a warning an
+// app gives of itself (#450).
+interface Concern {
+  key: string;
+  severity: "warning" | "error";
+  app: string;
+  check: string;
+  message: string;
+  fix: { href: string; label: string };
+}
+
+const INSTANCES = { href: "#/instances", label: "Instances" };
+
+// The page where each of MCParr's own messages is fixed, from the start of its key.
+function fixFor(key: string): { href: string; label: string } {
+  const start = key.split(":")[0] ?? key;
+  switch (start) {
+    case "binding":
+    case "short-credential":
+    case "short-unsaved-credential":
+      return INSTANCES;
+    case "tool":
+      return { href: "#/tools", label: "Tools" };
+    case "http":
+      return { href: "#/settings/general", label: "General" };
+    case "export":
+      return { href: "#/settings/logging", label: "Logging" };
+    case "user-name-found":
+    case "numbered-markers":
+    case "numbers-kept":
+      return { href: "#/settings/masking", label: "Masking" };
+    default:
+      return { href: "#/system/logs", label: "Logs" };
+  }
+}
+
+// The instance a health message names, where its key does (binding:sonarr-main).
+function appOf(key: string): string {
+  const [start, rest] = key.split(":");
+  return ["binding", "short-credential", "short-unsaved-credential"].includes(start ?? "") &&
+    rest !== undefined
+    ? rest
+    : "MCParr";
+}
+
+const SENTENCE: Partial<Record<StateRow["state"], string>> = {
+  unreachable: "MCParr could not reach it.",
+  refused: "It refused the login or the key.",
+  error: "It answered, but not in a way MCParr can use.",
+  not_confirmed: "Nothing is sent to it until its address is confirmed.",
+};
+
+function concerns(
+  status: SystemStatus | null,
+  rows: StateRow[],
+  warnings: AppWarning[],
+): Concern[] {
+  const found: Concern[] = [];
+  for (const message of status?.health ?? []) {
+    found.push({
+      key: `health:${message.key}`,
+      severity: message.severity,
+      app: appOf(message.key),
+      check: message.key.split(":")[0] ?? message.key,
+      message: message.message,
+      fix: fixFor(message.key),
+    });
+  }
+  for (const row of rows) {
+    const sentence = SENTENCE[row.state];
+    if (sentence !== undefined) {
+      found.push({
+        key: `state:${row.instance}`,
+        severity: row.state === "not_confirmed" ? "warning" : "error",
+        app: row.instance,
+        check: stateWord(row.state).toLowerCase(),
+        message: row.detail !== null ? `${sentence} ${row.detail}` : sentence,
+        fix: INSTANCES,
+      });
+    }
+  }
+  warnings.forEach((warning, index) => {
+    found.push({
+      key: `warning:${index}`,
+      severity: warning.severity,
+      app: warning.instance ?? "MCParr",
+      check: warning.check,
+      message: warning.message,
+      fix: warning.instance !== null ? INSTANCES : { href: "#/system/logs", label: "Logs" },
+    });
+  });
+  return found.sort(
+    (a, b) =>
+      Number(b.severity === "error") - Number(a.severity === "error") ||
+      a.app.localeCompare(b.app, undefined, { numeric: true, sensitivity: "base" }),
+  );
+}
+
+export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): ReactNode {
+  const states = useStates();
+  const [data, setData] = useState<HomeData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const attention = useRef<HTMLElement>(null);
+
+  async function load(): Promise<void> {
+    try {
+      setData(await loadHome());
+      setError(null);
+    } catch (caught) {
+      setError(describeError(caught));
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const rows = useMemo(() => states.answer?.instances ?? [], [states.answer]);
+  const warnings = states.answer?.warnings ?? [];
+  const list = concerns(status, rows, warnings);
+  const asked = states.answer !== null;
+  const configured = asked ? rows.length : null;
+  const first = asked && rows.length === 0;
+
+  return (
+    <>
+      <PageToolbar title="Home">
+        <button
+          type="button"
+          disabled={states.busy}
+          onClick={() => {
+            states.refresh();
+            onRefreshStatus();
+            void load();
+          }}
+        >
+          <RefreshCw size={16} aria-hidden />
+          Refresh
+        </button>
+      </PageToolbar>
+      <ErrorNote message={error ?? statusError ?? states.error} />
+      {data?.error !== undefined && (
+        <ErrorNote message={`config.yaml cannot be used: ${data.error}`} />
+      )}
+      <div className="home">
+        <div className="home-main">
+          {first ? (
+            <FirstSteps data={data} />
+          ) : (
+            <>
+              <Figures
+                rows={rows}
+                asked={asked}
+                data={data}
+                concerns={list}
+                onAttention={() => attention.current?.focus()}
+              />
+              {list.length > 0 && <Attention ref={attention} list={list} />}
+              <AppsTable rows={rows} asked={asked} busy={states.busy} checkedAt={states.answer?.checked_at ?? null} />
+            </>
+          )}
+          {/* A place for the disk space of the apps that report it: filled when their tools exist. */}
+          <div className="home-slot" data-slot="disk-space" />
+          <Lately data={data} configured={configured} />
+        </div>
+        <div className="home-side">
+          <Connect data={data} token={token} onToken={setToken} />
+          <Sees data={data} />
+          <System status={status} data={data} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+// --- the row of figures ----------------------------------------------------------------------
+
+interface Figure {
+  id: string;
+  label: string;
+  value: string;
+  line: string;
+  attention: boolean;
+  href?: string;
+  onClick?: (() => void) | undefined;
+}
+
+function Figures({
+  rows,
+  asked,
+  data,
+  concerns: list,
+  onAttention,
+}: {
+  rows: StateRow[];
+  asked: boolean;
+  data: HomeData | null;
+  concerns: Concern[];
+  onAttention: () => void;
+}): ReactNode {
+  const probed = rows.filter((row) => row.state !== "disabled");
+  const answering = probed.filter((row) => row.state === "ok" || row.state === "files");
+  const checking = rows.some((row) => row.state === "checking");
+  const silent = probed.length - answering.length;
+  const warningApps = [...new Set(list.map((c) => c.app))];
+  const figures: Figure[] = [
+    {
+      id: "apps",
+      label: "Apps that answer",
+      value: asked ? `${answering.length} of ${probed.length}` : "…",
+      line: !asked || checking ? "Checking" : silent === 0 ? "All of them" : `${silent} do not`,
+      attention: asked && !checking && silent > 0,
+      href: "#/instances",
+    },
+    {
+      id: "warnings",
+      label: "Warnings",
+      value: asked ? String(list.length) : "…",
+      line:
+        list.length === 0
+          ? "Nothing to look at"
+          : `from ${warningApps.slice(0, 3).join(", ")}${warningApps.length > 3 ? ` and ${warningApps.length - 3} more` : ""}`,
+      attention: list.length > 0,
+      onClick: list.length > 0 ? onAttention : undefined,
+    },
+    {
+      id: "calls",
+      label: "Calls in 24 hours",
+      value: data === null ? "…" : String(data.activity.calls_24h),
+      line:
+        data === null
+          ? ""
+          : data.activity.failed_24h === 0
+            ? "None failed"
+            : `${data.activity.failed_24h} failed`,
+      attention: (data?.activity.failed_24h ?? 0) > 0,
+      href: "#/activity",
+    },
+    {
+      id: "tools",
+      label: "Tools that are on",
+      value: data?.tools === undefined ? "…" : `${data.tools.on} of ${data.tools.total}`,
+      line: "What your assistant can use",
+      attention: false,
+      href: "#/tools",
+    },
+  ];
+  return (
+    <ul className="figures" aria-label="Summary">
+      {figures.map((figure) => {
+        const body = (
+          <>
+            <span className="figure-label">{figure.label}</span>
+            <span className="figure-value">{figure.value}</span>
+            <span className="figure-line">{figure.line}</span>
+          </>
+        );
+        const cls = figure.attention ? "figure figure-attention" : "figure";
+        return (
+          <li key={figure.id}>
+            {figure.href !== undefined ? (
+              <a className={cls} href={figure.href}>
+                {body}
+              </a>
+            ) : figure.onClick !== undefined ? (
+              <button type="button" className={cls} onClick={figure.onClick}>
+                {body}
+              </button>
+            ) : (
+              <div className={cls}>{body}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// --- needs attention -------------------------------------------------------------------------
+
+function Attention({
+  list,
+  ref,
+}: {
+  list: Concern[];
+  ref: Ref<HTMLElement>;
+}): ReactNode {
+  const heading = useId();
+  return (
+    <section className="card attention" aria-labelledby={heading} ref={ref} tabIndex={-1}>
+      <h2 id={heading}>Needs attention</h2>
+      <table className="table concerns">
+        <thead>
+          <tr>
+            <th scope="col">Severity</th>
+            <th scope="col">App</th>
+            <th scope="col">Check</th>
+            <th scope="col">What is wrong</th>
+            <th scope="col">
+              <span className="visually-hidden">Where to fix it</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((c) => (
+            <tr key={c.key}>
+              <td data-label="Severity">
+                <span className={`level level-${c.severity}`}>{c.severity}</span>
+              </td>
+              <td data-label="App">{c.app}</td>
+              <td data-label="Check">
+                <code>{c.check}</code>
+              </td>
+              <td className="message" data-label="What is wrong">
+                {c.message}
+              </td>
+              <td className="nowrap">
+                <a href={c.fix.href}>
+                  {c.fix.label}
+                  <ArrowRight size={13} aria-hidden />
+                  <span className="visually-hidden"> to fix {c.app}</span>
+                </a>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+// --- the apps ----------------------------------------------------------------------------------
+
+function AppsTable({
+  rows,
+  asked,
+  busy,
+  checkedAt,
+}: {
+  rows: StateRow[];
+  asked: boolean;
+  busy: boolean;
+  checkedAt: number | null;
+}): ReactNode {
+  const groups = useMemo(() => {
+    const by = new Map<string, StateRow[]>();
+    for (const row of rows) {
+      by.set(row.group, [...(by.get(row.group) ?? []), row]);
+    }
+    return [...by.entries()]
+      .map(([name, members]) => ({
+        name,
+        rank: members[0]?.group_rank ?? 0,
+        members: [...members].sort((a, b) =>
+          a.instance.localeCompare(b.instance, undefined, { numeric: true, sensitivity: "base" }),
+        ),
+      }))
+      .sort((a, b) => a.rank - b.rank);
+  }, [rows]);
+  const heading = useId();
+  return (
+    <section className="card" aria-labelledby={heading} aria-busy={busy}>
+      <h2 id={heading}>
+        Apps
+        {checkedAt !== null && (
+          <span className="sub">
+            checked <Ago time={checkedAt} />
+          </span>
+        )}
+      </h2>
+      {!asked && <p className="hint">Asking each app for its state…</p>}
+      {asked && (
+      <table className="table apps">
+        <thead>
+          <tr>
+            <th scope="col">App</th>
+            <th scope="col">Version</th>
+            <th scope="col">Answered in</th>
+            <th scope="col">State</th>
+          </tr>
+        </thead>
+        {groups.map((group) => (
+          <tbody key={group.name}>
+            <tr className="group-row">
+              <th scope="rowgroup" colSpan={4}>
+                {group.name}
+              </th>
+            </tr>
+            {group.members.map((row) => (
+              <tr key={row.instance}>
+                <th scope="row" data-label="App" className="app-cell">
+                  <AppIcon name={row.icon} />
+                  <a href="#/instances">{row.instance}</a>
+                  {!row.instance.toLowerCase().includes(row.app.toLowerCase()) && (
+                    <span className="hint"> {row.app}</span>
+                  )}
+                </th>
+                <td data-label="Version">{row.version ?? ""}</td>
+                <td data-label="Answered in" className="nowrap">
+                  {row.ms !== null ? <span className={row.ms >= 2000 ? "slow" : ""}>{row.ms} ms</span> : ""}
+                </td>
+                <td data-label="State">
+                  <StateLabel state={row.state} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+      )}
+    </section>
+  );
+}
+
+// --- the first steps, on an install with no app ---------------------------------------------------
+
+function FirstSteps({ data }: { data: HomeData | null }): ReactNode {
+  const heading = useId();
+  const tokenSet = data?.mcp?.token_set === true;
+  return (
+    <section className="card first-steps" aria-labelledby={heading}>
+      <h2 id={heading}>Welcome to MCParr</h2>
+      <p>
+        MCParr lets your AI assistant read the state of your media stack, and hides your passwords
+        and addresses from it. Three steps, then it is working:
+      </p>
+      <ol className="steps">
+        <li>
+          <strong>Add an app.</strong> Give MCParr the address of Sonarr, Radarr, qBittorrent or
+          any app it reads, and its API key.
+          <a className="step-link" href="#/instances">
+            <Plus size={14} aria-hidden />
+            Add an app
+          </a>
+        </li>
+        <li className={tokenSet ? "done" : ""}>
+          <strong>Make a token.</strong>{" "}
+          {tokenSet ? "A token is set." : "Your assistant needs one to reach MCParr over HTTP."}{" "}
+          It is on the right.
+        </li>
+        <li>
+          <strong>Connect your assistant.</strong> Copy the command for it from the right, then ask:
+          <em> Is anything in my media stack unhealthy?</em>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
+// --- lately -------------------------------------------------------------------------------------
+
+function Lately({
+  data,
+  configured,
+}: {
+  data: HomeData | null;
+  configured: number | null;
+}): ReactNode {
+  const heading = useId();
+  const activity = data?.activity;
+  return (
+    <section className="card" aria-labelledby={heading}>
+      <h2 id={heading}>What was it asked lately?</h2>
+      {activity === undefined && <p className="hint">Loading…</p>}
+      {activity !== undefined && activity.calls_24h === 0 && activity.clients.length === 0 && (
+        <p>
+          No calls yet.{" "}
+          {configured === 0
+            ? "Add an app first, then connect your assistant."
+            : "When your assistant calls a tool, the calls and the clients are listed here."}
+        </p>
+      )}
+      {activity !== undefined && (activity.calls_24h > 0 || activity.clients.length > 0) && (
+        <>
+          <p>
+            <strong>{activity.calls_24h}</strong> {activity.calls_24h === 1 ? "call" : "calls"} in
+            the last 24 hours,{" "}
+            <strong className={activity.failed_24h > 0 ? "bad" : ""}>{activity.failed_24h}</strong>{" "}
+            failed. <a href="#/activity">All calls</a>
+          </p>
+          {activity.clients.length > 0 && (
+            <p className="hint">
+              Clients seen last:{" "}
+              {activity.clients.map((client, index) => (
+                <span key={client.client}>
+                  {index > 0 && ", "}
+                  {client.client} (<Ago time={client.last} />)
+                </span>
+              ))}
+            </p>
+          )}
+          {activity.failures.length > 0 && (
+            <table className="table failures">
+              <caption className="visually-hidden">Latest failed calls</caption>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Tool</th>
+                  <th scope="col">Instance</th>
+                  <th scope="col">Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activity.failures.map((failure) => (
+                  <tr key={failure.id}>
+                    <td data-label="When" className="nowrap">
+                      <Ago time={failure.time} />
+                    </td>
+                    <td data-label="Tool">
+                      <code>{failure.tool}</code>
+                    </td>
+                    <td data-label="Instance">{failure.instance ?? ""}</td>
+                    <td data-label="Why">
+                      <span className="outcome outcome-bad">{failure.outcome}</span>
+                      {failure.reason !== null && (
+                        <span className="reason hint">
+                          <span className="visually-hidden">, reason: </span>
+                          {failure.reason}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// --- what may the assistant see ----------------------------------------------------------------------
+
+function Sees({ data }: { data: HomeData | null }): ReactNode {
+  const heading = useId();
+  return (
+    <section className="card side-card" aria-labelledby={heading}>
+      <h2 id={heading}>What may it see?</h2>
+      {data?.tools === undefined ? (
+        <p className="hint">Loading…</p>
+      ) : (
+        <>
+          <p>
+            <a href="#/tools">
+              {data.tools.on} of {data.tools.total} tools
+            </a>{" "}
+            are on.
+          </p>
+          {data.masking === undefined || data.masking.length === 0 ? (
+            <p>
+              Every app shows what it shows by default. <a href="#/settings/masking">Masking</a>
+            </p>
+          ) : (
+            <>
+              <p>
+                {data.masking.length === 1 ? "One app shows" : `${data.masking.length} apps show`}{" "}
+                more than the defaults (<a href="#/settings/masking">Masking</a>):
+              </p>
+              <ul className="plain">
+                {data.masking.map((app) => (
+                  <li key={app.kind}>
+                    {app.title}: {app.shown.join(", ").toLowerCase()}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// --- system ---------------------------------------------------------------------------------------------
+
+function System({
+  status,
+  data,
+}: {
+  status: SystemStatus | null;
+  data: HomeData | null;
+}): ReactNode {
+  const heading = useId();
+  const exp = data?.log_export;
+  return (
+    <section className="card side-card" aria-labelledby={heading}>
+      <h2 id={heading}>System</h2>
+      {status === null ? (
+        <p className="hint">Loading…</p>
+      ) : (
+        <dl className="about">
+          <dt>Version</dt>
+          <dd>{status.version}</dd>
+          <dt>Running since</dt>
+          <dd>
+            <Ago time={status.started_at} />
+          </dd>
+          <dt>Log export</dt>
+          <dd>
+            {exp === undefined ? (
+              ""
+            ) : exp.destinations === 0 ? (
+              <>
+                Not set up. <a href="#/settings/logging">Logging</a>
+              </>
+            ) : (
+              <>
+                {exp.enabled} of {exp.destinations} on. <a href="#/settings/logging">Logging</a>
+              </>
+            )}
+          </dd>
+          <dt>Data directory</dt>
+          <dd>
+            <code>{status.data_directory}</code>
+          </dd>
+          <dt>Platform</dt>
+          <dd title={formatTime(status.started_at)}>
+            Python {status.python}, {status.platform}
+          </dd>
+        </dl>
+      )}
+    </section>
+  );
+}
+
+// --- connect an assistant ------------------------------------------------------------------------------
+
+function Connect({
+  data,
+  token,
+  onToken,
+}: {
+  data: HomeData | null;
+  token: string | null;
+  onToken: (token: string) => void;
+}): ReactNode {
+  const heading = useId();
+  // The address the browser uses, so it works under a URL base and from another machine.
+  const address = new URL("mcp", document.baseURI).href;
+  const secret = token ?? "<token>";
+  const claudeCode = `claude mcp add --transport http mcparr ${address} \\\n  --header "Authorization: Bearer ${secret}"`;
+  const desktop = JSON.stringify(
+    { mcpServers: { mcparr: { command: "docker", args: ["exec", "-i", "mcparr", "mcparr", "--stdio"] } } },
+    null,
+    2,
+  );
+  const other = `Endpoint: ${address}\nHeader:   Authorization: Bearer ${secret}`;
+  return (
+    <section className="card side-card" aria-labelledby={heading}>
+      <h2 id={heading}>
+        <Plug size={18} aria-hidden /> Connect an assistant
+      </h2>
+      <p className="label">Address</p>
+      <div className="copy-line">
+        <code>{address}</code>
+        <CopyButton text={address} label="Copy the address" />
+      </div>
+      {data?.mcp?.enabled === false && (
+        <p className="warn-line" role="status">
+          The HTTP transport is off, so this address does not answer yet. Switch it on in{" "}
+          <a href="#/settings/general">General</a>.
+        </p>
+      )}
+      <TokenForm tokenSet={data?.mcp?.token_set === true} onToken={onToken} />
+      <Command title="Claude Code, over HTTP" text={claudeCode} open />
+      <Command title="Claude Desktop, over standard input and output" text={desktop} note="A local client starts MCParr itself, so no token is needed. With Docker, as here; the README has the form for uvx." />
+      <Command title="Any other client that speaks Streamable HTTP" text={other} />
+      {token === null && (
+        <p className="hint">
+          <KeyRound size={13} aria-hidden /> A token is shown once, when it is made. Until then the
+          commands carry a placeholder, <code>&lt;token&gt;</code>.
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Command({
+  title,
+  text,
+  note,
+  open,
+}: {
+  title: string;
+  text: string;
+  note?: string;
+  open?: boolean;
+}): ReactNode {
+  return (
+    <details className="command" open={open}>
+      <summary>{title}</summary>
+      {note !== undefined && <p className="hint">{note}</p>}
+      <pre tabIndex={0} aria-label={title}>
+        {text}
+      </pre>
+      <CopyButton text={text} label={`Copy: ${title}`} />
+    </details>
+  );
+}
+
+function CopyButton({ text, label }: { text: string; label: string }): ReactNode {
+  const [state, setState] = useState<"no" | "yes" | "failed">("no");
+  if (typeof navigator.clipboard?.writeText !== "function") {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className="copy"
+      aria-label={label}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(
+          () => setState("yes"),
+          () => setState("failed"),
+        )
+      }
+    >
+      <Copy size={14} aria-hidden />
+      {{ no: "Copy", yes: "Copied", failed: "Copy failed" }[state]}
+    </button>
+  );
+}

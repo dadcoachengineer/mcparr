@@ -11,7 +11,7 @@ test.describe("lookup", () => {
     page,
   }) => {
     await logIn(page);
-    await page.getByRole("link", { name: "Lookup" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Lookup" }).click();
     await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
     await expect(page.getByText("MCParr never gives the value to the assistant.")).toBeVisible();
     const box = page.getByLabel("Marker, or a sentence that holds one");
@@ -90,7 +90,7 @@ test.describe("lookup", () => {
       });
     });
     await logIn(page);
-    await page.getByRole("link", { name: "Lookup" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Lookup" }).click();
     const box = page.getByLabel("Marker, or a sentence that holds one");
     const keepOut = page.getByText(
       "Keep this out of your chat: if you paste it there, the assistant has it.",
@@ -138,7 +138,7 @@ test.describe("lookup", () => {
       });
     });
     await logIn(page);
-    await page.getByRole("link", { name: "Activity" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Activity" }).click();
     await page.getByRole("link", { name: "[REDACTED-HOST-2]" }).click();
     await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
     await expect(page.getByLabel("Marker, or a sentence that holds one")).toHaveValue(
@@ -203,7 +203,7 @@ test.describe("lookup", () => {
       });
     });
     await logIn(page);
-    await page.getByRole("link", { name: "Lookup" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Lookup" }).click();
     await page.getByLabel("Marker, or a sentence that holds one").fill("ip 1");
   }
 

@@ -20,7 +20,8 @@ import { LookupPage } from "./pages/Lookup";
 import { MaskingSettingsPage } from "./pages/Masking";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
 import { ToolsPage } from "./pages/Tools";
-import { LogsPage, StatusPage } from "./pages/System";
+import { HomePage } from "./pages/Home";
+import { LogsPage } from "./pages/System";
 
 type Gate =
   | { kind: "loading" }
@@ -164,10 +165,10 @@ export function App(): ReactNode {
           ) : route === "/system/logs" ? (
             <LogsPage />
           ) : (
-            <StatusPage
+            <HomePage
               status={status}
-              error={statusError}
-              onRefresh={() => void refreshStatus()}
+              statusError={statusError}
+              onRefreshStatus={() => void refreshStatus()}
             />
           )}
         </Layout>

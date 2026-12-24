@@ -1,4 +1,4 @@
-import { Plus, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Plus, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import {
   type FormEvent,
   type ReactNode,
@@ -21,15 +21,20 @@ import {
   type InstanceList,
   type Kind,
   kinds as loadKinds,
+  nameRule,
   instances as loadInstances,
   type SourceDraft,
+  type StateName,
+  type StateRow,
   saveInstance,
   type TestResult,
   testInstance,
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
-import { useAdvanced } from "../hooks";
+import { AppIcon } from "../components/AppIcon";
+import { StateLabel } from "../components/StateLabel";
+import { useAdvanced, useStates } from "../hooks";
 import {
   defaultText,
   type Field,
@@ -134,6 +139,8 @@ export function InstancesPage(): ReactNode {
   const [choosing, setChoosing] = useState(false);
   const [editing, setEditing] = useState<{ kind: Kind; instance: Instance | null } | null>(null);
   const [advanced, setAdvanced] = useAdvanced();
+  const [find, setFind] = useState("");
+  const states = useStates();
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -152,6 +159,22 @@ export function InstancesPage(): ReactNode {
 
   const byName = useMemo(() => new Map(kindList.map((kind) => [kind.name, kind])), [kindList]);
   const revision = list?.revision ?? null;
+  const instances = list?.instances ?? [];
+  const rows = useMemo(
+    () => new Map((states.answer?.instances ?? []).map((row) => [row.instance, row])),
+    [states.answer],
+  );
+  // By name without regard to case, and with numbers in their natural order (radarr2 before
+  // radarr10). This is the page's order only, never config.yaml's.
+  const shown = useMemo(
+    () =>
+      instances
+        .filter((instance) => matches(instance, find))
+        .sort((a, b) =>
+          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+        ),
+    [instances, find],
+  );
 
   return (
     <>
@@ -165,7 +188,14 @@ export function InstancesPage(): ReactNode {
           <Plus size={16} aria-hidden />
           Add instance
         </button>
-        <button type="button" onClick={() => void load()}>
+        <button
+          type="button"
+          disabled={states.busy}
+          onClick={() => {
+            void load();
+            states.refresh();
+          }}
+        >
           <RefreshCw size={16} aria-hidden />
           Refresh
         </button>
@@ -189,9 +219,30 @@ export function InstancesPage(): ReactNode {
           </p>
         </section>
       )}
+      {instances.length >= SEARCH_FROM && (
+        <label className="instances-find">
+          Find an instance
+          <input
+            type="search"
+            name="find"
+            value={find}
+            autoComplete="off"
+            onChange={(event) => setFind(event.target.value)}
+          />
+        </label>
+      )}
+      {instances.length >= SEARCH_FROM && find.trim() !== "" && (
+        <p className="hint" role="status">
+          {shown.length === 0
+            ? "No instance matches."
+            : `${shown.length} of ${instances.length} instances.`}
+        </p>
+      )}
       <div className="card-grid">
-        {list?.instances.map((instance) => {
+        {shown.map((instance) => {
           const kind = byName.get(instance.kind);
+          const row = rows.get(instance.name);
+          const state = stateOf(instance, row, states.answer !== null);
           return (
             <button
               key={instance.name}
@@ -200,16 +251,20 @@ export function InstancesPage(): ReactNode {
               disabled={kind === undefined || revision === null}
               onClick={() => kind !== undefined && setEditing({ kind, instance })}
             >
+              <AppIcon name={kind?.icon} />
               <span className="instance-name">{instance.name}</span>
-              <span className="instance-kind">{instance.kind}</span>
-              {instance.url !== null && <span className="instance-url">{instance.url}</span>}
-              <span className="pills">
-                {!instance.enabled && <span className="pill">disabled</span>}
-                {!instance.confirmed && (
-                  <span className="pill pill-warning" title={UNCONFIRMED}>
-                    <ShieldAlert size={12} aria-hidden />
-                    not confirmed
+              {says(instance) && <span className="instance-kind">{instance.app}</span>}
+              <span className="instance-url">
+                {instance.url !== null ? instance.url : "Reads files, no address"}
+              </span>
+              <span className="instance-foot">
+                {state !== null && (
+                  <span title={state === "not_confirmed" ? UNCONFIRMED : undefined}>
+                    <StateLabel state={state} />
                   </span>
+                )}
+                {row?.version != null && instance.enabled && (
+                  <span className="instance-version">{row.version}</span>
                 )}
               </span>
             </button>
@@ -242,6 +297,36 @@ export function InstancesPage(): ReactNode {
       )}
     </>
   );
+}
+
+// A search box from this many instances on.
+const SEARCH_FROM = 12;
+
+// The app's proper name on a card only where it says more than the instance's own name does.
+function says(instance: Instance): boolean {
+  return !searchable(instance.name).includes(searchable(instance.app));
+}
+
+function matches(instance: Instance, filter: string): boolean {
+  const wanted = searchable(filter);
+  return [instance.name, instance.app, instance.kind, instance.url ?? ""].some((text) =>
+    searchable(text).includes(wanted),
+  );
+}
+
+// What a card says: switched off and not confirmed are known from the list itself, the rest
+// comes from the one kept answer the page asked for (#462). Nothing until it has come.
+function stateOf(instance: Instance, row: StateRow | undefined, asked: boolean): StateName | null {
+  if (!instance.enabled) {
+    return "disabled";
+  }
+  if (!instance.confirmed) {
+    return "not_confirmed";
+  }
+  if (row !== undefined) {
+    return row.state;
+  }
+  return asked ? null : "checking";
 }
 
 // Letters and digits only, without case: "calibre web" finds Calibre-Web, "qbit manage" qbit_manage.
@@ -358,6 +443,10 @@ function InstanceEditor({
   // Options the administrator changed; the rest are sent back exactly as the instance has them.
   const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+  // The server's refusal of the name, and the allowed name it offers in its place.
+  const [nameProblem, setNameProblem] = useState<{ message: string; suggestion: string | null } | null>(null);
+  const nameHint = useId();
+  const nameError = useId();
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -385,10 +474,13 @@ function InstanceEditor({
   async function run(action: () => Promise<void>): Promise<void> {
     setBusy(true);
     setError(null);
+    setNameProblem(null);
     try {
       await action();
     } catch (caught) {
-      if (caught instanceof FieldError) {
+      if (caught instanceof ApiError && caught.field === "name") {
+        setNameProblem({ message: caught.message, suggestion: caught.suggestion });
+      } else if (caught instanceof FieldError) {
         setError(caught.message);
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
@@ -525,11 +617,39 @@ function InstanceEditor({
           <input
             name="name"
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setNameProblem(null);
+            }}
             required
             autoFocus
+            aria-invalid={nameProblem !== null}
+            aria-describedby={nameProblem !== null ? `${nameError} ${nameHint}` : nameHint}
           />
         </label>
+        <p className="hint field-note" id={nameHint}>
+          {nameRule()}
+        </p>
+        {nameProblem !== null && (
+          <p className="field-error" id={nameError} role="alert">
+            {nameProblem.message}
+            {nameProblem.suggestion !== null && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => {
+                    setName(nameProblem.suggestion ?? name);
+                    setNameProblem(null);
+                  }}
+                >
+                  Use {nameProblem.suggestion}
+                </button>
+              </>
+            )}
+          </p>
+        )}
         {kind.url_required && (
           <label>
             URL

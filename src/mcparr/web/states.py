@@ -26,7 +26,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.safety.masker import mask_for_log
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, probe_instance
-from mcparr.web.instances import app_name
+from mcparr.web.instances import KIND_GROUPS, KIND_LABELS, KindLabel, app_name
 
 CACHE_SECONDS: Final = 60.0
 # How long one request waits for the run before it answers with what has come in.
@@ -50,10 +50,14 @@ class Row:
     ms: int | None = None
 
     def view(self) -> dict[str, Any]:
+        label = KIND_LABELS.get(self.kind, KindLabel(self.kind, "Other"))
         return {
             "instance": self.instance,
             "kind": self.kind,
             "app": app_name(self.kind),
+            "icon": label.icon,
+            "group": label.group,
+            "group_rank": KIND_GROUPS.index(label.group),
             "state": self.state,
             "version": self.version,
             "detail": self.detail,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -196,3 +197,12 @@ async def test_home_counts_the_last_day_and_names_the_failures(tmp_path: Path) -
     assert body["mcp"] == {"path": "/mcp", "enabled": False, "token_set": False}
     assert body["tools"]["on"] >= 1
     assert body["masking"] == []
+
+
+def test_every_app_has_an_icon_the_interface_can_draw() -> None:
+    from mcparr.web.instances import KIND_LABELS
+
+    source = (Path(__file__).parent.parent / "ui/src/components/AppIcon.tsx").read_text()
+    drawn = set(re.findall(r'^\s+"?([a-z-]+)"?: [A-Z]\w+,$', source, re.MULTILINE))
+    assert {label.icon for label in KIND_LABELS.values()} <= drawn
+    assert all(label.icon == label.icon.lower() for label in KIND_LABELS.values())

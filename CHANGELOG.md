@@ -5,6 +5,21 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A Home page (#460):** the page after signing in says whether it is working (figures, what
+  needs attention, each app with its version, answer time and state), how to connect an assistant
+  (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
+  failures, what the assistant may see, and the version. The bearer token is made there, and
+  General links to it. Status is part of Home, and its old address opens Home.
+- **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
+  `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
+  version, and a search box from 12 instances on. Home and Instances read one kept answer
+  (`GET /api/v1/states`, 60 seconds, sent only when someone asks), and a login an app rejected is
+  not sent again.
+- **Polish (#463):** every page names an app as the picker does, from one list; running text is
+  limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
+  what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
+  explained in words, with the nearest allowed name offered.
+
 - **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
   outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
   `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,

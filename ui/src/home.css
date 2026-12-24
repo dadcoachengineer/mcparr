@@ -1,0 +1,569 @@
+/* Home, the state of each app and the polish pass (#460, #462, #463). Loaded after styles.css, so
+   it may refine a rule there. The same conventions: flat sections under a ruled heading, square
+   labels, the Servarr-style dark and light themes. */
+
+/* --- running text is not as wide as the window (#463); tables keep the width ------------------ */
+
+.card > p,
+.card > .hint,
+.form p,
+.page-hint,
+.not-applied {
+  max-width: 80ch;
+}
+
+/* --- the sidebar's foot: two plain links ---------------------------------------------------------- */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+}
+
+.nav-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding: 16px 20px 8px;
+  font-size: 12px;
+}
+
+.nav-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sidebar-text);
+  opacity: 0.75;
+  text-decoration: none;
+}
+
+.nav-foot a:hover {
+  color: var(--brand-text);
+  opacity: 1;
+}
+
+/* --- states: a word, an icon and a color ------------------------------------------------------------ */
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.state-ok {
+  color: var(--ok);
+}
+
+.state-bad {
+  color: var(--error);
+}
+
+.state-warn {
+  color: var(--warning);
+}
+
+.state-calm {
+  color: var(--muted);
+}
+
+.app-icon {
+  flex: none;
+  color: var(--muted);
+}
+
+/* --- Home -------------------------------------------------------------------------------------------- */
+
+.home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 32px;
+  align-items: start;
+}
+
+@media (width >= 1100px) {
+  .home {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+
+  .home-side {
+    position: sticky;
+    top: 12px;
+  }
+}
+
+.home-main,
+.home-side {
+  min-width: 0;
+}
+
+.home h2 {
+  font-size: 19px;
+}
+
+.home h2 .sub {
+  margin-left: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.home h2 svg {
+  vertical-align: -3px;
+  margin-right: 4px;
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 10px 14px 12px;
+  border: 0;
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+:root[data-theme="light"] .figure {
+  background: var(--surface);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 10%);
+}
+
+a.figure:hover,
+button.figure:hover:not(:disabled) {
+  border-left-color: var(--brand-line);
+}
+
+.figure-label {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.figure-value {
+  color: var(--text-strong);
+  font-size: 28px;
+  font-weight: 300;
+  line-height: 1.25;
+}
+
+.figure-line {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.figure-attention {
+  border-left-color: var(--warning);
+}
+
+.figure-attention .figure-line {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.attention {
+  margin-bottom: 28px;
+}
+
+.attention h2 {
+  border-bottom-color: var(--warning);
+}
+
+.concerns .level {
+  text-transform: capitalize;
+}
+
+.concerns td a svg {
+  margin-left: 4px;
+  vertical-align: -2px;
+}
+
+.table.apps .group-row th {
+  padding: 14px 8px 4px;
+  border-top: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.table.apps tbody + tbody .group-row th {
+  border-top: 0;
+}
+
+.table.apps th[scope="row"] {
+  font-weight: 400;
+}
+
+.table.apps .app-cell .app-icon {
+  margin-right: 8px;
+  vertical-align: -4px;
+}
+
+.table.apps td {
+  vertical-align: middle;
+}
+
+.table.apps th[scope="row"] {
+  vertical-align: middle;
+}
+
+.slow {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.bad {
+  color: var(--error);
+}
+
+.first-steps .steps {
+  max-width: 70ch;
+  padding-left: 22px;
+}
+
+.first-steps .steps li {
+  margin-bottom: 12px;
+}
+
+.first-steps .step-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 12px;
+}
+
+.first-steps li.done {
+  color: var(--muted);
+}
+
+.home-slot:empty {
+  display: none;
+}
+
+ul.plain {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+
+.side-card {
+  margin-bottom: 24px;
+}
+
+.side-card .about {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+}
+
+.side-card .about dd {
+  overflow-wrap: anywhere;
+}
+
+.label {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.copy-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--panel-body);
+}
+
+.copy-line code {
+  flex: 1;
+  min-width: 0;
+}
+
+button.copy {
+  flex: none;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.warn-line {
+  margin: 0 0 12px;
+  color: var(--warning);
+}
+
+.token-panel {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.token-panel h3 {
+  margin: 0 0 4px;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.token-panel p {
+  margin: 4px 0;
+}
+
+.token-panel .token {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.token-panel .form-actions {
+  margin-top: 8px;
+}
+
+.command {
+  margin: 0 0 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.command summary {
+  cursor: pointer;
+  color: var(--text-strong);
+  font-weight: 500;
+}
+
+.command pre {
+  margin: 8px 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  background: var(--panel-body);
+  font-family: "Ubuntu Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.failures {
+  margin-top: 8px;
+}
+
+/* --- Instances: low cards with the state on them ------------------------------------------------------- */
+
+.card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 12px;
+}
+
+.instance-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 10px;
+  padding: 8px 12px 9px;
+  width: 100%;
+}
+
+.instance-card .app-icon {
+  grid-row: 1 / span 3;
+  align-self: start;
+  margin-top: 4px;
+}
+
+.instance-name {
+  font-size: 17px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.instance-kind,
+.instance-url {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.instance-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin-top: 4px;
+}
+
+.instance-version {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.instances-find {
+  display: block;
+  max-width: 320px;
+  margin: 0 0 16px;
+}
+
+/* --- phone width: a row of a table as a block, labelled cell by cell ------------------------------------ */
+
+@media (width <= 720px) {
+  .home h2 .sub {
+    display: block;
+    margin: 2px 0 0;
+  }
+
+  .table.apps thead,
+  .table.concerns thead,
+  .table.failures thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table.apps tr:not(.group-row),
+  .table.concerns tr,
+  .table.failures tr {
+    display: block;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .table.apps tr.group-row,
+  .table.apps .group-row th {
+    display: block;
+  }
+
+  .table.apps td,
+  .table.apps th[scope="row"],
+  .table.concerns td,
+  .table.failures td {
+    display: block;
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .table.apps td[data-label]::before,
+  .table.concerns td[data-label]::before,
+  .table.failures td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .table.apps td:empty {
+    display: none;
+  }
+
+  .table.apps th[scope="row"]::before {
+    content: none;
+  }
+
+  .nav-foot {
+    flex-direction: row;
+    gap: 16px;
+  }
+
+  .figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- a field the server refused: marked, in words, with the allowed value on offer ---------------- */
+
+.form input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.field-error {
+  display: block;
+  color: var(--error);
+}
+
+.field-error .link-button {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.form .field-note {
+  margin: -8px 0 12px;
+  font-size: 12.5px;
+}
+
+.form p.field-error {
+  margin: -6px 0 12px;
+}
+
+/* --- the second pass: what looked crowded or uneven ---------------------------------------------------- */
+
+.figure {
+  align-items: flex-start;
+}
+
+.token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+
+.token-row p {
+  margin: 0;
+}
+
+.token-row .form-actions {
+  margin: 0;
+}
+
+.token-row button {
+  white-space: nowrap;
+}
+
+.command pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.table.apps .app-cell a,
+.concerns td a {
+  text-decoration: none;
+}
+
+.table.apps .app-cell a {
+  color: var(--text-strong);
+}
+
+.table.apps .app-cell a:hover,
+.concerns td a:hover {
+  text-decoration: underline;
+}
+
+.instance-card {
+  justify-items: start;
+  text-align: left;
+}
+
+.instance-card > * {
+  justify-self: start;
+}
+
+.instances-find {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

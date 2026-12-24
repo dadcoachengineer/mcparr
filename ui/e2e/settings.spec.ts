@@ -20,7 +20,7 @@ function everyFile(dir: string): string[] {
 
 async function general(page: Page): Promise<Locator> {
   await logIn(page);
-  await page.getByRole("link", { name: "General" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "General" }).click();
   await expect(page.getByRole("heading", { name: "General" })).toBeVisible();
   return page.getByRole("form", { name: "Server" });
 }
@@ -141,11 +141,23 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
   expect(puts).toEqual([]);
 });
 
-test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
+test("General points to Home for the token, which is made there", async ({ page }) => {
   await general(page);
+  await expect(page.getByRole("form", { name: "Bearer token" })).toHaveCount(0);
+  await page.getByRole("main").getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("form", { name: "Bearer token" })).toBeVisible();
+});
+
+test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
+  await logIn(page);
   const form = page.getByRole("form", { name: "Bearer token" });
   await expect(form.getByLabel("Your password")).toHaveCount(0);
   await form.getByRole("button", { name: "Make a new token" }).click();
+  // Another test may have made one already: then the click only asks.
+  const replace = form.getByRole("button", { name: "Replace the token" });
+  if (await replace.isVisible()) {
+    await replace.click();
+  }
   const shown = form.getByLabel("New bearer token");
   await expect(shown).toBeVisible();
   const token = (await shown.textContent()) ?? "";
@@ -161,7 +173,7 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
 test("replacing a token that is set asks once more, in place, and a cancel puts it back", async ({
   page,
 }) => {
-  await general(page);
+  await logIn(page);
   const form = page.getByRole("form", { name: "Bearer token" });
   const make = form.getByRole("button", { name: "Make a new token" });
   const replace = form.getByRole("button", { name: "Replace the token" });
@@ -328,7 +340,7 @@ test("a copy the browser refuses says so", async ({ page }) => {
       value: { writeText: () => Promise.reject(new Error("denied")) },
     });
   });
-  await general(page);
+  await logIn(page);
   const form = page.getByRole("form", { name: "Bearer token" });
   await form.getByRole("button", { name: "Make a new token" }).click();
   // An earlier test left a token set, so this one asks once more.
@@ -344,7 +356,7 @@ test.describe("in a locale that joins the date and time its own way", () => {
   test("the default formats show them as the locale does", async ({ page }) => {
     // #31: the date and time were joined with ", ", which ja-JP does not use.
     await logIn(page);
-    await page.getByRole("link", { name: "UI" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "UI" }).click();
     await expect(page.getByLabel("Example time")).toHaveText(
       /^\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}:\d{2}$/,
     );
@@ -357,7 +369,7 @@ test.describe("in a locale that joins the date and time its own way", () => {
 
 test("the theme and the date and time formats are kept in this browser", async ({ page }) => {
   await logIn(page);
-  await page.getByRole("link", { name: "UI" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "UI" }).click();
   await page.getByRole("combobox", { name: "Theme" }).selectOption("light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByLabel("Date format").selectOption("iso");
