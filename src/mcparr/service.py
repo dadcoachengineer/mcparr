@@ -1014,6 +1014,10 @@ class McpService:
         self._numbering_off = False
         # Shared with the interface's Test in a process that serves both (cli.web_state).
         self.login_locks = LoginLocks()
+        # The calls in flight, by the scope that ends each; and whether the process is stopping:
+        # then a call in flight is ended and none begins (#491).
+        self._in_flight: dict[anyio.CancelScope, str] = {}
+        self._stopping = False
         # A token a login gave is held (masked everywhere) from the moment it is kept.
         self.login_locks.sessions.on_new = self._hold_for_log
         self._held_sessions = 0
@@ -1289,6 +1293,19 @@ class McpService:
             self._update_unsaved_health()
             self._hold_for_log()
 
+    def calls_in_flight(self) -> int:
+        return len(self._in_flight)
+
+    def interrupt_calls(self) -> list[str]:
+        """The process is stopping: end every call in flight, each with an error result that says
+        so, and refuse the calls that follow. Returns the names of the tools cut off, which are
+        MCParr's own, never the arguments (#491)."""
+        self._stopping = True
+        names = sorted(self._in_flight.values())
+        for scope in list(self._in_flight):
+            scope.cancel()
+        return names
+
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients.
 
@@ -1487,9 +1504,17 @@ class McpService:
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
-            with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS):
-                output = await spec.run(context, parsed)
-            if output is None:
+            if not self._stopping:
+                with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
+                    self._in_flight[deadline] = spec.name
+                    try:
+                        output = await spec.run(context, parsed)
+                    finally:
+                        del self._in_flight[deadline]
+            if output is None and self._stopping:
+                cause = "interrupted: MCParr is stopping"
+                reason = reasons.STOPPED
+            elif output is None:
                 cause = "timed out"
                 reason = reasons.TIMED_OUT
         except (ToolError, ServiceError) as error:

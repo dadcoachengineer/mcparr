@@ -19,6 +19,7 @@ from mcparr.kinds.servarr import (
     SinceInput,
     Storage,
     _holds,
+    _sized,
     _space,
     filtered_window,
     history_window,
@@ -363,6 +364,12 @@ def _folder(number: int, disk: int | None, state: tuple[bool | None, str | None]
     )  # fmt: skip
 
 
+def _sized_folder(number: int, disk: int | None) -> RootFolder:
+    return _folder(number, disk, (True, "5 B")).model_copy(
+        update={"size_bytes": 100.0, "used_percent": 95.0, "size": "100 B"}
+    )
+
+
 _OK = (True, "5 B")
 _DOWN = (False, None)
 _SILENT = (None, None)
@@ -420,6 +427,19 @@ NOT_KNOWN = "not accessible, or no answer in time"
             [_folder(1, None, _SILENT)],
             ["no free space reported"],
             ["which holds"],
+        ),
+        # a root folder that brings its own total needs no disk
+        (
+            [],
+            [_sized_folder(1, None)],
+            ["root folder 1 has 5 B free (95.0% used of 100 B)"],
+            ["not known", "no disks listed"],
+        ),
+        (
+            [_disk(1)],
+            [_sized_folder(1, 1)],
+            ["root folder 1 has 5 B free (95.0% used of 100 B)"],
+            ["on disk", "50.0%"],
         ),
         # some accessible
         (
@@ -487,3 +507,51 @@ def test_a_percent_used_is_never_past_100() -> None:
     assert _space(100, -50)["percent_used"] == 100.0
     assert _space(100, 150)["percent_used"] == 0.0
     assert _space(100, 40)["percent_used"] == 60.0
+
+
+@pytest.mark.parametrize(
+    ("total", "free", "sized"),
+    [
+        (100, 5, True),
+        (100, 100, True),  # nothing used
+        (0, 5, False),
+        (0, 0, False),  # an empty disk reports nothing
+        (-1, 5, False),
+        (None, 5, False),
+        ("100", 5, False),
+        (4, 5, False),  # smaller than the free space
+        (100, None, False),
+    ],
+)
+def test_a_root_folders_own_total_counts_only_when_it_is_a_size(
+    total: object, free: float | None, sized: bool
+) -> None:
+    folder = RootFolder(id=1, path="/f", accessible=True, free_bytes=free, free=None, disk=None)
+    got = _sized(folder, total)
+    assert (got.size_bytes is not None) is sized
+    if sized:
+        assert got.used_percent == round((100 - (free or 0)) / 100 * 100, 1)
+    else:
+        assert got == folder
+
+
+def test_a_root_folder_without_a_total_is_returned_as_before_with_no_new_keys() -> None:
+    folder = RootFolder(id=1, path="/f", accessible=True, free_bytes=5.0, free="5 B", disk=None)
+    assert set(folder.model_dump()) == {
+        "id", "path", "accessible", "free_bytes", "free", "disk",
+    }  # fmt: skip
+    assert "size_bytes" in _sized(folder, 100).model_dump()
+
+
+async def test_a_filter_keeps_what_shrink_leaves_of_each_match_and_nothing_of_the_rest() -> None:
+    rows = [{"id": n, "big": "x" * 1000, "keep": n % 2 == 0} for n in range(6)]
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, object]], int]:
+        return rows[(page - 1) * size : page * size], len(rows)
+
+    got, total = await filtered_window(
+        fetch, lambda r: bool(r["keep"]), 0, 10, shrink=lambda r: {"id": r["id"]}
+    )
+    assert (got, total) == ([{"id": 0}, {"id": 2}, {"id": 4}], 3)
+    whole_rows, _ = await filtered_window(fetch, lambda r: bool(r["keep"]), 0, 10)
+    assert whole_rows[0]["big"] == "x" * 1000  # no shrink: the record as it came

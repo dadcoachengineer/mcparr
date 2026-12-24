@@ -16,7 +16,9 @@ import {
   Library,
   ListChecks,
   MonitorPlay,
+  Music,
   Network,
+  Newspaper,
   Radar,
   RadioTower,
   Recycle,
@@ -61,6 +63,8 @@ const ICONS: Readonly<Record<string, typeof Box>> = {
   clapperboard: Clapperboard,
   "monitor-play": MonitorPlay,
   radar: Radar,
+  music: Music,
+  newspaper: Newspaper,
 };
 
 export function AppIcon({

@@ -1,4 +1,5 @@
-"""What Sonarr and Radarr share (and Prowlarr's status): the v3 API's credential, status and health.
+"""What the Servarr kinds share: the credential, status and health of Sonarr's and Radarr's v3 API,
+Lidarr's and Prowlarr's v1.
 
 Each app takes its API key in the ``X-Api-Key`` header; none has a read-only key, so the key MCParr
 holds could write, and only the request list keeps it to reads (PRD R1, R2). ``/system/status``
@@ -26,6 +27,7 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    masked_plain,
     message,
     number,
     read,
@@ -162,6 +164,23 @@ def quality(value: object) -> str | None:
     return None
 
 
+FILE_NAME_LENGTH: Final = 300
+MAX_STORED_PATH: Final = 4096
+
+
+def file_name(kind: str, value: object) -> str | None:
+    """A stored file's name: the last part of its path (``relativePath``, else ``path``), never a
+    folder. The whole path is masked first and its last part taken after, so a held value that a
+    separator splits is hidden whole and no piece of it is left in the name. The name is text from
+    the app (R4, R5) and takes the shared masker like any other. It has no separator, so the
+    file-paths setting, which finds a path by its shape, leaves it as it is, as it leaves a name
+    in ``tdarr_*``. The same last part is what ``tdarr_file`` takes (``file_name``)."""
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_STORED_PATH:
+        return None
+    parts = [part for part in re.split(r"[\\/]", masked_plain(value)) if part.strip()]
+    return text(kind, "file.name", parts[-1], max_length=FILE_NAME_LENGTH) if parts else None
+
+
 # --- paging by offset, and reads that answer a whole list -----------------------------------------
 
 # A date, or a date and a time with seconds, a fraction and a zone as options.
@@ -278,11 +297,15 @@ async def filtered_window(
     keep: Callable[[dict[str, Any]], bool],
     offset: int,
     limit: int,
+    *,
+    shrink: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> Page:
     """``limit`` records from ``offset`` among those of a paged list that ``keep`` accepts, and how
     many it accepts, for a list the app can not filter itself. The whole list is read, in pages of
     :data:`SCAN_PAGE`, so one of more than :data:`MAX_SCAN` records is refused. A record seen on
-    two pages (a list whose order moved between two requests) counts once, by its ``id``."""
+    two pages (a list whose order moved between two requests) counts once, by its ``id``. ``shrink``
+    cuts each record kept to what the caller reads, so a long list of large records (an album with
+    its artist, about 17 KB) costs the memory of the small ones."""
     items, total = await fetch(1, SCAN_PAGE)
     if total > MAX_SCAN:
         raise TooLarge(
@@ -300,7 +323,7 @@ async def filtered_window(
                     continue
                 seen.add(identifier)
             if keep(record):
-                matched.append(record)
+                matched.append(record if shrink is None else shrink(record))
         if len(items) < SCAN_PAGE or page * SCAN_PAGE >= total:
             break
         page += 1
@@ -417,9 +440,15 @@ class Disk(Space):
     holds_root_folder: bool
 
 
+def _none(value: object) -> bool:
+    return value is None
+
+
 class RootFolder(ToolItem):
-    """A root folder has a free space and no size in either app, so its disk, where it is on a
-    disk the app lists, gives the size."""
+    """A root folder has a free space and, in Sonarr and Radarr, no size, so its disk, where it is
+    on a disk the app lists, gives the size. An app that brings its own total (Lidarr's
+    ``totalSpace``) gives ``size_bytes``, ``used_percent`` and ``size`` here, and the folder needs
+    no disk; those three are left out of the result when there is none."""
 
     id: int | None
     path: str | None
@@ -427,6 +456,9 @@ class RootFolder(ToolItem):
     free_bytes: float | None
     free: str | None
     disk: int | None
+    size_bytes: float | None = Field(default=None, exclude_if=_none)
+    used_percent: float | None = Field(default=None, exclude_if=_none)
+    size: str | None = Field(default=None, exclude_if=_none)
 
 
 class Storage(ToolOutput):
@@ -470,7 +502,11 @@ class Storage(ToolOutput):
         named_known = known[: 3 - len(named_unknown)]
         for r in named_known:
             disk = next((d for d in self.disks if d.disk == r.disk), None)
-            if disk is None:
+            if r.size is not None:
+                parts.append(
+                    f"root folder {r.id} has {r.free} free ({r.used_percent}% used of {r.size})"
+                )
+            elif disk is None:
                 parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
             else:
                 parts.append(
@@ -534,6 +570,22 @@ def _holds(mount: str, path: str) -> bool:
     if _WINDOWS.match(mount) or _WINDOWS.match(path):
         root, folder = root.casefold(), folder.casefold()
     return folder == root or folder.startswith(root + "/")
+
+
+def _sized(folder: RootFolder, total: object) -> RootFolder:
+    """``folder`` with the size its own app reported. A total that is missing, 0 or smaller than
+    the free space counts for nothing: the folder then has no size of its own."""
+    size, free = number(total), folder.free_bytes
+    if size is None or free is None or size <= 0 or size < free:
+        return folder
+    used = size - free
+    return folder.model_copy(
+        update={
+            "size_bytes": size,
+            "used_percent": min(round(used / size * 100, 1), 100.0),
+            "size": readable(size),
+        }
+    )
 
 
 async def read_storage(
@@ -612,13 +664,16 @@ async def read_storage(
         )
     )
     built = [
-        RootFolder(
-            id=whole(entry.get("id")),
-            path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
-            accessible=flag(entry.get("accessible")),
-            free_bytes=number(entry.get("freeSpace")),
-            free=readable(number(entry.get("freeSpace"))),
-            disk=None if index is None or index >= MAX_DISKS else index + 1,
+        _sized(
+            RootFolder(
+                id=whole(entry.get("id")),
+                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+                accessible=flag(entry.get("accessible")),
+                free_bytes=number(entry.get("freeSpace")),
+                free=readable(number(entry.get("freeSpace"))),
+                disk=None if index is None or index >= MAX_DISKS else index + 1,
+            ),
+            entry.get("totalSpace"),
         )
         for entry, index in roots
     ]

@@ -12,7 +12,7 @@ from typing import Any, cast
 import httpx
 import pytest
 import yaml
-from kind_harness import FakeContext, call, dumped
+from kind_harness import FakeContext, call, dumped, like_emby
 from pydantic import ValidationError
 from test_kind_calibreweb import SECOND, entry, feed
 from test_kind_openaudible_library import PATH_SENTINEL, SENTINELS, book, file_entry
@@ -157,6 +157,7 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
     assert dict(STACK_FIND.reads) == {
         "sonarr": ("library",),
         "radarr": ("library",),
+        "lidarr": ("library",),
         "plex": ("sections", "titles", "albums"),
         "jellyfin": ("titles",),
         "emby": ("titles",),
@@ -340,7 +341,7 @@ async def test_emby_is_searched_by_its_own_title_search() -> None:
         rows = [{"Id": "4001", "Type": "Series", "Name": "The Expanse", "ProductionYear": 2015}]
         return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 1})
 
-    output, _ = await run({"title": "expanse"}, em=(EMBY, {"/emby/Items": titles}))
+    output, _ = await run({"title": "expanse"}, em=(EMBY, {"/emby/Items": like_emby(titles)}))
     [match] = [m for m in output.matches if m.service == "emby"]
     assert (match.type, match.id, match.year) == ("show", "4001", 2015)
     emby = next(s for s in output.sources if s.service == "emby")
@@ -518,6 +519,7 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
     assert listed == {
         ("sonarr", "GET", "/api/v3/series"),
         ("radarr", "GET", "/api/v3/movie"),
+        ("lidarr", "GET", "/api/v1/artist"),
         ("plex", "GET", "/library/sections"),
         ("plex", "GET", "/library/sections/{section:int}/all"),
         ("jellyfin", "GET", "/Items"),
@@ -525,7 +527,7 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
         ("calibreweb", "GET", "/opds/search"),
         ("readmeabook", "GET", "/api/requests"),
     }
-    assert len(requests_of(STACK_FIND, KINDS)) == 9  # titles and albums share a path
+    assert len(requests_of(STACK_FIND, KINDS)) == 10  # titles and albums share a path
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     for spec in registry.tools.values():
         allowed = allowed_for(spec, KINDS)
