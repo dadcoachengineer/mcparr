@@ -319,6 +319,7 @@ def test_harmless_text_that_the_rules_cannot_tell_from_a_credential(value: str, 
     assert redact(value) == now
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize(
     "value",
     [
