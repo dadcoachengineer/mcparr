@@ -31,7 +31,7 @@ from mcparr.outbound.client import (
     ServiceClient,
     ServiceError,
 )
-from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected
+from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected, Session
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 
 pytestmark = pytest.mark.anyio
@@ -877,16 +877,23 @@ class Fleet:
                 return httpx.Response(503)
             if host in self.rejecting:
                 if self.slow_reject[0]:
-                    for _ in range(5):
-                        await anyio.lowlevel.checkpoint()
+                    # Long enough for a call in another thread or process to ask the database.
+                    await anyio.sleep(0.05)
                 return httpx.Response(401)
             return ok(request)
         if host in self.slow_reads:
             await anyio.sleep(self.HANG)
         return httpx.Response(200, json={"version": "1.0"})
 
-    def client(self, name: str, base: str, *, deadline: float = 30.0) -> ServiceClient:
+    def client(
+        self, name: str, base: str, *, deadline: float = 30.0, leases: bool = True
+    ) -> ServiceClient:
         gate = login_gate(kind(login=self.form), name, CREDENTIALS, self.db, self.file, self.locks)
+        if gate is not None and not leases:
+            # Without the database's leases, what keeps logins to one app in line is the lock.
+            gate = dataclasses.replace(
+                gate, take_lease=lambda _: True, take_app_lease=lambda *_: True
+            )
         return ServiceClient(
             name,
             base,
@@ -1263,3 +1270,43 @@ async def test_stack_health_says_waited_when_its_own_end_comes_first(tmp_path: P
     assert getattr(result, "reason", None) == "waited"
     assert "this app was not asked" in str(getattr(result, "detail", ""))
     assert fleet.logins("192.0.2.13") == 0
+
+
+async def test_twenty_calls_in_one_process_after_a_password_changed_need_no_lease(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")
+    fleet.rejecting.add("192.0.2.11")
+    fleet.slow_reject[0] = True
+    results: dict[str, str] = {}
+    async with anyio.create_task_group() as tg:
+        for n in range(20):
+            tg.start_soon(one_call, fleet.client("a", APPS["a"], leases=False), results, f"a{n}")
+    assert fleet.logins("192.0.2.11") == 2
+
+
+async def test_a_call_that_found_the_session_after_waiting_is_timed_out_if_its_read_is_slow(
+    tmp_path: Path,
+) -> None:
+    form = dataclasses.replace(
+        FORM, session=lambda _: Session("S=fake-session-0000", time.time() + 3600)
+    )
+    fleet = Fleet(tmp_path, form=form)
+    fleet.hung.add("192.0.2.12")
+    fleet.slow_reads.add("192.0.2.13")
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
+            await settle(fleet, "192.0.2.12")
+            tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "first")
+            await settle(fleet)
+            tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=12.0), results, "second")
+            await settle(fleet)
+            await clock.forward(Fleet.HANG)  # b gives up; the first logs in, the second finds it
+            await settle(fleet)
+            await clock.forward(3.0)  # the second's time (12 s) is over, in its slow read
+            await settle(fleet)
+            assert results["second"].startswith("timed out: timed out")
+            await clock.forward(Fleet.HANG)
