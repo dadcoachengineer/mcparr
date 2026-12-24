@@ -433,7 +433,8 @@ function ChangeLog({
           </table>
           {changes.next_before !== null && older > 0 && (
             <div className="form-actions">
-              <button type="button" disabled={busy} onClick={onOlder}>
+              {/* Not `disabled`, which would take the keyboard's focus away with it. */}
+              <button type="button" aria-disabled={busy} onClick={onOlder}>
                 Show older changes ({older})
               </button>
             </div>
