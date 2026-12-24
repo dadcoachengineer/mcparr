@@ -279,11 +279,15 @@ async def filtered_window(
     keep: Callable[[dict[str, Any]], bool],
     offset: int,
     limit: int,
+    *,
+    shrink: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> Page:
     """``limit`` records from ``offset`` among those of a paged list that ``keep`` accepts, and how
     many it accepts, for a list the app can not filter itself. The whole list is read, in pages of
     :data:`SCAN_PAGE`, so one of more than :data:`MAX_SCAN` records is refused. A record seen on
-    two pages (a list whose order moved between two requests) counts once, by its ``id``."""
+    two pages (a list whose order moved between two requests) counts once, by its ``id``. ``shrink``
+    cuts each record kept to what the caller reads, so a long list of large records (an album with
+    its artist, about 17 KB) costs the memory of the small ones."""
     items, total = await fetch(1, SCAN_PAGE)
     if total > MAX_SCAN:
         raise TooLarge(
@@ -301,7 +305,7 @@ async def filtered_window(
                     continue
                 seen.add(identifier)
             if keep(record):
-                matched.append(record)
+                matched.append(record if shrink is None else shrink(record))
         if len(items) < SCAN_PAGE or page * SCAN_PAGE >= total:
             break
         page += 1

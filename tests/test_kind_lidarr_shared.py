@@ -9,8 +9,9 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import call, dumped
-from test_kind_lidarr import ARTIST, history_row, missing_rows, paged
+from kind_harness import call, dumped, tool
+from pydantic import ValidationError
+from test_kind_lidarr import ALBUM, ARTIST, history_row, missing_rows, paged
 
 from mcparr import reasons
 from mcparr.kinds.lidarr import LIDARR, REQUESTS
@@ -358,3 +359,53 @@ async def test_an_answer_of_the_wrong_shape_is_an_unexpected_answer() -> None:
     with pytest.raises(UnexpectedAnswer) as refused:
         await call(LIDARR, "lidarr_queue", {"/api/v1/queue": ["not", "a", "page"]})
     assert reasons.of(refused.value) == "unexpected answer"
+
+
+async def test_a_queue_row_is_unknown_only_with_neither_artist_nor_artist_id() -> None:
+    rows = [
+        {"id": 1, "title": "Neither", "status": "queued"},
+        {"id": 2, "title": "Id only", "status": "queued", "artistId": 7},
+        {"id": 3, "title": "Artist only", "status": "queued", "artist": ARTIST},
+        {"id": 4, "title": "Both", "status": "queued", "artistId": 7, "artist": ARTIST},
+    ]
+    answer = {"totalRecords": 4, "records": rows}
+    output, _ = await call(LIDARR, "lidarr_queue", {"/api/v1/queue": answer})
+    data = output.model_dump()
+    assert [r["unknown"] for r in data["items"]] == [True, False, False, False]
+    assert (data["known_total"], data["unknown_total"]) == (3, 1)
+
+
+async def test_a_history_page_is_at_most_250_events() -> None:
+    rows = [history_row(n) for n in range(300, 0, -1)]
+    output, context = await call(
+        LIDARR, "lidarr_history", {"/api/v1/history": paged(rows)}, {"limit": 250}
+    )
+    assert context.sent[0].url.params["pageSize"] == "250"
+    assert output.model_dump()["returned"] == 250
+    with pytest.raises(ValidationError):
+        tool(LIDARR, "lidarr_history").input_model.model_validate({"limit": 251})
+
+
+async def test_a_filtered_missing_list_shows_the_same_albums_as_an_unfiltered_one() -> None:
+    answer = {"/api/v1/wanted/missing": pages_of(with_artists(20))}
+    plain, _ = await call(LIDARR, "lidarr_missing", answer, {"limit": 100})
+    filtered, _ = await call(LIDARR, "lidarr_missing", answer, {"limit": 100, "name": "artist"})
+    assert filtered.model_dump()["items"] == plain.model_dump()["items"]
+    assert filtered.model_dump()["total"] == 20
+
+
+async def test_an_artists_albums_are_read_as_they_arrive_and_cut_to_fifty() -> None:
+    albums = [
+        {**ALBUM, "id": n, "releaseDate": f"{1900 + n // 12}-{1 + n % 12:02d}-01T00:00:00Z"}
+        for n in range(1, 2001)
+    ]
+    output, context = await call(
+        LIDARR,
+        "lidarr_item",
+        {"/api/v1/artist/7": ARTIST, "/api/v1/album": albums},
+        {"id": 7, "albums": True},
+    )
+    [artist] = output.model_dump()["items"]
+    assert artist["album_list_total"] == 2000
+    assert len(artist["album_list"]) == 50
+    assert dict(context.sent[1].url.params) == {"artistId": "7"}

@@ -515,6 +515,7 @@ def test_a_percent_used_is_never_past_100() -> None:
         (100, 5, True),
         (100, 100, True),  # nothing used
         (0, 5, False),
+        (0, 0, False),  # an empty disk reports nothing
         (-1, 5, False),
         (None, 5, False),
         ("100", 5, False),
@@ -540,3 +541,17 @@ def test_a_root_folder_without_a_total_is_returned_as_before_with_no_new_keys() 
         "id", "path", "accessible", "free_bytes", "free", "disk",
     }  # fmt: skip
     assert "size_bytes" in _sized(folder, 100).model_dump()
+
+
+async def test_a_filter_keeps_what_shrink_leaves_of_each_match_and_nothing_of_the_rest() -> None:
+    rows = [{"id": n, "big": "x" * 1000, "keep": n % 2 == 0} for n in range(6)]
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, object]], int]:
+        return rows[(page - 1) * size : page * size], len(rows)
+
+    got, total = await filtered_window(
+        fetch, lambda r: bool(r["keep"]), 0, 10, shrink=lambda r: {"id": r["id"]}
+    )
+    assert (got, total) == ([{"id": 0}, {"id": 2}, {"id": 4}], 3)
+    whole_rows, _ = await filtered_window(fetch, lambda r: bool(r["keep"]), 0, 10)
+    assert whole_rows[0]["big"] == "x" * 1000  # no shrink: the record as it came

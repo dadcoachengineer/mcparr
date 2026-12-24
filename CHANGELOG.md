@@ -7,10 +7,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
   cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
-  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`),
+  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
+  250 events a page, and none of a deleted artist or album),
   `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
   `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
-  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30 apps and 103 tools.
+  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30
+  apps and 103 tools.
 
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize

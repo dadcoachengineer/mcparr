@@ -314,7 +314,18 @@ _TIME: Final = "%Y-%m-%dT%H:%M:%SZ"
 _EPOCH: Final = datetime.min.replace(tzinfo=UTC)
 
 
+# A history row is about 17 KB with its artist, album and track, so a page of 500 is about 8.5 MB
+# and an offset that is not a multiple of the limit reads two: over the 16 MiB held at once.
+MAX_HISTORY_PAGE: Final = 250
+
+
 class HistoryInput(SinceInput):
+    limit: Annotated[
+        int,
+        Field(
+            ge=1, le=MAX_HISTORY_PAGE, description=f"Most items to return (1 to {MAX_HISTORY_PAGE})"
+        ),
+    ] = 50
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
     artist_id: ArtistId | None = Field(
         default=None, description="Only events of this artist, by Lidarr's artist id"
@@ -465,6 +476,25 @@ class Missing(Paged):
         return "\n".join(lines)
 
 
+def _slim_missing(record: dict[str, Any]) -> dict[str, Any]:
+    """The fields of a wanted album that ``lidarr_missing`` reads, with the artist's name and id
+    only, so a list of 10,000 costs little to keep."""
+    artist = _object(record.get("artist")) or {}
+    stats = _object(record.get("statistics")) or {}
+    return {
+        "id": record.get("id"),
+        "artistId": record.get("artistId"),
+        "title": record.get("title"),
+        "releaseDate": record.get("releaseDate"),
+        "lastSearchTime": record.get("lastSearchTime"),
+        "artist": {"artistName": artist.get("artistName")} if artist else None,
+        "statistics": {
+            "trackCount": stats.get("trackCount"),
+            "trackFileCount": stats.get("trackFileCount"),
+        },
+    }
+
+
 async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
 
@@ -487,7 +517,9 @@ async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
             artist = record.get("artist")
             return arguments.name is None or (isinstance(artist, dict) and _matches(artist, wanted))
 
-        items, total = await filtered_window(fetch, keep, arguments.offset, arguments.limit)
+        items, total = await filtered_window(
+            fetch, keep, arguments.offset, arguments.limit, shrink=_slim_missing
+        )
     projected = []
     for item in items[: arguments.limit]:
         tracks, with_files = _tracks(item.get("statistics"))
@@ -704,12 +736,16 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         listed: list[Mapping[str, Any]] | None = None
         listed_total = 0
         if arguments.albums:
-            listed_albums = as_list(
-                await read(context, instance, "albums", query={"artistId": arguments.id}),
-                KIND,
-                instance,
+            every: list[dict[str, Any]] = []
+
+            def keep_slim(entry: Any) -> None:
+                if isinstance(entry, dict):
+                    every.append(_slim(entry))
+
+            # Read as it arrives, one album at a time: an artist's albums can be 2,000 at 17 KB.
+            await read_each(
+                context, instance, "albums", keep_slim, query={"artistId": arguments.id}
             )
-            every = [_slim(a) for a in listed_albums if isinstance(a, dict)]
             every.sort(key=lambda a: moment(a.get("releaseDate")) or _EPOCH, reverse=True)
             listed, listed_total = list(every[:MAX_ALBUMS]), len(every)
         projected = [_artist(one, listed, listed_total)]
@@ -811,8 +847,9 @@ TOOLS: Final = (
         description=(
             "Lidarr's history, newest first: grabs, imports, failures, deletions. `event`, "
             "`since` (an ISO date or time) and `artist_id` narrow it, and `offset` reads the "
-            "next page. With `since`, `total` is null while the page ends before any older row, "
-            "since more may follow."
+            "next page (at most 250 events a page). With `since`, `total` is null while the page "
+            "ends before any older row, since more may follow. Events of a deleted artist or "
+            "album are not listed, and are not in `total`."
         ),
         service=KIND,
         input_model=HistoryInput,
