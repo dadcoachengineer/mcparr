@@ -177,8 +177,8 @@ function Answers({ answer }: { answer: LookupAnswer }): ReactNode {
       {answer.results.some((r) => r.status === "found") && (
         <p className="hint">
           In this run of the server a number
-          stands for one value in every chat and session of every assistant, and is never used for
-          another value, also after a restart
+          stands for one value in every chat and session of every assistant
+          {answer.kept ? ", and is never used for another value, also after a restart" : ""}
           {answer.started_at !== null && <> (this run began {formatTime(answer.started_at)})</>}.
           A number from before it is no longer known.
         </p>
@@ -287,15 +287,17 @@ function Result({ result, answer }: { result: LookupResult; answer: LookupAnswer
           MCParr gave <code>{result.marker}</code> earlier but no longer holds its value. It keeps
           only the {answer.limits.per_kind.toLocaleString()} values of each kind seen most
           recently, and drops any value that is, or has become, a credential. Ask the assistant to
-          run the tool again for a new number. An old number is never used for another value.
+          run the tool again for a new number
+          {answer.kept ? ". An old number is never used for another value" : ""}.
         </p>
       )}
       {result.status === "before" && (
         <p>
           This server gave <code>{result.marker}</code> before it started
           {started !== null && <> ({formatTime(started)})</>}. It does not keep values over a
-          restart, so what it stood for is no longer known, and the number is never given to
-          another value. Ask the assistant to run the tool again and look up the new marker.
+          restart, so what it stood for is no longer known
+          {answer.kept ? ", and the number is never given to another value" : ""}. Ask the
+          assistant to run the tool again and look up the new marker.
         </p>
       )}
       {result.status === "never" && (
@@ -388,8 +390,9 @@ function HowItWorks({ info }: { info: LookupInfo | null }): ReactNode {
         <li>
           The values are kept in the memory of the server only: in no file, log, export, Activity
           row or tool result, and a restart forgets them. The database keeps only the highest
-          number of each kind, so a number is never given to another value, and one from before a
-          restart is no longer known.
+          number of each kind
+          {info?.kept === false ? " (it could not be kept now)" : ", so a number is never given to another value"}
+          , and one from before a restart is no longer known.
         </li>
         <li>
           At most {limits.per_kind.toLocaleString()} values of a kind are kept, each up to{" "}

@@ -288,7 +288,9 @@ Each must be proven by a test.
   cannot be written or read, no call fails: the numbers go on in memory, may begin again after the
   next start, and Health and the Lookup page say so. A database restored from an older backup
   has lower counts, which MCParr cannot notice: numbers given since the backup can be given
-  again. The counters stop at 999,999,999 of a kind, past which a marker reads without a number.
+  again. Two servers on one data folder share the stored counts, and a write that finds a higher
+  count goes on from it, but until that write each can give the same number to a different value.
+  The counters stop at 999,999,999 of a kind, past which a marker reads without a number.
   A value pushed out (someone who can put many distinct addresses into results can do it, 16 new
   ones a call) gets a new number when it returns, never an old one. A result with a value past the 16th ends
   its text with a line that says those have no number.
