@@ -410,10 +410,10 @@ shared masker ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
   of case changes a character's length, as `ß` and `SS` do), percent-encoded in UTF-8 or Latin-1,
   with JSON string escapes, with HTML character references (decimal, hex, zero-padded or named), and
   split by invisible or default-ignorable characters. A credential of 4 or more characters is masked
-  inside a longer word too. A URL's user name and host name in a monitor's name are masked too
-  (see the entry on Kuma's hosts), and a user name MCParr holds only as a user name (for any
-  instance, enabled or disabled, whatever its source, and an old one held after it changed) is
-  masked as before (as written, all uppercase or all lowercase). A value held as a password or any
+  inside a longer word too. A URL's user name and host name in a monitor's name are shown as before,
+  and a user name MCParr holds only as a user name (for any instance, enabled or disabled, whatever
+  its source, and an old one held after it changed) is masked as before (as written, all uppercase
+  or all lowercase): user names wait for a per-service setting. A value held as a password or any
   other credential anywhere is masked as a credential. An old stored user name is marked as one in
   the credential file (`"user_name": true` on its entry); an entry without the mark, as earlier
   versions wrote them, is a credential, and earlier versions read a marked entry as before. A name
