@@ -23,9 +23,14 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    flag,
     get_json,
     message,
+    number,
+    read,
+    text,
     when,
+    whole,
     word,
 )
 from mcparr.outbound.client import ServiceClient
@@ -280,3 +285,148 @@ class Newest:
     def window(self) -> list[dict[str, Any]]:
         ordered = sorted(self._heap, reverse=True)
         return [entry[3] for entry in ordered[self._offset : self._offset + self._limit]]
+
+
+# --- storage: the disks an app sees and its root folders ----------------------------------------
+
+MAX_DISKS: Final = 64
+_UNITS: Final = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+
+
+def readable(size: float | None) -> str | None:
+    """``size`` bytes in binary units with one decimal: ``3.2 TiB``."""
+    if size is None:
+        return None
+    value = float(size)
+    for unit in _UNITS[:-1]:
+        if abs(value) < 1024:
+            return f"{value:.0f} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} {_UNITS[-1]}"
+
+
+class Space(ToolItem):
+    """What a disk or a folder's disk holds, by the plain numbers and in readable units."""
+
+    size_bytes: float | None
+    used_bytes: float | None
+    free_bytes: float | None
+    percent_used: float | None
+    size: str | None
+    used: str | None
+    free: str | None
+
+
+def _space(size: object, free: object) -> dict[str, Any]:
+    total, available = number(size), number(free)
+    used = total - available if total is not None and available is not None else None
+    percent = round(used / total * 100, 1) if used is not None and total else None
+    return {
+        "size_bytes": total,
+        "used_bytes": used,
+        "free_bytes": available,
+        "percent_used": percent,
+        "size": readable(total),
+        "used": readable(used),
+        "free": readable(available),
+    }
+
+
+class Disk(Space):
+    disk: int
+    label: str | None
+    path: str | None
+
+
+class RootFolder(Space):
+    id: int | None
+    path: str | None
+    accessible: bool | None
+    disk: int | None
+
+
+class Storage(ToolOutput):
+    instance: str
+    disks: list[Disk]
+    root_folders: list[RootFolder]
+    truncated: bool
+
+    def text(self) -> str:
+        fullest = [d for d in self.disks if d.percent_used is not None]
+        lines = [f"{self.instance}: {len(self.disks)} disks"]
+        if fullest:
+            top = fullest[0]
+            lines[0] += f", the fullest is {top.percent_used}% used (disk {top.disk})"
+        lines.append(
+            "Figures are what the app sees for the disk its folders are on, also over a network "
+            "share, and say nothing of snapshots or a recycle bin behind it. Another app on the "
+            "same disk shows the same figures: do not add them up."
+        )
+        for d in self.disks:
+            used = "?" if d.percent_used is None else f"{d.percent_used}%"
+            lines.append(
+                f"{used} used: disk {d.disk} {d.path or ''}".rstrip()
+                + f", {d.used or '?'} used, {d.free or '?'} free of {d.size or '?'}"
+            )
+        for r in self.root_folders:
+            state = "not accessible" if r.accessible is False else f"{r.free or '?'} free"
+            where = f" on disk {r.disk}" if r.disk is not None else ""
+            lines.append(f"root folder {r.id} {r.path or ''}{where}: {state}".replace("  ", " "))
+        if self.truncated:
+            lines.append(f"Only the first {MAX_DISKS} of each list are shown.")
+        return "\n".join(lines)
+
+
+def _inside(path: str, disk_path: str) -> bool:
+    folder = path.replace("\\", "/").rstrip("/").casefold()
+    root = disk_path.replace("\\", "/").rstrip("/").casefold()
+    return folder == root or folder.startswith(root + "/")
+
+
+async def read_storage(context: ToolContext, kind: str, arguments: InstanceInput) -> Storage:
+    """The ``diskspace`` and ``rootfolder`` requests, projected. A root folder's unmapped folders,
+    which the app lists beside it, are never read. The disks come fullest first; each keeps the
+    number of its place in the app's own list, so two disks can be told apart when their paths are
+    hidden."""
+    instance = choose_instance(context, kind, arguments.instance)
+    spaces = as_list(await read(context, instance, "diskspace"), kind, instance)
+    folders = as_list(await read(context, instance, "rootfolder"), kind, instance)
+    raw = [d for d in spaces if isinstance(d, dict)]
+    numbered = [
+        (
+            n,
+            Disk(
+                disk=n,
+                label=text(kind, "disk.label", d.get("label"), max_length=80),
+                path=text(kind, "disk.path", d.get("path"), max_length=200),
+                **_space(d.get("totalSpace"), d.get("freeSpace")),
+            ),
+        )
+        for n, d in enumerate(raw[:MAX_DISKS], start=1)
+    ]
+    numbered.sort(
+        key=lambda pair: -(pair[1].percent_used if pair[1].percent_used is not None else -1)
+    )
+    roots: list[RootFolder] = []
+    for entry in [f for f in folders if isinstance(f, dict)][:MAX_DISKS]:
+        path = entry.get("path")
+        holders = [
+            (len(str(d.get("path"))), n)
+            for n, d in enumerate(raw[:MAX_DISKS], start=1)
+            if isinstance(path, str) and isinstance(d.get("path"), str) and _inside(path, d["path"])
+        ]
+        roots.append(
+            RootFolder(
+                id=whole(entry.get("id")),
+                path=text(kind, "rootfolder.path", path, max_length=200),
+                accessible=flag(entry.get("accessible")),
+                disk=max(holders)[1] if holders else None,
+                **_space(entry.get("totalSpace"), entry.get("freeSpace")),
+            )
+        )
+    return Storage(
+        instance=instance,
+        disks=[disk for _, disk in numbered],
+        root_folders=roots,
+        truncated=len(raw) > MAX_DISKS or len(folders) > MAX_DISKS,
+    )

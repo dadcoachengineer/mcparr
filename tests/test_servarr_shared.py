@@ -18,6 +18,7 @@ from mcparr.kinds.servarr import (
     filtered_window,
     moment,
     read_window,
+    readable,
     shown_range,
 )
 from mcparr.tools.registry import ToolError
@@ -198,3 +199,19 @@ async def test_a_list_too_long_to_read_whole_is_refused_after_one_request() -> N
         Big(MAX_SCAN).fetch, lambda r: r["id"] > MAX_SCAN - 3, 0, 9
     )
     assert (len(items), total) == (3, 3)
+
+
+@pytest.mark.parametrize(
+    ("size", "shown"),
+    [
+        (None, None),
+        (0, "0 B"),
+        (1023, "1023 B"),
+        (1024, "1.0 KiB"),
+        (5 * 1024**3, "5.0 GiB"),
+        (int(3.5 * 1024**4), "3.5 TiB"),
+        (2000 * 1024**5, "2000.0 PiB"),
+    ],
+)
+def test_sizes_read_in_binary_units(size: int | None, shown: str | None) -> None:
+    assert readable(size) == shown
