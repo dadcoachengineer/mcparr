@@ -13,6 +13,7 @@ import pytest
 
 from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
 from mcparr.outbound.login import (
+    MAX_SEEN,
     LoginAnswerUnexpected,
     LoginForm,
     LoginGate,
@@ -597,3 +598,19 @@ async def test_a_service_that_wants_no_id_still_logs_in() -> None:
     assert (await c.send("status")).status == 200
     await c.aclose()
     assert c.session_value is None
+
+
+def test_an_id_held_again_moves_to_the_newest_place_and_outlasts_the_ones_before_it() -> None:
+    cache = SessionCache()
+    cache.hold(ID)
+    for number in range(MAX_SEEN - 1):
+        cache.hold(f"fillerSessionId{number:08d}")
+    # Held again: it is now the newest, and the oldest is another.
+    cache.hold(ID)
+    revision = cache.revision
+    for number in range(5):
+        cache.hold(f"laterSessionId{number:08d}")
+    assert ID in cache.held_values()
+    assert "fillerSessionId00000000" not in cache.held_values()
+    assert len(cache.held_values()) == MAX_SEEN
+    assert cache.revision == revision + 5

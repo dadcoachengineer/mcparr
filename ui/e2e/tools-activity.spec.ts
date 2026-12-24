@@ -156,6 +156,45 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
                 json_body: null,
                 auth_body: [],
               },
+              {
+                kind: "fakearr",
+                name: "log",
+                method: "POST",
+                path: "/jsonrpc",
+                fixed_query: {},
+                free_query: [],
+                auth_query: [],
+                body: "json",
+                fixed_body: {},
+                free_body: [],
+                empty_arrays: [],
+                fixed_arrays: {},
+                json_body: {
+                  method: "log",
+                  params: [
+                    0,
+                    { free: "count", type: "integer", minimum: 1, maximum: 500 },
+                    { free: "path", type: "string", pattern: "[a-z/]+", max_length: 64 },
+                  ],
+                },
+                auth_body: [],
+              },
+              {
+                kind: "fakearr",
+                name: "history",
+                method: "POST",
+                path: "/api",
+                fixed_query: {},
+                free_query: [],
+                auth_query: [],
+                body: "form",
+                fixed_body: { mode: "history" },
+                free_body: ["limit"],
+                empty_arrays: [],
+                fixed_arrays: {},
+                json_body: null,
+                auth_body: ["apikey"],
+              },
             ],
           },
         ],
@@ -164,7 +203,7 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   });
   await toolsPage(page);
   await expect(page.getByText("no enabled instance")).toBeVisible();
-  await page.getByRole("button", { name: "2 requests" }).click();
+  await page.getByRole("button", { name: "4 requests" }).click();
   const row = page.locator("table.requests").getByRole("row", { name: /\/api\/v3\/queue/ });
   await expect(row).toContainText("GET");
   await expect(row).toContainText('includeUnknown="false", page=…');
@@ -174,6 +213,15 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   await expect(table).toContainText(
     'JSON: data.mode="getAll", data.start=…, data.sorts=[{"id":"date","desc":true}], data.filters=[]',
   );
+  // A JSON-RPC rule pins its whole body: each free place shows what it takes.
+  const pinned = page.locator("table.requests").getByRole("row", { name: /\/jsonrpc/ });
+  await expect(pinned).toContainText(
+    'JSON: {"method":"log","params":[0,{"free":"count","type":"integer","minimum":1,"maximum":500},' +
+      '{"free":"path","type":"string","pattern":"[a-z/]+","max_length":64}]}',
+  );
+  // A credential in a form body is shown as one, never by value.
+  const keyed = page.locator("table.requests").getByRole("row", { name: /form: mode/ });
+  await expect(keyed).toContainText('form: mode="history", limit=…, apikey=(credential)');
   // The service table's column widths stay on its own columns, not the nested request table's.
   const method = page.locator("table.requests th").nth(1);
   expect((await method.boundingBox())?.width ?? 0).toBeLessThan(200);
@@ -206,10 +254,16 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
             transport: older ? null : "http",
             address: older ? null : "192.0.2.40",
             masking_shown: older ? null : "address,email",
+            reason: older ? null : "timed out",
           },
         ],
         next_before: older ? null : 2,
-        values: { tool: ["stack_health"], instance: [], outcome: ["error", "ok"] },
+        values: {
+          tool: ["stack_health"],
+          instance: [],
+          outcome: ["error", "ok"],
+          reason: ["timed out"],
+        },
       }),
     });
   });
@@ -225,6 +279,11 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   // #333: the kinds of value the call showed beyond its service's defaults, and none for a call
   // that showed none.
   await expect(newest.locator(".pill")).toHaveText(["address", "email"]);
+  // #421: why a failed call failed, beside its outcome; a screen reader hears it named, and a call
+  // recorded before it was kept shows none.
+  await expect(newest.locator(".reason")).toHaveText(", reason: timed out");
+  await expect(newest.locator(".reason .visually-hidden")).toHaveText(", reason: ");
+  await expect(newest.getByRole("cell", { name: /error.*timed out/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Load older calls" }).click();
   await expect(page.getByRole("cell", { name: "{}" })).toBeVisible();
@@ -232,11 +291,24 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   const older = page.locator("table.activity tbody tr").nth(1);
   await expect(older.getByRole("cell", { name: "fake-client", exact: true })).toBeVisible();
   await expect(older.locator(".via")).toHaveCount(0);
+  await expect(older.locator(".reason")).toHaveCount(0);
   expect(queries.at(-1)?.get("before")).toBe("2");
 
   await page.getByLabel("Outcome").selectOption("error");
   await expect.poll(() => queries.at(-1)?.get("outcome")).toBe("error");
   expect(queries.at(-1)?.get("before")).toBeNull();
+  await page.getByLabel("Reason").selectOption("timed out");
+  await expect.poll(() => queries.at(-1)?.get("reason")).toBe("timed out");
+
+  // On a phone the page does not scroll sideways, and the filter is still reachable.
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByLabel("Reason")).toBeVisible();
+    const wide = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(wide).toBe(false);
+  }
 });
 
 function stubTool(name: string, override: "enabled" | "disabled" | null): Record<string, unknown> {
@@ -361,7 +433,12 @@ test("a slow answer to an earlier filter never replaces the current one", async 
           },
         ],
         next_before: null,
-        values: { tool: ["stack_health"], instance: [], outcome: ["error", "ok"] },
+        values: {
+          tool: ["stack_health"],
+          instance: [],
+          outcome: ["error", "ok"],
+          reason: [],
+        },
       }),
     });
   });
