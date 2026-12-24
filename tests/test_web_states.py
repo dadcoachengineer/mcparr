@@ -102,9 +102,11 @@ async def test_a_slow_app_does_not_hold_the_answer(tmp_path: Path) -> None:
     assert first["complete"] is False
     assert [i["state"] for i in first["instances"]] == ["checking"]
     # The run goes on without the request that began it, and the next ask joins it.
-    await anyio.sleep(1.0)
-    second = await states.read()
-    assert second["complete"] is True
+    # Asked again until it is done: how long a busy machine takes does not matter, only that the
+    # run ends and was not started a second time.
+    with anyio.fail_after(60):
+        while not (second := await states.read())["complete"]:
+            await anyio.sleep(0.01)
     assert [i["state"] for i in second["instances"]] == ["ok"]
     assert stack.net.paths.count(VERSION) == 1
 

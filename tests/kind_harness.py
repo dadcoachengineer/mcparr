@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from mcparr import download_code
+from mcparr import download_code, person_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import LoginGate, SessionCache
@@ -250,7 +250,7 @@ async def call(
     )
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
-    with download_code.deriving(TEST_SECRET):
+    with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
         output = await spec.run(context, model)
     assert isinstance(output, spec.output_model)
     # The text form is built without failing, and the result is JSON as the server sends it. The

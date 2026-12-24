@@ -28,9 +28,9 @@ which Tautulli reads from its item's media and may leave empty. A live play's ``
 is set to 100 and its watched status to 1, so MCParr returns neither for it. History rows carry
 ``live`` but no channel, and the ``media_type`` filter takes ``live``.
 
-Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, player (device)
-names, user ids, user names, emails, avatars, file paths, Plex's server id, and Tautulli's host
-name.
+Never returned: addresses (``ip_address``, ``ip_address_public``), machine ids, user ids, user
+names, emails, avatars, file paths, Plex's server id, and Tautulli's host name. A device's name
+(``player``) is returned, and hidden unless the Device names setting shows it.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from typing import Any, Final
 
 from pydantic import Field
 
+from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     NOT_SHOWN_AS_PLAYED,
@@ -52,6 +53,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     get_json,
     marked,
     number,
@@ -170,6 +172,7 @@ def _media_type(value: object) -> str | None:
 
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name in Tautulli")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     title: str | None
     show: str | None = Field(description="The show for an episode, the artist for a track")
     media_type: str | None
@@ -179,6 +182,7 @@ class Session(ToolItem):
     quality_profile: str | None
     video_resolution: str | None
     product: str | None = Field(description="The Plex app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
@@ -233,6 +237,7 @@ def _session(item: Mapping[str, Any]) -> Session:
     live = marked(item.get("live"))
     return Session(
         user=text(KIND, "session.user", item.get("friendly_name"), max_length=100),
+        person=person_code.code("plex", item.get("user_id")),
         title=text(KIND, "session.title", item.get("title")),
         show=text(KIND, "session.show", show),
         media_type=word(media_type, max_length=20),
@@ -243,6 +248,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
+        device=device_text(KIND, "session.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         bandwidth_kbps=_int(item.get("bandwidth")),
         live=live,
@@ -297,6 +303,7 @@ class Play(ToolItem):
     play_seconds: int | None = Field(description="Time played, pauses left out")
     paused_seconds: int | None
     user: str | None = Field(description="The user's display name in Tautulli")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     title: str | None = Field(description="The full title: show, episode and so on")
     media_type: str | None
     year: int | None
@@ -306,6 +313,7 @@ class Play(ToolItem):
     watched: bool | None = Field(description="True if it was played to Tautulli's watched mark")
     transcode_decision: str | None
     product: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None
     live: bool | None = Field(
         description="True if the play was live TV. False if Tautulli says 0, which it also does "
@@ -345,6 +353,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         play_seconds=_int(item.get("play_duration", item.get("duration"))),
         paused_seconds=_int(item.get("paused_counter")),
         user=text(KIND, "play.user", item.get("friendly_name"), max_length=100),
+        person=person_code.code("plex", item.get("user_id")),
         title=text(KIND, "play.title", item.get("full_title")),
         media_type=word(media_type, max_length=20),
         year=_int(item.get("year")),
@@ -355,6 +364,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         watched=None if live or watched is None else watched >= 1,
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         product=text(KIND, "play.product", item.get("product"), max_length=100),
+        device=device_text(KIND, "play.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         live=live,
     )
@@ -462,8 +472,8 @@ TOOLS: Final = (
             "stream, the user's display name, the title, its state and progress, whether it is "
             "direct played or transcoded, and whether it is live TV (false also when Plex "
             "did not say) with the channel's name and call sign when it has them, and a count of "
-            "live streams. No addresses, device names or emails. For the live TV side, pair it "
-            "with threadfin_status."
+            "live streams. No addresses or emails; a device's name is hidden unless Masking shows "
+            "it. For the live TV side, pair it with threadfin_status. " + person_code.SENTENCE
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -477,7 +487,7 @@ TOOLS: Final = (
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
             "what, for how long and how far, and whether it was live TV, optionally of one media "
-            "type (live included). " + NOT_SHOWN_AS_PLAYED
+            "type (live included). " + NOT_SHOWN_AS_PLAYED + " " + person_code.SENTENCE
         ),
         service=KIND,
         input_model=HistoryInput,
@@ -502,7 +512,13 @@ TOOLS: Final = (
 
 TAUTULLI: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import anyio
 import anyio.lowlevel
+import anyio.to_thread
 import httpx
 import pytest
 from loop_clock import LoopClock, loop_clock
@@ -767,13 +768,29 @@ async def test_a_call_waits_for_another_process_login_no_longer_than_its_deadlin
     digest = credential_hmac(open_credential_file(tmp_path, create=True), CREDENTIALS)
     assert db.take_login_lease(digest, "other", now=time.time(), seconds=60)
     net = Net()
-    c = a_process(tmp_path, httpx.MockTransport(net), deadline=0.2)
-    with pytest.raises(ServiceError) as raised:
-        await c.send("status")
+    c = a_process(
+        tmp_path, httpx.MockTransport(net)
+    )  # its usual 30 s, moved past on the loop's clock
+    errors: list[ServiceError] = []
+
+    async def call() -> None:
+        try:
+            await c.send("status")
+        except ServiceError as error:
+            errors.append(error)
+
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(call)
+            await idle()
+            assert not errors  # it is waiting for the other process's lease
+            await clock.forward(31.0)  # its time is over
+            await idle()
     await c.aclose()
+    (raised,) = errors
     # Not "timed out": the app was never asked, and the text says what the call waited for (#515).
-    assert raised.value.reason.startswith("waited for another instance with the same login")
-    assert raised.value.code == "waited"
+    assert raised.reason.startswith("waited for another instance with the same login")
+    assert raised.code == "waited"
     assert net.requests == []
     assert leases(tmp_path) == 1
 
@@ -912,15 +929,52 @@ class Fleet:
 APPS = {name: f"http://192.0.2.{n}:8080" for n, name in enumerate("abcde", start=11)}
 
 
+_THREADS_BUSY = [0]  # database reads in worker threads that a call is waiting on right now
+
+GIVE_UP = 60.0  # real seconds: a test not settled by then has a real fault, not a slow machine
+
+
+@pytest.fixture(autouse=True)
+def _count_worker_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count the calls into worker threads (a login's database reads) that have not come back, so
+    ``settle`` can wait for them, however long a busy machine takes, rather than for a time."""
+    real = anyio.to_thread.run_sync
+    _THREADS_BUSY[0] = 0
+
+    async def counted(func: Callable[..., object], *args: object, **kwargs: object) -> object:
+        _THREADS_BUSY[0] += 1
+        try:
+            return await real(func, *args, **kwargs)  # type: ignore[arg-type]
+        finally:
+            _THREADS_BUSY[0] -= 1
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", counted)
+
+
 async def settle(fleet: Fleet, host: str | None = None) -> None:
-    """Let every task run until it waits (a login's database reads run in threads, so a moment of
-    real time passes): until ``host`` was sent its login, if one is named."""
-    for _ in range(100):
+    """Let every task run until it waits: until ``host`` was sent its login, if one is named, and
+    until no task is waiting for a worker thread. It waits for those events, not for a time: a
+    machine under load that takes seconds for a thread changes nothing but how long this takes
+    (``GIVE_UP`` only ends a hang caused by a real fault)."""
+    give_up = time.monotonic() + GIVE_UP
+    while host is not None and (host, "/login") not in fleet.sent:
+        assert time.monotonic() < give_up, f"{host} was never sent its login"
         await anyio.sleep(0.001)
-        if host is not None and (host, "/login") in fleet.sent:
-            break
-    for _ in range(20):
-        await anyio.sleep(0.001)
+    await idle(give_up)
+
+
+async def idle(give_up: float | None = None) -> None:
+    """Return when no task is waiting for a worker thread, for ten turns of the loop in a row."""
+    give_up = give_up or time.monotonic() + GIVE_UP
+    quiet = 0
+    while quiet < 10:
+        assert time.monotonic() < give_up, "a worker thread never came back"
+        await anyio.lowlevel.checkpoint()
+        if _THREADS_BUSY[0]:
+            quiet = 0
+            await anyio.sleep(0.001)
+        else:
+            quiet += 1
 
 
 async def one_call(c: ServiceClient, results: dict[str, str], key: str) -> None:
@@ -1348,17 +1402,22 @@ async def test_every_lease_is_given_back_after_a_login_whichever_way_it_ends(
     assert lease_rows(tmp_path) == 0
     await accepted(fleet, "a")  # accepted: the app's alone
     assert lease_rows(tmp_path) == 0
-    fleet.rejecting.add("192.0.2.12")
-    await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
-    assert lease_rows(tmp_path) == 0
-    fleet.rejecting.clear()
+    # A login that does not answer, from another process: it holds its leases while it waits (the
+    # test reaches that login before it moves the clock) and gives them back when it times out.
     other = Fleet(tmp_path, like=fleet)
     fleet.hung.add("192.0.2.13")
+    got: dict[str, str] = {}
     with loop_clock() as clock:
         async with anyio.create_task_group() as tg:
-            tg.start_soon(one_call, other.client("c", APPS["c"]), {}, "c")
+            tg.start_soon(one_call, other.client("c", APPS["c"]), got, "c")
             await settle(fleet, "192.0.2.13")
+            assert lease_rows(tmp_path) > 0
             await clock.forward(Fleet.HANG)  # no answer
+    assert got["c"].startswith("timed out")
+    assert lease_rows(tmp_path) == 0
+    fleet.hung.clear()
+    fleet.rejecting.add("192.0.2.12")
+    await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
     assert lease_rows(tmp_path) == 0
 
 

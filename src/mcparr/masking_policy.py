@@ -7,7 +7,8 @@ kinds are masked, descriptive ones are shown. A credential can never be shown.
 A kind is listed for a service if its results can hold it and the masker can find it there: by its
 shape in any free text (``address``, ``email``, and ``file_path`` as step 4b does it), because
 MCParr holds it (``user_name``), or because the adapter returns it in a field it can declare
-(``tracker_name``, ``display_name``, ``irc_nick``, and ``file_path`` where a path is a field). A
+(``tracker_name``, ``display_name``, ``device_name``, ``irc_nick``, and ``file_path`` where a
+path is a field). A
 kind nothing can find in a service's text is not listed, as a setting for it would do nothing.
 
 This module resolves ``config.yaml``'s ``masking`` section to a :class:`MaskPolicy`. It never
@@ -40,7 +41,7 @@ from typing import Final, Protocol
 _log = logging.getLogger("mcparr.masking")
 
 MAX_SERVICES: Final = 64
-MAX_KINDS: Final = 8
+MAX_KINDS: Final = 9
 
 
 class ValueKind(StrEnum):
@@ -54,10 +55,12 @@ class ValueKind(StrEnum):
     FILE_PATH = "file_path"
     TRACKER_NAME = "tracker_name"
     DISPLAY_NAME = "display_name"
+    DEVICE_NAME = "device_name"
 
 
 # Rated descriptive (AGENTS.md): shown unless a person masks them. Every other kind is masked by
-# default, and the credential is masked always.
+# default (a device's name among them: it often holds a person's name), and the credential is
+# masked always.
 DEFAULT_SHOWN: Final = frozenset(
     {ValueKind.FILE_PATH, ValueKind.TRACKER_NAME, ValueKind.DISPLAY_NAME}
 )

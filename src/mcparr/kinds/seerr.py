@@ -29,6 +29,7 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
+from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -213,6 +214,11 @@ class Request(ToolOutput):
     )
     title_from: str | None = Field(description="The Sonarr or Radarr instance the title is from")
     requester: str | None = Field(description="The requester's display name")
+    person: str | None = Field(
+        description=person_code.DESCRIPTION
+        + " Here the requester: the same code in tracearr_history, tautulli_history and the "
+        "media server's own tools is the same person, who asked and who watched"
+    )
     created: str | None
     updated: str | None
 
@@ -350,9 +356,27 @@ def _request(item: dict[str, Any]) -> Request:
             requester.get("displayName") if isinstance(requester, dict) else None,
             max_length=100,
         ),
+        person=_person(requester),
         created=when(item.get("createdAt")),
         updated=when(item.get("updatedAt")),
     )
+
+
+# What kind of media server a Seerr user's account is on, by Seerr's ``UserType``
+# (``constants/user.ts``, v3.5.2): 1 Plex, 3 Jellyfin, 4 Emby. A local user (2) has none.
+_ACCOUNT_KIND: Final = {1: "plex", 3: "jellyfin", 4: "emby"}
+
+
+def _person(user: object) -> str | None:
+    """The person's code from the id of the requester's media server account: ``plexId`` for Plex,
+    ``jellyfinUserId`` for Jellyfin and Emby. Seerr's own user id says nothing of the person
+    elsewhere, so it is not used."""
+    if not isinstance(user, dict):
+        return None
+    kind = _ACCOUNT_KIND.get(whole(user.get("userType")) or 0)
+    if kind is None:
+        return None
+    return person_code.code(kind, user.get("plexId" if kind == "plex" else "jellyfinUserId"))
 
 
 # The libraries a title can come from, and the ids each is keyed by, in the order they are tried.
@@ -438,7 +462,8 @@ TOOLS: Final = (
         "emby_item, null until Seerr has found it there), seasons and requester's display name. "
         "A title is given only where Sonarr's or Radarr's stored library holds that id; nothing "
         f"is looked up at TMDB. With tmdb_id, the newest {SEARCH_TAKE} requests are searched "
-        "for it (Seerr has no filter for it): an older request is not found.",
+        "for it (Seerr has no filter for it): an older request is not found. "
+        + person_code.SENTENCE,
         service=KIND,
         input_model=RequestsInput,
         output_model=Requests,

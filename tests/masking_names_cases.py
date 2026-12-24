@@ -329,6 +329,107 @@ def _tracearr_violations(value: str) -> Mapping[str, Answer]:
     return {"/api/v2/public/violations": {"data": [violation], "meta": {"nextCursor": None}}}
 
 
+DEVICE = ValueKind.DEVICE_NAME
+TELEVISION = "Quill Harbor Lounge TV"
+
+
+def _plex_device(value: str) -> Mapping[str, Answer]:
+    meta = {
+        "ratingKey": "1",
+        "type": "movie",
+        "title": f"{BESIDE} for the evening",
+        "User": {"id": "1", "title": BESIDE},
+        "Player": {"state": "playing", "product": BESIDE, "title": value},
+    }
+    return {"/status/sessions": {"MediaContainer": {"size": 1, "Metadata": [meta]}}}
+
+
+def _jellyfin_device(value: str) -> Mapping[str, Answer]:
+    playing = {
+        "UserName": BESIDE,
+        "Client": BESIDE,
+        "DeviceName": value,
+        "NowPlayingItem": {
+            "Id": "a" * 32,
+            "Type": "Movie",
+            "Name": f"{BESIDE} for the evening",
+        },
+        "PlayState": {"IsPaused": False},
+    }
+    return {"/Sessions": [playing]}
+
+
+def _emby_device(value: str) -> Mapping[str, Answer]:
+    return {"/emby/Sessions": _jellyfin_device(value)["/Sessions"]}
+
+
+def _tautulli_device(value: str) -> Mapping[str, Answer]:
+    session = {
+        "media_type": "movie",
+        "title": f"{BESIDE} for the evening",
+        "friendly_name": BESIDE,
+        "player": value,
+        "state": "playing",
+        "progress_percent": "40",
+    }
+    data = {"stream_count": "1", "sessions": [session]}
+    body = {"response": {"result": "success", "message": None, "data": data}}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    return {"/api/v2": answer}
+
+
+def _tautulli_history_device(value: str) -> Mapping[str, Answer]:
+    row = {
+        "date": 1700000000,
+        "started": 1700000000,
+        "stopped": 1700003600,
+        "friendly_name": BESIDE,
+        "player": value,
+        "full_title": f"{BESIDE} for the evening",
+        "media_type": "movie",
+        "watched_status": 1,
+    }
+    body = {
+        "response": {
+            "result": "success",
+            "message": None,
+            "data": {"recordsFiltered": 1, "data": [row]},
+        }
+    }
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    return {"/api/v2": answer}
+
+
+def _tracearr_streams_device(value: str) -> Mapping[str, Answer]:
+    stream = {
+        "username": BESIDE,
+        "player": value,
+        "media_title": f"{BESIDE} for the evening",
+        "media_type": "movie",
+        "state": "playing",
+        "progress_ms": 40,
+        "duration_ms": 100,
+    }
+    return {"/api/v2/public/streams": {"data": [stream], "summary": {"total": 1}}}
+
+
+def _tracearr_history_device(value: str) -> Mapping[str, Answer]:
+    play = {
+        "user": {"id": "3a7c91d4-62b8-4f05-9e1a-d84b0c7f2e56", "username": BESIDE},
+        "player": value,
+        "media_title": f"{BESIDE} for the evening",
+        "media_type": "movie",
+        "started_at": "2026-12-16T16:00:00.000Z",
+    }
+    return {"/api/v2/public/history": {"data": [play], "meta": {"nextCursor": None}}}
+
+
 CASES: tuple[NameCase, ...] = (
     NameCase(SONARR, TRACKER, "sonarr_queue", INDEXER, _queue),
     NameCase(RADARR, TRACKER, "radarr_queue", INDEXER, _queue),
@@ -369,4 +470,17 @@ CASES: tuple[NameCase, ...] = (
     NameCase(TRACEARR, DISPLAY, "tracearr_history", VIEWER, _tracearr_history),
     NameCase(TRACEARR, DISPLAY, "tracearr_violations", VIEWER, _tracearr_violations),
     NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),
+    NameCase(PLEX, DEVICE, "plex_sessions", TELEVISION, _plex_device, twice=False),
+    NameCase(JELLYFIN, DEVICE, "jellyfin_sessions", TELEVISION, _jellyfin_device, twice=False),
+    NameCase(EMBY, DEVICE, "emby_sessions", TELEVISION, _emby_device, twice=False),
+    NameCase(TAUTULLI, DEVICE, "tautulli_activity", TELEVISION, _tautulli_device, twice=False),
+    NameCase(
+        TAUTULLI, DEVICE, "tautulli_history", TELEVISION, _tautulli_history_device, twice=False
+    ),
+    NameCase(
+        TRACEARR, DEVICE, "tracearr_streams", TELEVISION, _tracearr_streams_device, twice=False
+    ),
+    NameCase(
+        TRACEARR, DEVICE, "tracearr_history", TELEVISION, _tracearr_history_device, twice=False
+    ),
 )
