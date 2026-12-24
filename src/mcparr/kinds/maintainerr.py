@@ -36,6 +36,7 @@ from pydantic import Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
+    SCHEDULED_NOT_UNWATCHED,
     InstanceInput,
     Paged,
     PagedInput,
@@ -303,7 +304,8 @@ TOOLS: Final = (
         name="maintainerr_collections",
         title="Maintainerr collections",
         description="Maintainerr's collections: each one's type, library, action, window and item "
-        "count, and whether its worker acts on it. Read from Maintainerr's database alone.",
+        "count, and whether its worker acts on it. Read from Maintainerr's database alone. "
+        + SCHEDULED_NOT_UNWATCHED,
         service=KIND,
         input_model=InstanceInput,
         output_model=Collections,
@@ -318,7 +320,7 @@ TOOLS: Final = (
         "Maintainerr stores no titles: an item is named by its TMDB, TVDB and media server ids. "
         "Times are to the day. The worker also skips an excluded item and defers one that is "
         "playing or, on Plex, in the trash, which its database does not show. On a Radarr "
-        "collection, unmonitor_delete_existing deletes the movie.",
+        "collection, unmonitor_delete_existing deletes the movie. " + SCHEDULED_NOT_UNWATCHED,
         service=KIND,
         input_model=PendingInput,
         output_model=Pending,

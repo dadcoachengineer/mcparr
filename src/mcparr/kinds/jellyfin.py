@@ -56,6 +56,7 @@ DIALECT: Final = mb.Dialect(
     pascal=False,
     libraries_path="/Library/VirtualFolders",
     users_path="/Users",
+    players_path="/Users",
     item_id=re.compile(r"[0-9a-fA-F]{32}"),
     item_id_text="32 hexadecimal characters, as the other Jellyfin tools give an id",
     guid_ids=True,
