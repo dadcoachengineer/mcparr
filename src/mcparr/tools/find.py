@@ -43,6 +43,7 @@ from mcparr.safety.redact import REDACTED
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
+    BadArguments,
     ToolContext,
     ToolError,
     ToolInput,
@@ -361,7 +362,9 @@ async def find(context: ToolContext, arguments: FindInput) -> StackFind:
     wanted = arguments.title.strip()
     # A title of combining marks alone folds to nothing, and nothing is in every title.
     if not fold(wanted).strip():
-        raise ToolError("title: give at least one letter, digit or other mark that is not a space")
+        raise BadArguments(
+            "title: give at least one letter, digit or other mark that is not a space"
+        )
     jobs = [
         (service, finder, instance)
         for service, finder in FINDERS
