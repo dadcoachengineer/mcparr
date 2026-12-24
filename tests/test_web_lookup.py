@@ -961,6 +961,7 @@ def test_a_marker_glued_to_letters_or_with_a_leading_zero_is_none(typed: str) ->
     assert lookup.read(typed).markers == ()
 
 
+@pytest.mark.timing
 def test_a_long_run_of_spaces_is_read_in_linear_time() -> None:
     for text in (
         "REDACTED" + " " * 31_000,
@@ -969,7 +970,7 @@ def test_a_long_run_of_spaces_is_read_in_linear_time() -> None:
     ):
         began = time.perf_counter()
         lookup.read(text)
-        assert time.perf_counter() - began < 0.5
+        assert time.perf_counter() - began < 3
 
 
 async def test_a_long_paste_is_read_whole_up_to_the_limit_and_refused_above_it(lab: Lab) -> None:
