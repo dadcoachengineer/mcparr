@@ -115,7 +115,7 @@ test("Home sums it up, puts what needs attention first, and leads to where it is
   await logIn(page);
   const figures = page.getByRole("list", { name: "Summary" });
   await expect(figures.getByText("1 of 3")).toBeVisible();
-  await expect(figures.getByText("2 do not")).toBeVisible();
+  await expect(figures.getByText("2 don't answer")).toBeVisible();
   await expect(figures.getByText("12", { exact: true })).toBeVisible();
   await expect(figures.getByText("2 failed")).toBeVisible();
   await expect(figures.getByText("58 of 67")).toBeVisible();
@@ -531,7 +531,7 @@ test("an app with reports says so on its Instances card, and counts read right f
   ]);
   await logIn(page);
   const figures = page.getByRole("list", { name: "Summary" });
-  await expect(figures.getByText("1 does not")).toBeVisible();
+  await expect(figures.getByText("1 doesn't answer")).toBeVisible();
   await expect(figures.getByText("1 of 2")).toBeVisible();
   await expect(figures.getByText("40 warnings")).toBeVisible();
   await page.goto("./#/instances");
@@ -632,8 +632,12 @@ test("an app that has not answered this run is never counted as answering, and s
     await page.clock.fastForward(1600);
     await expect(movies).toContainText("Didn't answer in time", { timeout: 300 });
   }).toPass({ timeout: 60_000 });
-  await expect(figures.getByText("1 does not")).toBeVisible();
+  await expect(figures.getByText("1 doesn't answer")).toBeVisible();
   await expect(figures.getByText("not known for 1")).toBeVisible();
+  // The row names what was asked, and the sentence says what came of it, not the same words twice.
+  const late = page.getByRole("region", { name: "Needs attention" }).getByRole("row").nth(1);
+  await expect(late).toContainText("status");
+  await expect(late).toContainText("got no answer in time");
   await expect(figures.getByText("Checking")).toHaveCount(0);
 });
 
@@ -713,3 +717,75 @@ test("a second session that makes a newer token is noticed by the first dialog",
   other = true;
   await expect(dialog.getByText(/no longer works/)).toBeVisible({ timeout: 10000 });
 });
+
+async function figureBoxes(page: Page): Promise<{ box: { x: number; y: number; width: number; height: number }; value: number; label: number; line: number }[]> {
+  return page.locator(".figures > li").evaluateAll((items) =>
+    items.map((item) => {
+      const tile = item.firstElementChild as HTMLElement;
+      const top = (el: Element | null): number => (el ? el.getBoundingClientRect().top : 0) - tile.getBoundingClientRect().top;
+      const r = tile.getBoundingClientRect();
+      return {
+        box: { x: r.x, y: r.y, width: r.width, height: r.height },
+        label: top(tile.querySelector(".figure-label")),
+        value: top(tile.querySelector(".figure-value")),
+        line: top(tile.querySelector(".figure-line")),
+      };
+    }),
+  );
+}
+
+const FIGURE_STATES: Record<string, () => Row[]> = {
+  fine: () => [SETTLED([row("tv", "sonarr")])],
+  "a warning, so the figure is a button": () => [
+    SETTLED(
+      [row("tv", "sonarr", { reports: REPORTS(0, 2) })],
+      [{ instance: "tv", check: "A", severity: "warning", message: "w", see: "sonarr_status" }],
+    ),
+  ],
+  "an app that does not answer": () => [
+    SETTLED([row("tv", "sonarr", { state: "unreachable", version: null })]),
+  ],
+  checking: () => [
+    {
+      complete: false,
+      checked_at: null,
+      instances: [row("tv", "sonarr", { state: "checking", version: null, ms: null })],
+      warnings: [],
+      setup: [],
+    },
+  ],
+  "a setup note": () => [
+    SETTLED([row("tv", "sonarr")], [], [NOTE("tv", "docker_logs", "log_containers")]),
+  ],
+};
+
+for (const width of [1280, 768, 320]) {
+  for (const [name, answers] of Object.entries(FIGURE_STATES)) {
+    test(`the four figures have one size and the same baselines: ${name}, ${width} pixels`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await fakeHome(page, answers());
+      await logIn(page);
+      await expect(page.locator(".figure-value").first()).toBeVisible();
+      const tiles = await figureBoxes(page);
+      expect(tiles).toHaveLength(4);
+      const first = tiles[0];
+      if (first === undefined) {
+        throw new Error("no figures");
+      }
+      for (const tile of tiles) {
+        expect(Math.abs(tile.box.width - first.box.width), "width").toBeLessThan(1.5);
+        // Tiles of one row of the grid share a height; rows may differ from each other.
+        for (const other of tiles) {
+          if (Math.abs(other.box.y - tile.box.y) < 1) {
+            expect(Math.abs(tile.box.height - other.box.height), "height in a row").toBeLessThan(1.5);
+          }
+        }
+        expect(Math.abs(tile.label - first.label), "the label's place").toBeLessThan(1);
+        expect(Math.abs(tile.value - first.value), `the value's place ${JSON.stringify(tiles)}`).toBeLessThan(1);
+        expect(Math.abs(tile.line - first.line), "the line's place").toBeLessThan(1);
+      }
+    });
+  }
+}

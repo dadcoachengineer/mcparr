@@ -83,7 +83,7 @@ const SENTENCE: Partial<Record<StateRow["state"], string>> = {
   refused: "It refused the login or the key.",
   error: "It answered, but not in a way MCParr can use.",
   not_confirmed: "Nothing is sent to it until its address is confirmed.",
-  late: "It did not answer in time. Refresh asks again.",
+  late: "MCParr asked and got no answer in time. Refresh asks again.",
 };
 
 // Each app shows its first few warnings, then one line for the rest, so one noisy app (40 of them)
@@ -192,7 +192,8 @@ function concerns(
         key: `state:${row.instance}`,
         severity: row.state === "not_confirmed" || row.state === "late" ? "warning" : "error",
         app: row.instance,
-        check: stateWord(row.state).toLowerCase(),
+        // What was asked, as the other rows name it; the sentence says what came of it.
+        check: row.state === "late" ? "status" : stateWord(row.state).toLowerCase(),
         message: row.detail !== null ? `${sentence} ${row.detail}` : sentence,
         fix: INSTANCES,
       });
@@ -359,7 +360,7 @@ function Figures({
           ? "Checking"
           : silent === 0
             ? "All of them"
-            : `${silent} ${silent === 1 ? "does" : "do"} not`,
+            : `${silent} ${silent === 1 ? "doesn't" : "don't"} answer`,
       attention: asked && !checking && silent > 0,
       href: "#/instances",
     },
