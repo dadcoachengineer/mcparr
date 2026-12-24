@@ -152,6 +152,36 @@ class WithFloat(ToolInput):
     ratio: float
 
 
+class WithNumberOrText(ToolInput):
+    key: Annotated[int, Field(ge=1, le=9)] | Annotated[str, Field(pattern=r"^[1-9]$", max_length=1)]
+
+
+class WithUnboundedNumberOrText(ToolInput):
+    key: Annotated[int, Field(ge=1, le=9)] | Annotated[str, Field(max_length=1)]
+
+
+class WithTextOrBool(ToolInput):
+    key: Annotated[str, Field(pattern=r"^[1-9]$", max_length=1)] | bool
+
+
+def test_a_number_that_may_also_be_text_is_allowed_when_each_form_is_bounded() -> None:
+    check_input_schema("x_y", WithNumberOrText.model_json_schema())
+
+
+@pytest.mark.parametrize(
+    ("model", "message"),
+    [
+        (WithUnboundedNumberOrText, "pattern or the free-text mark"),
+        (WithTextOrBool, "one type"),
+    ],
+)
+def test_a_number_or_text_is_the_only_pair_of_types_allowed(
+    model: type[ToolInput], message: str
+) -> None:
+    with pytest.raises(RegistryError, match=message):
+        check_input_schema("x_y", model.model_json_schema())
+
+
 @pytest.mark.parametrize(
     ("model", "message"),
     [

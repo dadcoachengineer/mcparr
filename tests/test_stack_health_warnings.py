@@ -154,6 +154,17 @@ async def test_an_app_that_reports_warnings_stays_ok_but_the_first_line_says_so(
     assert sorted(context.paths) == ["/api/v3/health", "/api/v3/system/status"]
 
 
+async def test_lidarr_reports_its_warnings_through_its_v1_health_route() -> None:
+    items = [check("error", "Root folder missing: /music"), check("ok", "fine")]
+    output, context = await health("lidarr", sonarr(items))
+    [one] = output.instances
+    assert one.state == "ok"
+    assert one.reported is not None
+    assert (one.reported.warnings, one.reported.errors, one.reported.see) == (0, 1, "lidarr_status")
+    assert (one.reported.items[0].message or "").startswith("<<untrusted:lidarr.health.message>>")
+    assert sorted(context.paths) == ["/api/v1/health", "/api/v1/system/status"]
+
+
 async def test_an_app_with_no_warnings_is_healthy_and_says_none() -> None:
     output, _ = await health("sonarr", sonarr([check("ok", "fine")]))
     assert output.text().splitlines()[0].startswith("1 of 1 instances healthy; 0 health")
@@ -299,7 +310,7 @@ async def test_an_app_whose_setting_cannot_be_read_has_its_paths_hidden(
 def test_only_the_stack_tool_may_send_the_warning_request() -> None:
     spec = stack_health_tool(StackSources(lambda: [], KINDS, lambda: [], lambda: None))
     allowed = allowed_for(spec, KINDS)
-    for name in ("sonarr", "radarr", "prowlarr"):
+    for name in ("sonarr", "radarr", "lidarr", "prowlarr"):
         assert allowed[name] == {"status", "health"}
         assert KINDS[name].probe_requests == ("status",)
     assert allowed["tautulli"] == frozenset(KINDS["tautulli"].probe_requests)

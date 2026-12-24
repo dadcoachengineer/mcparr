@@ -188,6 +188,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
 | `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
 | `unreadable` | A file or folder MCParr reads for the instance could not be read. |
+| `stopped` | MCParr was stopping, so the call was ended or was not started. Run it again once MCParr is up. |
 | `internal` | Anything else: a fault in MCParr, or a failure with no word of its own. |
 
 A Test from the Instances page uses the same words. Its log line, and its answer in the web API
