@@ -446,9 +446,12 @@ def test_the_kind_shows_no_letter_of_a_short_value_that_overlaps_another_on_rand
     assert stats["hides_no_less"] > ORACLE_CASES // 10
 
 
+Row = tuple[int, str, str, str, list[str]]
+
+
 def test_the_check_of_the_oracle_flags_a_piece_that_is_not_host_shaped() -> None:
-    fine = (1, "t", "a [REDACTED-HOST] b", "a irc.example.net b", [])
-    leak = (2, "t", "a [REDACTED] b", "a hunter2value b", [])
-    value = (3, "t", "a [REDACTED] b", "a irc.example.net b", ["bob"])
+    fine: Row = (1, "t", "a [REDACTED-HOST] b", "a irc.example.net b", [])
+    leak: Row = (2, "t", "a [REDACTED] b", "a hunter2value b", [])
+    value: Row = (3, "t", "a [REDACTED] b", "a irc.example.net b", ["bob"])
     assert oracle_autobrr.unexplained([fine]) == []
     assert [x[0] for x in oracle_autobrr.unexplained([fine, leak, value])] == [2, 3]
