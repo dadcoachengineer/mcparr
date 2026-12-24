@@ -1825,6 +1825,10 @@ def test_the_descriptions_say_what_tracearr_leaves_out() -> None:
     assert "2 minutes or more" in watched
     assert "episodes now in its library" in watched
     assert "unknown count is never watched" in watched
+    # Both lists go by the matched title: an unmatched play is in the history alone (#486).
+    assert "could not match to a title" in watched
+    assert "Before you call a title unwatched, look for its name in tracearr_history" in watched
+    assert "an id does not find an unmatched play" in watched
     assert "a date alone as until includes that day" in history
 
 

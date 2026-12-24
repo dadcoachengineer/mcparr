@@ -12,6 +12,24 @@ heading to the next, as the notes of that version's GitHub Release.
   body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
   done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
   line. The log export saves its place also for a batch a stop cut short.
+- **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
+  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
+  are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
+  a search, filters, Open all and Close all, a count of unsaved changes and a question before you
+  leave.
+  One Save writes both the `tools` and `masking` sections of `config.yaml`, or neither
+  (`PUT /api/v1/apps`; the two older routes still work). Masked and Shown are two buttons, a tool
+  that reads a file says so instead of "0 requests", and the label "own setting" is gone. `#/tools`
+  and `#/settings/masking` lead to the new page.
+- **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
+  `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
+  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
+  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
+  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
+  between them.
+- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
+  is closed, so `docs/services.md` lists what was read in its public documentation and what could
+  not be confirmed. With Jellyfin that makes 27 apps and 88 tools.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
