@@ -49,16 +49,19 @@ The key is limited per minute (240 unless the owner changed ``publicApiRateLimit
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
+from mcparr import person_code, reasons
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     NOT_SHOWN_AS_PLAYED,
     InstanceInput,
+    PersonCode,
     RatingKeyNumber,
     as_dict,
     as_list,
@@ -68,6 +71,7 @@ from mcparr.kinds.common import (
     library_item_key,
     number,
     plain_word,
+    read_rows,
     text,
     unexpected,
     when,
@@ -80,10 +84,21 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.shown import declare, declared_names
 from mcparr.safety.urls import url_literals
-from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    AppError,
+    BadArguments,
+    ToolContext,
+    ToolError,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "tracearr"
 MAX_SESSIONS: Final = 100
+# Tracearr's users are read this many pages of this size at most, for a person code.
+MAX_USER_PAGES: Final = 5
+USERS_PAGE: Final = 100
 MAX_SERVERS: Final = 50
 MAX_PAGE: Final = 100
 DEFAULT_PAGE: Final = 25
@@ -139,6 +154,16 @@ REQUESTS: Final = RequestList(
             ),
         ),
         RequestRule("violation", "GET", f"{_API}/violations/{{id:uuid}}"),
+        # The media server's id of each user's account, which no other route carries: its
+        # history, violations and streams name Tracearr's own user ids. Removed accounts are kept,
+        # since their plays are in the history.
+        RequestRule(
+            "users",
+            "GET",
+            f"{_API}/users",
+            fixed_query={"include_removed": "true"},
+            free_query=frozenset({"pageSize", "cursor"}),
+        ),
     ),
 )
 
@@ -157,6 +182,32 @@ _MOMENT: Final = (
 
 def _user_id(description: str = "A Tracearr user id, from an earlier result") -> Any:
     return Field(default=None, pattern=_UUID, max_length=36, description=description)
+
+
+_PERSON: Final = (
+    person_code.DESCRIPTION
+    + " Made from the media server's id of the account, which Tracearr's users route gives: "
+    "null if that route cannot be read (person_note says so), for an account beyond the first "
+    f"{MAX_USER_PAGES * USERS_PAGE} users, and for a Plex account Tracearr holds as the local id "
+    "1. The same name on two servers is two people unless the same account id says it is one"
+)
+_PERSON_NOTE: Final = (
+    "Why person is null for plays that have an account Tracearr's users should name: its users "
+    "could not be read, the account is beyond the users MCParr reads, or Tracearr's users do "
+    "not list it. Empty otherwise"
+)
+_PERSON_FILTER: Final = (
+    "Only this person's, by the `person` code of an earlier answer of any app (not an id). "
+    "Tracearr's users are looked up for it, so it fails if its users cannot be read, and if "
+    "none is that person only when the whole list was read; it asks for user_id when more than "
+    "one Tracearr user is. It finds the Tracearr user, so it also returns that user's plays on "
+    "their other accounts (another media server), whose person codes differ. Not with user_id"
+)
+
+
+def _one_of_user_and_person(user_id: object, person: object) -> None:
+    if user_id is not None and person is not None:
+        raise ValueError("give user_id or person, not both")
 
 
 def _moment(description: str) -> Any:
@@ -231,7 +282,7 @@ def _rows(value: object, instance: str) -> tuple[list[dict[str, Any]], str | Non
     to honor); past ``MAX_ROWS`` the rest is cut and no cursor is given, as a cursor would skip
     them."""
     page = as_dict(value, KIND, instance)
-    rows = [r for r in as_list(page.get("data"), KIND, instance) if isinstance(r, dict)]
+    rows = read_rows(page.get("data"), KIND, instance)
     meta = page.get("meta")
     cursor = meta.get("nextCursor") if isinstance(meta, dict) else None
     if cursor is not None and not (isinstance(cursor, str) and _CURSOR.fullmatch(cursor)):
@@ -239,6 +290,154 @@ def _rows(value: object, instance: str) -> tuple[list[dict[str, Any]], str | Non
     if len(rows) > MAX_ROWS:
         return rows[:MAX_ROWS], None
     return rows, cursor
+
+
+@dataclass(frozen=True)
+class _UserList:
+    """What a read of Tracearr's users gave: the rows, whether the whole list was read, and, if
+    a read failed, why (in words for the assistant, never Tracearr's own message)."""
+
+    rows: list[dict[str, Any]]
+    complete: bool
+    failure: str | None = None
+
+
+def _why(error: Exception) -> str:
+    """Why a read of the users failed, in a fixed phrase: the status Tracearr answered, that it did
+    not answer (in time, or at all), or that its answer was not in a form MCParr reads."""
+    status = error.status if isinstance(error, ServiceError) else None
+    if isinstance(error, ServiceError) and status is None:
+        return {
+            reasons.TIMED_OUT: "it did not answer in time",
+            reasons.UNREACHABLE: "it could not be reached",
+        }.get(error.code, "it did not answer")
+    phrases = {
+        401: "Tracearr refused the API key",
+        403: "the API key is not an owner account's",
+        404: "this Tracearr has no users route (an older release)",
+        429: "Tracearr's limit on requests for this key was reached",
+    }
+    if status is None:
+        return "its answer was not in a form MCParr reads"
+    return phrases.get(status, f"Tracearr answered HTTP {status}")
+
+
+async def _users(
+    context: ToolContext, instance: str, done: Callable[[list[dict[str, Any]]], bool]
+) -> _UserList:
+    """Tracearr's users, with the accounts each has on its media servers, read page by page until
+    ``done`` says the rows read are enough, the list ends, or :data:`MAX_USER_PAGES` pages are
+    read. A read that fails stops there and says why: it is never taken for a list that ended."""
+    rows: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(MAX_USER_PAGES):
+        query: dict[str, str | int] = {"pageSize": USERS_PAGE}
+        if cursor is not None:
+            query["cursor"] = cursor
+        try:
+            page, cursor = _rows(await _get(context, instance, "users", query=query), instance)
+        except (ServiceError, ToolError) as error:
+            return _UserList(rows, False, _why(error))
+        rows.extend(page)
+        if done(rows):
+            return _UserList(rows, cursor is None)
+        if cursor is None:
+            return _UserList(rows, True)
+    return _UserList(rows, False)
+
+
+def _accounts(user: Mapping[str, Any]) -> list[dict[str, Any]]:
+    accounts = user.get("accounts")
+    return [a for a in accounts if isinstance(a, dict)] if isinstance(accounts, list) else []
+
+
+def _account_person(account: Mapping[str, Any]) -> str | None:
+    kind = account.get("server_type")
+    if not isinstance(kind, str):
+        return None
+    return person_code.code(kind, account.get("external_user_id"))
+
+
+def _wanted(rows: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The Tracearr ids of the accounts the rows name (``user.server_user_id``)."""
+    found: set[str] = set()
+    for row in rows:
+        user = row.get("user")
+        key = _identity(user.get("server_user_id")) if isinstance(user, dict) else None
+        if key is not None:
+            found.add(key)
+    return found
+
+
+async def _people(
+    context: ToolContext, instance: str, rows: Sequence[Mapping[str, Any]]
+) -> tuple[dict[str, str], str | None]:
+    """The person code of each account the rows name, by the account's Tracearr id: only those
+    that have one. An account whose server or id is not one a code can be made from is left out.
+    The second value says why codes are null, when the cause is MCParr's reading and not the
+    account: the users could not be read, or the account is beyond the users that are read."""
+    wanted = _wanted(rows)
+    if not wanted:
+        return {}, None
+    found: dict[str, str] = {}
+    listed: set[str] = set()
+
+    def done(users: list[dict[str, Any]]) -> bool:
+        found.clear()
+        listed.clear()
+        for user in users:
+            for account in _accounts(user):
+                key = _identity(account.get("server_user_id"))
+                if key in wanted:
+                    listed.add(key)
+                    code = _account_person(account)
+                    if code is not None:
+                        found[key] = code
+        return len(listed) == len(wanted)
+
+    users = await _users(context, instance, done)
+    done(users.rows)
+    if users.failure is not None:
+        return found, f"person is null where Tracearr's users could not be read: {users.failure}"
+    if not users.complete and len(listed) < len(wanted):
+        return found, (
+            f"person is null for plays whose account is not among the first {len(users.rows)} "
+            "Tracearr users, the most recent first, which is all that is read"
+        )
+    if len(listed) < len(wanted):
+        return found, (
+            "person is null for plays whose account Tracearr's users do not list "
+            "(the whole list was read)"
+        )
+    return found, None
+
+
+async def _person_user(context: ToolContext, instance: str, person: str) -> str:
+    """The Tracearr user id of the one user who is this person: the filter ``user_id`` takes. A
+    code no Tracearr user has, or one that more than one has, is said, not guessed at. Only a list
+    read to its end can say that no user has the code."""
+    users = await _users(context, instance, lambda _: False)
+    if users.failure is not None:
+        raise AppError(f"person: Tracearr's users could not be read: {users.failure}")
+    found = [
+        key
+        for user in users.rows
+        if (key := _identity(user.get("id"))) is not None
+        and any(_account_person(a) == person for a in _accounts(user))
+    ]
+    if not found and not users.complete:
+        raise BadArguments(
+            f"person: not among the first {len(users.rows)} Tracearr users, the most recent "
+            "first, which is all that is read; it may be a user beyond them: give user_id"
+        )
+    if not found:
+        raise BadArguments("person: no Tracearr user has that code")
+    if len(found) > 1:
+        raise BadArguments(
+            f"person: {len(found)} Tracearr users are this person; give user_id for one of: "
+            + ", ".join(found[:5])
+        )
+    return found[0]
 
 
 def _end_of(until: str | None) -> str | None:
@@ -657,6 +856,12 @@ class HistoryInput(PageInput):
     server_id: str | None = _user_id(
         "A Tracearr server_id, from tracearr_status or an earlier result"
     )
+    person: PersonCode | None = Field(default=None, description=_PERSON_FILTER)
+
+    @model_validator(mode="after")
+    def _one_user(self) -> Self:
+        _one_of_user_and_person(self.user_id, self.person)
+        return self
 
 
 class Play(ToolItem):
@@ -665,6 +870,7 @@ class Play(ToolItem):
     play_seconds: int | None = Field(description="Time played, pauses left out")
     user: str | None = Field(description="The user's display name in Tracearr")
     user_id: str | None = Field(description="Tracearr's id for the user, to filter by")
+    person: str | None = Field(description=_PERSON)
     title: str | None
     show: str | None = Field(description="The show for an episode, the artist for a track")
     media_type: str | None
@@ -691,10 +897,13 @@ class History(CursorPage):
     items_field = "items"
 
     items: list[Play]
+    person_note: str | None = Field(description=_PERSON_NOTE)
 
     def text(self) -> str:
         more = "; more follows" if self.truncated else ""
         lines = [f"{KIND} {self.instance}: {self.returned} plays{more}"]
+        if self.person_note:
+            lines.append(self.person_note)
         for p in self.items:
             how = (
                 "live"
@@ -706,11 +915,18 @@ class History(CursorPage):
         return "\n".join(lines)
 
 
+def _person_of(user: Mapping[str, Any], people: Mapping[str, str] | None) -> str | None:
+    key = _identity(user.get("server_user_id"))
+    return None if people is None or key is None else people.get(key)
+
+
 def _imdb(value: object) -> str | None:
     return word(value, max_length=12) if isinstance(value, str) and value[:2] == "tt" else None
 
 
-def _play(item: Mapping[str, Any], declared: masker.Declared) -> Play:
+def _play(
+    item: Mapping[str, Any], declared: masker.Declared, people: Mapping[str, str] | None = None
+) -> Play:
     media_type = plain_word(item.get("media_type"), max_length=20)
     numbered = media_type == "episode"
     user = item.get("user")
@@ -721,6 +937,7 @@ def _play(item: Mapping[str, Any], declared: masker.Declared) -> Play:
         play_seconds=_seconds(item.get("duration_ms")),
         user=text(KIND, "play.user", inner.get("username"), max_length=100, declared=declared),
         user_id=_identity(inner.get("id")),
+        person=_person_of(inner, people),
         title=text(KIND, "play.title", item.get("media_title"), declared=declared),
         show=text(KIND, "play.show", _show(item, media_type), declared=declared),
         media_type=word(media_type, max_length=20),
@@ -763,12 +980,16 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         "rating_key": None if arguments.rating_key is None else str(arguments.rating_key),
         "server_id": arguments.server_id,
     }
+    if arguments.person is not None:
+        filters["user_id"] = await _person_user(context, instance, arguments.person)
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "history", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    plays = [_play(r, declared) for r in rows]
+    people, note = await _people(context, instance, rows)
+    plays = [_play(r, declared, people) for r in rows]
     return History(
         instance=instance,
+        person_note=note,
         returned=len(plays),
         truncated=cursor is not None,
         next_cursor=cursor,
@@ -814,6 +1035,7 @@ class WatchedInput(PageInput):
         default=None, description="Watched view: partial also lists titles started, not finished"
     )
     user_id: str | None = _user_id("Watched view: only what this Tracearr user watched")
+    person: PersonCode | None = Field(default=None, description="Watched view: " + _PERSON_FILTER)
     days: int | None = Field(
         default=None, ge=1, le=365, description="Top view: the last this many days (default 30)"
     )
@@ -824,8 +1046,11 @@ class WatchedInput(PageInput):
     @model_validator(mode="after")
     def _fits_its_view(self) -> Self:
         top = self.view is View.TOP
-        if top and (self.min_state is not None or self.user_id is not None):
-            raise ValueError("min_state and user_id are for the watched view only")
+        if top and (
+            self.min_state is not None or self.user_id is not None or self.person is not None
+        ):
+            raise ValueError("min_state, user_id and person are for the watched view only")
+        _one_of_user_and_person(self.user_id, self.person)
         if not top and (self.days is not None or self.sort is not None):
             raise ValueError("days and sort are for the top view only")
         if top and self.media_type is TitleType.EPISODE:
@@ -905,6 +1130,8 @@ async def watched(context: ToolContext, arguments: WatchedInput) -> Watched:
             query["min_state"] = arguments.min_state.value
         if arguments.user_id is not None:
             query["user_id"] = arguments.user_id
+        if arguments.person is not None:
+            query["user_id"] = await _person_user(context, instance, arguments.person)
     rows, cursor = _rows(
         await _get(context, instance, "top" if top else "watched", query=query), instance
     )
@@ -1073,6 +1300,7 @@ class ViolationsInput(PageInput):
     since: str | None = _moment("Only violations from then on: a date (UTC) or an ISO 8601 time")
     until: str | None = _moment("Only violations up to then")
     user_id: str | None = _user_id()
+    person: PersonCode | None = Field(default=None, description=_PERSON_FILTER)
 
     @model_validator(mode="after")
     def _one_or_a_list(self) -> Self:
@@ -1082,10 +1310,12 @@ class ViolationsInput(PageInput):
             or self.since is not None
             or self.until is not None
             or self.user_id is not None
+            or self.person is not None
             or self.cursor is not None
             or "limit" in self.model_fields_set
         ):
             raise ValueError("violation_id takes no other argument but instance")
+        _one_of_user_and_person(self.user_id, self.person)
         return self
 
 
@@ -1119,6 +1349,7 @@ class Violation(ToolItem):
     acknowledged_at: str | None
     user: str | None = Field(description="The user's display name in Tracearr")
     user_id: str | None
+    person: str | None = Field(description=_PERSON)
     rule: str | None = Field(description="The rule's name, as the owner wrote it")
     conditions: list[Condition] = Field(
         description="The rule's conditions that Tracearr recorded as met, each as a test "
@@ -1134,10 +1365,13 @@ class Violations(CursorPage):
     items_field = "items"
 
     items: list[Violation]
+    person_note: str | None = Field(description=_PERSON_NOTE)
 
     def text(self) -> str:
         more = "; more follows" if self.truncated else ""
         lines = [f"{KIND} {self.instance}: {self.returned} violations{more}"]
+        if self.person_note:
+            lines.append(self.person_note)
         for v in self.items:
             hit = "; ".join(c.sentence for c in v.conditions) or "no conditions recorded"
             lines.append(
@@ -1234,7 +1468,9 @@ def _action(item: Mapping[str, Any], declared: masker.Declared) -> Action:
     )
 
 
-def _violation(item: Mapping[str, Any], declared: masker.Declared) -> Violation:
+def _violation(
+    item: Mapping[str, Any], declared: masker.Declared, people: Mapping[str, str] | None = None
+) -> Violation:
     user = item.get("user")
     inner = user if isinstance(user, dict) else {}
     rule = item.get("rule")
@@ -1250,6 +1486,7 @@ def _violation(item: Mapping[str, Any], declared: masker.Declared) -> Violation:
         acknowledged_at=when(item.get("acknowledged_at")),
         user=text(KIND, "violation.user", inner.get("username"), max_length=100, declared=declared),
         user_id=_identity(inner.get("id")),
+        person=_person_of(inner, people),
         rule=text(KIND, "violation.rule", named, max_length=100, declared=declared),
         conditions=_conditions(item.get("data")),
         server=text(KIND, "violation.server", where.get("name"), max_length=100, declared=declared),
@@ -1271,12 +1508,14 @@ async def violations(context: ToolContext, arguments: ViolationsInput) -> Violat
             instance,
         )
         declared = _calls_declared([one], _user_names([one]))
+        people, note = await _people(context, instance, [one])
         return Violations(
             instance=instance,
+            person_note=note,
             returned=1,
             truncated=False,
             next_cursor=None,
-            items=[_violation(one, declared)],
+            items=[_violation(one, declared, people)],
         )
     query = _query(arguments)
     filters: dict[str, str | None] = {
@@ -1288,12 +1527,16 @@ async def violations(context: ToolContext, arguments: ViolationsInput) -> Violat
         "until": _end_of(arguments.until),
         "user_id": arguments.user_id,
     }
+    if arguments.person is not None:
+        filters["user_id"] = await _person_user(context, instance, arguments.person)
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "violations", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    found = [_violation(r, declared) for r in rows]
+    people, note = await _people(context, instance, rows)
+    found = [_violation(r, declared, people) for r in rows]
     return Violations(
         instance=instance,
+        person_note=note,
         returned=len(found),
         truncated=cursor is not None,
         next_cursor=cursor,
@@ -1328,7 +1571,9 @@ TOOLS: Final = (
             "says so). Each stream has the media server's own id of the item (rating_key, and "
             "grandparent_rating_key for the show) and its server_id, to find the item with "
             "plex_item, jellyfin_item or emby_item, by server_type. No addresses or locations: "
-            "a device's name is hidden unless Masking shows it."
+            "a device's name is hidden unless Masking shows it. A stream has no person code: "
+            "Tracearr's streams carry the user's name "
+            "and no user id, so use tracearr_history for who played."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1340,25 +1585,34 @@ TOOLS: Final = (
         name="tracearr_history",
         title="Tracearr history",
         description=(
-            "Play history from Tracearr, newest first: when, who (display name), what, for how "
-            "long and how far, and how it was played. Filter by Tracearr user id (from an "
-            "earlier result), media type, a time range (a date alone as until includes that "
-            "day), watched or not, a TMDB, TVDB or IMDB id, or the media server's own id "
+            "Play history from Tracearr, newest first: when, who (display name, and person, the "
+            "code that is the same in Seerr, Tautulli and the media server tools), what, for how "
+            "long and how far, and how it was played. Music too (media_type "
+            "track): a play is a track, with the artist as show and the artist's media server "
+            "id as grandparent_rating_key, so it answers who played an artist; the album is "
+            "not returned and cannot be filtered by, so for an album read the tracks' "
+            "plays and pick its tracks by title. Filter by "
+            "Tracearr user id (from an earlier result), person (a code from any app), media "
+            "type, a time range (a date alone as until includes that day), watched or not, a TMDB, "
+            "TVDB or IMDB id, or the media server's own id "
             "(rating_key with server_id). Each play has that id too, and grandparent_rating_key "
             "for the show of an episode: plex_item, jellyfin_item or emby_item takes it, by "
             "server_type, and it is there for a play Tracearr could not match to a title as "
-            "well. It leaves out a play under 2 "
+            "well. Asked by a TMDB, TVDB or IMDB id it leaves out the plays Tracearr could not "
+            "match to a title, so a count by id can be too low: ask by rating_key with server_id "
+            "(the media server's id of the item, as seerr_requests and the media server tools "
+            "give it) to find those too. It leaves out a play under 2 "
             "minutes that did not reach the watched mark, and trailers, so a short sample never "
             "shows. A title not in the list may be one "
             "never played since Tracearr began to record: it does not mean it was not watched. "
             "One page a call: pass next_cursor as cursor for the next, which can be empty when "
-            "the last page was full. " + NOT_SHOWN_AS_PLAYED
+            "the last page was full. " + NOT_SHOWN_AS_PLAYED + " " + person_code.SENTENCE
         ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
         run=history,
-        requests=("history",),
+        requests=("history", "users"),
     ),
     ToolSpec(
         name="tracearr_watched",
@@ -1386,7 +1640,7 @@ TOOLS: Final = (
         input_model=WatchedInput,
         output_model=Watched,
         run=watched,
-        requests=("watched", "top"),
+        requests=("watched", "top", "users"),
     ),
     ToolSpec(
         name="tracearr_violations",
@@ -1402,13 +1656,14 @@ TOOLS: Final = (
             "once, distance or travel speed can leave out the user's streams from the same "
             "device (Tracearr's default), which its sentence does not say. With violation_id, "
             "one violation and what Tracearr did: type, success, skipped and the reason code. "
-            "Never an address, a location, an error message or the raw evidence."
+            "Never an address, a location, an error message or the raw evidence. "
+            + person_code.SENTENCE
         ),
         service=KIND,
         input_model=ViolationsInput,
         output_model=Violations,
         run=violations,
-        requests=("violations", "violation"),
+        requests=("violations", "violation", "users"),
     ),
 )
 

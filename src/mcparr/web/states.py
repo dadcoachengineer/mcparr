@@ -33,7 +33,7 @@ from mcparr.safety.masker import mask_for_log
 from mcparr.setup_gaps import setup_gaps
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, Reported, probe_instance, reported_by
-from mcparr.web.instances import KIND_GROUPS, KIND_LABELS, KindLabel, app_name
+from mcparr.web.instances import KIND_GROUPS, KIND_LABELS, KindLabel, app_name, shown_name
 
 CACHE_SECONDS: Final = 60.0
 # How long one request waits for the run before it answers with what has come in.
@@ -70,6 +70,8 @@ class Row:
     # What the app says about itself (#450), as ``stack_health`` reads it; None where it keeps no
     # such list or is not ``ok``.
     reported: Reported | None = None
+    # The instance's friendly name as a page shows it (masked), or None (#468).
+    label: str | None = None
 
     def reports(self) -> dict[str, bool | int] | None:
         """How many warnings and errors the app reports in all, as ``stack_health`` counts them
@@ -121,6 +123,7 @@ class Row:
         label = KIND_LABELS.get(self.kind, KindLabel(self.kind, "Other"))
         return {
             "instance": self.instance,
+            "label": self.label,
             "kind": self.kind,
             "app": app_name(self.kind),
             "icon": label.icon,
@@ -272,6 +275,7 @@ class StateBoard:
                 mask_for_log(detail) if detail else None,
                 took if probed else None,
                 reported,
+                shown_name(instance),
             )
 
         try:
@@ -284,7 +288,10 @@ class StateBoard:
             run.done.set()
 
     def _view(self, run: _Run) -> dict[str, Any]:
-        rows = [run.rows.get(i.name) or Row(i.name, i.kind, "checking") for i in run.order]
+        rows = [
+            run.rows.get(i.name) or Row(i.name, i.kind, "checking", label=shown_name(i))
+            for i in run.order
+        ]
         return {
             "complete": run.done.is_set(),
             "checked_at": run.finished_at,

@@ -48,6 +48,11 @@ together: an older one stores rejected logins that a newer one's retry can't tel
 ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
 records no transport, address or reason.
 
+Release 0.6.0 adds an optional `friendly_name` to an instance in `config.yaml` (#468). An older
+MCParr refuses a file that has one, so before going back, remove every `friendly_name` line (or each
+friendly name in the Instances form, then save). The instance's name, its credential and its
+settings are not touched by it, so nothing else needs to change.
+
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
 client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,

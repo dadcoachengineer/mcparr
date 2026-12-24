@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol, Self, get_origin
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr import reasons
 from mcparr.config import Tools
@@ -104,6 +104,14 @@ class ToolOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    left_out: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Rows of the app's answer that MCParr could not read and left out, when it "
+        "left any out; absent otherwise. A total or returned count in this result counts only "
+        "the rows that could be read, so this result is not the whole answer.",
+    )
+
     items_field: ClassVar[str | None] = None
     """For a list result, the field that holds its items, in order of interest. Beside it, the
     result has ``returned`` and ``truncated``, so the server can cut it to fit its size limit."""
@@ -162,6 +170,18 @@ class BadArguments(ToolError):
     code: ClassVar[str] = reasons.BAD_ARGUMENTS
 
 
+class NameAnInstance(BadArguments):
+    """The answer that asks which instance to read. ``spans`` are the places in the message of
+    MCParr's own names (the kind, each instance's name, each friendly name), so a held user name
+    that is exactly one of them can stay readable there (#517, #468)."""
+
+    code: ClassVar[str] = reasons.BAD_ARGUMENTS
+
+    def __init__(self, message: str, spans: tuple[tuple[int, int], ...]) -> None:
+        super().__init__(message)
+        self.spans = spans
+
+
 class NotFound(ToolError):
     code: ClassVar[str] = reasons.NOT_FOUND
 
@@ -217,6 +237,11 @@ class ToolContext(Protocol):
 
     def instances(self, kind: str) -> list[str]:
         """Names of the enabled instances of ``kind``, in config order."""
+        ...
+
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        """The friendly name of each enabled instance of ``kind`` that has one, by name (#468): for
+        telling a person's wording from the id, which a tool alone takes."""
         ...
 
     def client(self, instance: str) -> ServiceClient:

@@ -288,7 +288,7 @@ async def test_a_state_filter_and_a_limit() -> None:
 async def test_odd_containers_are_kept_with_unknown_fields() -> None:
     odd = [
         {"Names": "web", "State": "zombie", "Created": "yesterday", "Ports": "80", "Labels": []},
-        {"Ports": [{"PrivatePort": 0}, {"PrivatePort": 80, "PublicPort": 70000}, "x"]},
+        {"Id": "b", "Ports": [{"PrivatePort": 0}, {"PrivatePort": 80, "PublicPort": 70000}, "x"]},
         "not a container",
     ]
     output, _ = await call(DOCKER, "docker_containers", {LIST: odd})

@@ -41,7 +41,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, download_code, reasons
+from mcparr import __version__, download_code, left_out, person_code, reasons
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -53,7 +53,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.masker import MARKERS, mask_for_log, masked_whole
 from mcparr.safety.own import own_split, scrub_keeping_own
 from mcparr.safety.redact import (
     REDACTED,
@@ -73,6 +73,7 @@ from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
+    NameAnInstance,
     NotConfirmed,
     Registry,
     ToolContext,
@@ -419,6 +420,13 @@ class _Context:
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
 
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return {
+            i.name: i.friendly_name
+            for i in self._runtime.config.instances
+            if i.kind == kind and i.enabled and i.friendly_name is not None
+        }
+
     def files(self, instance: str) -> list[Path]:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
@@ -735,6 +743,29 @@ def _assistant_around(
 
 
 _NO_INSTANCE: Final = re.compile(r"no enabled (\S+) instance")
+
+
+def _own_spans(
+    message: str,
+    tool: str,
+    held: HeldSecrets,
+    spans: Iterable[tuple[int, int]],
+) -> dict[str, Any]:
+    """Where, in the answer that asks which instance to read, stand names of MCParr's own (the
+    kind, an instance's name, an operator's friendly name): kept where a held user name is exactly
+    that name and no held password or key is (#517, #468). A friendly name that only holds a user
+    name is no such name, and stays hidden."""
+    if not held.user_names:
+        return {}
+    shift = len(tool) + 2
+    others = {v.casefold() for v in held.values if v not in held.user_names}
+    users = {v.casefold() for v in held.user_names}
+    kept = [
+        (a + shift, b + shift)
+        for a, b in spans
+        if (word := message[a + shift : b + shift].casefold()) in users and word not in others
+    ]
+    return {"own": kept} if kept else {}
 
 
 def _own_words(
@@ -1112,6 +1143,14 @@ class McpService:
         enabled_kinds = {i.kind for i in self.runtime.config.instances if i.enabled}
         return self.registry.offered(self.runtime.config.tools, enabled_kinds.__contains__)
 
+    def _who(self, name: str) -> str:
+        """An instance as a health message names it: its friendly name first, where it has one,
+        masked like any text, with the name beside it (#468); the name alone otherwise."""
+        for instance in self.runtime.config.instances:
+            if instance.name == name and instance.friendly_name is not None:
+                return f"{mask_for_log(instance.friendly_name)} ({name})"
+        return name
+
     def _own_names(self) -> frozenset[str]:
         """What MCParr names itself in a result, beyond the kinds: the instances' names, which the
         operator wrote, and the tools' names. A held user name that is one of them hides nothing
@@ -1119,6 +1158,7 @@ class McpService:
         return frozenset(
             (
                 *(i.name for i in self.runtime.config.instances),
+                *(i.friendly_name for i in self.runtime.config.instances if i.friendly_name),
                 *self.registry.names,
             )
         )
@@ -1129,8 +1169,8 @@ class McpService:
             self._health.set(
                 f"{BINDING_HEALTH_PREFIX}{name}",
                 Severity.WARNING,
-                f"instance {name}: its credential is not confirmed for its URL, so nothing is "
-                "sent to it",
+                f"instance {self._who(name)}: its credential is not confirmed for its URL, "
+                "so nothing is sent to it",
             )
         self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
@@ -1176,7 +1216,7 @@ class McpService:
     def _short_credential_warning(self, name: str) -> str | None:
         """The warning for an instance that holds a short value, now or as an old one, or None."""
         if any(_short(v) for v in self.runtime.held_by_instance.get(name, ())):
-            return f"instance {name}: a credential value is short, {_MASKED_ON_ITS_OWN}"
+            return f"instance {self._who(name)}: a credential value is short, {_MASKED_ON_ITS_OWN}"
         # Old values: changed while MCParr ran, or old stored ones the credential file keeps.
         old = dict(self.runtime.changed.get(name, {}))
         if self.runtime.config.server.changed_credentials_held_days > 0:
@@ -1190,7 +1230,10 @@ class McpService:
         if not ends:
             return None
         held = _held_until(max(ends))
-        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
+        return (
+            f"instance {self._who(name)}: an old credential value, {held}, is short, "
+            f"{_MASKED_ON_ITS_OWN}"
+        )
 
     def _update_unsaved_health(self) -> None:
         """A warning for each instance a Test used a short value for that is still held, as for
@@ -1203,7 +1246,7 @@ class McpService:
                 self._health.set(
                     f"{SHORT_UNSAVED_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: a credential value used by Test and not saved, "
+                    f"instance {self._who(name)}: a credential value used by Test and not saved, "
                     f"{_held_until(max(ends))}, is short, {_MASKED_ON_ITS_OWN}",
                     until=max(ends),
                 )
@@ -1269,9 +1312,9 @@ class McpService:
                 self._health.set(
                     f"{USER_NAME_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: its user name was found in text MCParr returned or "
-                    "logged, and is masked wherever it stands (a word, or part of a container's "
-                    "or an image's name); "
+                    f"instance {self._who(name)}: its user name was found in text MCParr "
+                    "returned or logged, and is masked wherever it stands (a word, or part of a "
+                    "container's or an image's name); "
                     "a user name used for nothing else keeps such text readable",
                 )
 
@@ -1553,6 +1596,7 @@ class McpService:
         with (
             shown.calling(policy, spec.service),
             download_code.deriving(self.runtime.credentials.install_secret),
+            person_code.deriving(self.runtime.credentials.install_secret),
         ):
             return await self._run_called(spec, arguments, used)
 
@@ -1582,8 +1626,10 @@ class McpService:
         )
         began, runtime = self._held, self.runtime
         output: ToolOutput | None = None
+        left = left_out.Count()
         message: str | None = None
         own_error = False
+        asked: tuple[tuple[int, int], ...] = ()
         cause: str | None = None
         reason = reasons.INTERNAL
         try:
@@ -1593,7 +1639,8 @@ class McpService:
                 with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
                     self._in_flight[deadline] = spec.name
                     try:
-                        output = await spec.run(context, parsed)
+                        with left_out.counting() as left:
+                            output = await spec.run(context, parsed)
                     finally:
                         del self._in_flight[deadline]
             if output is None and self._stopping:
@@ -1606,6 +1653,8 @@ class McpService:
             message = f"{spec.name}: {error}"
             reason = reasons.of(error)
             own_error = isinstance(error, UnknownInstance)
+            if isinstance(error, NameAnInstance):
+                asked = error.spans
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
             cause = "a request was refused by MCParr's request list"
@@ -1629,9 +1678,15 @@ class McpService:
                 spec.service,
                 tool=spec.name,
                 cause=cause,
-                **_own_words(message, spec.name, held, self._kinds, own_error),
+                **(
+                    _own_spans(message, spec.name, held, asked)
+                    if asked
+                    else _own_words(message, spec.name, held, self._kinds, own_error)
+                ),
             )
             return result, "error", 0, reason
+        if left.rows > 0:
+            output = output.model_copy(update={"left_out": left.rows})
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
@@ -1700,6 +1755,8 @@ class McpService:
             size = _wire_size(structured)
         text = result_text(output, structured)
         if (line := shown.kinds_line()) is not None:
+            text = f"{line}\n{text}"
+        if (line := left_out.line(left)) is not None:
             text = f"{line}\n{text}"
         return (
             types.CallToolResult(

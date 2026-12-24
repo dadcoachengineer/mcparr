@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { Ago } from "../components/Ago";
 import { AppIcon } from "../components/AppIcon";
+import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { noAnswer, StateLabel, stateWord } from "../components/StateLabel";
 import { ClientPicker } from "../components/ClientPicker";
@@ -233,6 +234,19 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
   const warnings = states.answer?.warnings ?? [];
   const setup = states.answer?.setup ?? [];
   const list = concerns(status, rows, warnings, setup);
+  // The friendly names by id, from the states and from Home's own data, for every place that names
+  // an instance: the attention list, the failures (#468).
+  const labels = useMemo(() => {
+    // A Map: an instance may be called "constructor" or "__proto__".
+    const found = new Map<string, string>(Object.entries(data?.labels ?? {}));
+    for (const row of rows) {
+      if (row.label !== undefined && row.label !== null) {
+        found.set(row.instance, row.label);
+      }
+    }
+    return found;
+  }, [data, rows]);
+  const appOf = useMemo(() => new Map(rows.map((row) => [row.instance, row.app])), [rows]);
   const asked = states.answer !== null;
   const configured = asked ? rows.length : null;
   const first = asked && rows.length === 0;
@@ -272,13 +286,13 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
                 status={status}
                 statusError={statusError}
               />
-              {list.length > 0 && <Attention ref={attention} list={list} />}
+              {list.length > 0 && <Attention ref={attention} list={list} labels={labels} appOf={appOf} />}
               <AppsTable rows={rows} asked={asked} busy={states.busy} checkedAt={states.answer?.checked_at ?? null} />
             </>
           )}
           {/* A place for the disk space of the apps that report it: filled when their tools exist. */}
           <div className="home-slot" data-slot="disk-space" />
-          <Lately data={data} configured={configured} />
+          <Lately data={data} configured={configured} labels={labels} appOf={appOf} />
         </div>
         <div className="home-side">
           <Connect data={data} onMade={() => void load()} />
@@ -442,9 +456,13 @@ function Figures({
 
 function Attention({
   list,
+  labels,
+  appOf,
   ref,
 }: {
   list: Concern[];
+  labels: ReadonlyMap<string, string>;
+  appOf: ReadonlyMap<string, string>;
   ref: Ref<HTMLElement>;
 }): ReactNode {
   const heading = useId();
@@ -474,7 +492,13 @@ function Attention({
                   c.more !== true && <span className={`level level-${c.severity}`}>{c.severity}</span>
                 )}
               </td>
-              <td data-label="App">{c.app}</td>
+              <td data-label="App">
+                <InstanceName
+                  id={c.app}
+                  label={labels.get(c.app)}
+                  app={labels.has(c.app) ? appOf.get(c.app) : undefined}
+                />
+              </td>
               <td data-label="Check">
                 <code>{c.check}</code>
               </td>
@@ -485,7 +509,7 @@ function Attention({
                 <a href={c.fix.href}>
                   {c.fix.label}
                   <ArrowRight size={13} aria-hidden />
-                  <span className="visually-hidden"> to fix {c.app}</span>
+                  <span className="visually-hidden"> to fix {labels.get(c.app) ?? c.app}</span>
                 </a>
               </td>
             </tr>
@@ -520,7 +544,10 @@ function AppsTable({
         name,
         rank: members[0]?.group_rank ?? 0,
         members: [...members].sort((a, b) =>
-          a.instance.localeCompare(b.instance, undefined, { numeric: true, sensitivity: "base" }),
+          (a.label ?? a.instance).localeCompare(b.label ?? b.instance, undefined, {
+            numeric: true,
+            sensitivity: "base",
+          }),
         ),
       }))
       .sort((a, b) => a.rank - b.rank);
@@ -558,10 +585,17 @@ function AppsTable({
               <tr key={row.instance}>
                 <th scope="row" data-label="App" className="app-cell">
                   <AppIcon name={row.icon} />
-                  <a href="#/instances">{row.instance}</a>
-                  {!row.instance.toLowerCase().includes(row.app.toLowerCase()) && (
-                    <span className="hint"> {row.app}</span>
-                  )}
+                  <a href="#/instances">
+                    <InstanceName
+                      id={row.instance}
+                      label={row.label}
+                      app={
+                        row.label || !row.instance.toLowerCase().includes(row.app.toLowerCase())
+                          ? row.app
+                          : undefined
+                      }
+                    />
+                  </a>
                 </th>
                 <td data-label="Version">{row.version ?? ""}</td>
                 <td data-label="Answered in" className="nowrap">
@@ -620,9 +654,13 @@ function FirstSteps({ data }: { data: HomeData | null }): ReactNode {
 function Lately({
   data,
   configured,
+  labels,
+  appOf,
 }: {
   data: HomeData | null;
   configured: number | null;
+  labels: ReadonlyMap<string, string>;
+  appOf: ReadonlyMap<string, string>;
 }): ReactNode {
   const heading = useId();
   const activity = data?.activity;
@@ -677,7 +715,15 @@ function Lately({
                     <td data-label="Tool">
                       <code>{failure.tool}</code>
                     </td>
-                    <td data-label="Instance">{failure.instance ?? ""}</td>
+                    <td data-label="Instance">
+                      {failure.instance !== null && failure.instance !== undefined && (
+                        <InstanceName
+                          id={failure.instance}
+                          label={labels.get(failure.instance)}
+                          app={labels.has(failure.instance) ? appOf.get(failure.instance) : undefined}
+                        />
+                      )}
+                    </td>
                     <td data-label="Why">
                       <span className="outcome outcome-bad">{failure.outcome}</span>
                       {failure.reason !== null && (

@@ -389,6 +389,7 @@ def test_the_request_list_is_exactly_these_gets_under_v2_public() -> None:
         ("GET", f"{API}/servers"),
         ("GET", f"{API}/streams"),
         ("GET", f"{API}/history"),
+        ("GET", f"{API}/users"),
         ("GET", f"{API}/watched-media"),
         ("GET", f"{API}/top-media"),
         ("GET", f"{API}/violations"),
@@ -1996,3 +1997,18 @@ def test_the_limits() -> None:
 def test_the_mapping_of_headers_has_only_the_bearer() -> None:
     mapping: Mapping[str, str] = TRACEARR.headers({"api_key": KEY})
     assert list(mapping) == ["Authorization"]
+
+
+def test_the_users_route_is_read_with_removed_accounts_and_no_other_parameter() -> None:
+    [rule] = [r for r in REQUESTS.rules if r.name == "users"]
+    assert dict(rule.fixed_query) == {"include_removed": "true"}
+    assert rule.free_query == frozenset({"pageSize", "cursor"})
+    # Only the tools that name a person read it, and the others cannot reach it.
+    for name, reads in (
+        ("tracearr_history", True),
+        ("tracearr_violations", True),
+        ("tracearr_watched", True),
+        ("tracearr_status", False),
+        ("tracearr_streams", False),
+    ):
+        assert ("users" in tool(TRACEARR, name).requests) is reads, name

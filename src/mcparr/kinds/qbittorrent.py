@@ -62,7 +62,7 @@ import anyio
 import httpx
 from pydantic import Field
 
-from mcparr import download_code
+from mcparr import download_code, left_out
 from mcparr.config import KindSchema
 from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
@@ -71,8 +71,7 @@ from mcparr.kinds.common import (
     DownloadInput,
     InstanceInput,
     app_version,
-    as_dict,
-    as_list,
+    as_app_dict,
     choose_instance,
     flag,
     get_json,
@@ -80,6 +79,7 @@ from mcparr.kinds.common import (
     masking,
     number,
     read,
+    read_rows,
     unexpected,
     whole,
     word,
@@ -218,9 +218,13 @@ class Transfer(ToolOutput):
         )
 
 
+# Every answer of ``transfer/info`` has these (qBittorrent's ``TransferController``, since 4.1).
+_TRANSFER_KEYS: Final = ("connection_status", "dl_info_speed", "up_info_speed")
+
+
 async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = as_dict(await read(context, instance, "transfer"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "transfer"), KIND, instance, *_TRANSFER_KEYS)
     return Transfer(
         instance=instance,
         connection_status=word(data.get("connection_status")),
@@ -540,12 +544,15 @@ async def _read_all(
 
     def take(item: Any) -> None:
         nonlocal odd
-        if isinstance(item, dict):
+        if isinstance(item, dict) and ("hash" in item or "name" in item):
             kept.append({k: v for k, v in item.items() if k in _KEEP})
         else:
             odd += 1
 
     headers = await client.send_each("torrents", take, query=query)
+    if odd and not kept:  # no torrent among them: not an empty list (#540)
+        raise unexpected(client.kind, client.instance)
+    left_out.note(odd)
     return kept, odd, headers
 
 
@@ -626,7 +633,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
             listed, _, headers = await _read_all(client, query)
         else:
             answer, headers = await get_response_json(client, "torrents", query=query)
-            listed = as_list(answer, KIND, instance)
+            listed = read_rows(answer, KIND, instance, "hash", "name")
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()

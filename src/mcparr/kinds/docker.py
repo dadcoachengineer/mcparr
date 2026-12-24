@@ -57,11 +57,11 @@ from mcparr.kinds.common import (
     PagedInput,
     as_app_dict,
     as_dict,
-    as_list,
     choose_instance,
     flag,
     get_json,
     message,
+    read_rows,
     redacted,
     text,
     text_keeping,
@@ -428,14 +428,18 @@ def _summary(item: Mapping[str, Any]) -> Container:
     )
 
 
+# Every container the engine lists has these (``GET /containers/json``, ``ContainerSummary``).
+_ROW_KEYS: Final = ("Id", "Names", "Image", "State")
+
+
 async def containers(context: ToolContext, arguments: ContainersInput) -> Containers:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        listed = as_list(await get_json(client, "containers"), KIND, instance)
+        listed = read_rows(await get_json(client, "containers"), KIND, instance, *_ROW_KEYS)
     finally:
         await client.aclose()
-    every = [_summary(item) for item in listed if isinstance(item, dict)]
+    every = [_summary(item) for item in listed]
     counts: dict[str, int] = {}
     for c in every:
         key = c.state.value if c.state is not None else "unknown"
