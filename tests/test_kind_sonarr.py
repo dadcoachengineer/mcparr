@@ -1052,7 +1052,9 @@ async def test_the_first_line_names_three_root_folders_the_fullest_among_them_pa
     first = await _first_line(disks, folders)
     assert first.index("root folder 99 has 0 B free") < first.index("root folder 1 has")
     assert first.count("root folder ") == 3
-    assert "and 68 more root folders" in first
+    assert (
+        "and 61 more root folders, with more free space; and 7 more root folders not shown" in first
+    )
     answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": folders}
     output, _ = await call(SONARR, "sonarr_storage", answers)
     data = output.model_dump()
@@ -1097,3 +1099,29 @@ async def test_since_past_the_end_is_not_truncated() -> None:
     wide = {"/api/v3/history": _paged(_history_rows(15))}
     first, _ = await call(SONARR, "sonarr_history", wide, {"since": "2026-01-01", "limit": 5})
     assert (first.model_dump()["total"], first.model_dump()["truncated"]) == (None, True)
+
+
+async def test_folders_without_an_answer_are_counted_as_such_and_all_five_are_kept() -> None:
+    folders = [_root(n, f"/down/{n}", None, False) for n in range(1, 6)]
+    folders.append(_root(9, "/ok", 5 * GB))
+    first = await _first_line([], folders)
+    assert first.count("not accessible, or no answer in time") == 3
+    assert "and 2 more with no answer" in first
+    assert "root folder 9 has" not in first
+    assert "and 1 more root folders, with more free space" in first
+    # One folder that answers, below three with no answer: it is counted on its own.
+    with_more = await _first_line([], [*folders, _root(10, "/ok2", 6 * GB)])
+    assert "and 2 more with no answer; and 2 more root folders, with more free space" in with_more
+
+
+async def test_folders_without_an_answer_are_never_cut_by_the_limit_of_64() -> None:
+    folders = [_root(n, f"/ok/{n}", n * GB) for n in range(1, 71)]
+    folders.append(_root(500, "/late", 999 * GB, False))  # inaccessible, free space stale
+    answers = {"/api/v3/diskspace": [], "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    assert [r["id"] for r in data["root_folders"]][:3] == [500, 1, 2]
+    assert len(data["root_folders"]) == 64
+    assert output.text().splitlines()[0].index("root folder 500: not") < 30
+    assert "and 61 more root folders, with more free space" in output.text().splitlines()[0]
+    assert "and 7 more root folders not shown" in output.text().splitlines()[0]

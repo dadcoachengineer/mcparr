@@ -656,9 +656,9 @@ TOOLS: Final = (
         title="Radarr storage",
         description=(
             "How full is the disk, is there room, why is storage red? Percent used, used, "
-            "free and size of each disk Radarr sees, with the disk that holds the media "
-            "first, and its root folders (a folder that is 'not accessible, or no answer in "
-            "time' may only have been slow). Mounts of one file system are one disk. The "
+            "free and size of each disk Radarr sees, and its root folders, led by the free "
+            "space of each root folder, lowest first (a folder that is 'not accessible, or no "
+            "answer in time' may only have been slow). Mounts of one file system are one disk. The "
             "figures are what Radarr sees for the disk its movie folders are on, and say "
             "nothing of snapshots or a recycle bin on the storage behind it. Radarr lists "
             "fixed and network drives, so a share its folders are on has its size here. "

@@ -465,11 +465,10 @@ class Storage(ToolOutput):
         parts: list[str] = []
         known = [r for r in self.root_folders if self._unknown(r) is None]
         unknown = [u for r in self.root_folders if (u := self._unknown(r)) is not None]
-        shown = 0
-        for u in unknown[:3]:
-            parts.append(u)
-            shown += 1
-        for r in known[: 3 - shown]:
+        named_unknown = unknown[:3]
+        parts.extend(named_unknown)
+        named_known = known[: 3 - len(named_unknown)]
+        for r in named_known:
             disk = next((d for d in self.disks if d.disk == r.disk), None)
             if disk is None:
                 parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
@@ -478,10 +477,12 @@ class Storage(ToolOutput):
                     f"root folder {r.id} has {r.free} free, on disk {disk.disk} "
                     f"({self._percent(disk)} used of {disk.size or '?'})"
                 )
-            shown += 1
-        more = max(self.root_folders_total, len(self.root_folders)) - shown
-        if more > 0:
+        if more := len(unknown) - len(named_unknown):
+            parts.append(f"and {more} more with no answer")
+        if more := len(known) - len(named_known):
             parts.append(f"and {more} more root folders, with more free space")
+        if more := self.root_folders_total - len(self.root_folders):
+            parts.append(f"and {more} more root folders not shown")
         if not known:
             none = "no root folder is listed; " if not self.root_folders else ""
             if self.disks:
