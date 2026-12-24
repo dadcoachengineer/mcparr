@@ -24,8 +24,8 @@ URL = "http://192.0.2.10:8989"
 NOW = 1_800_000_000.0
 MASKED = (
     "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
-    "characters wherever it stands as a word of its own, one of 4 characters anywhere, inside "
-    "longer words too. A longer credential avoids this"
+    "characters where it stands as a word of its own, one of 4 characters inside longer words "
+    "too. That goes for titles and the names of instances as well. A longer credential avoids it"
 )
 
 
@@ -270,15 +270,10 @@ def test_the_warning_s_words_are_true_for_each_length(value: str, inside_a_word:
         assert (mask_text(f"x{value}y") != f"x{value}y") is inside_a_word
 
 
-def test_an_instance_named_like_a_short_value_is_said_to_be_hidden(tmp_path: Path) -> None:
+def test_the_warning_does_not_say_which_name_holds_the_value(tmp_path: Path) -> None:
+    # The assistant reads it too: "the name of pin-2024 holds it" would give the value away.
     instances = [arr("pin-2024", "PIN_KEY"), arr("other", "LONG_KEY")]
     _, health = serve(tmp_path, load(tmp_path, instances, ENV))
-    warning = short_warnings(health)["short-credential:pin-2024"]
-    assert warning.startswith("instance pin-2024: a credential value is short, ")
-    assert "The name of instance pin-2024 is or holds it" in warning
-    assert "a client needs it as an argument" in warning
-
-
-def test_no_name_is_mentioned_when_none_holds_the_value(tmp_path: Path) -> None:
-    _, health = serve(tmp_path, load(tmp_path, [arr("pin", "PIN_KEY")], ENV))
-    assert "The name of instance" not in short_warnings(health)["short-credential:pin"]
+    assert short_warnings(health) == {
+        "short-credential:pin-2024": f"instance pin-2024: a credential value is short, {MASKED}"
+    }

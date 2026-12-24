@@ -192,8 +192,7 @@ async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) ->
             id=_id(i.rating_key),
             title=i.title,
             year=i.year,
-            # The fence first: the cleaner leaves a kind's name alone only at a string's start.
-            detail=f"{i.library} is its library" if i.library else None,
+            detail=f"in {i.library}" if i.library else None,
         )
         for i in items
     ]
