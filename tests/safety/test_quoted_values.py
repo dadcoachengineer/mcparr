@@ -381,6 +381,27 @@ def test_an_apostrophe_before_a_word_of_small_letters_is_no_quote(argument: str)
 
 
 @pytest.mark.parametrize(
+    ("argument", "shown"),
+    [
+        ("the show's token: 'forgotten", "the show's token: [REDACTED]"),
+        ("secret: 'tis a long story", "secret: [REDACTED] a long story"),
+        # The apostrophe that follows is in the next string, so this one does not close.
+        ("token: 'hunter and the dog", "token: [REDACTED] and the dog"),
+    ],
+)
+def test_an_apostrophe_before_a_small_word_hides_the_word_when_an_apostrophe_follows_later(
+    argument: str, shown: str
+) -> None:
+    arguments = {"a": argument, "limit": 5, "b": "it's fine", "z": "last"}
+    assert valid(arguments) == {**arguments, "a": shown}
+
+
+def test_an_apostrophe_in_the_text_that_follows_closes_the_value_of_a_sentence() -> None:
+    arguments = {"a": "token: 'hunter and the d'accord", "limit": 5}
+    assert valid(arguments) == {**arguments, "a": "token: [REDACTED]accord"}
+
+
+@pytest.mark.parametrize(
     "argument",
     [
         f"the show's token: '{SECRET}",

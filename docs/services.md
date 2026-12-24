@@ -97,7 +97,7 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
 | Service | Kinds beyond `address`, `email`, `user_name` | Where it comes from |
 |---|---|---|
 | Sonarr, Radarr, Prowlarr | `file_path`, `tracker_name` | `file_path`: health and queue messages (a missing root folder), by shape. `tracker_name`: the queue item's `indexer` field (Sonarr, Radarr), an indexer's `name` field (Prowlarr, in its indexer list and in its history by indexer) |
-| Bazarr | `file_path` | a health issue's `object` field and a root folder's `path` field |
+| Bazarr | `file_path` | a health issue's `object` field, which for a root folder Bazarr cannot reach is that folder's path |
 | Plex, Tautulli, Seerr | `display_name` | the session user's `title` field (Plex), the `friendly_name` field of a session or a play (Tautulli), the request's `requestedBy.displayName` field (Seerr) |
 | qBittorrent | `tracker_name` | a torrent's tracker host field, and the host of each `tr=` of its magnet link |
 | autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the nick, current nick, preferred nick and NickServ account of a network. `tracker_name`: the indexer name field. autobrr offers five kinds: those two and, as every service does, `address` (a network's server, bouncer address, and proxy name and address, and a host name in an error text, except one next to a value taken out), `email` (by its shape in an error text) and `user_name` (the proxy user). A password, a proxy password and an invite command are credentials, hidden whatever a setting says. |

@@ -169,6 +169,8 @@ MODULES = (readmeabook, calibreweb, openaudible, qbitmanage)
 LEFT_ALONE = {
     "readmeabook status": "word(): letters, digits, dash, underscore and space, 40 at most",
     "calibreweb formats": "from a regex over the download link: a file extension",
+    "calibreweb uuid": "from a regex over the entry's id: a UUID in lower-case hex",
+    "qbitmanage run_time": "a run time by a regex: digits and colons, and ``N days, `` before them",
     "openaudible version": "clean_version(): a version number",
     "openaudible connected, license": "letters and spaces, and None where redact() changes it",
     "openaudible event source": "two identifiers, and None where redact() changes them",

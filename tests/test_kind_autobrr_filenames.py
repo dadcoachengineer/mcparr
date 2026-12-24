@@ -154,6 +154,13 @@ def test_the_example_of_the_issue() -> None:
         "Some.Movie.2023.1080p.MA.mkv",
         "Some.Movie.2023.1080p.DTS-HD.ma.mkv",
         "Some.Movie.2023.1080p.cr.mkv",
+        # A language code is read only after a label with a digit in it, or ``forced`` or ``sdh``.
+        "Some.Movie.2023.1080p.WEB.en.srt",
+        "Some.Movie.2023.1080p.WEB.eng.srt",
+        "Some.Movie.2023.1080p.Blu-ray.en.srt",
+        "Some.Movie.2023.1080p.Blu-rays.mkv",
+        "Some.Movie.2023.1080p.Blu-ray-x.mkv",
+        "Some.Movie.2023.1080p.Blu.mkv",
     ],
 )
 def test_a_name_without_proof_of_a_release_is_hidden_whole(name: str) -> None:
@@ -342,6 +349,9 @@ def test_the_host_name_pass_itself_reads_a_megabyte_in_a_few_seconds_at_most(tex
         "Some.Movie.2023.iNTERNAL.1080p.BluRay.x264-GRP.mkv",
         "Some.Movie.2023.REPACK.PROPER.1080p.WEB.H264-GRP.mkv",
         "Some.Movie.2023.IMAX.2160p.WEB.10bit.DV.HDR10.iT.x265-GRP.mkv",
+        "Some.Movie.2023.1080p.Blu-ray.Remux.AVC-GRP.mkv",
+        "Some.Movie.2023.1080p.Blu-Ray.x264-GRP.mkv",
+        "Some.Movie.2023.1080p.BLU-RAY.x264-GRP.mkv",
         "Some.Movie.2023.1080p.HULU.DSNP.ATVP.HMAX.MAX.PCOK.TrueHD.Atmos.7.1-GRP.mkv",
     ],
 )

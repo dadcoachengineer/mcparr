@@ -173,6 +173,15 @@ def test_a_value_with_a_separator_outside_a_path_goes_alone(line: str, now: str)
     assert _line(line, "fake/key-0000") == now
 
 
+def test_a_value_that_begins_the_line_goes_alone_where_a_path_follows_later() -> None:
+    line = "fake/key-0000 was refused for /mnt/a.mkv"
+    assert _line(line, "fake/key-0000") == "[REDACTED] was refused for a.mkv"
+
+
+def test_a_value_after_a_space_in_a_folder_s_name_hides_the_whole_line() -> None:
+    assert _line("/My fake/key-0000 failed /mnt/a.mkv", "fake/key-0000") == "[REDACTED]"
+
+
 @pytest.mark.parametrize("name", ["192.0.2.20", "ops@example.com", "fake-key-0000"])
 def test_a_writer_whose_name_is_hidden_is_taken_out_of_a_line_like_any_other(name: str) -> None:
     line = f"job-1:Node[{name}]:Worker[w1]:Starting on {name}"

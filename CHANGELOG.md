@@ -122,13 +122,14 @@ heading to the next, as the notes of that version's GitHub Release.
   `masking` that can't be read masks the kind (or is ignored) and is one line in the application
   log. An older MCParr refuses a `config.yaml` that has a `masking` section (it does not know the
   key), so take the section out before going back to an older release.
-- **Masked addresses, host names, emails and user names have numbers over HTTP:** for a service on
-  the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
+- **Masked addresses, host names, emails and user names have numbers over HTTP:** in a service's
+  results, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
   seeing it. It can also tell in which order values were first seen, and how many there were. The
-  numbers go on where they were after a restart, so a number is not given to a second value by one server: the
-  database keeps the highest number of each kind, never a value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log, Activity and the
-  log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
+  numbers go on where they were after a restart, so a number is not given to a second value by the
+  server that uses the data folder: the database keeps the highest number of each kind, never a
+  value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log,
+  Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
   numbering fails, the call answers without numbers and logs one warning. Text from a service
   that is written like a numbered marker now reads as text
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
@@ -207,7 +208,7 @@ heading to the next, as the notes of that version's GitHub Release.
   masker:** a held key written percent-encoded or as HTML character references now shows as
   `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
   (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
-  changes on 984 realistic cases. In every service on the shared masker, a text that has the same
+  changes on 984 realistic cases. In every service, a text that has the same
   header twice, with a held word in the header's name (`X-Plex-Token: a X-Plex-Token: b` with
   `plex` held), is hidden whole
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
