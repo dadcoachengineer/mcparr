@@ -111,7 +111,7 @@ Question(
     trap=claims("0 of 0 queued", "radarr_queue"),
     max_calls=2,
     needs_situation=False,
-),
+)
 ```
 
 If MCParr cannot answer the question, write it as a **gap**: add `gap=` with one sentence on what
