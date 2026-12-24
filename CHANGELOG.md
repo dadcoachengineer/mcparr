@@ -5,6 +5,26 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
+  (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
+  category ("no category" its own entry), how many torrents there are and their size in bytes,
+  split into goal reached, not reached yet, no goal and still downloading (plus not checked, for a
+  torrent that is checking, moving or in error), and how many share files. Sizes are an upper
+  bound, and the answer says so: hard-linked and cross-seeded files count each time, and
+  snapshots or a recycle bin keep space. `qbittorrent_torrents` gives each torrent a `goal`: its
+  ratio, seeding time and inactive time limits (no limit told from not known), the share of the
+  goal reached, and the nearest limit. `past_goal` shows only torrents past their goal. A torrent
+  that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
+  comes from `torrents/info`, which was already read: no request was added, and nothing changes,
+  stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
+  A goal is called reached only where qBittorrent itself would act: a torrent never active (its
+  `last_activity` is its added time), a time past a year on 4.x, a ratio of -1 and an inactive
+  time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
+  only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
+  torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
+  with no size is counted and flagged. The `Date` is trusted only within 2 minutes of MCParr's clock (a proxy writes its own), and a mode of `Default` still gives an answer where it cannot matter. `qbittorrent_categories` reads the list as it arrives, so
+  a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
+  says the sizes were not read.
 - **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
   cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
   `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
