@@ -175,6 +175,14 @@ An `MCPARR_BIND` that isn't an IP address stops startup. A port already in use e
 and exit code 2. The log removes IP addresses, so its startup line says in words which addresses the
 server listens on, and where that setting came from (#12).
 
+## Stopping
+
+MCParr ends by itself within about 7 seconds of SIGTERM, which is before the 10 seconds that
+`docker stop` waits. A request still open after 3 seconds is cut off, and a stop that is not done
+after 7 seconds ends the process. When something had to be cut off, the log has one line that
+starts `stop cut something off` and says what kind of thing it was. It never holds what a client
+sent (#449).
+
 ## Default port
 
 MCParr listens on **9797** by default. No Servarr app uses that port by default, for HTTP or HTTPS.
