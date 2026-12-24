@@ -316,6 +316,8 @@ export interface RequestView {
   free_body: string[];
   empty_arrays: string[];
   fixed_arrays: Record<string, Record<string, unknown>[]>;
+  // A pinned JSON body (a JSON-RPC API): a free place shows as {free, type, ...}. Null if none.
+  json_body: Record<string, unknown> | null;
 }
 
 export type Switch = "enabled" | "disabled";

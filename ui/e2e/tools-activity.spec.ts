@@ -137,6 +137,7 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
                 free_body: [],
                 empty_arrays: [],
                 fixed_arrays: {},
+                json_body: null,
               },
               {
                 kind: "fakearr",
@@ -151,6 +152,7 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
                 free_body: ["data.start"],
                 empty_arrays: ["data.filters"],
                 fixed_arrays: { "data.sorts": [{ id: "date", desc: true }] },
+                json_body: null,
               },
             ],
           },
