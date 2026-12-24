@@ -34,14 +34,13 @@ configuration options. When a user name changes, the old one that it keeps in th
 marked as a user name, and 0.4.3 reads that entry as before. Release 0.5.0 opens the data directory
 of 0.4.4 and adds two tables for the log of masking changes and a column to the activity table,
 keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
-that has a `masking` section, or an instance of Nginx Proxy Manager or Threadfin, all new in 0.5.0, so before
-going back set the Masking page to its defaults, which takes the section out, and remove those
-instances. A copy of the data directory, made while MCParr is stopped, is the surest way back.
-Upgrade every MCParr process that
-shares a data directory, the server and any `--stdio` process, together: an older one stores
-rejected logins that a newer one's retry can't tell apart from earlier ones, it takes no lease
-before a login, so it can log in at the same instant as a newer one, and it records no transport or
-address.
+that has a `masking` section, or an instance of Nginx Proxy Manager or Threadfin, all new in 0.5.0,
+so before going back set the Masking page to its defaults, which takes the section out, and remove
+those instances. A copy of the data directory, made while MCParr is stopped, is the surest way back.
+Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
+together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
+ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
+records no transport or address.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
