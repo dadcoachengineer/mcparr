@@ -5,6 +5,40 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
+  by hand, or a release the app could not match to a series or movie, used to be left out, and the
+  tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
+  result has `known_total` and `unknown_total`, so a count says how many rows are which (a season pack
+  is a row for each episode). The tools ask the app with `includeUnknownSeriesItems=true` (Sonarr) or
+  `includeUnknownMovieItems=true` (Radarr), which only stop the app dropping those entries from its
+  in-memory queue, and read up to 500 rows in one request: the counts are of those rows, and are null
+  when more are queued.
+- **Paging and filters for the arrs' history and missing lists
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
+  `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
+  to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
+  have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
+  `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
+  `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
+  dropped. With `since`, `total` is exact when the page held a row on or after it and reached an
+  older row or the end, and null otherwise (also for a page past every match). An app too old to filter by id (Radarr before 5.2) is named. A call without the new
+  arguments gives the answer it gave.
+- **`sonarr_storage` and `radarr_storage`: how full is the disk
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
+  and size of each disk the app sees (mounts of one file system are one disk), and each root folder's state, from the app's
+  `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
+  tools of their own, and not a part of the status tools, so a status call stays a health check and
+  the root folders' listing is read only when asked for. The figures are what the app sees for its
+  folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
+  it. Paths follow the file path setting, and each disk has a number so two can be told apart when
+  paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
+  `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
+  Radarr lists network drives too. The first line gives each root folder's own free space,
+  lowest first (three at most, the rest counted), after any folder that is not accessible or
+  reports none; a disk's size and percent are added only when the disk's path and free space
+  (within 0.1 percent) both match the folder's, else its size is not known.
+  The tools count goes up by two.
 - **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
   `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
   at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
@@ -76,7 +110,7 @@ heading to the next, as the notes of that version's GitHub Release.
   between them.
 - **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
   is closed, so `docs/services.md` lists what was read in its public documentation and what could
-  not be confirmed. With Jellyfin that makes 27 apps and 88 tools.
+  not be confirmed. With Jellyfin that makes 27 apps and 90 tools.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
