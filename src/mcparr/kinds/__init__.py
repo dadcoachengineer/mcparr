@@ -15,6 +15,7 @@ from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.npm import NPM
@@ -42,6 +43,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
         for kind in (
             SONARR,
             RADARR,
+            LIDARR,
             BAZARR,
             PROWLARR,
             AUTOBRR,

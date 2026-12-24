@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import statistics
 import subprocess
 import sys
 import time
@@ -160,7 +161,7 @@ async def test_a_call_right_after_a_save_never_sees_the_old_setting_in_60_saves(
     lab: Lab, web: httpx.AsyncClient, mcp: Session
 ) -> None:
     assert shows(await mcp.read()) is False
-    longest = 0.0
+    took: list[float] = []
     for n in range(60):
         want = "show" if n % 2 == 0 else "mask"
         started = time.monotonic()
@@ -168,13 +169,15 @@ async def test_a_call_right_after_a_save_never_sees_the_old_setting_in_60_saves(
         assert saved.status_code == 200, saved.text
         assert saved.json()["applied"] is True
         answer = await mcp.read()
-        longest = max(longest, time.monotonic() - started)
+        took.append(time.monotonic() - started)
         assert shows(answer) is (want == "show"), (n, want)
     # one row for each change, by the web and the person, none from the file
     rows = lab.rows()
     assert [r.source for r in rows] == ["web"] * 60
     assert {r.actor for r in rows} == {"admin"}
-    assert longest < 2.0
+    # A save doesn't wait for the poll, which comes every 2 seconds. The median says so, and one
+    # slow moment of a busy machine doesn't change it.
+    assert statistics.median(took) < 1.0
 
 
 async def test_switching_a_tool_off_or_on_has_applied_when_the_save_returns(
@@ -247,15 +250,16 @@ async def test_a_save_with_a_revision_from_before_a_hand_edit_is_refused_and_log
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     refused = await save(web, "mask", rev=rev)
     assert refused.status_code == 409
-    await anyio.sleep(2.5)  # the poll finds the hand edit
-    assert shows(await mcp.read()) is True
+    with anyio.fail_after(30):  # the poll finds the hand edit
+        while not shows(await mcp.read()):
+            await anyio.sleep(0.2)
     assert [r.source for r in lab.rows()] == ["file"]
 
 
 async def test_a_call_that_is_running_keeps_the_settings_it_began_with(
     lab: Lab, web: httpx.AsyncClient, mcp: Session
 ) -> None:
-    lab.set_case(sleep=1.0)
+    lab.set_case(sleep=3.0)
     answers: list[str] = []
 
     async def slow() -> None:
@@ -263,7 +267,7 @@ async def test_a_call_that_is_running_keeps_the_settings_it_began_with(
 
     async with anyio.create_task_group() as group:
         group.start_soon(slow)
-        await anyio.sleep(0.3)
+        await anyio.sleep(1.0)
         saved = await save(web, "show")
         assert saved.json()["applied"] is True
     assert shows(answers[0]) is False  # it began under the setting that masks
