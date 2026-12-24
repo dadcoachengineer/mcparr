@@ -280,6 +280,22 @@ async def test_each_app_in_one_call_follows_its_own_setting() -> None:
     assert "192.0.2.50" not in output.text()
 
 
+async def test_an_app_whose_setting_cannot_be_read_has_its_paths_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_: object) -> None:
+        raise RuntimeError("the policy cannot be read")
+
+    monkeypatch.setattr(shown, "setting_for", broken)
+    shows = MaskPolicy({"sonarr": frozenset({V.FILE_PATH, V.ADDRESS})}, {})
+    output, _ = await health("sonarr", sonarr([check("warning", TEXT)]), policy=shows)
+    reported = output.instances[0].reported
+    assert reported is not None
+    assert reported.items[0].message
+    assert "/tv/Shows" not in output.text()
+    assert "192.0.2.50" not in output.text()
+
+
 def test_only_the_stack_tool_may_send_the_warning_request() -> None:
     spec = stack_health_tool(StackSources(lambda: [], KINDS, lambda: [], lambda: None))
     allowed = allowed_for(spec, KINDS)
