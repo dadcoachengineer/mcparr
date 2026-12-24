@@ -3,21 +3,40 @@ place, until the answer is within the size, and says what is left and how to ask
 
 from __future__ import annotations
 
+import json
+import re
 import types as pytypes
 import typing
 from enum import Enum
+from pathlib import Path
 from typing import Any, get_args, get_origin
 
+import httpx
+import mcp_types as types
 import pytest
+import yaml
+from mcp import Client
 from pydantic import BaseModel
 
+from mcparr.cli import tool_names
+from mcparr.db import Database
+from mcparr.health import Health
 from mcparr.kinds import KINDS
+from mcparr.kinds.docker import LogLine, Logs
 from mcparr.kinds.mediabrowser import History, Play
 from mcparr.kinds.tracearr import CursorPage
-from mcparr.service import MAX_RESULT_BYTES, _answer_size, build_registry
+from mcparr.runtime import load_runtime
+from mcparr.service import MAX_RESULT_BYTES, McpService, _answer_size, build_registry
 from mcparr.tools.fit import _first, cut_note, fit
-from mcparr.tools.registry import ToolItem, ToolOutput
-from mcparr.tools.stack import StackSources
+from mcparr.tools.registry import ToolItem, ToolOutput, result_text
+from mcparr.tools.stack import (
+    InstanceHealth,
+    NoArguments,
+    Reported,
+    ReportedItem,
+    StackHealth,
+    StackSources,
+)
 
 STRING = "x" * 150
 
@@ -101,8 +120,10 @@ def test_every_tool_with_a_list_is_covered() -> None:
 def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str) -> None:
     spec = specs()[name]
     model = spec.output_model
-    field = model.items_field or max(
-        lists_of(model), key=lambda n: len(getattr(too_big(model, n), n))
+    field = (
+        model.items_field
+        or model.cut_field
+        or max(lists_of(model), key=lambda n: len(getattr(too_big(model, n), n)))
     )
     output = too_big(model, field)
     arguments = spec.input_model.model_construct()
@@ -113,9 +134,12 @@ def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str
     assert _answer_size(fitted.output, fitted.structured, fitted.note) <= MAX_RESULT_BYTES
     kept = getattr(fitted.output, field)
     full = getattr(output, field)
+    if len(kept) == len(full):
+        assert "shortened" in fitted.note  # shortened inside each item, none left out
+        return
     assert 0 < len(kept) < len(full)
     left = len(full) - len(kept)
-    assert f"{left} more " in fitted.note
+    assert re.search(rf"{left} (more|older) ", fitted.note), fitted.note
     fields = model.model_fields
     if "returned" in fields:
         assert fitted.structured["returned"] == len(kept)
@@ -123,10 +147,36 @@ def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str
         assert fitted.structured["truncated"] is True
     if "total" in fields:
         assert fitted.structured["total"] == output.model_dump(mode="json")["total"]
+    follow_the_sentence(spec, fitted.note, len(kept))
+    if model.squeeze is not ToolOutput.squeeze:
+        return
     # The most that fit: one item more, with its own note, is over.
     bigger = _first(output, field, fitted.count + 1)
     note = cut_note(output, bigger, arguments, field)
     assert _answer_size(bigger, bigger.model_dump(mode="json"), note) > MAX_RESULT_BYTES
+
+
+def follow_the_sentence(spec: Any, note: str, kept: int) -> None:
+    """What the note promises is something the tool has: no more and no less."""
+    inputs = spec.input_model
+    asked = set(inputs.model_fields)
+    if "Ask with offset=" in note:
+        assert inputs.pages_by == "offset", spec.name
+        assert "offset" in asked, spec.name
+    elif "Ask again with the same arguments and limit=" in note:
+        assert inputs.pages_by is not None, spec.name
+        assert "limit" in asked, spec.name
+        assert f"limit={kept}" in note
+    elif "narrow the question with" in note:
+        assert inputs.pages_by is None, spec.name
+        assert inputs.narrows, spec.name
+        for name in inputs.narrows:
+            assert name in asked, (spec.name, name)
+            assert f"`{name}`" in note, (spec.name, name)
+    else:
+        assert note.endswith("The rest cannot be shown here."), (spec.name, note)
+        assert inputs.pages_by is None, spec.name
+        assert not inputs.narrows, spec.name
 
 
 def test_a_result_with_no_list_to_cut_is_not_cut() -> None:
@@ -150,15 +200,24 @@ def with_(output: ToolOutput, **update: Any) -> Any:
 def test_a_tool_that_pages_by_offset_says_which_offset_reads_on() -> None:
     spec = specs()["sonarr_history"]
     full = too_big(spec.output_model, "items")
-    full = with_(full, offset=200)
-    got = fit(full, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    arguments = spec.input_model.model_construct(offset=200)
+    got = fit(full, arguments, _answer_size, MAX_RESULT_BYTES)
     assert got is not None
     assert f"Ask with offset={200 + got.count} to read on." in got.note
-    assert got.structured["offset"] == 200
-    assert got.structured["returned"] == got.count
 
 
-def test_a_tool_without_pages_says_how_to_narrow_it() -> None:
+def test_a_tool_that_pages_by_a_place_in_a_log_gives_that_place() -> None:
+    spec = specs()["emby_history"]
+    full = history([30, 31, 40, 25], next_offset=50)
+    cut = full.first(2)
+    note = cut_note(full, cut, spec.input_model.model_construct(offset=10), "items")
+    assert note == (
+        "2 more items left out to keep the answer short enough for a client. "
+        "Ask with offset=25 to read on."
+    )
+
+
+def test_a_tool_with_filters_names_them_and_one_without_says_it_cannot() -> None:
     spec = specs()["qbittorrent_torrents"]
     got = fit(
         too_big(spec.output_model, "items"),
@@ -167,8 +226,19 @@ def test_a_tool_without_pages_says_how_to_narrow_it() -> None:
         MAX_RESULT_BYTES,
     )
     assert got is not None
-    assert "ask for fewer with limit" in got.note
-    assert "narrow it with" in got.note
+    assert got.note.endswith(
+        "To get at them, narrow the question with `download`, `filter`, `category`, `past_goal`."
+    )
+    spec = specs()["sonarr_queue"]
+    got = fit(
+        too_big(spec.output_model, "items"),
+        spec.input_model.model_construct(),
+        _answer_size,
+        MAX_RESULT_BYTES,
+    )
+    assert got is not None
+    assert got.note.endswith("The rest cannot be shown here.")
+    assert "limit" not in got.note
 
 
 def test_a_cursor_that_leads_past_what_was_cut_is_never_given() -> None:
@@ -225,3 +295,269 @@ def test_the_note_reads_on_from_the_place_given() -> None:
     note = cut_note(full, cut, spec.input_model.model_construct(), "items")
     assert note.startswith("2 more items left out")
     assert "Ask with offset=25 to read on." in note
+
+
+# --- a log keeps its newest lines -------------------------------------------------------------
+
+
+def log_line(n: int) -> LogLine:
+    return LogLine.model_construct(
+        time=f"2026-12-16T10:{n // 60:02d}:{n % 60:02d}Z",
+        stream="stdout",
+        text=f"{n:04d}" + "x" * 190,
+    )
+
+
+def test_a_log_is_cut_from_its_old_end_and_says_so() -> None:
+    spec = specs()["docker_logs"]
+    base = {n: sample(f.annotation, 2, n) for n, f in Logs.model_fields.items()}
+    full = Logs.model_construct(
+        **{**base, "lines": [log_line(n) for n in range(600)], "truncated": False}
+    )
+    got = fit(full, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    assert got is not None
+    lines = got.structured["lines"]
+    assert 0 < len(lines) < 600
+    # The newest are kept, in order, to the very last one.
+    assert [ln["text"][:4] for ln in lines] == [f"{n:04d}" for n in range(600 - len(lines), 600)]
+    assert got.structured["truncated"] is True
+    assert got.note.startswith(f"{600 - len(lines)} older lines left out ")
+    assert "narrow the question with `contains`" in got.note
+
+
+# --- numbers describe the whole list, not what is left of it ------------------------------------
+
+
+def instance(n: int, warnings: int, state: str = "ok") -> InstanceHealth:
+    items = [
+        ReportedItem(level="warning", source="check", message=f"{n}-{i} " + "w" * 180)
+        for i in range(min(warnings, 5))
+    ]
+    reported = Reported(
+        read=True, warnings=warnings, items=items, more=max(0, warnings - 5), see="sonarr_status"
+    )
+    return InstanceHealth(instance=f"s{n:02d}", kind="sonarr", state=state, reported=reported)  # type: ignore[arg-type]
+
+
+def stack(instances: list[InstanceHealth]) -> StackHealth:
+    return StackHealth(mcparr_version="1.0", instances=instances, messages=[])
+
+
+def test_the_first_line_of_stack_health_counts_every_instance() -> None:
+    health = stack([instance(n, 5) for n in range(30)] + [instance(30 + n, 0) for n in range(10)])
+    got = fit(health, NoArguments(), _answer_size, 12_000)
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    assert (
+        got.output.text()
+        .splitlines()[0]
+        .startswith("10 of 40 instances healthy; 30 ok but reporting")
+    )
+
+
+def test_stack_health_shortens_what_is_inside_before_it_leaves_an_instance_out() -> None:
+    health = stack([instance(n, 5) for n in range(30)])
+    full = _answer_size(health, health.model_dump(mode="json"), None)
+    got = fit(health, NoArguments(), _answer_size, full - 5_000)
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    assert len(got.output.instances) == 30
+    assert got.output.left_out == []
+    assert "shortened to at most 3 each" in got.note
+    shown = got.output.instances[0].reported
+    assert shown is not None
+    assert (len(shown.items), shown.more, shown.warnings) == (3, 2, 5)
+
+
+def test_an_instance_with_a_problem_is_never_the_one_left_out() -> None:
+    well = [instance(n, 0) for n in range(40)]
+    sick = [instance(100 + n, 5, "error") for n in range(4)]
+    health = stack([*well[:20], *sick[:2], *well[20:], *sick[2:]])
+    got = fit(health, NoArguments(), _answer_size, 9_000)
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    shown = {i.instance for i in got.output.instances}
+    assert {i.instance for i in sick} <= shown
+    assert got.output.left_out
+    assert set(got.output.left_out) == {
+        f"sonarr {i.instance}" for i in well if i.instance not in shown
+    }
+    assert "not shown (well): sonarr s" in got.output.text()
+    assert got.output.text().splitlines()[0].startswith("40 of 44 instances healthy")
+
+
+def test_the_counts_of_other_lists_are_of_the_whole_list() -> None:
+    spec = specs()["prowlarr_indexers"]
+    full = too_big(spec.output_model, "items")
+    got = fit(full, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    assert got is not None
+    assert got.output.whole() is full
+    assert got.output.text() != ""
+
+
+# --- the three numbers that make the limit hold -------------------------------------------------
+
+# Claude Code's limit for a text result (code.claude.com/docs/en/mcp), in characters.
+CLAUDE_CODE_TEXT_LIMIT = 50_000
+
+
+def test_the_limit_is_under_what_claude_code_takes_with_room_for_what_is_added() -> None:
+    from mcparr.masking_policy import ValueKind
+    from mcparr.service import KINDS_LINE_ROOM
+
+    assert MAX_RESULT_BYTES <= 40_000
+    longest_line = "Kinds shown: " + ", ".join(sorted(k.value for k in ValueKind)) + "\n"
+    assert len(longest_line) <= KINDS_LINE_ROOM
+    # The most that can be added to a measured answer is under what is left of the client's limit.
+    assert MAX_RESULT_BYTES + KINDS_LINE_ROOM <= CLAUDE_CODE_TEXT_LIMIT
+
+
+class Short(ToolItem):
+    n: int = 1
+
+
+class Wide(ToolOutput):
+    """Items that are short as JSON and long as text: the text block takes the room."""
+
+    items_field = "items"
+
+    total: int
+    returned: int
+    truncated: bool
+    items: list[Short]
+
+    def text(self) -> str:
+        return "\n".join("t" * 300 for _ in self.items)
+
+
+def test_the_text_block_counts_as_much_as_the_content() -> None:
+    items = [Short() for _ in range(2000)]
+    output = Wide(total=2000, returned=2000, truncated=False, items=items)
+    spec = specs()["sonarr_queue"]
+    got = fit(output, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    assert got is not None
+    text = result_text(got.output, got.structured, got.note)
+    # What the text holds is over the limit if only the content were counted (2,000 x 12 bytes).
+    assert len(text) <= MAX_RESULT_BYTES
+    assert len(text) > MAX_RESULT_BYTES - 1000
+    assert got.count < 300
+
+
+def test_the_content_counts_as_much_as_the_text_block_where_it_is_the_larger() -> None:
+    # Each of these is one character in the text and six in the content (a JSON escape).
+    class Snow(Short):
+        s: str = "\u2603" * 20
+
+    class Escaped(Wide):
+        items: list[Snow]  # type: ignore[assignment]
+
+        def text(self) -> str:
+            return "x"
+
+    output = Escaped(total=900, returned=900, truncated=False, items=[Snow() for _ in range(900)])
+    spec = specs()["sonarr_queue"]
+    got = fit(output, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    assert got is not None
+    assert len(json.dumps(got.structured)) <= MAX_RESULT_BYTES
+    assert len(json.dumps(got.structured)) > MAX_RESULT_BYTES - 500
+
+
+def test_a_line_that_names_the_kinds_fits_in_what_is_left() -> None:
+    from mcparr.service import KINDS_LINE_ROOM
+
+    output = Wide(total=2000, returned=2000, truncated=False, items=[Short() for _ in range(2000)])
+    spec = specs()["sonarr_queue"]
+    got = fit(output, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
+    assert got is not None
+    text = result_text(got.output, got.structured, got.note)
+    assert len(text) + KINDS_LINE_ROOM <= CLAUDE_CODE_TEXT_LIMIT
+    assert len(text) + KINDS_LINE_ROOM >= MAX_RESULT_BYTES - 400
+
+
+# --- the sentence leads to the row that was left out ----------------------------------------------
+
+pytestmark = pytest.mark.anyio
+
+
+def serve_history(tmp_path: Path, rows: int) -> McpService:
+    """A Radarr whose history has ``rows`` long records, newest first, paged as Radarr pages."""
+    from test_kind_radarr import HISTORY
+
+    template = HISTORY["records"][0]
+
+    def record(n: int) -> dict[str, Any]:
+        return {**template, "sourceTitle": f"{n:03d}" + "y" * 380, "downloadId": f"fake-id-{n:04d}"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != "/api/v3/history":
+            return httpx.Response(404)
+        page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+        records = [record(n) for n in range((page - 1) * size, min(page * size, rows))]
+        return httpx.Response(200, json={**HISTORY, "totalRecords": rows, "records": records})
+
+    config = {
+        "instances": [
+            {
+                "kind": "radarr",
+                "name": "films",
+                "url": "http://192.0.2.10:7878",
+                "credential": {"api_key": {"env": "ARR_KEY"}},
+            }
+        ]
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": "fake-api-key-0000"},
+        create_credentials=True,
+    )
+    db = Database(tmp_path / "mcparr.db")
+    db.confirm_binding("env:ARR_KEY", "http://192.0.2.10:7878")
+    return McpService(
+        runtime=runtime,
+        kinds=KINDS,
+        db=db,
+        health=Health(),
+        transport=httpx.MockTransport(handler),
+    )
+
+
+async def ask(service: McpService, arguments: dict[str, Any]) -> types.CallToolResult:
+    async with Client(
+        service.server, mode="legacy", client_info=types.Implementation(name="t", version="1")
+    ) as client:
+        return await client.call_tool("radarr_history", arguments)
+
+
+def numbers(result: types.CallToolResult) -> list[int]:
+    assert result.structured_content is not None
+    return [
+        int(re.search(r">>(\d{3})y", json.dumps(item["release"])).group(1))  # type: ignore[union-attr]
+        for item in result.structured_content["items"]
+    ]
+
+
+async def test_the_offset_the_note_names_reads_on_from_the_first_row_left_out(
+    tmp_path: Path,
+) -> None:
+    service = serve_history(tmp_path, 250)
+    first = await ask(service, {"limit": 100})
+    assert not first.is_error
+    got = numbers(first)
+    assert got == list(range(len(got)))
+    assert 0 < len(got) < 100
+    text = first.content[0].text  # type: ignore[union-attr]
+    assert f"Ask with offset={len(got)} to read on." in text
+    assert first.structured_content is not None
+    assert first.structured_content["total"] == 250
+    # Following the sentence, again and again, reads every row once, in order.
+    seen = list(got)
+    while len(seen) < 250:
+        page = await ask(service, {"limit": 100, "offset": len(seen)})
+        assert not page.is_error
+        more = numbers(page)
+        assert more[0] == len(seen)  # no row lost, none twice
+        seen.extend(more)
+    assert seen == list(range(250))

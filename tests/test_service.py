@@ -1289,7 +1289,7 @@ async def test_every_error_names_its_tool_and_the_cause_mcparr_wrote(
         (broken, {"tool": tool, "cause": None}),
         (crash, {"tool": tool, "cause": "internal error; see MCParr's log"}),
         (refused, {"tool": tool, "cause": "a request was refused by MCParr's request list"}),
-        (huge, {"tool": tool, "cause": "the result is too large"}),
+        (huge, {"tool": tool, "cause": "the result is too large and has no list to cut"}),
         (pinned, {"tool": tool, "cause": "the result could not be returned"}),
     ]
     async with client(setup) as c:

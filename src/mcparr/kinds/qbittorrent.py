@@ -258,6 +258,7 @@ class TorrentFilter(StrEnum):
 
 
 class TorrentsInput(DownloadInput):
+    narrows = ("download", "filter", "category", "past_goal")
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,

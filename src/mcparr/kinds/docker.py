@@ -291,6 +291,7 @@ class Containers(Paged):
 
 
 class ContainersInput(PagedInput):
+    narrows = ("state",)
     state: State | None = Field(default=None, description="Only containers in this state")
 
 
@@ -682,6 +683,7 @@ def since_seconds(value: str, now: datetime) -> int:
 
 
 class LogsInput(InstanceInput):
+    narrows = ("contains",)
     container: str = Field(
         pattern=NAME_PATTERN,
         max_length=128,
@@ -721,6 +723,9 @@ class LogLine(ToolItem):
 
 
 class Logs(ToolOutput):
+    cut_field = "lines"
+    newest_last = True
+
     instance: str
     container: str
     lines: list[LogLine] = Field(description="Oldest first")

@@ -985,6 +985,7 @@ async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
 
 
 class LibraryInput(InstanceInput):
+    narrows = ("library",)
     library: str | None = Field(
         default=None,
         max_length=MAX_STRING_LENGTH,
@@ -1867,6 +1868,7 @@ _TABLES: Final = {
 
 
 class FailedInput(InstanceInput):
+    narrows = ("check",)
     check: Check | None = Field(
         default=None, description="Only failed transcodes, or only failed health checks"
     )
@@ -2230,6 +2232,7 @@ _UNJUDGED: Final = frozenset(reason.value for reason in Unjudged)
 
 
 class MissingVideoInput(InstanceInput):
+    narrows = ("frame_percent_below", "rate_percent_below")
     files: int = Field(
         default=20,
         ge=1,
@@ -2969,6 +2972,7 @@ def _needle(name: str) -> str | None:
 
 
 class FileInput(InstanceInput):
+    narrows = ("file_path", "file_name")
     file_path: str | None = Field(
         default=None,
         min_length=1,

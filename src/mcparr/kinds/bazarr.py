@@ -124,6 +124,7 @@ class Media(StrEnum):
 
 
 class MediaInput(PagedInput):
+    narrows = ("media",)
     media: Media = Field(default=Media.EPISODES, description="Episodes (from Sonarr) or movies")
 
 
@@ -208,7 +209,7 @@ class Status(ToolOutput):
     health: list[HealthIssue]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.health)} health issues"]
+        lines = [f"{KIND} {self.instance}: {len(self.whole().health)} health issues"]
         lines.extend(f"{h.object or ''}: {h.issue or ''}" for h in self.health)
         return "\n".join(lines)
 

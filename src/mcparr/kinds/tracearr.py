@@ -163,6 +163,7 @@ def _moment(description: str) -> Any:
 
 
 class PageInput(InstanceInput):
+    pages_by = "cursor"
     limit: int = Field(
         default=DEFAULT_PAGE, ge=1, le=MAX_PAGE, description=f"Most items (1 to {MAX_PAGE})"
     )

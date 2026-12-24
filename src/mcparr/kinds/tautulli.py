@@ -287,6 +287,7 @@ class Media(StrEnum):
 
 
 class HistoryInput(PagedInput):
+    narrows = ("media_type",)
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
 
 

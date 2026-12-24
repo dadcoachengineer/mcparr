@@ -521,6 +521,7 @@ async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
 
 
 class CalendarInput(PagedInput):
+    narrows = ("days_back", "days_ahead")
     days_back: Annotated[int, Field(ge=0, le=60, description="Days before today to include")] = 0
     days_ahead: Annotated[int, Field(ge=0, le=60, description="Days after today to include")] = 7
 
@@ -578,6 +579,7 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
 
 
 class ItemInput(InstanceInput):
+    narrows = ("id", "title")
     id: Annotated[int, Field(ge=1, le=2_147_483_647, description="Sonarr's series id")] | None = (
         None
     )

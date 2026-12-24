@@ -153,7 +153,7 @@ class Collections(ToolOutput):
     more_collections: bool
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.collections)} collections"]
+        lines = [f"{KIND} {self.instance}: {len(self.whole().collections)} collections"]
         for c in self.collections:
             if not c.scheduled:
                 state = "not scheduled"

@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from mcparr.tools.registry import ToolOutput
+from mcparr.tools.registry import ToolInput, ToolOutput
 
 # What an answer may take, in characters, of the text block and of the structured content alike.
 # Claude Code saves a result of more than 50,000 characters of text to a file that the assistant
@@ -31,9 +31,6 @@ MAX_RESULT_BYTES: Final = 40_000
 # list the cut can shorten) may spend on them, in bytes of JSON: the rest of the answer takes the
 # room that is left below :data:`MAX_RESULT_BYTES`.
 LINES_BUDGET: Final = 24 * 1024
-
-# Arguments that say how much, or where, and are not a way to narrow a list.
-_PAGING: Final = frozenset({"instance", "limit", "offset", "cursor"})
 
 
 @dataclass(frozen=True)
@@ -48,10 +45,12 @@ class Fitted:
 
 
 def _list_field(output: ToolOutput) -> str | None:
-    """The field to cut: a list result's items, else the list of objects that takes most of a
-    result that names none, so that a tool that forgets to name its list is still kept short."""
-    if output.items_field is not None:
-        return output.items_field
+    """The field to cut: a list result's items, the list a result names for it, else the list of
+    objects that takes most of a result that names none, so that a tool that forgets to name its
+    list is still kept short."""
+    named = output.items_field or output.cut_field
+    if named is not None:
+        return named
     best: tuple[int, str] | None = None
     for name in type(output).model_fields:
         value = getattr(output, name)
@@ -66,8 +65,8 @@ def _list_field(output: ToolOutput) -> str | None:
 
 
 def _first(output: ToolOutput, field: str, count: int) -> ToolOutput:
-    """``output`` with the first ``count`` of the list ``field``, marked as cut."""
-    if output.items_field == field:
+    """``output`` with ``count`` of the list ``field`` left, marked as cut."""
+    if field in (output.items_field, output.cut_field):
         return output.first(count)
     update: dict[str, Any] = {field: getattr(output, field)[:count]}
     fields = type(output).model_fields
@@ -75,61 +74,102 @@ def _first(output: ToolOutput, field: str, count: int) -> ToolOutput:
         update["returned"] = count
     if "truncated" in fields:
         update["truncated"] = True
-    return output.model_copy(update=update)
+    shorter = output.model_copy(update=update)
+    shorter._uncut = output.whole()
+    return shorter
 
 
-def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: BaseModel, field: str) -> str:
-    """What was left out of ``original`` to make ``shorter`` and how to ask for it."""
+def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
+    """What was left out of ``original`` to make ``shorter``, and what the tool really offers to
+    get at it, said in one way for every tool:
+
+    - where the tool reads on (``offset``, ``next_offset``, a cursor), how;
+    - else the arguments the tool names as narrowing its list;
+    - else that the rest cannot be shown here.
+    """
     kept = len(getattr(shorter, field))
     left = len(getattr(original, field)) - kept
-    if field == original.items_field:
+    if original.newest_last:
+        what = f"older {field.replace('_', ' ')}"
+    elif field == original.items_field:
         what = "item" if left == 1 else "items"
     else:
         what = f"of the {field.replace('_', ' ')}"
     said = f"{left} more {what} left out to keep the answer short enough for a client."
-    asked = type(arguments).model_fields
+    if original.newest_last:
+        said = said.replace(f"{left} more older", f"{left} older")
+    arguments_type = type(arguments)
     resume = getattr(shorter, "next_offset", None)
-    if isinstance(resume, int):
-        return f"{said} Ask with offset={resume} to read on."
-    if "next_offset" in type(shorter).model_fields or "next_cursor" in type(shorter).model_fields:
-        # The place the app gave was for the whole page, or the cut did not know one: a smaller
-        # page leads on right.
-        return f"{said} Ask again with the same arguments and limit={kept}: the page then leads on."
-    start = getattr(shorter, "offset", None)
-    if "offset" in asked and isinstance(start, int):
+    if arguments_type.pages_by == "offset":
+        if isinstance(resume, int):
+            return f"{said} Ask with offset={resume} to read on."
+        if "next_offset" in type(shorter).model_fields:
+            # The cut did not know the place: a smaller page leads on right.
+            again = f"Ask again with the same arguments and limit={kept}"
+            return f"{said} {again}: the answer then says where to read on."
+        start = getattr(arguments, "offset", 0)
         return f"{said} Ask with offset={start + kept} to read on."
-    narrow = [n for n in asked if n not in _PAGING]
-    parts = []
-    if "limit" in asked:
-        parts.append(f"ask for fewer with limit (at most {kept} fit)")
-    if narrow:
-        parts.append("narrow it with " + ", ".join(f"`{n}`" for n in narrow))
-    return f"{said} To see them, " + " or ".join(parts or ["ask a narrower question"]) + "."
+    if arguments_type.pages_by == "cursor":
+        # What the app gave was for the whole page: a shorter page has its own.
+        again = f"Ask again with the same arguments and limit={kept}"
+        return f"{said} {again}: the next_cursor then leads on."
+    if arguments_type.narrows:
+        names = ", ".join(f"`{name}`" for name in arguments_type.narrows)
+        return f"{said} To get at them, narrow the question with {names}."
+    return f"{said} The rest cannot be shown here."
 
 
 def fit(
     output: ToolOutput,
-    arguments: BaseModel,
+    arguments: ToolInput,
     measure: Callable[[ToolOutput, dict[str, Any], str], int],
     limit: int,
 ) -> Fitted | None:
-    """``output`` cut from the end of its list to the most items for which ``measure`` of the
-    result, its structured content and its note is within ``limit``.
+    """``output`` made to fit ``limit`` by ``measure`` of the result, its structured content and
+    its note: first with less in each item (``squeeze``), then with its list cut from the end (the
+    start, for a log) to the most items that fit.
 
     None if ``output`` has no list to cut, or if not even its first item fits.
     """
     field = _list_field(output)
     if field is None:
         return None
+    step = 1
+    base, base_note = output, ""
+    while (squeezed := output.squeeze(step)) is not None:
+        smaller, said = squeezed
+        structured = smaller.model_dump(mode="json")
+        if measure(smaller, structured, said) <= limit:
+            return Fitted(smaller, structured, len(getattr(smaller, field)), said)
+        base, base_note = smaller, said
+        step += 1
     best: Fitted | None = None
-    low, high = 1, len(getattr(output, field)) - 1
+    low, high = 1, len(getattr(base, field)) - 1
     while low <= high:
         count = (low + high) // 2
-        shorter = _first(output, field, count)
+        shorter = _first(base, field, count)
         structured = shorter.model_dump(mode="json")
-        note = cut_note(output, shorter, arguments, field)
+        note = " ".join(
+            part for part in (base_note, cut_note(base, shorter, arguments, field)) if part
+        )
         if measure(shorter, structured, note) <= limit:
             best, low = Fitted(shorter, structured, count, note), count + 1
         else:
             high = count - 1
     return best
+
+
+def too_large(output: ToolOutput, arguments: ToolInput) -> str:
+    """Why a result that :func:`fit` could not shorten is refused, in words that say what to do:
+    one item alone over the limit, or nothing to cut."""
+    if _list_field(output) is None:
+        said = "the result is too large and has no list to cut"
+    else:
+        said = (
+            "the result is too large: even its first item is over the "
+            f"{MAX_RESULT_BYTES:,} characters a client takes"
+        )
+    narrows = type(arguments).narrows
+    if narrows:
+        return f"{said}; narrow the question with " + ", ".join(f"`{name}`" for name in narrows)
+    return said

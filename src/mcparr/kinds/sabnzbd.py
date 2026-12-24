@@ -648,6 +648,7 @@ def _too_long(*values: object) -> bool:
 
 
 class OffsetInput(DownloadInput):
+    pages_by = "offset"
     offset: int = Field(default=0, ge=0, le=1_000_000, description="Jobs to skip")
 
 
@@ -1104,7 +1105,7 @@ class Transfer(ToolOutput):
         why = f" ({self.paused_because})" if self.paused_because else ""
         return (
             f"{KIND} {self.instance}: {state}{why}, {self.download_speed} B/s, "
-            f"{self.queued_jobs} queued, {len(self.servers)} servers"
+            f"{self.queued_jobs} queued, {len(self.whole().servers)} servers"
         )
 
 
@@ -1381,6 +1382,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 
 class WarningsInput(PagedInput):
+    narrows = ("since_hours",)
     since_hours: int = Field(
         default=24, ge=1, le=720, description="Only warnings from this many hours back"
     )

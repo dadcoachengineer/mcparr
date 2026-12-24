@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Self
 
 import anyio
 from pydantic import Field
@@ -128,32 +128,96 @@ class Message(ToolItem):
     message: str
 
 
+def _has_problem(item: InstanceHealth) -> bool:
+    """An instance that is not well, or says it is not, or is not set up: never left out of an
+    answer that is cut to fit (#532)."""
+    reported = item.reported
+    return (
+        item.state not in {"ok", "file_source"}
+        or bool(item.incomplete)
+        or (reported is not None and (not reported.read or reported.warnings + reported.errors > 0))
+    )
+
+
+# How many of an app's own warnings an answer that is too long keeps, by step (see ``squeeze``).
+_KEPT_REPORTED: Final = (3, 1, 0)
+
+
 class StackHealth(ToolOutput):
+    cut_field = "instances"
+
     mcparr_version: str
     installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
+    left_out: list[str] = Field(
+        default_factory=list,
+        description="The instances left out to keep the answer short enough for a client, by kind "
+        "and name: only ones that are well. Every instance with a problem is shown",
+    )
+
+    def first(self, count: int) -> Self:
+        """Only ``count`` instances, those with a problem first: one that is well is left out
+        before one that is not, and each one left out is named."""
+        order = sorted(
+            range(len(self.instances)), key=lambda n: (not _has_problem(self.instances[n]), n)
+        )
+        keep = set(order[:count])
+        kept = [item for n, item in enumerate(self.instances) if n in keep]
+        left = [
+            f"{item.kind} {item.instance}" for n, item in enumerate(self.instances) if n not in keep
+        ]
+        shorter = self.model_copy(update={"instances": kept, "left_out": [*self.left_out, *left]})
+        shorter._uncut = self.whole()
+        return shorter
+
+    def squeeze(self, step: int) -> tuple[Self, str] | None:
+        """Fewer of each app's own warnings (3, then 1, then none), counted in ``more``, before an
+        instance is left out: an app's status tool shows them all."""
+        if step > len(_KEPT_REPORTED):
+            return None
+        keep = _KEPT_REPORTED[step - 1]
+        shortened: list[InstanceHealth] = []
+        for item in self.instances:
+            reported = item.reported
+            if reported is None or len(reported.items) <= keep:
+                shortened.append(item)
+                continue
+            gone = len(reported.items) - keep
+            reported = reported.model_copy(
+                update={"items": reported.items[:keep], "more": reported.more + gone}
+            )
+            shortened.append(item.model_copy(update={"reported": reported}))
+        smaller = self.model_copy(update={"instances": shortened})
+        smaller._uncut = self.whole()
+        words = "none" if keep == 0 else f"at most {keep}"
+        return (
+            smaller,
+            f"Each app's own warnings are shortened to {words} each, to keep the answer short "
+            "enough for a client; the app's status tool shows them all.",
+        )
 
     def text(self) -> str:
+        whole = self.whole()
         # An app's own list is kept only for an app whose state is ok (see ``_probe``).
         reporting = sum(
             1
-            for i in self.instances
+            for i in whole.instances
             if i.reported is not None
             and i.reported.read
             and i.reported.warnings + i.reported.errors
         )
-        unread = sum(1 for i in self.instances if i.reported is not None and not i.reported.read)
+        unread = sum(1 for i in whole.instances if i.reported is not None and not i.reported.read)
         healthy = sum(
             1
-            for i in self.instances
+            for i in whole.instances
             if i.state in {"ok", "file_source"}
             and (
                 i.reported is None
                 or (i.reported.read and not i.reported.warnings + i.reported.errors)
             )
         )
-        head = f"{healthy} of {len(self.instances)} instances healthy; "
+        head = f"{healthy} of {len(whole.instances)} instances healthy; "
         if reporting:
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
@@ -181,6 +245,8 @@ class StackHealth(ToolOutput):
             )
             if reported.more:
                 lines.append(f"  and {reported.more} more")
+        if self.left_out:
+            lines.append(f"not shown (well): {', '.join(self.left_out)}")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 

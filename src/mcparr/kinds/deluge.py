@@ -483,6 +483,7 @@ class TorrentState(StrEnum):
 
 
 class TorrentsInput(DownloadInput):
+    pages_by = "offset"
     offset: int = Field(default=0, ge=0, le=1_000_000, description="How many torrents to skip")
     state: TorrentState = Field(default=TorrentState.ALL, description="Which torrents")
     category: str | None = Field(

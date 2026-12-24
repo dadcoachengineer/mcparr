@@ -354,6 +354,7 @@ async def recent(context: ToolContext, arguments: PagedInput) -> Recent:
 
 
 class FindInput(PagedInput):
+    narrows = ("words",)
     words: Annotated[
         str,
         Field(

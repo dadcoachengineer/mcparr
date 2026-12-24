@@ -71,7 +71,7 @@ from mcparr.safety.redact import (
 from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
-from mcparr.tools.fit import fit
+from mcparr.tools.fit import fit, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -1680,11 +1680,11 @@ class McpService:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
                 return (
                     _error_result(
-                        f"{spec.name}: the result is too large",
+                        f"{spec.name}: {too_large(output, parsed)}",
                         None,
                         spec.service,
                         tool=spec.name,
-                        cause="the result is too large",
+                        cause=too_large(output, parsed),
                     ),
                     "error",
                     size,

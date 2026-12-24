@@ -464,7 +464,7 @@ class Libraries(MediaOutput):
     more_libraries: bool
 
     def text(self) -> str:
-        lines = [f"{self._service} {self.instance}: {len(self.libraries)} libraries"]
+        lines = [f"{self._service} {self.instance}: {len(self.whole().libraries)} libraries"]
         lines.extend(
             f"{lib.library_id or '?'}: {lib.title or '?'} ({lib.type or '?'})"
             for lib in self.libraries
@@ -544,6 +544,7 @@ def _checked_types(
 
 
 class RecentInput(PagedInput):
+    narrows = ("library_id",)
     library_id: str | None = None
 
 
@@ -1172,6 +1173,7 @@ async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -
 
 
 class HistoryInput(InstanceInput):
+    pages_by = "offset"
     limit: int = Field(default=25, ge=1, le=MAX_HISTORY, description="Most plays (1 to 100)")
     offset: int = Field(
         default=0,

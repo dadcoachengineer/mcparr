@@ -289,14 +289,29 @@ An answer is limited to 40,000 characters, for the structured content and for th
 (#532). Claude Code saves a text result of more than 50,000 characters to a file that the assistant
 cannot open, and one of more than 25,000 tokens too (its documentation, "MCP output limits and
 warnings"); the other clients' limits are not documented, and the text block holds the content
-once more, so the limit leaves room. A list is cut from the end to the most items that fit, in one
-place for every tool, and the answer says so: `returned` and `truncated` are right, totals are the
-app's, and the text adds a line with how many were left out and how to ask for them: with
-`offset=N` where the tool pages by offset or gives `next_offset`, with a smaller `limit` where
-the app's cursor would lead past what was cut (Tracearr: the cursor of a page that was cut is not
-given, as it would skip rows), and else with the arguments that narrow it. A tool that does not name
-its list is cut at its largest list. The lines of a log, a report or a feed that a tool puts in one
-answer share 24 KiB. Anything else over the limit is refused.
+once more, so the limit leaves room: 10,000 characters under Claude Code's, which covers the line
+that names the kinds and the line a cut adds. Characters are counted, not tokens, and the tokens
+were not measured: a text of Chinese, Japanese or Korean, or one full of characters that JSON
+writes as escapes, has more tokens to a character than English, so 40,000 characters of it may be
+over 25,000 tokens and Claude Code may still save it to a file (its `MAX_MCP_OUTPUT_TOKENS` can be
+raised).
+
+A list is cut from the end to the most items that fit, in one place for every tool, and the answer
+says so: `returned` and `truncated` are right, totals and counts are of the whole list, and the
+text adds a line with how many were left out and the one way the tool has to get at them:
+
+- where the tool pages by `offset` (or gives `next_offset`), `offset=N` to read on;
+- where the app's own cursor would lead past what was cut (Tracearr), ask again with the same
+  arguments and a smaller `limit`, which gives a page that has its own cursor;
+- else the arguments the tool names as narrowing its list;
+- else that the rest cannot be shown here.
+
+A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
+older lines were left out. `stack_health` first shortens each app's own warnings (3, 1, then none,
+counted in `more`), then leaves out instances that are well, never one with a problem, and names
+each in `left_out`. A tool that does not name its list is cut at its largest. The lines of a log,
+report or feed that a tool puts in one answer share 24 KiB. A result with no list to cut, or whose
+first item alone is over the limit, is refused with a message that says which.
 
 ## The rules behind it
 

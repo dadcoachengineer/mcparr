@@ -107,6 +107,7 @@ class BookType(StrEnum):
 
 
 class RequestsInput(InstanceInput):
+    narrows = ("status", "type")
     status: Group | None = Field(
         default=None,
         description="Which requests: active (pending, searching, downloading or processing); "
