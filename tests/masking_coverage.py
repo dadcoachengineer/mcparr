@@ -49,8 +49,21 @@ def calls_for_another(module: ModuleType) -> set[str]:
     return {
         str(field.value) if isinstance(field, ast.Constant) else NOT_A_CONSTANT
         for service, field in _calls(module)
-        if not (isinstance(service, ast.Name) and service.id == "KIND")
+        if not _is_own(service)
     }
+
+
+def _is_own(service: ast.expr | None) -> bool:
+    """``KIND``, or ``d.kind`` in the module Jellyfin and Emby share, where ``d`` is the dialect of
+    the kind that called: each names itself."""
+    if isinstance(service, ast.Name):
+        return service.id == "KIND"
+    return (
+        isinstance(service, ast.Attribute)
+        and service.attr == "kind"
+        and isinstance(service.value, ast.Name)
+        and service.value.id == "d"
+    )
 
 
 def called_fields(module: ModuleType) -> set[str]:

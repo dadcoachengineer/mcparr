@@ -370,13 +370,16 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
 
 def returns_free_text(module: str) -> bool:
     """Whether the kind's module calls the shared ``text()`` or ``message()`` (or its own wrapper
-    ``_text``): a function call, not a ``.text()`` method of a result."""
-    tree = ast.parse(inspect.getsource(sys.modules[module]))
+    ``_text``): a function call, not a ``.text()`` method of a result. A kind built on the module
+    Jellyfin and Emby share (``mediabrowser``) is read with that module's source."""
+    source = inspect.getsource(sys.modules[module])
+    if "import mediabrowser" in source:
+        source += inspect.getsource(sys.modules["mcparr.kinds.mediabrowser"])
     return any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id in {"text", "message", "_text"}
-        for node in ast.walk(tree)
+        for node in ast.walk(ast.parse(source))
     )
 
 
