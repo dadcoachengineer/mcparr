@@ -379,3 +379,87 @@ test("the theme and the date and time formats are kept in this browser", async (
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("combobox", { name: "Theme" }).selectOption("dark");
 });
+
+// #530: over plain http a page has no clipboard API. The older way, a selected field and the
+// browser's copy command, is used there, and the page says "Copied" only if it worked.
+async function noClipboard(page: Page, copy: "works" | "refuses" | "throws"): Promise<void> {
+  await page.addInitScript((how) => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const seen: { text: string; focusInDialog: boolean; fields: number }[] = [];
+    (window as unknown as { copies: typeof seen }).copies = seen;
+    document.execCommand = (command: string): boolean => {
+      if (command !== "copy") {
+        return false;
+      }
+      const field = document.activeElement;
+      seen.push({
+        text:
+          field instanceof HTMLTextAreaElement
+            ? field.value.slice(field.selectionStart, field.selectionEnd)
+            : "",
+        focusInDialog: field?.closest("[role=dialog]") !== null,
+        fields: document.querySelectorAll("textarea[aria-hidden=true]").length,
+      });
+      if (how === "throws") {
+        throw new Error("not allowed");
+      }
+      return how === "works";
+    };
+  }, copy);
+}
+
+test("over plain http the token is copied with a selected field, which does not stay", async ({ page }) => {
+  await noClipboard(page, "works");
+  await logIn(page);
+  await makeToken(page);
+  const dialog = page.getByRole("dialog");
+  const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
+  expect(token.length).toBeGreaterThan(20);
+  const copy = dialog.getByRole("button", { name: "Copy the token" });
+  await copy.click();
+  await expect(copy).toContainText("Copied");
+  const seen = await page.evaluate(() => (window as unknown as { copies: unknown[] }).copies);
+  // The whole token was selected, inside the dialog, so its focus trap kept the focus there.
+  expect(seen).toEqual([{ text: token, focusInDialog: true, fields: 1 }]);
+  await expect(page.locator("textarea[aria-hidden=true]")).toHaveCount(0);
+  await expect(copy).toBeFocused();
+  // That counts as copied: closing does not ask.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+for (const how of ["refuses", "throws"] as const) {
+  test(`over plain http, a copy the browser ${how} is not called copied, and the text is selected`, async ({
+    page,
+  }) => {
+    await noClipboard(page, how);
+    await logIn(page);
+    await makeToken(page);
+    const dialog = page.getByRole("dialog");
+    const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
+    await dialog.getByRole("button", { name: "Copy the token" }).click();
+    await expect(dialog.getByRole("button", { name: "Copy the token" })).not.toContainText("Copied");
+    await expect(dialog.getByText(/The text is selected: press Ctrl\+C/)).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(token);
+    await expect(page.locator("textarea[aria-hidden=true]")).toHaveCount(0);
+    // Not copied: closing still asks.
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("alert")).toContainText("not copied or marked as saved");
+  });
+}
+
+test("one click on the token selects all of it", async ({ page }) => {
+  await logIn(page);
+  await makeToken(page);
+  const dialog = page.getByRole("dialog");
+  const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
+  await dialog.getByLabel("New bearer token").click();
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(token);
+});
+
+test("the address on Home has a Copy button over plain http, too", async ({ page }) => {
+  await noClipboard(page, "works");
+  await logIn(page);
+  await page.getByRole("button", { name: "Copy the address" }).click();
+  await expect(page.getByRole("button", { name: "Copy the address" })).toContainText("Copied");
+});

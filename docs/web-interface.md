@@ -61,7 +61,15 @@ since and data directory, so Status is gone from the sidebar.
 - **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
   whether a token is set, and the button that makes one. Making a token opens a dialog that goes
   all the way to a connected assistant:
-  1. The token is shown once, with a copy button and the sentence that it is not shown again.
+  1. The token is shown once, with a copy button and the sentence that it is not shown again. A
+     browser gives a page its clipboard only over https or on localhost, so over plain http (how
+     most people open MCParr at home) the button uses the older way: a field that holds the text for
+     a moment, is selected and copied with the browser's copy command, and is gone at once, with the
+     focus back where it was. The button says "Copied" only if the browser says it copied. Where
+     neither way works, the text is selected, with a line that says to press Ctrl+C. One click on
+     the token or on a setup text selects all of it. The token is in force when the dialog shows it,
+     and the token it replaces is out of force: the request that makes it returns once the server
+     has applied it, as a save does.
      Closing the dialog (Escape, the close button or Done) asks first if the token was neither
      copied nor marked as saved, and so do Back, a link to another page, a reload and closing the
      tab. If another session makes a newer token meanwhile, the dialog says that this one no longer

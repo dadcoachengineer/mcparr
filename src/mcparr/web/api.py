@@ -785,9 +785,13 @@ async def _new_token(request: Request, state: WebState) -> Response:
     except inst.InstanceError as error:
         return _instance_error(error)
     _log.info("a new bearer token was created for the HTTP transport")
+    # The answer comes once the token is in force, as a save's does (#408): the transport checks
+    # the token of the runtime it serves, which the reloader replaces. Until then the new token
+    # was refused and the old one still let in.
+    applied = await _applied(state)
     # Shown this once; only its hash is kept.
     return JSONResponse(
-        {"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]},
+        _with_applied({"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]}, applied),
         headers={"Cache-Control": "no-store"},
     )
 

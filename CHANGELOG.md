@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Home over plain http, and a new token ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)):**
+  the Copy buttons now work where the browser gives a page no clipboard (plain http): a selected
+  field and the browser's copy command, which says "Copied" only if it worked, and where neither
+  works the text is selected with a line that says how to copy it. An app that accepts the
+  connection and never answers reads "Didn't answer in time" and no longer "Can't be reached". A
+  new bearer token is in force when the dialog shows it: it was refused for up to 2 seconds, and
+  the token it replaced still worked for as long.
 - **The name of a device, hidden by default
   ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
   TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for

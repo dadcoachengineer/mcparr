@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
 import { ago, useLeaveGuard } from "../hooks";
 import { ClientPicker } from "./ClientPicker";
-import { CopyButton } from "./CopyButton";
+import { CopyButton, selectContents } from "./CopyButton";
 import { ErrorNote } from "./Layout";
 import { Modal } from "./Modal";
 
@@ -194,7 +194,11 @@ export function TokenDialog({
               <p role="status">Copy it now. It is not shown again.</p>
             )}
             <div className="copy-line">
-              <code tabIndex={0} aria-label="New bearer token">
+              <code
+                tabIndex={0}
+                aria-label="New bearer token"
+                onClick={(event) => selectContents(event.currentTarget)}
+              >
                 {token}
               </code>
               <CopyButtonFocus text={token} buttonRef={copyToken} onCopied={() => setCopied(true)} />
@@ -262,7 +266,11 @@ export function Instructions({ text }: { text: string }): ReactNode {
         MCParr sends the main points to a client by itself when it connects. This is the longer
         form, for the client's system or project prompt.
       </p>
-      <pre tabIndex={0} aria-label="Recommended instructions">
+      <pre
+        tabIndex={0}
+        aria-label="Recommended instructions"
+        onClick={(event) => selectContents(event.currentTarget)}
+      >
         {text}
       </pre>
       <CopyButton text={text} label="Copy the text for the prompt" />

@@ -899,3 +899,25 @@ test("no page is wider than a 320 pixel window with an app that is checking or d
   await expect(page.locator(".instance-card", { hasText: "movies" })).toBeVisible();
   expect(await wide()).toBe(false);
 });
+
+test("an app that accepts and never answers says it didn't answer in time, not that it can't be reached", async ({
+  page,
+}) => {
+  await fakeHome(page, [
+    SETTLED([
+      row("slow", "radarr", { state: "unreachable", detail: "timed out", ms: 15000, version: null }),
+      row("gone", "radarr", { state: "unreachable", detail: "connection refused", version: null }),
+    ]),
+  ]);
+  await logIn(page);
+  const apps = page.locator("table.apps");
+  await expect(apps.locator("tr", { hasText: "slow" }).getByText("Didn't answer in time")).toBeVisible();
+  await expect(apps.locator("tr", { hasText: "slow" }).getByText("Can't be reached")).toHaveCount(0);
+  await expect(apps.locator("tr", { hasText: "gone" }).getByText("Can't be reached")).toBeVisible();
+  const attention = page.getByRole("region", { name: "Needs attention" });
+  await expect(attention.getByRole("row").filter({ hasText: "slow" })).toContainText(
+    "MCParr asked and got no answer in time.",
+  );
+  await expect(attention.getByRole("row").filter({ hasText: "slow" })).not.toContainText("timed out");
+  await expect(attention.getByRole("row").filter({ hasText: "gone" })).toContainText("could not reach it");
+});

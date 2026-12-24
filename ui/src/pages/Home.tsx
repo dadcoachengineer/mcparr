@@ -13,7 +13,7 @@ import {
 import { Ago } from "../components/Ago";
 import { AppIcon } from "../components/AppIcon";
 import { ErrorNote, PageToolbar } from "../components/Layout";
-import { StateLabel, stateWord } from "../components/StateLabel";
+import { noAnswer, StateLabel, stateWord } from "../components/StateLabel";
 import { ClientPicker } from "../components/ClientPicker";
 import { CopyButton } from "../components/CopyButton";
 import { Instructions, TokenDialog } from "../components/Token";
@@ -193,8 +193,15 @@ function concerns(
         severity: row.state === "not_confirmed" || row.state === "late" ? "warning" : "error",
         app: row.instance,
         // What was asked, as the other rows name it; the sentence says what came of it.
-        check: row.state === "late" ? "status" : stateWord(row.state).toLowerCase(),
-        message: row.detail !== null ? `${sentence} ${row.detail}` : sentence,
+        check:
+          row.state === "late" || noAnswer(row.state, row.detail)
+            ? "status"
+            : stateWord(row.state).toLowerCase(),
+        message: noAnswer(row.state, row.detail)
+          ? "MCParr asked and got no answer in time."
+          : row.detail !== null
+            ? `${sentence} ${row.detail}`
+            : sentence,
         fix: INSTANCES,
       });
     }
@@ -561,7 +568,7 @@ function AppsTable({
                   {row.ms !== null ? <span className={row.ms >= 2000 ? "slow" : ""}>{row.ms} ms</span> : ""}
                 </td>
                 <td data-label="State">
-                  <StateLabel state={row.state} reports={row.reports} before={row.before} />
+                  <StateLabel state={row.state} detail={row.detail} reports={row.reports} before={row.before} />
                 </td>
               </tr>
             ))}
