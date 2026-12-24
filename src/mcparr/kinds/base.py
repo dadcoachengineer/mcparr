@@ -55,6 +55,17 @@ class AppWarning:
     text: str | None
 
 
+@dataclass(frozen=True)
+class ToolNeed:
+    """An option of an instance that one of its kind's tools cannot work without, though the
+    instance itself does (#479). ``given`` says whether the instance's validated options have it.
+    A tool that is switched off needs none, so ``setup_gaps`` leaves it out."""
+
+    tool: str
+    option: str
+    given: Callable[[BaseModel], bool]
+
+
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
 # Reads the app's stored list of its own warnings (never starts a check). It may send only the
 # requests in ``warning_requests``.
@@ -103,6 +114,9 @@ class ServiceKind:
     warnings: WarningsFunction | None = None
     warning_requests: tuple[str, ...] = ()
     warnings_tool: str | None = None
+    # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
+    # are missing, beside a state that stays what it was.
+    needs: tuple[ToolNeed, ...] = ()
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -135,6 +149,11 @@ class ServiceKind:
             raise ValueError(
                 f"{self.schema.name}: a credential can never be shown, so it is no setting"
             )
+        for need in self.needs:
+            if need.tool not in {tool.name for tool in self.tools}:
+                raise ValueError(f"{self.schema.name}: {need.tool} is not one of its tools")
+            if need.option not in self.schema.options.model_fields:
+                raise ValueError(f"{self.schema.name}: {need.option} is not one of its options")
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")

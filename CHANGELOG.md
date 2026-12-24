@@ -39,6 +39,53 @@ heading to the next, as the notes of that version's GitHub Release.
   reports none; a disk's size and percent are added only when the disk's path and free space
   (within 0.1 percent) both match the folder's, else its size is not known.
   The tools count goes up by two.
+- **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
+  `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
+  at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
+  `2h` or a time with its zone, and `contains`, a plain-text search of the lines read in the text
+  as it is shown, so a hidden value can't be found, whole or in pieces. It says how many lines were
+  searched. With `since` the first line says how far back the answer looked where older lines
+  were left out. `docker_containers` shows each published port once (IPv4 and IPv6 were two
+  entries), with `scope` (`all`, `specific` or `loopback`) and no address, and adds `health`
+  (`none`, `starting`, `healthy`, `unhealthy`). The restart count stays in `docker_container`.
+- **`npm_certificates` says whether a certificate is still used
+  ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
+  proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
+  (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
+  Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
+  streams from v2.13.0), so a certificate is never called unused for want of an answer.
+  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It
+  can't see a custom config that names a certificate's files. The tool asks for the host lists
+  with the certificates (one request, or up to three against an older NPM, which answers HTTP 500
+  to a list it doesn't know), reads each certificate as it arrives and keeps only the counts. The
+  account needs nothing beyond View on certificates.
+- **`npm_proxy_hosts` says whether a host's custom config holds access rules:**
+  `config_access_rules` and `location_access_rules` (custom locations have a config of their own)
+  are `rules`, `no_rules` or `unknown`. It looks for `allow`, `deny`, `auth_basic`, `auth_request`
+  and `satisfy` as nginx reads them (comments, quotes, blocks and line breaks; `allow all` and
+  `auth_basic off` are no rules) and says `unknown` for an `include`, Lua, a `return` of a 4xx or
+  of a variable, or text it can't read. A hint that rules exist, never who can reach the host. No
+  part of the config is returned.
+- **Apps that work but are not set up completely say so
+  ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
+  - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
+    into its stream, guide and image addresses at its next rebuild, unless its own domain setting
+    is set. `differs` means the address in its answer is not the one MCParr asked at, so the
+    setting is set or a proxy sends its own `Host` (MCParr cannot tell which). `same` means MCParr
+    cannot tell whether the setting is set, and recommends it. The address is never returned, and
+    no request is added.
+  - `threadfin_status` has `plex_channels_left`, how many more channels Plex can be given up to
+    the 480 Threadfin warns above, from the count that fits the guide source, and two findings,
+    `plex_limit_passed` and `plex_limit_close` (under 5 percent left). Both come after every
+    earlier finding, and matter only if the media server is Plex.
+  - `stack_health` has `incomplete` for an instance that works but whose tool cannot be used until
+    an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
+    `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
+    tool that is switched off is not listed. `setup_gaps` gives the same list from the
+    configuration alone, with no request; no web page shows it yet, and the first line of
+    `stack_health` does not count it.
+  - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
+    only after a restart.
 - **MCParr stops within Docker's 10 seconds
   ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
   a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
