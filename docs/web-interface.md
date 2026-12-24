@@ -164,8 +164,8 @@ A lower-case word with few vowels may be hidden.
 `autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
 field shows it, where it stands as written. A value that MCParr stores (a key, an IRC nick, a user
 name) in the name is hidden, and so is a host or key that stands beside it. A host name written
-inside a name that MCParr does not store is shown, as the field shows it. A word of the name, set apart by white space or the name's ends, that is a host name from end
-to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
+inside a longer name that MCParr does not store is shown, as the field shows it. A name that is a
+host name from end to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
 
 **A login in a link's path.** IPTV providers put the user name and the password in the path of a
 stream link: `http://tv.example.net:8080/live/USER/PASSWORD/12345.ts`, with `live`, `movie` or

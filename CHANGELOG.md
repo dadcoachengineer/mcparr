@@ -73,18 +73,17 @@ heading to the next, as the notes of that version's GitHub Release.
   lines; the front of a key in a line another program cut.
 
 - **autobrr's errors show the release's name**
-  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push
-  repeats the release's name, and the first part of a name with no file extension read
-  `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
+  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file
+  extension read `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
   `[REDACTED-HOST].WEB-DL.DDP2.0.H.265-TESTGRP`). The name is now shown in the error as the
   answer's `name` field shows it, wherever it stands as written, in both error forms of the issue.
-  A value that MCParr stores, a host or a key that stands beside the name, and a host name that
-  is a whole word of the name (set apart by white space or the name's ends), stay hidden. A host name written inside a name that MCParr does not store
-  (`Show.irc.example.net.1080p`) is shown, as the `name` field shows it. A name of letters and
-  dots alone (`Some.Show.WEB`) still reads as a host name. Over HTTP, the host of a
-  link in autobrr's errors (push, network and channel) reads `[REDACTED-HOST-1]` with a number, as
-  the PRD says, and so does the same host written bare in the same text. Any other host name
-  reads `[REDACTED-HOST]`.
+  A value that MCParr stores, a host or a key that stands beside the name, and a name that is a
+  host name from end to end, stay hidden. A host name written inside a longer name that MCParr
+  does not store (`Show.irc.example.net.1080p`, `Mr.Robot S02E03 1080p`) is shown, as the `name`
+  field shows it. A name of letters and dots alone (`Some.Show.WEB`) still reads as a host name.
+  Over HTTP, the host of a link in autobrr's errors (push, network and channel) reads `[REDACTED-
+  HOST-1]` with a number, as the PRD says, and so does the same host written bare in the same
+  text. Any other host name reads `[REDACTED-HOST]`.
 
 ## 0.5.0
 
