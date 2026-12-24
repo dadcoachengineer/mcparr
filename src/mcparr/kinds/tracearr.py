@@ -1327,8 +1327,8 @@ TOOLS: Final = (
             "transcoded, the reasons the media server gives (a transcode can have none: the text "
             "says so). Each stream has the media server's own id of the item (rating_key, and "
             "grandparent_rating_key for the show) and its server_id, to find the item with "
-            "plex_item, jellyfin_item or emby_item, by server_type. No addresses, device names "
-            "or locations."
+            "plex_item, jellyfin_item or emby_item, by server_type. No addresses or locations: "
+            "a device's name is hidden unless Masking shows it."
         ),
         service=KIND,
         input_model=InstanceInput,

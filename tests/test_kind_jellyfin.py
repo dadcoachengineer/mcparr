@@ -2588,3 +2588,18 @@ async def test_a_log_not_read_to_its_end_says_where_to_continue_in_the_text_too(
         {"item_id": hexid(0x999)},
     )
     assert "continue at offset" not in finished.text()
+
+
+async def test_the_offset_to_continue_at_counts_from_where_the_read_began() -> None:
+    entries = _mixed(5000, 1000, EPISODE_ID)
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries)}),
+        {"item_id": hexid(0x999), "limit": 10, "offset": 300},
+    )
+    assert isinstance(output, mb.History)
+    assert output.scanned == 2000
+    assert output.next_offset == 2300
+    assert "continue at offset 2300 for older entries" in output.text()
+    assert "continue at offset 2000" not in output.text()

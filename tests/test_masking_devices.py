@@ -151,3 +151,16 @@ def test_a_device_name_is_normalized_as_a_name_is() -> None:
     assert markers.normalize("DEVICE", "Living Room TV") == "living room tv"
     assert markers.normalize("DEVICE", "a\nb") is None
     assert markers.normalize("DEVICE", "x" * 400) is None
+
+
+def test_the_name_is_cut_to_its_length_and_an_empty_one_is_left_alone() -> None:
+    from mcparr.kinds.common import device_text, text
+
+    hiding = MaskPolicy({"plex": DEFAULT_SHOWN & PLEX.values}, {"plex": PLEX.values})
+    with shown.calling(hiding, "plex"):
+        long = device_text("plex", "device", "Example Room " * 20, max_length=30)
+        assert long is not None
+        assert len(long) < 120
+        assert "Example Room Example Room Example" not in long
+        for empty in ("", "   ", None):
+            assert device_text("plex", "device", empty) == text("plex", "device", empty)
