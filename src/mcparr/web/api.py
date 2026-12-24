@@ -63,6 +63,7 @@ from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also
 from mcparr.web import auth
+from mcparr.web import home as home_page
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
 from mcparr.web import lookup as lookup_page
@@ -972,6 +973,16 @@ async def _lookup(request: Request, state: WebState) -> Response:
     return JSONResponse(lookup_page.lookup_view(text, table, held))
 
 
+async def _home(request: Request, state: WebState) -> Response:
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return JSONResponse(
+            {"error": error.message, "activity": home_page.activity_view(state.db, time.time())}
+        )
+    return JSONResponse(home_page.home_view(ws, state.db, _masking_kinds(state)))
+
+
 async def _states(request: Request, state: WebState) -> Response:
     if state.states is None:
         raise _Refused(503, "the states are unavailable in this process")
@@ -1165,6 +1176,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/lookup", _lookup, ["POST"]),
             route("/kinds", _kinds, ["GET"]),
             route("/states", _states, ["GET"]),
+            route("/home", _home, ["GET"]),
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),
             route("/instances/test", _test_instance, ["POST"]),

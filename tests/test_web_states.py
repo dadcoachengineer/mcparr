@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import anyio
@@ -10,6 +11,7 @@ import pytest
 from test_service_login import KINDS, LOGIN, Net, Stack, ok
 
 from mcparr.cli import web_state
+from mcparr.db import ActivityEntry
 from mcparr.health import Health
 from mcparr.web import auth
 from mcparr.web.api import build_api
@@ -148,3 +150,49 @@ async def test_the_route_needs_a_login_and_names_the_places_for_warnings(tmp_pat
     assert body["complete"] is True
     [row] = body["instances"]
     assert (row["instance"], row["app"], row["state"]) == ("qbt", "qBittorrent", "ok")
+
+
+async def test_home_counts_the_last_day_and_names_the_failures(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, Net(ok))
+    web = web_state(stack.service, stack.db, tmp_path, Health(), KINDS, stack.env)
+    auth.create_admin(stack.db, tmp_path, "admin", PASSWORD)
+    now = time.time()
+
+    def call(age: float, outcome: str, client: str, reason: str | None = None) -> None:
+        stack.db.add_activity(
+            ActivityEntry(
+                time=now - age,
+                client=client,
+                tool="qbittorrent_transfer",
+                instance="qbt",
+                arguments="{}",
+                outcome=outcome,
+                duration_ms=5,
+                result_bytes=1,
+                reason=reason,
+            )
+        )
+
+    call(60, "ok", "assistant-a")
+    call(120, "error", "assistant-b", "unreachable")
+    call(300, "cancelled", "assistant-a")
+    call(3 * 86400, "error", "assistant-c", "refused")
+    origin = "http://localhost:9797"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=build_api(web)),
+        base_url=origin,
+        headers={"origin": origin},
+    ) as client:
+        assert (await client.get("/api/v1/home")).status_code == 401
+        await client.post("/api/v1/login", json={"username": "admin", "password": PASSWORD})
+        body = (await client.get("/api/v1/home")).json()
+    assert body["activity"]["calls_24h"] == 3
+    assert body["activity"]["failed_24h"] == 1
+    assert [c["client"] for c in body["activity"]["clients"]][:2] == ["assistant-a", "assistant-b"]
+    assert [(f["reason"], f["client"]) for f in body["activity"]["failures"]] == [
+        ("unreachable", "assistant-b"),
+        ("refused", "assistant-c"),
+    ]
+    assert body["mcp"] == {"path": "/mcp", "enabled": False, "token_set": False}
+    assert body["tools"]["on"] >= 1
+    assert body["masking"] == []
