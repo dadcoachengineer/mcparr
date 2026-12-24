@@ -81,6 +81,7 @@ from mcparr.kinds.common import (
     get_json,
     masking,
     number,
+    read_keyed,
     unexpected,
     whole,
     word,
@@ -610,11 +611,9 @@ def _identified(item: dict[str, Any], key: str) -> dict[str, Any]:
 def _cut(listed: object, instance: str) -> list[dict[str, Any]]:
     """The torrents of Deluge's answer (its hash is the key and is dropped), newest first, each cut
     to the keys asked for."""
-    found = as_dict(listed, KIND, instance)
+    found = read_keyed(listed, KIND, instance, *TORRENT_KEYS)
     items = [
-        (number(v.get("time_added")) or 0.0, k, _identified(_keep(v), k))
-        for k, v in found.items()
-        if isinstance(v, dict)
+        (number(v.get("time_added")) or 0.0, k, _identified(_keep(v), k)) for k, v in found.items()
     ]
     items.sort(key=lambda item: (-item[0], item[1]))
     return [item[2] for item in items]

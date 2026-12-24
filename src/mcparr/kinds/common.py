@@ -259,11 +259,22 @@ def read_rows(value: object, kind: str, instance: str, *keys: str) -> list[dict[
     return rows
 
 
+def read_keyed(value: object, kind: str, instance: str, *keys: str) -> dict[str, dict[str, Any]]:
+    """The members of an object the app keys by id (Tdarr's nodes, Deluge's torrents): those that
+    are objects holding at least one of ``keys``, by their key. As :func:`read_rows`: others are
+    left out and counted, and an object of which no member can be read is not in the expected
+    shape. An empty object stays empty."""
+    found = as_dict(value, kind, instance)
+    kept = {k: v for k, v in found.items() if isinstance(v, dict) and any(key in v for key in keys)}
+    if found and not kept:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(kept))
+    return kept
+
+
 def read_members(value: object, kind: str, instance: str, *keys: str) -> list[dict[str, Any]]:
-    """The members of an object the app keys by id (Tdarr's nodes): those that are objects holding
-    at least one of ``keys``. As :func:`read_rows`: others are left out and counted, and an object
-    of which no member can be read is not in the expected shape. An empty object stays empty."""
-    return read_rows(list(as_dict(value, kind, instance).values()), kind, instance, *keys)
+    """:func:`read_keyed`, as the list of its members."""
+    return list(read_keyed(value, kind, instance, *keys).values())
 
 
 def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:

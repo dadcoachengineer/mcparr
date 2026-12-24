@@ -118,12 +118,12 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     as_dict,
-    as_list,
     check_cancelled,
     choose_instance,
     flag,
     get_json,
     masking,
+    read_rows,
     text,
     unexpected,
     when,
@@ -325,9 +325,10 @@ async def probe(client: ServiceClient) -> Probe:
 
 async def _list(
     context: ToolContext, instance: str, rule: str, query: Mapping[str, str] | None = None
-) -> tuple[list[Any], tuple[str, ...]]:
-    """The array a list route answers, and the login's token, which the caller declares so that it
-    is masked wherever it stands. The client is closed first."""
+) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
+    """The rows of the array a list route answers (each holds ``id``), and the login's token,
+    which the caller declares so that it is masked wherever it stands. The client is closed
+    first."""
     client = context.client(instance)
     try:
         data = await get_json(client, rule, query=query)
@@ -336,7 +337,7 @@ async def _list(
         raise _refused(instance, error) from None
     finally:
         await client.aclose()
-    return as_list(data, KIND, instance), (token,) if token else ()
+    return read_rows(data, KIND, instance, "id"), (token,) if token else ()
 
 
 def _refused(instance: str, error: ServiceError) -> ServiceError | ToolError:
