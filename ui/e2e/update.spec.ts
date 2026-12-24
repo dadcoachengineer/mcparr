@@ -9,7 +9,7 @@ test("a changed server version offers a reload", async ({ page }) => {
   await logIn(page);
   // The About section shows once the first status is read, and so the version this page loaded
   // with: a routed answer before then would become that version.
-  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
   const banner = page.getByRole("status").filter({ hasText: "MCParr was updated" });
   await expect(banner).toHaveCount(0);
 
@@ -23,7 +23,7 @@ test("a changed server version offers a reload", async ({ page }) => {
 
   await page.unroute("**/api/v1/system/status");
   await banner.getByRole("button", { name: "Reload" }).click();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await expect(banner).toHaveCount(0);
 });
 
@@ -39,6 +39,6 @@ test("an unchanged version or a failed poll offers no reload", async ({ page }) 
   const polled = page.waitForResponse("**/api/v1/system/status");
   await page.clock.runFor(31_000);
   await polled;
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await expect(banner).toHaveCount(0);
 });

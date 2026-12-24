@@ -20,7 +20,7 @@ function everyFile(dir: string): string[] {
 
 async function general(page: Page): Promise<Locator> {
   await logIn(page);
-  await page.getByRole("link", { name: "General" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "General" }).click();
   await expect(page.getByRole("heading", { name: "General" })).toBeVisible();
   return page.getByRole("form", { name: "Server" });
 }
@@ -141,86 +141,98 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
   expect(puts).toEqual([]);
 });
 
-test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
-  await general(page);
-  const form = page.getByRole("form", { name: "Bearer token" });
-  await expect(form.getByLabel("Your password")).toHaveCount(0);
-  await form.getByRole("button", { name: "Make a new token" }).click();
-  const shown = form.getByLabel("New bearer token");
+const MAKE = /^(Make a token|Make a new token)$/;
+
+// Opens the token dialog from Home and makes the token, whether or not one is set already.
+async function makeToken(page: Page): Promise<string> {
+  await page.getByRole("button", { name: MAKE }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
+  const shown = dialog.getByLabel("New bearer token");
   await expect(shown).toBeVisible();
-  const token = (await shown.textContent()) ?? "";
+  return (await shown.textContent()) ?? "";
+}
+
+test("General points to Home for the token, which is made there", async ({ page }) => {
+  await general(page);
+  await expect(page.getByRole("button", { name: MAKE })).toHaveCount(0);
+  await page.getByRole("main").getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("button", { name: MAKE })).toBeVisible();
+});
+
+test("a new bearer token is shown once and only its hash is kept", async ({ page }) => {
+  await logIn(page);
+  const token = await makeToken(page);
   expect(token.length).toBeGreaterThan(20);
-  await expect(form.getByText("A token is set.")).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("It is not shown again")).toBeVisible();
+  // The setup text carries the token, the address the browser uses, and a placeholder nowhere.
+  await expect(dialog.getByLabel("Setup for Claude Code")).toContainText(`Bearer ${token}`);
   for (const file of everyFile(dataDir)) {
     expect(readFileSync(file).includes(token), file).toBe(false);
   }
+  // Never in the address or the browser's storage.
+  expect(page.url()).not.toContain(token);
+  const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+  expect(stored).not.toContain(token);
+  await dialog.getByLabel("I have saved the token").check();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(token)).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("form", { name: "Bearer token" }).getByText(token)).toHaveCount(0);
+  await expect(page.getByText(token)).toHaveCount(0);
 });
 
-test("replacing a token that is set asks once more, in place, and a cancel puts it back", async ({
+test("replacing a token that is set says so first, and a cancel changes nothing", async ({
   page,
 }) => {
-  await general(page);
-  const form = page.getByRole("form", { name: "Bearer token" });
-  const make = form.getByRole("button", { name: "Make a new token" });
-  const replace = form.getByRole("button", { name: "Replace the token" });
-  const cancel = form.getByRole("button", { name: "Cancel" });
-  const puts = (): number => posts.length;
+  await logIn(page);
   const posts: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/settings/token")) {
       posts.push(request.url());
     }
   });
-  // Making the first token is one click, when none is set.
-  if (await form.getByText("No token is set.").isVisible()) {
-    await make.click();
-    await expect(form.getByLabel("New bearer token")).toBeVisible();
-  }
+  // Make sure one is set, then open the dialog again.
+  await makeToken(page);
+  await page.getByRole("dialog").getByLabel("I have saved the token").check();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
   const before = posts.length;
 
-  // One click only asks.
-  await make.click();
-  await expect(form.getByRole("alert")).toContainText("clients stop working");
-  await expect(replace).toBeVisible();
-  await expect(cancel).toBeFocused();
-  expect(puts()).toBe(before);
-  // Cancel puts the button back.
-  await cancel.click();
-  await expect(make).toBeVisible();
-  await expect(replace).toHaveCount(0);
-  await expect(form.getByRole("alert")).toHaveCount(0);
-  expect(puts()).toBe(before);
+  const open = page.getByRole("button", { name: "Make a new token" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("note")).toContainText("every client that uses it stops working");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  // Focus comes back to the button that opened it, and nothing was sent.
+  await expect(open).toBeFocused();
+  expect(posts.length).toBe(before);
+});
 
-  // The keyboard: Enter asks, focus lands on Cancel, Escape goes back with focus on the button.
-  await make.focus();
-  await page.keyboard.press("Enter");
-  await expect(cancel).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(make).toBeVisible();
-  await expect(make).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(cancel).toBeFocused();
+test("closing the dialog asks first while the token is neither copied nor marked as saved", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await logIn(page);
+  await makeToken(page);
+  const dialog = page.getByRole("dialog");
+  // Focus is on the token's copy button, and Tab stays inside the dialog.
+  await expect(dialog.getByRole("button", { name: "Copy the token" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(make).toBeFocused();
-  expect(puts()).toBe(before);
-
-  // Tab to the replace button and confirm: a new token, and the button is back to its first state.
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Shift+Tab");
-  await expect(replace).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect.poll(puts).toBe(before + 1);
-  await expect(make).toBeVisible();
-  await expect(replace).toHaveCount(0);
-  // The pressed button is gone: the keyboard is on the new token's copy button.
-  await expect(form.getByRole("button", { name: "Copy" })).toBeFocused();
-  await expect(form.getByLabel("New bearer token")).toBeVisible();
-  // Set now, so the next click asks again.
-  await make.click();
-  await expect(replace).toBeVisible();
-  await cancel.click();
+  await expect(dialog.getByRole("alert")).toContainText("not copied or marked as saved");
+  // Stay: the dialog is still there.
+  await dialog.getByRole("button", { name: "Go back" }).click();
+  await expect(dialog).toBeVisible();
+  // Copying the token ends the question.
+  await dialog.getByRole("button", { name: "Copy the token" }).click();
+  await expect(dialog.getByRole("button", { name: "Copy the token" })).toContainText("Copied");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  // Focus is back on the button that opened it.
+  await expect(page.getByRole("button", { name: "Make a new token" })).toBeFocused();
 });
 
 test("changing the login keeps this session and ends every other", async ({ page, browser }) => {
@@ -328,14 +340,11 @@ test("a copy the browser refuses says so", async ({ page }) => {
       value: { writeText: () => Promise.reject(new Error("denied")) },
     });
   });
-  await general(page);
-  const form = page.getByRole("form", { name: "Bearer token" });
-  await form.getByRole("button", { name: "Make a new token" }).click();
-  // An earlier test left a token set, so this one asks once more.
-  await form.getByRole("button", { name: "Replace the token" }).click();
-  await expect(form.getByLabel("New bearer token")).toBeVisible();
-  await form.getByRole("button", { name: "Copy" }).click();
-  await expect(form.getByRole("button", { name: "Copy failed" })).toBeVisible();
+  await logIn(page);
+  await makeToken(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Copy the token" }).click();
+  await expect(dialog.getByRole("button", { name: "Copy the token" })).toContainText("Copy failed");
 });
 
 test.describe("in a locale that joins the date and time its own way", () => {
@@ -344,7 +353,7 @@ test.describe("in a locale that joins the date and time its own way", () => {
   test("the default formats show them as the locale does", async ({ page }) => {
     // #31: the date and time were joined with ", ", which ja-JP does not use.
     await logIn(page);
-    await page.getByRole("link", { name: "UI" }).click();
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "UI" }).click();
     await expect(page.getByLabel("Example time")).toHaveText(
       /^\d{4}\/\d{1,2}\/\d{1,2} \d{1,2}:\d{2}:\d{2}$/,
     );
@@ -357,7 +366,7 @@ test.describe("in a locale that joins the date and time its own way", () => {
 
 test("the theme and the date and time formats are kept in this browser", async ({ page }) => {
   await logIn(page);
-  await page.getByRole("link", { name: "UI" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "UI" }).click();
   await page.getByRole("combobox", { name: "Theme" }).selectOption("light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByLabel("Date format").selectOption("iso");

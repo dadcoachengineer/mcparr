@@ -22,6 +22,7 @@ import httpx
 from pydantic import Field, field_validator
 
 from mcparr import download_code
+from mcparr.kinds.base import clean_version
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
@@ -218,6 +219,31 @@ def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise unexpected(kind, instance)
     return value
+
+
+def as_app_dict(value: object, kind: str, instance: str, *keys: str) -> dict[str, Any]:
+    """An answer that is an object holding at least one of ``keys``, which the app's own answer to
+    that request always has. An answer without any (a bare ``{}``, or another service's) is not
+    the app's (#506), so a status check never calls it ``ok``."""
+    data = as_dict(value, kind, instance)
+    if not any(key in data for key in keys):
+        raise unexpected(kind, instance)
+    return data
+
+
+_DIGIT_VERSION: Final = re.compile(r"v?[0-9]+\.[ -~]{0,63}")
+
+
+def app_version(value: object, kind: str, instance: str) -> str | None:
+    """The version of an app whose own version text always has a number with a dot, after an
+    optional ``v`` (qBittorrent's ``QBT_VERSION`` is ``v`` and the number, a build or status suffix
+    after it; Maintainerr's is its package version, ``0.0.0`` without one), whatever follows:
+    ``5.3.0.1``, ``v4.6.7``, ``4.6.7rc1``. Any other text is not the app's (#506), and nothing
+    printable is turned away for what follows the number. The result is the version as it is
+    shown, None where it is too odd to show."""
+    if not isinstance(value, str) or not _DIGIT_VERSION.fullmatch(value) or "<" in value:
+        raise unexpected(kind, instance)
+    return clean_version(value)
 
 
 def as_list(value: object, kind: str, instance: str) -> list[Any]:

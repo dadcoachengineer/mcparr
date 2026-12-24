@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+import unicodedata
+from typing import Any, Literal
 
 import httpx
 import pytest
@@ -667,7 +668,7 @@ async def test_the_name_the_arrs_give_finds_the_file_in_tdarr() -> None:
     assert (found.matched_by, found.match_total, found.matches) == ("name", 1, [])
     assert found.library == fenced("tdarr", "library.name", "Shows")
     # Two small requests after the libraries: the search by the plain part, the one record.
-    assert tdarr.searches == ["Example Movie (2021) [WEBDL-1080p]"]
+    assert tdarr.searches == ["Example Movie (2021) [WEBDL"]
     assert tdarr.lookups == [MOVIE_PATH]
 
     listed, _ = await call(
@@ -689,7 +690,7 @@ async def test_a_search_sends_one_plain_run_and_nothing_of_the_folders() -> None
     assert searches == [
         {
             "data": {
-                "string": "Example Movie (2021) [WEBDL-1080p]",
+                "string": "Example Movie (2021) [WEBDL",
                 "greaterThanGB": 0,
                 "lessThanGB": 10000,
             }
@@ -702,13 +703,13 @@ async def test_a_search_sends_one_plain_run_and_nothing_of_the_folders() -> None
 @pytest.mark.parametrize(
     ("name", "needle"),
     [
-        ("Example Show - S02E05 - The Fifth One.mkv", "Example Show - S02E05 - The Fifth One"),
+        ("Example Show - S02E05 - The Fifth One.mkv", " The Fifth One"),
         ("Show (2020) [x265] {tag} 1080p.mkv", "Show (2020) [x265] {tag} 1080p"),
-        ("Tom & Jerry's [Best] Cut.mkv", "Tom & Jerry's [Best] Cut"),
+        ("Tom & Jerry's [Best] Cut.mkv", "s [Best] Cut"),
         ('Say "Hi" Now.mkv', "Say "),
         ("Caf\u00e9 Society (2016).mkv", " Society (2016)"),
         ("Cafe\u0301 Society (2016).mkv", " Society (2016)"),
-        ("\u9032\u6483 - S01E02 - \u540d\u524d.mkv", " - S01E02 - "),
+        ("\u9032\u6483 - S01E02 - \u540d\u524d.mkv", " S01E02 "),
         ("\u9032\u6483\u306e\u5de8\u4eba.mkv", None),
         ("a b.mkv", None),
         ("- - -.mkv", None),
@@ -757,6 +758,103 @@ async def test_a_name_with_marks_or_another_unicode_form_is_found_not_missed(
     found = await by_name(tdarr, given)
     assert found.found
     assert found.footprint_id == "fp-odd"
+
+
+COMPOSED = "Odd Caf\u00e9 \u00c9\u00e9n.mkv"
+DECOMPOSED = "Odd Cafe\u0301 E\u0301e\u0301n.mkv"
+
+
+@pytest.mark.parametrize("on_disk", [COMPOSED, DECOMPOSED])
+@pytest.mark.parametrize("asked", [COMPOSED, DECOMPOSED])
+async def test_an_accented_name_is_found_in_all_four_forms_of_disk_and_question(
+    on_disk: str, asked: str
+) -> None:
+    tdarr = Tdarr(record(f"/media/{on_disk}", "fp-accent"))
+    found = await by_name(tdarr, asked)
+    assert found.found
+    assert found.footprint_id == "fp-accent"
+    # The search text is in both stored forms: it holds no letter that carries a mark.
+    assert all(
+        text.lower() in on_form
+        for text in tdarr.searches
+        for on_form in (COMPOSED.lower(), DECOMPOSED.lower())
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "\u00c9douard Show Name.mkv",
+        "Show Name \u00c9.mkv",
+        "Show Name \u00e9douard.mkv",
+        "Show Name Caf\u00e9.mkv",
+        "Show Name q\u0323 Plain Text.mkv",
+        "Plain Text a\u0300\u0323 End.mkv",
+    ],
+)
+@pytest.mark.parametrize("form", ["NFC", "NFD"])  # the form it is asked in
+async def test_a_mark_on_the_first_or_last_letter_or_with_no_composed_form_is_found(
+    name: str, form: Literal["NFC", "NFD"]
+) -> None:
+    stored = unicodedata.normalize("NFC" if form == "NFD" else "NFD", name)
+    asked = unicodedata.normalize(form, name)
+    tdarr = Tdarr(record(f"/media/{stored}", "fp-mark"))
+    assert (await by_name(tdarr, asked)).found
+    needle = td._needle(asked)
+    assert needle is not None
+    assert needle.lower() in unicodedata.normalize("NFC", stored).lower()
+    assert needle.lower() in unicodedata.normalize("NFD", stored).lower()
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [
+        ("It\u2019s Here Now (2020).mkv", "It's Here Now (2020).mkv"),
+        ("It's Here Now (2020).mkv", "It\u2019s Here Now (2020).mkv"),
+        ("Say \u201cHi\u201d Now (2020).mkv", 'Say "Hi" Now (2020).mkv'),
+        ('Say "Hi" Now (2020).mkv', "Say \u201cHi\u201d Now (2020).mkv"),
+        ("Show \u2013 S01E02 \u2014 Pilot.mkv", "Show - S01E02 - Pilot.mkv"),
+        ("Show - S01E02 - Pilot.mkv", "Show \u2013 S01E02 \u2014 Pilot.mkv"),
+    ],
+)
+async def test_curly_signs_and_straight_ones_are_the_same_name(stored: str, asked: str) -> None:
+    tdarr = Tdarr(record(f"/media/{stored}", "fp-sign"))
+    found = await by_name(tdarr, asked)
+    assert found.found
+    assert found.matched_by == "name"
+    # No sign that may differ is sent.
+    assert all(c not in "'-\"`" and ord(c) < 128 for text in tdarr.searches for c in text)
+
+
+async def test_two_files_that_differ_only_by_a_sign_are_both_listed() -> None:
+    tdarr = Tdarr(
+        record("/media/a/It's Here Now (2020).mkv", "fp-straight"),
+        record("/media/b/It\u2019s Here Now (2020).mkv", "fp-curly"),
+    )
+    found = await by_name(tdarr, "It's Here Now (2020).mkv")
+    assert not found.found
+    assert found.match_total == 2
+    assert {m.footprint_id for m in found.matches} == {"fp-straight", "fp-curly"}
+
+
+async def test_an_exact_ending_still_wins_over_a_sign_difference_in_another_ending() -> None:
+    tdarr = Tdarr(
+        record("/media/It\u2019s Here Now.mp4", "fp-other"),
+        record("/media/It\u2019s Here Now.mkv", "fp-exact"),
+    )
+    found = await by_name(tdarr, "It's Here Now.mkv")
+    assert found.footprint_id == "fp-exact"
+    assert found.other_endings == 1
+
+
+async def test_no_file_with_a_part_of_a_name_names_the_way_out() -> None:
+    tdarr = Tdarr(record(EPISODE_PATH, "fp-a"))
+    found = await by_name(tdarr, "Example Show - S02E05.mkv")
+    assert not found.found
+    assert "no file with that name" in found.text()
+    assert "give the whole name as sonarr_item or radarr_item gives it" in found.text()
+    gone = await call(TDARR, "tdarr_file", Tdarr().answers(), {"file_path": MOVIE_PATH})
+    assert "whole name" not in gone[0].text()
 
 
 async def test_a_name_with_no_match_says_so_after_one_search() -> None:

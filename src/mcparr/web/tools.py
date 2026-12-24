@@ -1,4 +1,5 @@
-"""The Tools page's data (PRD section 7): every tool, the requests it may send, and its switch.
+"""The tools half of the Tools and Masking page's data (PRD section 7): every tool, the requests it
+may send, and its switch.
 
 The switches are the ``tools`` section of ``config.yaml``; a change is written through the same
 checked, atomic writer as the Instances page (:mod:`mcparr.web.instances`). The request list shown
@@ -20,6 +21,7 @@ from mcparr.tools.stack import StackSources
 from mcparr.web.instances import (
     InstanceError,
     Workspace,
+    app_name,
     config_document,
     kind_schemas,
     load_document,
@@ -88,6 +90,7 @@ def tool_views(kinds: Mapping[str, ServiceKind], config: Config) -> list[dict[st
             "title": spec.title,
             "description": spec.description,
             "service": spec.service,
+            "service_title": "MCParr" if spec.service == "stack" else app_name(spec.service),
             "enabled": config.tools.is_enabled(spec.name),
             "override": config.tools.overrides.get(spec.name),
             "has_instance": spec.service in served,

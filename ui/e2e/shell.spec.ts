@@ -23,7 +23,7 @@ test("first-run setup needs the token from the data directory", async ({ page })
   const token = readFileSync(tokenFile, "utf8").trim();
   await page.getByLabel("Setup token").fill(token);
   await page.getByRole("button", { name: "Create administrator" }).click();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await expect(page.getByText("Version")).toBeVisible();
   expect(existsSync(tokenFile)).toBe(false);
 });
@@ -42,9 +42,9 @@ test("login, the log, and logout", async ({ page }) => {
 
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Logs" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logs" }).click();
   await expect(page.getByRole("heading", { name: "Logs" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "administrator logged in" }).first()).toBeVisible();
   await page.getByLabel("Level").selectOption("ERROR");
@@ -85,10 +85,10 @@ test("the page loads with no content security policy violation", async ({ page }
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
-  await page.getByRole("link", { name: "Status" }).click();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
-  await page.getByRole("link", { name: "Logs" }).click();
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logs" }).click();
   await expect(page.getByRole("cell", { name: "administrator logged in" }).first()).toBeVisible();
   expect(violations).toEqual([]);
 });
@@ -127,12 +127,12 @@ test("blocked storage leaves the interface working, without keeping a choice", a
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   const html = page.locator("html");
   await expect(html).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: /Change theme/ }).click();
   await expect(html).toHaveAttribute("data-theme", "light");
-  await page.getByRole("link", { name: "Instances" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Instances" }).click();
   await page.getByRole("button", { name: "Show advanced" }).click();
   await expect(page.getByRole("button", { name: "Show advanced" })).toHaveAttribute(
     "aria-pressed",

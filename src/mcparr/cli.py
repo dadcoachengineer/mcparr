@@ -78,6 +78,7 @@ from mcparr.stop import (
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
+from mcparr.web.states import StateBoard
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
@@ -490,6 +491,14 @@ def web_state(
         kinds=kinds,
         tools=tool_names(kinds),
         env=env,
+        states=StateBoard(
+            lambda: service.runtime.config.instances,
+            kinds,
+            service.state_context,
+            masking=service.state_masking,
+            tools=lambda: service.runtime.config.tools,
+            held=lambda: service.runtime.held_by_instance,
+        ),
     )
 
 

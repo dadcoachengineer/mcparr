@@ -1,5 +1,5 @@
-"""The Settings, Masking page's data (#333, step 4): which kinds of value each service shows the
-assistant, and the log of changes to that.
+"""The masking half of the Tools and Masking page's data (#333, step 4): which kinds of value each
+service shows the assistant, and the log of changes to that.
 
 The page reads and writes the ``masking`` section of ``config.yaml`` through the same checked,
 atomic writer as the other pages. A change applies when it is saved, with no password: the session
@@ -44,9 +44,9 @@ from mcparr.masking_policy import (
     resolve,
 )
 from mcparr.web.instances import (
-    KIND_LABELS,
     InstanceError,
     Workspace,
+    app_name,
     config_document,
     kind_schemas,
 )
@@ -114,8 +114,7 @@ def default_state(kind: ValueKind) -> str:
 
 
 def title_of(service: str) -> str:
-    label = KIND_LABELS.get(service)
-    return label.title if label is not None else service
+    return app_name(service)
 
 
 _title = title_of
