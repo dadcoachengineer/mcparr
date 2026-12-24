@@ -1203,6 +1203,7 @@ async def test_no_route_that_changes_a_torrent_or_asks_a_tracker_is_reachable_fr
 def test_the_shared_torrent_and_page_are_what_they_were_for_a_client_with_no_goal() -> None:
     assert set(tq.Torrent.model_fields) == {
         "name",
+        "download",
         "category",
         "state",
         "progress",

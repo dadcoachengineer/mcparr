@@ -41,7 +41,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, reasons
+from mcparr import __version__, download_code, reasons
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -1455,7 +1455,10 @@ class McpService:
     ) -> tuple[types.CallToolResult, str, int, str | None]:
         """:meth:`_run_called` under ``policy``, the call's settings for ``spec``'s service: the
         service that was called, whatever name a text it reads carries (#333)."""
-        with shown.calling(policy, spec.service):
+        with (
+            shown.calling(policy, spec.service),
+            download_code.deriving(self.runtime.credentials.install_secret),
+        ):
             return await self._run_called(spec, arguments, used)
 
     async def _run_called(
