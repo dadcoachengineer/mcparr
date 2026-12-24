@@ -112,6 +112,41 @@ def stop(when: str, user: object = 12, item: object = "5001", kind: str = "playb
     return entry
 
 
+GUID_ONE, GUID_TWO = "a1" * 16, "b2" * 16
+ROSTER = page(
+    [
+        {"Name": "Example Viewer", "Id": GUID_ONE, "Policy": {"IsAdministrator": True}},
+        {"Name": f"Other {LEAKY}", "Id": GUID_TWO, "HasPassword": False},
+    ]
+)
+
+
+def watched(played: bool, count: int = 0) -> dict[str, Any]:
+    """A user's ``UserData`` as Emby's ``UserItemDataDto`` has it."""
+    return {"Played": played, "PlayCount": count, "IsFavorite": False, "Key": "x"}
+
+
+def _for_user(
+    marks: dict[str, Any] | None = None, status: int | None = None, unseen: bool = False
+) -> Callable[[httpx.Request], httpx.Response]:
+    """``/emby/Users/{id}/Items``: the items asked for by ``Ids`` as that user sees them, each with
+    that user's ``UserData`` when ``EnableUserData`` is true, as Emby's reference describes."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if status is not None:
+            return httpx.Response(status)
+        params = request.url.params
+        wanted = params.get("Ids", "").split(",")
+        rows = [dict(r) for r in (MOVIE, EPISODE) if r["Id"] in wanted and not unseen]
+        if params.get("EnableUserData") == "true":
+            for row in rows:
+                if marks is not None and row["Id"] in marks:
+                    row["UserData"] = marks[row["Id"]]
+        return httpx.Response(200, json=page(rows))
+
+    return answer
+
+
 def answers(**overrides: Any) -> dict[str, Any]:
     found: dict[str, Any] = {
         "/emby/System/Info/Public": PUBLIC,
@@ -126,6 +161,9 @@ def answers(**overrides: Any) -> dict[str, Any]:
                 stop("2025-12-16T18:00:00Z"),
             ]
         ),
+        "/emby/Users/Query": ROSTER,
+        f"/emby/Users/{GUID_ONE}/Items": _for_user(),
+        f"/emby/Users/{GUID_TWO}/Items": _for_user(),
         "/emby/Users/12": {"Name": "Example Viewer", "Id": "fakeguid12", "Policy": {"x": 1}},
         "/emby/Users/13": {"Name": f"Other {LEAKY}", "Id": "fakeguid13"},
         "/emby/ScheduledTasks": [
@@ -238,6 +276,14 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ("activity", "GET", "/emby/System/ActivityLog/Entries", (), ("Limit", "StartIndex")),
         ("tasks", "GET", "/emby/ScheduledTasks", (("IsHidden", "false"),), ()),
         ("user", "GET", "/emby/Users/{user:int}", (), ()),
+        ("players", "GET", "/emby/Users/Query", (), ()),
+        (
+            "played",
+            "GET",
+            "/emby/Users/{user}/Items",
+            key(("EnableImages", "false"), ("EnableUserData", "true"), ("Recursive", "true")),
+            ("Ids",),
+        ),
     }
 
 
@@ -250,6 +296,7 @@ _PUBLISHED = {
     },
     "/emby/System/ActivityLog/Entries": {"StartIndex", "Limit", "MinDate"},
     "/emby/ScheduledTasks": {"IsHidden", "IsEnabled"},
+    "/emby/Users/{user}/Items": {"Ids", "Recursive", "EnableImages", "EnableUserData"},
 }  # fmt: skip
 
 
@@ -270,7 +317,7 @@ def test_every_query_name_is_one_emby_publishes() -> None:
         "/emby/Items?ids=1&recursive=true&enableImages=false&enableUserData=false",  # camelCase
         "/emby/Items/5001",
         "/emby/Users/5001/Items/5001",
-        "/emby/Users/Query",
+        "/emby/Users/Query?Limit=1",
         "/emby/Users",
         "/emby/Users/abc",
         "/emby/Users/12/Policy",
@@ -483,7 +530,7 @@ async def test_an_item_is_read_through_ids() -> None:
         EMBY, "emby_item", answers(**{"/emby/Items": body}), {"item_id": "5002"}
     )
     assert isinstance(output, mb.ItemDetail)
-    [request] = context.sent
+    request = context.sent[0]
     assert (request.url.path, request.url.params["Ids"]) == ("/emby/Items", "5002")
     assert output.external_ids == ["imdb://tt0000001"]
     assert output.media[0].container == "mkv"
@@ -821,3 +868,95 @@ async def test_an_emby_transcode_names_its_reasons_or_none() -> None:
         assert session.transcoding
         assert session.transcode_reasons == expected
         assert ("transcoding: no reason given" in output.text()) == (expected == [])
+
+
+# --- who has played an item (#520) ---------------------------------------------------------------
+
+
+def _verdict(output: mb.ItemDetail) -> tuple[bool | None, int | None, int, int | None]:
+    return (output.played_by_anyone, output.users_played, output.users_read, output.users_total)
+
+
+async def _played_by(overrides: dict[str, Any], item_id: str = "5001") -> tuple[mb.ItemDetail, Any]:
+    output, context = await call(EMBY, "emby_item", answers(**overrides), {"item_id": item_id})
+    assert isinstance(output, mb.ItemDetail)
+    return output, context
+
+
+async def test_a_mark_with_a_count_of_zero_is_played_and_the_read_is_pinned() -> None:
+    # What the development Emby sent for a played item: Played true, PlayCount 0.
+    output, context = await _played_by(
+        {
+            f"/emby/Users/{GUID_ONE}/Items": _for_user({"5001": watched(True, 0)}),
+            f"/emby/Users/{GUID_TWO}/Items": _for_user({"5001": watched(False, 2)}),
+        }
+    )
+    assert _verdict(output) == (True, 1, 2, 2)
+    paths = [r.url.path for r in context.sent]
+    assert paths == [
+        "/emby/Items",
+        "/emby/Users/Query",
+        f"/emby/Users/{GUID_ONE}/Items",
+        f"/emby/Users/{GUID_TWO}/Items",
+    ]
+    assert dict(context.sent[2].url.params) == {
+        "Ids": "5001",
+        "Recursive": "true",
+        "EnableImages": "false",
+        "EnableUserData": "true",
+    }
+    text = dumped(output)
+    for private in (GUID_ONE, GUID_TWO, "Example Viewer", "Other"):
+        assert private not in text
+
+
+async def test_nobody_has_played_it_only_when_every_user_was_read() -> None:
+    both = {"5001": watched(False)}
+    output, _ = await _played_by(
+        {
+            f"/emby/Users/{GUID_ONE}/Items": _for_user(both),
+            f"/emby/Users/{GUID_TWO}/Items": _for_user(both),
+        }
+    )
+    assert _verdict(output) == (False, 0, 2, 2)
+    refused, _ = await _played_by(
+        {
+            f"/emby/Users/{GUID_ONE}/Items": _for_user(both),
+            f"/emby/Users/{GUID_TWO}/Items": _for_user(status=403),
+        }
+    )
+    assert refused.played_by_anyone is None
+    assert (refused.users_read, refused.users_total) == (1, 2)
+
+
+async def test_an_item_a_user_cannot_see_or_with_no_user_data_is_not_a_no() -> None:
+    both = {"5001": watched(False)}
+    output, _ = await _played_by(
+        {
+            f"/emby/Users/{GUID_ONE}/Items": _for_user(both),
+            f"/emby/Users/{GUID_TWO}/Items": _for_user(unseen=True),
+        }
+    )
+    assert (output.played_by_anyone, output.users_read) == (None, 1)
+    bare, _ = await _played_by(
+        {
+            f"/emby/Users/{GUID_ONE}/Items": _for_user({}),
+            f"/emby/Users/{GUID_TWO}/Items": _for_user({}),
+        }
+    )
+    assert _verdict(bare) == (None, None, 0, 2)
+
+
+async def test_a_list_of_users_emby_will_not_give_leaves_the_item_and_no_verdict() -> None:
+    output, context = await _played_by({"/emby/Users/Query": lambda _: httpx.Response(403)})
+    assert output.item.item_id == "5001"
+    assert _verdict(output) == (None, None, 0, None)
+    assert [r.url.path for r in context.sent] == ["/emby/Items", "/emby/Users/Query"]
+
+
+async def test_a_show_is_not_read_for_a_mark_on_emby() -> None:
+    show = {"Name": "S", "Id": "5003", "Type": "Series"}
+    body = page([show])
+    output, context = await _played_by({"/emby/Items": body}, item_id="5003")
+    assert (output.played_by_anyone, output.users_total) == (None, None)
+    assert [r.url.path for r in context.sent] == ["/emby/Items"]
