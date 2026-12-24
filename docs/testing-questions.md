@@ -1,5 +1,37 @@
 # Testing real questions
 
+MCParr's tools are read-only, and its main value is correlation: an answer from one app that
+leads to the right call to another. `tests/scenarios/` tests that with a made-up stack, so a
+change that breaks a join, or a question an assistant used to answer well, fails a test before a
+person notices (issue #490). It makes no network call and needs no running app.
+
+What is in it:
+
+- `world.py`: one made-up world as plain data (six titles, four people, downloads in different
+  states, two disks, six containers, monitors, one nightly job) with times fixed to one `NOW`. A
+  *situation* is a small function that changes the world, such as `episode_stuck` or
+  `media_disk_full`.
+- `apps.py` and `apps_*.py`: for each app kind in the world, a function from the world to the
+  answers the real app gives. The real `McpService` is called through the MCP client over an httpx
+  mock transport that tells the apps apart by host. `NOT_IN_THE_WORLD` lists the kinds that are not
+  in the world yet, each with a reason. A test fails for a kind that is in neither place.
+- `links.py` and `test_links.py`: the table below, proved on the world in both directions.
+- `questions.py` and `test_questions.py`: the catalogue of real questions.
+- `test_stress.py`: every tool the service offers, at the limits of its own schema, in pages, at
+  once, and against apps that misbehave. No tool is listed by hand.
+- `scripts/ask_questions.py`: ask the same questions by hand, with any MCP client.
+
+Run it with `uv run pytest tests/scenarios`.
+
+## The links between apps
+
+Each row is a step a title, a person or a download takes between two apps, and how the two answers
+join. **id** means a value both answers hold, equal for the right thing and different for the
+others. **name** means only a title, release or user name joins them, which breaks on a spelling
+or an escape (`&` comes back as `&amp;`). **none** means nothing in the answers joins them. Times,
+sizes and states never count. The last column is the smallest change that would make a weak join
+an id. The table is written by `links.py`, and a test fails if this copy is not the same.
+
 <!-- links:begin (written from tests/scenarios/links.py: a test keeps it in step) -->
 
 | Step | From | To | Join | What joins them | The smallest addition |
@@ -42,3 +74,54 @@
 | proxy host to app | `npm_proxy_hosts: domain_names` | `stack_health: instance, kind` | **name**: seerr; **none**: plex | the host name, only when it holds the instance's name (8 characters or more) | no addition: MCParr holds no address of an app, and the host's forward address is masked |
 
 <!-- links:end -->
+
+When a tool improves a join, the test fails until the table says so. That is the point: a better
+join has to be written down, and a worse one is caught.
+
+## Add a question in five steps
+
+A question is an entry in `QUESTIONS` in `questions.py`. For example, "is the 4K copy of Glass
+Meridian on its way?":
+
+1. **Say it in the words an owner would use**, and write the situation in one sentence. If the
+   stack has to be different, use or add a function in `world.py` that changes the world
+   (`change=`). If it is the world as it is, use `same` and `needs_situation=False`.
+2. **Write the path**: the tool calls an assistant would make, in order. A later step takes its
+   arguments from an earlier answer with a function of the answers so far (see `movie_id_of`).
+3. **Write the facts a good answer needs** with `says("text", "tool")`, which looks in the answers
+   of that tool (or of all) as a person reads them: no fences, no escapes, any case.
+4. **Write the trap**: a wrong claim a careless reading would make, with `claims(...)`. No answer
+   may state it.
+5. **Set `max_calls`** to what the path takes, and run `uv run pytest tests/scenarios/test_questions.py`.
+
+```python
+Question(
+    id="upgrade-4k",
+    ask="Is the 4K copy of Glass Meridian on its way?",
+    situation="The 4K Radarr has the film queued and its torrent is 62 percent done.",
+    change=same,
+    path=(
+        Step("radarr_queue", {"instance": "uhd"}),
+        Step("qbittorrent_torrents", {"filter": "downloading"}),
+    ),
+    facts=(
+        says("downloading: glass meridian (2020)", "radarr_queue"),
+        says("glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%"),
+    ),
+    trap=claims("0 of 0 queued", "radarr_queue"),
+    max_calls=2,
+    needs_situation=False,
+),
+```
+
+If MCParr cannot answer the question, write it as a **gap**: add `gap=` with one sentence on what
+is missing, and `missing=` with the facts that are in no answer. The test proves they are absent
+and fails when one appears, so the entry is turned into a question when a tool gets better.
+
+A new app or a new way to join two apps updates the world, the links and, where fitting, a question.
+
+## Ask by hand
+
+`uv run python scripts/ask_questions.py` lists the questions. `--serve ID` serves that question's
+world over stdio for any MCP client, and `--record FILE` writes a file to grade each answer as
+right, slow, gap, misled or wrong. It starts no assistant, holds no key and sends nothing.

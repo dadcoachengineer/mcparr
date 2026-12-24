@@ -8,9 +8,9 @@ directions, and fails when the table and the tools disagree: a link that gets wo
 a better one has to be written down here.
 
 To add a link, write an ``End`` for each side if the tool has none yet, add a ``Link``, run
-``uv run pytest tests/scenarios/test_links.py`` and put what it measures in ``join``. Then run
-``scripts/render_links.py``-style output through ``render()`` into docs/testing-questions.md (a test
-checks the two agree).
+``uv run pytest tests/scenarios/test_links.py`` and put what it measures in ``join``. Then write
+the table into docs/testing-questions.md with ``PYTHONPATH=tests uv run python -m
+scenarios.links`` (a test checks that the two agree).
 """
 
 from __future__ import annotations

@@ -450,6 +450,23 @@ QUESTIONS: tuple[Question, ...] = (
         max_calls=3,
     ),
     Question(
+        id="upgrade-4k",
+        ask="Is the 4K copy of Glass Meridian on its way?",
+        situation="The 4K Radarr has the film queued and its torrent is 62 percent done.",
+        change=same,
+        path=(
+            Step("radarr_queue", {"instance": "uhd"}),
+            Step("qbittorrent_torrents", {"filter": "downloading"}),
+        ),
+        facts=(
+            says("downloading: glass meridian (2020)", "radarr_queue"),
+            says("glass.meridian.2020.2160p.uhd.bluray.remux-example [downloading] 62%"),
+        ),
+        trap=claims("0 of 0 queued", "radarr_queue"),
+        max_calls=2,
+        needs_situation=False,
+    ),
+    Question(
         id="download-which-client",
         ask="Sonarr says it waits for a torrent: which client holds it and what is its hash?",
         situation="Sonarr waits for the torrent of the new episode, which stalled.",

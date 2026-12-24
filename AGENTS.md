@@ -174,6 +174,9 @@ is a mistake that has blocked more than one PR here.
 - Every behaviour has a test; tests check behaviour, not implementation. Coverage stays at or above the
   floor that `pyproject.toml` enforces (PRD section 10).
 - No `print` or `console.log` left for debugging; no bare `except`.
+- A new app, or a new way to join two apps, updates the made-up world, the links table and, where fitting, a
+  question in `tests/scenarios/` (see `docs/testing-questions.md`); a test fails for a kind that is in neither
+  the world nor its list of kinds not yet in it.
 
 ## Review and merge policy
 
