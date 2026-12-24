@@ -8,6 +8,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from zlib import crc32
 
 import httpx
 
@@ -67,7 +68,7 @@ def _file_row(world: World, t: Any) -> dict[str, Any]:
         "_id": t.path,
         "file": t.path,
         "DB": _library_of(world, t.path),
-        "footprintId": f"fp-{abs(hash(t.path)) % 10**6}",
+        "footprintId": f"fp-{crc32(t.path.encode()) % 10**6}",
         "TranscodeDecisionMaker": decision,
         "HealthCheck": "Success",
         "lastTranscodeDate": epoch(ago(hours=3)) * 1000,
