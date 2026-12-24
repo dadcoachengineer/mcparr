@@ -230,7 +230,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 *_SLIM,
                 ("Recursive", "true"),
                 ("IncludeItemTypes", "Movie,Series,MusicAlbum,Video"),
-                ("Fields", "ProductionYear"),
+                ("Fields", "ProviderIds,ProductionYear"),
             ),
             ("Limit", "SearchTerm"),
         ),

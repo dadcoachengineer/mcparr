@@ -418,8 +418,11 @@ STACK_FIND: Final = ToolSpec(
         "Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
-        "title, author, narrator, series and its number, year and length, and the audio "
-        "types its library lists for it, not files checked on disk). Never an app's "
+        "title, author, narrator, series and its number, year, length and ASIN, and the audio "
+        "types its library lists for it, not files checked on disk). Each match also gives its "
+        "TMDB, TVDB and IMDB ids where the app stores them (null where it does not; an Emby item "
+        "may have none) and a book its Audible ASIN, so one title can be followed from app to "
+        "app by an equal id. Never an app's "
         "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
         "request, which counts toward its limit of three a minute."
     ),

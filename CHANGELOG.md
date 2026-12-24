@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
+  `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
+  They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
+  requests now ask for with `includeGuids=1`, Jellyfin's and Emby's `ProviderIds`, which their title
+  search now names in `fields`, ReadMeABook's stored requests and OpenAudible's library file. An id
+  that doesn't have its form (a number, `tt` and digits, ten capital letters and digits) is left
+  out. No request is added and none goes to a metadata provider. `sonarr_item` also gives
+  `tmdb_id`. Matches with an equal id are the same title.
+
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
