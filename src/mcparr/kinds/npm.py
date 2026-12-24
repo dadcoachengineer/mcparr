@@ -47,7 +47,8 @@ The reads (every list has no paging: NPM ignores ``limit`` and ``offset``, so MC
   435-464), with ``query`` (a ``LIKE %query%`` on the domain names) for ``npm_proxy_hosts``. No
   ``expand``, so no owner, certificate or access list is read with it.
 - ``GET /api/nginx/certificates`` (``routes/nginx/certificates.js`` 32-57,
-  ``internal/certificate.js`` 655-684) for ``npm_certificates``. NPM removes
+  ``internal/certificate.js`` 655-684) for ``npm_certificates``, with ``expand`` of the four
+  host lists to tell whether a certificate is used (see "Certificate use" below). NPM removes
   ``meta.certificate_key`` and ``meta.dns_provider_credentials`` from it (182-184); MCParr reads
   neither ``meta`` nor anything else it does not return. ``expires_on`` is written with no time
   zone, in the local time of NPM's process (362, 857, 1201). MCParr can't know that zone, and reads
@@ -56,6 +57,29 @@ The reads (every list has no paging: NPM ignores ``limit`` and ``offset``, so MC
   30-55, ``internal/access-list.js`` 384-422) for ``npm_access_lists``: only to count the entries.
   An item's ``password`` is blanked by NPM, but its ``hint`` is the password's first character
   and as many ``*`` as its length less one (447-464), so an item is never read past its count.
+
+Certificate use. ``expand`` takes ``proxy_hosts``, ``redirection_hosts``, ``dead_hosts`` and
+``streams`` (``models/certificate.js`` 80-135, ``internal/certificate.js`` 662 and 676-678 at
+v2.17.1), each only the hosts not deleted, with every column of the host, ``advanced_config``
+too. The relations are not checked against any permission but the list's own
+(``certificates:list``, ``lib/access/certificates-list.json``: ``view`` or ``manage``, so "View
+Only" is enough), and the expanded hosts are not narrowed by Item Visibility: ``user`` visibility
+narrows which certificates are listed (by owner, 665-667) and not whose hosts are counted. Since
+which version, from each tag's ``internal/certificate.js`` and ``models/certificate.js``: none
+through v2.12.2, ``proxy_hosts``, ``redirection_hosts`` and ``dead_hosts`` from v2.12.3 to
+v2.12.6 at least, all four from v2.13.0 (tags read: v2.5.0, v2.7.0 to v2.9.0, v2.9.22, v2.10.0,
+v2.10.4, v2.11.0, v2.11.3, v2.12.0 to v2.12.6, v2.13.0, v2.17.1). An older NPM answers a name it
+doesn't allow with an error for the whole request: ``allowGraph`` makes objection (3.0.1,
+``QueryBuilder.js`` 1039-1058) reject the query with a validation error that has no ``status``,
+which NPM's handler (``app.js``) answers as HTTP 500. So MCParr tries all four, then the three,
+then none, and a kind it could not read is never "unused" (:func:`_use`). Elsewhere NPM uses no
+certificate: the default site's template (``templates/default.conf``) has none, and the
+renewal timer renews by expiry alone (``processExpiringHosts``). What no list shows: a custom
+config, or a file in ``/data/nginx/custom``, that names a certificate's files
+(``/etc/letsencrypt/live/npm-<id>/``, ``/data/custom_ssl/npm-<id>/``). An answer holds the hosts
+with all their fields, so each certificate is read as it arrives
+(:meth:`~mcparr.outbound.client.ServiceClient.send_each`) and only the count of each kind and
+how many of them are switched off are kept: nothing else of a host is kept, returned or logged.
 
 Never on the list: any ``POST``, ``PUT``, ``DELETE`` (other than the login), ``/api/settings``,
 ``/api/users``, ``/api/audit-log`` (its ``meta`` holds snapshots of what changed), ``/api/logs``,
@@ -104,6 +128,13 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.kinds.npm_config import (
+    NO_RULES,
+    RULES,
+    UNKNOWN,
+    Budget,
+    Verdict,
+)
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient, ServiceError
@@ -141,6 +172,18 @@ REQUESTS: Final = RequestList(
             "proxy_hosts", "GET", "/api/nginx/proxy-hosts", free_query=frozenset({"query"})
         ),
         RequestRule("certificates", "GET", "/api/nginx/certificates"),
+        RequestRule(
+            "certificate_uses",
+            "GET",
+            "/api/nginx/certificates",
+            fixed_query={"expand": "proxy_hosts,redirection_hosts,dead_hosts,streams"},
+        ),
+        RequestRule(
+            "certificate_uses_v2_12",
+            "GET",
+            "/api/nginx/certificates",
+            fixed_query={"expand": "proxy_hosts,redirection_hosts,dead_hosts"},
+        ),
         RequestRule(
             "access_lists",
             "GET",
@@ -360,6 +403,9 @@ class HostsInput(PagedInput):
     )
 
 
+Rules = Verdict
+
+
 class ProxyHost(ToolItem):
     id: int | None
     domain_names: list[str]
@@ -380,6 +426,17 @@ class ProxyHost(ToolItem):
     )
     has_advanced_config: bool | None = Field(
         description="Whether it has custom nginx config, which is never returned"
+    )
+    config_access_rules: Rules = Field(
+        description="Whether the host's custom nginx config holds access rules (allow, deny, "
+        "auth_basic, auth_request, satisfy; not `allow all` or an `off`): rules, no_rules, or "
+        "unknown if it has an include, Lua, njs or Perl, a return of a 4xx or of a variable "
+        "(an if block can answer 403), or text MCParr cannot read. A hint that rules exist, "
+        "never a statement of who can reach the host"
+    )
+    location_access_rules: Rules | None = Field(
+        description="The same for the host's custom locations, each of which has a config of "
+        "its own: rules if any holds some; null if the host has no custom locations"
     )
 
 
@@ -414,9 +471,14 @@ class ProxyHosts(NpmPaged):
                 else f"upstream not shown (it holds a login or is not a plain host name), "
                 f"{h.forward_scheme} port {h.forward_port}"
             )
+            rules = ""
+            if h.config_access_rules != NO_RULES:
+                rules += f", config access rules: {h.config_access_rules}"
+            if h.location_access_rules not in (None, NO_RULES):
+                rules += f", location access rules: {h.location_access_rules}"
             lines.append(
                 f"{', '.join(h.domain_names)} [{state}] -> {where}, "
-                f"certificate {h.certificate_id}, access list {h.access_list_id}"
+                f"certificate {h.certificate_id}, access list {h.access_list_id}{rules}"
             )
         if self.truncated:
             lines.append(f"(showing {self.returned} of {self.total})")
@@ -594,9 +656,10 @@ def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int) -> list[ProxyHo
         found.update(_name_forms(row.get("domain_names")))
     declared = _declare(found)
     hosts: list[ProxyHost] = []
+    budget = Budget()
     for row, forward in zip(wanted[:limit], forwards, strict=False):
         check_cancelled()
-        hosts.append(_host(row, forward, declared))
+        hosts.append(_host(row, forward, declared, budget))
     return hosts
 
 
@@ -606,7 +669,25 @@ def _id(value: object) -> int | None:
     return number if number is not None and number > 0 else None
 
 
-def _host(row: dict[str, Any], forward: str | None, declared: masker.Declared) -> ProxyHost:
+def _location_rules(locations: object, budget: Budget) -> Verdict | None:
+    """The verdict for a host's custom locations together: rules if one holds some, else unknown
+    if one can't be read, else no_rules; None for a host with none."""
+    if not isinstance(locations, list) or not locations:
+        return None
+    found: set[str] = set()
+    for location in locations:
+        if not isinstance(location, dict):
+            found.add(UNKNOWN)
+        elif location.get("advanced_config") is None:
+            found.add(NO_RULES)
+        else:
+            found.add(budget.rules(location["advanced_config"]))
+    return RULES if RULES in found else UNKNOWN if UNKNOWN in found else NO_RULES
+
+
+def _host(
+    row: dict[str, Any], forward: str | None, declared: masker.Declared, budget: Budget
+) -> ProxyHost:
     names = row.get("domain_names")
     domains = [
         shown
@@ -634,6 +715,8 @@ def _host(row: dict[str, Any], forward: str | None, declared: masker.Declared) -
         access_list_id=_id(row.get("access_list_id")),
         custom_locations=len(locations) if isinstance(locations, list) else None,
         has_advanced_config=bool(config.strip()) if isinstance(config, str) else None,
+        config_access_rules=NO_RULES if config is None else budget.rules(config),
+        location_access_rules=_location_rules(locations, budget),
     )
 
 
@@ -654,6 +737,25 @@ async def proxy_hosts(context: ToolContext, arguments: HostsInput) -> ProxyHosts
 
 # --- npm_certificates -----------------------------------------------------------------------------
 
+# The host lists a certificate row can carry, in the order they are tried, with the rule that asks
+# for them: all four (NPM from v2.13.0), then the three of v2.12.3 to v2.12.6, then none.
+_KINDS: Final = ("proxy_hosts", "redirection_hosts", "dead_hosts", "streams")
+_ASKS: Final = ("certificate_uses", "certificate_uses_v2_12", "certificates")
+# NPM answers a relation it doesn't allow with HTTP 500 (see the module's text).
+_NOT_ALLOWED: Final = 500
+# The longest a certificate and its hosts can be: one element of the answer, read whole.
+MAX_CERTIFICATE_CHARS: Final = 32 * 1024 * 1024
+
+Usage = Literal["used", "unused", "unknown"]
+
+
+class CertificatesInput(PagedInput):
+    only_unused: bool = Field(
+        default=False,
+        description="Only the certificates that no host uses. One whose use could not be read is "
+        "not one of them: it is unknown",
+    )
+
 
 class Certificate(ToolItem):
     id: int | None
@@ -663,20 +765,70 @@ class Certificate(ToolItem):
     expires_on: str | None
     days_until_expiry: int | None = Field(description="Negative once it has expired")
     expired: bool | None
+    usage: Usage = Field(
+        description="used if a host or stream uses it, unused if none of the four kinds does, "
+        "unknown if a kind could not be read and none of the others uses it"
+    )
+    proxy_hosts: int | None = Field(
+        description="How many proxy hosts use it, switched off ones too; null if not read"
+    )
+    redirection_hosts: int | None = Field(
+        description="How many redirection hosts use it, switched off ones too; null if not read "
+        "(NPM before v2.12.3 does not say)"
+    )
+    dead_hosts: int | None = Field(
+        description="How many 404 hosts use it, switched off ones too; null if not read "
+        "(NPM before v2.12.3 does not say)"
+    )
+    streams: int | None = Field(
+        description="How many streams use it, switched off ones too; null if not read "
+        "(NPM before v2.13.0 does not say)"
+    )
+    disabled_hosts: int | None = Field(
+        description="How many of those hosts and streams are switched off: each still uses the "
+        "certificate, and counts. null if no kind was read"
+    )
 
 
 class Certificates(NpmPaged):
     items_field = "certificates"
 
     certificates: list[Certificate] = Field(description="The soonest to expire first")
+    unused: int = Field(
+        description="How many of the certificates read are unused, whether returned or not"
+    )
+    unknown: int = Field(
+        description="How many of the certificates read have use that could not be told"
+    )
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} certificates"]
         for c in self.certificates:
             left = "?" if c.days_until_expiry is None else f"{c.days_until_expiry} days"
-            lines.append(f"{c.nice_name} ({', '.join(c.domain_names)}): {c.provider}, {left}")
+            lines.append(
+                f"{c.nice_name} ({', '.join(c.domain_names)}): {c.provider}, {left}, {_used(c)}"
+            )
+        lines.append(f"{self.unused} unused, {self.unknown} with use unknown")
+        if self.truncated:
+            lines.append(f"(showing {self.returned} of {self.total})")
         lines.extend(_cut_note(self.unread))
         return "\n".join(lines)
+
+
+def _used(c: Certificate) -> str:
+    if c.usage == "unused":
+        return "unused"
+    counts = [
+        f"{n} {label}"
+        for n, label in (
+            (c.proxy_hosts, "proxy hosts"),
+            (c.redirection_hosts, "redirection hosts"),
+            (c.dead_hosts, "404 hosts"),
+            (c.streams, "streams"),
+        )
+        if n
+    ]
+    return ("used by " + ", ".join(counts)) if c.usage == "used" else "use unknown"
 
 
 def _expiry(value: object) -> datetime | None:
@@ -684,11 +836,45 @@ def _expiry(value: object) -> datetime | None:
     return datetime.fromisoformat(iso.replace("Z", "+00:00")) if iso is not None else None
 
 
+def _use(counts: Mapping[str, int | None]) -> Usage:
+    """used if any kind has a host, unused only if every kind was read and has none, else
+    unknown: a kind NPM did not answer for says nothing."""
+    if any(n for n in counts.values() if n):
+        return "used"
+    return "unused" if all(n == 0 for n in counts.values()) else "unknown"
+
+
+def _kept(row: dict[str, Any]) -> dict[str, Any]:
+    """What of a certificate and its hosts is kept as it arrives: the fields the tool shows, how
+    many hosts of each kind and how many of them are off. Nothing else of a host is kept, so the
+    memory of a call is a row for each certificate, however large its hosts' config is."""
+    names = row.get("domain_names")
+    counts: dict[str, int | None] = {}
+    off: int | None = None
+    for kind in _KINDS:
+        hosts = row.get(kind)
+        counts[kind] = len(hosts) if isinstance(hosts, list) else None
+        if isinstance(hosts, list):
+            off = (off or 0) + sum(
+                1 for h in hosts if isinstance(h, dict) and flag(h.get("enabled")) is False
+            )
+    provider, expires = row.get("provider"), row.get("expires_on")
+    return {
+        "id": row.get("id") if whole(row.get("id")) is not None else None,
+        "nice_name": _name(row.get("nice_name")),
+        "domain_names": [_name(n) for n in names[:MAX_NAMES]] if isinstance(names, list) else [],
+        "provider": provider if isinstance(provider, str) and len(provider) <= MAX_NAME else None,
+        "expires_on": expires if isinstance(expires, str) and len(expires) <= 40 else None,
+        "counts": counts,
+        "off": off,
+    }
+
+
 def _certificate(
     row: dict[str, Any], now: datetime, declared: masker.Declared
 ) -> tuple[datetime | None, Certificate]:
     ends = _expiry(row.get("expires_on"))
-    names = row.get("domain_names")
+    counts: Mapping[str, int | None] = row["counts"]
     return ends, Certificate(
         id=_id(row.get("id")),
         nice_name=text(
@@ -696,7 +882,7 @@ def _certificate(
         ),
         domain_names=[
             shown
-            for name in (names[:MAX_NAMES] if isinstance(names, list) else [])
+            for name in row["domain_names"]
             if (
                 shown := text(
                     KIND, "certificate.domain", _name(name), max_length=255, declared=declared
@@ -709,37 +895,85 @@ def _certificate(
             math.floor((ends - now).total_seconds() / 86_400) if ends is not None else None
         ),
         expired=ends <= now if ends is not None else None,
+        usage=_use(counts),
+        proxy_hosts=counts["proxy_hosts"],
+        redirection_hosts=counts["redirection_hosts"],
+        dead_hosts=counts["dead_hosts"],
+        streams=counts["streams"],
+        disabled_hosts=row["off"],
     )
 
 
-def _certificates(rows: list[Any], tokens: tuple[str, ...], limit: int, now: datetime) -> list[Any]:
-    wanted = [r for r in rows[:MAX_ROWS] if isinstance(r, dict)]
+def _certificates(
+    rows: list[dict[str, Any]], tokens: tuple[str, ...], now: datetime
+) -> list[tuple[datetime | None, Certificate]]:
     forms = _tokens(tokens)
-    for row in wanted:
-        forms.update(
-            _name_forms(row.get("domain_names")), address_forms(_name(row.get("nice_name")))
-        )
+    for row in rows:
+        forms.update(_name_forms(row["domain_names"]), address_forms(row["nice_name"]))
     declared = _declare(forms)
     found = []
-    for row in wanted:
+    for row in rows:
         check_cancelled()
         found.append(_certificate(row, now, declared))
     found.sort(key=lambda pair: (pair[0] is None, pair[0] or now, pair[1].id or 0))
     return found
 
 
-async def certificates(context: ToolContext, arguments: PagedInput) -> Certificates:
+async def _attempt(
+    client: ServiceClient, rule: str
+) -> tuple[list[dict[str, Any]], int, tuple[str, ...]]:
+    kept: list[dict[str, Any]] = []
+    seen = 0
+
+    def take(element: Any) -> None:
+        nonlocal seen
+        seen += 1
+        if seen <= MAX_ROWS and isinstance(element, dict):
+            kept.append(_kept(element))
+
+    await client.send_each(rule, take, max_element_chars=MAX_CERTIFICATE_CHARS)
+    token = (client.session_value or "").removeprefix("Bearer ")
+    return kept, seen, (token,) if token else ()
+
+
+async def _read_certificates(
+    context: ToolContext, instance: str
+) -> tuple[list[dict[str, Any]], int, tuple[str, ...]]:
+    """The certificates, each reduced to what :func:`_kept` keeps, how many NPM listed in all, and
+    the login's token. Asks for the four host lists, and for fewer when NPM answers HTTP 500 to
+    a list it doesn't allow (an older NPM): the same list again, with less."""
+    client = context.client(instance)
+    try:
+        for rule in _ASKS[:-1]:
+            try:
+                return await _attempt(client, rule)
+            except ServiceError as error:
+                if error.status != _NOT_ALLOWED:
+                    raise _refused(instance, error) from None
+        return await _attempt(client, _ASKS[-1])
+    except ServiceError as error:
+        raise _refused(instance, error) from None
+    finally:
+        await client.aclose()
+
+
+async def certificates(context: ToolContext, arguments: CertificatesInput) -> Certificates:
     instance = choose_instance(context, KIND, arguments.instance)
-    rows, tokens = await _list(context, instance, "certificates")
-    found = await masking(POOL, _certificates, rows, tokens, arguments.limit, _now())
-    shown = [c for _, c in found[: arguments.limit]]
+    rows, seen, tokens = await _read_certificates(context, instance)
+    found = await masking(POOL, _certificates, rows, tokens, _now())
+    unused = sum(1 for _, c in found if c.usage == "unused")
+    unknown = sum(1 for _, c in found if c.usage == "unknown")
+    matching = [c for _, c in found if c.usage == "unused" or not arguments.only_unused]
+    shown = matching[: arguments.limit]
     return Certificates(
         instance=instance,
-        total=len(rows),
+        total=len(matching) if arguments.only_unused else seen,
         returned=len(shown),
-        truncated=len(shown) < len(rows),
-        unread=_unread(rows),
+        truncated=len(shown) < (len(matching) if arguments.only_unused else seen),
+        unread=max(0, seen - MAX_ROWS),
         certificates=shown,
+        unused=unused,
+        unknown=unknown,
     )
 
 
@@ -832,7 +1066,10 @@ TOOLS: Final = (
             "Proxy hosts, by domain name: each one's domain names, whether it is on, the "
             "scheme and port it forwards to, whether SSL is forced and websockets are allowed, "
             "its certificate id and access list id, how many custom locations it has, and "
-            "whether it has custom nginx config. An optional `search` keeps the hosts with a "
+            "whether it has custom nginx config, and whether that config and its custom locations' "
+            "configs hold access rules (allow, deny, auth_basic, auth_request, satisfy): rules, "
+            'no_rules or unknown, for "which hosts have access rules?". Only a hint that rules '
+            "exist, never who can reach the host. An optional `search` keeps the hosts with a "
             "domain name that holds the text. The upstream's host name shows and an IP address is "
             "masked. To find when a host's certificate expires, join its certificate id to the "
             "id from npm_certificates. Never the custom config, a location's upstream or an "
@@ -850,15 +1087,20 @@ TOOLS: Final = (
         description=(
             "Certificates, the soonest to expire first: id, name, domain names, provider "
             "(letsencrypt or other), expiry time and days until it. The time can be hours off if "
-            "NPM runs in a time zone other than UTC. Never a certificate, a key "
+            'NPM runs in a time zone other than UTC. Also whether each is still used, for "which '
+            'certificates can go?": how many proxy hosts, redirection hosts, 404 hosts and '
+            "streams use it (switched off ones too, as they still use it) and `usage`: used, "
+            "unused or unknown (a kind an older NPM can't list is unknown, never unused). "
+            "`only_unused` keeps the unused ones. It can't see a custom nginx config that names "
+            "a certificate's files. Never a certificate, a key "
             "or a DNS provider's credentials. Join its id to a proxy host's certificate id from "
             "npm_proxy_hosts."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=CertificatesInput,
         output_model=Certificates,
         run=certificates,
-        requests=("certificates",),
+        requests=_ASKS,
     ),
     ToolSpec(
         name="npm_access_lists",

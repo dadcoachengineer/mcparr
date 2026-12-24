@@ -5,6 +5,24 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`npm_certificates` says whether a certificate is still used
+  ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
+  proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
+  (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
+  Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
+  streams from v2.13.0), so a certificate is never called unused for want of an answer.
+  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It
+  can't see a custom config that names a certificate's files. The tool asks for the host lists
+  with the certificates (one request, or up to three against an older NPM, which answers HTTP 500
+  to a list it doesn't know), reads each certificate as it arrives and keeps only the counts. The
+  account needs nothing beyond View on certificates.
+- **`npm_proxy_hosts` says whether a host's custom config holds access rules:**
+  `config_access_rules` and `location_access_rules` (custom locations have a config of their own)
+  are `rules`, `no_rules` or `unknown`. It looks for `allow`, `deny`, `auth_basic`, `auth_request`
+  and `satisfy` as nginx reads them (comments, quotes, blocks and line breaks; `allow all` and
+  `auth_basic off` are no rules) and says `unknown` for an `include`, Lua, a `return` of a 4xx or
+  of a variable, or text it can't read. A hint that rules exist, never who can reach the host. No
+  part of the config is returned.
 - **Apps that work but are not set up completely say so
   ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
   - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
