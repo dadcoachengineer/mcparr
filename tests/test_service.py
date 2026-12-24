@@ -1157,17 +1157,10 @@ async def test_a_validation_error_shows_no_more_than_with_0_4_1_forms(setup: Set
     assert "%3C1" not in entry.arguments
 
 
-@pytest.mark.parametrize("moved", [True, False])
-async def test_the_place_of_an_invalid_argument_is_masked_whole_for_every_kind(
-    setup: Setup, monkeypatch: pytest.MonkeyPatch, moved: bool
-) -> None:
+async def test_the_place_of_an_invalid_argument_is_masked_whole(setup: Setup) -> None:
     """The place is MCParr's text, so a held key written as HTML references in the argument's
-    name is hidden also for a kind that keeps the redactor for the rest (Tdarr, Docker, autobrr),
-    which showed it as written before."""
+    name is hidden, where main showed it as written."""
     awkward(setup)
-    monkeypatch.setattr(
-        service_module, "_REDACTOR_KINDS", frozenset() if moved else frozenset({"fakearr"})
-    )
     async with client(setup) as c:
         invalid = await c.call_tool(
             "fakearr_status", {"instance": "main", "Fake&amp;Key&lt;1&gt;": 1}
@@ -1212,7 +1205,7 @@ def spy_errors(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None]]:
     return seen
 
 
-async def test_the_errors_of_a_kind_not_yet_moved_are_main_s_in_a_real_call(
+async def test_the_errors_of_a_real_call_are_the_masker_s(
     setup: Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     held = setup.service._held
@@ -1222,25 +1215,19 @@ async def test_the_errors_of_a_kind_not_yet_moved_are_main_s_in_a_real_call(
         raise ToolError(f"instance {SHAPE!r} broke")
 
     swap(setup, "fakearr_queue", run=breaks)
-    for moved in (True, False):
-        monkeypatch.setattr(
-            service_module, "_REDACTOR_KINDS", frozenset() if moved else frozenset({"fakearr"})
-        )
-        async with client(setup) as c:
-            invalid = await c.call_tool("fakearr_status", {"instance": "main", SHAPE: 1})
-            failed = await c.call_tool("fakearr_queue", {"instance": "main", "id": 1})
-        place = main_service.label(SHAPE)
-        invalid_main = main_service.error_text(
-            held, f"fakearr_status: invalid arguments: {place}: Extra inputs are not permitted"
-        )
-        failed_main = main_service.error_text(held, f"fakearr_queue: instance {SHAPE!r} broke")
-        texts = [invalid.content[0].text, failed.content[0].text]  # type: ignore[union-attr]
-        # A kind that has moved gets the masker's text, which hides the glued address with the
-        # value; one that has not gets main's, byte for byte, but for the place of an invalid
-        # argument, which is MCParr's own text and is masked by the masker for every kind.
-        assert (texts[1] == failed_main) is not moved, (moved, texts)
-        assert texts[0] != invalid_main, (moved, texts)
-    assert [kind for _, kind in seen] == ["fakearr"] * 4
+    async with client(setup) as c:
+        invalid = await c.call_tool("fakearr_status", {"instance": "main", SHAPE: 1})
+        failed = await c.call_tool("fakearr_queue", {"instance": "main", "id": 1})
+    place = main_service.label(SHAPE)
+    invalid_main = main_service.error_text(
+        held, f"fakearr_status: invalid arguments: {place}: Extra inputs are not permitted"
+    )
+    failed_main = main_service.error_text(held, f"fakearr_queue: instance {SHAPE!r} broke")
+    texts = [invalid.content[0].text, failed.content[0].text]  # type: ignore[union-attr]
+    # The masker's text hides the glued address with the value, which main's does not.
+    assert texts[1] != failed_main, texts
+    assert texts[0] != invalid_main, texts
+    assert [kind for _, kind in seen] == ["fakearr"] * 2
 
 
 async def test_an_error_hidden_whole_in_a_real_call_keeps_the_name_of_its_tool(

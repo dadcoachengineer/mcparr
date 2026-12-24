@@ -7,7 +7,7 @@
    each encoding of bar 2 never shows, in an error, a label, a client name or an Activity entry.
 3. Line breaks stay in an error. A cut (a label's 64 characters, Activity's 2,000) never splits a
    marker.
-4. autobrr keeps its errors as they were (Tdarr and Docker moved: steps 5 and 6).
+4. No kind keeps its errors as they were: Tdarr, Docker and autobrr have moved.
 5. What the assistant reads and what MCParr writes down are masked apart, each from the text as
    it came, so that a setting can reach the first and not the second (step 4).
 6. The cost: 1,500 calls with 5 held values take at most 1.5 times what main's take.
@@ -502,37 +502,15 @@ def test_main_split_a_marker_where_the_new_cut_does_not() -> None:
     assert main_service.held_label(held, text) == "w" * 60 + "[RED"
 
 
-# --- 4. autobrr keeps its errors; Tdarr and Docker have moved ---
-
-
-@pytest.mark.parametrize("kind", ["autobrr"])
-@pytest.mark.parametrize("mode", MODES)
-def test_the_errors_of_the_kinds_not_yet_moved_are_main_s_byte_for_byte(
-    kind: str, mode: str
-) -> None:
-    held = service_corpus.held_for(mode)
-    for row, main in zip(
-        SNAPSHOT["rows"]["error"], SNAPSHOT["returned"][mode]["error"], strict=True
-    ):
-        error = service._error_result(row, held, kind).content[0]
-        assert getattr(error, "text", None) == main, row
+# --- 4. Every kind has moved ---
 
 
 def test_the_error_of_a_kind_that_has_moved_is_the_masker_s() -> None:
     held = service_corpus.held_for("none")
     text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
-    old = service._error_result(text, held, "autobrr").content[0]
+    old = main_service.error_text(held, text)
     new = service._error_result(text, held, "radarr").content[0]
-    assert getattr(old, "text", None) == main_service.error_text(held, text)
-    assert getattr(new, "text", None) != getattr(old, "text", None)
-
-
-def test_the_errors_and_validation_labels_of_tdarr_are_the_masker_s() -> None:
-    held = service_corpus.held_for("held")
-    text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
-    assert service._error_result(text, held, "tdarr") == service._error_result(text, held, "radarr")
-    error = _invalid("Bearer abcdef123!2001:db8::1")
-    assert service._validation_message(error, held).startswith("invalid arguments: ")
+    assert getattr(new, "text", None) != old
 
 
 class _Arguments(BaseModel):
@@ -548,14 +526,12 @@ def _invalid(key: str) -> ValidationError:
     raise AssertionError("valid")
 
 
-def test_a_validation_error_names_its_place_as_the_masker_masks_it() -> None:
-    """The place is MCParr's text about what the client sent, masked the same for every kind
-    (the kinds not yet moved keep the redactor for the service's text only)."""
+def test_a_validation_error_is_labelled_by_the_masker() -> None:
+    """The place is MCParr's text about what the client sent, masked the same for every kind."""
     held = service_corpus.held_for("held")
     error = _invalid("Bearer abcdef123!2001:db8::1")
-    assert service._validation_message(error, held).startswith(
-        "invalid arguments: Bearer [REDACTED]: "
-    )
+    new = service._validation_message(error, held)
+    assert new.startswith("invalid arguments: Bearer [REDACTED]: ")
 
 
 _WHOLE = "userFake%26Key%3c1%3e@example.com"  # main hid this whole, with the key held
@@ -574,15 +550,10 @@ def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcp
     # The cause is kept where MCParr wrote it, and the marker stands where text of an app is.
     assert shown("radarr", None) == f"{REDACTED}_queue: {REDACTED}"
     assert shown("radarr", "timed out") == f"{REDACTED}_queue: timed out"
-    # No tool given, or a kind not yet moved: main's answer, the marker alone.
+    # No tool given: main's answer, the marker alone. The kind changes neither name nor cause.
     assert shown("radarr", None, tool=None) == REDACTED
-    assert shown("autobrr", "timed out") == REDACTED
+    assert shown("autobrr", "timed out") == f"{REDACTED}_queue: timed out"
     assert shown(None, None, tool=None) == REDACTED
-
-
-def test_the_kinds_not_yet_moved_are_kinds() -> None:
-    kinds = {spec.service for spec in _registered_tools()}
-    assert kinds >= service._REDACTOR_KINDS
 
 
 def _registered_tools() -> list[Any]:

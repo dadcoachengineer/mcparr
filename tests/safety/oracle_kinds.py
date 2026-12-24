@@ -189,6 +189,9 @@ def cut_texts(seed: int, count: int) -> list[str]:
 
 def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], str]]:
     secrets = [HELD[0], "ab12cd34"]
+    network = Declared(
+        tuple(sorted({autobrr._literal(v, Category.CREDENTIAL) for v in secrets}, key=repr))
+    )
     lines = [value, "frame= 12 fps=5 time=00:00:01.00", value]
     raw = value.encode("utf-8")
     guard = held if held is not None else HeldSecrets([])
@@ -212,7 +215,7 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
             text(MOVED, "f", value, max_length=120, then=lambda t: t, edge="end", edge_least=2)
         ),
         "common.declared.64": lambda: str(text("s", "f", value, declared=declared, max_length=64)),
-        "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], secrets)),
+        "autobrr.errors": lambda: json.dumps(autobrr._errors("error", [value], network)),
         "docker.line": lambda: _docker(raw),
         "docker.health": lambda: str(docker._health_message(f"{value} {'y' * 4096}...")),
         "tdarr.decoded": lambda: repr(tdarr._report_decoded({"text": "\n".join(lines)})),

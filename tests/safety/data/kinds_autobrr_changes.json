@@ -1,6 +1,54 @@
 [
  {
   "scenario": "none",
+  "row": 56,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
+  "row": 57,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
+  "row": 58,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
+  "row": 59,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
+  "row": 74,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
+  "row": 75,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "none",
   "row": 95,
   "now": [
    "<<untrusted:autobrr.network.error>>dsn: user:[REDACTED-EMAIL] failed<</>>"
@@ -72,6 +120,86 @@
   "why": "#364"
  },
  {
+  "scenario": "none",
+  "row": 127,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
+  ],
+  "why": "a host name that holds a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 56,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 57,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 58,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 59,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 74,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 75,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "keys",
+  "row": 88,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 89,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 90,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
   "scenario": "keys",
   "row": 95,
   "now": [
@@ -142,6 +270,102 @@
    "<<untrusted:autobrr.network.error>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 108,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 127,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
+  ],
+  "why": "a host name that holds a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 56,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 57,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 58,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 59,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED-EMAIL] disconnected<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 74,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 75,
+  "now": [
+   "<<untrusted:autobrr.network.error>>Registration timed out while authenticating [REDACTED-EMAIL]<</>>"
+  ],
+  "why": "an address at a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 88,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 89,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 90,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 94,
+  "now": [
+   "<<untrusted:autobrr.network.error>>[REDACTED] Media Server and Library '[REDACTED]' refused [REDACTED]<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
  },
  {
   "scenario": "short",
@@ -214,5 +438,69 @@
    "<<untrusted:autobrr.network.error>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 108,
+  "now": [
+   "<<untrusted:autobrr.network.error>>api error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key in a form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 127,
+  "now": [
+   "<<untrusted:autobrr.network.error>>dial tcp [REDACTED-HOST]:6697: connection refused<</>>"
+  ],
+  "why": "a host name that holds a network value is masked whole"
+ },
+ {
+  "scenario": "short",
+  "row": 137,
+  "now": [
+   "<<untrusted:autobrr.release.rejection>>push rejected: [REDACTED] Show S02E05 already in Library '[REDACTED]' ([REDACTED])<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 143,
+  "now": "<<untrusted:autobrr.release.name>>[REDACTED].[REDACTED].Compilation.2018.720p.BluRay.x264-GRP<</>>",
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 148,
+  "now": "<<untrusted:autobrr.network.name>>[REDACTED] IRC<</>>",
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 150,
+  "now": "<<untrusted:autobrr.filter.name>>[REDACTED] 4K Freeleech<</>>",
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 154,
+  "now": "<<untrusted:autobrr.indexer.name>>[REDACTED] Torrents<</>>",
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 161,
+  "now": "<<untrusted:autobrr.channel.name>>#[REDACTED]-HD<</>>",
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 166,
+  "now": [
+   "<<untrusted:autobrr.action.name>>[REDACTED] scan<</>>",
+   "<<untrusted:autobrr.client.name>>[REDACTED] [REDACTED]<</>>",
+   "<<untrusted:autobrr.push.rejection>>action error: user [REDACTED] may not scan Library '[REDACTED]'<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
  }
 ]

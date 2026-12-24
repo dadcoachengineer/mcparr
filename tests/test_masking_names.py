@@ -79,7 +79,12 @@ async def test_shown_the_value_is_in_the_result(case: NameCase) -> None:
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"{c.tool}-{c.name_kind.value}")
 async def test_the_default_gives_what_no_policy_gives(case: NameCase) -> None:
-    assert case.name_kind in DEFAULT_SHOWN
     default = await result(case, DEFAULT_SHOWN)
-    assert default == await result(case, None)
-    assert case.value in default
+    if case.name_kind in DEFAULT_SHOWN:
+        assert default == await result(case, None)
+        assert case.value in default
+    else:
+        # A nick is hidden unless a setting shows it. With no policy at all nothing is declared,
+        # so only what a kind always hid (autobrr's errors) is masked: not the same answer.
+        for form in forms(case.value):
+            assert form not in default, form

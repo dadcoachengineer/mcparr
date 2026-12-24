@@ -104,10 +104,9 @@ The errors a tool returns, the labels, and Activity's arguments (`src/mcparr/ser
 too. What the assistant reads (an error) and what MCParr writes down (a label, an Activity
 entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
 came and never from the other's output, so that a service's settings can reach the first and not
-the second. The errors of the kinds that have not moved (`_REDACTOR_KINDS`) still use the
-redactor, as they were, but for a validation message's place, which every kind masks whole
-before it is cut. An error of a kind that has moved, which the masker hides whole, keeps the
-tool's masked name, and the cause where MCParr wrote it.
+the second. Every kind is on the masker. A validation message's place has the held values removed
+before it is cut. An error that the masker hides whole keeps the tool's masked name, and the cause
+where MCParr wrote it.
 
 ### Before you change how text is masked
 

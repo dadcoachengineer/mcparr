@@ -1,12 +1,12 @@
 """What autobrr will return with the masker's new abilities, held against what its code returns
 today (#333, step 7). Docker has moved: ``test_masker_docker`` holds it.
 
-The yardstick is the kind's own code now (``autobrr._errors``) and, through it, the redactor. A
-prototype (``abilities_kinds``) makes the call the moved kind will make, with the ability and none
-of the kind's own masking. For each ability, over the kind's corpus and random texts: nothing shows
-that the code today hides (``shows_other``), under each of the three scenarios of ``masking_kinds``
-(nothing held, keys held, short words and user names too). Without the ability, the same rows do
-show more: the ablations.
+The yardstick is the kind's own code now (``autobrr_before``) and, through it, the redactor. A
+prototype (``abilities_kinds``) makes the call the moved kind will make, with the ability and
+none of the kind's own masking. For each ability, over the kind's corpus and random texts: nothing
+shows that the code today hides
+(``shows_other``), under each of the three scenarios of ``masking_kinds`` (nothing held, keys held,
+short words and user names too). Without the ability, the same rows do show more: the ablations.
 
 ``MCPARR_ABILITY_TEXTS`` is how many random texts each check reads (400 in the suite; the build
 ran 20,000 for each kind and each scenario).
@@ -67,11 +67,24 @@ def test_autobrr_shows_nothing_with_the_three_abilities_that_its_code_hides_toda
     assert _shown_more_in_autobrr(COUNT) == []
 
 
-@pytest.mark.parametrize("without", ["then", "anywhere", "digits"])
-def test_autobrr_needs_each_of_the_three_abilities(without: str) -> None:
+@pytest.mark.parametrize("without", ["then", "anywhere"])
+def test_autobrr_needs_the_abilities_that_the_rows_need(without: str) -> None:
     # The same rows show what the code hides today once an ability is taken away: each is needed.
     shown = _shown_more_in_autobrr(150, ("none",), **{without: False})
     assert len(shown) >= 5, without
+
+
+def test_autobrr_needs_the_digits_ability_for_a_nick_with_digits_after_it() -> None:
+    # The kind's own pass for a short value finds it too, so it is the masker alone that needs the
+    # ability: "bob2" is the nick "bob" with a digit, as 0.4.1 read it (#208).
+    network = {"nick": "bob", "server": "irc.example.net"}
+    text = "nick bob2 refused"
+    with_it = autobrr_proto(FIELD, text, network, then=False)
+    without = autobrr_proto(FIELD, text, network, then=False, digits=False)
+    assert with_it is not None
+    assert without is not None
+    assert "bob" not in with_it
+    assert "bob" in without
 
 
 @pytest.mark.parametrize("scenario", masking_kinds.SCENARIOS)

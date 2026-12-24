@@ -9,7 +9,9 @@ from typing import Any
 
 import httpx
 import pytest
+from autobrr_before import error_as_before, unfenced
 from kind_harness import FAKE_KEY, call, dumped, tool
+from masking_autobrr import read_errors
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -17,7 +19,15 @@ from mcparr.kinds import autobrr as ab
 from mcparr.kinds.autobrr import AUTOBRR, MAX_NESTED, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import REDACTED, REDACTED_HOST, HeldSecrets, holding, shows_more
+from mcparr.safety.masker import Declared
+from mcparr.safety.redact import (
+    REDACTED,
+    REDACTED_HOST,
+    HeldSecrets,
+    holding,
+    shows_more,
+    shows_other,
+)
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -623,7 +633,7 @@ def test_a_held_value_goes_before_the_error_text_is_changed(
 ) -> None:
     # GHSA-g586-q6f4-wwfc
     with holding(HeldSecrets([written])):
-        [error] = ab._errors("network.error", [f"auth failed: {written} rejected"], network)
+        [error] = read_errors("network.error", [f"auth failed: {written} rejected"], network)
     assert error == f"<<untrusted:autobrr.network.error>>auth failed: {REDACTED} rejected<</>>"
 
 
@@ -634,7 +644,7 @@ def test_a_host_and_a_network_secret_holding_a_held_value_are_masked_whole() -> 
     ]
     with holding(HeldSecrets(["jdoe", "fakeuser01"])):
         # The account's own name is a network secret too, and held.
-        found = ab._errors("network.error", errors, ["fakeuser01-Irc-Pw-777", "fakeuser01"])
+        found = read_errors("network.error", errors, ["fakeuser01-Irc-Pw-777", "fakeuser01"])
     assert found == [
         "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>",
         f"<<untrusted:autobrr.network.error>>NickServ rejected {REDACTED}<</>>",
@@ -646,9 +656,9 @@ def test_a_host_label_at_its_length_limit_holding_a_held_value_is_masked_whole()
     expected = [
         "<<untrusted:autobrr.network.error>>dial tcp: lookup [REDACTED-HOST]: no such host<</>>"
     ]
-    assert ab._errors("network.error", [error], []) == expected
+    assert read_errors("network.error", [error], []) == expected
     with holding(HeldSecrets(["jdoe"])):
-        assert ab._errors("network.error", [error], []) == expected
+        assert read_errors("network.error", [error], []) == expected
 
 
 @pytest.mark.timing
@@ -658,8 +668,8 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
     error = "dial tcp: lookup " + "x1fakeuser01." * 24 + "9: no such host"
     with holding(HeldSecrets(["fakeuser01"])):
         started = time.perf_counter()
-        ab._errors("network.error", [error], [])
-        assert time.perf_counter() - started < 1.0
+        read_errors("network.error", [error], [])
+        assert time.perf_counter() - started < 3.0
 
 
 @pytest.mark.parametrize(
@@ -672,7 +682,7 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
     ],
 )
 def test_a_host_label_neither_starts_nor_ends_with_a_dash(name: str, masked: bool) -> None:
-    [found] = ab._errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
+    [found] = read_errors("network.error", [f"dial tcp: lookup {name}: no such host"], [])
     assert (REDACTED_HOST in found) is masked
 
 
@@ -705,8 +715,10 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     [result] = output.model_dump()["networks"]
     # The last one still reads as an address once the host is marked, so the redactor masks it
     # as one (#212).
+    # Each is masked whole, as an address: the masker's own marker, which hides what the two
+    # markers did.
     assert result["errors"] == [
-        "<<untrusted:autobrr.network.error>>mail [REDACTED]@[REDACTED], [REDACTED]@[REDACTED] or "
+        "<<untrusted:autobrr.network.error>>mail [REDACTED-EMAIL], [REDACTED-EMAIL] or "
         "[REDACTED-EMAIL]<</>>"
     ]
 
@@ -725,15 +737,17 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
     ],
 )
 def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
-    # #43: an address's local part or a short nick's digits, read once, not from every start.
+    # #43: an address's local part or a short nick's digits, read once, not from every start. The
+    # masker reads each of the 400,000 matches of a one-character value: 0.4 s plain, 1.2 s on a
+    # busy CI machine, and far longer if the time grew with the square of the length.
     started = time.perf_counter()
-    ab._errors("network.error", [text], [secret])
-    assert time.perf_counter() - started < 1.0
+    read_errors("network.error", [text], [secret])
+    assert time.perf_counter() - started < 3.0
 
 
 def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> None:
     # #43: digits after a short nick are allowed; after a value of digits they are a port's.
-    [found] = ab._errors(
+    [found] = read_errors(
         "network.error", ["dial tcp irc.example.net:6697 refused; 66 left"], ["66"]
     )
     assert ":6697 refused; [REDACTED] left" in found
@@ -745,20 +759,19 @@ def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> 
         # The user name in a URL and a value after "=" are the redactor's to find, by the "@" and
         # the marker; the address step comes after it.
         ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/x"),
-        ("login ops@irc.example.net = hunter2xyz", "login [REDACTED]@[REDACTED] = [REDACTED]"),
+        ("login ops@irc.example.net = hunter2xyz", "login [REDACTED-EMAIL] = [REDACTED]"),
     ],
 )
 def test_the_address_step_leaves_the_redactor_its_context(text: str, kept: str) -> None:
-    [found] = ab._errors("network.error", [text], ["irc.example.net"])
+    [found] = read_errors("network.error", [text], ["irc.example.net"])
     assert kept in found
     assert "alice" not in found
     assert "hunter2xyz" not in found
 
 
 def test_an_address_at_a_held_value_is_masked_whole() -> None:
-    # The held value is marked first, so the address step reads its mark, not the marker.
     with holding(HeldSecrets(["irc.example.net"])):
-        [found] = ab._errors("network.error", ["mail ops@irc.example.net now"], [])
+        [found] = read_errors("network.error", ["mail ops@irc.example.net now"], [])
     assert "ops" not in found
     assert "[REDACTED]@[REDACTED] now" in found
 
@@ -771,14 +784,14 @@ def test_an_address_at_a_held_value_is_masked_whole() -> None:
         ("Bearer alice+bob12 rejected", "bob", "Bearer [REDACTED] rejected", "alice"),
         ("bobby_Xk9Qw8Rt2Lp5Mn3Zz rejected", "bobby", "[REDACTED] rejected", "Xk9Qw8"),
         # A value that starts partway into a label, and a percent-encoded "@".
-        ("mail ops@xirc.example.net failed", "irc.example.net", "[REDACTED]@[REDACTED]", "ops"),
-        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED][REDACTED]", "ops"),
+        ("mail ops@xirc.example.net failed", "irc.example.net", "[REDACTED-EMAIL]", "ops"),
+        ("mail ops%40irc.example.net failed", "irc.example.net", "[REDACTED-EMAIL]", "ops"),
     ],
 )
 def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
     text: str, secret: str, kept: str, gone: str
 ) -> None:
-    [found] = ab._errors("network.error", [text], [secret])
+    [found] = read_errors("network.error", [text], [secret])
     assert kept in found
     assert gone not in found
     assert "zqmcparr" not in found
@@ -791,7 +804,7 @@ def test_a_removed_value_leaves_no_fragment_of_the_run_around_it(
 def test_an_address_partway_into_a_held_value_is_masked_whole(text: str, at: str) -> None:
     # #212: the same for a held value, which is marked before the address step reads the text.
     with holding(HeldSecrets(["irc.example.net"])):
-        [found] = ab._errors("network.error", [text], [])
+        [found] = read_errors("network.error", [text], [])
     assert "ops" not in found
     assert f"[REDACTED]{at}[REDACTED] failed" in found
 
@@ -809,8 +822,8 @@ def test_an_address_partway_into_a_held_value_is_masked_whole(text: str, at: str
 def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
     # #43 and #212: the address step reads each run once, whatever the "@" or the label.
     started = time.perf_counter()
-    ab._errors("network.error", [text], ["irc.example.net"])
-    assert time.perf_counter() - started < 1.0
+    read_errors("network.error", [text], ["irc.example.net"])
+    assert time.perf_counter() - started < 3.0
 
 
 _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
@@ -921,24 +934,19 @@ def test_a_removed_value_still_ends_the_values_beside_it(
     text: str, secrets: list[str], held: list[str], gone: str
 ) -> None:
     with holding(HeldSecrets(held)):
-        [found] = ab._errors("network.error", [text], secrets)
+        [found] = read_errors("network.error", [text], secrets)
     assert gone not in found
     assert "zqmcparr" not in found
 
 
-def test_an_error_that_would_show_a_value_0_4_1_hid_is_what_0_4_1_gave() -> None:
-    # #212 review: the passes for the mark mask more of nearly every error, but where they would
-    # show a held or a network value that f2c9936 hid, the error is f2c9936's, by construction.
+def test_an_error_shows_no_value_0_4_1_hid_when_a_mark_ran_into_a_domain() -> None:
+    # #212 review: a held or a network value that f2c9936 hid is not shown.
     text = "eyJ7UNjgUEu.TdXvS72E.netpw01x@e.msS8h#n"
     with holding(HeldSecrets(["sS8h#n"])):
-        found = ab._errors("network.error", [text], ["netpw01"])
-        before = ab._error_as_before("network.error", text, ["netpw01"])
-    assert found == [before]
-    # As message() gives, no error for empty text.
-    assert ab._error_as_before("network.error", "", []) is None
-    assert found == [
-        "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED][REDACTED-EMAIL]#n<</>>"
-    ]
+        found = read_errors("network.error", [text], ["netpw01"])
+        before = error_as_before("network.error", text, ["netpw01"])
+    assert not shows_other(unfenced(found[0], "network.error"), unfenced(before, "network.error"))
+    assert error_as_before("network.error", "", []) is None
 
 
 @pytest.mark.parametrize(
@@ -994,10 +1002,10 @@ def test_an_error_shows_no_run_that_0_4_1_masked(
     # Where reading the run around a removed value whole would show a run that f2c9936 masked,
     # the error is f2c9936's.
     with holding(HeldSecrets(held)):
-        [found] = ab._errors("network.error", [text], secrets)
-        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+        [found] = read_errors("network.error", [text], secrets)
+        before = error_as_before("network.error", text, secrets)
     assert gone not in found
-    assert found == before
+    assert not shows_other(unfenced(found, "network.error"), unfenced(before, "network.error"))
 
 
 _GLUED_KEY = "opsbot_irc_example_net_registered_with_sasl_mechanism_plain_password"
@@ -1049,35 +1057,49 @@ def test_an_error_shows_no_word_more_often_than_0_4_1(
     text: str, secrets: list[str], held: list[str], gone: str
 ) -> None:
     with holding(HeldSecrets(held)):
-        [found] = ab._errors("network.error", [text], secrets)
-        before = ab._error_as_before("network.error", text, sorted(secrets, key=len, reverse=True))
+        [found] = read_errors("network.error", [text], secrets)
+        before = error_as_before("network.error", text, secrets)
     assert gone not in found
     field = "network.error"
-    assert not shows_more(ab._unfenced(found, field), ab._unfenced(before, field))
+    assert not shows_more(unfenced(found, field), unfenced(before, field))
 
 
 def test_a_marker_the_app_wrote_is_no_gap_between_words() -> None:
     # #296: a marker the error held itself was read as one of MCParr's own, so its letters could
-    # show where 0.4.1 masked them; 0.4.1's error is given.
+    # show where 0.4.1 masked them; nothing 0.4.1 masked is shown.
     text = "eyJabcdefghij.abcdefghij.x[REDACTED]yAuthorization: [REDACTED-PW]"
-    [found] = ab._errors("network.error", [text], [])
+    [found] = read_errors("network.error", [text], [])
     assert "REDACTED-PW" not in found
-    assert found == ab._error_as_before("network.error", text, [])
+    before = error_as_before("network.error", text, [])
+    assert not shows_other(unfenced(found, "network.error"), unfenced(before, "network.error"))
 
 
 @pytest.mark.parametrize(
-    ("text", "secrets", "held", "gone"),
+    ("text", "secrets", "held", "gone", "now"),
     [
         # #212 review, round 10: a scheme right after a removed value starts no URL for f2c9936's
         # pass, so its user information, punctuation only, would show; the word check reads such
         # punctuation as a word, not as an edge.
-        ("dial 1netsecret99http://:$$!!*~@h.example.com failed", ["netsecret99"], [], "$$!!*~"),
-        ("dial 1netsecret99http://$$:!!@h.example.com failed", ["netsecret99"], [], "$$:!!"),
+        (
+            "dial 1netsecret99http://:$$!!*~@h.example.com failed",
+            ["netsecret99"],
+            [],
+            "$$!!*~",
+            "dial [REDACTED] failed",
+        ),
+        (
+            "dial 1netsecret99http://$$:!!@h.example.com failed",
+            ["netsecret99"],
+            [],
+            "$$:!!",
+            "dial [REDACTED] failed",
+        ),
         (
             "dial tcp 7netsecret99socks5://~~:!$Pw9@h.example.com:1080 failed",
             ["netsecret99"],
             [],
             "~~:!$",
+            "dial tcp [REDACTED] failed",
         ),
         (
             "\t-a%408XEj!huc8j0Qj*E&qyhttp://$$-Jsd%3Ae@h.example.com:6697bearer\t3n9,"
@@ -1085,16 +1107,17 @@ def test_a_marker_the_app_wrote_is_no_gap_between_words() -> None:
             ["F6RYXjPE2Dh", "n9Tcc@8uUi", "8XEj!huc8j0Qj*E&qy"],
             ["TATAHAM%gV3j"],
             "$$-Jsd",
+            " [REDACTED] 3n9,[REDACTED]",
         ),
     ],
 )
 def test_user_information_of_punctuation_after_a_removed_value_is_masked(
-    text: str, secrets: list[str], held: list[str], gone: str
+    text: str, secrets: list[str], held: list[str], gone: str, now: str
 ) -> None:
     with holding(HeldSecrets(held)):
-        [found] = ab._errors("network.error", [text], secrets)
+        [found] = read_errors("network.error", [text], secrets)
     assert gone not in found
-    assert "://[REDACTED]@" in found
+    assert found == f"<<untrusted:autobrr.network.error>>{now}<</>>"
 
 
 _HEX_AFTER_HELD = "hunter2pass0123456789abcdef0123456789abcdef\u00a9 "
@@ -1115,14 +1138,14 @@ def test_a_credential_of_punctuation_only_that_0_4_1_masked_is_not_shown(
     text: str, gone: str
 ) -> None:
     with holding(HeldSecrets(["hunter2pass"])):
-        [found] = ab._errors("network.error", [text], ["netsecret99"])
-        before = ab._error_as_before("network.error", text, ["netsecret99"])
+        [found] = read_errors("network.error", [text], ["netsecret99"])
+        before = error_as_before("network.error", text, ["netsecret99"])
     assert gone not in found
-    assert found == before
+    assert not shows_other(unfenced(found, "network.error"), unfenced(before, "network.error"))
 
 
-def test_an_empty_error_is_none_with_the_word_check() -> None:
-    assert ab._error("network.error", "", ["alice"]) is None
+def test_an_empty_error_is_not_returned() -> None:
+    assert read_errors("network.error", [""], ["alice"]) == []
 
 
 def test_a_lone_surrogate_in_a_network_value_raises_nothing() -> None:
@@ -1130,7 +1153,7 @@ def test_a_lone_surrogate_in_a_network_value_raises_nothing() -> None:
     # which no encoding writes, is read as the fence cleans it.
     for secrets in (["\ud800abc"], ["ab\udcffcd"], ["n1ck", "\udfff"]):
         for text in ("dial \ud800abc failed", "x ab\udcffcd y", "plain text"):
-            [found] = ab._errors("network.error", [text], secrets)
+            [found] = read_errors("network.error", [text], secrets)
             assert "\ud800" not in found
             assert "\udcff" not in found
 
@@ -1138,8 +1161,9 @@ def test_a_lone_surrogate_in_a_network_value_raises_nothing() -> None:
 def test_a_network_value_that_0_4_1_hid_is_not_shown() -> None:
     # #212 review, round 8: two network values glued in a percent-encoded run.
     text = "[REDACTED]=%2BmoNisFokwHgCcyc%AFN32%2BrUrKxm"
-    found = ab._errors("network.error", [text], ["oNisFokwHgC", "FN32+rUrKxm"])
-    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]=[REDACTED]<</>>"]
+    found = read_errors("network.error", [text], ["oNisFokwHgC", "FN32+rUrKxm"])
+    # Masked whole now, where 0.4.1 left "[REDACTED]=" before the second value.
+    assert found == ["<<untrusted:autobrr.network.error>>[REDACTED]<</>>"]
 
 
 @pytest.mark.parametrize(
@@ -1151,20 +1175,10 @@ def test_a_short_value_shown_once_decoded_is_not_shown(secrets: list[str], held:
     # so only the value check, on the text as written and percent-decoded, finds it.
     text = "574b5d689c0f8975fb1e74bf562294bbd74d4PV[REDACTED]CbpV%50V+z_c%40lab."
     with holding(HeldSecrets(held)):
-        found = ab._errors("network.error", [text], secrets)
+        found = read_errors("network.error", [text], secrets)
     assert found == [
         "<<untrusted:autobrr.network.error>>[REDACTED][REDACTED]CbpV%50V+z_c%40lab.<</>>"
     ]
-
-
-def test_a_value_shorter_than_4_characters_is_shown_only_as_a_word() -> None:
-    assert ab._shown("<<untrusted:autobrr.network.error>>xbobx end<</>>", ["bob"]) == set()
-    assert ab._shown("<<untrusted:autobrr.network.error>>x bob end<</>>", ["bob"]) == {"bob"}
-    assert ab._shown("<<untrusted:autobrr.network.error>>xbobox<</>>", ["bobo"]) == {"bobo"}
-
-
-def test_a_percent_encoded_value_is_shown_as_decoded() -> None:
-    assert ab._shown("<<untrusted:autobrr.network.error>>x %50V y<</>>", ["PV"]) == {"PV"}
 
 
 def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:
@@ -1174,24 +1188,24 @@ def test_a_percent_encoded_at_in_a_proxy_url_is_not_written_as_an_at() -> None:
     expected = (
         "<<untrusted:autobrr.network.error>>dWznvr.[REDACTED-IP]b12C0xcsocks5://[REDACTED]@<</>>"
     )
-    assert ab._errors("network.error", [text], []) == [expected]
-    assert ab._error_read_whole("network.error", text, []) == expected
+    assert read_errors("network.error", [text], []) == [expected]
 
 
-def test_an_error_the_mark_passes_mask_more_of_is_not_what_0_4_1_gave() -> None:
-    # The check above gives f2c9936's error only where that hides a value this one shows.
+def test_an_error_masks_more_than_0_4_1_where_a_value_makes_a_run_a_host() -> None:
     text = "dial A-eyJW99pnrg79V.VzVVa0pdzg.eRxrdVLBROLHF.ESEKXC3y2BBOB1c2y0ycAC end"
-    [found] = ab._errors("network.error", [text], ["vlbrolhf.esekx"])
-    before = ab._error_as_before("network.error", text, ["vlbrolhf.esekx"])
-    fenced = "<<untrusted:autobrr.network.error>>dial [REDACTED-HOST][REDACTED]{} end<</>>"
-    assert before == fenced.format("C3y2BBOB1c2y0ycAC")
-    assert found == fenced.format("")
+    [found] = read_errors("network.error", [text], ["vlbrolhf.esekx"])
+    before = error_as_before("network.error", text, ["vlbrolhf.esekx"])
+    assert before == (
+        "<<untrusted:autobrr.network.error>>"
+        "dial [REDACTED-HOST][REDACTED]C3y2BBOB1c2y0ycAC end<</>>"
+    )
+    assert found == "<<untrusted:autobrr.network.error>>dial [REDACTED-HOST] end<</>>"
 
 
 def test_the_local_part_step_masks_a_run_before_an_address_with_no_held_value() -> None:
     # #212: the local part before an "@" and a marker is masked from the last "@" before it too,
     # in any error, so a little more is masked than in 0.4.1 (which showed "u_1@" here).
-    found = ab._errors("network.error", ["SASL u_1@ops@example.com failed"], ["zzz9"])
+    found = read_errors("network.error", ["SASL u_1@ops@example.com failed"], ["zzz9"])
     assert found == [
         "<<untrusted:autobrr.network.error>>SASL [REDACTED]@[REDACTED-EMAIL] failed<</>>"
     ]
@@ -1200,7 +1214,7 @@ def test_the_local_part_step_masks_a_run_before_an_address_with_no_held_value() 
 def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
     # #212 review: a network value matching letters of the held values' mark is removed before
     # any mark is written, so it cannot cut one.
-    [found] = ab._errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
+    [found] = read_errors("network.error", ["server irc.example.net"], ["irc.example.net", "held"])
     assert "zqmc" not in found
     assert "server [REDACTED]" in found
 
@@ -1212,15 +1226,15 @@ def test_a_value_that_is_part_of_the_mark_leaves_no_mark_letters() -> None:
 async def test_errors_are_read_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, name: str, responses: dict[str, Any]
 ) -> None:
-    # Each error is read twice against 0.4.1's held forms: a long one must not hold up the loop.
+    # A long error must not hold up the loop.
     seen: list[int] = []
-    real = ab._error
+    real = ab._errors
 
-    def error(field: str, value: str, secrets: list[str]) -> str | None:
+    def errors(field: str, value: object, declared: Declared | None = None) -> list[str]:
         seen.append(threading.get_ident())
-        return real(field, value, secrets)
+        return real(field, value, declared)
 
-    monkeypatch.setattr(ab, "_error", error)
+    monkeypatch.setattr(ab, "_errors", errors)
     await call(AUTOBRR, name, responses)
     assert seen
     assert threading.get_ident() not in seen

@@ -13,76 +13,35 @@ from __future__ import annotations
 
 import random
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 
 import masking_autobrr
 import masking_kinds
+from autobrr_before import error_as_before
 
 from mcparr.kinds import autobrr as ab
 from mcparr.kinds.common import MESSAGE_LENGTH, text, unfenced
-from mcparr.safety.masker import Category, Declared, Literal
-from mcparr.safety.redact import HELD_MARK, REDACTED, REDACTED_HOST, shows_other
+from mcparr.safety.masker import Declared
+from mcparr.safety.redact import shows_other
 
 # --- autobrr ---------------------------------------------------------------------------------
 
-NICK_FIELDS = ("nick", "current_nick", "preferred_nick")
-ADDRESS_FIELDS = ("server", "bouncer_addr")
 
-
-def _flags(value: str, *, anywhere: bool, digits: bool) -> dict[str, bool]:
-    """What autobrr's own rule gives a network value: found anywhere from 4 characters; under 4,
-    as a word, and with digits after it (but not for a value of digits alone)."""
-    return {
-        "anywhere": anywhere and 4 <= len(value) < 8,
-        "digits_after": digits and len(value) < 4,
-    }
-
-
-def network_literals(
-    network: dict[str, Any], *, anywhere: bool = True, digits: bool = True
-) -> tuple[Literal, ...]:
-    """The values of one IRC network, as the autobrr kind will declare them: a category for each
-    field and, from the abilities, how each is found."""
-    found: list[Literal] = []
-
-    def add(value: object, category: Category) -> None:
-        if isinstance(value, str) and value.strip():
-            flags = _flags(value, anywhere=anywhere, digits=digits)
-            found.append(Literal(value, category, **flags))
-
-    for field in NICK_FIELDS:
-        add(network.get(field), Category.IRC_NICK)
-    for field in ADDRESS_FIELDS:
-        add(network.get(field), Category.ADDRESS)
-    add(network.get("pass"), Category.CREDENTIAL)
-    invite = network.get("invite_command")
-    if isinstance(invite, str):
-        for word in ab._INVITE_SPLIT.split(invite):
-            if word.casefold() not in ab._IRC_VERBS:
-                add(word, Category.CREDENTIAL)
-    auth, proxy = network.get("auth"), network.get("proxy")
-    if isinstance(auth, dict):
-        add(auth.get("account"), Category.IRC_NICK)
-        add(auth.get("password"), Category.CREDENTIAL)
-    if isinstance(proxy, dict):
-        add(proxy.get("addr"), Category.ADDRESS)
-        add(proxy.get("user"), Category.USER_NAME)
-        add(proxy.get("pass"), Category.CREDENTIAL)
-        add(proxy.get("name"), Category.ADDRESS)
-    return tuple(found)
-
-
-def host_pass(value: str) -> str:
-    """The kind's own pass: what looks like a host name, and the local part of an address at a
-    value already hidden, are replaced by markers. It runs on the masker's answer, in which a
-    marker stands where autobrr's own passes read a mark: a host name is read through one, as it
-    always was (``edge.[REDACTED].example`` is one host name)."""
-    marked = value.replace(REDACTED, HELD_MARK)
-    marked = ab._LOCAL_PART.sub(ab._LOCAL_PART_MASK, marked)
-    marked = ab._LOCAL_PART_ENCODED.sub(ab._LOCAL_PART_ENCODED_MASK, marked)
-    marked = marked.replace(REDACTED, HELD_MARK)
-    host = ab._HOST_MARKED if HELD_MARK in marked else ab._HOST
-    return host.sub(REDACTED_HOST, marked).replace(HELD_MARK, REDACTED)
+def ablated(network: dict[str, Any], *, anywhere: bool, digits: bool) -> Declared:
+    """The values of one IRC network as the kind declares them, with the rule for a value inside
+    a word (``anywhere``) or for digits after a value (``digits``) taken away where asked."""
+    found = ab._declared(network).literals
+    return Declared(
+        tuple(
+            replace(
+                lit,
+                anywhere=lit.anywhere and anywhere,
+                digits_after=lit.digits_after and digits,
+            )
+            for lit in found
+        )
+    )
 
 
 def autobrr_proto(
@@ -94,21 +53,23 @@ def autobrr_proto(
     anywhere: bool = True,
     digits: bool = True,
 ) -> str | None:
-    """The error as the shared masker gives it, with the abilities asked for."""
-    declared = Declared(network_literals(network, anywhere=anywhere, digits=digits))
+    """The error as the kind gives it, with the abilities asked for: the same call, and with an
+    ability off, what it would show without it."""
+    declared = ablated(network, anywhere=anywhere, digits=digits)
     return text(
         ab.KIND,
         field,
         value,
         max_length=MESSAGE_LENGTH,
         declared=declared,
-        then=host_pass if then else None,
+        then=ab._after(declared)(value) if then else None,
     )
 
 
 def autobrr_today(field: str, value: str, network: dict[str, Any]) -> str | None:
-    errors = ab._errors(field, [value], ab._secrets(network))
-    return errors[0] if errors else None
+    """What the kind gave before it moved (the 0.4.1 passes, kept in ``autobrr_before``)."""
+    values = sorted({lit.value for lit in ab._declared(network).literals})
+    return error_as_before(field, value, values)
 
 
 # --- what shows more -------------------------------------------------------------------------

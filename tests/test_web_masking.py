@@ -44,7 +44,7 @@ CAPS = capabilities(KINDS)
 # Two kinds that follow the settings in this build, and one that does not.
 MOVED = sorted(name for name, caps in CAPS.items() if caps.on_masker)
 assert "qbittorrent" in MOVED
-UNMOVED = "autobrr"
+UNMOVED = "shelfmark"
 assert not CAPS[UNMOVED].on_masker
 
 
@@ -110,12 +110,13 @@ async def test_a_service_lists_the_kinds_it_has_and_no_credential(site: Site) ->
 
 
 async def test_a_service_not_on_the_masker_says_so_and_has_no_rows(site: Site) -> None:
+    # Every service that has kinds has moved: the one that is not has no free text, so no kind.
     async with site.client() as c:
         body = await view(c)
-    sonarr = service(body, UNMOVED)
-    assert sonarr["on_masker"] is False
-    assert sonarr["values"] == []
-    assert sonarr["has_values"] is True
+    unmoved = service(body, UNMOVED)
+    assert unmoved["on_masker"] is False
+    assert unmoved["values"] == []
+    assert unmoved["has_values"] is False
 
 
 async def test_services_that_are_set_up_come_first(site: Site) -> None:

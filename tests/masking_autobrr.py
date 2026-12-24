@@ -21,6 +21,7 @@ import masking_kinds
 from masking_kinds import Answer, Row
 
 from mcparr.kinds import autobrr as ab
+from mcparr.safety.masker import Category, Declared
 from mcparr.safety.redact import holding
 
 KIND = "autobrr"
@@ -209,6 +210,16 @@ PUSHES = (
 )
 
 
+def secrets(*values: str) -> Declared:
+    """Network values as a test names them, with no field: each one a credential."""
+    return Declared(tuple(sorted({ab._literal(v, Category.CREDENTIAL) for v in values}, key=repr)))
+
+
+def read_errors(field: str, value: object, values: tuple[str, ...] | list[str] = ()) -> list[str]:
+    """The errors the kind returns for ``value``, read with the network values ``values``."""
+    return ab._errors(field, value, secrets(*values) if values else None)
+
+
 def _fill(template: str, net: dict[str, object]) -> str:
     auth = net["auth"]
     assert isinstance(auth, dict)
@@ -218,6 +229,41 @@ def _fill(template: str, net: dict[str, object]) -> str:
         account=auth["account"],
         password=auth["password"] or "x",
     )
+
+
+# What the shared masker hides that main did not, each with the reason (#333, step 7). A row is
+# listed in ``data/kinds_autobrr_changes.json`` with the first reason its parts hold.
+# An address at a network value: one marker for the whole address, not two beside an "@".
+_AT_VALUE = (
+    "{nick}@{host} disconnected",
+    "Registration timed out while authenticating {account}@{host}",
+)
+ADDRESS_AT_VALUE = frozenset(_fill(t, n) for t in _AT_VALUE for n in NETWORKS)
+# A host name a short network value is inside: the whole name, not the value alone.
+HOST_WITH_VALUE = frozenset({SHORT_VALUES[3]})
+# A held key written in a form main does not read.
+KEY_FORMS = frozenset(FORMS[2:5])
+# A short held word (a credential of four characters or more, or a user name) found in any case
+# and inside a word, as the masker finds it.
+SHORT_WORDS = frozenset(
+    {FORMS[8], REJECTIONS[9], RELEASES[5], "Plex IRC", "Movies 4K Freeleech"}
+    | {"Movies Torrents", "#Movies-HD", PUSHES[2][0], PUSHES[2][1], PUSHES[2][2]}
+)
+REASONS = {
+    "an address at a network value is masked whole": ADDRESS_AT_VALUE,
+    "a host name that holds a network value is masked whole": HOST_WITH_VALUE,
+    "a held key in a form main does not read": KEY_FORMS,
+    "a short held word, in any case and inside a word": SHORT_WORDS,
+}
+
+
+def why(row: Row) -> str | None:
+    """The reason the shared masker hides more of ``row`` than main did, or None."""
+    texts = [t for part in row for t in (part if isinstance(part, list) else [part])]
+    for reason, lines in REASONS.items():
+        if any(t in lines for t in texts):
+            return reason
+    return None
 
 
 def rows() -> list[Row]:
@@ -280,7 +326,7 @@ def answer(row: Row) -> Answer:
             return ab._filter({"name": text}, detail=False).name
         return ab._filter({"indexers": [{"name": text}]}, detail=False).indexers[0]
     if how == "channel name":
-        return ab._channel({"name": args[0]}, []).name
+        return ab._channel({"name": args[0]}).name
     if how == "push":
         action, client, rejection = args
         pushed = ab._push({"action": action, "client": client, "rejections": [rejection]})

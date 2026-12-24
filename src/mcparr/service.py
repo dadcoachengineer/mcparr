@@ -595,11 +595,6 @@ def _error_label(held: HeldSecrets, value: object) -> str:
     return _held_label(held, value, _for_assistant)
 
 
-# The kinds that still redact their own text with the redactor and keep their errors as they were
-# until they move (#333, steps 5 to 7): their errors are not masked by the masker.
-_REDACTOR_KINDS: Final = frozenset({"autobrr"})
-
-
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:
     params = ctx.session.client_params
     return _held_label(held, params.client_info.name if params is not None else "") or "unknown"
@@ -693,30 +688,22 @@ def _error_result(
     cause: str | None = None,
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
-    with ``held``, its values too (#134, #333). An error of one of :data:`_REDACTOR_KINDS` (the
-    ``kind`` of the tool that failed) is redacted as before. Where the call is numbered, an
+    with ``held``, its values too (#134, #333). Where the call is numbered, an
     address or an email in it is too, with the numbers of the call's results (#333).
 
     ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given. Where the masker hides the whole
-    of it (of a kind that has moved), the result keeps the tool's name, masked as any name is,
-    and then ``cause`` where MCParr wrote it itself and nothing of a client or an app is in it;
-    else the marker."""
-    if kind in _REDACTOR_KINDS:
-        if held is None:
-            answer = redact(message)
-        else:
-            answer = bounded(held, lambda using: redact(using.scrub(message)), REDACTED)
-    else:
-        with holding(held) if held is not None else nullcontext():
-            answer = _for_assistant(message, lines=True)
-            if answer == REDACTED and tool is not None:
-                name = (
-                    _held_label(held, tool, _for_assistant)
-                    if held is not None
-                    else _label(tool, _for_assistant)
-                )
-                if name:
-                    answer = f"{name}: {REDACTED if cause is None else cause}"
+    of it, the result keeps the tool's name, masked as any name is, and then ``cause`` where
+    MCParr wrote it itself and nothing of a client or an app is in it; else the marker."""
+    with holding(held) if held is not None else nullcontext():
+        answer = _for_assistant(message, lines=True)
+        if answer == REDACTED and tool is not None:
+            name = (
+                _held_label(held, tool, _for_assistant)
+                if held is not None
+                else _label(tool, _for_assistant)
+            )
+            if name:
+                answer = f"{name}: {REDACTED if cause is None else cause}"
     answer = marker_guard.attempt(
         "numbering an error",
         markers.mark_runs,

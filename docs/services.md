@@ -76,8 +76,8 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
   also a credential anywhere is masked whatever a setting says.
   With `email` shown, an address is shown whole, also where the part before its `@` happens to
   be the end of something longer that would be hidden.
-- `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks, NickServ
-  account, proxy user, invite bot).
+- `irc_nick`: autobrr, whose connection errors can hold the IRC values it read (nicks and NickServ
+  account).
 - **A kind is listed for a service if its results can hold it and the masker can find it
   there.** The masker finds a value in three ways: by its shape in any free text (`address`,
   `email`, and `file_path`, as step 4b does it, best effort); because MCParr holds it (`user_name`,
@@ -95,7 +95,7 @@ and `display_name` are shown, and a credential is never shown. The rule for a ki
 | Bazarr | `file_path` | a health issue's `object` field and a root folder's `path` field |
 | Plex, Tautulli, Seerr | `display_name` | the session user's `title` field (Plex), the `friendly_name` field of a session or a play (Tautulli), the request's `requestedBy.displayName` field (Seerr) |
 | qBittorrent | `tracker_name` | a torrent's tracker host field, and the host of each `tr=` of its magnet link |
-| autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the IRC nick, NickServ account, proxy user and invite bot fields of a network, which an error text builds from. `tracker_name`: the indexer name field. Not offered until autobrr moves (see below) |
+| autobrr | `irc_nick`, `tracker_name` | `irc_nick`: the nick, current nick, preferred nick and NickServ account of a network. `tracker_name`: the indexer name field. autobrr offers five kinds: those two and, as every service does, `address` (a network's server, bouncer address, and proxy name and address, and a host name in an error text, except one next to a value taken out), `email` (by its shape in an error text) and `user_name` (the proxy user). A password, a proxy password and an invite command are credentials, hidden whatever a setting says. |
 | Tdarr | `file_path` | a file's name field, cut from its path; report lines, by shape |
 | Calibre-Web | `file_path` | an ingest file's path inside the ingest folder |
 | Docker | `file_path` | a mount's destination field; container logs, by shape |
@@ -115,13 +115,15 @@ shown as any text is. A masked name is `[REDACTED]`, not numbered, so two masked
 result read the same: the tools that list them (`prowlarr_indexers`, `prowlarr_history`) also give
 each indexer's `id`.
 
-autobrr has not moved to the masker, so none of its kinds is offered and `config.yaml` entries for
-it are ignored. What its builder has to do: read each network's IRC values (nick, NickServ account,
-proxy user, invite bot) and each filter's and release's indexer name from the answer, call
-`shown.declare(ValueKind.IRC_NICK, ...)` and `shown.declare(ValueKind.TRACKER_NAME, ...)` with
-them before projecting, project every text through `text()` (so the declared values reach it), add
-a case for each kind to `tests/masking_names_cases.py` (the test fails until each kind a moved
-service offers has one), and add autobrr to the masker's kinds (`use_masker`).
+autobrr is on the masker. Each call declares the nicks (`irc_nick`) of the networks it reads and the
+indexer names (`tracker_name`) of the filters or releases, before it projects them. Each error is
+also read with every identifying value of its network, by the kind of the field it came from: the
+server, bouncer address and proxy name and address follow `address`, the proxy user follows
+`user_name`, the nick, current nick, preferred nick and NickServ account follow `irc_nick`, and the
+passwords and the invite command and its words are credentials, hidden whatever a setting says.
+Where two fields hold the same value, the kind that stays hidden decides. These values are found
+inside a word from four characters, and as a word with digits after it under four characters. A
+host name in an error text follows `address`, except one that stands next to a value taken out.
 
 Where the operator masks `file_path`, a path in free text is found by its shape and masked whole,
 names with spaces in them included. Found: an absolute POSIX path, a Windows drive path, a UNC path
@@ -150,10 +152,10 @@ A setting reaches the results and errors of the service's own tools. `stack_find
 whatever a service shows or hides in its own tools. The page says so.
 
 Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
-Manager, Docker, Tdarr and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr,
+Manager, autobrr, Docker, Tdarr and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr,
 Recyclarr, Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit
-Manage). The other (autobrr) masks every kind as it always did, and an entry for it in
-`config.yaml` is ignored (a line in the application log says so) until it moves.
+Manage). The others (FlareSolverr, MouseHole, Shelfmark, Threadfin) have no free text and no kinds,
+and an entry for them in `config.yaml` is ignored (a line in the application log says so).
 
 **What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
 ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
