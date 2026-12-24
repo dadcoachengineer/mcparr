@@ -305,6 +305,11 @@ class History(Paged):
     offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
+        if self.total is None and self.returned == 0 and self.offset > 0:
+            return (
+                f"{KIND} {self.instance}: nothing at offset {self.offset} (the list ends before "
+                "it, or no more events are newer than since)"
+            )
         seen = self.offset + self.returned
         count = f"more than {seen}" if self.total is None else str(self.total)
         lines = [

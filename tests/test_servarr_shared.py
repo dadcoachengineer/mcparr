@@ -13,8 +13,13 @@ from mcparr.kinds.servarr import (
     MAX_OFFSET,
     MAX_SCAN,
     SCAN_PAGE,
+    Disk,
     OffsetInput,
+    RootFolder,
     SinceInput,
+    Storage,
+    _holds,
+    _space,
     filtered_window,
     history_window,
     moment,
@@ -232,7 +237,7 @@ async def test_since_with_an_older_row_on_the_page_gives_an_exact_total() -> Non
     later, total = await history_window(
         App(_history(15)).fetch, 10, 5, since=since, holds=None, cannot_filter=NO
     )
-    assert (later, total) == ([], 10)
+    assert (later, total) == ([], None)  # not 10: the rows before the offset are not read
 
 
 async def test_since_on_a_page_that_reaches_the_end_gives_an_exact_total() -> None:
@@ -285,13 +290,22 @@ async def test_the_seam_of_two_pages_never_shows_a_row_twice() -> None:
     assert len(ids) == len(set(ids))
 
 
+def test_a_list_that_says_nothing_of_its_sort_is_read_by_its_own_dates() -> None:
+    ordered = [{"date": "2026-12-02"}, {"date": "2026-12-01"}, {"date": None}]
+    for answer in ({"records": ordered}, {"sortKey": 5, "sortDirection": None, "records": ordered}):
+        rows, _ = records_sorted(answer, "radarr", "main", key="date", direction="descending")
+        assert len(rows) == 3
+    rows, _ = records_sorted({"records": []}, "radarr", "main", key="date", direction="descending")
+    assert rows == []
+
+
 @pytest.mark.parametrize(
     "answer",
     [
         {"sortKey": "movieMetadata.sortTitle", "sortDirection": "descending", "records": []},
         {"sortKey": "date", "sortDirection": "ascending", "records": []},
-        {"records": []},
-        {"sortKey": 5, "sortDirection": None, "records": []},
+        {"sortKey": "date", "records": [{"date": "2026-12-01"}, {"date": "2026-12-02"}]},
+        {"records": [{"date": "2026-12-01"}, {"date": "2026-12-02"}]},
     ],
 )
 def test_a_list_that_did_not_come_newest_first_is_refused(answer: dict[str, Any]) -> None:
@@ -311,3 +325,141 @@ def test_a_list_that_came_newest_first_is_read() -> None:
         [{"id": 1}],
         9,
     )
+
+
+def _disk(number: int, percent: float | None = 50.0) -> Disk:
+    return Disk(
+        disk=number, mounts=1, paths=[f"/m{number}"], label=None, holds_root_folder=True,
+        size_bytes=100.0, used_bytes=50.0, free_bytes=50.0, percent_used=percent,
+        size="100 B", used="50 B", free="50 B",
+    )  # fmt: skip
+
+
+def _folder(
+    number: int, *, accessible: bool | None, free: str | None, disk: int | None
+) -> RootFolder:
+    return RootFolder(
+        id=number, path=f"/f{number}", accessible=accessible,
+        free_bytes=None if free is None else 5.0, free=free, disk=disk,
+    )  # fmt: skip
+
+
+_OK = {"accessible": True, "free": "5 B"}
+_DOWN = {"accessible": False, "free": None}
+_SILENT = {"accessible": None, "free": None}
+NOT_KNOWN = "not accessible, or no answer in time"
+
+
+@pytest.mark.parametrize(
+    ("disks", "folders", "must_lead", "must_not"),
+    [
+        # no root folder
+        (
+            [],
+            [],
+            ["no root folder is listed", "no disks listed"],
+            ["holds the media"],
+        ),
+        ([_disk(1)], [], ["no root folder is listed", "media is not known"], ["which holds"]),
+        # on a listed disk, accessible
+        (
+            [_disk(1)],
+            [_folder(1, disk=1, **_OK)],
+            ["50.0% used on disk 1, which holds"],
+            ["not known"],
+        ),
+        # on an unlisted disk
+        (
+            [_disk(1)],
+            [_folder(1, disk=None, **_OK)],
+            ["root folder 1 has 5 B free, its size is not known"],
+            ["which holds the media"],
+        ),
+        (
+            [],
+            [_folder(1, disk=None, **_OK)],
+            ["root folder 1 has 5 B free, its size is not known"],
+            ["no disks listed"],
+        ),
+        # none accessible: said before any figure, on a listed disk or not
+        (
+            [_disk(1)],
+            [_folder(1, disk=None, **_DOWN)],
+            [NOT_KNOWN, "media is not known"],
+            ["which holds"],
+        ),
+        (
+            [_disk(1)],
+            [_folder(1, disk=1, **_DOWN)],
+            [NOT_KNOWN, "media is not known"],
+            ["which holds"],
+        ),
+        ([], [_folder(1, disk=None, **_DOWN)], [NOT_KNOWN, "no disks listed"], ["% used"]),
+        # a free space that is not reported
+        (
+            [_disk(1)],
+            [_folder(1, disk=None, **_SILENT)],
+            ["no free space reported"],
+            ["which holds"],
+        ),
+        # some accessible
+        (
+            [_disk(1), _disk(2)],
+            [_folder(1, disk=1, **_OK), _folder(2, disk=None, **_DOWN)],
+            [NOT_KNOWN, "50.0% used on disk 1, which holds"],
+            [],
+        ),
+        (
+            [_disk(1)],
+            [_folder(1, disk=None, **_OK), _folder(2, disk=None, **_DOWN)],
+            [NOT_KNOWN, "root folder 1 has 5 B free"],
+            [],
+        ),
+    ],
+)
+def test_the_first_line_says_what_is_not_known_of_the_media_before_any_figure(
+    disks: list[Disk], folders: list[RootFolder], must_lead: list[str], must_not: list[str]
+) -> None:
+    storage = Storage(
+        instance="main", disks=disks, root_folders=folders, truncated=False, note="elsewhere"
+    )
+    first = storage.text().splitlines()[0]
+    for phrase in must_lead:
+        assert phrase in first, (phrase, first)
+    for phrase in must_not:
+        assert phrase not in first, (phrase, first)
+    unknown = [f for f in folders if f.accessible is False or f.free is None]
+    if unknown or not folders:
+        figure = first.find("% used")
+        said = min(
+            (
+                first.find(w)
+                for w in (NOT_KNOWN, "no free space reported", "no root folder")
+                if w in first
+            ),
+            default=-1,
+        )
+        assert said != -1
+        assert figure == -1 or said < figure
+
+
+def test_a_path_is_inside_a_mount_only_at_a_separator() -> None:
+    assert _holds("/tv", "/tv/shows")
+    assert _holds("/tv", "/tv")
+    assert not _holds("/tv", "/tv2")
+    assert not _holds("/tv", "/TV/shows")  # elsewhere, the case counts
+
+
+def test_windows_paths_ignore_case_and_take_either_slash() -> None:
+    assert _holds("D:\\", "d:\\TV")
+    assert _holds("D:\\", "d:/tv/shows")
+    assert _holds("d:\\media", "D:/Media/TV")
+    assert _holds("\\\\nas\\tv", "\\\\NAS\\TV\\shows")
+    assert not _holds("D:\\TV", "D:\\TV2")
+    assert not _holds("D:\\", "E:\\TV")
+
+
+def test_a_percent_used_is_never_past_100() -> None:
+    assert _space(100, -50)["percent_used"] == 100.0
+    assert _space(100, 150)["percent_used"] == 0.0
+    assert _space(100, 40)["percent_used"] == 60.0

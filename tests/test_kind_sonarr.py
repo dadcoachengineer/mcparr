@@ -724,11 +724,12 @@ async def test_since_drops_older_rows_and_the_total_is_exact_when_the_page_reach
     data = output.model_dump()
     assert [i["date"][:10] for i in data["items"]] == [f"2026-12-{d}" for d in (20, 19, 18, 17, 16)]
     assert (data["total"], data["truncated"]) == (5, False)
-    # The next page starts past them all: nothing, and the same total.
+    # A page past every match counts nothing: the rows before it were not read, so no total.
     later, _ = await call(
         SONARR, "sonarr_history", answers, {"since": "2026-12-16", "limit": 5, "offset": 10}
     )
-    assert (later.model_dump()["total"], later.model_dump()["items"]) == (10, [])
+    assert (later.model_dump()["total"], later.model_dump()["items"]) == (None, [])
+    assert "nothing at offset 10" in later.text()
 
 
 async def test_since_with_a_full_page_of_newer_rows_does_not_count() -> None:
@@ -805,7 +806,10 @@ async def test_mounts_of_one_file_system_are_one_disk_and_the_media_disk_leads()
     assert disks[3]["used_bytes"] == 0.0
     assert disks[1]["size_bytes"] == 0.0
     lines = output.text().splitlines()
-    assert lines[0].startswith("main: 60.0% used on disk 2, which holds the media")
+    assert lines[0].startswith(
+        "main: root folder 2: not accessible, or no answer in time; "
+        "60.0% used on disk 2, which holds the media"
+    )
     assert any("2 folders on one file system" in line for line in lines)
 
 
@@ -874,7 +878,10 @@ async def test_the_media_on_a_share_that_is_90_percent_full_is_what_sonarr_can_s
 async def test_the_fullest_disk_leads_when_there_is_no_root_folder() -> None:
     answers = {"/api/v3/diskspace": DISKSPACE[:3], "/api/v3/rootfolder": []}
     output, _ = await call(SONARR, "sonarr_storage", answers)
-    assert output.text().splitlines()[0] == "main: the fullest disk is 60.0% used (disk 2)"
+    assert output.text().splitlines()[0] == (
+        "main: no root folder is listed; the disk that holds the media is not known; "
+        "the fullest disk is 60.0% used (disk 2)"
+    )
 
 
 async def test_the_lists_of_disks_and_root_folders_are_cut_and_say_so() -> None:
@@ -914,3 +921,55 @@ async def test_an_empty_missing_list_says_it_may_be_a_filter_or_nothing_missing(
     assert "(none match, or nothing is missing)" in output.text().splitlines()[0]
     filtered, _ = await call(SONARR, "sonarr_missing", answers, {"title": "nothing like it"})
     assert "(none match, or nothing is missing)" in filtered.text().splitlines()[0]
+
+
+async def test_a_root_folder_with_no_free_space_is_never_put_on_the_system_disk() -> None:
+    # Overlay at 50%, the media share not accessible: the first line must not read as if the
+    # overlay held the media.
+    answers = {
+        "/api/v3/diskspace": [{"path": "/", "freeSpace": 50, "totalSpace": 100}],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/tv", "accessible": False, "freeSpace": None}],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    assert data["root_folders"][0]["disk"] is None
+    assert data["disks"][0]["holds_root_folder"] is False
+    first = output.text().splitlines()[0]
+    assert first.startswith("main: root folder 1: not accessible, or no answer in time; ")
+    assert first.index("not accessible") < first.index("50.0%")
+    assert "which holds the media" not in first
+
+
+async def test_root_folders_beyond_the_limit_are_cut_and_say_so_with_few_disks() -> None:
+    folders = [{"id": n, "path": f"/tv/{n}", "accessible": True, "freeSpace": 5} for n in range(65)]
+    answers = {
+        "/api/v3/diskspace": [{"path": "/tv", "freeSpace": 5, "totalSpace": 100}],
+        "/api/v3/rootfolder": folders,
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    assert (len(data["disks"]), len(data["root_folders"]), data["truncated"]) == (1, 64, True)
+
+
+async def test_a_root_folder_beside_a_longer_name_is_not_inside_it() -> None:
+    answers = {
+        "/api/v3/diskspace": [
+            {"path": "/tv", "freeSpace": 10, "totalSpace": 100},
+            {"path": "/tv2", "freeSpace": 90, "totalSpace": 100},
+        ],
+        "/api/v3/rootfolder": [
+            {"id": 1, "path": "/tv2/shows", "accessible": True, "freeSpace": 90}
+        ],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    on = {
+        d["paths"][0].replace("<</>>", "").split(">>")[-1]: d["holds_root_folder"]
+        for d in data["disks"]
+    }
+    assert on == {"/tv": False, "/tv2": True}
+    # A path that only starts with the mount's name is not inside it.
+    answers["/api/v3/rootfolder"] = [{"id": 1, "path": "/tv2", "accessible": True, "freeSpace": 90}]
+    answers["/api/v3/diskspace"] = answers["/api/v3/diskspace"][:1]
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    assert output.model_dump()["root_folders"][0]["disk"] is None

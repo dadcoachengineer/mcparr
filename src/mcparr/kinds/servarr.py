@@ -8,6 +8,8 @@ reports build information and ``/health`` the results of the app's last health c
 
 from __future__ import annotations
 
+import itertools
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
@@ -227,12 +229,18 @@ def records_sorted(
     saying so only in its answer, and a list read as newest first must be one."""
     page = as_dict(value, kind, instance)
     got_key, got_direction = page.get("sortKey"), page.get("sortDirection")
-    if (
-        not isinstance(got_key, str)
-        or not isinstance(got_direction, str)
-        or got_key.casefold() != key.casefold()
-        or got_direction.casefold() != direction.casefold()
-    ):
+    stated = isinstance(got_key, str) and isinstance(got_direction, str)
+    if stated:
+        ordered = (
+            got_key.casefold() == key.casefold()  # type: ignore[union-attr]
+            and got_direction.casefold() == direction.casefold()  # type: ignore[union-attr]
+        )
+    else:
+        # An answer that does not say how it is sorted: only a list the rows' own dates show
+        # to be out of order is refused.
+        dates = [d for row in records(page, kind, instance)[0] if (d := moment(row.get(key)))]
+        ordered = all(a >= b for a, b in itertools.pairwise(dates))
+    if not ordered:
         raise UnexpectedAnswer(
             f"{kind} instance {instance!r}: the list did not come sorted by {key}, {direction}, "
             "so it is not read as newest first"
@@ -333,6 +341,10 @@ async def history_window(
             older = True
             break
         kept.append(row)
+    if not kept and offset > 0:
+        # Nothing to count from: rows before this offset are not read, and the list may end
+        # before it or hold fewer matches than it.
+        return kept, None
     if older or offset + len(rows) >= total:
         return kept, offset + len(kept)
     return kept, None
@@ -426,10 +438,21 @@ class Storage(ToolOutput):
             f"{d.free or '?'} free of {d.size or '?'}"
         )
 
-    def text(self) -> str:
-        media = [d for d in self.disks if d.holds_root_folder]
-        loose = [r for r in self.root_folders if r.disk is None and r.free is not None]
-        parts: list[str] = []
+    def _unknown(self, r: RootFolder) -> str | None:
+        """What is not known of a root folder's place, or None when its free space is read."""
+        if r.accessible is False:
+            return f"root folder {r.id}: not accessible, or no answer in time"
+        if r.free is None:
+            return f"root folder {r.id}: no free space reported"
+        return None
+
+    def first_line(self) -> str:
+        """Whatever is not known of where the media is comes first, before any figure."""
+        parts: list[str] = [u for r in self.root_folders if (u := self._unknown(r)) is not None]
+        known = [r for r in self.root_folders if self._unknown(r) is None]
+        on_disks = {r.disk for r in known if r.disk is not None}
+        media = [d for d in self.disks if d.disk in on_disks]
+        loose = [r for r in known if r.disk is None]
         for d in media:
             parts.append(
                 f"{self._percent(d)} used on disk {d.disk}, which holds the media: "
@@ -437,10 +460,21 @@ class Storage(ToolOutput):
             )
         for r in loose:
             parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
-        if not parts and self.disks:
-            top = self.disks[0]
-            parts.append(f"the fullest disk is {self._percent(top)} used (disk {top.disk})")
-        lines = [f"{self.instance}: " + "; ".join(parts or ["no disks listed"])]
+        if not media and not loose:
+            none = "no root folder is listed; " if not self.root_folders else ""
+            if self.disks:
+                top = self.disks[0]
+                parts.append(
+                    f"{none}the disk that holds the media is not known; the fullest disk is "
+                    f"{self._percent(top)} used (disk {top.disk})"
+                )
+            else:
+                parts.append(f"{none}no disks listed")
+        return f"{self.instance}: " + "; ".join(parts)
+
+    def text(self) -> str:
+        loose = [r for r in self.root_folders if r.disk is None and r.free is not None]
+        lines = [self.first_line()]
         if loose and self.note:
             lines.append(self.note)
         lines.append(
@@ -462,14 +496,20 @@ class Storage(ToolOutput):
         return "\n".join(lines)
 
 
+_WINDOWS: Final = re.compile(r"^(?:[A-Za-z]:[\\/]|[A-Za-z]:$|\\\\)")
+
+
 def _folder(path: str) -> str:
     """``path`` with one kind of separator and none at its end, its case as it is."""
     return path.replace("\\", "/").rstrip("/")
 
 
 def _holds(mount: str, path: str) -> bool:
-    """Whether ``path`` is the mount point or inside it, at a separator."""
+    """Whether ``path`` is the mount point or inside it, at a separator. A Windows path (a drive
+    letter or a share) is compared without regard to case; any other, with it."""
     root, folder = _folder(mount), _folder(path)
+    if _WINDOWS.match(mount) or _WINDOWS.match(path):
+        root, folder = root.casefold(), folder.casefold()
     return folder == root or folder.startswith(root + "/")
 
 
@@ -509,7 +549,7 @@ async def read_storage(
                     best = candidate if best is None or candidate[0] > best[0] else best
         if best is not None and best[2] == "":
             held = number(groups[best[1]][0].get("freeSpace"))
-            if free is not None and held != free:
+            if free is None or held != free:
                 best = None
         roots.append((entry, None if best is None else best[1]))
     holding = {index for _, index in roots if index is not None}
