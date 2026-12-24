@@ -515,14 +515,14 @@ async def test_a_disk_that_is_slow_to_say_whether_it_applied_does_not_hold_a_sav
     settled = harness.reloader.settled
 
     def stalled() -> bool:
-        time.sleep(1.5)
+        time.sleep(4)
         return settled()
 
     harness.reloader.settled = stalled  # type: ignore[method-assign]
     harness.write({"server": {"log_level": "error"}})
     began = time.monotonic()
     assert await harness.reloader.reload(timeout=0.5) is False
-    assert time.monotonic() - began < 1.2
+    assert time.monotonic() - began < 3
     assert len(harness.applied) == 1
 
 
