@@ -18,6 +18,15 @@ heading to the next, as the notes of that version's GitHub Release.
   none. The new request is `GET /api/v3/episode` with `includeEpisodeFile=true`, which reads stored
   rows only (Sonarr's source is cited in `docs/services.md`). Answers without the new arguments are
   as before, plus the new fields.
+- **Follow a title from Tracearr or Seerr to the media server
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 3):** `tracearr_history`,
+  `tracearr_streams` and `seerr_requests` give the media server's own id of the title (a Plex rating
+  key, or a Jellyfin or Emby item id), and `plex_item`, `jellyfin_item` or `emby_item` takes it as it
+  is: `plex_item` and `plex_collection` now accept a rating key as a number or as text. Tracearr's
+  tools also give `server_id`, the same as `tracearr_status`, and `tracearr_history` can be asked for
+  one item by `rating_key` and `server_id`, which finds a play Tracearr could not match to a title.
+  `seerr_requests` can be asked for one title by `tmdb_id`; Seerr cannot filter by it, so MCParr
+  searches the newest 250 requests and says how many it searched. Fields added; none removed.
 - **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
   and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
   sends only these reads with the API key in the request body, and no link, key or password of a
