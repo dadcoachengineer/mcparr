@@ -43,7 +43,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
@@ -54,6 +54,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    RatingKeyNumber,
     TitleIds,
     as_dict,
     as_list,
@@ -440,8 +441,16 @@ async def recent(context: ToolContext, arguments: RecentInput) -> Recent:
 # --- plex_item -----------------------------------------------------------------------------------
 
 
+RatingKey = RatingKeyNumber | Annotated[str, Field(pattern=r"^[1-9][0-9]{0,8}$", max_length=9)]
+"""A rating key as a whole number, or as text of digits, which is how Seerr and Tracearr give it:
+the value of one app is passed to ``plex_item`` as it is."""
+
+
 class ItemInput(InstanceInput):
-    rating_key: int = Field(ge=1, le=999_999_999, description="The item's id (its rating key)")
+    rating_key: RatingKey = Field(
+        description="The item's id (its rating key), as a number or as text of digits, as "
+        "Seerr's rating_key and Tracearr's rating_key give it"
+    )
 
 
 class MediaVersion(ToolItem):
@@ -527,7 +536,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        answer = await get_json(client, "item", path={"item": arguments.rating_key})
+        answer = await get_json(client, "item", path={"item": int(arguments.rating_key)})
         metadata = _items(_container(answer, instance), "Metadata", instance)
         if not metadata:
             raise NotFound(f"{KIND} instance {instance!r}: no item with that rating key")
@@ -647,8 +656,8 @@ async def collections(context: ToolContext, arguments: CollectionsInput) -> Coll
 
 
 class CollectionInput(PagedInput):
-    rating_key: int = Field(
-        ge=1, le=999_999_999, description="The collection's id (from plex_collections)"
+    rating_key: RatingKey = Field(
+        description="The collection's id (from plex_collections), as a number or as text of digits"
     )
 
 
@@ -677,7 +686,7 @@ async def collection(context: ToolContext, arguments: CollectionInput) -> Collec
         answer = await get_json(
             client,
             "collection_items",
-            path={"collection": arguments.rating_key},
+            path={"collection": int(arguments.rating_key)},
             query={"X-Plex-Container-Size": arguments.limit},
         )
     finally:
@@ -688,7 +697,7 @@ async def collection(context: ToolContext, arguments: CollectionInput) -> Collec
     total = _page(container, metadata, len(members))
     return CollectionItems(
         instance=instance,
-        rating_key=arguments.rating_key,
+        rating_key=int(arguments.rating_key),
         total=total,
         returned=len(members),
         truncated=total > len(members),
@@ -817,7 +826,9 @@ TOOLS: Final = (
         description=(
             "One Plex item by rating key: its title, type, GUID, external ids, its library's "
             "agent, whether it is matched (read from the GUID's scheme, a heuristic), and when it "
-            "was added. Read from Plex's database without a refresh; no file paths."
+            "was added. Read from Plex's database without a refresh; no file paths. An id belongs "
+            "to its own server: another Plex server's rating key, or a Jellyfin or Emby id, can be "
+            "another title or none."
         ),
         service=KIND,
         input_model=ItemInput,

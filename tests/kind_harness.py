@@ -164,6 +164,7 @@ class FakeContext(ToolContext):
             BASE_URL,
             self._kind.narrowed(self._tool.requests),
             headers=self._kind.headers(credentials),
+            body_credentials=self._kind.body_credentials(credentials),
             max_response_bytes=self._kind.max_response_bytes,
             transport=httpx.MockTransport(self._handle),
             login=login,

@@ -109,12 +109,34 @@ class HttpApp:
             yield
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._other(scope, receive, send)
+            return
+        started = False
+
+        async def tracked(message: MutableMapping[str, Any]) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self._request(scope, receive, tracked)
+        except anyio.get_cancelled_exc_class():
+            # Cancelled from outside: uvicorn gives up on a request still open when a stop's time
+            # for it is up. Said as "going away", not left to be answered 500 as a failure of the
+            # server (#492). Any other exception is not caught here and stays what it was.
+            if not started:
+                with anyio.CancelScope(shield=True):
+                    await _respond(send, 503, "MCParr is stopping\n", _CLOSE)
+            raise
+
+    async def _other(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
             await self._lifespan(receive, send)
             return
-        if scope["type"] != "http":
-            await send({"type": "websocket.close", "code": 1008})
-            return
+        await send({"type": "websocket.close", "code": 1008})
+
+    async def _request(self, scope: Scope, receive: Receive, send: Send) -> None:
         refusal = self._gate(scope)
         if refusal is None:
             runtime = self._runtime()

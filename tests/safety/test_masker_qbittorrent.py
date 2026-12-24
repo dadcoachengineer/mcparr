@@ -398,7 +398,10 @@ async def test_categories_are_masked_with_nothing_declared() -> None:
         output, _ = await call(
             QBITTORRENT,
             "qbittorrent_categories",
-            {CATEGORIES: {"tv": {}, "xpw12y": {}, "ab": {}, "xaby": {}}},
+            {
+                CATEGORIES: {"tv": {}, "xpw12y": {}, "ab": {}, "xaby": {}},
+                "/api/v2/torrents/info": [],
+            },
         )
     assert isinstance(output, Categories)
     assert output.categories == [

@@ -4,6 +4,8 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 
 - Sonarr and Radarr: their own library (``GET /api/v3/series``, ``/api/v3/movie``), matched here
   as ``sonarr_item`` and ``radarr_item`` match it, never their lookup, which asks TVDB or TMDB.
+- Lidarr: its own library (``GET /api/v1/artist``), matched here as ``lidarr_item`` matches it
+  (an artist's name and sort name), never its lookup, which asks a metadata provider.
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
 - Jellyfin and Emby: their own title search (``GET /Items`` with ``searchTerm``) over movies, shows
   and albums, each title checked again here.
@@ -29,6 +31,7 @@ from mcparr.kinds import (
     calibreweb,
     emby,
     jellyfin,
+    lidarr,
     openaudible,
     plex,
     radarr,
@@ -36,7 +39,17 @@ from mcparr.kinds import (
     sonarr,
 )
 from mcparr.kinds import mediabrowser as mb
-from mcparr.kinds.common import ImdbId, TitleIds, TmdbId, TvdbId, fold, imdb_id, number_id
+from mcparr.kinds.common import (
+    ImdbId,
+    MusicBrainzId,
+    TitleIds,
+    TmdbId,
+    TvdbId,
+    fold,
+    imdb_id,
+    musicbrainz_id,
+    number_id,
+)
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import REDACTED
@@ -60,6 +73,7 @@ MAX_PER_INSTANCE: Final = 10
 READS: Final = (
     ("sonarr", ("library",)),
     ("radarr", ("library",)),
+    ("lidarr", ("library",)),
     ("plex", ("sections", "titles", "albums")),
     ("jellyfin", ("titles",)),
     ("emby", ("titles",)),
@@ -93,14 +107,24 @@ class FindInput(ToolInput):
 # The kinds stack_find reads: fixed values, so a held value equal to one is not cleaned out of
 # them, as an instance's name is not.
 type Service = Literal[
-    "sonarr", "radarr", "plex", "jellyfin", "emby", "calibreweb", "readmeabook", "openaudible"
+    "sonarr",
+    "radarr",
+    "lidarr",
+    "plex",
+    "jellyfin",
+    "emby",
+    "calibreweb",
+    "readmeabook",
+    "openaudible",
 ]
 
 
 class Match(ToolItem):
     service: Service
     instance: str
-    type: str | None = Field(description="series, movie, show, album, book, audiobook or request")
+    type: str | None = Field(
+        description="series, movie, artist, show, album, book, audiobook or request"
+    )
     id: str | None = Field(description="The service's own id, as its item tool takes it")
     title: str | None
     year: int | None
@@ -115,6 +139,7 @@ class Match(ToolItem):
     tmdb_id: TmdbId = None
     tvdb_id: TvdbId = None
     imdb_id: ImdbId = None
+    musicbrainz_id: MusicBrainzId = None
     asin: str | None = Field(
         default=None,
         description="The book's Audible ASIN, from ReadMeABook's stored request or OpenAudible's "
@@ -168,7 +193,12 @@ def _year(date: str | None) -> int | None:
 
 def _ids(found: TitleIds) -> dict[str, Any]:
     """The ids of an item the media server or Plex answered with, as the match takes them."""
-    return {"tmdb_id": found.tmdb_id, "tvdb_id": found.tvdb_id, "imdb_id": found.imdb_id}
+    return {
+        "tmdb_id": found.tmdb_id,
+        "tvdb_id": found.tvdb_id,
+        "imdb_id": found.imdb_id,
+        "musicbrainz_id": found.musicbrainz_id,
+    }
 
 
 async def _sonarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
@@ -214,6 +244,30 @@ async def _radarr(context: ToolContext, instance: str, wanted: str, limit: int) 
         )
         for m in found.items[:limit]
     ]
+    return matches, found.total > len(matches)
+
+
+async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+    found = await lidarr.item(context, lidarr.ItemInput(instance=instance, name=wanted))
+    matches = []
+    for a in found.items[:limit]:
+        counted = (
+            f", {a.tracks_with_files} of {a.tracks} tracks with files"
+            if a.tracks is not None and a.tracks_with_files is not None
+            else ""
+        )
+        matches.append(
+            Match(
+                service="lidarr",
+                instance=instance,
+                type="artist",
+                id=_id(a.id),
+                title=a.name,
+                year=None,
+                detail=f"{a.status or 'status unknown'}{counted}",
+                musicbrainz_id=musicbrainz_id(a.foreign_artist_id),
+            )
+        )
     return matches, found.total > len(matches)
 
 
@@ -331,6 +385,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
 FINDERS: Final[Sequence[tuple[Service, Finder]]] = (
     ("sonarr", _sonarr),
     ("radarr", _radarr),
+    ("lidarr", _lidarr),
     ("plex", _plex),
     ("jellyfin", _media_server("jellyfin", jellyfin.find_titles)),
     ("emby", _media_server("emby", emby.find_titles)),
@@ -412,7 +467,8 @@ STACK_FIND: Final = ToolSpec(
     name="stack_find",
     title="Find a title",
     description=(
-        "A title across the stack's stored data: Sonarr's and Radarr's libraries, Plex's movie, "
+        "A title across the stack's stored data: Sonarr's, Radarr's and Lidarr's libraries (an "
+        "artist by name), Plex's movie, "
         "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
         "title search, "
         "Calibre-Web's own catalogue "

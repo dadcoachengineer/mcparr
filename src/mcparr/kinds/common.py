@@ -18,6 +18,7 @@ from typing import Annotated, Any, Final
 
 import anyio.from_thread
 import anyio.to_thread
+import httpx
 from pydantic import Field
 
 from mcparr.outbound.client import Response, ServiceClient
@@ -61,6 +62,8 @@ MAX_LIMIT: Final = 500
 InstanceName = Annotated[
     str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$", max_length=32, description="Instance name")
 ]
+RatingKeyNumber = Annotated[int, Field(ge=1, le=999_999_999)]
+"""The number form of a media server's item id, shared by ``plex_item`` and ``tracearr_history``."""
 Limit = Annotated[
     int, Field(ge=1, le=MAX_LIMIT, description=f"Most items to return (1 to {MAX_LIMIT})")
 ]
@@ -110,6 +113,24 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
 
 
+async def get_response_json(
+    client: ServiceClient,
+    rule: str,
+    *,
+    path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
+    body: Mapping[str, Scalar] | None = None,
+) -> tuple[Any, httpx.Headers]:
+    """Send ``rule``; the answer parsed as JSON, and its headers."""
+    response: Response = await client.send(rule, path=path, query=query, body=body)
+    try:
+        return json.loads(response.content), response.headers
+    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
+        raise UnexpectedAnswer(
+            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
+        ) from None
+
+
 async def get_json(
     client: ServiceClient,
     rule: str,
@@ -119,13 +140,7 @@ async def get_json(
     body: Mapping[str, Scalar] | None = None,
 ) -> Any:
     """Send ``rule`` and parse the answer as JSON."""
-    response: Response = await client.send(rule, path=path, query=query, body=body)
-    try:
-        return json.loads(response.content)
-    except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
-        raise UnexpectedAnswer(
-            f"{client.kind} instance {client.instance!r}: the answer is not JSON"
-        ) from None
+    return (await get_response_json(client, rule, path=path, query=query, body=body))[0]
 
 
 async def read(
@@ -151,12 +166,13 @@ async def read_each(
     on_element: Callable[[Any], None],
     *,
     path: Mapping[str, ArgValue] | None = None,
+    query: Mapping[str, Scalar] | None = None,
 ) -> None:
     """Send one request whose answer is a JSON array, and pass each element to ``on_element`` as
     it arrives, keeping none of them (:meth:`ServiceClient.send_each`)."""
     client = context.client(instance)
     try:
-        await client.send_each(rule, on_element, path=path)
+        await client.send_each(rule, on_element, path=path, query=query)
     finally:
         await client.aclose()
 
@@ -432,6 +448,20 @@ def word(value: object, *, max_length: int = 40, identifier: bool = False) -> st
     return plain if plain is None or identifier else mask_held(plain)
 
 
+_ITEM_KEY: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def library_item_key(value: object) -> str | None:
+    """A media server's id for an item (a Plex rating key, a Jellyfin or Emby item id) as another
+    app wrote it: text of letters, digits, ``-`` and ``_``, or a whole number, given as the text
+    an item tool takes. An id is not secret, and a client passes it back as it is."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**53:
+        return str(value)
+    if isinstance(value, str) and _ITEM_KEY.fullmatch(value):
+        return value
+    return None
+
+
 def whole(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
@@ -480,10 +510,12 @@ def when(value: object) -> str | None:
 
 # The forms an id has where an app writes it. They are checked, never trusted: an app's text that
 # is not one of these is left out, so no free text comes out as an id. A TMDB or TVDB id is a whole
-# number, an IMDB id is ``tt`` and digits, an Audible ASIN is ten capital letters and digits.
+# number, an IMDB id is ``tt`` and digits, an Audible ASIN is ten capital letters and digits, and
+# a MusicBrainz id is a lower-case UUID.
 _NUMBER_ID: Final = re.compile(r"[1-9][0-9]{0,9}")
 _IMDB_ID: Final = re.compile(r"tt[0-9]{1,10}")
 _ASIN: Final = re.compile(r"[0-9A-Z]{10}")
+_MBID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_NUMBER_ID: Final = 2_000_000_000
 
 
@@ -503,6 +535,11 @@ def number_id(value: object) -> int | None:
 def imdb_id(value: object) -> str | None:
     """An IMDB id: ``tt`` and one to ten digits."""
     return value if isinstance(value, str) and _IMDB_ID.fullmatch(value) else None
+
+
+def musicbrainz_id(value: object) -> str | None:
+    """A MusicBrainz id: a UUID in lower case, with its dashes."""
+    return value if isinstance(value, str) and _MBID.fullmatch(value) else None
 
 
 def asin(value: object) -> str | None:
@@ -527,6 +564,15 @@ ImdbId = Annotated[
 ]
 
 
+MusicBrainzId = Annotated[
+    str | None,
+    Field(
+        description="The MusicBrainz id (a UUID) of an artist, null where the app stores none "
+        "(or none of that form)"
+    ),
+]
+
+
 class TitleIds(ToolItem):
     """The ids a title has in the databases the apps share, where the app stores them. Each is
     checked for its form (:func:`number_id`, :func:`imdb_id`) and is null where the app has none
@@ -535,11 +581,19 @@ class TitleIds(ToolItem):
     tmdb_id: TmdbId = None
     tvdb_id: TvdbId = None
     imdb_id: ImdbId = None
+    musicbrainz_id: MusicBrainzId = None
 
 
-def title_ids(tmdb: object = None, tvdb: object = None, imdb: object = None) -> TitleIds:
+def title_ids(
+    tmdb: object = None, tvdb: object = None, imdb: object = None, musicbrainz: object = None
+) -> TitleIds:
     """The ids of a title as an app stores them, each one only if it has its form."""
-    return TitleIds(tmdb_id=number_id(tmdb), tvdb_id=number_id(tvdb), imdb_id=imdb_id(imdb))
+    return TitleIds(
+        tmdb_id=number_id(tmdb),
+        tvdb_id=number_id(tvdb),
+        imdb_id=imdb_id(imdb),
+        musicbrainz_id=musicbrainz_id(musicbrainz),
+    )
 
 
 def ids_from_provider(provided: object) -> TitleIds:

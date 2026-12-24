@@ -7,7 +7,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped
+from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -571,10 +571,46 @@ async def test_external_ids_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None
     assert output.external_ids == ["imdb://tt0000001", "tmdb://12345"]
 
 
-@pytest.mark.parametrize("rating_key", [0, -1, "4348/refresh", "4348,4349", 1_000_000_000, None])
+@pytest.mark.parametrize(
+    "rating_key",
+    [
+        0,
+        -1,
+        "4348/refresh",
+        "4348,4349",
+        1_000_000_000,
+        None,
+        "0",
+        "04348",
+        "",
+        " 4348",
+        "4348 ",
+        "4348\n",
+        "1000000000",
+        "4348.0",
+        "1e3",
+        "\u0664\u0663",
+        True,
+        4348.5,
+    ],
+)
 async def test_the_rating_key_is_a_whole_number(rating_key: object) -> None:
     with pytest.raises(ValidationError):
         await call(PLEX, "plex_item", answers(), {"rating_key": rating_key})
+    with pytest.raises(ValidationError):
+        await call(PLEX, "plex_collection", answers(), {"rating_key": rating_key})
+
+
+async def test_the_rating_key_may_be_the_number_or_its_text_as_other_apps_give_it() -> None:
+    for given in (4348, "4348"):
+        output, context = await call(PLEX, "plex_item", answers(), {"rating_key": given})
+        assert isinstance(output, px.ItemDetail)
+        assert context.sent[0].url.path == "/library/metadata/4348"
+    for given in (9001, "9001"):
+        members, context = await call(PLEX, "plex_collection", answers(), {"rating_key": given})
+        assert isinstance(members, px.CollectionItems)
+        assert members.rating_key == 9001
+        assert context.sent[0].url.path == "/library/collections/9001/items"
 
 
 # --- plex_sessions -------------------------------------------------------------------------------
@@ -1119,3 +1155,9 @@ async def test_a_hung_close_cannot_hold_a_cancelled_search_forever(
         await px.find_titles(_Context(client), "plex", "x", 5)  # type: ignore[arg-type]
     assert scope.cancelled_caught
     assert not client.closed
+
+
+def test_plex_item_says_an_id_belongs_to_its_own_server() -> None:
+    text = tool(PLEX, "plex_item").description
+    assert "belongs to its own server" in text
+    assert "another title or none" in text
