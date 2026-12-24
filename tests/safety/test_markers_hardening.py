@@ -32,7 +32,7 @@ def table_at(counter: int) -> markers.Table:
     """A table that has given ``counter`` numbers of each kind (a process that has run a while)."""
     table = markers.Table()
     for kind in markers.KINDS:
-        table._next[kind] = counter
+        table._counters._values[kind] = counter
     return table
 
 
@@ -68,7 +68,7 @@ def test_a_number_is_given_while_it_fits_and_never_wider_than_the_room_reserved(
     with markers.numbering(table) as call:
         shown = text("svc", "f", "a 192.0.2.7", max_length=30, declared=Declared())
         # Another call takes numbers until the next one is four digits wide.
-        table._next["IP"] = 9_999
+        table._counters._values["IP"] = 9_999
         assert shown is not None
         done = markers.Finisher(call).rewrite(shown)
     assert done == "<<untrusted:svc.f>>a [REDACTED-IP]<</>>"

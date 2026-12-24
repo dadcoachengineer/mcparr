@@ -290,6 +290,35 @@ class Entry:
         return f"Entry(number={self.number})"
 
 
+class Counters:
+    """The highest number given of each kind, one object for the whole process: every
+    :class:`Table` of it takes its numbers here, the one a reload builds as well as the one a slow
+    call began on, so no two tables give one number to two values (#420). Thread safe."""
+
+    def __init__(self, first: Mapping[str, int] | None = None) -> None:
+        self._lock = threading.Lock()
+        self._values = {k: max(0, min(MAX_NUMBER, (first or {}).get(k, 0))) for k in KINDS}
+
+    def take(self, kind: str) -> int:
+        """The next number of ``kind``."""
+        with self._lock:
+            self._values[kind] += 1
+            return self._values[kind]
+
+    def value(self, kind: str) -> int:
+        with self._lock:
+            return self._values[kind]
+
+    def raise_to(self, kind: str, number: int) -> None:
+        """Go on from ``number`` if it is higher: another process stored a higher count."""
+        with self._lock:
+            self._values[kind] = max(self._values[kind], min(MAX_NUMBER, number))
+
+    def all(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._values)
+
+
 class Table:
     """The numbers of one process: ``(kind, normalized value) -> number``, in memory only.
 
@@ -307,13 +336,15 @@ class Table:
         clock: Callable[[], float] = time.time,
         started: float | None = None,
         first: Mapping[str, int] | None = None,
+        counters: Counters | None = None,
     ) -> None:
         self._cap = cap
         self._clock = clock
         self._lock = threading.Lock()
         self._entries: dict[str, OrderedDict[str, Entry]] = {k: OrderedDict() for k in KINDS}
-        self._next = {k: max(0, min(MAX_NUMBER, (first or {}).get(k, 0))) for k in KINDS}
-        self.base = dict(self._next)
+        self._counters = counters if counters is not None else Counters(first)
+        # Every number up to this, at the time the table began, is from before it.
+        self.base = self._counters.all()
         # Whether the counters are kept where a restart finds them: False once they could not be
         # read or written, when the numbers may begin again after the next start.
         self.kept = True
@@ -345,8 +376,7 @@ class Table:
             entries = self._entries[kind]
             entry = entries.get(key)
             if entry is None:
-                self._next[kind] += 1
-                entry = entries[key] = Entry(self._next[kind], key)
+                entry = entries[key] = Entry(self._counters.take(kind), key)
                 entry.given = now
                 entry.given_by = tool
                 entry.written = written or key
@@ -369,7 +399,7 @@ class Table:
     def counter(self, kind: str) -> int:
         """How many numbers of ``kind`` have been given: the next one is this plus one."""
         with self._lock:
-            return self._next[kind]
+            return self._counters.value(kind)
 
     def forget(self, kind: str, number: int) -> bool:
         """Drop the entry for ``number``: its value is a credential now."""

@@ -765,8 +765,11 @@ class McpService:
         # Whether what an earlier run stored could not be read: then no later write mends it.
         self._lost_read = False
         self._not_kept = False
-        self.markers = markers.Table()
-        self.markers = markers.Table(first=self._read_highs())
+        # One set of counters for the process: every table, the one a reload builds as well,
+        # takes its numbers from it, so that a call that began on an old table cannot give a
+        # number the new one gives too.
+        self._counters = markers.Counters(self._read_highs())
+        self.markers = markers.Table(counters=self._counters)
         self.markers.kept = not self._not_kept
         # Set where the table cannot be cleaned of a value that is a credential now: no number is
         # written again in this process (see _hold_for_log).
@@ -970,30 +973,28 @@ class McpService:
             ),
         )
         self._not_kept = True
-        self.markers.kept = False
+        table = getattr(self, "markers", None)
+        if table is not None:
+            table.kept = False
 
     def _new_highs(self) -> dict[str, int]:
         """The counters that have grown beyond what the database holds, for the row of a call
         over HTTP; none where numbers are not kept."""
         if not self._keep_numbers:
             return {}
-        counters = {kind: self.markers.counter(kind) for kind in markers.KINDS}
+        counters = self._counters.all()
         return {kind: n for kind, n in counters.items() if n > self._stored[kind]}
 
     def _renew_numbering(self, held: HeldSecrets) -> None:
         if self._numbering_off:
             # An earlier reload failed: try again with a new table, which goes on from the
             # numbers given so far.
-            self.markers = markers.Table(first=self._counters_so_far())
+            self.markers = markers.Table(counters=self._counters)
             self.markers.kept = not self._not_kept
         self.markers.drop_equal(markers.credentials_of(held))
         if self._numbering_off:
             self._numbering_off = False
             self._health.clear(NUMBERING_HEALTH_KEY)
-
-    def _counters_so_far(self) -> dict[str, int]:
-        """The highest number of each kind given by this process or an earlier one."""
-        return {k: max(self.markers.counter(k), self._stored[k]) for k in markers.KINDS}
 
     def held_credentials(self) -> Collection[str]:
         """The values the running configuration holds as a credential, for the lookup page's check
@@ -1302,7 +1303,7 @@ class McpService:
 
     async def _record(self, entry: ActivityEntry, highs: Mapping[str, int] | None = None) -> None:
         try:
-            await anyio.to_thread.run_sync(self._db.add_activity, entry, highs)
+            stored = await anyio.to_thread.run_sync(self._db.add_activity, entry, highs)
         except (DatabaseError, sqlite3.Error):
             _log.exception("activity entry not recorded")
             if highs:
@@ -1311,6 +1312,13 @@ class McpService:
         if highs:
             for kind, high in highs.items():
                 self._stored[kind] = max(self._stored[kind], high)
+            # Another server on the same folder may have stored a higher count: go on from it,
+            # so that the numbers still to be given are not its numbers (those given already
+            # cannot be taken back).
+            for kind, high in (stored or {}).items():
+                if kind in self._stored:
+                    self._stored[kind] = max(self._stored[kind], high)
+                    self._counters.raise_to(kind, high)
             if not self._lost_read:
                 self._health.clear(NUMBERS_KEPT_HEALTH_KEY)
                 self._not_kept = False
