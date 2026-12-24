@@ -310,3 +310,22 @@ def test_unclosed_marks_cost_in_proportion_to_their_number() -> None:
     small, large = cost(4_000), cost(16_000)
     # Four times the marks: a straight line is about 4 times the time, a square is 16 times.
     assert large < max(small, 0.005) * 9
+
+
+def test_a_download_code_with_fence_marks_around_it_works() -> None:
+    # The `download` field of an answer is MCParr's own code and is not fenced, but a client that
+    # wraps it anyway is read like a container's name; what is not a code stays refused.
+    from mcparr import download_code
+
+    tool = next(t for t in KINDS["qbittorrent"].tools if t.name == "qbittorrent_torrents")
+    code = download_code.PREFIX + "a" * download_code.LENGTH
+    assert download_code.is_code(code)
+    wrapped = fence("qbittorrent", "torrent.download", code)
+    got = unfence_arguments(tool.input_model, {"download": wrapped})
+    assert got == {"download": code}
+    assert tool.input_model.model_validate_json(json.dumps(got)).download == code  # type: ignore[attr-defined]
+    bad = unfence_arguments(
+        tool.input_model, {"download": fence("qbittorrent", "torrent.download", "dl-x")}
+    )
+    with pytest.raises(ValueError, match="not a download code"):
+        tool.input_model.model_validate_json(json.dumps(bad))

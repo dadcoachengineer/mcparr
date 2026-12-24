@@ -19,8 +19,9 @@ from typing import Annotated, Any, Final
 import anyio.from_thread
 import anyio.to_thread
 import httpx
-from pydantic import Field
+from pydantic import Field, field_validator
 
+from mcparr import download_code
 from mcparr.kinds.base import clean_version
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
@@ -78,6 +79,30 @@ class InstanceInput(ToolInput):
 
 class PagedInput(InstanceInput):
     limit: Limit = DEFAULT_LIMIT
+
+
+class DownloadInput(PagedInput):
+    """A list that can be narrowed to one download by its code."""
+
+    download: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=download_code.LENGTH + len(download_code.PREFIX),
+        pattern=download_code.PATTERN.pattern,
+        description="Only this download, by its code (the `download` field of a queue or history "
+        "of Sonarr or Radarr, or of a list of another client). The same code is the same download "
+        "in every app.",
+    )
+
+    @field_validator("download", mode="before")
+    @classmethod
+    def _is_a_code(cls, value: object) -> object:
+        if value is not None and not download_code.is_code(value):
+            raise ValueError(
+                "download: not a download code. Give a `download` value an app returned: "
+                f"{download_code.PREFIX} and {download_code.LENGTH} letters or digits"
+            )
+        return value
 
 
 class Paged(ToolOutput):

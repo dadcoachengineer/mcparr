@@ -49,11 +49,13 @@ from typing import Any, Final
 import anyio
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
+    DownloadInput,
     InstanceInput,
     PagedInput,
     as_app_dict,
@@ -448,6 +450,26 @@ _KEEP: Final = (
 )
 
 
+# The post-processing parameter an arr sets on the job it adds, a GUID it keeps as the job's
+# ``downloadId`` (Sonarr's source: ``drone`` if there is one, else the NZB id). Only this one name
+# is read. A job with no ``drone`` (no arr added it, and none lists it) gets no code, and never
+# one made of its NZB id, a small number the same in every NZBGet (``download_code.MIN_ID``).
+DRONE: Final = "drone"
+
+
+def _drone(item: Mapping[str, Any]) -> str | None:
+    parameters = item.get("Parameters")
+    for parameter in parameters if isinstance(parameters, list) else ():
+        if isinstance(parameter, dict) and parameter.get("Name") == DRONE:
+            value = parameter.get("Value")
+            return value if isinstance(value, str) else None
+    return None
+
+
+def _download(item: Mapping[str, Any]) -> str | None:
+    return download_code.code(_drone(item))
+
+
 def _slim(item: Mapping[str, Any]) -> dict[str, Any]:
     return {key: item[key] for key in _KEEP if key in item}
 
@@ -457,8 +479,17 @@ class _Read:
     distinct ones, and the jobs of one page kept in full (:func:`_slim`). ``take`` is called for
     each job in turn."""
 
-    def __init__(self, take: int, offset: int, *, newest_first: bool, outcome: str | None) -> None:
+    def __init__(
+        self,
+        take: int,
+        offset: int,
+        *,
+        newest_first: bool,
+        outcome: str | None,
+        download: str | None = None,
+    ) -> None:
         self.total = 0
+        self._download = download
         self.urls: dict[str, None] = {}
         self._take, self._offset = take, offset
         self._newest_first, self._outcome = newest_first, outcome
@@ -472,6 +503,8 @@ class _Read:
             status = item.get("Status")
             if not isinstance(status, str) or not status.startswith(self._outcome):
                 return
+        if self._download is not None and not download_code.is_for(self._download, _drone(item)):
+            return
         self.total += 1
         url = item.get("URL")
         if isinstance(url, str) and url and len(self.urls) < MAX_URLS:
@@ -506,8 +539,9 @@ async def _stream(
     offset: int,
     newest_first: bool,
     outcome: str | None = None,
+    download: str | None = None,
 ) -> _Read:
-    state = _Read(take, offset, newest_first=newest_first, outcome=outcome)
+    state = _Read(take, offset, newest_first=newest_first, outcome=outcome, download=download)
     client = context.client(instance)
     try:
         await _each(client, instance, rule, state.add)
@@ -557,12 +591,13 @@ def _names_too_long(page: Sequence[Mapping[str, Any]]) -> bool:
 # --- nzbget_queue ---------------------------------------------------------------------------------
 
 
-class QueueInput(PagedInput):
+class QueueInput(DownloadInput):
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET, description="Jobs to skip")
 
 
 class Job(ToolItem):
     id: int | None = Field(description="NZBGet's id of the job (NZBID)")
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     kind: str | None = Field(description="NZB, or URL for a job still being fetched")
     category: str | None
@@ -615,6 +650,7 @@ def _job(item: Mapping[str, Any], declared: masker.Declared | None) -> Job:
     status = _state(item.get("Status"))
     return Job(
         id=whole(item.get("NZBID")),
+        download=_download(item),
         name=_field("job.name", item.get("NZBName"), declared),
         kind=word(item.get("Kind")),
         category=_field("job.category", item.get("Category"), declared),
@@ -647,6 +683,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         take=arguments.limit,
         offset=arguments.offset,
         newest_first=False,
+        download=arguments.download,
     )
     items, note = await masking(POOL, _project_queue, state)
     return Queue(
@@ -677,6 +714,7 @@ class HistoryInput(QueueInput):
 
 class HistoryJob(ToolItem):
     id: int | None = Field(description="NZBGet's id of the job (NZBID)")
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     kind: str | None = Field(description="NZB, URL for a failed fetch, or DUP for a hidden entry")
     category: str | None
@@ -724,6 +762,7 @@ def _history_job(item: Mapping[str, Any], declared: masker.Declared | None) -> H
     health = whole(item.get("Health"))
     return HistoryJob(
         id=whole(item.get("NZBID", item.get("ID"))),
+        download=_download(item),
         name=_field("history.name", item.get("Name", item.get("NZBName")), declared),
         kind=word(item.get("Kind")),
         category=_field("history.category", item.get("Category"), declared),
@@ -763,6 +802,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         offset=arguments.offset,
         newest_first=True,
         outcome=outcome,
+        download=arguments.download,
     )
     items, note = await masking(POOL, _project_history, state)
     return History(
@@ -1399,8 +1439,10 @@ TOOLS: Final = (
         name="nzbget_queue",
         title="NZBGet queue",
         description=(
-            "NZBGet's download queue in its own order: name, category, status (its own word and a "
-            "plain sentence), priority, size, what is left, progress and health. Never a URL, "
+            "NZBGet's download queue in its own order: a `download` code (the same as an arr's "
+            "queue gives, null for a job no arr added; `download` as an argument lists that one, "
+            "with its total), name, category, status (its own word and a plain sentence), "
+            "priority, size, what is left, progress and health. Never a URL, "
             "folder, file name or job parameter."
         ),
         service=KIND,
@@ -1413,7 +1455,8 @@ TOOLS: Final = (
         name="nzbget_history",
         title="NZBGet history",
         description=(
-            "NZBGet's history, newest first, for an outcome if asked: name, category, status (an "
+            "NZBGet's history, newest first, for an outcome if asked: a `download` code (as in the "
+            "queue, also an argument), name, category, status (an "
             "outcome and a stage, as NZBGet writes it, with a plain sentence), when, size, "
             "download time and the par, unpack, move, script, delete and URL results. Never a "
             "URL, folder, file name or job parameter."

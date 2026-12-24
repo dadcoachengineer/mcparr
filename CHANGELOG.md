@@ -29,6 +29,24 @@ heading to the next, as the notes of that version's GitHub Release.
   time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
   removed even where the argument's pattern refuses its marks, such as a container's name, and the
   result is then checked as if typed.
+- **A code for each download, the same in every app
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
+  history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
+  the queue and history of SABnzbd and NZBGet have a `download` field: `dl-` and nine letters and
+  digits, made from the download's id (a torrent's hash in either case, SABnzbd's job id, NZBGet's
+  `drone` parameter) with a key derived from the installation's secret. The same download has the
+  same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
+  the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
+  A torrent's hash is never returned, and a title that holds an id shows the code in its place. An
+  id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
+  with only its number) gets `null` and is not hidden in a title, since a short id could match
+  another download. Without the secret, nobody can check a hash against a code, and another
+  installation gives other codes. The queue and the history also give `series_id` and `episode_id`
+  (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more field, `hashString`. NZBGet
+  reads only the `drone` parameter. A search of a client's list by `download` reads the whole list
+  as a stream, so qBittorrent's `total` is the number of torrents that have the code; SABnzbd's
+  search reads 500 jobs at a time, newest first, ends with the page that holds the job, and refuses
+  one not among the first 10,000. Answers have the new fields and no other change.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
