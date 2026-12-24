@@ -112,6 +112,8 @@ through one shared filter.
   pages now applies before it answers, and says so if it can't
   ([#408](https://github.com/dadcoachengineer/mcparr/issues/408)). A `--stdio` process follows
   within a few seconds.
+- `tdarr_failed` and `tdarr_job` say why a plugin failed a file, where they gave an empty heading
+  before ([#439](https://github.com/dadcoachengineer/mcparr/issues/439)).
 - On a phone, the buttons of an instance's dialog no longer run past its edge
   ([#385](https://github.com/dadcoachengineer/mcparr/issues/385)).
 - The Status page says what a password of fewer than 5 characters really hides.
