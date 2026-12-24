@@ -199,6 +199,8 @@ class FakeSab:
         postproc: int = 0,
         limit_abs: str = "0",
         json_errors: bool | None = None,
+        free: str = "812.40",
+        kb_per_sec: str = "2048.00",
     ) -> None:
         self.queue = QUEUE if queue is None else queue
         self.history = [hist(i) for i in range(1, 6)] if history is None else history
@@ -214,6 +216,8 @@ class FakeSab:
         self.full = FULLSTATUS_SERVERS if full is None else full
         self.postproc = postproc
         self.limit_abs = limit_abs
+        self.free = free
+        self.kb_per_sec = kb_per_sec
         # A running 5.2.0 answers a wrong or missing key with HTTP 403 and plain text; an
         # older release answered 200 with ``status: false``.
         self.json_errors = old if json_errors is None else json_errors
@@ -261,7 +265,7 @@ class FakeSab:
             "paused": self.paused,
             "pause_int": self.pause_int,
             "paused_all": self.paused_all,
-            "diskspace1": "812.40",
+            "diskspace1": self.free,
             "diskspace2": "1500.00",
             "diskspace1_norm": "812.4 G",
             "diskspacetotal1": "1000.00",
@@ -272,7 +276,7 @@ class FakeSab:
             "quota": "1.0 TB" if self.have_quota else "0",
             "have_quota": self.have_quota,
             "left_quota": self.left_quota,
-            "kbpersec": "2048.00",
+            "kbpersec": self.kb_per_sec,
             "speed": "2.0 M",
             "mbleft": "1536.50",
             "mb": "6144.75",
