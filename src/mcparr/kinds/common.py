@@ -25,7 +25,7 @@ from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence, one_line
 from mcparr.safety.markers import mark_runs_within
-from mcparr.safety.masker import MARKERS, Declared, mask, mask_text
+from mcparr.safety.masker import EDGE_LEAST, MARKERS, Declared, Edge, mask, mask_text
 from mcparr.safety.redact import (
     REDACTED,
     held_bounded,
@@ -191,6 +191,9 @@ def text(
     *,
     max_length: int = 300,
     declared: Declared | None = None,
+    then: Callable[[str], str] | None = None,
+    edge: Edge | None = None,
+    edge_least: int = EDGE_LEAST,
 ) -> str | None:
     """Untrusted text from a service (a title, a name), redacted (R4) and then fenced (R5).
 
@@ -209,9 +212,17 @@ def text(
     before that, at the place of the cut of the default's answer: it moves no cut. With no
     ``declared``, the values the call's service declared by kind (see
     :func:`mcparr.safety.shown.declare`) are the ones declared.
+
+    ``then`` is a pass of the kind's own that runs on the masker's answer and may only replace runs
+    of it by markers: what it gives is checked, and where it shows anything new the whole text is
+    masked (see :func:`mcparr.safety.masker._after`). ``edge`` (``"start"`` or ``"end"``) also
+    masks the part of a value, ``edge_least`` characters or more, at that edge of the text, where
+    someone else cut it. Both need the masker's path.
     """
     if not isinstance(value, str) or value == "":
         return None
+    if (then is not None or edge is not None) and declared is None and service not in _MASKER_KINDS:
+        raise ValueError("then and edge are for the shared masker: declare values or use_masker")
     if declared is None:
         declared = declared_names()
     if declared is not None or service in _MASKER_KINDS:
@@ -219,7 +230,11 @@ def text(
         # where it falls there, and the step, the setting and the numbers are laid over what is
         # left, each within the room the cut leaves (#379).
         with unstepped():
-            masked = mask(value, declared) if declared is not None else mask_text(value)
+            masked = (
+                mask(value, declared, edge=edge, edge_least=edge_least, then=then)
+                if declared is not None
+                else mask_text(value, edge=edge, edge_least=edge_least, then=then)
+            )
         stepped, at, cut = last_step_at(REDACTED if masked is None else masked, max_length, MARKERS)
         read, at = read_over(service, value, declared, masked, stepped, at, max_length)
         shown, at = marker_guard.attempt(

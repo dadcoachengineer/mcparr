@@ -30,6 +30,14 @@ does not cut ordinary words apart. Whether it stands as a whole word is judged i
 text and also in the text as a fence shows it, where the default-ignorable characters it keeps
 (U+FE0E and U+FE0F) are neighbours too (#350).
 
+A literal can ask to be found where it would not be (#333, steps 6 and 7): ``anywhere`` finds it
+inside a longer word although it is under 8 characters and no credential, and ``digits_after`` finds
+a short one before digits (``bob`` in ``bob12``; the digits stay), judging its neighbours as
+autobrr always has, by ASCII letters and digits. A call can also ask for the part of a value at
+the start or the end of a text to go (``edge``, see :meth:`Masker.spans`), and give a pass of the
+kind's own that runs on the answer and may only replace runs by markers (``then``, see
+:func:`mask`).
+
 A value held only as a user name is found as the redactor finds it, until the operator's toggle
 for user names (#333): in the forms :func:`~mcparr.safety.redact.written_forms` gives (as written,
 all uppercase or all lowercase), in the text and in the text as a fence shows it, and as a whole
@@ -87,7 +95,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import accumulate
 from typing import Final, NamedTuple
+from typing import Literal as OneOf
 
+from mcparr.safety.encoded import edge as encoded_edge
 from mcparr.safety.encoded import encoded_in
 from mcparr.safety.fence import (
     TRUNCATION_MARKER,
@@ -140,6 +150,10 @@ _RANK: Final = {category: rank for rank, category in enumerate(Category)}
 # MCParr's own markers, which a cut to length never splits.
 MARKERS: Final = (REDACTED, REDACTED_URL, REDACTED_EMAIL, REDACTED_IP, REDACTED_HOST)
 
+# How much of a value at the edge of a text, at least, goes with ``edge`` (as Docker's trim does).
+EDGE_LEAST: Final = 3
+type Edge = OneOf["start", "end"]
+
 # A value shorter than this is matched only as a whole word (as a held value is)...
 WHOLE_WORD_BELOW: Final = 8
 # ...but a credential this long or longer is matched anywhere (#333, bar 2).
@@ -153,6 +167,12 @@ class Literal:
 
     value: str
     category: Category
+    # Found inside a longer word although it is shorter than WHOLE_WORD_BELOW and no credential.
+    anywhere: bool = False
+    # Found where digits follow it (``bob`` in ``bob12``), the digits left as they are: a value of
+    # digits alone is still found only as a word. Neighbours are judged as ASCII letters and
+    # digits, as autobrr judged a short network value, not as any letter or digit.
+    digits_after: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -563,6 +583,12 @@ type _Trie = dict[str, _Trie]
 # A short form is matched only where no letter, digit or "_" stands before it or after it.
 _WORD_BEFORE: Final = r"(?<![^\W_])"
 _WORD_AFTER: Final = r"(?![^\W_])"
+# What ``digits_after`` reads: ASCII letters and digits are the neighbours, and the digits that
+# follow the value are let through (possessive: a run of digits is read once).
+_ASCII_BEFORE: Final = r"(?<![A-Za-z0-9])"
+_DIGITS_THEN_END: Final = r"(?=[0-9]*+(?![A-Za-z0-9]))"
+# How a form is matched: only as a whole word, as a word that digits may follow, or anywhere.
+_AS_WORD, _AS_WORD_DIGITS, _AS_ANYWHERE = 0, 1, 2
 
 
 def _punctuated(value: str) -> bool:
@@ -632,6 +658,17 @@ def _same(char: str) -> str:
     return char
 
 
+_EDGE_LOCK: Final = threading.Lock()
+# What a decoder writes for bytes it cannot read, as a cut inside a character leaves them.
+_UNREADABLE: Final = "\ufffd"
+# The tail of a character reference a cut left at the start of a text ("115;", "x73;", "amp;"),
+# and of a ``\u`` or percent escape ("u0073", "073", "3").
+_CUT_REFERENCE: Final = re.compile(r"[#xX]?[A-Za-z0-9]*;")
+_CUT_ESCAPE: Final = re.compile(r"[uU]?[0-9A-Fa-f]{0,4}")
+# The start of an escape a cut left at the end of a text ("&#11", "&am", "%7", "\u00").
+_CUT_AT_END: Final = re.compile(r"(?:&#?[A-Za-z0-9]*|%[0-9A-Fa-f]?|\\(?:u[0-9A-Fa-f]{0,3})?)\Z")
+
+
 class _Group:
     """The forms of the values one search looks for: one category's, or one held value's that is
     noted when found (see :meth:`HeldSecrets.note_values`). An ``exact`` group's are held user
@@ -642,21 +679,27 @@ class _Group:
         self.category = category
         self.watched = watched
         self.exact = exact
-        self.anywhere: dict[str, bool] = {}
+        self.modes: dict[str, int] = {}
         self.searches: tuple[re.Pattern[str], ...] = ()
         self._candidates: re.Pattern[str] | None = None
-        self._keys: frozenset[str] = frozenset()
+        self._keys: dict[str, bool] = {}
+        self._edge: tuple[str, ...] | None = None
 
-    def add(self, value: str) -> None:
+    def add(self, value: str, *, anywhere: bool = False, digits_after: bool = False) -> None:
         # What the value is made of is what is left without the characters read as not there.
         bare = "".join(c for c in value if not ignorable(c))
         size = len(value) if self.exact else len(bare)
-        anywhere = size >= WHOLE_WORD_BELOW or (
-            self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM
+        anywhere = (
+            anywhere
+            or size >= WHOLE_WORD_BELOW
+            or (self.category in LOCKED and size >= CREDENTIAL_ANYWHERE_FROM)
         )
         # A value that begins and ends in punctuation (``"a"``) needs no word boundary: nothing
         # of it can be a part of a longer word, so it is found glued to a letter as well.
         anywhere = anywhere or _punctuated(value)
+        mode = _AS_ANYWHERE if anywhere else _AS_WORD
+        if mode == _AS_WORD and digits_after and not bare.isdigit():
+            mode = _AS_WORD_DIGITS
         forms = set(written_forms(value))
         if not self.exact:
             if bare:
@@ -664,8 +707,8 @@ class _Group:
             # Case-folded, for a case change that changes a character's length (see _folded).
             forms |= {form.casefold() for form in forms}
         for form in forms:
-            long = anywhere or len(form) >= WHOLE_WORD_BELOW
-            self.anywhere[form] = self.anywhere.get(form, False) or long
+            here = _AS_ANYWHERE if len(form) >= WHOLE_WORD_BELOW else mode
+            self.modes[form] = max(self.modes.get(form, _AS_WORD), here)
 
     def done(self) -> None:
         """Compile the searches: one for the forms matched anywhere and one for those matched
@@ -673,8 +716,10 @@ class _Group:
         every place one starts, overlapping ones included, the longest at each place. The same
         whatever order the values came in."""
         key, flags = (_same, re.NOFLAG) if self.exact else (_lower, re.IGNORECASE)
-        anywhere = [f for f, long in self.anywhere.items() if long]
-        whole = [f for f, long in self.anywhere.items() if not long]
+        anywhere, whole, digits = (
+            [f for f, mode in self.modes.items() if mode == wanted]
+            for wanted in (_AS_ANYWHERE, _AS_WORD, _AS_WORD_DIGITS)
+        )
         searches = []
         if anywhere:
             searches.append(f"(?=({_search(anywhere, key, '', flags)}))")
@@ -682,14 +727,64 @@ class _Group:
             searches.append(
                 f"(?=({_WORD_BEFORE}{_search(whole, key, _WORD_AFTER, flags, _WORD_BEFORE)}))"
             )
+        if digits:
+            found = _search(digits, key, _DIGITS_THEN_END, flags, _ASCII_BEFORE)
+            searches.append(f"(?=({_ASCII_BEFORE}{found}))")
         self.searches = tuple(re.compile(search, flags) for search in searches)
         # Everything a shared masker reads is made here, before it is shared: nothing is filled in
         # on first use, where a second thread would see it half done.
         self._candidates = None
-        self._keys = frozenset("".join(map(_lower, f)) for f in whole)
-        if whole:
-            search = _search(whole, _lower, "", re.IGNORECASE)
+        short = [*whole, *digits]
+        self._keys = {"".join(map(_lower, f)): False for f in whole}
+        self._keys |= {"".join(map(_lower, f)): True for f in digits}
+        if short:
+            search = _search(short, _lower, "", re.IGNORECASE)
             self._candidates = re.compile(f"(?=({search}))", re.IGNORECASE)
+
+    def edge_forms(self) -> tuple[str, ...]:
+        """The forms of the group's values, as ``key`` reads them (see :meth:`done`), that an edge
+        is compared with. Made on first use, whole, under a lock: most texts have no edge."""
+        if (forms := self._edge) is None:
+            with _EDGE_LOCK:
+                if (forms := self._edge) is None:
+                    key = _same if self.exact else _lower
+                    forms = tuple(sorted({"".join(map(key, f)) for f in self.modes if len(f) > 1}))
+                    self._edge = forms
+        return forms
+
+    def edge_start(self, view: str, least: int) -> int:
+        """How much of ``view``'s start (``view`` as :meth:`edge_forms` reads, in any case), after
+        any U+FFFD, is the end of a form, at ``least`` characters or more; 0 if none is. The
+        longest end is taken. Only the start of ``view`` is compared with a form's end: what a
+        form is written as is read as ``view`` has it, with an escape decoded and a character
+        read as not there taken out, however many characters the text spent on it."""
+        # A cut inside a character of the value leaves its bytes as U+FFFD before the rest.
+        rest = view.lstrip(_UNREADABLE)
+        if len(rest) < least:
+            return 0
+        head, size = rest[:least], 0
+        for form in self.edge_forms():
+            at = form.find(head, 1)
+            while at != -1:
+                if len(form) - at > size and rest.startswith(form[at:]):
+                    size = len(form) - at
+                at = form.find(head, at + 1)
+        return len(view) - len(rest) + size if size else 0
+
+    def edge_end(self, view: str, least: int) -> int:
+        """Where the part of ``view``'s end, before any U+FFFD, that is the start of a form (not
+        the whole form), ``least`` characters or more, starts; ``len(view)`` if none is."""
+        rest = view.rstrip(_UNREADABLE)
+        if len(rest) < least:
+            return len(view)
+        tail, size = rest[-least:], 0
+        for form in self.edge_forms():
+            at = form.find(tail)
+            while at != -1:
+                if size < at + least < len(form) and rest.endswith(form[: at + least]):
+                    size = at + least
+                at = form.find(tail, at + 1)
+        return len(rest) - size if size else len(view)
 
     def whole_as_shown(self, view: _View, text: str, kept: array[int] | None) -> list[Span]:
         """Each short form in ``view`` that stands as a whole word in ``text`` as a fence shows it
@@ -703,26 +798,62 @@ class _Group:
         for match in self._candidates.finditer(view.text):
             start, longest = match.start(1), match.end(1) - match.start(1)
             for size in range(longest, 0, -1):
-                if "".join(map(_lower, view.text[start : start + size])) in self._keys:
+                key = "".join(map(_lower, view.text[start : start + size]))
+                if key in self._keys:
                     first, end = view.span(start, start + size)
-                    if _whole_as_shown(text, kept, first, end):
+                    if _whole_as_shown(text, kept, first, end, self._keys[key]):
                         found.append(Span(first, end, self.category, self.watched))
         return found
 
 
-def _whole_as_shown(text: str, kept: array[int] | None, start: int, end: int) -> bool:
+def _whole_as_shown(
+    text: str, kept: array[int] | None, start: int, end: int, digits: bool = False
+) -> bool:
     """Whether no letter or digit stands next to ``text[start:end]`` in ``text`` as a fence shows
-    it: ``kept`` gives where each character it keeps stands (None: all of them)."""
+    it: ``kept`` gives where each character it keeps stands (None: all of them). With ``digits``,
+    only an ASCII letter or digit is a neighbour, and the ASCII digits after the value are not."""
+    word = _ascii_alnum if digits else str.isalnum
     if kept is None:
         before, after = start - 1, end
+        while digits and after < len(text) and text[after] in _DIGITS:
+            after += 1
     else:
         i = bisect_left(kept, start)
         before = kept[i - 1] if i > 0 else -1
         j = bisect_left(kept, end)
+        while digits and j < len(kept) and text[kept[j]] in _DIGITS:
+            j += 1
         after = kept[j] if j < len(kept) else len(text)
-    return not (
-        (before >= 0 and text[before].isalnum()) or (after < len(text) and text[after].isalnum())
-    )
+    return not ((before >= 0 and word(text[before])) or (after < len(text) and word(text[after])))
+
+
+_DIGITS: Final = frozenset("0123456789")
+
+
+def _ascii_alnum(char: str) -> bool:
+    return char.isascii() and char.isalnum()
+
+
+def _lowered(text: str) -> str:
+    """``text`` as a search that ignores case reads each character (see :func:`_lower`), at C
+    speed and as long."""
+    table = {ord(c): low for c in set(text) if (low := _lower(c)) != c}
+    return text.translate(table) if table else text
+
+
+def _cut_variants(text: str, edge: Edge) -> list[tuple[int, str]]:
+    """The text a cut inside an escape (a character reference, a ``\\u`` or percent escape) may
+    have left: with what is left of the escape taken off its start, or its end. A text holds
+    the escape's own characters there, which no view of it decodes, so the part of a value
+    that follows (precedes) is read as a text of its own, and the hidden part reaches back over
+    the debris. Few: the debris is read once, and at most six places are tried."""
+    if edge == "start":
+        at = {m.end() for m in (_CUT_REFERENCE.match(text),) if m}
+        escape = _CUT_ESCAPE.match(text)
+        at |= set(range(1, escape.end() + 1)) if escape else set()
+        return [(i, text[i:]) for i in sorted(at) if 0 < i < len(text)]
+    found = _CUT_AT_END.search(text)
+    return [(found.start(), text[: found.start()])] if found and found.start() > 0 else []
 
 
 class Masker:
@@ -741,23 +872,34 @@ class Masker:
         # A weak reference: a masker kept with its held set (see ``held_masker``) must not keep it.
         self._held = None if held is None else weakref.ref(held)
         groups: dict[tuple[Category, str, bool], _Group] = {}
-        literals = [(lit.value, lit.category, "", False) for lit in declared.literals]
+        literals = [
+            (lit.value, lit.category, "", False, lit.anywhere, lit.digits_after)
+            for lit in declared.literals
+        ]
         if held is not None:
             for v in held.values:
                 exact = v in held.user_names
                 category = Category.USER_NAME if exact else Category.CREDENTIAL
-                literals.append((v, category, v if v in held.watch else "", exact))
-        for value, category, watched, exact in literals:
+                literals.append((v, category, v if v in held.watch else "", exact, False, False))
+        for value, category, watched, exact, anywhere, digits in literals:
             if value and category not in shown:
                 key = (category, watched, exact)
-                groups.setdefault(key, _Group(category, watched, exact)).add(value)
+                group = groups.setdefault(key, _Group(category, watched, exact))
+                group.add(value, anywhere=anywhere, digits_after=digits)
         for group in groups.values():
             group.done()
         self._groups = [groups[key] for key in sorted(groups)]
 
-    def spans(self, text: str) -> list[Span]:
+    def spans(self, text: str, edge: Edge | None = None, least: int = EDGE_LEAST) -> list[Span]:
         """Every value in ``text``, found as the module's docstring says, each as a span of
-        ``text``."""
+        ``text``. With ``edge`` ``"start"`` (or ``"end"``), also the start (end) of the text where
+        it is the end (start) of a value, ``least`` characters or more of it, as a cut left it;
+        found in every view of the text the values are, so in every form written, however long its
+        escapes or its hidden characters make it: each view is compared from its own start (end),
+        and no part of the text is read as far as some length. Also where the cut fell inside an
+        escape (see :func:`_cut_variants`). The value of a category the policy shows is not."""
+        if edge not in (None, "start", "end"):
+            raise ValueError(f"edge is 'start' or 'end', not {edge!r}")
         found: list[Span] = []
         if not self._groups:
             return found
@@ -783,6 +925,55 @@ class Masker:
                     Span(*view.span(s, e), Category.CREDENTIAL)
                     for s, e in encoded_in(view.text, held, anywhere=True)
                 ]
+            if edge is not None:
+                found += self._edge_of(read, held, len(text), edge, least)
+        if edge is not None:
+            for at, variant in _cut_variants(text, edge):
+                found += [
+                    # A part found past what a cut left of an escape reaches back over it.
+                    Span(0, at + span.end, span.category)
+                    if edge == "start"
+                    else Span(span.start, len(text), span.category)
+                    for span in self._edge_spans(variant, edge, least)
+                ]
+        return found
+
+    def _edge_spans(self, text: str, edge: Edge, least: int) -> list[Span]:
+        """The edge of ``text`` alone (see :meth:`spans`)."""
+        held = None if self._held is None else self._held()
+        return [
+            span
+            for read in _views(text)
+            for span in self._edge_of(read, held, len(text), edge, least)
+        ]
+
+    def _edge_of(
+        self, read: _Read, held: HeldSecrets | None, size: int, edge: Edge, least: int
+    ) -> list[Span]:
+        """The part of the text at its ``edge`` that is the end (start) of a value, in one view
+        of it: as a span of the text, from its start or to its end."""
+        view, found, lowered = read.view, [], None
+        for group in self._groups:
+            if not (read.exact if group.exact else read.other):
+                continue
+            if lowered is None:
+                lowered = _lowered(view.text)
+            seen = view.text if group.exact else lowered
+            if edge == "start":
+                if length := group.edge_start(seen, least):
+                    found.append(Span(0, view.span(0, length)[1], group.category))
+            elif (at := group.edge_end(seen, least)) < len(seen):
+                found.append(Span(view.span(at, len(seen))[0], size, group.category))
+        if held is not None:
+            # a part of a held credential in Base64 at the edge (see encoded)
+            if edge == "start" and (stop := encoded_edge(view.text, held, least)) is not None:
+                found.append(Span(0, view.span(0, stop)[1], Category.CREDENTIAL))
+            elif edge == "end":
+                back = encoded_edge(view.text, held, least, end=True)
+                if back is not None:
+                    found.append(
+                        Span(view.span(back, len(view.text))[0], size, Category.CREDENTIAL)
+                    )
         return found
 
 
@@ -1106,21 +1297,59 @@ def _by_words(line: str, outputs: tuple[str, ...]) -> str | None:
     return _written_over(text, found, min(reach) if reach else None, [r for w in wide for r in w])
 
 
-def mask(value: str, declared: Declared, *, shown: frozenset[Category] = frozenset()) -> str | None:
+def mask(
+    value: str,
+    declared: Declared,
+    *,
+    shown: frozenset[Category] = frozenset(),
+    edge: Edge | None = None,
+    edge_least: int = EDGE_LEAST,
+    then: Callable[[str], str] | None = None,
+) -> str | None:
     """``value`` as the one line a fence shows, with every declared value and every held one
     masked in one pass, and then every secret-shaped value (see
     :func:`~mcparr.safety.redact.redact_strict_outputs`); where those fall back to older output,
     each word they disagree on is masked (see :func:`_by_words`). None where the whole text is to
     be masked. Where the redactor would hide more of a text than that, the more is masked too (see
     :func:`_as_much_as_redact`). Each held user name it finds is noted (see
-    :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked."""
-    return with_last_step(lambda: _masked(value, declared, shown))
+    :meth:`HeldSecrets.note_values`), as the redactor notes it, unless the whole text is masked.
+
+    With ``edge``, the part of a value at the start or end of the text goes too (see
+    :meth:`Masker.spans`), before the passes, so every pick among outputs sees it. With ``then``,
+    the kind's own pass runs on the answer picked, before the last step (see :func:`_after`)."""
+    return with_last_step(lambda: _masked(value, declared, shown, edge, edge_least, then))
 
 
-def _masked(value: str, declared: Declared, shown: frozenset[Category]) -> str | None:
+def _masked(
+    value: str,
+    declared: Declared,
+    shown: frozenset[Category],
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+    then: Callable[[str], str] | None = None,
+) -> str | None:
     """:func:`mask` without the last step, which :func:`mask` puts over this answer (#379)."""
     held = current_held()
-    return _mask(one_line(value), declared.masker(shown, held), held)
+    return _after(_mask(one_line(value), declared.masker(shown, held), held, edge, least), then)
+
+
+def _after(masked: str | None, then: Callable[[str], str] | None) -> str | None:
+    """``masked``, the answer picked, after ``then``, a pass of the kind's own that may only
+    replace runs of it by markers. What it gives is checked: it must be ``masked`` with runs
+    replaced by one of MARKERS (:func:`_lay` lays it over ``masked``, every piece between markers
+    standing in ``masked`` in order, the first at its start and the last at its end). A pass that
+    shows a character or a piece that ``masked`` does not hold, reorders, joins what a marker
+    kept apart or writes another marker is not trusted, and the whole text is masked (None):
+    the pass is the kind's, and what it was to hide is not known to be hidden. The check does not
+    tell whether the pass hid anything, or hid what it should, only that it showed nothing
+    new. Runs in the step's place, before the last step: that step reads the markers the pass
+    writes, and is the final operation on the answer (#379)."""
+    if masked is None or then is None:
+        return masked
+    changed = then(masked)
+    if changed == masked:
+        return masked
+    return changed if isinstance(changed, str) and _lay(masked, changed) is not None else None
 
 
 # One masker for the values a call holds and nothing declared, built once for every text of every
@@ -1146,7 +1375,15 @@ def held_masker(held: HeldSecrets | None) -> Masker:
         return found
 
 
-def mask_text(value: str, *, lines: bool = False, max_length: int | None = None) -> str | None:
+def mask_text(
+    value: str,
+    *,
+    lines: bool = False,
+    max_length: int | None = None,
+    edge: Edge | None = None,
+    edge_least: int = EDGE_LEAST,
+    then: Callable[[str], str] | None = None,
+) -> str | None:
     """:func:`mask` for a text with no declared value: what a call holds is masked, with one
     masker for all its texts (see :func:`held_masker`). The whole text is read, whatever its
     length: the redactor shows no more than its first 65,536 characters, but a value past them can
@@ -1155,9 +1392,9 @@ def mask_text(value: str, *, lines: bool = False, max_length: int | None = None)
     there, and the cut never splits a marker, as a fence's. None where the whole text is to be
     masked."""
     if max_length is None:
-        return with_last_step(lambda: _masked_text(value, lines))
+        return with_last_step(lambda: _masked_text(value, lines, edge, edge_least, then))
     with unstepped():
-        masked = _masked_text(value, lines)
+        masked = _masked_text(value, lines, edge, edge_least, then)
     if masked is None:
         return None
     # The cut falls where it falls on the answer without the last step, and the step is laid over
@@ -1180,9 +1417,17 @@ def mask_text_found(value: str, *, lines: bool = False) -> tuple[str | None, boo
     return with_last_step(run), found[0]
 
 
-def _masked_text(value: str, lines: bool) -> str | None:
+def _masked_text(
+    value: str,
+    lines: bool,
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+    then: Callable[[str], str] | None = None,
+) -> str | None:
     """:func:`mask_text` without the cut and the last step."""
-    return _mask(value if lines else one_line(value), held_masker(current_held()), current_held())
+    held = current_held()
+    line = value if lines else one_line(value)
+    return _after(_mask(line, held_masker(held), held, edge, least), then)
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
@@ -1245,18 +1490,38 @@ def _alone(text: str) -> tuple[str, _Runs, _Runs]:
     return answer, _not_in(marked_secret, already), _union([*marked_secret, *step])
 
 
-def _mask(line: str, masker: Masker, held: HeldSecrets | None) -> str | None:
+def _mask(
+    line: str,
+    masker: Masker,
+    held: HeldSecrets | None,
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+) -> str | None:
     """The text alone that :func:`_mask_found` gives."""
-    return _mask_found(line, masker, held)[0]
+    return _mask_found(line, masker, held, edge, least)[0]
 
 
-def _mask_found(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+def _mask_found(
+    line: str,
+    masker: Masker,
+    held: HeldSecrets | None,
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+) -> tuple[str | None, bool]:
     """:func:`_mask_once`, or that with a joined key read (see
     :func:`~mcparr.safety.redact.with_joined_keys`)."""
-    return with_joined_keys(line, lambda: _mask_once(line, masker, held), lambda made: made[0])
+    return with_joined_keys(
+        line, lambda: _mask_once(line, masker, held, edge, least), lambda made: made[0]
+    )
 
 
-def _mask_once(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str | None, bool]:
+def _mask_once(
+    line: str,
+    masker: Masker,
+    held: HeldSecrets | None,
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+) -> tuple[str | None, bool]:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
     and whether one was found.
 
@@ -1277,7 +1542,7 @@ def _mask_once(line: str, masker: Masker, held: HeldSecrets | None) -> tuple[str
     for nothing. A caller that moves a setting into the masker decides which secrets to hide with
     nothing shown first, and makes its answer from the values the setting leaves hidden and those
     secrets (``tests/safety/test_shown_held_words.py`` keeps the yardstick)."""
-    spans = masker.spans(line)
+    spans = masker.spans(line, edge, least)
     if not spans:
         return _mask_spans(line, spans, held), False
     mapped = strip_invisible_map(line)
