@@ -669,7 +669,7 @@ def test_many_host_labels_with_held_values_cost_time_linear_in_their_number() ->
     with holding(HeldSecrets(["fakeuser01"])):
         started = time.perf_counter()
         read_errors("network.error", [error], [])
-        assert time.perf_counter() - started < 1.0
+        assert time.perf_counter() - started < 3.0
 
 
 @pytest.mark.parametrize(
@@ -738,11 +738,11 @@ async def test_an_address_at_a_secret_host_is_masked_whole() -> None:
 )
 def test_long_runs_cost_time_linear_in_their_length(text: str, secret: str) -> None:
     # #43: an address's local part or a short nick's digits, read once, not from every start. The
-    # masker reads each of the 400,000 matches of a one-character value: 0.4 s plain, which is
-    # under the 1 s the code before was held to.
+    # masker reads each of the 400,000 matches of a one-character value: 0.4 s plain, 1.2 s on a
+    # busy CI machine, and far longer if the time grew with the square of the length.
     started = time.perf_counter()
     read_errors("network.error", [text], [secret])
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
 
 
 def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> None:
@@ -823,7 +823,7 @@ def test_long_address_runs_cost_time_linear_in_their_length(text: str) -> None:
     # #43 and #212: the address step reads each run once, whatever the "@" or the label.
     started = time.perf_counter()
     read_errors("network.error", [text], ["irc.example.net"])
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 3.0
 
 
 _HEX64 = "19e67263f05fe4de8a8634fc9be63f02c63818c9a88aae99fccd92f71ce69f68"
