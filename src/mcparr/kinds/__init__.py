@@ -19,6 +19,7 @@ from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.npm import NPM
+from mcparr.kinds.nzbget import NZBGET
 from mcparr.kinds.openaudible import OPENAUDIBLE
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
@@ -69,6 +70,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             KUMA,
             THREADFIN,
             NPM,
+            NZBGET,
             TRANSMISSION,
             TRACEARR,
             SABNZBD,

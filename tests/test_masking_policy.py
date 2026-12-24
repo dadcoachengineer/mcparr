@@ -409,11 +409,11 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker",
-        "kometa", "recyclarr", "openaudible", "sabnzbd", "transmission",
+        "kometa", "recyclarr", "openaudible", "sabnzbd", "transmission", "nzbget",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
         "sonarr", "radarr", "lidarr", "prowlarr", "qbittorrent", "deluge", "autobrr",
-        "transmission",
+        "transmission", "nzbget",
     }  # fmt: skip
 
 
@@ -428,6 +428,7 @@ DOC_NAMES = {
     "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
     "SABnzbd": "sabnzbd",
     "Lidarr": "lidarr",
+    "NZBGet": "nzbget",
     "Transmission": "transmission",
     "Tracearr": "tracearr",
 }  # fmt: skip

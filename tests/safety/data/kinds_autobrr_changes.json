@@ -820,5 +820,21 @@
    "<<untrusted:autobrr.network.error>>failed: [REDACTED-HOST].The.Matrix.1999.1080p.BluRay.x264-GRP.mkv<</>>"
   ],
   "why": "a file or release name is not read as a host name"
+ },
+ {
+  "scenario": "none",
+  "row": 101,
+  "now": [
+   "<<untrusted:autobrr.network.error>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 101,
+  "now": [
+   "<<untrusted:autobrr.network.error>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
  }
 ]
