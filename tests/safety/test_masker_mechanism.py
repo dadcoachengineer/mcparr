@@ -86,7 +86,9 @@ def test_the_masker_ends_with_the_held_set() -> None:
     del held
     gc.collect()
     assert gone() is None
-    assert len(masker._HELD_ONLY) == before - 1
+    # At least this one's: a held set that an earlier test left in a reference cycle goes in the
+    # same collection, and takes its masker with it, so the count may fall by more than one.
+    assert len(masker._HELD_ONLY) <= before - 1
 
 
 def test_nothing_held_is_one_masker_that_finds_nothing() -> None:
@@ -373,15 +375,6 @@ _TITLES = [
     "Unable to import: no files found at /data/media/Movies/Example (2019)",
 ]
 _HELD = ["fk-apikey-8Qw2LmZp7XtR4vWc", "Passw0rd-fake-Long-0001", "radarr-api-ABC123def456GHI789"]
-
-
-def _calls(kind: str, held: HeldSecrets) -> float:
-    start = time.perf_counter()
-    with holding(held):
-        for n in range(500):
-            for field in ("title", "release", "error"):
-                common.text(kind, field, f"{_TITLES[n % len(_TITLES)]} {n}", max_length=300)
-    return time.perf_counter() - start
 
 
 # --- an ASCII text with a control character in it ---

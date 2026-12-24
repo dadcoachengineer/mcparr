@@ -351,7 +351,7 @@ async def serve_stdio(
         drop_unconfigured_memory(db, runtime.config)
     except (DatabaseError, sqlite3.Error):
         log.exception("tool memory not pruned")
-    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
+    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health, keep_numbers=False)
     reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
     if not logged:
         reloader.retry()
@@ -469,7 +469,7 @@ def web_state(
         trusted_proxies=lambda: service.runtime.config.server.trusted_proxies,
         login_locks=service.login_locks,
         hold_tested=service.hold_tested,
-        markers=service.markers,
+        markers=lambda: service.markers,
         credentials=service.held_credentials,
         kinds=kinds,
         tools=tool_names(kinds),
@@ -509,7 +509,8 @@ async def serve_http(
             health,
         )
         service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
-        web = build_api(web_state(service, db, data_dir, health, kinds, env))
+        state = web_state(service, db, data_dir, health, kinds, env)
+        web = build_api(state)
         app = HttpApp(service.server, lambda: service.runtime, web)
         transport_health(runtime, health)
         has_admin = admin_setup(db, data_dir, health)
@@ -523,6 +524,8 @@ async def serve_http(
             also=lambda new: transport_health(new, health),
             audit=logged_reload(changes),
         )
+        # A save on the Masking or Tools page applies when it returns, through this reloader (#408).
+        state.apply = reloader.reload
         if not logged:
             reloader.retry()
         settings = runtime.config.server

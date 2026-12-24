@@ -83,6 +83,9 @@ BARE_TOKENS = [
     ("random, mixed 24", "Zq7xW9pLmN2vB4kR8sT1uY3c"),
     ("a JWT", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"),
     ("base64 with padding", "ZmFrZS1rZXktMDAwMA=="),
+    # A key after a codec tag and a dash (#383): 20 or more characters stay hidden.
+    ("random, mixed 24, after a codec tag", "x265-Zq7xW9pLmN2vB4kR8sT1uY3c"),
+    ("random, mixed 24, after a dot and a codec tag", "Show.WEB.H264-Zq7xW9pLmN2vB4kR8sT1uY3c"),
 ]
 
 # --- ordinary text that looks like one of these and is not: (kind, text) -------------------------

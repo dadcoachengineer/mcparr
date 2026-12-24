@@ -368,6 +368,30 @@ def test_an_error_and_a_result_hold_no_credential_whatever_is_shown() -> None:
 PATHS = (
     ("Missing root folder: /tv", "Missing root folder: [REDACTED]"),
     ("Missing root folder: /tv/Show (2020)/S01", "Missing root folder: [REDACTED]"),
+    # A letter without case begins a word of the path, as a capital does (#418).
+    (
+        "Missing root folder: /movies/\u65e5\u672c \u6620\u753b [Archiv]",
+        "Missing root folder: [REDACTED]",
+    ),
+    ("Missing root folder: /movies/\ud55c\uad6d \uc601\ud654", "Missing root folder: [REDACTED]"),
+    (
+        "Missing root folder: /tv/\u0645\u0633\u0644\u0633\u0644 \u0642\u062f\u064a\u0645",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u05e1\u05d3\u05e8\u05d4 \u05d9\u05e9\u05e0\u05d4",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u041a\u0438\u043d\u043e \u0421\u0442\u0430\u0440",
+        "Missing root folder: [REDACTED]",
+    ),
+    # A word in small letters still ends it, in any script that has them.
+    ("/movies/\u65e5\u672c not found", "[REDACTED] not found"),
+    (
+        "/tv/\u041a\u0438\u043d\u043e \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+        "[REDACTED] \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u043e",
+    ),
     ("in C:\\media\\tv, then D:/x/y.", "in [REDACTED], then [REDACTED]."),
     ("share \\\\nas\\media\\tv ok", "share [REDACTED] ok"),
     ("home ~/media/x and ~/y", "home [REDACTED] and [REDACTED]"),
