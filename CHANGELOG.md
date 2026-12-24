@@ -13,13 +13,25 @@ heading to the next, as the notes of that version's GitHub Release.
   takes 50,000 characters of text and 25,000 tokens; its documentation names no limit for the
   other clients; the tokens of Chinese, Japanese or Korean text were not measured). A list is cut
   from the end, for every tool in one place; `returned`, `truncated`, the totals and the counts in
-  the first line stay those of the whole list. The text says how many were left out and the one
+  the first line stay those of the whole list. The text says how many are not shown and the one
   way the tool has to get at them: `offset`, a smaller `limit` where an app's cursor would lead
   past the cut (Tracearr), the arguments that really narrow it, or that the rest cannot be shown.
-  A log keeps its newest lines. `stack_health` shortens each app's own warnings before it leaves
-  an instance out, never leaves out one with a problem, and names those it leaves out. The lines
-  of a log, report or feed in one answer share 24 KiB, not 160 KiB or more. Nothing changes for an
-  answer that fits.
+  A log keeps its newest lines. `stack_health` shortens each app's own warnings before it drops
+  an instance, drops one with a problem only when more have a problem than fit, names every
+  instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
+  `kind` to read one. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
+  or more. Nothing changes for an answer that fits.
+- **An answer that can't be read is no longer shown as an empty list
+  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
+  in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
+  showed no rows and no error, so "nothing queued" could mean "MCParr couldn't read it". They now
+  say the answer is not in the expected shape, as `stack_health` has since #506. A row that is
+  not an object, or lacks the key every row of that app has, is left out from among good ones, and
+  the result begins with a line saying how many. A list the app sends empty is still empty.
+  `qbittorrent_transfer`, `seerr_request_counts` and `tdarr_nodes` refuse an object that lacks what
+  the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
+  the same rule, and `left_out` in the structured result says how many rows were left out. A test gives every tool of every kind these answers, so a new tool is held to
+  it too.
 - **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
   any language, spaces and common signs, up to 60 characters, one line), the first field in the
   Instances form, where a new instance's name is offered from it (`Radarr UHD` gives

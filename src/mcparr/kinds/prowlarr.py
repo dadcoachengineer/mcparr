@@ -35,6 +35,7 @@ from mcparr.kinds.common import (
     flag,
     get_json,
     number,
+    read_rows,
     records,
     text,
     when,
@@ -118,7 +119,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        listed = as_list(await get_json(client, "indexers"), KIND, instance)
+        listed = read_rows(await get_json(client, "indexers"), KIND, instance, "id")
         failures = as_list(await get_json(client, "indexer_status"), KIND, instance)
     finally:
         await client.aclose()
@@ -126,7 +127,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
     for entry in failures:
         if isinstance(entry, dict) and (indexer_id := whole(entry.get("indexerId"))) is not None:
             state[indexer_id] = entry
-    items = [i for i in listed if isinstance(i, dict)]
+    items = listed
     declare(ValueKind.TRACKER_NAME, (i.get("name") for i in items))
     projected = []
     for item in items[: arguments.limit]:

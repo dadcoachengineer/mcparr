@@ -614,7 +614,7 @@ async def test_a_list_over_the_size_limit_is_cut_from_the_end_to_fit(setup: Setu
     assert len(json.dumps(structured)) <= MAX_RESULT_BYTES
     text = result.content[0].text  # type: ignore[union-attr]
     assert text.startswith(f"main: {count} of 500 rows\n")
-    assert f"{500 - count} more items left out" in text
+    assert f"{500 - count} more items not shown" in text
     bigger = full.first(count + 1)
     note = cut_note(full, bigger, NoArguments(), "items")
     assert _answer_size(bigger, bigger.model_dump(mode="json"), note) > MAX_RESULT_BYTES
@@ -866,7 +866,8 @@ async def test_stack_health_returns_with_a_held_word_of_its_field_names(setup: S
         result = await c.call_tool("stack_health", {})
     assert not result.is_error
     assert isinstance(result.structured_content, dict)
-    assert set(result.structured_content) == set(StackHealth.model_fields)
+    # ``left_out`` is in a result only where rows were left out (#540).
+    assert set(result.structured_content) == set(StackHealth.model_fields) - {"left_out"}
 
 
 class Inner(BaseModel):

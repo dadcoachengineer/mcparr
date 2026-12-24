@@ -84,6 +84,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 import anyio
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mcparr import left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -98,8 +99,11 @@ from mcparr.kinds.common import (
     masked_plain,
     number,
     plain_word,
+    read_members,
+    read_rows,
     stepped_text,
     text,
+    unexpected,
     word,
 )
 from mcparr.masking_policy import ValueKind
@@ -960,9 +964,13 @@ def _node(node: dict[str, Any], clock: Clock) -> Node:
     )
 
 
+# A node's record always holds its id and its name (``_id``, ``nodeName``): either one is read as
+# the record of a node. Tdarr is closed source, so no other key is relied on (#540).
+_NODE_KEYS: Final = ("_id", "nodeName")
+
+
 async def _read_nodes(client: ServiceClient) -> list[dict[str, Any]]:
-    answer = as_dict(await get_json(client, "nodes"), KIND, client.instance)
-    return [node for node in answer.values() if isinstance(node, dict)]
+    return read_members(await get_json(client, "nodes"), KIND, client.instance, *_NODE_KEYS)
 
 
 async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
@@ -1021,13 +1029,13 @@ def _library(library_id: str, entry: dict[str, Any]) -> Library:
 
 async def _libraries(client: ServiceClient, wanted: str | None) -> list[Library]:
     """The libraries to read: the one asked for, or all of them."""
-    answer = as_list(await get_json(client, "libraries"), KIND, client.instance)
+    answer = read_rows(await get_json(client, "libraries"), KIND, client.instance, "_id")
     found: list[tuple[Library, object]] = []
     for entry in answer:
-        if isinstance(entry, dict) and (library_id := _id(entry.get("_id"))) is not None:
-            raw = entry.get("name")
-            library = _library(library_id, entry)
-            found.append((library, raw))
+        if (library_id := _id(entry.get("_id"))) is None:
+            left_out.note(1)
+            continue
+        found.append((_library(library_id, entry), entry.get("name")))
     if wanted is None:
         return [library for library, _ in found]
     by_id = [library for library, _ in found if library.library_id == wanted]
@@ -1331,13 +1339,18 @@ async def _report_names(client: ServiceClient, footprint: str) -> list[ReportNam
         client.instance,
     )
     found: list[ReportName] = []
+    in_form = 0
     for name in answer:
         matched = _REPORT_NAME.fullmatch(name) if isinstance(name, str) else None
+        in_form += matched is not None
         if matched is None or matched["footprint"] != footprint:
             continue
         found.append(
             ReportName(name, matched["kind"], matched["job"], _seconds(int(matched["start"])))
         )
+    if answer and in_form == 0:  # no name is in Tdarr's form: not "no reports" (#540)
+        raise unexpected(KIND, client.instance)
+    left_out.note(len(answer) - in_form)
     return sorted(found, key=lambda r: r.started or 0.0, reverse=True)
 
 

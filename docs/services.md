@@ -206,6 +206,31 @@ SABnzbd's `queued_jobs` in `sabnzbd_transfer` is `noofslots_total`: it does not 
 or jobs being checked (`NzbQueue.queue_info`, read in 3.7.2, 4.5.3 and 5.2.0), so it can be smaller
 than the `total` of `sabnzbd_queue`, which counts every job.
 
+## An answer MCParr can't read is not an empty list (#540)
+
+A tool that reads a list of rows keeps the rows it can read. A row is readable when it is an
+object that holds a key every row of that app has. A row that isn't is left out, and the result
+says how many: a line before the result (`Left out: 2 rows ...`), and `left_out` in the structured
+result, absent when nothing was left out. `total` and `returned` count the readable rows only.
+A list with no readable row is refused as "not in the expected shape", never shown as an empty
+list. A list the app sends empty is an empty list. An object that should hold a count or a status
+(`qbittorrent_transfer`, `seerr_request_counts`, `tdarr_nodes`) is refused when it lacks every key
+the app always sends. The keys, any one of which makes a row readable (read in the apps' public
+source, and in Docker's API document, for facts only):
+
+| App | Rows | Keys |
+|---|---|---|
+| Sonarr, Radarr, Lidarr | calendar, library, queue and history pages, albums | `id`, `title` (Lidarr artists `artistName`); every resource is a `RestResource` with `id`; storage rows `path` |
+| Prowlarr | indexers | `id` (a `ProviderResource`, so a `RestResource`) |
+| qBittorrent | torrents; transfer | `hash`, `name`; `connection_status`, `dl_info_speed`, `up_info_speed` |
+| Seerr | request counts; library entries | `total`, `movie`, `tv`, `pending`, `approved`, and others; `id`, `title` |
+| Nginx Proxy Manager | hosts, access lists, certificates | `id` (required in each of its schema objects) |
+| Docker | containers | `Id`, `Names`, `Image`, `State` (`ContainerSummary`) |
+| autobrr | networks, filters | `id`, `name` |
+| Emby, Jellyfin | items, sessions, libraries, tasks, history | `Id`, `Name`, `ItemId`, `Type`, `Date`, `UserName`, `Client` |
+| Tdarr | nodes, libraries, report names | `_id`, `nodeName`; `_id`; a name in Tdarr's own form (closed source: confirmed on a running app) |
+| Deluge | torrents | the keys MCParr asks Deluge for |
+
 ## Services read from files
 
 qbit_manage, Kometa, Recyclarr, OpenAudible and Calibre-Web's ingest folder are read from a mount, not
@@ -386,7 +411,7 @@ raised).
 
 A list is cut from the end to the most items that fit, in one place for every tool, and the answer
 says so: `returned` and `truncated` are right, totals and counts are of the whole list, and the
-text adds a line with how many were left out and the one way the tool has to get at them:
+text adds a line with how many are not shown and the one way the tool has to get at them:
 
 - where the tool pages by `offset` (or gives `next_offset`), `offset=N` to read on;
 - where the app's own cursor would lead past what was cut (Tracearr), ask again with the same
@@ -395,10 +420,10 @@ text adds a line with how many were left out and the one way the tool has to get
 - else that the rest cannot be shown here.
 
 A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
-older lines were left out. `stack_health` first shortens each app's own warnings (3, 1, then none,
-counted in `more`), then leaves out instances that are well, then, only if there are more with a
-problem than fit, those with a problem, and names each in `left_out_well` or
-`left_out_with_problem`. The sentence then says to ask again with `instance` (one instance) or
+older lines are not shown. `stack_health` first shortens each app's own warnings (3, 1, then none,
+counted in `more`), then does not show instances that are well, then, only if there are more with a
+problem than fit, those with a problem, and names each in `not_shown_well` or
+`not_shown_with_problem`. The sentence then says to ask again with `instance` (one instance) or
 `kind`, which `stack_health` takes like the other tools do. A tool that does not name its list is
 cut at its largest. The lines of a log, report or feed that a tool puts in one answer share 24 KiB.
 A result with no list to cut, or whose first item alone is over the limit, is refused with a message

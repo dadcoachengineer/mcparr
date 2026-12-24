@@ -36,7 +36,7 @@ LINES_BUDGET: Final = 24 * 1024
 @dataclass(frozen=True)
 class Fitted:
     """A list result cut to fit: the result, its structured content, how many items it keeps, and
-    the line of text that says what was left out."""
+    the line of text that says what is not shown."""
 
     output: ToolOutput
     structured: dict[str, Any]
@@ -80,7 +80,7 @@ def _first(output: ToolOutput, field: str, count: int) -> ToolOutput:
 
 
 def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
-    """What was left out of ``original`` to make ``shorter``, and what the tool really offers to
+    """What is not shown of ``original`` to make ``shorter``, and what the tool really offers to
     get at it, said in one way for every tool:
 
     - where the tool reads on (``offset``, ``next_offset``, a cursor), how;
@@ -95,7 +95,7 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
         what = "item" if left == 1 else "items"
     else:
         what = f"of the {field.replace('_', ' ')}"
-    said = f"{left} more {what} left out to keep the answer short enough for a client."
+    said = f"{left} more {what} not shown to keep the answer short enough for a client."
     if original.newest_last:
         said = said.replace(f"{left} more older", f"{left} older")
     arguments_type = type(arguments)

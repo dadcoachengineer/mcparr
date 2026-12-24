@@ -132,7 +132,7 @@ class Message(ToolItem):
 
 
 def _has_problem(item: InstanceHealth) -> bool:
-    """An instance that is not well, or says it is not, or is not set up: never left out of an
+    """An instance that is not well, or says it is not, or is not set up: the last to go from an
     answer that is cut to fit (#532)."""
     reported = item.reported
     return (
@@ -153,21 +153,21 @@ class StackHealth(ToolOutput):
     installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
-    left_out_with_problem: list[str] = Field(
+    not_shown_with_problem: list[str] = Field(
         default_factory=list,
-        description="The instances with a problem that were left out to keep the answer short "
+        description="The instances with a problem that are not shown, to keep the answer short "
         "enough for a client, by kind and name; only where there are more of them than fit. "
         "The instance's own status tool shows each",
     )
-    left_out_well: list[str] = Field(
+    not_shown_well: list[str] = Field(
         default_factory=list,
-        description="The instances that are well and were left out to keep the answer short "
-        "enough for a client, by kind and name. Those with a problem are left out last",
+        description="The instances that are well and are not shown, to keep the answer short "
+        "enough for a client, by kind and name. Those with a problem are left until last",
     )
 
     def first(self, count: int) -> Self:
-        """Only ``count`` instances, those with a problem first: one that is well is left out
-        before one that is not, and each one left out is named, those with a problem apart."""
+        """Only ``count`` instances, those with a problem first: one that is well is not shown
+        before one that is not, and each one not shown is named, those with a problem apart."""
         order = sorted(
             range(len(self.instances)), key=lambda n: (not _has_problem(self.instances[n]), n)
         )
@@ -181,8 +181,8 @@ class StackHealth(ToolOutput):
         shorter = self.model_copy(
             update={
                 "instances": kept,
-                "left_out_with_problem": [*self.left_out_with_problem, *sick],
-                "left_out_well": [*self.left_out_well, *well],
+                "not_shown_with_problem": [*self.not_shown_with_problem, *sick],
+                "not_shown_well": [*self.not_shown_well, *well],
             }
         )
         shorter._uncut = self.whole()
@@ -190,7 +190,7 @@ class StackHealth(ToolOutput):
 
     def squeeze(self, step: int) -> tuple[Self, str] | None:
         """Fewer of each app's own warnings (3, then 1, then none), counted in ``more``, before an
-        instance is left out: an app's status tool shows them all."""
+        instance is not shown: an app's status tool shows them all."""
         if step > len(_KEPT_REPORTED):
             return None
         keep = _KEPT_REPORTED[step - 1]
@@ -263,10 +263,10 @@ class StackHealth(ToolOutput):
             )
             if reported.more:
                 lines.append(f"  and {reported.more} more")
-        if self.left_out_with_problem:
-            lines.append(f"not shown, with a problem: {', '.join(self.left_out_with_problem)}")
-        if self.left_out_well:
-            lines.append(f"not shown, well: {', '.join(self.left_out_well)}")
+        if self.not_shown_with_problem:
+            lines.append(f"not shown, with a problem: {', '.join(self.not_shown_with_problem)}")
+        if self.not_shown_well:
+            lines.append(f"not shown, well: {', '.join(self.not_shown_well)}")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 
@@ -276,7 +276,8 @@ class HealthInput(ToolInput):
 
     instance: InstanceName | None = Field(
         default=None,
-        description="Only this instance, by its name: how to read one that a long answer left out",
+        description="Only this instance, by its name: how to read one that a long answer "
+        "does not show",
     )
     kind: str | None = Field(
         default=None,

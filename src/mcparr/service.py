@@ -41,7 +41,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, download_code, person_code, reasons
+from mcparr import __version__, download_code, left_out, person_code, reasons
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -1625,6 +1625,7 @@ class McpService:
         )
         began, runtime = self._held, self.runtime
         output: ToolOutput | None = None
+        left = left_out.Count()
         message: str | None = None
         own_error = False
         asked: tuple[tuple[int, int], ...] = ()
@@ -1637,7 +1638,8 @@ class McpService:
                 with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
                     self._in_flight[deadline] = spec.name
                     try:
-                        output = await spec.run(context, parsed)
+                        with left_out.counting() as left:
+                            output = await spec.run(context, parsed)
                     finally:
                         del self._in_flight[deadline]
             if output is None and self._stopping:
@@ -1682,6 +1684,8 @@ class McpService:
                 ),
             )
             return result, "error", 0, reason
+        if left.rows > 0:
+            output = output.model_copy(update={"left_out": left.rows})
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
@@ -1756,6 +1760,8 @@ class McpService:
             size = _sizes(output, structured, note)[0]
         text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
+            text = f"{line}\n{text}"
+        if (line := left_out.line(left)) is not None:
             text = f"{line}\n{text}"
         return (
             types.CallToolResult(

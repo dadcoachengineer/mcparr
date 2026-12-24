@@ -26,7 +26,13 @@ from mcparr.kinds.docker import LogLine, Logs
 from mcparr.kinds.mediabrowser import History, Play
 from mcparr.kinds.tracearr import CursorPage
 from mcparr.runtime import load_runtime
-from mcparr.service import MAX_RESULT_BYTES, McpService, _answer_size, build_registry
+from mcparr.service import (
+    KINDS_LINE_ROOM,
+    MAX_RESULT_BYTES,
+    McpService,
+    _answer_size,
+    build_registry,
+)
 from mcparr.tools.fit import _first, cut_note, fit
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, UnknownInstance, result_text
 from mcparr.tools.stack import (
@@ -137,7 +143,7 @@ def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str
     kept = getattr(fitted.output, field)
     full = getattr(output, field)
     if len(kept) == len(full):
-        assert "shortened" in fitted.note  # shortened inside each item, none left out
+        assert "shortened" in fitted.note  # shortened inside each item, none dropped
         return
     assert 0 < len(kept) < len(full)
     left = len(full) - len(kept)
@@ -214,7 +220,7 @@ def test_a_tool_that_pages_by_a_place_in_a_log_gives_that_place() -> None:
     cut = full.first(2)
     note = cut_note(full, cut, spec.input_model.model_construct(offset=10), "items")
     assert note == (
-        "2 more items left out to keep the answer short enough for a client. "
+        "2 more items not shown to keep the answer short enough for a client. "
         "Ask with offset=25 to read on."
     )
 
@@ -295,7 +301,7 @@ def test_the_note_reads_on_from_the_place_given() -> None:
     full = history([30, 31, 40, 25], next_offset=50)
     cut = full.first(2)
     note = cut_note(full, cut, spec.input_model.model_construct(), "items")
-    assert note.startswith("2 more items left out")
+    assert note.startswith("2 more items not shown")
     assert "Ask with offset=25 to read on." in note
 
 
@@ -323,7 +329,7 @@ def test_a_log_is_cut_from_its_old_end_and_says_so() -> None:
     # The newest are kept, in order, to the very last one.
     assert [ln["text"][:4] for ln in lines] == [f"{n:04d}" for n in range(600 - len(lines), 600)]
     assert got.structured["truncated"] is True
-    assert got.note.startswith(f"{600 - len(lines)} older lines left out ")
+    assert got.note.startswith(f"{600 - len(lines)} older lines not shown ")
     assert "narrow the question with `contains`" in got.note
 
 
@@ -364,8 +370,8 @@ def test_stack_health_shortens_what_is_inside_before_it_leaves_an_instance_out()
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert len(got.output.instances) == 30
-    assert got.output.left_out_with_problem == []
-    assert got.output.left_out_well == []
+    assert got.output.not_shown_with_problem == []
+    assert got.output.not_shown_well == []
     assert "shortened to at most 3 each" in got.note
     shown = got.output.instances[0].reported
     assert shown is not None
@@ -381,11 +387,11 @@ def test_an_instance_with_a_problem_is_never_the_one_left_out() -> None:
     assert isinstance(got.output, StackHealth)
     shown = {i.instance for i in got.output.instances}
     assert {i.instance for i in sick} <= shown
-    assert got.output.left_out_with_problem == []
-    assert set(got.output.left_out_well) == {
+    assert got.output.not_shown_with_problem == []
+    assert set(got.output.not_shown_well) == {
         f"sonarr {i.instance}" for i in well if i.instance not in shown
     }
-    assert got.output.left_out_well
+    assert got.output.not_shown_well
     assert "not shown, well: sonarr s" in got.output.text()
     assert got.output.text().splitlines()[0].startswith("40 of 44 instances healthy")
 
@@ -400,10 +406,10 @@ def test_more_instances_with_a_problem_than_fit_are_named_apart_and_lead_to_thei
     assert isinstance(out, StackHealth)
     shown = {i.instance for i in out.instances}
     assert shown.isdisjoint({i.instance for i in well})  # the well ones went first
-    assert sorted(out.left_out_well) == sorted(f"sonarr {i.instance}" for i in well)
-    assert len(out.left_out_with_problem) == 200 - len(out.instances)
-    assert out.left_out_with_problem
-    assert set(out.left_out_with_problem) == {
+    assert sorted(out.not_shown_well) == sorted(f"sonarr {i.instance}" for i in well)
+    assert len(out.not_shown_with_problem) == 200 - len(out.instances)
+    assert out.not_shown_with_problem
+    assert set(out.not_shown_with_problem) == {
         f"sonarr {i.instance}" for i in down if i.instance not in shown
     }
     text = out.text()
@@ -426,7 +432,7 @@ def test_an_instance_that_is_not_set_up_is_kept_before_one_that_is_well() -> Non
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert "s01" in {i.instance for i in got.output.instances}
-    assert got.output.left_out_well
+    assert got.output.not_shown_well
 
 
 def test_the_warnings_are_shortened_one_step_at_a_time_to_none() -> None:
@@ -443,7 +449,7 @@ def test_the_warnings_are_shortened_one_step_at_a_time_to_none() -> None:
         )
     assert sizes[1] > sizes[2] > sizes[3]
     assert health.squeeze(4) is None
-    # Just room for the last step: nothing is left out, and each app's warnings are gone.
+    # Just room for the last step: nothing is dropped, and each app's warnings are gone.
     got = fit(health, HealthInput(), _answer_size, sizes[3])
     assert got is not None
     assert isinstance(got.output, StackHealth)
@@ -565,12 +571,12 @@ def test_a_line_that_names_the_kinds_fits_in_what_is_left() -> None:
     assert len(text) + KINDS_LINE_ROOM >= MAX_RESULT_BYTES - 400
 
 
-# --- the sentence leads to the row that was left out ----------------------------------------------
+# --- the sentence leads to the row that is not shown ----------------------------------------------
 
 pytestmark = pytest.mark.anyio
 
 
-def serve_history(tmp_path: Path, rows: int) -> McpService:
+def serve_history(tmp_path: Path, rows: int, unreadable: int = 0) -> McpService:
     """A Radarr whose history has ``rows`` long records, newest first, paged as Radarr pages."""
     from test_kind_radarr import HISTORY
 
@@ -583,7 +589,9 @@ def serve_history(tmp_path: Path, rows: int) -> McpService:
         if request.url.path != "/api/v3/history":
             return httpx.Response(404)
         page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
-        records = [record(n) for n in range((page - 1) * size, min(page * size, rows))]
+        records: list[Any] = [record(n) for n in range((page - 1) * size, min(page * size, rows))]
+        if page == 1:
+            records.extend(["not a record"] * unreadable)
         return httpx.Response(200, json={**HISTORY, "totalRecords": rows, "records": records})
 
     config = {
@@ -654,6 +662,26 @@ async def test_the_offset_the_note_names_reads_on_from_the_first_row_left_out(
     assert seen == list(range(250))
 
 
+async def test_rows_that_cannot_be_read_and_a_list_too_long_are_both_said_and_both_right(
+    tmp_path: Path,
+) -> None:
+    service = serve_history(tmp_path, 250, unreadable=3)
+    got = await ask(service, {"limit": 100})
+    assert not got.is_error
+    shown = numbers(got)
+    assert 0 < len(shown) < 100  # the list was cut
+    structured = got.structured_content
+    assert structured is not None
+    assert structured["left_out"] == 3  # the rows that could not be read, counted once
+    assert structured["total"] == 250  # the app's own total is not contradicted
+    assert structured["truncated"] is True
+    text = got.content[0].text  # type: ignore[union-attr]
+    assert text.startswith("Left out: 3 rows of the app's answer could not be read")
+    assert f"{100 - len(shown)} more items not shown" in text  # what the cut hid is not a row
+    assert f"Ask with offset={len(shown)} to read on." in text
+    assert len(text) <= MAX_RESULT_BYTES + KINDS_LINE_ROOM
+
+
 async def test_asking_again_with_the_instance_shows_one_that_was_left_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -678,7 +706,7 @@ async def test_asking_again_with_the_instance_shows_one_that_was_left_out(
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert "narrow the question with `instance`, `kind`" in got.note
-    left = got.output.left_out_with_problem
+    left = got.output.not_shown_with_problem
     assert left
     kind, name = left[-1].split(" ")  # the sentence names the instance, and the argument is it
     again = await spec.run(context, HealthInput(instance=name))

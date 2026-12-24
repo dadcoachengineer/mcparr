@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Final, Literal, Protocol, Self, cast, get_origin
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from mcparr import reasons
 from mcparr.config import Tools
@@ -113,6 +113,14 @@ class ToolOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    left_out: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Rows of the app's answer that MCParr could not read and left out, when it "
+        "left any out; absent otherwise. A total or returned count in this result counts only "
+        "the rows that could be read, so this result is not the whole answer.",
+    )
+
     items_field: ClassVar[str | None] = None
     """For a list result, the field that holds its items, in order of interest. Beside it, the
     result has ``returned`` and ``truncated``, so the server can cut it to fit its size limit."""
@@ -135,7 +143,7 @@ class ToolOutput(BaseModel):
     def squeeze(self, step: int) -> tuple[Self, str] | None:
         """A smaller form of this result that keeps every item, for ``step`` 1, 2, ...: the same
         items with less in each, and a sentence that says what was shortened. None when there is
-        no smaller form. Tried before any item is left out."""
+        no smaller form. Tried before any item is dropped."""
         return None
 
     def text(self) -> str:
@@ -163,7 +171,7 @@ def result_text(output: ToolOutput, structured: Mapping[str, Any], note: str | N
     """The text block of a tool's result: the short text form, then ``structured`` as JSON.
 
     ``structured`` is ``output`` as the server sends it as structured content. ``note`` is a line
-    after the short form: what was left out to keep the answer short, and how to ask for it.
+    after the short form: what is not shown, to keep the answer short, and how to ask for it.
 
     MCP (2025-06-18 and later) says a tool that returns structured content should also return it
     serialized in a text block, for clients that give the model only the text: with the short form

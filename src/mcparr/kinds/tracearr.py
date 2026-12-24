@@ -71,6 +71,7 @@ from mcparr.kinds.common import (
     library_item_key,
     number,
     plain_word,
+    read_rows,
     text,
     unexpected,
     when,
@@ -282,7 +283,7 @@ def _rows(value: object, instance: str) -> tuple[list[dict[str, Any]], str | Non
     to honor); past ``MAX_ROWS`` the rest is cut and no cursor is given, as a cursor would skip
     them."""
     page = as_dict(value, KIND, instance)
-    rows = [r for r in as_list(page.get("data"), KIND, instance) if isinstance(r, dict)]
+    rows = read_rows(page.get("data"), KIND, instance)
     meta = page.get("meta")
     cursor = meta.get("nextCursor") if isinstance(meta, dict) else None
     if cursor is not None and not (isinstance(cursor, str) and _CURSOR.fullmatch(cursor)):

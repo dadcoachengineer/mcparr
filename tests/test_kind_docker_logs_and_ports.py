@@ -24,7 +24,7 @@ from mcparr.safety import markers
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import BadArguments
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
 
 ANY_V4 = "0.0.0.0"  # noqa: S104 - what Docker writes for a port on every IPv4 address
 FENCE = "<<untrusted:docker.log.line>>"

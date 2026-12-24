@@ -37,6 +37,7 @@ from mcparr.kinds.common import (
     get_json,
     message,
     read,
+    read_rows,
     text,
     whole,
     word,
@@ -128,9 +129,10 @@ class MediaInput(PagedInput):
     media: Media = Field(default=Media.EPISODES, description="Episodes (from Sonarr) or movies")
 
 
-def _page(value: object, instance: str) -> tuple[list[dict[str, Any]], int]:
+def _page(value: object, instance: str, *keys: str) -> tuple[list[dict[str, Any]], int]:
+    """A page's rows: each holds one of ``keys``, which every row of that list has (#540)."""
     page = as_dict(value, KIND, instance)
-    items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
+    items = read_rows(page.get("data"), KIND, instance, *keys)
     total = whole(page.get("total"))
     return items, max(total if total is not None else 0, len(items))
 
@@ -259,7 +261,7 @@ async def wanted(context: ToolContext, arguments: MediaInput) -> Wanted:
     instance = choose_instance(context, KIND, arguments.instance)
     rule = f"{arguments.media.value}_wanted"
     data = await read(context, instance, rule, query={"length": arguments.limit})
-    items, total = _page(data, instance)
+    items, total = _page(data, instance, "missing_subtitles", "sonarrEpisodeId", "radarrId")
     projected = [
         WantedItem(
             item=_item(item, arguments.media),
@@ -324,7 +326,7 @@ async def history(context: ToolContext, arguments: MediaInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
     rule = f"{arguments.media.value}_history"
     data = await read(context, instance, rule, query={"length": arguments.limit})
-    items, total = _page(data, instance)
+    items, total = _page(data, instance, "timestamp", "action", "description")
     projected = [
         HistoryItem(
             item=_item(item, arguments.media),

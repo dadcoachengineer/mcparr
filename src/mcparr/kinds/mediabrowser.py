@@ -59,7 +59,6 @@ from mcparr.kinds.common import (
     TitleIds,
     as_app_dict,
     as_dict,
-    as_list,
     choose_instance,
     device_text,
     flag,
@@ -68,6 +67,7 @@ from mcparr.kinds.common import (
     ids_from_provider,
     number,
     plain_word,
+    read_rows,
     text,
     when,
     whole,
@@ -292,11 +292,17 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
 # --- reading answers -----------------------------------------------------------------------------
 
 
+_ROW_KEYS: Final = ("Id", "Name", "ItemId", "Type", "Date", "UserName", "Client")
+"""Keys of which every row the app lists has at least one: an item, session, user or task has
+``Id`` and ``Name``, a library (virtual folder) ``Name`` and ``ItemId``, an activity entry ``Id``,
+``Name``, ``Type`` and ``Date``, a session also ``UserName`` and ``Client``."""
+
+
 def _rows(value: object, kind: str, instance: str) -> list[dict[str, Any]]:
     """The objects of a list the app answers as a bare array (Jellyfin's libraries, users and
     sessions) or as ``{"Items": [...]}`` (Emby's, and every ``/Items`` answer)."""
     found = value.get("Items") if isinstance(value, dict) else value
-    return [i for i in as_list(found, kind, instance) if isinstance(i, dict)]
+    return read_rows(found, kind, instance, *_ROW_KEYS)
 
 
 def _total(value: object, shown: int) -> int:
