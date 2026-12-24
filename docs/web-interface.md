@@ -175,7 +175,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | --- | --- |
 | `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
 | `timed out` | The app, or the whole call, took longer than MCParr waits. |
-| `refused` | The app rejected the login or the key (HTTP 401 or 403), or MCParr sends no login because the same credential was rejected before. |
+| `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
 | `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
 | `unknown instance` | The call named an instance that doesn't exist or is switched off. |
 | `not confirmed` | The instance's credential is not yet confirmed for its address, so nothing was sent. |
@@ -183,7 +183,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | `too large` | The answer, or the result, was bigger than MCParr returns. |
 | `switched off` | The tool is on MCParr's list but switched off on the Tools and Masking page, or its service has no enabled instance. |
 | `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
-| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is pausing logins after one. |
+| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
 | `unreadable` | A file or folder MCParr reads for the instance could not be read. |
 | `internal` | Anything else: a fault in MCParr, or a failure with no word of its own. |
 
@@ -233,7 +233,10 @@ masking:
       file_path: mask      # its folder paths may not
 ```
 
-An answer from an app that shows more than its defaults begins with a line that says so. Activity,
+An answer from an app that shows more than its defaults begins with a line that says so. The tools
+that read several apps, `stack_find` and `stack_health`, mask as the defaults do and show nothing
+more, whatever an app shows in its own tools; in `stack_health` the warnings an app reports about
+itself are also hidden where that app's setting hides them. Activity,
 MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
 whatever you choose here. [What each app can hold](services.md) is listed for each of them. MCParr
 also hides credentials that it doesn't store, where it knows them by their form, but it can miss

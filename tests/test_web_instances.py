@@ -449,6 +449,17 @@ async def test_a_failed_test_is_logged_with_its_reason(
     assert logged == ["instance main tested: error [refused] (request failed (HTTP 401))"]
 
 
+async def test_a_test_answers_with_the_reason_of_a_failure_and_none_for_a_success(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        worked = (await c.post("/api/v1/instances/test", json={"instance": arr()})).json()
+        site.state.transport = httpx.MockTransport(lambda request: httpx.Response(404))
+        failed = (await c.post("/api/v1/instances/test", json={"instance": arr()})).json()
+    assert (worked["state"], worked["reason"]) == ("ok", None)
+    assert (failed["state"], failed["reason"]) == ("error", "not found")
+
+
 async def test_test_of_a_file_kind_checks_its_paths(site: Site, tmp_path: Path) -> None:
     folder = tmp_path / "mounted"
     folder.mkdir()

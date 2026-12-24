@@ -58,6 +58,7 @@ from mcparr.kinds.common import (
     message,
     redacted,
     text,
+    text_keeping,
     unfenced,
     when,
     whole,
@@ -278,6 +279,35 @@ def _created(value: object) -> str | None:
 _DIGEST: Final = re.compile(r"sha256:[0-9a-f]{64}")
 
 
+# A tag as Docker reads one: after the last ``:`` of the reference, and after its last ``/``. Its
+# runs of four numbers (``4.10.3.0``) are a version, and not an address, so the shape passes do not
+# read them. The registry in front of it is masked as any text is, so an address there stays
+# hidden, with a port or without one, and so is a value the call holds, in a tag or out of it.
+_TAG: Final = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_FOUR_NUMBERS: Final = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9.])")
+
+
+def _tag_versions(reference: str) -> list[tuple[int, int]]:
+    """Where the tag of ``reference`` holds four numbers joined by dots; none where it has no tag,
+    or where the reference is not one a registry could hold."""
+    colon = reference.rfind(":")
+    slash = reference.rfind("/")
+    if colon <= slash or not _TAG.fullmatch(reference[colon + 1 :]):
+        return []
+    # A reference has a name before its tag, and one path part holds no other ``:``: the rest is
+    # not a reference (``x/:192.0.2.10``, ``a/1:2:3:4:5:6:192.0.2.10``, ``2001:db8::1``).
+    if reference[colon - 1 : colon] in ("/", ":", "") or ":" in reference[slash + 1 : colon]:
+        return []
+    return [
+        (colon + 1 + m.start(), colon + 1 + m.end())
+        for m in _FOUR_NUMBERS.finditer(reference[colon + 1 :])
+    ]
+
+
+def _reference(name: str) -> str | None:
+    return text_keeping(KIND, "container.image", name, _tag_versions(name), max_length=200)
+
+
 def _image(value: object) -> tuple[str | None, str | None]:
     """An image reference, redacted and fenced, and apart from it its digest, if it has one: a
     reference pinned by digest (``name:tag@sha256:...``), or an image id (``sha256:...``)."""
@@ -285,10 +315,10 @@ def _image(value: object) -> tuple[str | None, str | None]:
         return None, None
     name, at, digest = value.rpartition("@")
     if at and _DIGEST.fullmatch(digest):
-        return text(KIND, "container.image", name, max_length=200), digest
+        return _reference(name), digest
     if _DIGEST.fullmatch(value):
         return None, value
-    return text(KIND, "container.image", value, max_length=200), None
+    return _reference(value), None
 
 
 def _summary(item: Mapping[str, Any]) -> Container:
