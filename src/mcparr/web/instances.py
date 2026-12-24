@@ -74,12 +74,14 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import Folder, ServiceKind
+from mcparr.kinds.common import get_json
 from mcparr.kinds.emby import URL_NOTE as EMBY_URL_NOTE
 from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
 from mcparr.safety.masker import mask_for_log
+from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, run_probe
 
 BACKUP_FILE: Final = "config.yaml.bak"
@@ -353,6 +355,9 @@ def kind_views(kinds: Mapping[str, ServiceKind]) -> list[dict[str, Any]]:
                 ],
                 "alternatives": [sorted(alt, key=part_order) for alt in schema.alternative_parts],
                 "options": schema.options.model_json_schema(),
+                # The options that are lists of names the app can list: the page shows them as
+                # checkboxes, from the route that reads the names (#503).
+                "choices": sorted(kind.choices),
                 "testable": kind.probe is not None or kind.paths is not None,
             }
         )
@@ -841,6 +846,21 @@ def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:
     kind = ws.kinds[instance.kind]
     stored = _stored_values(instance, draft, previous, ws)
     return TestPlan(instance, kind, stored)
+
+
+async def read_choices(
+    context: ToolContext, kind: ServiceKind, instance: str, option: str
+) -> list[str]:
+    """The names an option that is a list of names can be chosen from (#503), read from the app
+    with the one request its tool already sends: no new permission on the app. Raises what a tool
+    call raises (an instance not enabled, an address not confirmed, an app that does not answer)."""
+    listing = kind.choices[option]
+    client = context.client(instance)
+    try:
+        listed = await get_json(client, listing.request)
+    finally:
+        await client.aclose()
+    return listing.names(listed)
 
 
 def test_values(ws: Workspace, plan: TestPlan) -> dict[str, str]:

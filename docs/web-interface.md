@@ -160,6 +160,18 @@ The Instances page edits `config.yaml` and the credential file for you.
   the answer that asks which instance to read lists both, but a tool takes the id only. In
   `config.yaml` it is `friendly_name:` on the instance.
 
+- **A list of names an app can give is chosen with checkboxes** (#503). For a Docker instance, the
+  containers whose logs `docker_logs` may read (`log_containers`) are listed by name, each with a
+  checkbox. The names come from Docker with the request `docker_containers` already sends, so the
+  socket proxy needs no new permission. Nothing is checked in advance and there is no "select
+  all", since a log can hold more than its owner expects. A search field filters the others (the
+  checked ones always show), and a count says how many are checked. A checked container that
+  Docker doesn't list any more stays, marked *not found*, until it is unchecked, and a save never
+  drops a name unseen. Where the names can't be read (the instance is new and not saved, or the
+  proxy doesn't answer) the page says so and a name can be typed, one at a time. With **Show
+  advanced** the JSON field stays, and follows the boxes. `config.yaml` keeps the same list.
+  Another option that is a list of names can use the same part of the page: a kind names the
+  request that lists them (`choices` on the kind).
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
   Jellyseerr for Seerr).

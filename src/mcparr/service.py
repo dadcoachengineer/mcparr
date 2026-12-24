@@ -1134,6 +1134,18 @@ class McpService:
             self.login_locks,
         )
 
+    def choices_context(self, tool: str) -> ToolContext:
+        """What the interface reads the names of an option's choices with (#503): the clients,
+        login gate and confirmed addresses of a call of ``tool``, and the requests it may send."""
+        return _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(self.registry.tools[tool]),
+            self.login_locks,
+        )
+
     def state_masking(self) -> AbstractContextManager[object]:
         """What an app's text is read under for the interface: the settings of a ``stack_health``
         call, so a text is masked there as it is for an assistant (#450)."""

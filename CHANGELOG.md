@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
+  option "Containers whose logs may be read" lists the containers by name, each with a checkbox,
+  read from Docker with the request `docker_containers` already sends (no new permission on the
+  socket proxy). Nothing is checked in advance and there is no "select all". A search field filters
+  the others and a count says how many are checked. A checked container Docker no longer lists
+  stays, marked *not found*, until it is unchecked. Where the names can't be read, a name can be
+  typed. With Show advanced the JSON field stays. `config.yaml` is the same.
 - **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
   any language, spaces and common signs, up to 60 characters, one line), the first field in the
   Instances form, where a new instance's name is offered from it (`Radarr UHD` gives

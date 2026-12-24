@@ -61,6 +61,9 @@ export class FakeInstances {
   testDetail = "unreachable";
   // The credential's login was rejected before; a retry clears it (#46).
   loginWithheld = false;
+  // What the app's names are, by instance, for an option chosen from a list (#503): the names, or
+  // the reason they cannot be read.
+  choices: Record<string, { names: string[] } | { error: string }> = {};
   // How long a retry's answer takes, so a test can press keys while it is in flight.
   retryDelayMs = 0;
 
@@ -113,6 +116,14 @@ export class FakeInstances {
   private answer(call: Call): [number, unknown, Record<string, string>] {
     if (call.method === "GET" && call.path === "kinds") {
       return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
+    }
+    if (call.method === "GET" && /^instances\/[^/]+\/choices\/[^/]+$/.test(call.path)) {
+      const name = decodeURIComponent(call.path.split("/")[1] ?? "");
+      const found = this.choices[name];
+      if (found === undefined || "error" in found) {
+        return [200, { names: null, reason: "unreachable", error: found?.error ?? "no answer" }, {}];
+      }
+      return [200, { names: found.names }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
       return [
