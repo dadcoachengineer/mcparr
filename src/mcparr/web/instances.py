@@ -250,6 +250,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "jellyfin": KindLabel("Jellyfin", "Media"),
     "emby": KindLabel("Emby", "Media", url_note=EMBY_URL_NOTE),
     "tautulli": KindLabel("Tautulli", "Media"),
+    "tracearr": KindLabel("Tracearr", "Media"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
     "maintainerr": KindLabel("Maintainerr", "Media"),
     "kometa": KindLabel("Kometa", "Media"),
