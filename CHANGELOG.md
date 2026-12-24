@@ -21,22 +21,27 @@ heading to the next, as the notes of that version's GitHub Release.
   letter (`cross` and `address` do not), unless it is digits alone or reads as words (a release's
   name, a slug, a file's name). A link may have no scheme (`t.example/download/KEY`) or be a path
   alone, may sit in the query of another link, and may be plain, percent-encoded (twice too) or
-  JSON-escaped (in JSON in JSON too). A CamelCase name may have two-letter words
-  (`LordOfTheFlies`). Measured on 2,000 made-up keys of each kind, the share that still showed in
-  that text, at 16, 20, 24, 32 and 40 characters: hex 0.6%, 0.1%, 0.1%, 0, 0; small letters and
-  digits 1.2%, 0.4%, 0.2%, 0, 0; capitals, small letters and digits 0.03%, 0, 0, 0, 0; small
-  letters alone 3.9%, 1.7%, 0.6%, 0.1%, 0 (a key that reads as words is shown, hex and mixed keys
-  too, at a lower rate). Before, they were 200 of 200 at 16 characters for hex, small letters and
-  digits, and small letters alone. A word of 4 or more consonants in a row does not read as a
-  word, so a long single word may be hidden: of 8 CamelCase names of several words, 2 were
-  (`Hitchhikers`, `Symphony`), and of 2,000 names of 3 to 5 random dictionary words, 34%. 540
-  realistic lines (names of films, series, books and music below `/downloads/`, `/data/torrents/`,
-  `/media/`, `/rss/`, release assets and docs links) did not change. A text of 20,000 links took
-  0.09 s. Still not recognized: a key of fewer than 16 characters; a key written in pieces joined
-  by dots (a part with dots is a name); a key split by `-`, `_`, `&` or `%` into pieces under 16
-  (`fake-api-key-0000` reads as a slug); a path with none of those words, a key in the host, and a
-  link inside a link's path; a link broken over two lines; the front of a key in a line another
-  program cut.
+  JSON-escaped (in JSON in JSON too). A title written as words, each with one capital and two or
+  more small letters (two-letter words such as `Of` and Roman numerals such as `II` allowed), is
+  read as a name whatever its vowels (`TheHitchhikersGuideToTheGalaxy`). Measured on 2,000 made-up
+  keys of each kind, the share that still showed in that text, at 16, 20, 24, 32 and 40
+  characters: hex 0.6%, 0.1%, 0.1%, 0, 0; small letters and digits 1.2%, 0.4%, 0.2%, 0, 0;
+  capitals, small letters and digits 0.03%, 0, 0, 0, 0; small letters alone 3.9%, 1.7%, 0.6%,
+  0.1%, 0 (a key that reads as words is shown, hex and mixed keys too, at a lower rate). Before,
+  they were 200 of 200 at 16 characters for hex, small letters and digits, and small letters
+  alone. Of 20,000 random keys of mixed letters alone, 16 to 40 characters, 5 (0.025%) read as a
+  title and show. Of 3,997 names of 3 to 5 random dictionary words, 14 (0.35%) were hidden, and a
+  lower-case word of 4 or more consonants in a row does not read as a word. A link in the query of
+  a link nested more than 6 deep has its query read as a key's runs, so the time stays linear
+  (3,000 nested links took 0.06 s). A cut inside a nested link hides the front of its key at every
+  length. A last part ending in `.torrent` or `.nzb` names a download whatever comes before it.
+  540 realistic lines (names of films, series, books and music below `/downloads/`,
+  `/data/torrents/`, `/media/`, `/rss/`, release assets and docs links) did not change. A text of
+  20,000 links took 0.09 s. Still not recognized: a key of fewer than 16 characters; a key written
+  in pieces joined by dots (a part with dots is a name); a key split by `-`, `_`, `&` or `%` into
+  pieces under 16 (`fake-api-key-0000` reads as a slug); a path with none of those words, a key in
+  the host, and a link inside a link's path; a link broken over two lines; the front of a key in a
+  line another program cut.
 
 - **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push

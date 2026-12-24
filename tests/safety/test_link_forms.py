@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from mcparr.safety.links import is_plain
 from mcparr.safety.redact import redact
 
 KEY = "k7q2x9m4zt8w3b5rn6y1c0pd"
@@ -72,8 +73,9 @@ def test_a_camel_case_name_with_small_words_is_shown() -> None:
 
 
 def test_a_long_single_word_with_few_vowels_is_hidden() -> None:
-    # The docs say so: a word of 5 consonants in a row does not read as a word.
-    assert "Strengths" not in redact("https://t.example/download/TheStrengthsOfTheRing")
+    # The docs say so: a word of 5 consonants in a row does not read as a word, and a title is
+    # read only where each of its words starts with a capital.
+    assert "strengths" not in redact("https://t.example/download/strengthsofthering")
 
 
 def test_the_words_of_a_file_name_joined_by_dots_are_shown() -> None:
@@ -104,3 +106,34 @@ def test_the_time_of_the_new_forms_grows_with_the_text() -> None:
     run(100)
     small, large = run(2_000), run(20_000)
     assert large < max(small, 0.005) * 40
+
+
+def test_a_key_of_letters_alone_is_rarely_read_as_a_title() -> None:
+    rng = random.Random(20261224)  # noqa: S311
+    shown = 0
+    for _ in range(20_000):
+        key = "".join(rng.choice(string.ascii_letters) for _ in range(rng.randint(16, 40)))
+        shown += is_plain(key)
+    assert shown <= 20  # 0.1%: 5 were measured
+
+
+def test_the_cut_slid_over_a_link_in_a_link_never_shows_the_front_of_the_key() -> None:
+    text = f"x https://r.example/go?u=https://t.example/download/{KEY[:20]} y"
+    start = text.index(KEY[:4])
+    for length in range(20, len(text)):
+        found = redact(text, max_length=length)
+        assert not any(text[i : i + 6] in found for i in range(start, start + 15)), (length, found)
+
+
+@pytest.mark.parametrize("depth", [10, 350, 3000])
+def test_a_deep_nest_of_links_is_hidden_without_a_deep_stack(depth: int) -> None:
+    text = "https://r.example/go?u=" * depth + f"https://t.example/download/{KEY}"
+    start = time.perf_counter()
+    found = redact(text)
+    assert KEY[:8] not in found
+    assert time.perf_counter() - start < 2
+
+
+def test_a_key_before_dot_torrent_is_hidden_whatever_the_parts_are() -> None:
+    assert KEY not in redact(f"https://t.example/get/{KEY}/x.torrent")
+    assert KEY not in redact(f"https://t.example/get/{KEY}/x.nzb")
