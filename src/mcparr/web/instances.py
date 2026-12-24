@@ -247,6 +247,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE),
     "plex": KindLabel("Plex", "Media"),
     "tautulli": KindLabel("Tautulli", "Media"),
+    "tracearr": KindLabel("Tracearr", "Media"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
     "maintainerr": KindLabel("Maintainerr", "Media"),
     "kometa": KindLabel("Kometa", "Media"),

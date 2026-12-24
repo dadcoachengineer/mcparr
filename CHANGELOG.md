@@ -44,6 +44,12 @@ heading to the next, as the notes of that version's GitHub Release.
   address. A registry named by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with
   a four-number tag behind it, and so are a value MCParr holds and an address in any other field. An address written as a
   tag (`x:192.0.2.10`) can't be told from a version and is shown.
+- **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
+  five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
+  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
+  condition as the test it was (what was measured, how it was compared, the limit) and never shows
+  the address, the error text of an action or the evidence. The watched and history tools say what
+  Tracearr leaves out of their lists.
 
 ## 0.5.0
 
