@@ -11,7 +11,7 @@ import asyncio
 import functools
 import json
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
 from typing import Any
 
@@ -175,6 +175,21 @@ def tools_of_the_world() -> list[str]:
     return sorted(named_tools | {"stack_health", "stack_find"})
 
 
+# Arguments every tool of a kind shares one model for (the instance name, a cursor): the whole set
+# of odd values goes to one tool of each kind, and a short set to the rest.
+SHARED = {"instance", "cursor"}
+SHORT = {"null", "empty", "wrong type: list", "emoji", "quotes"}
+
+
+def worth_pushing(spec: ToolSpec, name: str) -> Collection[str]:
+    """The odd values to push at one argument of one tool."""
+    everything = odd_values(properties(spec)[name])
+    if name not in SHARED:
+        return everything.keys()
+    first = min((t.name for t in KINDS[spec.service].tools), default=spec.name)
+    return everything.keys() if spec.name == first else SHORT
+
+
 @pytest.mark.parametrize("tool", tools_of_the_world())
 async def test_each_argument_at_its_limits_gets_an_answer_or_a_clear_refusal(
     tool: str, tmp_path: Path
@@ -186,6 +201,7 @@ async def test_each_argument_at_its_limits_gets_an_answer_or_a_clear_refusal(
         (name, label, value)
         for name, schema in properties(spec).items()
         for label, value in odd_values(schema).items()
+        if label in worth_pushing(spec, name)
     ]
     assert pushed or not properties(spec)
     async with stack.session():
@@ -461,7 +477,24 @@ async def test_an_app_that_misbehaves_costs_a_clear_refusal_and_nothing_else(
             assert not healthy.error, f"{tool}: still refused after the app recovered: {label}"
 
 
-@pytest.mark.parametrize("label", sorted(MISBEHAVIOURS))
+# #506: stack_health says "ok" for an app whose answer has the wrong shape. The tests expect the
+# fix, so they are expected failures until it comes: strict, so that they speak up when it does.
+SHAPE_FAILS = [
+    pytest.param(
+        label,
+        marks=pytest.mark.xfail(
+            strict=True,
+            raises=AssertionError,
+            reason="#506: stack_health shows an app with a wrong-shaped answer as ok",
+        ),
+    )
+    if label in SHAPE_ONLY
+    else label
+    for label in sorted(MISBEHAVIOURS)
+]
+
+
+@pytest.mark.parametrize("label", SHAPE_FAILS)
 async def test_the_health_report_names_the_app_that_misbehaves_and_only_that_one(
     label: str, tmp_path: Path
 ) -> None:
@@ -470,14 +503,20 @@ async def test_the_health_report_names_the_app_that_misbehaves_and_only_that_one
     reply = await stack.call("stack_health")
     judge(reply)
     rows = {row["instance"]: row for row in reply.data["instances"]}
-    if label in SHAPE_ONLY:
-        # The probe reaches the app, and cannot read what it is: no version, and each tool refuses.
-        assert rows["tv"]["version"] is None, f"{label}: a version from nothing"
-        assert (await stack.call("sonarr_status")).error
-    else:
-        assert rows["tv"]["state"] != "ok", f"{label}: the app that misbehaves shows as ok"
+    assert rows["tv"]["state"] != "ok", f"{label}: the app that misbehaves shows as ok"
     others = {n: r["state"] for n, r in rows.items() if n not in {"tv", "jobs"}}
     assert set(others.values()) == {"ok"}, others
+
+
+@pytest.mark.parametrize("label", sorted(SHAPE_ONLY))
+async def test_a_tool_refuses_an_answer_of_the_wrong_shape(label: str, tmp_path: Path) -> None:
+    stack = Stack.build(tmp_path, build_world())
+    stack.broken[SONARR] = MISBEHAVIOURS[label]
+    for tool in ("sonarr_status", "sonarr_queue"):
+        reply = await stack.call(tool)
+        judge(reply)
+        assert reply.error
+        assert "not in the expected shape" in reply.text
 
 
 async def test_an_app_that_never_answers_is_stopped_by_the_deadline_and_says_why(
