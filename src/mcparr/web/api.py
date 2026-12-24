@@ -65,7 +65,7 @@ from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
 from mcparr.tools.registry import ToolContext, ToolError
 from mcparr.web import apps as apps_page
-from mcparr.web import auth
+from mcparr.web import auth, media_containers
 from mcparr.web import home as home_page
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -1186,7 +1186,7 @@ async def _instance_choices(request: Request, state: WebState) -> Response:
     _take_test_slot(request, state)
     try:
         context = state.choices(kind.choices[option].tool)
-        names = await inst.read_choices(context, kind, name, option)
+        found = await inst.read_choices(context, kind, name, option)
     except (ToolError, ServiceError) as error:
         _log.info("the names for %s of instance %s could not be read: %s", option, name, error)
         return JSONResponse(
@@ -1198,7 +1198,8 @@ async def _instance_choices(request: Request, state: WebState) -> Response:
         )
     finally:
         state.test_slots.release()
-    return JSONResponse({"names": names})
+    items = media_containers.grouped(found)
+    return JSONResponse({"names": [str(i["name"]) for i in items], "items": items})
 
 
 async def _test_instance(request: Request, state: WebState) -> Response:

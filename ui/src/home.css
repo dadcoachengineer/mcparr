@@ -782,3 +782,23 @@ button.copy {
   display: block;
   margin-top: 8px;
 }
+
+.name-choices-group {
+  margin: 12px 0 0;
+}
+
+.name-choices-group h4 {
+  display: inline;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.name-choices-group summary {
+  cursor: pointer;
+}
+
+.choice-stopped {
+  color: var(--muted, #6b7280);
+  font-size: 0.8rem;
+}

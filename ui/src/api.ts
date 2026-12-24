@@ -429,8 +429,16 @@ export function confirmInstance(name: string, revision: string): Promise<{ insta
 
 // The names an option of a saved instance can be chosen from, read from the app now (#503). Where
 // they cannot be read, `names` is null and `error` says why.
+export interface ChoiceItem {
+  name: string;
+  // Runs an app MCParr knows (the server decides), and is not running.
+  media: boolean;
+  stopped: boolean;
+}
+
 export interface Choices {
   names: string[] | null;
+  items?: ChoiceItem[];
   reason?: string;
   error?: string;
 }

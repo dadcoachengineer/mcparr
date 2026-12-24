@@ -998,7 +998,8 @@ function OptionField({ field, value, onChange, names }: OptionProps): ReactNode 
         label={field.label}
         noun="container"
         nouns="containers"
-        description={field.description}
+        intro="All containers on this Docker host are listed below, not only media services. Check only the ones whose logs MCParr may read. A log can hold more than you expect."
+        introTyped="Type the name of each container whose logs MCParr may read. A log can hold more than you expect."
         option={field.name}
         instance={names.instance}
         value={value}

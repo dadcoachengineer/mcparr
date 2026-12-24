@@ -63,7 +63,11 @@ export class FakeInstances {
   loginWithheld = false;
   // What the app's names are, by instance, for an option chosen from a list (#503): the names, or
   // the reason they cannot be read.
-  choices: Record<string, { names: string[] } | { error: string }> = {};
+  choices: Record<
+    string,
+    | { names: string[]; items?: { name: string; media: boolean; stopped: boolean }[] }
+    | { error: string }
+  > = {};
   // How long a retry's answer takes, so a test can press keys while it is in flight.
   retryDelayMs = 0;
 
@@ -123,7 +127,9 @@ export class FakeInstances {
       if (found === undefined || "error" in found) {
         return [200, { names: null, reason: "unreachable", error: found?.error ?? "no answer" }, {}];
       }
-      return [200, { names: found.names }, {}];
+      const items =
+        found.items ?? found.names.map((n) => ({ name: n, media: false, stopped: false }));
+      return [200, { names: items.map((i) => i.name), items }, {}];
     }
     if (call.method === "GET" && call.path === "instances") {
       return [

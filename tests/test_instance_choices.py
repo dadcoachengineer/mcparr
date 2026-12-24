@@ -14,7 +14,7 @@ from test_web_instances import Site
 
 from mcparr.config import CONFIG_FILE
 from mcparr.kinds import KINDS
-from mcparr.kinds.docker import container_names
+from mcparr.kinds.docker import container_choices
 from mcparr.web import instances as inst
 
 pytestmark = pytest.mark.anyio
@@ -44,12 +44,12 @@ def answer(site: Site, body: Any, status: int = 200) -> None:
 
 
 def test_the_names_are_those_a_log_entry_can_be_once_each_and_in_order() -> None:
-    assert container_names(LISTED) == ["Radarr", "sonarr", "web"]
-    assert container_names("nope") == []
+    assert [c.name for c in container_choices(LISTED)] == ["Radarr", "sonarr", "web"]
+    assert container_choices("nope") == []
 
 
 def test_a_name_of_a_link_is_not_taken_for_the_containers_own() -> None:
-    assert container_names([{"Names": ["/parent/alias", "/own"]}]) == ["own"]
+    assert [c.name for c in container_choices([{"Names": ["/parent/alias", "/own"]}])] == ["own"]
 
 
 def test_the_kinds_say_which_options_have_choices() -> None:
@@ -66,7 +66,13 @@ async def test_the_route_lists_the_names_with_the_one_request_the_tool_sends(
     async with site.client() as c:
         found = await c.get("/api/v1/instances/box/choices/log_containers")
     assert found.status_code == 200
-    assert found.json() == {"names": ["Radarr", "sonarr", "web"]}
+    body = found.json()
+    assert body["names"] == ["Radarr", "sonarr", "web"]
+    assert [(i["name"], i["media"], i["stopped"]) for i in body["items"]] == [
+        ("Radarr", True, False),
+        ("sonarr", True, False),
+        ("web", False, False),
+    ]
     assert [(r.method, r.url.path, r.url.query.decode()) for r in site.net.requests] == [
         ("GET", "/containers/json", "all=true")
     ]

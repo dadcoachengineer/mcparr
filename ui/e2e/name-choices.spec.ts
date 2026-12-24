@@ -89,7 +89,7 @@ test("the containers are checkboxes by name, none checked, no select all, a coun
   await expect(choices.getByText("1 checked.")).toBeVisible();
   // The checked come first, and a search does not hide them.
   await choices.getByLabel("Search the containers").fill("zzz");
-  await expect(choices.getByText("No container matches.")).toBeVisible();
+  await expect(choices.getByText("No other container matches.")).toBeVisible();
   await expect(choices.getByRole("checkbox", { name: "radarr" })).toBeChecked();
   await choices.getByLabel("Search the containers").fill("");
   expect(await choices.locator("input[data-choice]").first().getAttribute("data-choice")).toBe("radarr");
@@ -244,4 +244,86 @@ test("a long name fits at 320 pixels", async ({ page }) => {
   expect(box !== null && box.x >= 0 && box.x + box.width <= 320).toBe(true);
   const inner = await group(page).evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
   expect(inner).toBe(true);
+});
+
+const MEDIA = ["sonarr", "radarr", "plex"];
+
+function host(others: number): { name: string; media: boolean; stopped: boolean }[] {
+  return [
+    ...MEDIA.map((name) => ({ name, media: true, stopped: name === "plex" })),
+    ...Array.from({ length: others }, (_, i) => ({ name: `svc-${String(i).padStart(2, "0")}`, media: false, stopped: false })),
+  ];
+}
+
+test("the text says all containers are listed, and the groups show with their counts", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved({ options: { log_containers: ["sonarr", "gone"] } })];
+  fake.choices["box"] = { names: [], items: host(4) };
+  await open(page, fake);
+  await edit(page);
+  const choices = group(page);
+  await expect(
+    choices.getByText(
+      "All containers on this Docker host are listed below, not only media services. Check only the ones whose logs MCParr may read. A log can hold more than you expect.",
+    ),
+  ).toBeVisible();
+  await expect(choices.getByRole("heading", { name: "Checked (2)" })).toBeVisible();
+  await expect(choices.getByRole("heading", { name: "Media services (2)" })).toBeVisible();
+  await expect(choices.getByRole("heading", { name: "Other containers (4)" })).toBeVisible();
+  // A stopped one is marked, and nothing is checked in advance in any group.
+  await expect(choices.locator("li", { hasText: "plex" }).getByText("stopped")).toBeVisible();
+  await expect(choices.getByRole("checkbox", { checked: true })).toHaveCount(2);
+  await expect(choices.getByRole("button", { name: /all/i })).toHaveCount(0);
+  // The typed-name field is for names that can't be read.
+  await expect(choices.getByLabel("Container name")).toHaveCount(0);
+});
+
+test("a group with no entries doesn't show", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: [], items: host(0).filter((i) => i.media) };
+  await open(page, fake);
+  await edit(page);
+  const choices = group(page);
+  await expect(choices.getByRole("heading", { name: "Media services (3)" })).toBeVisible();
+  await expect(choices.getByRole("heading", { name: /Checked/ })).toHaveCount(0);
+  await expect(choices.getByRole("heading", { name: /Other containers/ })).toHaveCount(0);
+});
+
+test("many other containers are folded with their count, and a search opens them", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: [], items: host(60) };
+  await open(page, fake);
+  await edit(page);
+  const choices = group(page);
+  await expect(choices.getByRole("heading", { name: "Other containers (60)" })).toBeVisible();
+  await expect(choices.getByRole("checkbox", { name: "svc-07" })).toBeHidden();
+  await expect(choices.getByRole("checkbox", { name: "sonarr" })).toBeVisible();
+  // The search goes over every group, and opens the folded one where it finds something.
+  await choices.getByLabel("Search the containers").fill("svc-07");
+  await expect(choices.getByRole("checkbox", { name: "svc-07" })).toBeVisible();
+  await expect(choices.getByRole("heading", { name: "Other containers (1)" })).toBeVisible();
+  await choices.getByLabel("Search the containers").fill("sonarr");
+  await expect(choices.getByRole("heading", { name: /Other containers/ })).toHaveCount(0);
+  await expect(choices.getByRole("checkbox", { name: "sonarr" })).toBeVisible();
+  // Open by hand, it stays open.
+  await choices.getByLabel("Search the containers").fill("");
+  await choices.getByText("Other containers (60)").click();
+  await expect(choices.getByRole("checkbox", { name: "svc-07" })).toBeVisible();
+  await choices.getByRole("checkbox", { name: "svc-07" }).check();
+  await expect(choices.getByRole("heading", { name: "Checked (1)" })).toBeVisible();
+  await expect(choices.getByRole("checkbox", { name: "svc-07" })).toBeFocused();
+});
+
+test("a host of only media services lists them under one heading", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: [], items: host(0).filter((i) => i.media) };
+  await page.setViewportSize({ width: 320, height: 700 });
+  await open(page, fake);
+  await edit(page);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+  ).toBeLessThanOrEqual(0);
 });

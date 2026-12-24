@@ -67,6 +67,18 @@ class ToolNeed:
 
 
 @dataclass(frozen=True)
+class Choice:
+    """One name an option can be chosen from, and what the app says of it that the interface uses
+    to group the names: ``image`` and ``service`` only help to tell a media service from another,
+    and are never shown. ``running`` is False for one that is stopped."""
+
+    name: str
+    image: str | None = None
+    service: str | None = None
+    running: bool = True
+
+
+@dataclass(frozen=True)
 class ChoiceList:
     """The names an option that is a list of names can be chosen from (#503): what ``tool`` reads
     with its ``request`` of the app, and how ``names`` takes them from the answer. The interface
@@ -75,7 +87,7 @@ class ChoiceList:
 
     tool: str
     request: str
-    names: Callable[[object], list[str]]
+    names: Callable[[object], list[Choice]]
 
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
