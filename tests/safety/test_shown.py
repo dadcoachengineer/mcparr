@@ -332,6 +332,7 @@ GROWTH: dict[str, Callable[[int], str]] = {
 }
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("kind", sorted(GROWTH))
 def test_the_work_grows_with_the_text_not_with_the_runs_in_it(kind: str) -> None:
     """Four times the text costs about four times the work (quadratic work would cost sixteen):
