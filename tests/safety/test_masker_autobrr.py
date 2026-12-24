@@ -410,13 +410,17 @@ def test_the_kind_shows_nothing_that_the_code_before_hid_on_random_networks_and_
     at 0d394f6): the new answer shows no piece the old one hid, and no value in a form the old one
     did not show (the build ran 60,000 cases, and the same cases under three hash seeds gave one
     answer). ``MCPARR_AUTOBRR_ORACLE`` is how many cases are read."""
+    shown: list[tuple[int, str, str, str, list[str]]] = []
     stats = oracle_autobrr.compare(
         lambda case: oracle_autobrr.answers(main_autobrr, case),
         lambda case: oracle_autobrr.answers(ab, case),
         20261223,
         ORACLE_CASES,
+        shown=shown,
     )
-    assert stats["shows_other"] == 0
+    # A name that is the error's text shows a host-shaped run or a release name that MCParr does
+    # not store (#443), and nothing else: no value, address or key.
+    assert oracle_autobrr.unexplained(shown) == []
     assert stats["shows_value"] == 0
     # The cases are not all alike: the answers are the same in most, and hide more in some.
     assert stats["same"] > 5 * ORACLE_CASES // 4
@@ -427,6 +431,7 @@ def test_the_kind_shows_no_letter_of_a_short_value_that_overlaps_another_on_rand
     """The same with values of one to five characters from five letters, which overlap and glue
     often: no piece of the old answer that the new one shows, and no value shown that the old one
     hid (the build ran 150,000 cases of this and of the other, under three hash seeds)."""
+    shown: list[tuple[int, str, str, str, list[str]]] = []
     stats = oracle_autobrr.compare(
         lambda case: oracle_autobrr.answers(main_autobrr, case),
         lambda case: oracle_autobrr.answers(ab, case),
@@ -434,7 +439,16 @@ def test_the_kind_shows_no_letter_of_a_short_value_that_overlaps_another_on_rand
         ORACLE_CASES,
         overlaps=True,
         small=True,
+        shown=shown,
     )
-    assert stats["shows_other"] == 0
+    assert oracle_autobrr.unexplained(shown) == []
     assert stats["shows_value"] == 0
     assert stats["hides_no_less"] > ORACLE_CASES // 10
+
+
+def test_the_check_of_the_oracle_flags_a_piece_that_is_not_host_shaped() -> None:
+    fine = (1, "t", "a [REDACTED-HOST] b", "a irc.example.net b", [])
+    leak = (2, "t", "a [REDACTED] b", "a hunter2value b", [])
+    value = (3, "t", "a [REDACTED] b", "a irc.example.net b", ["bob"])
+    assert oracle_autobrr.unexplained([fine]) == []
+    assert [x[0] for x in oracle_autobrr.unexplained([fine, leak, value])] == [2, 3]

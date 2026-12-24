@@ -476,22 +476,19 @@ def _in_a_name(
     spans: list[tuple[int, int]], starts: list[int], text_: str, start: int, end: int
 ) -> tuple[bool, bool]:
     """Whether ``start:end`` lies inside one of the ``spans``, which are sorted by ``starts``, and
-    if so whether it is a whole word of the name, from its first to its last character: only such
-    a run is judged as a host name from end to end. A word is what white space or an end of the
-    name sets apart."""
+    if so whether it is the entire name, white space at the ends aside: only such a run is judged
+    as a host name from end to end."""
     at = bisect.bisect_right(starts, start) - 1
     if at < 0 or spans[at][1] < end:
         return False, False
     first, last = spans[at]
-    apart_before = start == first or text_[start - 1].isspace()
-    apart_after = end == last or text_[end].isspace()
-    return True, apart_before and apart_after
+    return True, not text_[first:start].strip() and not text_[end:last].strip()
 
 
 def _known_name(pattern: re.Pattern[str], run: str, whole: bool) -> str | None:
     """What of ``run``, a dotted run inside the release's own name, shows, or None to read it as
-    any other run: all of it, but where it is a whole word of the name and a host name from end to
-    end (``bnc.example.net``) or starts with ``www.``, which are hidden as they are elsewhere. A run
+    any other run: all of it, but where it is the entire name and a host name from end to end
+    (``bnc.example.net``) or starts with ``www.``, which are hidden as they are elsewhere. A run
     that goes on after what looks like a host (``Some.Movie.2023.1080p.x264-GRP``, where the
     pass matched ``Some.Movie``) is the name's own."""
     if whole and pattern.fullmatch(run) is not None:

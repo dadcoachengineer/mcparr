@@ -303,6 +303,21 @@ WHOLE_NAMES = [
     "Show.S01E01.720p.HDTV.x264$GRP",
     "Show.S01E01.720p.HDTV.x264^GRP",
     "Show.S01E01.720p.HDTV.x264 GRP",
+    "Mr.Robot S02E03 1080p WEB-DL x264-GRP",
+    "Dr.Phil S22E05 720p HDTV x264-GRP",
+    "St.Elsewhere S01E01 DVDRip x264-GRP",
+    "Pink.Floyd - The Wall",
+    "Show.Name (2020) S01E01 [WEB]",
+    "J.R.R.Tolkien - The Hobbit (2012).epub",
+    "Mrs.Maisel S03E01 1080p AMZN WEB-DL DDP5.1 H.264-GRP",
+    "Sgt.Pepper Lonely Hearts Club Band 1967 FLAC",
+    "Ms.Marvel S01E01 2160p DSNP WEB-DL DDP5.1 Atmos HDR10 H.265-GRP",
+    "Jr.High S01E02 720p x264-GRP",
+    "Vol.1 - Greatest Hits 1990 320kbps",
+    "No.Time.To.Die 2021 1080p BluRay x264-GRP",
+    "A.Star.Is.Born 2018 1080p WEB-DL DD5.1 H264-GRP",
+    "Monty.Python Live (Mostly) 2014 1080p BluRay x264-GRP",
+    "Grey's.Anatomy S19E01 1080p WEB-DL DDP5.1 H.264-GRP",
 ]
 
 
@@ -390,3 +405,25 @@ def test_what_is_the_same_host(line: str, key: str | None) -> None:
 def test_a_held_value_in_or_glued_to_a_name_is_hidden(name: str, held: str) -> None:
     found = read(not_found(name), name, secrets(held))
     assert held.lower() not in found.lower()
+
+
+@pytest.mark.parametrize(
+    ("name", "held"),
+    [
+        ("Mr.Robot irc.example.net S02E03 1080p", "irc.example.net"),
+        ("Mr.Robot alice S02E03 1080p", "alice"),
+        ("Mr.Robot Alice S02E03 1080p", "alice"),
+        (f"Mr.Robot {KEY} S02E03", KEY),
+        ("Pink.Floyd - irc.example.net - The Wall", "irc.example.net"),
+        ("irc.example.net Show S01E01", "irc.example.net"),
+    ],
+)
+def test_a_held_value_as_a_word_of_a_name_with_spaces_is_hidden(name: str, held: str) -> None:
+    found = read(not_found(name), name, secrets(held))
+    assert held.lower() not in found.lower()
+
+
+def test_a_name_that_is_a_host_name_with_spaces_at_its_ends_is_hidden() -> None:
+    name = "  bnc.example.net  "
+    found = read(not_found(name), name)
+    assert "bnc.example.net" not in found

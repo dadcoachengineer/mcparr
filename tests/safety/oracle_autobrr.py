@@ -30,7 +30,7 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from mcparr.safety.masker import _MARKER
-from mcparr.safety.redact import HeldSecrets, holding, shows_other, value_forms
+from mcparr.safety.redact import _WORD_GAP, HeldSecrets, holding, shows_other, value_forms
 
 LOWER = "abcdefghijklmnopqrstuvwxyz"
 DIGITS = "0123456789"
@@ -68,7 +68,6 @@ RELEASES = ("Show.Name", "Show.Name.S01E02.720p.WEB-DL-GRP", "A.B", "v1.2.3")
 TAILS = ("", "", "", "1", "12", "007", "_", "_0", "x", "-2", ".example.net", ":6697", "\u0661")
 HEADS = ("", "", "irc.", "ops@", "user:", "x", "~")
 # The fields of a network that hold a host, a nick, and any other value.
-RELEASE = "Show.Name.S01E02.720p.WEB-DL-GRP"
 ADDRESS_FIELDS = ("server", "bouncer_addr", "paddr", "pname")
 NICK_FIELDS = ("nick", "current_nick", "preferred_nick", "account")
 FIELDS = (*ADDRESS_FIELDS, *NICK_FIELDS, "pass", "invite", "password", "puser", "ppass")
@@ -247,10 +246,10 @@ def answers(module: ModuleType, case: Case) -> list[str]:
         )
         found = [channel[0].channels[0].name, *channel[0].channels[0].errors]
     elif case["kind"] == "rej":
-        # The release's own name is a name (not the error's text: a host inside a name is shown
-        # now, as its ``name`` field shows it, #443); the text is in the error and the indexer.
+        # The name is the text too, as in an error that repeats it: a host-shaped run or a name
+        # that MCParr does not store shows then (#443), which ``unexplained`` accepts.
         release = module._releases(
-            [{"name": RELEASE, "rejections": [text], "indexer": {"name": text}}]
+            [{"name": text, "rejections": [text], "indexer": {"name": text}}]
         )[0]
         found = [release.name, release.indexer, *release.rejections]
     else:
@@ -325,3 +324,24 @@ def compare(
             stats["shows_more"] += more
             stats["hides_no_less"] += not other and not value
     return stats
+
+
+_HOST_SHAPED = re.compile(r"[A-Za-z0-9\u0660-\u0669-]+(?:\.[A-Za-z0-9\u0660-\u0669-]+)+")
+
+
+def unexplained(shown: list[tuple[int, str, str, str, list[str]]]) -> list[tuple[int, str, str]]:
+    """The differences of ``compare`` (its ``shown``) with a piece that the new answer shows and
+    the old one hid, and that is neither a host-shaped run nor a release name that MCParr does not
+    store (#443): the only kind of piece a name that is the error's text may show more of."""
+    left = []
+    for index, _text, was, now, newly in shown:
+        gaps = _WORD_GAP.sub(" ", was)
+        own = set(gaps.split())
+        pieces = [p for p in _WORD_GAP.sub(" ", now).split() if p not in own and p not in gaps]
+        for piece in pieces:
+            if _HOST_SHAPED.search(piece) is None and not any(r in piece for r in RELEASES):
+                left.append((index, was, now))
+                break
+        if newly:
+            left.append((index, was, now))
+    return left
