@@ -351,9 +351,9 @@ Every service with kinds of value takes a setting. FlareSolverr, MouseHole, Shel
 have no free text and no kinds, and an entry for one in `config.yaml` is ignored (a line in the
 application log says so).
 
-**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
-ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
-that kind or service, with one line in the application log. `services:` left empty (or set to
+**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind
+is ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping,
+masks that kind or service, with one line in the application log. `services:` left empty (or set to
 `null`) means that every service shows nothing, not even a kind that is shown by default. A
 `config.yaml` that the strict loader refuses is another matter, in this section as anywhere in the
 file: a duplicate key, an alias, nesting over 32 levels or a key that is not a plain value makes the
@@ -361,10 +361,10 @@ whole file unreadable. A start then fails with a message, and a reload keeps the
 running. A save on another settings page writes the section back as it was loaded, so it never
 changes what the section means.
 
-**The log of changes.** Each change to what a service shows is a row in the database. It holds at most
-50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the newest,
-so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any other
-statement. That guards against a bug, not against someone who can write the database file.
+**The log of changes.** Each change to what a service shows is a row in the database. It holds at
+most 50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the
+newest, so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any
+other statement. That guards against a bug, not against someone who can write the database file.
 
 ## How a tool answers
 
@@ -397,10 +397,12 @@ text adds a line with how many were left out and the one way the tool has to get
 A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
 older lines were left out. `stack_health` first shortens each app's own warnings (3, 1, then none,
 counted in `more`), then leaves out instances that are well, then, only if there are more with a
-problem than fit, those with a problem, and names each in `left_out_well` or `left_out_with_problem`.
-The sentence then leads to the status tool of each instance's own kind (such as `sonarr_status`). A tool that does not name its list is cut at its largest. The lines of a log,
-report or feed that a tool puts in one answer share 24 KiB. A result with no list to cut, or whose
-first item alone is over the limit, is refused with a message that says which.
+problem than fit, those with a problem, and names each in `left_out_well` or
+`left_out_with_problem`. The sentence then says to ask again with `instance` (one instance) or
+`kind`, which `stack_health` takes like the other tools do. A tool that does not name its list is
+cut at its largest. The lines of a log, report or feed that a tool puts in one answer share 24 KiB.
+A result with no list to cut, or whose first item alone is over the limit, is refused with a message
+that says which.
 
 ## The rules behind it
 

@@ -132,11 +132,6 @@ class ToolOutput(BaseModel):
         list (a count of the healthy ones), which a cut must not change."""
         return cast(Self, self._uncut) if self._uncut is not None else self
 
-    def way_to_the_rest(self) -> str | None:
-        """What leads to an item a cut left out, where the tool has no argument for it: a sentence
-        for the note, or None where the rest cannot be shown."""
-        return None
-
     def squeeze(self, step: int) -> tuple[Self, str] | None:
         """A smaller form of this result that keeps every item, for ``step`` 1, 2, ...: the same
         items with less in each, and a sentence that says what was shortened. None when there is

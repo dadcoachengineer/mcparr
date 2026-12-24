@@ -26,8 +26,8 @@ from mcparr.kinds.base import (
     WarningsFunction,
     clean_version,
 )
+from mcparr.kinds.common import InstanceName, word
 from mcparr.kinds.common import text as masked_text
-from mcparr.kinds.common import word
 from mcparr.outbound.client import (
     LoginConfiguration,
     LoginPaused,
@@ -48,6 +48,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnknownInstance,
 )
 
 _log = logging.getLogger("mcparr.tools.stack")
@@ -187,12 +188,6 @@ class StackHealth(ToolOutput):
         shorter._uncut = self.whole()
         return shorter
 
-    def way_to_the_rest(self) -> str:
-        return (
-            "Each instance left out is shown by the status tool of its own kind, such as "
-            "`sonarr_status`."
-        )
-
     def squeeze(self, step: int) -> tuple[Self, str] | None:
         """Fewer of each app's own warnings (3, then 1, then none), counted in ``more``, before an
         instance is left out: an app's status tool shows them all."""
@@ -276,8 +271,19 @@ class StackHealth(ToolOutput):
         return "\n".join(lines)
 
 
-class NoArguments(ToolInput):
-    pass
+class HealthInput(ToolInput):
+    narrows = ("instance", "kind")
+
+    instance: InstanceName | None = Field(
+        default=None,
+        description="Only this instance, by its name: how to read one that a long answer left out",
+    )
+    kind: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9]{1,32}$",
+        max_length=32,
+        description="Only the instances of this kind, such as sonarr",
+    )
 
 
 @dataclass(frozen=True)
@@ -564,8 +570,16 @@ async def check_install(health: Health, read: Callable[[], str | None] = install
 
 
 def stack_health_tool(sources: StackSources) -> ToolSpec:
-    async def run(context: ToolContext, _: NoArguments) -> StackHealth:
+    async def run(context: ToolContext, arguments: HealthInput) -> StackHealth:
         instances = list(sources.instances())
+        if arguments.instance is not None:
+            instances = [i for i in instances if i.name == arguments.instance]
+            if not instances:
+                raise UnknownInstance(f"no enabled instance named {arguments.instance!r}")
+        if arguments.kind is not None:
+            instances = [i for i in instances if i.kind == arguments.kind]
+            if not instances:
+                raise UnknownInstance(f"no enabled instance of the kind {arguments.kind!r}")
         results: list[InstanceHealth | None] = [None] * len(instances)
 
         gaps = _incomplete(setup_gaps(instances, sources.kinds, sources.tools()))
@@ -645,7 +659,7 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",
-        input_model=NoArguments,
+        input_model=HealthInput,
         output_model=StackHealth,
         run=run,
     )

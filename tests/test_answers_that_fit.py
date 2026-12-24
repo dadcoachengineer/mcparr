@@ -9,7 +9,7 @@ import types as pytypes
 import typing
 from enum import Enum
 from pathlib import Path
-from typing import Any, get_args, get_origin
+from typing import Any, cast, get_args, get_origin
 
 import httpx
 import mcp_types as types
@@ -28,15 +28,16 @@ from mcparr.kinds.tracearr import CursorPage
 from mcparr.runtime import load_runtime
 from mcparr.service import MAX_RESULT_BYTES, McpService, _answer_size, build_registry
 from mcparr.tools.fit import _first, cut_note, fit
-from mcparr.tools.registry import ToolItem, ToolOutput, result_text
+from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, UnknownInstance, result_text
 from mcparr.tools.stack import (
+    HealthInput,
     Incomplete,
     InstanceHealth,
-    NoArguments,
     Reported,
     ReportedItem,
     StackHealth,
     StackSources,
+    stack_health_tool,
 )
 
 STRING = "x" * 150
@@ -174,8 +175,6 @@ def follow_the_sentence(spec: Any, note: str, kept: int) -> None:
         for name in inputs.narrows:
             assert name in asked, (spec.name, name)
             assert f"`{name}`" in note, (spec.name, name)
-    elif spec.output_model.way_to_the_rest is not ToolOutput.way_to_the_rest:
-        assert "status tool of its own kind" in note, (spec.name, note)
     else:
         assert note.endswith("The rest cannot be shown here."), (spec.name, note)
         assert inputs.pages_by is None, spec.name
@@ -258,7 +257,7 @@ def test_a_cursor_that_leads_past_what_was_cut_is_never_given() -> None:
 
 
 def play(index: int | None) -> Play:
-    return Play(date=None, user=None, media_type=None, item=None, index=index)
+    return Play(date=None, user=None, person=None, media_type=None, item=None, index=index)
 
 
 def history(places: list[int | None], next_offset: int | None) -> History:
@@ -348,7 +347,7 @@ def stack(instances: list[InstanceHealth]) -> StackHealth:
 
 def test_the_first_line_of_stack_health_counts_every_instance() -> None:
     health = stack([instance(n, 5) for n in range(30)] + [instance(30 + n, 0) for n in range(10)])
-    got = fit(health, NoArguments(), _answer_size, 12_000)
+    got = fit(health, HealthInput(), _answer_size, 12_000)
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert (
@@ -361,7 +360,7 @@ def test_the_first_line_of_stack_health_counts_every_instance() -> None:
 def test_stack_health_shortens_what_is_inside_before_it_leaves_an_instance_out() -> None:
     health = stack([instance(n, 5) for n in range(30)])
     full = _answer_size(health, health.model_dump(mode="json"), None)
-    got = fit(health, NoArguments(), _answer_size, full - 5_000)
+    got = fit(health, HealthInput(), _answer_size, full - 5_000)
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert len(got.output.instances) == 30
@@ -377,7 +376,7 @@ def test_an_instance_with_a_problem_is_never_the_one_left_out() -> None:
     well = [instance(n, 0) for n in range(40)]
     sick = [instance(100 + n, 5, "error") for n in range(4)]
     health = stack([*well[:20], *sick[:2], *well[20:], *sick[2:]])
-    got = fit(health, NoArguments(), _answer_size, 9_000)
+    got = fit(health, HealthInput(), _answer_size, 9_000)
     assert got is not None
     assert isinstance(got.output, StackHealth)
     shown = {i.instance for i in got.output.instances}
@@ -395,7 +394,7 @@ def test_more_instances_with_a_problem_than_fit_are_named_apart_and_lead_to_thei
     down = [instance(n, 0, "unreachable") for n in range(200)]
     well = [instance(300 + n, 0) for n in range(5)]
     health = stack([*well, *down])
-    got = fit(health, NoArguments(), _answer_size, 40_000)
+    got = fit(health, HealthInput(), _answer_size, 40_000)
     assert got is not None
     out = got.output
     assert isinstance(out, StackHealth)
@@ -410,7 +409,7 @@ def test_more_instances_with_a_problem_than_fit_are_named_apart_and_lead_to_thei
     text = out.text()
     assert "not shown, with a problem: sonarr s" in text
     assert text.index("not shown, with a problem") < text.index("not shown, well")
-    assert got.note.endswith("status tool of its own kind, such as `sonarr_status`.")
+    assert "narrow the question with `instance`, `kind`" in got.note
     assert "cannot be shown here" not in got.note
     assert text.splitlines()[0].startswith("5 of 205 instances healthy")
 
@@ -423,7 +422,7 @@ def test_an_instance_that_is_not_set_up_is_kept_before_one_that_is_well() -> Non
         }
     )
     well = [instance(10 + n, 0) for n in range(60)]
-    got = fit(stack([*well[:30], gap, *well[30:]]), NoArguments(), _answer_size, 7_000)
+    got = fit(stack([*well[:30], gap, *well[30:]]), HealthInput(), _answer_size, 7_000)
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert "s01" in {i.instance for i in got.output.instances}
@@ -445,7 +444,7 @@ def test_the_warnings_are_shortened_one_step_at_a_time_to_none() -> None:
     assert sizes[1] > sizes[2] > sizes[3]
     assert health.squeeze(4) is None
     # Just room for the last step: nothing is left out, and each app's warnings are gone.
-    got = fit(health, NoArguments(), _answer_size, sizes[3])
+    got = fit(health, HealthInput(), _answer_size, sizes[3])
     assert got is not None
     assert isinstance(got.output, StackHealth)
     assert len(got.output.instances) == 30
@@ -653,3 +652,42 @@ async def test_the_offset_the_note_names_reads_on_from_the_first_row_left_out(
         assert more[0] == len(seen)  # no row lost, none twice
         seen.extend(more)
     assert seen == list(range(250))
+
+
+async def test_asking_again_with_the_instance_shows_one_that_was_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcparr.config import Instance
+    from mcparr.tools import stack as stack_module
+
+    configured = [
+        Instance(kind="sonarr", name=f"s{n:02d}", url="http://192.0.2.1") for n in range(200)
+    ]
+
+    async def probed(_: Any, found: Instance, __: Any) -> InstanceHealth:
+        return instance(int(found.name[1:]), 0, "unreachable")
+
+    monkeypatch.setattr(stack_module, "_probe", probed)
+    sources = StackSources(
+        instances=lambda: configured, kinds=KINDS, messages=list, installed_version=lambda: None
+    )
+    spec = stack_health_tool(sources)
+    context = cast(ToolContext, object())
+    full = await spec.run(context, HealthInput())
+    got = fit(full, HealthInput(), _answer_size, 40_000)
+    assert got is not None
+    assert isinstance(got.output, StackHealth)
+    assert "narrow the question with `instance`, `kind`" in got.note
+    left = got.output.left_out_with_problem
+    assert left
+    kind, name = left[-1].split(" ")  # the sentence names the instance, and the argument is it
+    again = await spec.run(context, HealthInput(instance=name))
+    assert isinstance(again, StackHealth)
+    assert [(i.kind, i.instance) for i in again.instances] == [(kind, name)]
+    by_kind = await spec.run(context, HealthInput(kind="sonarr"))
+    assert isinstance(by_kind, StackHealth)
+    assert len(by_kind.instances) == 200
+    with pytest.raises(UnknownInstance, match="no enabled instance named"):
+        await spec.run(context, HealthInput(instance="nope"))
+    with pytest.raises(UnknownInstance, match="no enabled instance of the kind"):
+        await spec.run(context, HealthInput(kind="radarr"))
