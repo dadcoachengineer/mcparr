@@ -232,7 +232,8 @@ def _vocabulary() -> tuple[re.Pattern[str], re.Pattern[str], tuple[str, ...]]:
     each word of the strategies' fixed vocabulary, found only as a whole word."""
     words = tuple(sorted(set(re.findall(r"[a-z0-9]+", BENIGN)), key=len, reverse=True))
     escapes = re.compile(
-        r"%(?:25)*(?:3a|2f|5b|5d|3f|3d|26|40|20|2b)|&(?:amp|lt|gt|quot|#x27|#39);|\\+u00[0-9a-f]{2}"
+        r"%(?:25)*(?:3a|2f|5b|5d|3f|3d|3b|5c|26|40|20|2b)|&(?:amp|lt|gt|quot|#x27|#39);"
+        r"|(?:\\+|%(?:25)*5c)+u00[0-9a-f]{2}"
     )
     names = re.compile(r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, words)) + r")(?![a-z0-9])")
     return escapes, names, words
@@ -530,8 +531,6 @@ BENIGN += " " + " ".join((*_BEFORE, *_AFTER)).casefold()
 def _escaped(link: str, how: str) -> str:
     """``link`` as a log or a JSON body writes it: plain, percent-encoded (once or twice),
     JSON-escaped (once or twice) or as a query value of another link."""
-    if how != "plain" and not link.lower().startswith("http"):
-        return link  # an encoded link with no scheme is not a form a log writes
     if how == "percent":
         return quote(link, safe="")
     if how == "percent twice":
@@ -559,8 +558,7 @@ def download_links(draw: st.DrawFn) -> tuple[str, str]:
     ``/rss/KEY/12.torrent``, ``?passkey=KEY``), a scheme or none, written plain, percent-encoded,
     JSON-escaped, nested in another link's query, in quotes, with text before and after. Returns
     the text and the key. Makes no link that has no word of a download in its path, no encoded
-    link without a scheme, no link with an address for a host and no http scheme, no link with an
-    IPv6 host nested in another link, and no ``/d/`` link written percent-encoded twice."""
+    link without a scheme."""
     key = draw(keys())
     shape = draw(st.sampled_from(["last", "middle", "query", "two"]))
     word = draw(st.sampled_from(_DOWNLOADS))
@@ -572,13 +570,8 @@ def download_links(draw: st.DrawFn) -> tuple[str, str]:
         "two": f"/{word}/{number}/{key}?x=1",
     }[shape]
     host = draw(st.sampled_from(_LINK_HOSTS))
-    # An address as the host, with no scheme or a bare ``//``, is left out: see the xfail test.
-    schemes = _SCHEMES[:3] if host[0].isdigit() or host[0] == "[" else _SCHEMES
-    link = draw(st.sampled_from(schemes)) + host + path
-    forms = FORMS if host[0] != "[" else tuple(f for f in FORMS if not f.startswith("nested"))
-    if word == "d":  # twice percent-encoded, ``%252Fd%252F`` is not read: see the notes
-        forms = tuple(f for f in forms if f != "percent twice")
-    link = _escaped(link, draw(st.sampled_from(forms)))
+    link = draw(st.sampled_from(_SCHEMES)) + host + path
+    link = _escaped(link, draw(st.sampled_from(FORMS)))
     return draw(st.sampled_from(_BEFORE)) + link + draw(st.sampled_from(_AFTER)), key
 
 
@@ -588,14 +581,10 @@ def login_links(draw: st.DrawFn) -> tuple[str, list[str]]:
     ``series``, ``timeshift``) or a query with a user name and a password parameter (in either
     order, joined by ``&``, ``&amp;``, ``%26`` or ``\\u0026``), written plain, percent-encoded,
     JSON-escaped or nested. Returns the text and the user name and the password. Makes no link
-    with an address for a host and no http scheme, no link
-    whose query is percent-encoded and none with an IPv6 host nested in another link (see the
-    xfail tests), no link
     with a path of the form ``/USER/PASSWORD/N`` and no word besides the four."""
     user, password = draw(names()), draw(names(4, 14))
     host = draw(st.sampled_from(_LINK_HOSTS))
-    # An address as the host, with no scheme or a bare ``//``, is left out: see the xfail test.
-    schemes = _SCHEMES[:3] if host[0].isdigit() or host[0] == "[" else _SCHEMES
+    schemes = _SCHEMES
     if draw(st.booleans()):
         word = draw(st.sampled_from(["live", "movie", "series", "timeshift"]))
         stream = (
@@ -618,11 +607,7 @@ def login_links(draw: st.DrawFn) -> tuple[str, list[str]]:
             + "/get.php?"
             + (first + glue + second + draw(st.sampled_from(["", "&type=m3u_plus"])))
         )
-    # A query written with its ``?`` and ``=`` percent-encoded is left out: see the xfail test.
-    forms = FORMS if "?" not in link else tuple(f for f in FORMS if "percent" not in f)
-    if host.startswith("["):  # nested in another link: see the second xfail test
-        forms = tuple(f for f in forms if not f.startswith("nested"))
-    link = _escaped(link, draw(st.sampled_from(forms)))
+    link = _escaped(link, draw(st.sampled_from(FORMS)))
     return draw(st.sampled_from(_BEFORE)) + link + draw(st.sampled_from(_AFTER)), [user, password]
 
 

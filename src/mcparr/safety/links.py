@@ -36,7 +36,7 @@ KEY_LENGTH: Final = 16
 # The words a text must hold, in any case, for the pass to look for a link in it: a superset of
 # what ``_NAMES`` finds, so that text with none costs one search.
 _KEY_WORDS: Final = re.compile(
-    r"(?i)download|torrent|rss|nzb|dl|(?:/|%2f|u002f|\\)d(?:/|%2f|\\|\.|$)"
+    r"(?i)download|torrent|rss|nzb|dl|(?:/|%(?:25)*2f|u002f|\\)d(?:/|%(?:25)*2f|\\|\.|$)"
 )
 # A part of a path that names a download, an RSS feed or a torrent: the word inside the part's
 # name (``torrent_download``, ``rssdownload.php``, ``getrss``), ``rss`` or ``dl`` only where no
@@ -51,24 +51,35 @@ _SEP: Final = r"(?:/|\\+/|%(?:25)*+2[Ff]|\\+u002[Ff])"
 _COLON: Final = r"(?::|%(?:25)*+3[Aa]|\\+u003[Aa])"
 _SEPARATOR: Final = re.compile(rf"({_SEP})")
 # A marker a pass left in a path stays in it whole, whatever it holds.
-_MARKER: Final = r"\[REDACTED[A-Za-z0-9-]*\]"
+# Its number or its tag may follow (``[REDACTED-IP-1]``, a sentinel's ``~`` and ``^``).
+_MARKER: Final = r"\[REDACTED[A-Za-z0-9~^-]*\]"
+# A marker, or one in the brackets of an IPv6 address that was hidden (``[[REDACTED-IP]]``).
+_HIDDEN: Final = rf"(?:\[(?:{_MARKER})\]|{_MARKER})"
+# A value that a call holds, marked before the passes run (see ``redact.HELD_MARK``).
+HELD_MARK: Final = "zqmcparrheldzq"
 _HOST: Final = (
     # The host: up to the first slash, the end of the address (a quote, a bracket, a "?" or a "#")
     # or white space. A bracketed address and a marker are part of it.
-    rf"(?:{_MARKER}|\[(?:{_MARKER})\]|\[[0-9A-Fa-f:.]*\]|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+"
+    rf"(?:{_HIDDEN}|\[[0-9A-Fa-f:.]*\]|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+"
 )
 # The path: one or more slashes and what follows each, up to the next slash.
-_PATH: Final = rf"((?:{_SEP}(?:{_MARKER}|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+)++)"
+_PATH: Final = rf"((?:{_SEP}(?:{_HIDDEN}|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+)++)"
 # What follows it: a query or a fragment, read for keys as the path is.
 _TAIL: Final = (
-    rf"((?:[?#](?:{_MARKER}|\[\]|\\+(?=/|u00[0-9A-Fa-f]{{2}})|[^\s\\\"'<>()\[\]{{}}`])*+)*+)"
+    rf"((?:[?#](?:{_HIDDEN}|\[\]|\\+(?=/|u00[0-9A-Fa-f]{{2}})|[^\s\\\"'<>()\[\]{{}}`])*+)*+)"
 )
 _SCHEME: Final = rf"(?<![A-Za-z0-9])(?i:https?){_COLON}{_SEP}{{2}}"
 # A link with a scheme: autobrr hides the path of such a link whole.
 _LINK: Final = re.compile(_SCHEME + _HOST + _PATH)
 # A host with no scheme (``tv.example.net:8080/...``), where a slash follows.
 _BARE_HOST: Final = (
-    rf"(?<![A-Za-z0-9.@_/\\%-])[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)++(?::[0-9]{{1,5}})?+(?={_SEP})"
+    rf"(?:(?<![A-Za-z0-9.@_/\\%-])[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)++(?:{_COLON}[0-9]{{1,5}})?+"
+    rf"(?={_SEP})"
+    # A host a pass hid, or a held one, which has no dot to be read by: the marker is the host.
+    rf"|(?<![A-Za-z0-9.@_/\\%\]-])(?:{_HIDDEN}|{HELD_MARK})(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP})"
+    # An IPv6 address in brackets that is percent-encoded (``%5B2001%3Adb8%3A%3A1%5D``).
+    rf"|(?<![A-Za-z0-9.@_/\\%-])%(?:25)*+5B(?:[A-Za-z0-9.-]|%(?:25)*+[0-9A-Fa-f]{{2}})*?"
+    rf"%(?:25)*+5D(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP}))"
 )
 # A link as a log writes it: with a scheme, with a host and no scheme (``//host/...`` is a path
 # alone, whole), or a path alone (``GET /download/12/KEY``).
