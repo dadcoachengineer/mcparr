@@ -347,4 +347,4 @@ def test_a_log_of_one_megabyte_takes_at_most_twice_as_long_as_main() -> None:
 
         return work
 
-    assert _best(run(dk)) <= 1.5 * _best(run(main_docker))
+    assert _best(run(dk)) <= 2 * _best(run(main_docker))
