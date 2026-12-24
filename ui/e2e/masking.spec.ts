@@ -166,6 +166,54 @@ test.describe("masking", () => {
     await expect(log.getByRole("row").nth(1).getByRole("cell").nth(4)).toContainText(/hidden|mask/i);
   });
 
+  test("the button for older changes keeps the focus, and is off while they load", async ({
+    page,
+  }) => {
+    const row = (id: number) => ({
+      time: 1_700_000_000 + id,
+      service_title: "qBittorrent",
+      kind_title: "Addresses",
+      from: "masked",
+      to: "shown",
+      by: "admin",
+      notes: [],
+    });
+    const asked: string[] = [];
+    await page.route(/masking\/changes\?/, async (route) => {
+      const url = new URL(route.request().url());
+      const before = url.searchParams.get("before");
+      const top = before === null ? 300 : Number(before) - 1;
+      const count = before === null ? 10 : 100;
+      if (before !== null) {
+        asked.push(before);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
+      await route.fulfill({
+        json: {
+          changes: Array.from({ length: count }, (_, at) => row(top - at)),
+          total: 300,
+          next_before: top - count + 1,
+        },
+      });
+    });
+    await masking(page);
+    const more = page.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toHaveText("Show older changes (290)");
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toBeDisabled();
+    // Neither the button again nor Refresh does anything until the rows are there.
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await expect(more).toHaveText("Show older changes (190)");
+    await expect(more).toBeEnabled();
+    await expect(more).toBeFocused();
+    expect(asked).toEqual(["291"]);
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveText("Show older changes (90)");
+    expect(asked).toEqual(["291", "191"]);
+  });
+
   test("the page can be used from the keyboard alone", async ({ page }) => {
     await masking(page);
     await page.getByRole("button", { name: "Save" }).focus();
