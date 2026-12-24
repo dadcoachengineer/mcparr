@@ -165,7 +165,10 @@ masking:
       file_path: mask      # its folder paths may not
 ```
 
-An answer from an app that shows more than its defaults begins with a line that says so. Activity,
+An answer from an app that shows more than its defaults begins with a line that says so. The tools
+that read several apps, `stack_find` and `stack_health`, mask as the defaults do and show nothing
+more, whatever an app shows in its own tools; in `stack_health` the warnings an app reports about
+itself are also hidden where that app's setting hides them. Activity,
 MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
 whatever you choose here. [What each app can hold](services.md) is listed for each of them. MCParr
 also hides credentials that it doesn't store, where it knows them by their form, but it can miss

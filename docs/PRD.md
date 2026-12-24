@@ -185,8 +185,10 @@ Each must be proven by a test.
   setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
   hidden in its field and wherever else the same result holds it. A tool that reads several
   services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
-  do, except that the texts `stack_health` shows of an app's own warnings follow that app's setting,
-  and the `Kinds shown` line of the call names what they show beyond the defaults. Structured results are projected by allowlist. A log
+  do. The texts `stack_health` shows of an app's own warnings are never more open than the defaults and
+  never more open than that app's setting: a kind is hidden there if either hides it, so an app that
+  shows addresses in its own tools still has them hidden here, and an app whose paths are hidden has
+  them hidden here too. Structured results are projected by allowlist. A log
   read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`

@@ -50,6 +50,8 @@ from mcparr.tools.registry import (
 _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
+# Once the probe has answered, an app's own list has this long more at most (#450).
+WARNINGS_SECONDS: Final = 3.0
 # What stack_health says of an app's own warnings (#450): at most this many per app, each cut to
 # this many characters; the rest is counted, and the app's status tool shows all of them.
 MAX_REPORTED: Final = 5
@@ -113,22 +115,29 @@ class StackHealth(ToolOutput):
     messages: list[Message]
 
     def text(self) -> str:
-        speaking = [i for i in self.instances if i.reported is not None and i.reported.read]
+        # An app's own list is kept only for an app whose state is ok (see ``_probe``).
         reporting = sum(
-            1 for i in speaking if i.reported and i.reported.warnings + i.reported.errors
+            1
+            for i in self.instances
+            if i.reported is not None
+            and i.reported.read
+            and i.reported.warnings + i.reported.errors
         )
         unread = sum(1 for i in self.instances if i.reported is not None and not i.reported.read)
         healthy = sum(
             1
             for i in self.instances
             if i.state in {"ok", "file_source"}
-            and not (i.reported is not None and i.reported.warnings + i.reported.errors)
+            and (
+                i.reported is None
+                or (i.reported.read and not i.reported.warnings + i.reported.errors)
+            )
         )
         head = f"{healthy} of {len(self.instances)} instances healthy; "
         if reporting:
-            head += f"{reporting} reachable but reporting warnings or errors of their own; "
+            head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
-            head += f"{unread} whose own warnings could not be read; "
+            head += f"{unread} not fully checked (their own warnings could not be read); "
         lines = [head + f"{len(self.messages)} health messages"]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
@@ -253,16 +262,22 @@ async def _probed_with_warnings(
     """The probe, and the app's own list beside it, into ``read``. The probe's error is raised as
     if it ran alone; the list's is not raised, and leaves ``read.warnings`` None."""
 
+    listing_scope = anyio.CancelScope()
+
     async def probe() -> None:
         try:
             read.probe = await probe_with(client)
+            listing_scope.deadline = min(
+                listing_scope.deadline, anyio.current_time() + WARNINGS_SECONDS
+            )
         except Exception as error:  # noqa: BLE001 - raised again below, outside the task group
             read.error = error
             group.cancel_scope.cancel()
 
     async def listing() -> None:
         try:
-            read.warnings = list(await warnings_with(client))
+            with listing_scope:
+                read.warnings = list(await warnings_with(client))
         except Exception as error:  # noqa: BLE001 - an unread list is a result, not a failure
             _log.warning("the warnings of %s were not read (%s)", name, type(error).__name__)
 
@@ -314,8 +329,14 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
         return InstanceHealth(**base, state="not_confirmed", detail=str(error))
     result = await run_probe(kind, client, instance.name, warnings=True)
     reported = None
-    if kind.warnings is not None and (result.warnings is not None or result.state == "ok"):
-        reported = _reported(kind, result.warnings)
+    # An app that is not ok says so, first: a list read beside a failed probe is not shown.
+    if kind.warnings is not None and result.state == "ok":
+        try:
+            reported = _reported(kind, result.warnings)
+        except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
+            _log.exception("the warnings of %s could not be shown", instance.name)
+            assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
+            reported = Reported(read=False, see=kind.warnings_tool)
     return InstanceHealth(
         **base,
         state=result.state,

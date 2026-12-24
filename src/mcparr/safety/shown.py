@@ -149,11 +149,13 @@ class Call:
     literals: set[Literal] = field(default_factory=set)
     names: Declared | None = None
     warned: bool = False
-    # Kinds that texts read for other services showed beyond their defaults (:func:`reading_as`).
-    also: list[str] = field(default_factory=list)
+    # A setting of its own, for a text read under another service's name (:func:`reading_as`).
+    fixed: Setting | None = None
 
     def setting(self, service: str | None) -> Setting:
         try:
+            if self.fixed is not None:
+                return self.fixed
             name = self.called or service
             return PLAIN if name is None else setting_for(self.policy, name)
         except Exception as error:  # noqa: BLE001 - a policy that cannot be read is plain
@@ -189,25 +191,27 @@ def calling(policy: MaskPolicy, called: str | None) -> Iterator[Call]:
 
 @contextlib.contextmanager
 def reading_as(service: str) -> Iterator[None]:
-    """Within this block, a text follows the setting of ``service``, as if that service had been
-    called, and declares values of its own. For a tool of the stack that shows a service's text
-    (``stack_health``); what the setting shows beyond the defaults is named in the call's
-    ``Kinds shown`` line. Outside a call, nothing changes."""
+    """Within this block, a text is masked as the defaults mask it and, besides, hides what
+    ``service``'s setting hides: never more openly than either (#450). For a tool of the stack
+    that shows a service's text (``stack_health``): a kind that ``service`` shows is still hidden
+    here, so the call shows nothing beyond the defaults and needs no ``Kinds shown`` line. Outside
+    a call, nothing changes. A setting that cannot be read is the strictest: paths hidden."""
     outer = _CALL.get()
     if outer is None:
         yield
         return
-    token = _CALL.set(Call(outer.policy, service))
+    try:
+        own = setting_for(outer.policy, service)
+        fixed = Setting(hide_paths=own.hide_paths, hidden=own.hidden)
+    except Exception as error:  # noqa: BLE001 - the strictest setting is used
+        outer.failed("reading the policy", error)
+        fixed = Setting(hide_paths=True)
+    inner = Call(outer.policy, service, fixed=fixed)
+    token = _CALL.set(inner)
     try:
         yield
     finally:
         _CALL.reset(token)
-        try:
-            for name in setting_for(outer.policy, service).beyond:
-                if name not in outer.also:
-                    outer.also.append(name)
-        except Exception as error:  # noqa: BLE001 - the line then names fewer kinds
-            outer.failed("reading the policy", error)
 
 
 def _failed(step: str, error: Exception) -> None:
@@ -265,10 +269,7 @@ def kinds_line() -> str | None:
     """``Kinds shown: ...`` for the call's service where it shows more than its defaults; None
     otherwise, so a result with the default settings reads as it did before."""
     try:
-        beyond = list(current_setting().beyond)
-        call = _CALL.get()
-        if call is not None:
-            beyond.extend(name for name in call.also if name not in beyond)
+        beyond = current_setting().beyond
         return f"Kinds shown: {', '.join(beyond)}" if beyond else None
     except Exception as error:  # noqa: BLE001 - the default's result has no such line
         _failed("writing the kinds line", error)

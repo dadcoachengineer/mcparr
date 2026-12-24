@@ -13,7 +13,12 @@ heading to the next, as the notes of that version's GitHub Release.
   means whether MCParr can read the app. Each such app gets one more request, for the results of
   its last health checks, at the same time as its status request; the Test button sends no more
   than before. An app whose list can't be read keeps its state, and the answer says its warnings
-  were not read.
+  were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
+  the defaults mask it and also where the app's own setting hides more, and never shows more than
+  either. The list has 3 seconds once the status request has answered.
+- **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
+  Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
+  it red?", "did the nightly job run?"): descriptions only.
 - **`kuma_status` says what a down push monitor means
   ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
   problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description

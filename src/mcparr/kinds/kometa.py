@@ -417,8 +417,7 @@ TOOLS: Final = (
         title="Kometa last run",
         description=(
             "Did Kometa's scheduled job run? Its last finished run, from its log: its type, "
-            "when it "
-            "started and finished "
+            "when it started and finished "
             "(Kometa's local time), how long it took, its version, and how many warnings, errors "
             "and critical messages it logged, with the most frequent (report_failed is true "
             "when its last message (all its lines) before the footer is a Report Error, or runs "

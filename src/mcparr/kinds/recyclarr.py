@@ -918,8 +918,8 @@ TOOLS: Final = (
         title="Recyclarr last run",
         description=(
             "Did Recyclarr's scheduled sync run? Its last sync, from its logs: when it finished "
-            "(Recyclarr's local time), its "
-            "status, and for each Sonarr or Radarr instance what it synced (custom formats "
+            "(Recyclarr's local time), "
+            "its status, and for each Sonarr or Radarr instance what it synced (custom formats "
             "created, updated and deleted; quality profiles; quality sizes; media naming and "
             "management) and whether it completed; with its warnings and errors. A v9 job that "
             "timed out, was canceled or faulted is reported as such. If a log goes back further "

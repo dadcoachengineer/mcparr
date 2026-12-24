@@ -46,7 +46,9 @@ class Context(ToolContext):
     """The context ``stack_health`` gets: one client per instance, holding what the server gives
     it: the kind's probe and warning requests."""
 
-    def __init__(self, kinds: Mapping[str, ServiceKind], answers: Callable[..., Any]) -> None:
+    def __init__(
+        self, kinds: Mapping[str, ServiceKind], answers: Mapping[str, Callable[..., Any]]
+    ) -> None:
         self.kinds = kinds
         self.answers = answers
         self.paths: list[str] = []
@@ -59,12 +61,12 @@ class Context(ToolContext):
             BASE_URL,
             kind.narrowed(allowed),
             headers=kind.headers({"api_key": FAKE_KEY}),
-            transport=httpx.MockTransport(self._handle),
+            transport=httpx.MockTransport(lambda request: self._handle(instance, request)),
         )
 
-    async def _handle(self, request: httpx.Request) -> httpx.Response:
+    async def _handle(self, instance: str, request: httpx.Request) -> httpx.Response:
         self.paths.append(request.url.path)
-        answer = self.answers(request)
+        answer = self.answers[instance](request)
         if inspect.isawaitable(answer):
             answer = await answer
         assert isinstance(answer, httpx.Response)
@@ -86,25 +88,33 @@ class Context(ToolContext):
         return StackSources(lambda: [], KINDS, lambda: [], lambda: None)
 
 
-async def health(
-    kind_name: str,
-    answers: Callable[..., Any],
-    *,
-    policy: MaskPolicy | None = None,
+async def health_of(
+    apps: Mapping[str, tuple[str, Callable[..., Any]]], *, policy: MaskPolicy | None = None
 ) -> tuple[StackHealth, Context]:
-    kind = KINDS[kind_name]
-    context = Context({"main": kind}, answers)
-    instance = Instance(
-        kind=kind_name, name="main", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+    """``stack_health`` over apps given as ``{instance: (kind, answers)}``, in one call."""
+    context = Context(
+        {name: KINDS[kind] for name, (kind, _) in apps.items()},
+        {name: answers for name, (_, answers) in apps.items()},
     )
-    spec = stack_health_tool(StackSources(lambda: [instance], KINDS, lambda: [], lambda: None))
+    instances = [
+        Instance(kind=kind, name=name, url=BASE_URL, credential={"api_key": EnvReference(env="K")})
+        for name, (kind, _) in apps.items()
+    ]
+    spec = stack_health_tool(StackSources(lambda: instances, KINDS, lambda: [], lambda: None))
     if policy is None:
         output = await spec.run(context, spec.input_model())
     else:
         with shown.calling(policy, "stack"):
             output = await spec.run(context, spec.input_model())
+            assert shown.kinds_line() is None
     assert isinstance(output, StackHealth)
     return output, context
+
+
+async def health(
+    kind_name: str, answers: Callable[..., Any], *, policy: MaskPolicy | None = None
+) -> tuple[StackHealth, Context]:
+    return await health_of({"main": (kind_name, answers)}, policy=policy)
 
 
 def sonarr(health_answer: Any) -> Callable[..., Any]:
@@ -172,7 +182,9 @@ async def test_a_list_that_cannot_be_read_keeps_the_state_and_says_so(answer: An
     assert one.reported is not None
     assert not one.reported.read
     assert one.reported.see == "prowlarr_status"
-    assert "could not be read" in output.text().splitlines()[0]
+    first = output.text().splitlines()[0]
+    assert first.startswith("0 of 1 instances healthy")
+    assert "1 not fully checked" in first
 
 
 async def test_a_list_that_hangs_costs_the_state_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,17 +202,20 @@ async def test_a_list_that_hangs_costs_the_state_nothing(monkeypatch: pytest.Mon
     assert not one.reported.read
 
 
-async def test_a_failed_probe_is_reported_as_before() -> None:
+async def test_an_app_that_is_down_says_so_first_and_is_not_said_to_report() -> None:
     def down(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/health"):
-            return httpx.Response(200, json=[check("warning", "x")])
+            return httpx.Response(200, json=[check("warning", "an old list")])
         return httpx.Response(500)
 
     output, _ = await health("sonarr", down)
     [one] = output.instances
     assert one.state == "error"
-    assert one.reported is not None
-    assert one.reported.warnings == 1
+    assert one.reported is None
+    first = output.text().splitlines()[0]
+    assert first.startswith("0 of 1 instances healthy")
+    assert "reporting" not in first
+    assert "old list" not in output.text()
 
 
 async def test_bazarr_issues_are_warnings() -> None:
@@ -223,21 +238,46 @@ async def test_a_kind_without_such_a_list_has_none() -> None:
     assert output.instances[0].reported is None
 
 
-async def test_a_kind_setting_reaches_the_texts_and_the_kinds_line() -> None:
-    items = [check("warning", "Missing root folder /tv/Shows is not writable")]
-    pol = MaskPolicy({"sonarr": frozenset({V.TRACKER_NAME})}, {"sonarr": frozenset({V.FILE_PATH})})
-    hidden, _ = await health("sonarr", sonarr(items), policy=pol)
-    assert "/tv/Shows" not in hidden.text()
-    shown_pol = MaskPolicy(
+TEXT = "Missing folder /tv/Shows, indexer at http://192.0.2.50:8989/api"
+
+
+async def test_an_app_that_shows_more_is_still_masked_as_the_defaults() -> None:
+    shows = MaskPolicy(
         {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS})},
         {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS})},
     )
-    shows, _ = await health("sonarr", sonarr(items), policy=shown_pol)
-    assert "/tv/Shows" in shows.text()
-    with shown.calling(shown_pol, "stack"):
-        with shown.reading_as("sonarr"):
-            pass
-        assert shown.kinds_line() == "Kinds shown: address"
+    output, _ = await health("sonarr", sonarr([check("warning", TEXT)]), policy=shows)
+    assert "192.0.2.50" not in output.text()
+    assert "[REDACTED" in output.text()
+    assert "/tv/Shows" in output.text()  # a path is shown by default
+    assert "Kinds shown" not in output.text()
+
+
+async def test_an_app_that_hides_more_is_masked_by_its_own_setting() -> None:
+    hides = MaskPolicy({"sonarr": frozenset()}, {"sonarr": frozenset({V.FILE_PATH})})
+    output, _ = await health("sonarr", sonarr([check("warning", TEXT)]), policy=hides)
+    assert "/tv/Shows" not in output.text()
+    assert "192.0.2.50" not in output.text()
+
+
+async def test_each_app_in_one_call_follows_its_own_setting() -> None:
+    policy = MaskPolicy(
+        {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS}), "radarr": frozenset()},
+        {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS}), "radarr": frozenset({V.FILE_PATH})},
+    )
+    output, _ = await health_of(
+        {
+            "tv": ("sonarr", sonarr([check("warning", TEXT)])),
+            "films": ("radarr", sonarr([check("warning", TEXT)])),
+        },
+        policy=policy,
+    )
+    tv, films = output.instances
+    assert tv.reported is not None
+    assert films.reported is not None
+    assert "/tv/Shows" in (tv.reported.items[0].message or "")
+    assert "/tv/Shows" not in (films.reported.items[0].message or "")
+    assert "192.0.2.50" not in output.text()
 
 
 def test_only_the_stack_tool_may_send_the_warning_request() -> None:
@@ -279,3 +319,35 @@ def test_a_kind_declares_its_warnings_whole_or_not_at_all() -> None:
         dataclasses.replace(KINDS["sonarr"], warning_requests=("nope",))
     with pytest.raises(ValueError, match="not one of its tools"):
         dataclasses.replace(KINDS["sonarr"], warnings_tool="sonarr_nothing")
+
+
+async def test_a_list_that_hangs_waits_only_its_own_limit_after_the_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stack, "WARNINGS_SECONDS", 0.2)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/health"):
+            await anyio.sleep(30)
+        return httpx.Response(200, json=STATUS)
+
+    started = anyio.current_time()
+    output, _ = await health("sonarr", slow)
+    assert anyio.current_time() - started < 5
+    assert output.instances[0].state == "ok"
+    assert output.instances[0].reported is not None
+    assert not output.instances[0].reported.read
+
+
+async def test_a_failure_in_showing_the_list_does_not_fail_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(kind: ServiceKind, found: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(stack, "_reported", broken)
+    output, _ = await health("sonarr", sonarr([check("warning", "x")]))
+    [one] = output.instances
+    assert one.state == "ok"
+    assert one.reported is not None
+    assert not one.reported.read
