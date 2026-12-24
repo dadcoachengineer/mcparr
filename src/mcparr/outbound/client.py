@@ -364,18 +364,25 @@ class ServiceClient:
         *,
         path: Mapping[str, ArgValue] | None = None,
         query: Mapping[str, Scalar] | None = None,
+        max_element_chars: int | None = None,
     ) -> None:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
         The array is read as it arrives, one element at a time, so an answer of up to
         :data:`MAX_STREAMED_BYTES` costs the memory of one element and of what ``on_element`` keeps
         (a whole library, read to match a title). An answer that is not one array is a
-        :class:`ServiceError`.
+        :class:`ServiceError`. ``max_element_chars`` raises the longest element read, for an answer
+        whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
+        has the default).
         """
         request = build_request(
             self._request_list, rule_name, self._base_url, path=path, query=query
         )
-        reader = ArrayReader(on_element)
+        reader = (
+            ArrayReader(on_element)
+            if max_element_chars is None
+            else ArrayReader(on_element, max_element_chars=max_element_chars)
+        )
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None
