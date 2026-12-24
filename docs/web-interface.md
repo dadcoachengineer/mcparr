@@ -120,8 +120,36 @@ A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed)
 remove their switches.
 
 The **Activity** page lists every tool call, with its arguments redacted, and filters by tool,
-instance and outcome. Results aren't kept. A Test from the Instances page is logged too, with its
-outcome and the short reason the page showed (such as `request failed (HTTP 401)`).
+instance, outcome and reason. Results aren't kept. A Test from the Instances page is logged too,
+with its outcome, the reason's word (below) and the short reason the page showed (such as
+`request failed (HTTP 401)`).
+
+**Why a call failed.** Beside the outcome of a call that failed, Activity shows one word, the
+reason, and the Reason filter lists the words that are in your records. The words are MCParr's own,
+from a fixed list, and are chosen from the kind of failure and never from what an app said, so a
+reason holds nothing from an app and has nothing to mask. A failure that fits none is `internal`,
+and its cause is in the application log. A call recorded by an earlier release, and a call that
+succeeded or was cancelled, show none. The same word is in the web API (`reason`, also a filter of
+`GET /api/v1/activity`) and in the log export ([format](log-export.md)).
+
+| Reason | What happened |
+| --- | --- |
+| `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
+| `timed out` | The app, or the whole call, took longer than MCParr waits. |
+| `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
+| `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
+| `unknown instance` | The call named an instance that doesn't exist or is switched off. |
+| `not confirmed` | The instance's credential is not yet confirmed for its address, so nothing was sent. |
+| `bad arguments` | The arguments didn't fit the tool (no instance named where there are several, say), or named something the instance doesn't allow. |
+| `too large` | The answer, or the result, was bigger than MCParr returns. |
+| `switched off` | The tool is on MCParr's list but switched off on the Tools page, or its service has no enabled instance. |
+| `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
+| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
+| `unreadable` | A file or folder MCParr reads for the instance could not be read. |
+| `internal` | Anything else: a fault in MCParr, or a failure with no word of its own. |
+
+A Test from the Instances page uses the same words. Its log line, and its answer in the web API
+(`reason`), carry the word for the failure the page shows.
 
 Under each client's name, Activity shows how the call came: `stdio`, or `http` and the client's
 address after `server.trusted_proxies` (an IPv6 address is shown whole, an IPv4-mapped one as its
