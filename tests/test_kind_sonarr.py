@@ -128,6 +128,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
         ("GET", "/api/v3/history"),
+        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/history/series"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
         ("GET", "/api/v3/series"),
@@ -147,7 +149,9 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("POST", "/api/v3/system/restart"),
         ("POST", "/api/v3/history/failed/1"),
         ("GET", "/api/v3/queue/details"),
-        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/history/since?date=2026-12-01&includeSeries=false"),
+        ("GET", "/api/v3/history/series?seriesId=7&seasonNumber=1"),
+        ("GET", "/api/v3/history/episode?episodeId=7"),
         ("GET", "/api/v3/series/7/extra"),
         ("GET", "/api/v3/calendar?tags=1&start=x&end=y"),
     ],
@@ -468,3 +472,191 @@ async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else(
     ):
         with pytest.raises(RequestNotAllowed):
             REQUESTS.match(refused)
+
+
+def _paged(records: list[dict[str, Any]]) -> Any:
+    """A list as Sonarr pages it: by ``page`` and ``pageSize``, with the total of all of it."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+        chunk = records[(page - 1) * size : page * size]
+        return httpx.Response(200, json={"totalRecords": len(records), "records": chunk})
+
+    return answer
+
+
+def _episodes(count: int) -> list[dict[str, Any]]:
+    return [
+        {**EPISODE, "id": n, "seriesId": 7 if n % 3 else 8, "episodeNumber": n}
+        for n in range(count)
+    ]
+
+
+async def test_an_existing_call_gives_the_answer_it_gave_with_no_new_field() -> None:
+    for name, path in (("sonarr_history", "history"), ("sonarr_missing", "wanted/missing")):
+        output, context = await call(SONARR, name, {f"/api/v3/{path}": _paged(_episodes(3))})
+        data = output.model_dump(exclude_none=False)
+        assert "offset" not in data
+        assert "offset" not in json.loads(dumped(output))
+        assert dict(context.sent[0].url.params)["page"] == "1"
+        assert (data["total"], data["returned"], data["truncated"]) == (3, 3, False)
+
+
+async def test_missing_pages_by_offset_with_the_total_and_no_gap() -> None:
+    answers = {"/api/v3/wanted/missing": _paged(_episodes(25))}
+    seen: list[int] = []
+    for offset in (0, 10, 20):
+        output, _ = await call(SONARR, "sonarr_missing", answers, {"limit": 10, "offset": offset})
+        data = output.model_dump()
+        assert data["total"] == 25
+        seen += [m["item"]["episode"] for m in data["items"]]
+        assert data["truncated"] is (offset + data["returned"] < 25)
+        assert data.get("offset", 0) == offset
+    assert seen == list(range(25))
+    output, _ = await call(SONARR, "sonarr_missing", answers, {"limit": 10, "offset": 10})
+    assert (
+        output.text().splitlines()[0] == "sonarr main: 10 of 25 missing episodes (items 11 to 20)"
+    )
+
+
+async def test_an_offset_between_two_pages_reads_both_and_keeps_the_order() -> None:
+    output, context = await call(
+        SONARR,
+        "sonarr_missing",
+        {"/api/v3/wanted/missing": _paged(_episodes(25))},
+        {"limit": 10, "offset": 15},
+    )
+    assert [(r.url.params["page"], r.url.params["pageSize"]) for r in context.sent] == [
+        ("2", "10"),
+        ("3", "10"),
+    ]
+    assert [m["item"]["episode"] for m in output.model_dump()["items"]] == list(range(15, 25))
+
+
+async def test_an_offset_past_the_end_gives_no_items_and_the_total() -> None:
+    output, _ = await call(
+        SONARR, "sonarr_missing", {"/api/v3/wanted/missing": _paged(_episodes(5))}, {"offset": 50}
+    )
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"], data["items"]) == (5, 0, False, [])
+
+
+async def test_missing_is_filtered_by_series_id_or_title_over_every_page() -> None:
+    other = {**SERIES, "id": 8, "title": "Éxample Other", "sortTitle": "example other"}
+    records = [
+        {**EPISODE, "id": n, "seriesId": 7 if n % 3 else 8, "series": SERIES if n % 3 else other}
+        for n in range(1, 1_201)
+    ]
+    answers = {"/api/v3/wanted/missing": _paged(records)}
+    output, context = await call(
+        SONARR, "sonarr_missing", answers, {"series_id": 8, "limit": 5, "offset": 2}
+    )
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (400, 5, True)
+    assert {r.url.params["pageSize"] for r in context.sent} == {"500"}
+    assert [r.url.params["page"] for r in context.sent] == ["1", "2", "3"]
+    by_title, _ = await call(SONARR, "sonarr_missing", answers, {"title": "EXAMPLE OTHER"})
+    assert by_title.model_dump()["total"] == 400
+    both, _ = await call(
+        SONARR, "sonarr_missing", answers, {"title": "example", "series_id": 8, "limit": 1}
+    )
+    assert both.model_dump()["total"] == 400
+    none, _ = await call(SONARR, "sonarr_missing", answers, {"title": "nothing like it"})
+    assert none.model_dump()["total"] == 0
+
+
+async def test_a_title_of_only_marks_and_a_bad_id_are_refused() -> None:
+    answers = {"/api/v3/wanted/missing": _paged(_episodes(2))}
+    with pytest.raises(ToolError, match="title: give at least one letter"):
+        await call(SONARR, "sonarr_missing", answers, {"title": " "})
+    for bad in ({"series_id": 0}, {"offset": -1}, {"offset": 10_001}, {"title": ""}):
+        with pytest.raises(ValidationError):
+            tool(SONARR, "sonarr_missing").input_model.model_validate_json(json.dumps(bad))
+
+
+async def test_history_pages_by_offset_newest_first() -> None:
+    events = [{**HISTORY["records"][0], "id": n} for n in range(30)]
+    answers = {"/api/v3/history": _paged(events)}
+    output, context = await call(
+        SONARR, "sonarr_history", answers, {"limit": 10, "offset": 20, "event": "grabbed"}
+    )
+    [sent] = context.sent
+    assert (sent.url.params["page"], sent.url.params["sortDirection"]) == ("3", "descending")
+    assert sent.url.params["eventType"] == "1"
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+        30,
+        10,
+        False,
+        20,
+    )
+
+
+def _dated(count: int, series_id: int = 7) -> list[dict[str, Any]]:
+    """History records from the oldest, as ``/history/since`` answers, a day apart."""
+    return [
+        {
+            **HISTORY["records"][0],
+            "id": n,
+            "seriesId": series_id,
+            "date": f"2026-12-{n:02d}T07:00:00Z",
+            "sourceTitle": f"Example.Show.S01E{n:02d}",
+        }
+        for n in range(1, 21)
+    ]
+
+
+async def test_since_reads_the_apps_list_from_a_time_and_pages_it_newest_first() -> None:
+    answers = {"/api/v3/history/since": _dated(20)}
+    output, context = await call(
+        SONARR, "sonarr_history", answers, {"since": "2026-12-05", "limit": 3, "offset": 2}
+    )
+    [sent] = context.sent
+    assert dict(sent.url.params) == {
+        "date": "2026-12-05T00:00:00Z",
+        "includeSeries": "true",
+        "includeEpisode": "true",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (16, 3, True, 2)
+    assert [i["date"][:10] for i in data["items"]] == ["2026-12-18", "2026-12-17", "2026-12-16"]
+    assert data["items"][0]["item"]["series"].endswith("Example Show<</>>")
+
+
+async def test_since_with_an_event_passes_the_event_number() -> None:
+    _, context = await call(
+        SONARR,
+        "sonarr_history",
+        {"/api/v3/history/since": []},
+        {"since": "2026-12-05T08:00:00+02:00", "event": "downloadFailed"},
+    )
+    assert dict(context.sent[0].url.params)["eventType"] == "4"
+    assert context.sent[0].url.params["date"] == "2026-12-05T06:00:00Z"
+
+
+async def test_a_series_id_reads_that_series_and_a_since_cuts_it_in_mcparr() -> None:
+    answers = {"/api/v3/history/series": _dated(20)}
+    output, context = await call(SONARR, "sonarr_history", answers, {"series_id": 7, "limit": 500})
+    [sent] = context.sent
+    assert sent.url.path == "/api/v3/history/series"
+    assert dict(sent.url.params) == {
+        "seriesId": "7",
+        "includeSeries": "true",
+        "includeEpisode": "true",
+    }
+    assert output.model_dump()["total"] == 20
+    cut, _ = await call(
+        SONARR, "sonarr_history", answers, {"series_id": 7, "since": "2026-12-18T12:00:00Z"}
+    )
+    data = cut.model_dump()
+    assert data["total"] == 2
+    assert [i["date"][:10] for i in data["items"]] == ["2026-12-20", "2026-12-19"]
+
+
+async def test_a_streamed_history_never_returns_a_records_data() -> None:
+    output, _ = await call(
+        SONARR, "sonarr_history", {"/api/v3/history/since": _dated(3)}, {"since": "2026-12-01"}
+    )
+    body = dumped(output)
+    for leaked in ("indexer.example.com", "fake-api-key-2222", "fake-passkey-3333", "ABCDEF01"):
+        assert leaked not in body

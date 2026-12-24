@@ -13,6 +13,13 @@ heading to the next, as the notes of that version's GitHub Release.
   app with `includeUnknownSeriesItems=true` (Sonarr) or `includeUnknownMovieItems=true` (Radarr), which
   only stop the app dropping those entries from its in-memory queue. When a page is shorter than the
   queue, one more request, for a single record, counts the recognized ones.
+- **Paging and filters for the arrs' history and missing lists
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
+  `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
+  to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
+  have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
+  `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
+  `series_id` or `movie_id`. A call without the new arguments gives the answer it gave.
 
 ## 0.5.0
 

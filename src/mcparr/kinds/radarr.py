@@ -45,13 +45,21 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    Newest,
+    OffsetInput,
+    SinceInput,
     Status,
+    filtered_window,
     headers,
+    moment,
     probe,
     quality,
     read_status,
+    read_window,
     schema,
+    shown_range,
     status_messages,
+    stream_list,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -68,6 +76,8 @@ from mcparr.tools.registry import (
 
 KIND: Final = "radarr"
 MAX_ITEMS: Final = 10
+
+MovieId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 SCHEMA: Final = schema(KIND)
 
@@ -89,24 +99,36 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/history",
             fixed_query={
-                **_PAGE,
                 "includeMovie": "true",
                 "sortKey": "date",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize", "eventType"}),
+            free_query=frozenset({"page", "pageSize", "eventType"}),
+        ),
+        RequestRule(
+            "history_since",
+            "GET",
+            "/api/v3/history/since",
+            fixed_query={"includeMovie": "true"},
+            free_query=frozenset({"date", "eventType"}),
+        ),
+        RequestRule(
+            "history_movie",
+            "GET",
+            "/api/v3/history/movie",
+            fixed_query={"includeMovie": "true"},
+            free_query=frozenset({"movieId", "eventType"}),
         ),
         RequestRule(
             "missing",
             "GET",
             "/api/v3/wanted/missing",
             fixed_query={
-                **_PAGE,
                 "monitored": "true",
                 "sortKey": "movieMetadata.sortTitle",
                 "sortDirection": "ascending",
             },
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"page", "pageSize"}),
         ),
         RequestRule(
             "calendar",
@@ -273,8 +295,11 @@ _EVENT_IDS: Final = {
 }
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(SinceInput):
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
+    movie_id: MovieId | None = Field(
+        default=None, description="Only events of this movie, by Radarr's movie id"
+    )
 
 
 class HistoryItem(ToolItem):
@@ -289,19 +314,73 @@ class History(Paged):
     items_field = "items"
 
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} history events"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.movie)}" for h in self.items)
         return "\n".join(lines)
 
 
+def _slim_event(record: Mapping[str, Any]) -> dict[str, Any]:
+    """What the projection reads of a history record, so a long list kept in memory stays small."""
+    movie = record.get("movie")
+    return {
+        "id": record.get("id"),
+        "date": record.get("date"),
+        "eventType": record.get("eventType"),
+        "sourceTitle": record.get("sourceTitle"),
+        "quality": record.get("quality"),
+        "movie": {"title": movie.get("title"), "year": movie.get("year")}
+        if isinstance(movie, dict)
+        else None,
+    }
+
+
+async def _events_since(
+    context: ToolContext, instance: str, arguments: HistoryInput, event: dict[str, int]
+) -> tuple[list[dict[str, Any]], int]:
+    """History from the app's lists that answer whole (``/history/since``, ``/history/movie``),
+    read as they arrive, newest first from ``offset``, and how many there are."""
+    newest = Newest(arguments.offset, arguments.limit)
+    start = moment(arguments.since)
+
+    def take(entry: Any) -> None:
+        if not isinstance(entry, dict):
+            return
+        date = moment(entry.get("date"))
+        if start is not None and (date is None or date < start):
+            return
+        newest.add(date, entry.get("id"), _slim_event(entry))
+
+    if arguments.movie_id is not None:
+        # The movie's own list has no date to start at: the start is applied above.
+        await stream_list(
+            context, instance, "history_movie", take, {"movieId": arguments.movie_id, **event}
+        )
+    else:
+        query: dict[str, str | int] = {"date": arguments.since or "", **event}
+        await stream_list(context, instance, "history_since", take, query)
+    return newest.window(), newest.count
+
+
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int] = {"pageSize": arguments.limit}
+    event: dict[str, int] = {}
     if arguments.event is not None:
-        query["eventType"] = _EVENT_IDS[arguments.event]
-    items, total = records(await read(context, instance, "history", query=query), KIND, instance)
+        event["eventType"] = _EVENT_IDS[arguments.event]
+    if arguments.since is None and arguments.movie_id is None:
+
+        async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+            query: dict[str, int] = {"page": page, "pageSize": size, **event}
+            return records(await read(context, instance, "history", query=query), KIND, instance)
+
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        items, total = await _events_since(context, instance, arguments, event)
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -316,7 +395,8 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -372,27 +452,68 @@ def _movie_line(m: Movie) -> str:
 # --- radarr_missing -------------------------------------------------------------------------------
 
 
+class MissingInput(OffsetInput):
+    movie_id: MovieId | None = Field(
+        default=None, description="Only this movie, by Radarr's movie id"
+    )
+    title: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Only movies whose title holds this text",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
+
+
 class Missing(Paged):
     items_field = "items"
 
     items: list[Movie]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} missing movies"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} missing movies"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         lines.extend(_movie_line(m) for m in self.items)
         return "\n".join(lines)
 
 
-async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
+async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "missing", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size}
+        return records(await read(context, instance, "missing", query=query), KIND, instance)
+
+    if arguments.movie_id is None and arguments.title is None:
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        wanted = fold(arguments.title or "x")
+        if not wanted.strip():
+            raise ToolError(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
+
+        def keep(record: dict[str, Any]) -> bool:
+            if arguments.movie_id is not None and record.get("id") != arguments.movie_id:
+                return False
+            return arguments.title is None or _matches(record, wanted)
+
+        items, total = await filtered_window(fetch, keep, arguments.offset, arguments.limit)
     projected = [_movie(item) for item in items[: arguments.limit]]
     return Missing(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -556,19 +677,25 @@ TOOLS: Final = (
     ToolSpec(
         name="radarr_history",
         title="Radarr history",
-        description="Radarr's history, newest first: grabs, imports, failures, deletions.",
+        description=(
+            "Radarr's history, newest first: grabs, imports, failures, deletions. `since` (an ISO "
+            "date or time) and `movie_id` narrow it, and `offset` reads the next page."
+        ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
         run=history,
-        requests=("history",),
+        requests=("history", "history_since", "history_movie"),
     ),
     ToolSpec(
         name="radarr_missing",
         title="Radarr missing movies",
-        description="Monitored movies without a file, by title.",
+        description=(
+            "Monitored movies without a file, by title. `offset` reads the next page; `movie_id` "
+            "or `title` (part of a title) keeps the movies that match."
+        ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=MissingInput,
         output_model=Missing,
         run=missing,
         requests=("missing",),

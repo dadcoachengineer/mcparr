@@ -44,13 +44,21 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    Newest,
+    OffsetInput,
+    SinceInput,
     Status,
+    filtered_window,
     headers,
+    moment,
     probe,
     quality,
     read_status,
+    read_window,
     schema,
+    shown_range,
     status_messages,
+    stream_list,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -68,10 +76,13 @@ from mcparr.tools.registry import (
 KIND: Final = "sonarr"
 MAX_ITEMS: Final = 10
 
+SeriesId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+
 
 SCHEMA: Final = schema(KIND)
 
 _PAGE = {"page": "1"}
+_WITH_SERIES = {"includeSeries": "true", "includeEpisode": "true"}
 REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
@@ -89,26 +100,38 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/history",
             fixed_query={
-                **_PAGE,
                 "includeSeries": "true",
                 "includeEpisode": "true",
                 "sortKey": "date",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize", "eventType"}),
+            free_query=frozenset({"page", "pageSize", "eventType"}),
+        ),
+        RequestRule(
+            "history_since",
+            "GET",
+            "/api/v3/history/since",
+            fixed_query=_WITH_SERIES,
+            free_query=frozenset({"date", "eventType"}),
+        ),
+        RequestRule(
+            "history_series",
+            "GET",
+            "/api/v3/history/series",
+            fixed_query=_WITH_SERIES,
+            free_query=frozenset({"seriesId", "eventType"}),
         ),
         RequestRule(
             "missing",
             "GET",
             "/api/v3/wanted/missing",
             fixed_query={
-                **_PAGE,
                 "includeSeries": "true",
                 "monitored": "true",
                 "sortKey": "episodes.airDateUtc",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"page", "pageSize"}),
         ),
         RequestRule(
             "calendar",
@@ -278,8 +301,11 @@ class HistoryEvent(StrEnum):
 _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(SinceInput):
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
+    series_id: SeriesId | None = Field(
+        default=None, description="Only events of this series, by Sonarr's series id"
+    )
 
 
 class HistoryItem(ToolItem):
@@ -294,19 +320,76 @@ class History(Paged):
     items_field = "items"
 
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} history events"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.item)}" for h in self.items)
         return "\n".join(lines)
 
 
+def _slim_event(record: Mapping[str, Any]) -> dict[str, Any]:
+    """What the projection reads of a history record, so a long list kept in memory stays small."""
+    series = record.get("series")
+    episode = record.get("episode")
+    return {
+        "id": record.get("id"),
+        "date": record.get("date"),
+        "eventType": record.get("eventType"),
+        "sourceTitle": record.get("sourceTitle"),
+        "quality": record.get("quality"),
+        "series": {"title": series.get("title")} if isinstance(series, dict) else None,
+        "episode": {key: episode.get(key) for key in ("seasonNumber", "episodeNumber", "title")}
+        if isinstance(episode, dict)
+        else None,
+    }
+
+
+async def _events_since(
+    context: ToolContext, instance: str, arguments: HistoryInput, event: dict[str, int]
+) -> tuple[list[dict[str, Any]], int]:
+    """History from the app's lists that answer whole (``/history/since``, ``/history/series``),
+    read as they arrive, newest first from ``offset``, and how many there are."""
+    newest = Newest(arguments.offset, arguments.limit)
+    start = moment(arguments.since)
+
+    def take(entry: Any) -> None:
+        if not isinstance(entry, dict):
+            return
+        date = moment(entry.get("date"))
+        if start is not None and (date is None or date < start):
+            return
+        newest.add(date, entry.get("id"), _slim_event(entry))
+
+    if arguments.series_id is not None:
+        # The series' own list has no date to start at: the start is applied above.
+        await stream_list(
+            context, instance, "history_series", take, {"seriesId": arguments.series_id, **event}
+        )
+    else:
+        await stream_list(
+            context, instance, "history_since", take, {"date": arguments.since, **event}
+        )
+    return newest.window(), newest.count
+
+
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int] = {"pageSize": arguments.limit}
+    event: dict[str, int] = {}
     if arguments.event is not None:
-        query["eventType"] = _EVENT_IDS[arguments.event]
-    items, total = records(await read(context, instance, "history", query=query), KIND, instance)
+        event["eventType"] = _EVENT_IDS[arguments.event]
+    if arguments.since is None and arguments.series_id is None:
+
+        async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+            query: dict[str, int] = {"page": page, "pageSize": size, **event}
+            return records(await read(context, instance, "history", query=query), KIND, instance)
+
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        items, total = await _events_since(context, instance, arguments, event)
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -321,12 +404,31 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
 
 # --- sonarr_missing -------------------------------------------------------------------------------
+
+
+class MissingInput(OffsetInput):
+    series_id: SeriesId | None = Field(
+        default=None, description="Only episodes of this series, by Sonarr's series id"
+    )
+    title: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Only episodes of series whose title holds this text",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
 
 
 class MissingItem(ToolItem):
@@ -339,17 +441,42 @@ class Missing(Paged):
     items_field = "items"
 
     items: list[MissingItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} missing episodes"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} missing episodes"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         lines.extend(f"{m.air_date}: {_ref_text(m.item)}" for m in self.items)
         return "\n".join(lines)
 
 
-async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
+async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "missing", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size}
+        return records(await read(context, instance, "missing", query=query), KIND, instance)
+
+    if arguments.series_id is None and arguments.title is None:
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        wanted = fold(arguments.title or "x")
+        if not wanted.strip():
+            raise ToolError(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
+
+        def keep(record: dict[str, Any]) -> bool:
+            if arguments.series_id is not None and record.get("seriesId") != arguments.series_id:
+                return False
+            series = record.get("series")
+            return arguments.title is None or (
+                isinstance(series, dict) and _matches(series, wanted)
+            )
+
+        items, total = await filtered_window(fetch, keep, arguments.offset, arguments.limit)
     projected = [
         MissingItem(
             item=_episode(item),
@@ -362,7 +489,8 @@ async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -577,19 +705,25 @@ TOOLS: Final = (
     ToolSpec(
         name="sonarr_history",
         title="Sonarr history",
-        description="Sonarr's history, newest first: grabs, imports, failures, deletions.",
+        description=(
+            "Sonarr's history, newest first: grabs, imports, failures, deletions. `since` (an ISO "
+            "date or time) and `series_id` narrow it, and `offset` reads the next page."
+        ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
         run=history,
-        requests=("history",),
+        requests=("history", "history_since", "history_series"),
     ),
     ToolSpec(
         name="sonarr_missing",
         title="Sonarr missing episodes",
-        description="Monitored episodes that have aired without a file, newest first.",
+        description=(
+            "Monitored episodes that have aired without a file, newest first. `offset` reads the "
+            "next page; `series_id` or `title` (part of a series title) keeps one series' episodes."
+        ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=MissingInput,
         output_model=Missing,
         run=missing,
         requests=("missing",),

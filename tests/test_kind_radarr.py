@@ -102,6 +102,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
         ("GET", "/api/v3/history"),
+        ("GET", "/api/v3/history/since"),
+        ("GET", "/api/v3/history/movie"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
         ("GET", "/api/v3/movie"),
@@ -121,6 +123,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/release?movieId=11"),
         ("POST", "/api/v3/queue/grab/1"),
         ("POST", "/api/v3/history/failed/1"),
+        ("GET", "/api/v3/history/since?date=2026-12-01&includeMovie=false"),
+        ("GET", "/api/v3/history/movie?movieId=11&x=1"),
         ("GET", "/api/v3/wanted/cutoff"),
         ("GET", "/api/v3/calendar?tags=1"),
         ("GET", "/api/v3/movie?tmdbId=1"),
@@ -359,3 +363,161 @@ async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else(
     ):
         with pytest.raises(RequestNotAllowed):
             REQUESTS.match(refused)
+
+
+def _paged(records: list[dict[str, Any]]) -> Any:
+    """A list as Radarr pages it: by ``page`` and ``pageSize``, with the total of all of it."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+        chunk = records[(page - 1) * size : page * size]
+        return httpx.Response(200, json={"totalRecords": len(records), "records": chunk})
+
+    return answer
+
+
+def _movies(count: int) -> list[dict[str, Any]]:
+    return [
+        {**MOVIE, "id": n, "title": f"Film {n:04d}", "alternateTitles": []} for n in range(count)
+    ]
+
+
+async def test_an_existing_call_gives_the_answer_it_gave_with_no_new_field() -> None:
+    for name, path in (("radarr_history", "history"), ("radarr_missing", "wanted/missing")):
+        records = _movies(3) if name == "radarr_missing" else HISTORY["records"]
+        output, context = await call(RADARR, name, {f"/api/v3/{path}": _paged(records)})
+        assert "offset" not in json.loads(dumped(output))
+        assert dict(context.sent[0].url.params)["page"] == "1"
+        assert output.model_dump()["truncated"] is False
+
+
+async def test_missing_pages_by_offset_with_the_total_and_no_gap() -> None:
+    answers = {"/api/v3/wanted/missing": _paged(_movies(25))}
+    seen: list[int] = []
+    for offset in (0, 10, 20):
+        output, _ = await call(RADARR, "radarr_missing", answers, {"limit": 10, "offset": offset})
+        data = output.model_dump()
+        assert data["total"] == 25
+        seen += [m["id"] for m in data["items"]]
+        assert data["truncated"] is (offset + data["returned"] < 25)
+        assert data.get("offset", 0) == offset
+    assert seen == list(range(25))
+    output, _ = await call(RADARR, "radarr_missing", answers, {"limit": 10, "offset": 10})
+    assert output.text().splitlines()[0] == "radarr main: 10 of 25 missing movies (items 11 to 20)"
+
+
+async def test_an_offset_between_two_pages_reads_both_and_an_offset_past_the_end_none() -> None:
+    answers = {"/api/v3/wanted/missing": _paged(_movies(25))}
+    output, context = await call(RADARR, "radarr_missing", answers, {"limit": 10, "offset": 15})
+    assert [(r.url.params["page"], r.url.params["pageSize"]) for r in context.sent] == [
+        ("2", "10"),
+        ("3", "10"),
+    ]
+    assert [m["id"] for m in output.model_dump()["items"]] == list(range(15, 25))
+    past, _ = await call(RADARR, "radarr_missing", answers, {"offset": 500})
+    data = past.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (25, 0, False)
+
+
+async def test_missing_is_filtered_by_movie_id_or_title_over_every_page() -> None:
+    movies = _movies(1_200)
+    movies[777] = {**movies[777], "alternateTitles": [{"title": "Beispielfilm"}]}
+    answers = {"/api/v3/wanted/missing": _paged(movies)}
+    by_id, context = await call(RADARR, "radarr_missing", answers, {"movie_id": 777})
+    assert [m["id"] for m in by_id.model_dump()["items"]] == [777]
+    assert [r.url.params["page"] for r in context.sent] == ["1", "2", "3"]
+    by_title, _ = await call(
+        RADARR, "radarr_missing", answers, {"title": "FILM 07", "limit": 4, "offset": 10}
+    )
+    data = by_title.model_dump()
+    assert data["total"] == 100
+    assert [m["id"] for m in data["items"]] == [710, 711, 712, 713]
+    alternate, _ = await call(RADARR, "radarr_missing", answers, {"title": "beispiel"})
+    assert [m["id"] for m in alternate.model_dump()["items"]] == [777]
+    both, _ = await call(RADARR, "radarr_missing", answers, {"title": "film 07", "movie_id": 5})
+    assert both.model_dump()["total"] == 0
+
+
+async def test_a_title_of_only_marks_and_a_bad_id_are_refused() -> None:
+    answers = {"/api/v3/wanted/missing": _paged(_movies(2))}
+    with pytest.raises(ToolError, match="title: give at least one letter"):
+        await call(RADARR, "radarr_missing", answers, {"title": " "})
+    for bad in ({"movie_id": 0}, {"offset": -1}, {"offset": 10_001}, {"title": ""}):
+        with pytest.raises(ValidationError):
+            tool(RADARR, "radarr_missing").input_model.model_validate_json(json.dumps(bad))
+
+
+async def test_history_pages_by_offset_newest_first() -> None:
+    events = [{**HISTORY["records"][0], "id": n} for n in range(30)]
+    output, context = await call(
+        RADARR,
+        "radarr_history",
+        {"/api/v3/history": _paged(events)},
+        {"limit": 10, "offset": 20, "event": "grabbed"},
+    )
+    [sent] = context.sent
+    assert (sent.url.params["page"], sent.url.params["sortDirection"]) == ("3", "descending")
+    assert sent.url.params["eventType"] == "1"
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+        30,
+        10,
+        False,
+        20,
+    )
+
+
+def _dated(count: int) -> list[dict[str, Any]]:
+    """History records from the oldest, as ``/history/since`` answers, a day apart."""
+    return [
+        {
+            **HISTORY["records"][0],
+            "id": n,
+            "movieId": 11,
+            "date": f"2026-12-{n:02d}T07:00:00Z",
+            "sourceTitle": f"Example.Film.{n:02d}",
+        }
+        for n in range(1, count + 1)
+    ]
+
+
+async def test_since_reads_the_apps_list_from_a_time_and_pages_it_newest_first() -> None:
+    output, context = await call(
+        RADARR,
+        "radarr_history",
+        {"/api/v3/history/since": _dated(20)},
+        {"since": "2026-12-05", "limit": 3, "offset": 2, "event": "downloadFailed"},
+    )
+    [sent] = context.sent
+    assert dict(sent.url.params) == {
+        "date": "2026-12-05T00:00:00Z",
+        "includeMovie": "true",
+        "eventType": "4",
+    }
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (16, 3, True, 2)
+    assert [i["date"][:10] for i in data["items"]] == ["2026-12-18", "2026-12-17", "2026-12-16"]
+    assert data["items"][0]["movie"]["year"] == 2019
+
+
+async def test_a_movie_id_reads_that_movie_and_a_since_cuts_it_in_mcparr() -> None:
+    answers = {"/api/v3/history/movie": _dated(20)}
+    output, context = await call(RADARR, "radarr_history", answers, {"movie_id": 11, "limit": 500})
+    [sent] = context.sent
+    assert sent.url.path == "/api/v3/history/movie"
+    assert dict(sent.url.params) == {"movieId": "11", "includeMovie": "true"}
+    assert output.model_dump()["total"] == 20
+    cut, _ = await call(
+        RADARR, "radarr_history", answers, {"movie_id": 11, "since": "2026-12-18T12:00:00Z"}
+    )
+    assert [i["date"][:10] for i in cut.model_dump()["items"]] == ["2026-12-20", "2026-12-19"]
+    assert cut.model_dump()["total"] == 2
+
+
+async def test_a_streamed_history_never_returns_a_records_data() -> None:
+    output, _ = await call(
+        RADARR, "radarr_history", {"/api/v3/history/since": _dated(3)}, {"since": "2026-12-01"}
+    )
+    body = dumped(output)
+    for leaked in ("indexer.example.com", "fake-api-key", "fake-passkey", "fake-download-id"):
+        assert leaked not in body
