@@ -185,6 +185,12 @@ _KEY_REFUSED: Final = (
 )
 
 
+_KEY_OR_HOST: Final = (
+    "the key was refused, or SABnzbd doesn't accept this host name (host_whitelist). Use the "
+    "API key of Config, General: the NZB key can read nothing"
+)
+
+
 async def _post(
     client: ServiceClient, rule: str, instance: str, body: Mapping[str, str | int] | None = None
 ) -> dict[str, Any]:
@@ -193,7 +199,11 @@ async def _post(
     try:
         data = await get_json(client, rule, body=body)
     except ServiceError as error:
-        if error.status in (401, 403):
+        if error.status == 403:
+            # The key check and the host check (``host_whitelist``) both answer 403, and the
+            # answer's text is not read here: it is not said which one it was.
+            raise Refused(f"{KIND} instance {instance!r}: {_KEY_OR_HOST}") from None
+        if error.status == 401:
             raise Refused(f"{KIND} instance {instance!r}: {_KEY_REFUSED}") from None
         raise
     return _answer(data, instance)
@@ -252,6 +262,15 @@ def _size(value: object) -> int | None:
     if found is None:
         return None
     return round(float(found.group(1)) * _UNITS[found.group(2)])
+
+
+def _quota_left(value: object) -> int | None:
+    """What is left of a quota. SABnzbd takes the bytes off before it checks, so a spent quota
+    ends just below zero ("-3.4 MB"): that is 0 left."""
+    if isinstance(value, str) and value.lstrip().startswith("-"):
+        left = _size(value.lstrip()[1:])
+        return None if left is None else 0
+    return _size(value)
 
 
 def _clock(value: object) -> int | None:
@@ -358,10 +377,18 @@ class _Values:
             self.over = True
 
     def messages(self, *values: object) -> None:
-        """The links in messages of the app, declared as any link is."""
+        """The links in messages of the app, declared as any link is, and the host and the
+        canonical name of a news server in the sentences that give them (:data:`_HOST_SENTENCES`),
+        which are neither the config keyword nor the display name."""
         for value in values:
-            for link in unlink(value)[1]:
+            cut, links = unlink(value)
+            for link in links:
                 self.url(link)
+            if isinstance(cut, str):
+                for pattern in _HOST_SENTENCES:
+                    for found in pattern.finditer(cut):
+                        for host in found.groups():
+                            self.hosts(host)
 
     def secret(self, value: object) -> None:
         if isinstance(value, str) and value.strip():
@@ -401,7 +428,8 @@ def split_name(name: str) -> tuple[str, list[str], list[str]]:
         links.append(name[start.start() :])
         name = name[: start.start()]
     while (opening := _BRACES.search(name)) is not None:
-        closing = name.find("}}", opening.end())
+        # SABnzbd reads up to the last ``}}`` (``scan_password``): ``{{ab}}cd}}`` is one password.
+        closing = name.rfind("}}", opening.end())
         inner = name[opening.end() : closing if closing >= 0 else len(name)]
         passwords.append(inner.strip())
         name = name[: opening.start()] + (name[closing + 2 :] if closing >= 0 else "")
@@ -424,6 +452,33 @@ def _field(
 
 _LINK: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://[^\s\"'<>]*")
 _MESSAGE_CHARS: Final = 2000
+_TRACEBACK: Final = "Traceback (most recent call last)"
+# The sentences of SABnzbd that hold a news server's host (``server.host``) or the canonical name
+# of its address, read at 3.7.2, 4.5.3 and 5.2.0 (``downloader.py``, ``newswrapper.py``; the
+# texts are in the language the person chose, and only the English ones are known):
+#   Cannot connect to server H [why] | Too many connections to server H [why]
+#   Failed login for server H [why] | Login from too many different IP addresses to server H [why]
+#   Server H will be ignored for N minutes | Server H reported: text
+#   Server H uses an untrusted certificate [why]
+#   Failed to connect: why [N@]H:PORT (C)     (3.7.2 has no N@)
+#   N@H: Received unknown status code N for article A
+# A server's display name (``Server %s is expiring``, ``has used the specified quota``) is
+# declared from ``fullstatus``.
+_WORD: Final = r"([^\s\[\]()@]{1,255})"
+_HOST_SENTENCES: Final = (
+    re.compile(
+        r"(?:[Cc]annot connect to server|[Tt]oo many connections to server|"
+        r"[Ff]ailed login for server|different IP addresses to server) " + _WORD
+    ),
+    re.compile(
+        r"\b[Ss]erver " + _WORD + r" (?:will be ignored|reported:|uses an untrusted certificate)"
+    ),
+    re.compile(
+        r"Failed to connect: .{0,300}?\s(?:\d{1,6}@)?([^\s@()]{1,255}?):\d{1,5} "
+        r"\(([^()\s]{1,255})\)"
+    ),
+    re.compile(r"\b\d{1,6}@([^\s@:]{1,255}): Received unknown status code"),
+)
 _MIN_NAME: Final = 3
 
 
@@ -434,6 +489,9 @@ def unlink(value: object) -> tuple[object, list[str]]:
     if not isinstance(value, str):
         return value, []
     value = value[:_MESSAGE_CHARS]
+    if _TRACEBACK in value:
+        # A traceback holds the paths of SABnzbd's own files and the person's: its first line stays.
+        value = value.split("\n", 1)[0]
     if "://" not in value:
         return value, []
     return _LINK.sub("[link]", value), _LINK.findall(value)
@@ -626,10 +684,10 @@ class HistoryJob(ToolItem):
     name: str | None
     category: str | None
     state: str | None
-    completed: str | None
+    completed: str | None = Field(description="Null until the job is Completed or Failed")
     size_bytes: int | None
     download_seconds: int | None
-    postprocess_seconds: int | None
+    postprocess_seconds: int | None = Field(description="Null until the job is Completed or Failed")
     error: str | None
 
 
@@ -693,15 +751,19 @@ def _history_name(item: dict[str, Any]) -> object:
 
 def _history_job(item: dict[str, Any], declared: masker.Declared | None) -> HistoryJob:
     size = _scaled(item.get("bytes"), 1)
+    # A job still in post-processing comes with ``completed`` set to now and ``postproc_time``
+    # 0: neither is a fact until the job is Completed or Failed.
+    status = item.get("status")
+    done = isinstance(status, str) and status.casefold() in {"completed", "failed"}
     return HistoryJob(
         id=word(item.get("nzo_id"), identifier=True),
         name=_field("job.name", _history_name(item), declared),
         category=_field("job.category", item.get("category"), declared),
         state=word(item.get("status")),
-        completed=_time(item.get("completed")),
+        completed=_time(item.get("completed")) if done else None,
         size_bytes=size if size is not None else _size(item.get("size")),
         download_seconds=_seconds(item.get("download_time")),
-        postprocess_seconds=_seconds(item.get("postproc_time")),
+        postprocess_seconds=_seconds(item.get("postproc_time")) if done else None,
         error=_message("job.error", item.get("fail_message"), declared),
     )
 
@@ -768,14 +830,23 @@ PausedBecause = Literal[
 
 
 class ServerTraffic(ToolItem):
-    number: int
+    number: int = Field(
+        description="Position in this list only: SABnzbd's traffic table lists every server, "
+        "switched off ones too, in no order of priority, and sabnzbd_status lists only the "
+        "switched-on ones by priority, so the same number is not the same server in the two"
+    )
     name: str | None
     downloaded_total_bytes: int | None
     downloaded_month_bytes: int | None
     downloaded_week_bytes: int | None
     downloaded_day_bytes: int | None
-    articles_tried: int | None
-    articles_failed: int | None
+    articles_tried: int | None = Field(
+        description="Articles tried, summed over every day SABnzbd has a count for this server "
+        "(since the server was added or its statistics were cleared): not a day, a week or a month"
+    )
+    articles_failed: int | None = Field(
+        description="Articles that failed, over the same period as articles_tried"
+    )
 
 
 class Transfer(ToolOutput):
@@ -797,7 +868,7 @@ class Transfer(ToolOutput):
     resumes_in_seconds: int | None = Field(description="Left of a timed pause")
     post_processing_jobs: int | None = Field(description="Jobs in post-processing, when asked")
     download_speed: int | None = Field(description="Bytes per second")
-    download_limit: int | None = Field(description="Bytes per second; 0 is no limit")
+    download_limit: int | None = Field(description="Bytes per second; null when no limit is set")
     queued_jobs: int | None
     queue_size_bytes: int | None
     queue_left_bytes: int | None
@@ -917,7 +988,7 @@ async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
         timer = _timer(head.get("pause_int"))
         everything = marked(head.get("paused_all"))
         have_quota = marked(head.get("have_quota"))
-        quota_left = _size(head.get("left_quota")) if have_quota else None
+        quota_left = _quota_left(head.get("left_quota")) if have_quota else None
         quota_spent = bool(have_quota) and quota_left == 0
         processing: int | None = None
         if paused and not everything and timer is None and not quota_spent:
@@ -977,7 +1048,11 @@ async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
 
 
 class ServerState(ToolItem):
-    number: int
+    number: int = Field(
+        description="Position in this list only: it holds the switched-on servers by priority, "
+        "and sabnzbd_transfer lists every server, switched off ones too, in no order of "
+        "priority, so the same number is not the same server in the two"
+    )
     name: str | None
     active: bool | None = Field(description="Whether the server is enabled and not blocked")
     connections_active: int | None
@@ -1278,7 +1353,8 @@ TOOLS: Final = (
             "Whether SABnzbd is paused and why (SABnzbd also reports paused while it waits for "
             "post-processing, and a resume does not end that wait), speed and limit, queue size "
             "and time left, free space of the download and complete folders, quota, warnings "
-            "kept and each news server's traffic and article counts, numbered, the name hidden."
+            "kept and each news server's traffic and article counts, the name hidden. A server's "
+            "number is its place in this list only, not the one of sabnzbd_status."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1291,7 +1367,9 @@ TOOLS: Final = (
         title="SABnzbd news servers",
         description=(
             "SABnzbd's version and each news server's state: active, connections, TLS, priority, "
-            "speed, warning and error, numbered, the name hidden. Never the server's "
+            "speed, warning and error, the name hidden. A server's number is its place in this "
+            "list of the switched-on servers only, not the one of sabnzbd_transfer. Never the "
+            "server's "
             "address, folders or log paths."
         ),
         service=KIND,
@@ -1327,7 +1405,9 @@ TOOLS: Final = (
 )
 
 SABNZBD: Final = ServiceKind(
-    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
+    values=frozenset(
+        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.FILE_PATH}
+    ),
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,

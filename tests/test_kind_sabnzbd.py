@@ -571,7 +571,10 @@ async def test_a_name_that_holds_a_link_in_a_queue_and_a_history_is_cut_the_same
     assert split_name("Pack password=hunter22")[0] == "Pack"
     assert split_name("Pack password=hunter22")[2] == ["hunter22"]
     assert split_name("Plain Name") == ("Plain Name", [], [])
-    assert split_name("A{{x}}B{{y}}")[0] == "AB"
+    # SABnzbd reads from the first ``{{`` to the last ``}}`` (``scan_password``).
+    assert split_name("A{{x}}B{{y}}")[0] == "A"
+    assert split_name("A{{x}}B{{y}}")[2] == ["x}}B{{y"]
+    assert split_name("Pack{{ab}}cd}}") == ("Pack", [], ["ab}}cd"])
     assert split_name("ftp://h/p")[1] == ["ftp://h/p"]
 
 
@@ -891,7 +894,7 @@ async def test_categories_are_names_only() -> None:
 @pytest.mark.parametrize("error", ["API Key Incorrect", "API Key Required"])
 async def test_http_200_with_status_false_is_an_error_naming_the_key(name: str, error: str) -> None:
     body = json.dumps({"status": False, "error": error}).encode()
-    with pytest.raises(ToolError, match="API key was refused") as caught:
+    with pytest.raises(ToolError, match="key was refused") as caught:
         await call(SABNZBD, name, {"/api": lambda r: httpx.Response(200, content=body)})
     assert KEY not in str(caught.value)
     assert error not in str(caught.value)
@@ -907,7 +910,7 @@ async def test_any_other_error_with_status_false_is_a_fixed_message() -> None:
 
 @pytest.mark.parametrize("name", [t.name for t in SABNZBD.tools])
 async def test_a_wrong_key_through_the_app_is_refused(name: str) -> None:
-    with pytest.raises(ToolError, match="API key was refused"):
+    with pytest.raises(ToolError, match="key was refused"):
         await call(
             SABNZBD, name, {"/api": FakeSab()}, credentials={"api_key": "fake-wrong-key-0000"}
         )
@@ -979,7 +982,7 @@ async def test_the_probe_says_the_key_is_wrong_though_version_answered() -> None
     result = await probe(client_for(FakeSab(), key="fake-wrong-key-0000"))
     assert result.version == "5.2.0"
     assert result.problem is not None
-    assert "API key was refused" in result.problem
+    assert "key was refused" in result.problem
 
 
 async def test_the_probe_of_an_old_version_reads() -> None:
@@ -998,7 +1001,7 @@ def test_the_probe_holds_only_the_version_and_the_queue() -> None:
 def test_the_kind_declares_the_values_its_text_can_hold() -> None:
     from mcparr.masking_policy import ValueKind as V
 
-    assert SABNZBD.values == {V.ADDRESS, V.EMAIL, V.USER_NAME}
+    assert SABNZBD.values == {V.ADDRESS, V.EMAIL, V.USER_NAME, V.FILE_PATH}
 
 
 async def test_the_password_field_is_masked_in_a_message_though_the_name_has_none() -> None:
@@ -1060,7 +1063,7 @@ async def test_a_403_in_plain_text_says_the_key_was_refused(name: str, status: i
             status, content=b"API Key Incorrect", headers={"content-type": "text/plain"}
         )
 
-    with pytest.raises(ToolError, match="API key was refused") as caught:
+    with pytest.raises(ToolError, match="key was refused") as caught:
         await call(SABNZBD, name, {"/api": answer})
     assert reasons.of(caught.value) == reasons.REFUSED
     assert "Incorrect" not in str(caught.value)
@@ -1081,7 +1084,7 @@ async def test_an_old_release_refuses_a_key_with_status_false_and_the_same_word(
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"status": False, "error": said})
 
-    with pytest.raises(ToolError, match="API key was refused") as caught:
+    with pytest.raises(ToolError, match="key was refused") as caught:
         await call(SABNZBD, "sabnzbd_queue", {"/api": answer})
     assert reasons.of(caught.value) == reasons.REFUSED
 
@@ -1135,3 +1138,163 @@ async def test_a_speed_limit_is_read_from_speedlimit_abs_alone() -> None:
     assert free.download_limit == 1048576
     none, _ = await run("sabnzbd_transfer", FakeSab(limit_abs="0"))
     assert none.download_limit is None
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("left", ["-3.4 MB", "-0.01 B", "0 B", "0"])
+async def test_a_spent_quota_that_ends_below_zero_is_a_pause_by_quota(left: str) -> None:
+    fake = FakeSab(paused=True, have_quota=True, left_quota=left)
+    output, fake = await run("sabnzbd_transfer", fake)
+    assert output.paused_because == "quota"
+    assert output.quota_left_bytes == 0
+    assert output.quota_bytes is not None
+    assert [f["mode"] for f in fake.seen] == ["queue", "server_stats"]
+
+
+async def test_a_quota_with_room_left_is_not_a_pause_by_quota() -> None:
+    fake = FakeSab(paused=True, have_quota=True, left_quota="12.5 GB", postproc=0)
+    output, _ = await run("sabnzbd_transfer", fake)
+    assert output.paused_because == "manual_or_schedule"
+    assert output.quota_left_bytes == round(12.5 * 1024**3)
+
+
+_HOST_SENTENCES = [
+    "Cannot connect to server news.realhost.example [Connection refused]",
+    "Too many connections to server news.realhost.example [Max connections]",
+    "Failed login for server news.realhost.example [Wrong login]",
+    "Login from too many different IP addresses to server news.realhost.example [x] - "
+    "https://sabnzbd.org/multiple-adresses",
+    "Server news.realhost.example will be ignored for 10 minutes",
+    "Server news.realhost.example reported: 502 go away",
+    "Server news.realhost.example uses an untrusted certificate [bad]",
+    "Failed to connect: timed out 4@news.realhost.example:563 (edge.realhost.example)",
+    "Failed to connect: timed out news.realhost.example:563 (edge.realhost.example)",
+    "4@news.realhost.example: Received unknown status code 403 for article <a@b>",
+]
+
+
+@pytest.mark.parametrize("sentence", _HOST_SENTENCES)
+async def test_a_warning_that_holds_a_servers_real_host_hides_it(sentence: str) -> None:
+    # The host is neither the config keyword nor the display name of any server.
+    entries = [recent(f"{sentence}; again, {sentence}")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    shown = dumped(output)
+    assert "realhost" not in shown
+
+
+@pytest.mark.parametrize("sentence", _HOST_SENTENCES)
+async def test_a_servers_complaint_in_status_hides_its_real_host(sentence: str) -> None:
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[0]["serverwarning"] = sentence
+    rows[1]["servererror"] = f"Later: news.realhost.example is back ({sentence})"
+    output, _ = await run("sabnzbd_status", FakeSab(full=rows))
+    assert "realhost" not in dumped(output)
+
+
+async def test_a_warning_keeps_what_the_sentence_says_besides_the_host() -> None:
+    entries = [recent("Server news.realhost.example will be ignored for 10 minutes")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert output.items[0].text is not None
+    assert "will be ignored for 10 minutes" in output.items[0].text
+
+
+async def test_a_traceback_in_a_warning_is_cut_to_its_first_line() -> None:
+    trace = (
+        "Fatal error in the downloader\nTraceback (most recent call last):\n"
+        '  File "/opt/sabnzbd/sabnzbd/downloader.py", line 12, in run\n    x()\n'
+        '  File "/home/someone/private/plugin.py", line 3, in x\nValueError: bad'
+    )
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=[recent(trace)]))
+    shown = dumped(output)
+    assert "Fatal error in the downloader" in shown
+    for never in ("/opt/sabnzbd", "/home/someone", "plugin.py", "ValueError", "Traceback"):
+        assert never not in shown
+
+
+@pytest.mark.parametrize("status", ["Extracting", "Verifying", "Repairing", "Running", "Queued"])
+async def test_a_job_in_post_processing_has_no_completed_time_and_no_post_processing_time(
+    status: str,
+) -> None:
+    item = hist(1, status=status, completed=1765100000, postproc_time=0)
+    output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert output.items[0].completed is None
+    assert output.items[0].postprocess_seconds is None
+
+
+@pytest.mark.parametrize("status", ["Completed", "Failed"])
+async def test_a_finished_job_has_its_completed_time_and_post_processing_time(
+    status: str,
+) -> None:
+    item = hist(1, status=status, completed=1765100000, postproc_time=42)
+    output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert output.items[0].completed == "2025-12-07T09:33:20Z"
+    assert output.items[0].postprocess_seconds == 42
+
+
+async def test_the_numbers_of_the_two_tools_are_said_not_to_be_the_same_server() -> None:
+    from mcparr.kinds.sabnzbd import ServerState, ServerTraffic
+
+    traffic = ServerTraffic.model_fields["number"].description or ""
+    state = ServerState.model_fields["number"].description or ""
+    assert "sabnzbd_status" in traffic
+    assert "sabnzbd_transfer" in state
+    assert "not the same server" in traffic
+    assert "not the same server" in state
+    descriptions = {t.name: t.description for t in SABNZBD.tools}
+    assert "sabnzbd_status" in descriptions["sabnzbd_transfer"]
+    assert "sabnzbd_transfer" in descriptions["sabnzbd_status"]
+
+
+async def test_a_403_with_no_body_names_both_the_key_and_the_host_check() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, content=b"")
+
+    with pytest.raises(ToolError, match="host_whitelist") as caught:
+        await call(SABNZBD, "sabnzbd_queue", {"/api": answer})
+    assert "key was refused" in str(caught.value)
+    assert reasons.of(caught.value) == reasons.REFUSED
+
+
+async def test_the_article_counts_name_their_period() -> None:
+    from mcparr.kinds.sabnzbd import ServerTraffic
+
+    tried = ServerTraffic.model_fields["articles_tried"].description or ""
+    assert "every day" in tried
+    assert "not a day" in tried
+    output, _ = await run("sabnzbd_transfer")
+    assert (output.servers[0].articles_tried, output.servers[0].articles_failed) == (1000, 10)
+
+
+async def test_a_queue_jobs_password_field_is_masked_wherever_the_text_holds_it() -> None:
+    item = slot(1, filename="Plain.Name Zx9-pass-word more", password="Zx9-pass-word")
+    output, _ = await run("sabnzbd_queue", FakeSab(queue=[item]))
+    assert "Zx9-pass-word" not in dumped(output)
+    assert output.items[0].name is not None
+    assert "Plain.Name" in output.items[0].name
+
+
+async def test_a_history_failure_message_declares_the_link_it_holds() -> None:
+    item = hist(
+        1,
+        status="Failed",
+        name="Show.S01.tok3n9zQQ.Extra",
+        url="",
+        url_info="",
+        fail_message="Fetch failed: https://idx.example.net/get?apikey=tok3n9zQQ&id=7",
+    )
+    output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert "tok3n9zQQ" not in dumped(output)
+    assert "Show.S01" in dumped(output)
+
+
+async def test_a_history_failure_message_declares_the_host_of_a_server_sentence() -> None:
+    item = hist(
+        1,
+        status="Failed",
+        name="Retry.via.news.realhost.example.now",
+        fail_message="Cannot connect to server news.realhost.example [refused]",
+    )
+    output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert "realhost" not in dumped(output)

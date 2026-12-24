@@ -12,13 +12,14 @@ import markers_service as ms
 import mcp_types as types
 import pytest
 import yaml
-from sabnzbd_fixtures import KEY, LINK_KEY, FakeSab, failed
+from sabnzbd_fixtures import KEY, LINK_KEY, FakeSab, failed, recent
 
 from mcparr.cli import tool_names
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds.sabnzbd import SABNZBD
+from mcparr.masking_policy import capabilities
 from mcparr.runtime import load_runtime
 from mcparr.service import McpService
 from mcparr.web import instances as inst
@@ -29,8 +30,10 @@ URL = "http://192.0.2.10:8080"
 KINDS = {"sabnzbd": SABNZBD}
 
 
-def serve(tmp_path: Path, fake: FakeSab, key: str = KEY) -> McpService:
-    config = {
+def serve(
+    tmp_path: Path, fake: FakeSab, key: str = KEY, shown: dict[str, str] | None = None
+) -> McpService:
+    config: dict[str, Any] = {
         "instances": [
             {
                 "kind": "sabnzbd",
@@ -40,6 +43,8 @@ def serve(tmp_path: Path, fake: FakeSab, key: str = KEY) -> McpService:
             }
         ]
     }
+    if shown is not None:
+        config["masking"] = {"services": {"sabnzbd": shown}}
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
     runtime = load_runtime(
         tmp_path,
@@ -47,6 +52,7 @@ def serve(tmp_path: Path, fake: FakeSab, key: str = KEY) -> McpService:
         tools=tool_names(KINDS),
         env={"SAB_KEY": key},
         create_credentials=True,
+        masking=capabilities(KINDS),
     )
     db = Database(tmp_path / "mcparr.db")
     db.confirm_binding("env:SAB_KEY", URL)
@@ -110,7 +116,7 @@ async def test_a_wrong_key_is_one_clear_error_and_never_shows_either_key(tmp_pat
     result = await tool(service, "sabnzbd_queue")
     assert result.is_error
     text = ms.text_of(result)
-    assert "API key was refused" in text
+    assert "key was refused" in text
     assert "fake-wrong-key-0000" not in text
     assert KEY not in text
 
@@ -131,3 +137,28 @@ async def test_the_test_button_reads_the_version_and_refuses_a_wrong_key(tmp_pat
         assert result.state == state, result
         assert [f["mode"] for f in fake.seen] == ["version", "queue"]
         assert "apikey" not in fake.seen[0]
+
+
+async def test_a_path_in_a_warning_is_hidden_where_the_operator_masks_paths_and_a_traceback_is_cut(
+    tmp_path: Path,
+) -> None:
+    entries = [
+        recent("Cannot write to /srv/private-downloads/incomplete/job1 now"),
+        recent('Fatal error\nTraceback (most recent call last):\n  File "/srv/private/x.py"'),
+    ]
+    # Paths are shown unless the operator masks them, as for Sonarr (the default of the kinds).
+    plain = await tool(serve(_sub(tmp_path, "a"), FakeSab(warnings=entries)), "sabnzbd_warnings")
+    assert "private-downloads" in json.dumps(plain.structured_content)
+    service = serve(tmp_path, FakeSab(warnings=entries), shown={"file_path": "mask"})
+    result = await tool(service, "sabnzbd_warnings")
+    shown = json.dumps(result.structured_content) + ms.text_of(result)
+    assert "private-downloads" not in shown
+    assert "/srv/private" not in shown
+    assert "Traceback" not in shown
+    assert "Fatal error" in shown
+
+
+def _sub(parent: Path, name: str) -> Path:
+    made = parent / name
+    made.mkdir()
+    return made
