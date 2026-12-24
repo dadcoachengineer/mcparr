@@ -19,10 +19,11 @@ from typing import Annotated, Any, Final
 import anyio.from_thread
 import anyio.to_thread
 import httpx
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator
 
-from mcparr import download_code
+from mcparr import download_code, person_code
 from mcparr.kinds.base import clean_version
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
@@ -31,13 +32,16 @@ from mcparr.safety.markers import mark_runs_within
 from mcparr.safety.masker import (
     EDGE_LEAST,
     MARKERS,
+    Category,
     Declared,
     Edge,
+    Literal,
     held_masker,
     mask,
     mask_held,
     mask_text,
 )
+from mcparr.safety.own import quoted_name
 from mcparr.safety.redact import (
     REDACTED,
     current_held,
@@ -46,9 +50,9 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.shown import declared_names, read_over
+from mcparr.safety.shown import declared_names, hides, read_over
 from mcparr.tools.registry import (
-    BadArguments,
+    NameAnInstance,
     ToolContext,
     ToolError,
     ToolInput,
@@ -127,6 +131,28 @@ class DownloadInput(PagedInput):
         return value
 
 
+def _is_a_person_code(value: object) -> object:
+    if value is not None and not person_code.is_code(value):
+        raise ValueError(
+            "person: not a person code. Give a `person` value an app returned: "
+            f"{person_code.PREFIX} and {person_code.LENGTH} letters or digits"
+        )
+    return value
+
+
+PersonCode = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=person_code.LENGTH + len(person_code.PREFIX),
+        pattern=person_code.PATTERN.pattern,
+    ),
+    BeforeValidator(_is_a_person_code),
+]
+"""A person's code, as an argument: only the form of one is accepted, never an account id, so a
+code cannot be tested against guessed ids through an argument (#534)."""
+
+
 class Paged(ToolOutput):
     """A page of a list: how many there are, how many came back, and whether some were left."""
 
@@ -158,7 +184,20 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         return names[0]
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
-    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
+    friendly = context.friendly_names(kind)
+    text = f"name the {kind} instance to read: one of "
+    spans = [(len("name the "), len("name the ") + len(kind))]
+    for index, name in enumerate(names):
+        if index:
+            text += ", "
+        spans.append((len(text), len(text) + len(name)))
+        text += name
+        if name in friendly:
+            text += ' ("'
+            shown = quoted_name(friendly[name])
+            spans.append((len(text), len(text) + len(shown)))
+            text += shown + '")'
+    raise NameAnInstance(text, tuple(spans))
 
 
 async def get_response_json(
@@ -399,6 +438,27 @@ def text(
 # What stands for a dot in a kept run while the shape passes read the text: an ASCII character that
 # no shape reads, and that a kept value (digits and dots) and a Docker tag can not hold.
 _STAND_IN: Final = "~"
+
+
+def device_text(
+    service: str,
+    field: str,
+    value: object,
+    *,
+    max_length: int = 100,
+    declared: Declared | None = None,
+) -> str | None:
+    """A device's name, as :func:`text` gives it, hidden in this field alone where the call's
+    setting hides device names (#535). It is not declared for the whole call as a person's name
+    is: a player reports "Chrome", "TV" or "Roku" as its name, and the same word in the platform,
+    the app or a title must stay readable. Hidden, the name reads ``[REDACTED]``, or
+    ``[REDACTED-DEVICE-1]`` where the call is numbered, with one number for each name."""
+    if not isinstance(value, str) or value.strip() == "" or not hides(ValueKind.DEVICE_NAME):
+        return text(service, field, value, max_length=max_length, declared=declared)
+    base = declared if declared is not None else declared_names()
+    found = {*(base.literals if base is not None else ()), Literal(value, Category.DEVICE_NAME)}
+    here = Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+    return text(service, field, value, max_length=max_length, declared=here)
 
 
 def text_keeping(

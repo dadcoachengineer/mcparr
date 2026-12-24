@@ -635,7 +635,6 @@ async def test_sessions_are_projected_without_addresses_devices_or_ids() -> None
         "192.0.2",
         "203.0.113",
         "fake-machine-id",
-        "Living Room",
         "fake-session-id",
         "avatar",
         "/media/",

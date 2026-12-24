@@ -13,7 +13,7 @@ from typing import Any, Final
 from mcparr.db import ActivityRecord, Database
 from mcparr.masking_policy import KindMasking
 from mcparr.web.assistant import RECOMMENDED_INSTRUCTIONS
-from mcparr.web.instances import Workspace
+from mcparr.web.instances import Workspace, instance_labels
 from mcparr.web.masking import masking_view
 from mcparr.web.tools import all_specs
 
@@ -74,6 +74,7 @@ def home_view(
             "token_tag": (ws.credentials.mcp_token_sha256 or "")[:8] or None,
         },
         "activity": activity_view(db, moment),
+        "labels": instance_labels(config),
         "tools": {"on": on, "total": len(specs)},
         "masking": [m for m in more if m["shown"]],
         "instructions": RECOMMENDED_INSTRUCTIONS,
