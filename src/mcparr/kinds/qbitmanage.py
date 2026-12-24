@@ -187,8 +187,9 @@ TOOLS: Final = (
         description=(
             "Did qbit_manage's scheduled job run? Its last finished run, from its log: when it "
             "finished (its local time), how long it took and what it did (counts above zero), "
-            "and whether a run has started "
-            "since."
+            "and whether a run has started since. MCParr knows when it last ran and not when it "
+            "should run (the schedule is not in its log), so a run that is late cannot be told "
+            "from one that is not due."
         ),
         service=KIND,
         input_model=InstanceInput,

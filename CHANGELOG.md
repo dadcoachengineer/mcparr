@@ -14,6 +14,11 @@ heading to the next, as the notes of that version's GitHub Release.
   hidden. Plex's owner has none (Plex calls the owner 1), and Tracearr's streams have none (no user
   id). `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
   and read Tracearr's `/users`.
+- **Say what an answer doesn't cover
+  ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)):** `stack_health` says it covers
+  reachability, version and health checks only; Recyclarr and qbit_manage say that their schedule is
+  not known; `tracearr_history` says that a search by TMDB id leaves out unmatched plays and how to
+  find them, and that it answers who played an artist.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the
