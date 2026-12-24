@@ -64,6 +64,7 @@ from pydantic import Field
 
 from mcparr import download_code, left_out
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
@@ -278,6 +279,36 @@ class TorrentsInput(DownloadInput):
             "`limit` that are past their goal are shown; `total` is not given."
         ),
     )
+
+
+# qBittorrent's own state words (``state`` of ``/torrents/info``, 4.x and 5.x, whose ``stopped``
+# replaced ``paused``) and the shared word for where a torrent stands
+# (:mod:`mcparr.kinds.standing`).
+# ``stalledUP`` is a finished torrent with nobody to upload to, which is seeding and no fault;
+# ``stalledDL`` is a download nobody has the data for.
+STANDING: Final[dict[str, words.Standing]] = {
+    "error": "failed",
+    "missingfiles": "failed",
+    "uploading": "seeding",
+    "forcedup": "seeding",
+    "stalledup": "seeding",
+    "pausedup": "paused",
+    "stoppedup": "paused",
+    "pauseddl": "paused",
+    "stoppeddl": "paused",
+    "queuedup": "queued",
+    "queueddl": "queued",
+    "checkingup": "checking",
+    "checkingdl": "checking",
+    "checkingresumedata": "checking",
+    "allocating": "waiting",
+    "metadl": "waiting",
+    "forcedmetadl": "waiting",
+    "downloading": "downloading",
+    "forceddl": "downloading",
+    "stalleddl": "stalled",
+    "moving": "moving",
+}
 
 
 class Torrent(tq.Torrent):
@@ -535,6 +566,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         download=download_code.code(item.get("hash")),
         category=_text("torrent.category", item.get("category"), declared),
         state=word(item.get("state")),
+        standing=words.from_state(item.get("state"), STANDING),
         progress=number(item.get("progress")),
         ratio=number(item.get("ratio")),
         size=whole(item.get("size")),
@@ -737,7 +769,10 @@ TOOLS: Final = (
         name="qbittorrent_torrents",
         title="qBittorrent torrents",
         description=(
-            "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
+            "Torrents, newest first: name, category, state (qBittorrent's own word) and "
+            "standing (the same words as the other download clients: queued behind a limit, "
+            "stalled with no data coming in, paused, checking, failed), progress, ratio, size, "
+            "seeding time, "
             "times and the tracker's host, and each one's goal: its ratio, seeding time and "
             "inactive time limits (no limit told from not known), how much of the goal is reached "
             "and which limit is nearest. A goal is only the limits set in qBittorrent, not a "

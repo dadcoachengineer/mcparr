@@ -16,6 +16,23 @@ heading to the next, as the notes of that version's GitHub Release.
   the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
   the same rule, and a test gives every tool of every kind these answers, so a new tool is held to
   it too.
+||||||| 25b2cd2c
+- **Why a download does not move, in one set of words
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
+  of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by
+  the five (`downloading`, `seeding`, `queued`, `waiting`, `stalled`, `paused`, `checking`,
+  `repairing`, `unpacking`, `moving`, `failed`), beside the client's own `state`. `sabnzbd_queue`
+  and `nzbget_queue` also give `not_moving_because` for the whole queue where the app states it:
+  paused, paused for a time, quota used up, no free space, a speed limit under 10 KiB/s, no news
+  server switched on, and for SABnzbd no server accepting a connection. SABnzbd asks for its news
+  servers (one more read) only when jobs wait with no speed and nothing else explains it, and
+  NZBGet reads its status once more. Empty means the app states no reason, not that the queue
+  moves. `deluge_torrents` returns Deluge's own text for a torrent in Error, or for a tracker that
+  says an error, as `error`, masked (a link with a key in it is hidden), and a path in it follows
+  the owner's setting for Deluge, as Transmission's does. Transmission is asked for `isStalled`,
+  Deluge for `message` and `tracker_status`.
+  `sabnzbd_transfer` and `sabnzbd_queue` now say why they can count differently: `queued_jobs`
+  does not count paused jobs or jobs being checked, and the queue's `total` counts every job.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the
