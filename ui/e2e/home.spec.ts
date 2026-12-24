@@ -27,6 +27,7 @@ function row(instance: string, kind: string, extra: Row = {}): Row {
     version: "4.0.1",
     detail: null,
     ms: 42,
+    reports: null,
     ...extra,
   };
 }
@@ -449,4 +450,79 @@ test("the warnings of an app are shown as text, and forty of them do not push th
   await expect(attention.locator("img")).toHaveCount(0);
   // The apps are still there below.
   await expect(page.locator("table.apps")).toBeVisible();
+});
+
+const REPORTS = (errors: number, warnings: number): Row => ({ read: true, errors, warnings });
+
+test("the tile counts what the apps report, apart as errors and warnings, and the apps say so", async ({
+  page,
+}) => {
+  await fakeHome(page, [
+    SETTLED(
+      [
+        row("movies", "radarr", { reports: REPORTS(1, 42) }),
+        row("tv", "sonarr", { reports: { read: false, errors: 0, warnings: 0 } }),
+        row("tv-4k", "sonarr", { reports: REPORTS(0, 1) }),
+        row("qbt", "qbittorrent"),
+      ],
+      [
+        { instance: "movies", check: "A", severity: "error", message: "bad", see: "radarr_status" },
+        { instance: "movies", check: "B", severity: "warning", message: "w", see: "radarr_status" },
+        { instance: "movies", check: "more", severity: "warning", message: "and 41 more", see: "radarr_status", more: "41" },
+        { instance: "tv-4k", check: "C", severity: "warning", message: "x", see: "sonarr_status" },
+        { instance: "tv", check: "its own warnings", severity: "warning", message: "Its own warnings could not be read, so it is not fully checked.", see: "sonarr_status" },
+      ],
+    ),
+  ]);
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  // 1 + 42 + 1 reports, counted in full and not by the rows listed.
+  await expect(figures.getByText("44", { exact: true })).toBeVisible();
+  await expect(figures.getByText("1 error, 43 warnings, 1 not fully checked")).toBeVisible();
+  // Every app answers, so the first tile says so.
+  await expect(figures.getByText("All of them")).toBeVisible();
+
+  // An app's rows stay together, the app with an error first, its "more" line last, unlabelled.
+  const rows = page.getByRole("region", { name: "Needs attention" }).getByRole("row");
+  await expect(rows).toHaveCount(1 + 3 + 1 + 1);
+  await expect(rows.nth(1)).toContainText("movies");
+  await expect(rows.nth(1)).toContainText("error");
+  await expect(rows.nth(2)).toContainText("movies");
+  await expect(rows.nth(3)).toContainText("and 41 more");
+  await expect(rows.nth(3).locator(".level")).toHaveCount(0);
+  await expect(rows.nth(4)).toContainText("tv");
+  // The apps table says it beside Working, as stack_health does.
+  const apps = page.locator("table.apps");
+  await expect(apps.getByText("Working, 43 reports")).toBeVisible();
+  await expect(apps.getByText("Working, 1 report", { exact: true })).toBeVisible();
+  await expect(apps.getByText("Working, not fully checked")).toBeVisible();
+});
+
+test("an app with reports says so on its Instances card, and counts read right for one and many", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = ["tv", "movies"].map((name) => ({
+    kind: "fakearr",
+    name,
+    url: "http://192.0.2.10:8989",
+    enabled: true,
+    credential: {},
+    options: {},
+    confirmed: true,
+  }));
+  await fake.install(page);
+  await fakeHome(page, [
+    SETTLED([
+      row("tv", "fakearr", { reports: REPORTS(0, 40) }),
+      row("movies", "fakearr", { state: "unreachable", version: null }),
+    ]),
+  ]);
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("1 does not")).toBeVisible();
+  await expect(figures.getByText("1 of 2")).toBeVisible();
+  await expect(figures.getByText("40 warnings")).toBeVisible();
+  await page.goto("./#/instances");
+  await expect(page.locator(".instance-card", { hasText: "tv" }).getByText("Working, 40 reports")).toBeVisible();
 });

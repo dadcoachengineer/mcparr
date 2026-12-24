@@ -118,3 +118,14 @@ async def test_the_second_request_per_app_is_not_multiplied_by_askers_cache_or_r
     assert len(context.paths) == 4
     await states.read(refresh=True)
     assert len(context.paths) == 8
+
+
+async def test_a_row_counts_every_report_of_the_app_not_only_the_ones_listed() -> None:
+    checks = [check("error", "bad")] + [check("warning", f"w{n}", f"C{n}") for n in range(41)]
+    states, _ = board({"tv": app(checks), "movies": app(500), "down": app([], status=500)})
+    answer = await states.read()
+    rows = {r["instance"]: r for r in answer["instances"]}
+    assert rows["tv"]["reports"] == {"read": True, "errors": 1, "warnings": 41}
+    # An unread list says so, and an app that is down has none.
+    assert rows["movies"]["reports"] == {"read": False, "errors": 0, "warnings": 0}
+    assert rows["down"]["reports"] is None

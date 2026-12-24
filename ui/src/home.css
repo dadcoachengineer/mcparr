@@ -665,3 +665,17 @@ button.copy {
     max-height: 26rem;
   }
 }
+
+/* A working app that reports problems of its own: the count beside the word, in the warning color. */
+.state-reports {
+  color: var(--warning);
+  font-weight: 500;
+}
+
+.concerns tr.more-row td {
+  color: var(--muted);
+}
+
+.concerns tr.more-row td.message {
+  font-style: italic;
+}

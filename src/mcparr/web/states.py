@@ -55,6 +55,14 @@ class Row:
     # such list or is not ``ok``.
     reported: Reported | None = None
 
+    def reports(self) -> dict[str, bool | int] | None:
+        """How many warnings and errors the app reports in all, as ``stack_health`` counts them
+        (not only the ones listed); None where it keeps no list or is not ``ok``."""
+        found = self.reported
+        if found is None:
+            return None
+        return {"read": found.read, "errors": found.errors, "warnings": found.warnings}
+
     def warnings(self) -> list[dict[str, str | None]]:
         """This app's own warnings as the page lists them: text only, masked as ``stack_health``
         masks it, at most as many as it shows, and one line for the rest or for a list that could
@@ -106,6 +114,7 @@ class Row:
             "version": self.version,
             "detail": self.detail,
             "ms": self.ms,
+            "reports": self.reports(),
         }
 
 

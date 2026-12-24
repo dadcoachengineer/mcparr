@@ -264,7 +264,7 @@ export function InstancesPage(): ReactNode {
               <span className="instance-foot">
                 {state !== null && (
                   <span title={state === "not_confirmed" ? UNCONFIRMED : undefined}>
-                    <StateLabel state={state} />
+                    <StateLabel state={state} reports={row?.reports} />
                   </span>
                 )}
                 {row?.version != null && instance.enabled && (

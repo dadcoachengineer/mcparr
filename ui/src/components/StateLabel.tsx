@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { StateName } from "../api";
+import type { StateName, StateRow } from "../api";
 
 interface Look {
   word: string;
@@ -43,12 +43,33 @@ export function stateWord(state: StateName): string {
 }
 
 // A state is always a word with a color and an icon, never a color alone.
-export function StateLabel({ state }: { state: StateName }): ReactNode {
+// A working app that reports errors or warnings of its own says how many, as stack_health does.
+export function reportsWord(reports: StateRow["reports"] | undefined): string | null {
+  if (reports === null || reports === undefined) {
+    return null;
+  }
+  if (!reports.read) {
+    return "not fully checked";
+  }
+  const n = reports.errors + reports.warnings;
+  return n === 0 ? null : `${n} ${n === 1 ? "report" : "reports"}`;
+}
+
+export function StateLabel({
+  state,
+  reports,
+}: {
+  state: StateName;
+  reports?: StateRow["reports"] | undefined;
+}): ReactNode {
   const look = LOOKS[state] ?? { word: state, icon: <CircleQuestionMark size={13} aria-hidden />, tone: "calm" };
   return (
     <span className={`state state-${look.tone}`}>
       {look.icon}
       {look.word}
+      {state === "ok" && reportsWord(reports) !== null && (
+        <span className="state-reports">, {reportsWord(reports)}</span>
+      )}
     </span>
   );
 }

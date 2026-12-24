@@ -37,6 +37,8 @@ interface Concern {
   check: string;
   message: string;
   fix: { href: string; label: string };
+  // The line for the rest of an app's reports: no severity of its own, muted, last of its app.
+  more?: boolean;
 }
 
 const INSTANCES = { href: "#/instances", label: "Instances" };
@@ -113,7 +115,8 @@ function appWarnings(warnings: AppWarning[]): Concern[] {
       const see = list.find((w) => w.see !== undefined)?.see;
       found.push({
         key: `warning:${app}:more`,
-        severity: shown.some((w) => w.severity === "error") ? "error" : "warning",
+        severity: "warning",
+        more: true,
         app,
         check: "more",
         message: `and ${hidden} more${see !== undefined ? `. The tool ${see} shows all of them.` : "."}`,
@@ -122,6 +125,29 @@ function appWarnings(warnings: AppWarning[]): Concern[] {
     }
   }
   return found;
+}
+
+// An app's rows stay together: apps with an error first, then those with warnings, by name. Inside
+// an app errors come first and the line for the rest last.
+function arranged(found: Concern[]): Concern[] {
+  const worst = new Map<string, number>();
+  for (const c of found) {
+    if (c.more !== true) {
+      worst.set(c.app, Math.min(worst.get(c.app) ?? 1, c.severity === "error" ? 0 : 1));
+    }
+  }
+  const rank = (c: Concern): number => worst.get(c.app) ?? 1;
+  return found.sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      a.app.localeCompare(b.app, undefined, { numeric: true, sensitivity: "base" }) ||
+      Number(a.more === true) - Number(b.more === true) ||
+      Number(b.severity === "error") - Number(a.severity === "error"),
+  );
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
 
 function concerns(
@@ -154,11 +180,7 @@ function concerns(
     }
   }
   found.push(...appWarnings(warnings));
-  return found.sort(
-    (a, b) =>
-      Number(b.severity === "error") - Number(a.severity === "error") ||
-      a.app.localeCompare(b.app, undefined, { numeric: true, sensitivity: "base" }),
-  );
+  return arranged(found);
 }
 
 export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): ReactNode {
@@ -267,25 +289,54 @@ function Figures({
   const answering = probed.filter((row) => row.state === "ok" || row.state === "files");
   const checking = rows.some((row) => row.state === "checking");
   const silent = probed.length - answering.length;
-  const warningApps = [...new Set(list.map((c) => c.app))];
+  // What the apps report about themselves, counted in full (not the rows listed), and MCParr's own
+  // messages. An app that cannot be reached is in the first tile already, so not here.
+  let errors = 0;
+  let warnings = 0;
+  let unread = 0;
+  for (const row of rows) {
+    if (row.reports?.read === true) {
+      errors += row.reports.errors;
+      warnings += row.reports.warnings;
+    } else if (row.reports?.read === false) {
+      unread += 1;
+    }
+  }
+  for (const c of list) {
+    if (c.key.startsWith("health:")) {
+      if (c.severity === "error") {
+        errors += 1;
+      } else {
+        warnings += 1;
+      }
+    }
+  }
+  const reported = errors + warnings;
+  const warningParts = [
+    ...(errors > 0 ? [plural(errors, "error", "errors")] : []),
+    ...(warnings > 0 ? [plural(warnings, "warning", "warnings")] : []),
+    ...(unread > 0 ? [`${unread} not fully checked`] : []),
+  ];
   const figures: Figure[] = [
     {
       id: "apps",
       label: "Apps that answer",
       value: asked ? `${answering.length} of ${probed.length}` : "…",
-      line: !asked || checking ? "Checking" : silent === 0 ? "All of them" : `${silent} do not`,
+      line:
+        !asked || checking
+          ? "Checking"
+          : silent === 0
+            ? "All of them"
+            : `${silent} ${silent === 1 ? "does" : "do"} not`,
       attention: asked && !checking && silent > 0,
       href: "#/instances",
     },
     {
       id: "warnings",
       label: "Warnings",
-      value: asked ? String(list.length) : "…",
-      line:
-        list.length === 0
-          ? "Nothing to look at"
-          : `from ${warningApps.slice(0, 3).join(", ")}${warningApps.length > 3 ? ` and ${warningApps.length - 3} more` : ""}`,
-      attention: list.length > 0,
+      value: asked ? String(reported) : "…",
+      line: warningParts.length === 0 ? "Nothing to look at" : warningParts.join(", "),
+      attention: reported > 0 || unread > 0,
       onClick: list.length > 0 ? onAttention : undefined,
     },
     {
@@ -369,9 +420,9 @@ function Attention({
         </thead>
         <tbody>
           {list.map((c) => (
-            <tr key={c.key}>
+            <tr key={c.key} className={c.more === true ? "more-row" : undefined}>
               <td data-label="Severity">
-                <span className={`level level-${c.severity}`}>{c.severity}</span>
+                {c.more !== true && <span className={`level level-${c.severity}`}>{c.severity}</span>}
               </td>
               <td data-label="App">{c.app}</td>
               <td data-label="Check">
@@ -467,7 +518,7 @@ function AppsTable({
                   {row.ms !== null ? <span className={row.ms >= 2000 ? "slow" : ""}>{row.ms} ms</span> : ""}
                 </td>
                 <td data-label="State">
-                  <StateLabel state={row.state} />
+                  <StateLabel state={row.state} reports={row.reports} />
                 </td>
               </tr>
             ))}

@@ -19,7 +19,7 @@ heading to the next, as the notes of that version's GitHub Release.
   (`GET /api/v1/states`, 60 seconds, sent only when someone asks), and a login an app rejected is
   not sent again. What the apps say about themselves (#467) is in the same answer, read by the
   function `stack_health` uses, and listed on Home under Needs attention, three for each app and
-  then one line for the rest.
+  then one line for the rest. The Warnings figure counts what the apps report, errors and warnings apart, and an app that works but reports problems says how many beside Working.
 - **Polish (#463):** every page names an app as the picker does, from one list; running text is
   limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
   what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is

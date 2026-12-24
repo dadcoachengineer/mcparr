@@ -209,6 +209,8 @@ export interface StateRow {
   detail: string | null;
   // How long the app took to answer, in milliseconds; null where nothing was sent.
   ms: number | null;
+  // What the app reports about itself, counted in full; null where it keeps no list or is not ok.
+  reports: { read: boolean; errors: number; warnings: number } | null;
 }
 
 // A warning an app gives of itself (#450): the app it is about, a short name for the check, and
