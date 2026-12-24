@@ -225,7 +225,7 @@ def _tracearr_streams(value: str) -> Mapping[str, Answer]:
 
 def _tracearr_history(value: str) -> Mapping[str, Answer]:
     play = {
-        "user": {"id": "9b2d4f6e-8a0c-4e1f-b3d5-7a9c1e3f5b70", "username": value},
+        "user": {"id": "3a7c91d4-62b8-4f05-9e1a-d84b0c7f2e56", "username": value},
         "media_title": f"{BESIDE} for {value.upper()}",
         "media_type": "movie",
         "started_at": "2026-12-16T16:00:00.000Z",
@@ -235,11 +235,11 @@ def _tracearr_history(value: str) -> Mapping[str, Answer]:
 
 def _tracearr_violations(value: str) -> Mapping[str, Answer]:
     violation = {
-        "id": "c7e1f9a3-5d2b-4c8e-a1f6-3b9d7e2c5a84",
+        "id": "e5b20f68-1c49-47d3-8a6e-0f93d2b7c1a8",
         "severity": "high",
         "created_at": "2026-12-16T17:00:05.000Z",
         "rule": {"name": f"{BESIDE} for {value.upper()}"},
-        "user": {"id": "9b2d4f6e-8a0c-4e1f-b3d5-7a9c1e3f5b70", "username": value},
+        "user": {"id": "3a7c91d4-62b8-4f05-9e1a-d84b0c7f2e56", "username": value},
         "data": {},
     }
     return {"/api/v2/public/violations": {"data": [violation], "meta": {"nextCursor": None}}}

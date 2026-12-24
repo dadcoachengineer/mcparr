@@ -34,10 +34,13 @@ Tracearr refuses a key that does not start with ``trr_pub_`` and one that is not
 
 Violations: ``data`` is free-form and holds, for a session rule, the client's ``ipAddress`` and
 the session's ``mediaTitle``. It is never returned. What is named: the rule's name, its severity,
-when, the user, and for each condition that matched, a fixed phrase for its ``field`` (a closed
-list in ``packages/shared/src/automations/conditions.ts``), its operator, and its threshold and
-actual value only for a field that is a number. A condition on a country, an address range, a
-client, a user or a library gives its phrase and no value. Tracearr's v2 schema has no location.
+when, the user, and for each condition recorded as met a test as the rule's owner set it: what its
+``field`` measures (a closed list in ``packages/shared/src/automations/conditions.ts``, worded
+here), its operator in words and its limit, which is shown only if it is a number, a yes or no or
+a word from Tracearr's fixed lists. A test on a country, an address range, a client, a user, a
+library or a media server gives its words and no value. The sentence never says more than the
+test: a rule can be negated. An action's ``error_message`` can hold a host or a path and is not
+read. Tracearr's v2 schema has no location.
 
 The key is limited per minute (240 unless the owner changed ``publicApiRateLimitPerMinute``;
 ``publicV2/rateLimitCache.ts``), by one budget for every v2 route. Each tool sends one request.
@@ -62,8 +65,8 @@ from mcparr.kinds.common import (
     number,
     plain_word,
     text,
+    unexpected,
     when,
-    whole,
     word,
 )
 from mcparr.kinds.servarr import schema
@@ -212,15 +215,32 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     return {"Authorization": f"Bearer {credentials['api_key']}"}
 
 
+MAX_ROWS: Final = 1000
+
+
 def _rows(value: object, instance: str) -> tuple[list[dict[str, Any]], str | None]:
-    """The records of a cursor page (``data``) and its ``meta.nextCursor``, if it has a usable
-    one."""
+    """The records of a cursor page (``data``) and its ``meta.nextCursor``. A cursor that is not
+    the kind Tracearr writes (a base64url text) is not read as the end of the list: the answer
+    is refused as one MCParr cannot read. Every record is kept (Tracearr's page size is its own
+    to honor); past ``MAX_ROWS`` the rest is cut and no cursor is given, as a cursor would skip
+    them."""
     page = as_dict(value, KIND, instance)
     rows = [r for r in as_list(page.get("data"), KIND, instance) if isinstance(r, dict)]
     meta = page.get("meta")
     cursor = meta.get("nextCursor") if isinstance(meta, dict) else None
-    ok = isinstance(cursor, str) and _CURSOR.fullmatch(cursor) is not None
-    return rows, cursor if ok and isinstance(cursor, str) else None
+    if cursor is not None and not (isinstance(cursor, str) and _CURSOR.fullmatch(cursor)):
+        raise unexpected(KIND, instance)
+    if len(rows) > MAX_ROWS:
+        return rows[:MAX_ROWS], None
+    return rows, cursor
+
+
+def _end_of(until: str | None) -> str | None:
+    """``until`` as Tracearr compares it (``<=``). A date alone is read by Tracearr as the start of
+    that day (UTC), which would leave the day out: it is sent as that day's last millisecond."""
+    if until is not None and _DAY.fullmatch(until):
+        return f"{until}T23:59:59.999Z"
+    return until
 
 
 def _query(arguments: PageInput) -> dict[str, str | int]:
@@ -237,19 +257,30 @@ def _identity(value: object) -> str | None:
     return None
 
 
+_DIGITS: Final = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,6})?")
+
+
+def _amount(value: object) -> float | None:
+    """A number Tracearr sends, which for the lengths of a play (``progress_ms``,
+    ``total_duration_ms``) is the text of a number: a plain run of digits is read as one."""
+    if isinstance(value, str):
+        return float(value) if _DIGITS.fullmatch(value) else None
+    return number(value)
+
+
 def _seconds(value: object) -> int | None:
     """Whole seconds of a length in milliseconds."""
-    ms = number(value)
+    ms = _amount(value)
     return None if ms is None or ms < 0 or ms > 1e12 else int(ms // 1000)
 
 
 def _count(value: object) -> int | None:
-    found = whole(value)
-    return found if found is not None and found >= 0 else None
+    found = _amount(value)
+    return int(found) if found is not None and found >= 0 and found == int(found) else None
 
 
 def _percent(value: object) -> float | None:
-    found = number(value)
+    found = _amount(value)
     return None if found is None or found < 0 else min(round(found, 1), 100.0)
 
 
@@ -261,17 +292,21 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-_DECISION_WORDS: Final = {"directplay": "direct play", "copy": "copy", "transcode": "transcode"}
+_DECISION_WORDS: Final = {
+    "directplay": "direct play",
+    "copy": "direct stream",
+    "transcode": "transcode",
+}
 
 
 def _decision(item: Mapping[str, Any]) -> str | None:
-    """One word for how the stream is played, as Tautulli says it: transcode if either track is
-    transcoded, else copy if either is copied, else direct play."""
+    """One phrase for how the stream is played, as Tautulli says it: transcode if either track is
+    transcoded, else direct stream if either is copied, else direct play."""
     both = {_DECISION_WORDS.get(str(item.get(k))) for k in ("video_decision", "audio_decision")}
     if "transcode" in both or item.get("is_transcode") is True:
         return "transcode"
-    if "copy" in both:
-        return "copy"
+    if "direct stream" in both:
+        return "direct stream"
     return "direct play" if "direct play" in both else None
 
 
@@ -425,7 +460,7 @@ class Session(ToolItem):
     media_type: str | None
     state: str | None = Field(description="playing or paused")
     progress_percent: float | None
-    transcode_decision: str | None = Field(description="direct play, copy or transcode")
+    transcode_decision: str | None = Field(description="direct play, direct stream or transcode")
     video_decision: str | None
     audio_decision: str | None
     transcode_reasons: list[str] = Field(
@@ -446,7 +481,12 @@ class Streams(ToolOutput):
     direct_stream: int | None
     transcode: int | None
     total_bandwidth_kbps: int | None = Field(
-        description="The streams' bitrates added up, of all, not only those shown"
+        description="The bitrates of the streams that reported one, added up, of all the "
+        "streams and not only those shown. A stream with no bitrate adds nothing: see "
+        "streams_without_bitrate"
+    )
+    streams_without_bitrate: int = Field(
+        description="Streams (of all) that reported no bitrate, so the total leaves them out"
     )
     sessions: list[Session]
     more_sessions: bool
@@ -457,6 +497,8 @@ class Streams(ToolOutput):
             f"({self.direct_play or 0} direct play, {self.direct_stream or 0} direct stream, "
             f"{self.transcode or 0} transcode)"
         ]
+        if self.streams_without_bitrate:
+            lines[0] += f"; {self.streams_without_bitrate} reported no bitrate"
         for s in self.sessions:
             what = f"{s.show} - {s.title}" if s.show else (s.title or "(unknown)")
             progress = (
@@ -491,8 +533,8 @@ def _show(item: Mapping[str, Any], media_type: str | None) -> object:
 
 def _session(item: Mapping[str, Any], declared: masker.Declared) -> Session:
     media_type = plain_word(item.get("media_type"), max_length=20)
-    duration = number(item.get("duration_ms"))
-    progress = number(item.get("progress_ms"))
+    duration = _amount(item.get("duration_ms"))
+    progress = _amount(item.get("progress_ms"))
     percent = (
         _percent(progress * 100 / duration)
         if progress is not None and duration is not None and duration > 0
@@ -538,6 +580,7 @@ async def streams(context: ToolContext, arguments: InstanceInput) -> Streams:
         direct_stream=_count(counts.get("direct_streams")),
         transcode=_count(counts.get("transcodes")),
         total_bandwidth_kbps=sum(rates) if rates or not items else None,
+        streams_without_bitrate=len(items) - len(rates),
         sessions=[_session(i, declared) for i in items[:MAX_SESSIONS]],
         more_sessions=len(items) > MAX_SESSIONS,
     )
@@ -652,7 +695,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         "media_type": None if arguments.media_type is None else arguments.media_type.value,
         "watched": None if arguments.watched is None else str(arguments.watched).lower(),
         "since": arguments.since,
-        "until": arguments.until,
+        "until": _end_of(arguments.until),
         "user_id": arguments.user_id,
         "imdb_id": arguments.imdb_id,
         "tmdb_id": arguments.tmdb_id,
@@ -661,7 +704,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "history", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    plays = [_play(r, declared) for r in rows[: arguments.limit]]
+    plays = [_play(r, declared) for r in rows]
     return History(
         instance=instance,
         returned=len(plays),
@@ -804,7 +847,7 @@ async def watched(context: ToolContext, arguments: WatchedInput) -> Watched:
         await _get(context, instance, "top" if top else "watched", query=query), instance
     )
     declared = _calls_declared([], [])
-    titles = [_title(r, declared) for r in rows[: arguments.limit]]
+    titles = [_title(r, declared) for r in rows]
     return Watched(
         instance=instance,
         view=arguments.view.value,
@@ -817,74 +860,126 @@ async def watched(context: ToolContext, arguments: WatchedInput) -> Watched:
 
 # --- tracearr_violations -------------------------------------------------------------------------
 
-# What each condition field a rule can test means, in words. The fields are the closed list in
-# Tracearr's ``conditions.ts``; one it adds later is "another condition".
-_KINDS: Final = {
-    "concurrent_streams": "too many streams at once",
-    "active_session_distance_km": "streams far apart (km)",
-    "travel_speed_kmh": "impossible travel speed (km/h)",
-    "unique_ips_in_window": "many different networks in a period",
-    "unique_devices_in_window": "many different devices in a period",
-    "inactive_days": "account unused for days",
-    "downloads_in_window": "many downloads in a period",
-    "download_bytes_in_window": "a lot downloaded in a period (bytes)",
-    "current_pause_minutes": "paused for minutes now",
-    "total_pause_minutes": "paused for minutes in all",
-    "source_resolution": "resolution of the file",
-    "output_resolution": "resolution being sent",
-    "source_dynamic_range": "dynamic range of the file",
-    "source_video_codec": "video codec of the file",
-    "is_transcoding": "a transcode",
-    "is_transcode_downgrade": "a transcode to a lower quality",
-    "is_subtitle_burn_in": "subtitles burned into the picture",
-    "source_bitrate_mbps": "bitrate of the file (Mbps)",
-    "user_id": "a particular user",
-    "trust_score": "the user's trust score",
-    "account_age_days": "age of the account in days",
-    "device_type": "a type of device",
-    "client_name": "a particular app",
-    "platform": "a platform",
-    "is_local_network": "a local or outside network",
-    "country": "a country",
-    "ip_in_range": "an address range",
-    "server_id": "a particular media server",
-    "media_type": "a type of media",
-    "season_number": "a season number",
-    "episode_number": "an episode number",
-    "library_item_type": "a type of library item",
-    "library_name": "a particular library",
-    "resolution_after": "resolution after a sync",
-    "dynamic_range_after": "dynamic range after a sync",
-    "video_codec_after": "video codec after a sync",
-    "audio_channels_after": "audio channels after a sync",
-    "file_size_after": "file size after a sync",
+# What each condition field a rule can test measures, in MCParr's words, and what its limit is.
+# The fields are the closed list in Tracearr's ``conditions.ts``; one it adds later is shown as
+# "another condition". A phrase says what is measured and in which unit and never judges it: whether
+# a rule is negated, or tests for the lack of a thing, only the operator and the limit tell.
+_COUNT: Final = "count"
+_NUMBER: Final = "number"
+_YES_NO: Final = "yes or no"
+_HIDDEN: Final = "hidden"
+_CODEC: Final = "codec"
+
+# Words Tracearr offers as a limit, from its fixed lists in ``conditions.ts``, ``resolution.ts``
+# and ``dynamicRange.ts``. A limit that is not one of them is not shown.
+_RESOLUTIONS: Final = frozenset({"8K", "4K", "1440p", "1080p", "720p", "480p", "SD", "unknown"})
+_WORDS: Final = {
+    "transcoding": frozenset({"video", "audio", "video_or_audio", "neither"}),
+    "resolution": _RESOLUTIONS,
+    "range": frozenset({"sdr", "hdr", "hdr10", "hdr10+", "hlg", "dolby vision"}),
+    "device": frozenset({"mobile", "tablet", "tv", "desktop", "browser", "unknown"}),
+    "platform": frozenset(
+        {
+            "ios",
+            "android",
+            "windows",
+            "macos",
+            "linux",
+            "tvos",
+            "androidtv",
+            "roku",
+            "webos",
+            "tizen",
+            "unknown",
+        }
+    ),
+    "media": frozenset({"movie", "episode", "track", "photo", "live", "trailer"}),
+    "item": frozenset({"movie", "show", "season", "episode", "artist", "album", "track", "photo"}),
 }
-# Fields whose threshold and actual value are numbers that say nothing about a place, an address,
-# a person or a library: these two are returned, for the others the phrase alone.
-_NUMERIC: Final = frozenset(
-    {
-        "concurrent_streams",
-        "active_session_distance_km",
-        "travel_speed_kmh",
-        "unique_ips_in_window",
-        "unique_devices_in_window",
-        "inactive_days",
-        "downloads_in_window",
-        "download_bytes_in_window",
-        "current_pause_minutes",
-        "total_pause_minutes",
-        "source_bitrate_mbps",
-        "trust_score",
-        "account_age_days",
-    }
-)
+# Words Tracearr records as what it measured, beside the limits above.
+_MEASURED: Final = {"transcoding": frozenset({"transcoding", "direct", "unknown"})}
+
+# field: (what is measured, the kind of its limit and value)
+_KINDS: Final[dict[str, tuple[str, str]]] = {
+    "concurrent_streams": (
+        "the user's streams playing at the same time, this one counted",
+        _COUNT,
+    ),
+    "active_session_distance_km": (
+        "the longest distance in km from this stream to the user's other active streams",
+        _NUMBER,
+    ),
+    "travel_speed_kmh": (
+        "the speed in km/h that the distance and time since the user's previous stream imply",
+        _NUMBER,
+    ),
+    "unique_ips_in_window": (
+        "how many different networks the user streamed from in the rule's time window",
+        _COUNT,
+    ),
+    "unique_devices_in_window": (
+        "how many different devices the user streamed from in the rule's time window",
+        _COUNT,
+    ),
+    "inactive_days": ("the days since the account's last activity", _COUNT),
+    "downloads_in_window": ("the user's downloads in the rule's time window", _COUNT),
+    "download_bytes_in_window": (
+        "the user's downloads in the rule's time window, in GiB (1024 x 1024 x 1024 bytes, "
+        "not bytes)",
+        _NUMBER,
+    ),
+    "current_pause_minutes": ("the minutes this stream has been paused now", _NUMBER),
+    "total_pause_minutes": ("the minutes this stream has been paused in all", _NUMBER),
+    "source_resolution": ("the resolution of the source video", "resolution"),
+    "output_resolution": ("the resolution of the video as sent", "resolution"),
+    "source_dynamic_range": ("the dynamic range of the source video", "range"),
+    "source_video_codec": ("the codec of the source video", _CODEC),
+    "is_transcoding": ("which parts of the stream the media server transcodes", "transcoding"),
+    "is_transcode_downgrade": (
+        "whether the stream is transcoded to a lower resolution than the source",
+        _YES_NO,
+    ),
+    "is_subtitle_burn_in": (
+        "whether subtitles are burned into the video as it is sent",
+        _YES_NO,
+    ),
+    "source_bitrate_mbps": ("the bitrate of the source in Mbps", _NUMBER),
+    "user_id": ("which user", _HIDDEN),
+    "trust_score": ("the trust score Tracearr holds for the user", _NUMBER),
+    "account_age_days": ("the days since the account was created", _COUNT),
+    "device_type": ("the type of device playing", "device"),
+    "client_name": ("the name of the app playing", _HIDDEN),
+    "platform": ("the platform of the device playing", "platform"),
+    "is_local_network": (
+        "whether the stream's address is on a private network",
+        _YES_NO,
+    ),
+    "country": ("the country the stream's address is placed in", _HIDDEN),
+    "ip_in_range": ("which address range the stream's address is in", _HIDDEN),
+    "server_id": ("which media server", _HIDDEN),
+    "media_type": ("the type of media playing", "media"),
+    "season_number": ("the season number of the episode", _COUNT),
+    "episode_number": ("the episode number of the episode", _COUNT),
+    "library_item_type": ("the type of the library item", "item"),
+    "library_name": ("which library", _HIDDEN),
+    "resolution_after": ("the resolution of a library item after a sync", "resolution"),
+    "dynamic_range_after": ("the dynamic range of a library item after a sync", "range"),
+    "video_codec_after": ("the video codec of a library item after a sync", _CODEC),
+    "audio_channels_after": ("the audio channels of a library item after a sync", _COUNT),
+    "file_size_after": (
+        "the file size of a library item after a sync, in GiB (1024 x 1024 x 1024 bytes)",
+        _NUMBER,
+    ),
+}
+_UNKNOWN_FIELD: Final = "a condition this MCParr does not know"
+_CODEC_WORD: Final = re.compile(r"[A-Za-z0-9._+-]{1,20}")
 _OPERATORS: Final = {
-    "eq": "is",
-    "neq": "is not",
-    "gt": "more than",
-    "gte": "at least",
-    "lt": "less than",
-    "lte": "at most",
+    "eq": "equals",
+    "neq": "does not equal",
+    "gt": "is greater than",
+    "gte": "is at least",
+    "lt": "is less than",
+    "lte": "is at most",
     "in": "is one of",
     "not_in": "is none of",
     "contains": "contains",
@@ -931,18 +1026,24 @@ class ViolationsInput(PageInput):
 
 
 class Condition(ToolItem):
-    kind: str = Field(description="What the rule tested, in words")
-    operator: str | None = Field(description="How the value was compared with the limit")
-    threshold: float | None = Field(description="The limit, for a field that is a number")
-    actual: float | None = Field(description="What Tracearr measured, for a field that is a number")
+    tested: str = Field(description="What the rule measured, with its unit")
+    operator: str | None = Field(description="How the measure was compared with the limit")
+    limit: str | None = Field(
+        description="The rule's limit: a number, yes or no, or one of Tracearr's fixed words. "
+        "Empty for a user, country, address range, app, library or media server"
+    )
+    measured: str | None = Field(description="What Tracearr measured, in the same terms")
+    sentence: str = Field(
+        description="The condition as the rule's owner set it. It states a test, not a finding: "
+        "it can be a test for what is absent or false"
+    )
 
 
 class Action(ToolItem):
-    type: str | None = Field(description="What Tracearr did, such as kill_stream")
+    type: str | None = Field(description="What Tracearr did, such as stop_stream")
     success: bool | None
     skipped: bool | None
-    skip_reason: str | None
-    error_message: str | None
+    skip_reason: str | None = Field(description="Why it was skipped: Tracearr's reason code")
     executed: str | None
 
 
@@ -955,11 +1056,11 @@ class Violation(ToolItem):
     user: str | None = Field(description="The user's display name in Tracearr")
     user_id: str | None
     rule: str | None = Field(description="The rule's name, as the owner wrote it")
-    kinds: list[str] = Field(
-        description="In words, the kinds of condition that matched: what kind of rule was hit. "
-        "Empty if Tracearr recorded none (older violations)"
+    conditions: list[Condition] = Field(
+        description="The rule's conditions that Tracearr recorded as met, each as a test "
+        "(what was measured, how it was compared, the limit). Empty if Tracearr recorded "
+        "none (older violations)"
     )
-    conditions: list[Condition]
     server: str | None
     server_type: str | None
     actions: list[Action] | None = Field(description="Only for one violation (violation_id)")
@@ -974,7 +1075,7 @@ class Violations(CursorPage):
         more = "; more follows" if self.truncated else ""
         lines = [f"{KIND} {self.instance}: {self.returned} violations{more}"]
         for v in self.items:
-            hit = "; ".join(v.kinds) if v.kinds else "kind not recorded"
+            hit = "; ".join(c.sentence for c in v.conditions) or "no conditions recorded"
             lines.append(
                 f"{v.created or '?'}: {v.user or '?'}, rule {v.rule or '?'} "
                 f"({v.severity or '?'}): {hit}"
@@ -982,36 +1083,80 @@ class Violations(CursorPage):
         return "\n".join(lines)
 
 
-def _number_text(value: object) -> float | None:
+def _number_text(value: object) -> str | None:
     found = number(value)
-    return found if found is not None and abs(found) < 1e15 else None
+    if found is None or abs(found) >= 1e15:
+        return None
+    return str(int(found)) if found == int(found) else f"{round(found, 2):g}"
 
 
-def _conditions(data: object) -> list[tuple[str, Condition]]:
-    """The conditions of ``data.evidence`` that matched, each with its field's phrase."""
+def _one_value(kind: str, value: object, *, measured: bool) -> str | None:
+    """One limit or measured value as text, if it is something that names no place, address,
+    person or library: a number, a yes or no, or a word from a fixed list."""
+    if kind in (_COUNT, _NUMBER):
+        return _number_text(value)
+    if isinstance(value, bool):
+        if kind not in (_YES_NO, "transcoding"):
+            return None
+        return "yes" if value else "no"
+    if kind == _YES_NO or not isinstance(value, str):
+        return None
+    if kind == _CODEC:
+        return masker.mask_held(value) if _CODEC_WORD.fullmatch(value) else None
+    allowed = _WORDS.get(kind, frozenset())
+    if measured:
+        allowed = allowed | _MEASURED.get(kind, frozenset())
+    exact = {w.lower(): w for w in allowed}.get(value.lower())
+    return None if exact is None else masker.mask_held(exact.replace("_", " "))
+
+
+def _value_text(kind: str, value: object, *, measured: bool = False) -> str | None:
+    if kind == _HIDDEN:
+        return None
+    if not isinstance(value, list):
+        return _one_value(kind, value, measured=measured)
+    if measured or not 0 < len(value) <= MAX_CONDITIONS:
+        return None
+    shown = [_one_value(kind, v, measured=False) for v in value]
+    return None if None in shown else ", ".join(s for s in shown if s is not None)
+
+
+def _sentence(tested: str, operator: str | None, limit: str | None, measured: str | None) -> str:
+    how = operator or "is tested against"
+    what = limit if limit is not None else "a value MCParr does not show"
+    seen = f" (measured: {measured})" if measured is not None else ""
+    return f"{tested} {how} {what}{seen}"
+
+
+def condition(entry: Mapping[str, Any]) -> Condition:
+    """One recorded condition as the test it was: what was measured, the operator in words and the
+    limit, never a verdict. A field MCParr does not know, or a value that names a place, an
+    address, a person or a library, gives its words and no value."""
+    field = entry.get("field")
+    known = _KINDS.get(field) if isinstance(field, str) else None
+    tested, kind = known if known is not None else (_UNKNOWN_FIELD, _HIDDEN)
+    operator = entry.get("operator")
+    how = _OPERATORS.get(operator) if isinstance(operator, str) else None
+    limit = _value_text(kind, entry.get("threshold"))
+    measured = _value_text(kind, entry.get("actual"), measured=True)
+    return Condition(
+        tested=tested,
+        operator=how,
+        limit=limit,
+        measured=measured,
+        sentence=_sentence(tested, how, limit, measured),
+    )
+
+
+def _conditions(data: object) -> list[Condition]:
+    """The conditions of ``data.evidence`` that Tracearr recorded as met."""
     evidence = data.get("evidence") if isinstance(data, dict) else None
-    found: list[tuple[str, Condition]] = []
+    found: list[Condition] = []
     for group in evidence[:20] if isinstance(evidence, list) else []:
         entries = group.get("conditions") if isinstance(group, dict) else None
         for entry in entries[:20] if isinstance(entries, list) else []:
-            if not isinstance(entry, dict) or entry.get("matched") is not True:
-                continue
-            field = entry.get("field")
-            known = isinstance(field, str) and field in _KINDS
-            phrase = _KINDS[field] if known and isinstance(field, str) else "another condition"
-            numeric = known and field in _NUMERIC
-            operator = entry.get("operator")
-            found.append(
-                (
-                    phrase,
-                    Condition(
-                        kind=phrase,
-                        operator=_OPERATORS.get(operator) if isinstance(operator, str) else None,
-                        threshold=_number_text(entry.get("threshold")) if numeric else None,
-                        actual=_number_text(entry.get("actual")) if numeric else None,
-                    ),
-                )
-            )
+            if isinstance(entry, dict) and entry.get("matched") is True:
+                found.append(condition(entry))
     return found[:MAX_CONDITIONS]
 
 
@@ -1022,13 +1167,6 @@ def _action(item: Mapping[str, Any], declared: masker.Declared) -> Action:
         skipped=_flag(item.get("skipped")),
         skip_reason=text(
             KIND, "action.skip_reason", item.get("skip_reason"), max_length=200, declared=declared
-        ),
-        error_message=text(
-            KIND,
-            "action.error_message",
-            item.get("error_message"),
-            max_length=200,
-            declared=declared,
         ),
         executed=when(item.get("executed_at")),
     )
@@ -1041,7 +1179,6 @@ def _violation(item: Mapping[str, Any], declared: masker.Declared) -> Violation:
     named = rule.get("name") if isinstance(rule, dict) else None
     server = item.get("server")
     where = server if isinstance(server, dict) else {}
-    hits = _conditions(item.get("data"))
     acted = item.get("actions")
     return Violation(
         id=_identity(item.get("id")),
@@ -1052,8 +1189,7 @@ def _violation(item: Mapping[str, Any], declared: masker.Declared) -> Violation:
         user=text(KIND, "violation.user", inner.get("username"), max_length=100, declared=declared),
         user_id=_identity(inner.get("id")),
         rule=text(KIND, "violation.rule", named, max_length=100, declared=declared),
-        kinds=list(dict.fromkeys(phrase for phrase, _ in hits)),
-        conditions=[c for _, c in hits],
+        conditions=_conditions(item.get("data")),
         server=text(KIND, "violation.server", where.get("name"), max_length=100, declared=declared),
         server_type=word(where.get("type"), max_length=20),
         actions=(
@@ -1087,13 +1223,13 @@ async def violations(context: ToolContext, arguments: ViolationsInput) -> Violat
         if arguments.acknowledged is None
         else str(arguments.acknowledged).lower(),
         "since": arguments.since,
-        "until": arguments.until,
+        "until": _end_of(arguments.until),
         "user_id": arguments.user_id,
     }
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "violations", query=query), instance)
     declared = _calls_declared(rows, _user_names(rows))
-    found = [_violation(r, declared) for r in rows[: arguments.limit]]
+    found = [_violation(r, declared) for r in rows]
     return Violations(
         instance=instance,
         returned=len(found),
@@ -1140,8 +1276,13 @@ TOOLS: Final = (
         description=(
             "Play history from Tracearr, newest first: when, who (display name), what, for how "
             "long and how far, and how it was played. Filter by Tracearr user id (from an "
-            "earlier result), media type, a time range, watched or not, or a TMDB, TVDB or IMDB "
-            "id. One page a call: pass next_cursor as cursor for the next."
+            "earlier result), media type, a time range (a date alone as until includes that "
+            "day), watched or not, or a TMDB, TVDB or IMDB id. It lists plays Tracearr recorded, "
+            "short ones included (a play under 2 minutes that did not reach the watched mark "
+            "has watched false), and leaves out trailers. A title not in the list may be one "
+            "never played since Tracearr began to record: it does not mean it was not watched. "
+            "One page a call: pass next_cursor as cursor for the next, which can be empty when "
+            "the last page was full."
         ),
         service=KIND,
         input_model=HistoryInput,
@@ -1157,7 +1298,13 @@ TOOLS: Final = (
             "episodes with plays (or, with min_state partial, those started), for everyone or "
             "one Tracearr user, with their TMDB, TVDB and IMDB ids to match against Radarr and "
             "Sonarr; view top ranks movies or shows by plays, time watched or viewers over the "
-            "last days."
+            "last days. Both count only plays of 2 minutes or more, or that reached the watched "
+            "mark: a shorter play that did not is left out, so a title only so played is not "
+            "listed. Trailers are not counted. A movie is watched when a play reached the watched "
+            "mark; a show is watched when its watched episodes number at least the episodes now "
+            "in its library (an unknown count is never watched), else partial. A title absent "
+            "from the list may be one never played since Tracearr began to record: it does "
+            "not mean it was not watched. next_cursor can lead to an empty page."
         ),
         service=KIND,
         input_model=WatchedInput,
@@ -1170,10 +1317,14 @@ TOOLS: Final = (
         title="Tracearr violations",
         description=(
             "Rule violations Tracearr recorded, newest first: the rule's name, severity, the "
-            "user's display name and, in words, what kind of rule was hit (too many streams at "
-            "once, impossible travel, many devices, and so on) with the limit and the measured "
-            "value where they are numbers. With violation_id, one violation and what Tracearr "
-            "did about it. Never an address, a location or the raw evidence."
+            "user's display name and each condition Tracearr recorded as met, as the test it was: "
+            "what was measured, the operator in words and the limit (a number, yes or no, or one "
+            "of Tracearr's fixed words), with what was measured. A condition can test for "
+            "what is absent or false (is not transcoding, is not burned in), so it is not a "
+            "finding about the user. A test on a user, country, address range, app, library or "
+            "media server gives no value. download_bytes_in_window is in GiB. With violation_id, "
+            "one violation and what Tracearr did: type, success, skipped and the reason code. "
+            "Never an address, a location, an error message or the raw evidence."
         ),
         service=KIND,
         input_model=ViolationsInput,

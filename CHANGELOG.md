@@ -7,8 +7,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
   five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
-  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation says in
-  words what kind of rule was hit, and never shows the address or the evidence.
+  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
+  condition as the test it was (what was measured, how it was compared, the limit) and never shows
+  the address, the error text of an action or the evidence. The watched and history tools say what
+  Tracearr leaves out of their lists.
 
 ## 0.5.0
 
