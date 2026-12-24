@@ -132,6 +132,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/history/series"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
         ("GET", "/api/v3/series"),
         ("GET", "/api/v3/series/{id:int}"),
     }
@@ -660,3 +662,128 @@ async def test_a_streamed_history_never_returns_a_records_data() -> None:
     body = dumped(output)
     for leaked in ("indexer.example.com", "fake-api-key-2222", "fake-passkey-3333", "ABCDEF01"):
         assert leaked not in body
+
+
+DISKSPACE = [
+    {"path": "/tv", "label": "", "freeSpace": 4_000_000_000_000, "totalSpace": 10_000_000_000_000},
+    {"path": "/", "label": "root", "freeSpace": 20_000_000_000, "totalSpace": 100_000_000_000},
+    {"path": "/odd", "label": "", "freeSpace": 5, "totalSpace": 0},
+]
+ROOTFOLDERS = [
+    {
+        "id": 1,
+        "path": "/tv/shows",
+        "accessible": True,
+        "freeSpace": 4_000_000_000_000,
+        "totalSpace": 10_000_000_000_000,
+        "unmappedFolders": [{"name": "Secret Folder", "path": "/tv/shows/Secret Folder"}],
+    },
+    {"id": 2, "path": "/gone/tv", "accessible": False, "freeSpace": None},
+]
+
+
+async def test_storage_reads_the_disks_and_root_folders_and_nothing_else() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, context = await call(SONARR, "sonarr_storage", answers)
+    assert sorted((r.method, r.url.path) for r in context.sent) == [
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
+    ]
+    data = output.model_dump()
+    # The fullest first, each keeping its place in the app's own list; no size is last.
+    assert [(d["disk"], d["percent_used"]) for d in data["disks"]] == [
+        (2, 80.0),
+        (1, 60.0),
+        (3, None),
+    ]
+    tv = data["disks"][1]
+    assert (tv["size_bytes"], tv["used_bytes"], tv["free_bytes"]) == (
+        10_000_000_000_000,
+        6_000_000_000_000,
+        4_000_000_000_000,
+    )
+    assert (tv["size"], tv["used"], tv["free"]) == ("9.1 TiB", "5.5 TiB", "3.6 TiB")
+    # A root folder says which disk it is on (the longest path that holds it).
+    assert [(r["id"], r["disk"], r["accessible"]) for r in data["root_folders"]] == [
+        (1, 1, True),
+        (2, 2, False),
+    ]
+    assert "Secret Folder" not in dumped(output)
+
+
+async def test_the_text_leads_with_the_fullest_disk_and_warns_against_adding_up() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    lines = output.text().splitlines()
+    assert lines[0] == "main: 3 disks, the fullest is 80.0% used (disk 2)"
+    assert "do not add them up" in lines[1]
+    assert lines[2].startswith("80.0% used: disk 2 <<untrusted:sonarr.disk.path>>/<</>>")
+    assert "74.5 GiB used, 18.6 GiB free of 93.1 GiB" in lines[2]
+    assert any("root folder 2" in line and "not accessible" in line for line in lines)
+
+
+async def test_two_disks_are_told_apart_when_paths_are_hidden() -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    offered = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.FILE_PATH, V.TRACKER_NAME})
+    policy = MaskPolicy({"sonarr": offered - {V.FILE_PATH}}, {"sonarr": offered})
+    disks = [
+        {"path": "/mnt/media/tv", "freeSpace": 1, "totalSpace": 10},
+        {"path": "/mnt/other/stuff", "freeSpace": 5, "totalSpace": 10},
+    ]
+    answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": []}
+    with shown.calling(policy, "sonarr"):
+        output, _ = await call(SONARR, "sonarr_storage", answers)
+    body = dumped(output)
+    assert "/mnt/" not in body
+    assert "media" not in body
+    assert [(d["disk"], d["percent_used"]) for d in output.model_dump()["disks"]] == [
+        (1, 90.0),
+        (2, 50.0),
+    ]
+    assert "disk 1" in output.text()
+    assert "disk 2" in output.text()
+
+
+async def test_the_storage_requests_are_reads_of_the_two_routes() -> None:
+    for name in ("diskspace", "rootfolder"):
+        rule = next(r for r in REQUESTS.rules if r.name == name)
+        assert (rule.method, rule.free_query, rule.fixed_query) == ("GET", frozenset(), {})
+    for refused in (
+        httpx.Request("POST", BASE + "/api/v3/rootfolder"),
+        httpx.Request("DELETE", BASE + "/api/v3/rootfolder/1"),
+        httpx.Request("GET", BASE + "/api/v3/rootfolder/1"),
+        httpx.Request("GET", BASE + "/api/v3/filesystem?path=/"),
+        httpx.Request("GET", BASE + "/api/v3/diskspace?x=1"),
+    ):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(refused)
+
+
+async def test_odd_storage_values_are_dropped() -> None:
+    odd = {
+        "/api/v3/diskspace": [{"path": 5, "freeSpace": "x", "totalSpace": float("nan")}, "no"],
+        "/api/v3/rootfolder": [{"id": "1", "accessible": "yes"}],
+    }
+    output, _ = await call(
+        SONARR, "sonarr_storage", {k: json.dumps(v).encode() for k, v in odd.items()}
+    )
+    [disk] = output.model_dump()["disks"]
+    assert (disk["path"], disk["size_bytes"], disk["percent_used"]) == (None, None, None)
+    [root] = output.model_dump()["root_folders"]
+    assert (root["id"], root["accessible"], root["disk"]) == (None, None, None)
+
+
+async def test_storage_text_is_masked_like_any_text_from_outside() -> None:
+    leaky = "share on 192.0.2.77 for user@example.com http://203.0.113.5/x?apikey=fake-api-key-5555"
+    answers = {
+        "/api/v3/diskspace": [{"path": "/mnt", "label": leaky, "freeSpace": 1, "totalSpace": 2}],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/mnt/" + leaky, "accessible": True}],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    body = dumped(output)
+    for leaked in ("192.0.2.77", "user@example.com", "fake-api-key-5555"):
+        assert leaked not in body
+    assert "<<untrusted:sonarr.disk.label>>" in body

@@ -48,12 +48,14 @@ from mcparr.kinds.servarr import (
     OffsetInput,
     SinceInput,
     Status,
+    Storage,
     filtered_window,
     headers,
     moment,
     probe,
     quality,
     read_status,
+    read_storage,
     read_window,
     schema,
     shown_range,
@@ -140,6 +142,8 @@ REQUESTS: Final = RequestList(
             fixed_query={"includeSeries": "true", "unmonitored": "false"},
             free_query=frozenset({"start", "end"}),
         ),
+        RequestRule("diskspace", "GET", "/api/v3/diskspace"),
+        RequestRule("rootfolder", "GET", "/api/v3/rootfolder"),
         RequestRule("library", "GET", "/api/v3/series"),
         RequestRule("series", "GET", "/api/v3/series/{id:int}"),
     ),
@@ -676,6 +680,13 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     )
 
 
+# --- sonarr_storage --------------------------------------------------------------------------
+
+
+async def storage(context: ToolContext, arguments: InstanceInput) -> Storage:
+    return await read_storage(context, KIND, arguments)
+
+
 TOOLS: Final = (
     ToolSpec(
         name="sonarr_status",
@@ -686,6 +697,22 @@ TOOLS: Final = (
         output_model=Status,
         run=status,
         requests=("status", "health"),
+    ),
+    ToolSpec(
+        name="sonarr_storage",
+        title="Sonarr storage",
+        description=(
+            "How full is the disk, is there room, why is storage red? Percent used, used, free and "
+            "size of each disk Sonarr sees, the fullest first, and the state of its root folders. "
+            "The figures are what Sonarr sees for the disk its series folders are on, also over a "
+            "network share, and say nothing of snapshots or a recycle bin on the storage behind "
+            "it. Another app on the same disk shows the same figures: do not add them up."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Storage,
+        run=storage,
+        requests=("diskspace", "rootfolder"),
     ),
     ToolSpec(
         name="sonarr_queue",

@@ -106,6 +106,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/history/movie"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
         ("GET", "/api/v3/movie"),
         ("GET", "/api/v3/movie/{id:int}"),
     }
@@ -521,3 +523,96 @@ async def test_a_streamed_history_never_returns_a_records_data() -> None:
     body = dumped(output)
     for leaked in ("indexer.example.com", "fake-api-key", "fake-passkey", "fake-download-id"):
         assert leaked not in body
+
+
+DISKSPACE = [
+    {
+        "path": "/movies",
+        "label": "",
+        "freeSpace": 4_000_000_000_000,
+        "totalSpace": 10_000_000_000_000,
+    },
+    {"path": "/", "label": "root", "freeSpace": 20_000_000_000, "totalSpace": 100_000_000_000},
+]
+ROOTFOLDERS = [
+    {
+        "id": 1,
+        "path": "/movies/all",
+        "accessible": True,
+        "freeSpace": 4_000_000_000_000,
+        "unmappedFolders": [{"name": "Secret Folder", "path": "/movies/all/Secret Folder"}],
+    },
+]
+
+
+async def test_storage_reads_the_disks_and_root_folders_and_nothing_else() -> None:
+    answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
+    output, context = await call(RADARR, "radarr_storage", answers)
+    assert sorted((r.method, r.url.path) for r in context.sent) == [
+        ("GET", "/api/v3/diskspace"),
+        ("GET", "/api/v3/rootfolder"),
+    ]
+    data = output.model_dump()
+    assert [(d["disk"], d["percent_used"]) for d in data["disks"]] == [(2, 80.0), (1, 60.0)]
+    # Radarr's root folder has no total: the disk it is on has one.
+    [root] = data["root_folders"]
+    assert (root["disk"], root["size_bytes"], root["percent_used"], root["free"]) == (
+        1,
+        None,
+        None,
+        "3.6 TiB",
+    )
+    assert "Secret Folder" not in dumped(output)
+    lines = output.text().splitlines()
+    assert lines[0] == "main: 2 disks, the fullest is 80.0% used (disk 2)"
+    assert "do not add them up" in lines[1]
+    assert lines[-1].endswith("on disk 1: 3.6 TiB free")
+
+
+async def test_two_disks_are_told_apart_when_paths_are_hidden() -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    offered = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.FILE_PATH, V.TRACKER_NAME})
+    policy = MaskPolicy({"radarr": offered - {V.FILE_PATH}}, {"radarr": offered})
+    disks = [
+        {"path": "/mnt/media/movies", "freeSpace": 1, "totalSpace": 10},
+        {"path": "/mnt/other/stuff", "freeSpace": 5, "totalSpace": 10},
+    ]
+    answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": []}
+    with shown.calling(policy, "radarr"):
+        output, _ = await call(RADARR, "radarr_storage", answers)
+    body = dumped(output)
+    assert "/mnt/" not in body
+    assert "media" not in body
+    assert [(d["disk"], d["percent_used"]) for d in output.model_dump()["disks"]] == [
+        (1, 90.0),
+        (2, 50.0),
+    ]
+
+
+async def test_the_storage_requests_are_reads_of_the_two_routes() -> None:
+    for name in ("diskspace", "rootfolder"):
+        rule = next(r for r in REQUESTS.rules if r.name == name)
+        assert (rule.method, rule.free_query, rule.fixed_query) == ("GET", frozenset(), {})
+    for refused in (
+        httpx.Request("POST", BASE + "/api/v3/rootfolder"),
+        httpx.Request("DELETE", BASE + "/api/v3/rootfolder/1"),
+        httpx.Request("GET", BASE + "/api/v3/filesystem?path=/"),
+    ):
+        with pytest.raises(RequestNotAllowed):
+            REQUESTS.match(refused)
+
+
+async def test_storage_text_is_masked_like_any_text_from_outside() -> None:
+    leaky = "share on 192.0.2.77 for user@example.com http://203.0.113.5/x?apikey=fake-api-key-5555"
+    answers = {
+        "/api/v3/diskspace": [{"path": "/mnt", "label": leaky, "freeSpace": 1, "totalSpace": 2}],
+        "/api/v3/rootfolder": [{"id": 1, "path": "/mnt/" + leaky, "accessible": True}],
+    }
+    output, _ = await call(RADARR, "radarr_storage", answers)
+    body = dumped(output)
+    for leaked in ("192.0.2.77", "user@example.com", "fake-api-key-5555"):
+        assert leaked not in body
+    assert "<<untrusted:radarr.disk.label>>" in body

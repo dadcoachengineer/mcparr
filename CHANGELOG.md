@@ -20,6 +20,15 @@ heading to the next, as the notes of that version's GitHub Release.
   have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
   `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
   `series_id` or `movie_id`. A call without the new arguments gives the answer it gave.
+- **`sonarr_storage` and `radarr_storage`: how full is the disk
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
+  and size of each disk the app sees, the fullest first, and each root folder's state, from the app's
+  `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
+  tools of their own, and not a part of the status tools, so a status call stays a health check and
+  the root folders' listing is read only when asked for. The figures are what the app sees for its
+  folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
+  it. Paths follow the file path setting, and each disk has a number so two can be told apart when
+  paths are hidden. The tools count goes from 67 to 69.
 
 ## 0.5.0
 
