@@ -653,3 +653,136 @@ async def test_a_deleted_status_is_named_for_either_variant(stored: int, name: s
     output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}))
     assert isinstance(output, se.Requests)
     assert output.requests[0].media_status == name
+
+
+# --- the media server's id of a request's title, and one title by its TMDB id (#498) -------------
+
+JELLYFIN_ID = "000000000000000000000000000000a3"
+JELLYFIN_ID_4K = "000000000000000000000000000000a4"
+
+
+async def test_the_media_servers_id_of_the_title_is_given_as_text_where_seerr_has_it() -> None:
+    plex = request(media=media(ratingKey="4348", ratingKey4k="5001"))
+    jelly = request(
+        id=13,
+        media=media(ratingKey=None, jellyfinMediaId=JELLYFIN_ID, jellyfinMediaId4k=JELLYFIN_ID_4K),
+    )
+    unseen = request(id=14, media=media(ratingKey=None))
+    listed = {"pageInfo": {"results": 3}, "results": [plex, jelly, unseen]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"limit": 3})
+    assert isinstance(output, se.Requests)
+    first, second, third = output.requests
+    assert (first.rating_key, first.rating_key_4k) == ("4348", "5001")
+    assert (first.jellyfin_media_id, first.jellyfin_media_id_4k) == (None, None)
+    assert (second.rating_key, second.jellyfin_media_id) == (None, JELLYFIN_ID)
+    assert second.jellyfin_media_id_4k == JELLYFIN_ID_4K
+    # Null as long as Seerr has not found the media in the server: no invented id.
+    assert (third.rating_key, third.jellyfin_media_id) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (4348, "4348"),
+        ("4348", "4348"),
+        ("0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"),
+        ("12345678-1234-1234-1234-123456789abc", "12345678-1234-1234-1234-123456789abc"),
+        (True, None),
+        (-1, None),
+        (2**53, None),
+        (1.5, None),
+        ("", None),
+        ("a" * 65, None),
+        ("4348/../x", None),
+        ("4348?x=1", None),
+        ("4348 ", None),
+        ("4348\n", None),
+        ("é", None),
+        (["4348"], None),
+        ({"id": 1}, None),
+    ],
+)
+async def test_an_id_that_is_not_one_is_not_returned(given: object, expected: str | None) -> None:
+    listed = {"pageInfo": {"results": 1}, "results": [request(media=media(ratingKey=given))]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"limit": 1})
+    assert isinstance(output, se.Requests)
+    assert output.requests[0].rating_key == expected
+
+
+def _tmdb_listing() -> dict[str, Any]:
+    other = request(id=20, media=media(tmdbId=999, ratingKey="777"))
+    show_with_the_film_id = request(
+        id=21, type="tv", media=media(mediaType="tv", tmdbId=603, tvdbId=1, ratingKey="888")
+    )
+    return {
+        "pageInfo": {"pages": 3, "pageSize": 250, "results": 600, "page": 1},
+        "results": [other, FILM, show_with_the_film_id],
+    }
+
+
+async def test_one_title_by_its_tmdb_id_is_found_among_the_newest_requests() -> None:
+    output, context = await call(
+        SEERR, "seerr_requests", answers(**{LIST: _tmdb_listing()}), {"tmdb_id": 603}
+    )
+    assert isinstance(output, se.Requests)
+    assert dict(context.sent[0].url.params) == {"skip": "0", "take": str(se.SEARCH_TAKE)}
+    # A movie and a show can share an id: both are returned, and each says its type.
+    assert [(r.request_id, r.type, r.rating_key) for r in output.requests] == [
+        (12, "movie", "4348"),
+        (21, "tv", "888"),
+    ]
+    # Searched 3 of 600: the answer says an older request was not looked at.
+    assert (output.searched, output.total, output.returned, output.truncated) == (3, 600, 2, True)
+    assert "searched the newest 3" in output.text()
+
+
+async def test_a_tmdb_search_of_every_request_is_not_truncated() -> None:
+    listing = {**_tmdb_listing(), "pageInfo": {"results": 3}}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listing}), {"tmdb_id": 603})
+    assert isinstance(output, se.Requests)
+    assert (output.searched, output.total, output.truncated) == (3, 3, False)
+    none, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listing}), {"tmdb_id": 5})
+    assert isinstance(none, se.Requests)
+    assert (none.returned, none.requests, none.truncated) == (0, [], False)
+
+
+async def test_a_tmdb_search_keeps_its_other_filters_and_its_limit() -> None:
+    _, context = await call(
+        SEERR,
+        "seerr_requests",
+        answers(**{LIST: _tmdb_listing()}),
+        {"tmdb_id": 603, "media_type": "movie", "filter": "available", "limit": 1},
+    )
+    assert dict(context.sent[0].url.params) == {
+        "skip": "0",
+        "take": str(se.SEARCH_TAKE),
+        "filter": "available",
+        "mediaType": "movie",
+    }
+    output, _ = await call(
+        SEERR, "seerr_requests", answers(**{LIST: _tmdb_listing()}), {"tmdb_id": 603, "limit": 1}
+    )
+    assert isinstance(output, se.Requests)
+    # One match shown of two read: more follows.
+    assert (output.returned, output.truncated) == (1, True)
+
+
+async def test_without_a_tmdb_id_the_list_is_read_as_before() -> None:
+    output, context = await call(SEERR, "seerr_requests", answers(), {"limit": 3})
+    assert isinstance(output, se.Requests)
+    assert output.searched is None
+    assert context.sent[0].url.params["take"] == "3"
+
+
+@pytest.mark.parametrize("tmdb_id", [0, -1, 2_000_000_001, "603", 6.5, True])
+async def test_a_tmdb_id_is_a_bounded_whole_number(tmdb_id: object) -> None:
+    with pytest.raises(ValidationError):
+        await call(SEERR, "seerr_requests", answers(), {"tmdb_id": tmdb_id})
+
+
+async def test_a_tmdb_search_asks_nothing_but_the_request_list_and_the_libraries() -> None:
+    _, context = await call(
+        SEERR, "seerr_requests", answers(**{LIST: _tmdb_listing()}), {"tmdb_id": 603}
+    )
+    assert {(r.method, r.url.path) for r in context.sent} == {("GET", LIST)}
+    assert "tmdb" not in " ".join(str(r.url) for r in context.sent).lower()

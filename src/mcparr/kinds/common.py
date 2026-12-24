@@ -431,6 +431,20 @@ def word(value: object, *, max_length: int = 40, identifier: bool = False) -> st
     return plain if plain is None or identifier else mask_held(plain)
 
 
+_ITEM_KEY: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def library_item_key(value: object) -> str | None:
+    """A media server's id for an item (a Plex rating key, a Jellyfin or Emby item id) as another
+    app wrote it: text of letters, digits, ``-`` and ``_``, or a whole number, given as the text
+    an item tool takes. An id is not secret, and a client passes it back as it is."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**53:
+        return str(value)
+    if isinstance(value, str) and _ITEM_KEY.fullmatch(value):
+        return value
+    return None
+
+
 def whole(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None

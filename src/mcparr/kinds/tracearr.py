@@ -62,6 +62,7 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     get_json,
+    library_item_key,
     number,
     plain_word,
     text,
@@ -109,6 +110,8 @@ REQUESTS: Final = RequestList(
                     "imdb_id",
                     "tmdb_id",
                     "tvdb_id",
+                    "rating_key",
+                    "server_id",
                 }
             ),
         ),
@@ -376,7 +379,19 @@ class CursorPage(ToolOutput):
 # --- tracearr_status ------------------------------------------------------------------------------
 
 
+_SERVER_ID: Final = "Tracearr's id for the media server, the same in every Tracearr tool"
+_RATING_KEY: Final = (
+    "The media server's own id of the item: a Plex rating key (plex_item), or a Jellyfin or Emby "
+    "item id (jellyfin_item, emby_item), by server_type. The id the server gave the item when it "
+    "was played: an item removed and added again has another"
+)
+_GRANDPARENT_KEY: Final = (
+    "The media server's id of the show for an episode (the artist for a track), as rating_key"
+)
+
+
 class Server(ToolItem):
+    server_id: str | None = Field(description=_SERVER_ID)
     name: str | None = Field(description="The media server's name in Tracearr")
     type: str | None = Field(description="plex, jellyfin or emby")
     status: str | None = Field(description="up, down or unknown, from Tracearr's own checks")
@@ -410,6 +425,7 @@ class Status(ToolOutput):
 
 def _server(item: Mapping[str, Any], declared: masker.Declared) -> Server:
     return Server(
+        server_id=_identity(item.get("server_id")),
         name=text(KIND, "server.name", item.get("server_name"), max_length=100, declared=declared),
         type=word(item.get("server_type"), max_length=20),
         status=word(item.get("status"), max_length=20),
@@ -476,6 +492,9 @@ class Session(ToolItem):
     live: bool | None = Field(description="True for live TV")
     server: str | None
     server_type: str | None
+    server_id: str | None = Field(description=_SERVER_ID)
+    rating_key: str | None = Field(description=_RATING_KEY)
+    grandparent_rating_key: str | None = Field(description=_GRANDPARENT_KEY)
 
 
 class Streams(ToolOutput):
@@ -568,6 +587,9 @@ def _session(item: Mapping[str, Any], declared: masker.Declared) -> Session:
             KIND, "session.server", item.get("server_name"), max_length=100, declared=declared
         ),
         server_type=word(item.get("server_type"), max_length=20),
+        server_id=_identity(item.get("server_id")),
+        rating_key=library_item_key(item.get("rating_key")),
+        grandparent_rating_key=library_item_key(item.get("grandparent_rating_key")),
     )
 
 
@@ -616,6 +638,17 @@ class HistoryInput(PageInput):
     imdb_id: str | None = Field(default=None, pattern=r"^tt[0-9]{1,10}$", max_length=12)
     tmdb_id: int | None = Field(default=None, ge=1, le=2_000_000_000)
     tvdb_id: int | None = Field(default=None, ge=1, le=2_000_000_000)
+    rating_key: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_-]{1,64}$",
+        max_length=64,
+        description="Only plays of the item with this media server id, as a Plex, Jellyfin or "
+        "Emby tool or Seerr gives it. It finds a play Tracearr could not match to a title, too. "
+        "Add server_id: two servers can give one id to different items",
+    )
+    server_id: str | None = _user_id(
+        "A Tracearr server_id, from tracearr_status or an earlier result"
+    )
 
 
 class Play(ToolItem):
@@ -637,6 +670,9 @@ class Play(ToolItem):
     live: bool | None = Field(description="True if the play was live TV")
     server: str | None
     server_type: str | None
+    server_id: str | None = Field(description=_SERVER_ID)
+    rating_key: str | None = Field(description=_RATING_KEY)
+    grandparent_rating_key: str | None = Field(description=_GRANDPARENT_KEY)
     imdb_id: str | None
     tmdb_id: int | None
     tvdb_id: int | None
@@ -691,6 +727,9 @@ def _play(item: Mapping[str, Any], declared: masker.Declared) -> Play:
             KIND, "play.server", item.get("server_name"), max_length=100, declared=declared
         ),
         server_type=word(item.get("server_type"), max_length=20),
+        server_id=_identity(item.get("server_id")),
+        rating_key=library_item_key(item.get("rating_key")),
+        grandparent_rating_key=library_item_key(item.get("grandparent_rating_key")),
         imdb_id=_imdb(item.get("imdb_id")),
         tmdb_id=_count(item.get("tmdb_id")),
         tvdb_id=_count(item.get("tvdb_id")),
@@ -709,6 +748,8 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         "imdb_id": arguments.imdb_id,
         "tmdb_id": arguments.tmdb_id,
         "tvdb_id": arguments.tvdb_id,
+        "rating_key": arguments.rating_key,
+        "server_id": arguments.server_id,
     }
     query.update({k: v for k, v in filters.items() if v is not None})
     rows, cursor = _rows(await _get(context, instance, "history", query=query), instance)
@@ -1254,8 +1295,9 @@ TOOLS: Final = (
         title="Tracearr status",
         description=(
             "Tracearr's version and the media servers (Plex, Jellyfin, Emby) it watches: each "
-            "one's name, whether Tracearr thinks it is up or down and why, its version and how "
-            "many streams it has. No addresses."
+            "one's name and server_id (the id the other Tracearr tools give for a server), whether "
+            "Tracearr thinks it is up or down and why, its version and how many streams it has "
+            "(none is given for a server that is not up). No addresses."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1270,8 +1312,11 @@ TOOLS: Final = (
             "What is playing now, as Tracearr sees it, on every media server it watches: the "
             "counts of direct play, direct stream and transcode and, for each stream, the user's "
             "display name, the title, its state and progress, how it is played and, when "
-            "transcoded, the reasons the media server gives. No addresses, device names or "
-            "locations."
+            "transcoded, the reasons the media server gives (a transcode can have none: the text "
+            "says so). Each stream has the media server's own id of the item (rating_key, and "
+            "grandparent_rating_key for the show) and its server_id, to find the item with "
+            "plex_item, jellyfin_item or emby_item, by server_type. No addresses, device names "
+            "or locations."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1286,7 +1331,11 @@ TOOLS: Final = (
             "Play history from Tracearr, newest first: when, who (display name), what, for how "
             "long and how far, and how it was played. Filter by Tracearr user id (from an "
             "earlier result), media type, a time range (a date alone as until includes that "
-            "day), watched or not, or a TMDB, TVDB or IMDB id. It leaves out a play under 2 "
+            "day), watched or not, a TMDB, TVDB or IMDB id, or the media server's own id "
+            "(rating_key with server_id). Each play has that id too, and grandparent_rating_key "
+            "for the show of an episode: plex_item, jellyfin_item or emby_item takes it, by "
+            "server_type, and it is there for a play Tracearr could not match to a title as "
+            "well. It leaves out a play under 2 "
             "minutes that did not reach the watched mark, and trailers, so a short sample never "
             "shows. A title not in the list may be one "
             "never played since Tracearr began to record: it does not mean it was not watched. "
@@ -1303,7 +1352,11 @@ TOOLS: Final = (
         name="tracearr_watched",
         title="Tracearr watched",
         description=(
-            "What has been watched, from Tracearr: view watched lists the movies, shows or "
+            "What has been watched, from Tracearr. This list has no media server id and no server: "
+            "to follow a title to Plex, Jellyfin or Emby, or to find a play Tracearr could not "
+            "match to a title, use tracearr_history, whose plays have the server's own id "
+            "(rating_key) whether or not Tracearr matched them, and can be asked for by it. "
+            "View watched lists the movies, shows or "
             "episodes with plays (or, with min_state partial, those started), for everyone or "
             "one Tracearr user, with their TMDB, TVDB and IMDB ids to match against Radarr and "
             "Sonarr; view top ranks movies or shows by plays, time watched or viewers over the "
@@ -1314,8 +1367,7 @@ TOOLS: Final = (
             "in its library (an unknown count is never watched), else partial. A title absent "
             "from the list may be one never played since Tracearr began to record, or one whose "
             "plays Tracearr could not match to a title: it does not mean it was not watched. "
-            "Before you call a title unwatched, look for its name in tracearr_history too, by "
-            "time range and media type: an id does not find an unmatched play."
+            "Before you call a title unwatched, look in tracearr_history too."
         ),
         service=KIND,
         input_model=WatchedInput,

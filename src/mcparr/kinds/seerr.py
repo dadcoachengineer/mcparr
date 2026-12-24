@@ -38,6 +38,7 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     get_json,
+    library_item_key,
     read,
     read_each,
     text,
@@ -71,6 +72,10 @@ REQUESTS: Final = RequestList(
 
 
 MAX_SEASONS: Final = 100
+# With a ``tmdb_id`` the request list is read this far, newest first, and searched in MCParr:
+# Seerr's list has no filter for a TMDB id, and no route that finds stored media by one answers
+# without asking TMDB (see the module note).
+SEARCH_TAKE: Final = 250
 # How long the title lookups, all of them together, may take: a slow library costs its titles, and
 # the requests are still returned.
 TITLES_DEADLINE_SECONDS: Final = 30.0
@@ -170,6 +175,14 @@ class RequestsInput(PagedInput):
         default=None,
         description="Only movies or only TV. Seerr and Jellyseerr only: Overseerr refuses it",
     )
+    tmdb_id: int | None = Field(
+        default=None,
+        ge=1,
+        le=2_000_000_000,
+        description="Only requests for this TMDB id (a movie and a show can share one: see type). "
+        f"Seerr cannot filter by it, so MCParr reads its newest {SEARCH_TAKE} requests and "
+        "picks the matches: an older request is not found (see searched and total)",
+    )
 
 
 class Request(ToolOutput):
@@ -183,6 +196,16 @@ class Request(ToolOutput):
     )
     tmdb_id: int | None
     tvdb_id: int | None
+    rating_key: str | None = Field(
+        description="Plex's id for the media: plex_item takes it. Null until Seerr has found the "
+        "media in Plex"
+    )
+    rating_key_4k: str | None = Field(description="The same, for the 4K version")
+    jellyfin_media_id: str | None = Field(
+        description="Jellyfin's or Emby's item id for the media: jellyfin_item or emby_item takes "
+        "it. Null until Seerr has found the media there"
+    )
+    jellyfin_media_id_4k: str | None = Field(description="The same, for the 4K version")
     seasons: list[int] = Field(description="The seasons requested, for TV")
     title: str | None = Field(
         description="The title Sonarr or Radarr stores for this id, if one of them has it"
@@ -197,12 +220,18 @@ class Requests(Paged):
     items_field = "requests"
 
     requests: list[Request]
+    searched: int | None = Field(
+        description="With tmdb_id: how many of the newest requests were read to find the matches, "
+        "of total. A request older than these is not searched. Empty without tmdb_id"
+    )
     titles_unavailable: list[str] = Field(
         description="Sonarr and Radarr instances whose library could not be read for titles"
     )
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} requests"]
+        if self.searched is not None:
+            lines[0] += f" (searched the newest {self.searched})"
         for r in self.requests:
             name = r.title or f"tmdb {r.tmdb_id} tvdb {r.tvdb_id}"
             lines.append(f"{r.created or '?'}: {r.type} {name} ({r.status}), by {r.requester}")
@@ -211,7 +240,8 @@ class Requests(Paged):
 
 async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, str | int] = {"take": arguments.limit}
+    searching = arguments.tmdb_id is not None
+    query: dict[str, str | int] = {"take": SEARCH_TAKE if searching else arguments.limit}
     if arguments.filter is not None:
         query["filter"] = arguments.filter.value
     if arguments.media_type is not None:
@@ -219,7 +249,12 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     data = as_dict(await read(context, instance, "requests", query=query), KIND, instance)
     results = as_list(data.get("results"), KIND, instance)
     page = as_dict(data.get("pageInfo"), KIND, instance)
-    shown_results = [as_dict(r, KIND, instance) for r in results[: arguments.limit]]
+    read_results = [as_dict(r, KIND, instance) for r in results]
+    if arguments.tmdb_id is not None:
+        matches = [r for r in read_results if _tmdb_of(r) == arguments.tmdb_id]
+    else:
+        matches = read_results
+    shown_results = matches[: arguments.limit]
     declare(
         ValueKind.DISPLAY_NAME,
         (
@@ -231,15 +266,24 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     found = [_request(r) for r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
-    total = max(reported if reported is not None else 0, len(found))
+    total = max(reported if reported is not None else 0, len(read_results if searching else found))
+    # Searching, "more" means requests not read, which might hold a match: the matches that were
+    # read are all returned up to the limit.
+    unread = total > len(read_results)
     return Requests(
         instance=instance,
         total=total,
         returned=len(found),
-        truncated=total > len(found),
+        truncated=(unread or len(found) < len(matches)) if searching else total > len(found),
         requests=found,
+        searched=len(read_results) if searching else None,
         titles_unavailable=unavailable,
     )
+
+
+def _tmdb_of(item: dict[str, Any]) -> int | None:
+    media = item.get("media")
+    return _id(media.get("tmdbId")) if isinstance(media, dict) else None
 
 
 def _request(item: dict[str, Any]) -> Request:
@@ -266,6 +310,10 @@ def _request(item: dict[str, Any]) -> Request:
         media_status=_MEDIA_STATUS.get(media_status) if media_status is not None else None,
         tmdb_id=_id(media.get("tmdbId")),
         tvdb_id=_id(media.get("tvdbId")),
+        rating_key=library_item_key(media.get("ratingKey")),
+        rating_key_4k=library_item_key(media.get("ratingKey4k")),
+        jellyfin_media_id=library_item_key(media.get("jellyfinMediaId")),
+        jellyfin_media_id_4k=library_item_key(media.get("jellyfinMediaId4k")),
         seasons=numbers,
         title=None,
         title_from=None,
@@ -358,9 +406,12 @@ TOOLS: Final = (
         name="seerr_requests",
         title="Seerr requests",
         description="Media requests stored in Seerr (or Overseerr or Jellyseerr), newest first: "
-        "each one's type, status, the media's status, TMDB and TVDB ids, seasons and requester's "
-        "display name. A title is given only where Sonarr's or Radarr's stored library holds that "
-        "id; nothing is looked up at TMDB.",
+        "each one's type, status, the media's status, TMDB and TVDB ids, the media server's own id "
+        "of the media (rating_key for plex_item, jellyfin_media_id for jellyfin_item or "
+        "emby_item, null until Seerr has found it there), seasons and requester's display name. "
+        "A title is given only where Sonarr's or Radarr's stored library holds that id; nothing "
+        f"is looked up at TMDB. With tmdb_id, the newest {SEARCH_TAKE} requests are searched "
+        "for it (Seerr has no filter for it): an older request is not found.",
         service=KIND,
         input_model=RequestsInput,
         output_model=Requests,

@@ -118,6 +118,8 @@ STREAM: dict[str, Any] = {
     "platform": "roku",
     "media_id": VID,
     "rating_key": "4348",
+    "parent_rating_key": "4320",
+    "grandparent_rating_key": "4301",
     "imdb_id": "tt0900001",
     "tmdb_id": 111,
     "tvdb_id": 222,
@@ -184,6 +186,8 @@ PLAY: dict[str, Any] = {
     "tmdb_id": 111,
     "tvdb_id": 222,
     "rating_key": "4348",
+    "parent_rating_key": "4320",
+    "grandparent_rating_key": "4301",
     "user": {
         "id": UID,
         "server_user_id": SID,
@@ -464,9 +468,7 @@ def test_any_other_method_or_path_is_refused(method: str, path: str) -> None:
     "query",
     [
         "summary=true",  # /streams: this would hide the streams
-        "server_id=" + SERVER_ID,
         "media_id=" + VID,  # resolves a title: not offered
-        "rating_key=1",
         "key=" + KEY,
         "apikey=x",
         "pageSize=1&pageSize=2",
@@ -478,6 +480,14 @@ def test_any_other_method_or_path_is_refused(method: str, path: str) -> None:
 def test_a_parameter_that_is_not_named_is_refused(path: str, query: str) -> None:
     with pytest.raises(RequestNotAllowed):
         REQUESTS.match(httpx.Request("GET", f"{BASE}{API}/{path}?{query}"))
+
+
+@pytest.mark.parametrize("query", ["server_id=" + SERVER_ID, "rating_key=1"])
+@pytest.mark.parametrize("path", ["streams", "servers", "violations", "top-media", "watched-media"])
+def test_the_media_server_ids_are_a_filter_of_the_history_alone(path: str, query: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        REQUESTS.match(httpx.Request("GET", f"{BASE}{API}/{path}?{query}"))
+    REQUESTS.match(httpx.Request("GET", f"{BASE}{API}/history?{query}"))
 
 
 @pytest.mark.parametrize("path", ["streams", "servers"])
@@ -1827,8 +1837,10 @@ def test_the_descriptions_say_what_tracearr_leaves_out() -> None:
     assert "unknown count is never watched" in watched
     # Both lists go by the matched title: an unmatched play is in the history alone (#486).
     assert "could not match to a title" in watched
-    assert "Before you call a title unwatched, look for its name in tracearr_history" in watched
-    assert "an id does not find an unmatched play" in watched
+    assert "Before you call a title unwatched, look in tracearr_history too" in watched
+    # It leads to the history, whose plays have the media server's id whether matched or not.
+    assert watched.startswith("What has been watched, from Tracearr. This list has no media server")
+    assert "whether or not Tracearr matched them" in watched
     assert "a date alone as until includes that day" in history
 
 
@@ -1843,6 +1855,127 @@ def test_the_description_of_violations_says_a_condition_is_a_test() -> None:
     assert "not a finding about the user" in text
     assert "GiB" in text
     assert "error message" in text
+
+
+# --- the media server's id of the item and of the server (#498) --------------------------------
+
+
+async def test_history_gives_the_media_servers_id_of_the_item_and_the_show_and_the_server() -> None:
+    output, _ = await call(TRACEARR, "tracearr_history", ALL_ANSWERS)
+    assert isinstance(output, tr.History)
+    episode, film = output.items
+    assert (episode.server_id, episode.server_type) == (SERVER_ID, "plex")
+    assert (episode.rating_key, episode.grandparent_rating_key) == ("4348", "4301")
+    assert film.rating_key == "4348"
+    # The same id of the server as tracearr_status gives, so the two can be joined.
+    status, _ = await call(TRACEARR, "tracearr_status", ALL_ANSWERS)
+    assert isinstance(status, tr.Status)
+    assert status.servers[0].server_id == episode.server_id
+    assert '"parent_rating_key"' not in dumped(output)
+
+
+async def test_an_unmatched_play_has_the_media_servers_id_all_the_same() -> None:
+    unmatched = {**PLAY, "imdb_id": None, "tmdb_id": None, "tvdb_id": None, "media_id": None}
+    output, _ = await call(TRACEARR, "tracearr_history", at("/history", {"data": [unmatched]}))
+    assert isinstance(output, tr.History)
+    [play] = output.items
+    assert (play.tmdb_id, play.tvdb_id, play.imdb_id) == (None, None, None)
+    assert (play.rating_key, play.server_id) == ("4348", SERVER_ID)
+
+
+async def test_streams_give_the_media_servers_id_of_the_item_and_the_server() -> None:
+    output, _ = await call(TRACEARR, "tracearr_streams", ALL_ANSWERS)
+    assert isinstance(output, tr.Streams)
+    episode = output.sessions[0]
+    assert (episode.server_id, episode.rating_key, episode.grandparent_rating_key) == (
+        SERVER_ID,
+        "4348",
+        "4301",
+    )
+
+
+async def test_status_gives_each_servers_id_and_none_for_a_server_without_one() -> None:
+    output, _ = await call(TRACEARR, "tracearr_status", ALL_ANSWERS)
+    assert isinstance(output, tr.Status)
+    assert output.servers[0].server_id == SERVER_ID
+    odd = {"data": [{**SERVERS["data"][0], "server_id": "not-a-uuid"}]}
+    output, _ = await call(TRACEARR, "tracearr_status", at("/servers", odd))
+    assert isinstance(output, tr.Status)
+    assert output.servers[0].server_id is None
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("4348", "4348"),
+        (4348, "4348"),
+        ("0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"),
+        (None, None),
+        ("", None),
+        ("4348/../x", None),
+        ("a b", None),
+        ("x" * 65, None),
+        (True, None),
+        (["1"], None),
+        ({"a": 1}, None),
+    ],
+)
+async def test_an_id_of_the_media_server_that_is_not_one_is_not_returned(
+    given: object, expected: str | None
+) -> None:
+    play = {**PLAY, "rating_key": given, "grandparent_rating_key": given}
+    output, _ = await call(TRACEARR, "tracearr_history", at("/history", {"data": [play]}))
+    assert isinstance(output, tr.History)
+    assert (output.items[0].rating_key, output.items[0].grandparent_rating_key) == (
+        expected,
+        expected,
+    )
+
+
+async def test_history_can_be_asked_for_by_the_media_servers_id_and_server() -> None:
+    _, context = await call(
+        TRACEARR,
+        "tracearr_history",
+        ALL_ANSWERS,
+        {"rating_key": "4348", "server_id": SERVER_ID},
+    )
+    params = dict(context.sent[0].url.params)
+    assert (params["rating_key"], params["server_id"]) == ("4348", SERVER_ID)
+    _, context = await call(TRACEARR, "tracearr_history", ALL_ANSWERS)
+    assert not {"rating_key", "server_id"} & set(context.sent[0].url.params)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"rating_key": ""},
+        {"rating_key": "4348&user_id=x"},
+        {"rating_key": "4348/../x"},
+        {"rating_key": "a b"},
+        {"rating_key": "x" * 65},
+        {"rating_key": 4348},
+        {"server_id": "not-a-uuid"},
+        {"server_id": SERVER_ID + "0"},
+        {"server_id": 5},
+    ],
+)
+async def test_the_media_server_id_filters_are_closed(arguments: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        await call(TRACEARR, "tracearr_history", ALL_ANSWERS, arguments)
+
+
+def test_the_descriptions_name_the_media_servers_id_and_say_where_it_is_not() -> None:
+    history = _description("tracearr_history")
+    streams = _description("tracearr_streams")
+    watched = _description("tracearr_watched")
+    for text in (history, streams):
+        assert "plex_item, jellyfin_item or emby_item" in text
+    assert "rating_key with server_id" in history
+    assert "could not match to a title as well" in history
+    assert "has no media server id" in watched
+    assert "whether or not Tracearr matched them" in watched
+    fields = tr.Play.model_fields["rating_key"].description or ""
+    assert "removed" in fields
 
 
 def test_fixtures_are_json() -> None:

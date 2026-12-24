@@ -571,10 +571,46 @@ async def test_external_ids_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None
     assert output.external_ids == ["imdb://tt0000001", "tmdb://12345"]
 
 
-@pytest.mark.parametrize("rating_key", [0, -1, "4348/refresh", "4348,4349", 1_000_000_000, None])
+@pytest.mark.parametrize(
+    "rating_key",
+    [
+        0,
+        -1,
+        "4348/refresh",
+        "4348,4349",
+        1_000_000_000,
+        None,
+        "0",
+        "04348",
+        "",
+        " 4348",
+        "4348 ",
+        "4348\n",
+        "1000000000",
+        "4348.0",
+        "1e3",
+        "\u0664\u0663",
+        True,
+        4348.5,
+    ],
+)
 async def test_the_rating_key_is_a_whole_number(rating_key: object) -> None:
     with pytest.raises(ValidationError):
         await call(PLEX, "plex_item", answers(), {"rating_key": rating_key})
+    with pytest.raises(ValidationError):
+        await call(PLEX, "plex_collection", answers(), {"rating_key": rating_key})
+
+
+async def test_the_rating_key_may_be_the_number_or_its_text_as_other_apps_give_it() -> None:
+    for given in (4348, "4348"):
+        output, context = await call(PLEX, "plex_item", answers(), {"rating_key": given})
+        assert isinstance(output, px.ItemDetail)
+        assert context.sent[0].url.path == "/library/metadata/4348"
+    for given in (9001, "9001"):
+        members, context = await call(PLEX, "plex_collection", answers(), {"rating_key": given})
+        assert isinstance(members, px.CollectionItems)
+        assert members.rating_key == 9001
+        assert context.sent[0].url.path == "/library/collections/9001/items"
 
 
 # --- plex_sessions -------------------------------------------------------------------------------

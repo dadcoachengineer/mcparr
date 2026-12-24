@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Follow a title from Tracearr or Seerr to the media server
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 3):** `tracearr_history`,
+  `tracearr_streams` and `seerr_requests` give the media server's own id of the title (a Plex rating
+  key, or a Jellyfin or Emby item id), and `plex_item`, `jellyfin_item` or `emby_item` takes it as it
+  is: `plex_item` and `plex_collection` now accept a rating key as a number or as text. Tracearr's
+  tools also give `server_id`, the same as `tracearr_status`, and `tracearr_history` can be asked for
+  one item by `rating_key` and `server_id`, which finds a play Tracearr could not match to a title.
+  `seerr_requests` can be asked for one title by `tmdb_id`; Seerr cannot filter by it, so MCParr
+  searches the newest 250 requests and says how many it searched. Fields added; none removed.
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
