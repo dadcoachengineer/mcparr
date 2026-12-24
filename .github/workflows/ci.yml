@@ -46,7 +46,8 @@ jobs:
   test:
     name: Tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A run takes 8 to 15 minutes, by how busy the runner is.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
