@@ -12,9 +12,12 @@ tool call, so it is not sent again here (R1).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -25,7 +28,7 @@ from mcparr.config import Instance
 from mcparr.kinds.base import ServiceKind
 from mcparr.safety.masker import mask_for_log
 from mcparr.tools.registry import ToolContext
-from mcparr.tools.stack import ProbeResult, probe_instance
+from mcparr.tools.stack import ProbeResult, Reported, probe_instance, reported_by
 from mcparr.web.instances import KIND_GROUPS, KIND_LABELS, KindLabel, app_name
 
 CACHE_SECONDS: Final = 60.0
@@ -48,6 +51,47 @@ class Row:
     version: str | None = None
     detail: str | None = None
     ms: int | None = None
+    # What the app says about itself (#450), as ``stack_health`` reads it; None where it keeps no
+    # such list or is not ``ok``.
+    reported: Reported | None = None
+
+    def warnings(self) -> list[dict[str, str | None]]:
+        """This app's own warnings as the page lists them: text only, masked as ``stack_health``
+        masks it, at most as many as it shows, and one line for the rest or for a list that could
+        not be read (the app is then not fully checked, never healthy)."""
+        found = self.reported
+        if found is None:
+            return []
+        base: dict[str, str | None] = {"instance": self.instance, "see": found.see}
+        if not found.read:
+            return [
+                {
+                    **base,
+                    "check": "its own warnings",
+                    "severity": "warning",
+                    "message": "Its own warnings could not be read, so it is not fully checked.",
+                }
+            ]
+        rows: list[dict[str, str | None]] = [
+            {
+                **base,
+                "check": item.source or "unnamed",
+                "severity": item.level,
+                "message": unfenced(item.message or ""),
+            }
+            for item in found.items
+        ]
+        if found.more:
+            rows.append(
+                {
+                    **base,
+                    "check": "more",
+                    "severity": "warning",
+                    "message": f"and {found.more} more",
+                    "more": str(found.more),
+                }
+            )
+        return rows
 
     def view(self) -> dict[str, Any]:
         label = KIND_LABELS.get(self.kind, KindLabel(self.kind, "Other"))
@@ -63,6 +107,18 @@ class Row:
             "detail": self.detail,
             "ms": self.ms,
         }
+
+
+_FENCE = re.compile(r"<<untrusted:[A-Za-z0-9_.-]+>>(.*?)<</>>", re.DOTALL)
+
+
+def unfenced(text: str) -> str:
+    """An app's text without the fence that tells an assistant it is data: the page shows it as
+    text, never as markup, and the fence only adds noise there."""
+    inner = _FENCE.sub(r"\1", text).strip()
+    # The fence escapes angle brackets so a text cannot forge it; the page shows text, and React
+    # writes it as text, so they are shown as they were written.
+    return inner.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def _word(result: ProbeResult) -> str:
@@ -94,6 +150,7 @@ class StateBoard:
         kinds: Mapping[str, ServiceKind],
         context: Callable[[], ToolContext],
         *,
+        masking: Callable[[], AbstractContextManager[object]] = contextlib.nullcontext,
         clock: Callable[[], float] = time.monotonic,
         cache_seconds: float = CACHE_SECONDS,
         wait_seconds: float = WAIT_SECONDS,
@@ -101,13 +158,13 @@ class StateBoard:
         self._instances = instances
         self._kinds = kinds
         self._context = context
+        # What a text from an app is read under: the settings a tool call of the stack reads under.
+        self._masking = masking
         self._clock = clock
         self._cache = cache_seconds
         self._wait = wait_seconds
         self._run: _Run | None = None
         self._tasks: set[asyncio.Task[None]] = set()
-        # The warnings the apps give (#450): another change fills them, from stack_health.
-        self.warnings: Callable[[], list[dict[str, str | None]]] = lambda: []
 
     def _signature(
         self, instances: Sequence[Instance]
@@ -149,10 +206,15 @@ class StateBoard:
         async def one(instance: Instance) -> None:
             begun = self._clock()
             try:
-                result = await probe_instance(context, instance, self._kinds[instance.kind])
+                kind = self._kinds[instance.kind]
+                # The same read as stack_health's (list included), one run for both pages.
+                result = await probe_instance(context, instance, kind, warnings=True)
+                with self._masking():
+                    reported = reported_by(instance.name, kind, result)
             except Exception:  # noqa: BLE001 - one odd instance must not hide the others
                 _log.exception("the state of instance %s could not be read", instance.name)
                 result = ProbeResult("error", detail="unexpected response", reason=reasons.INTERNAL)
+                reported = None
             took = round((self._clock() - begun) * 1000)
             probed = result.state in {"ok", "unreachable", "error"}
             detail = result.detail if result.state != "not_confirmed" else None
@@ -163,6 +225,7 @@ class StateBoard:
                 result.version,
                 mask_for_log(detail) if detail else None,
                 took if probed else None,
+                reported,
             )
 
         try:
@@ -180,5 +243,5 @@ class StateBoard:
             "complete": run.done.is_set(),
             "checked_at": run.finished_at,
             "instances": [row.view() for row in rows],
-            "warnings": self.warnings(),
+            "warnings": [w for row in rows for w in row.warnings()],
         }

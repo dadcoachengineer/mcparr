@@ -218,6 +218,9 @@ export interface AppWarning {
   check: string;
   severity: "warning" | "error";
   message: string;
+  // The tool that shows the app's whole list, and how many more the app has than are listed.
+  see?: string;
+  more?: string;
 }
 
 export interface States {

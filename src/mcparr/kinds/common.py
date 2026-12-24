@@ -25,9 +25,19 @@ from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence
 from mcparr.safety.markers import mark_runs_within
-from mcparr.safety.masker import EDGE_LEAST, MARKERS, Declared, Edge, mask, mask_held, mask_text
+from mcparr.safety.masker import (
+    EDGE_LEAST,
+    MARKERS,
+    Declared,
+    Edge,
+    held_masker,
+    mask,
+    mask_held,
+    mask_text,
+)
 from mcparr.safety.redact import (
     REDACTED,
+    current_held,
     held_bounded,
     last_step_at,
     shows_other,
@@ -288,6 +298,58 @@ def text(
         whole=MARKERS,
         cut=cut or at < len(shown),
     )
+
+
+# What stands for a dot in a kept run while the shape passes read the text: an ASCII character that
+# no shape reads, and that a kept value (digits and dots) and a Docker tag can not hold.
+_STAND_IN: Final = "~"
+
+
+def text_keeping(
+    service: str,
+    field: str,
+    value: object,
+    kept: list[tuple[int, int]],
+    *,
+    max_length: int = 300,
+) -> str | None:
+    """:func:`text`, except that each run of ``value`` at ``kept`` (start, end), which holds only
+    digits and dots, is not read by the shape passes as an address: a version (``4.10.3.0``) that
+    a field's own form tells from one. A value the call holds or declares is still masked, in
+    every form, as it is in :func:`text`, and so is a run that one touches. The text goes through
+    :func:`text` as it is, and nothing is kept, wherever the masker's values would not be found
+    just as before: in a text with a character that a fence changes (so that places differ), or
+    that holds the stand-in; where a value found touches a kept run; where runs overlap; or where
+    a kept run is not in the answer as it was written (a cut, or a value found over its stand-in).
+    Only a field whose form tells a version from an address may use it (``tests/
+    test_kinds_use_the_masker.py`` allows Docker's image alone)."""
+    shown = text(service, field, value, max_length=max_length)
+    if not isinstance(value, str) or not kept or shown is None:
+        return shown
+    if not value.isascii() or not value.isprintable() or _STAND_IN in value:
+        return shown
+    if any(not 0 <= a < b <= len(value) or set(value[a:b]) - set("0123456789.") for a, b in kept):
+        return shown
+    runs = sorted(kept)
+    if any(runs[i][1] > runs[i + 1][0] for i in range(len(runs) - 1)):
+        return shown
+    stand = value
+    for a, b in runs:
+        stand = stand[:a] + stand[a:b].replace(".", _STAND_IN) + stand[b:]
+    declared = declared_names()
+    held = current_held()
+    masker = held_masker(held) if declared is None else declared.masker(frozenset(), held)
+    if any(s.start < b and a < s.end for s in masker.spans(value) for a, b in runs):
+        return shown
+    shapes = text(service, field, stand, max_length=max_length)
+    if shapes is None:
+        return shown
+    for a, b in runs:
+        kept_form = stand[a:b]
+        if kept_form not in shapes:
+            return shown
+        shapes = shapes.replace(kept_form, value[a:b], 1)
+    return shapes
 
 
 async def masking[**P, T](

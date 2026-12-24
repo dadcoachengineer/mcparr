@@ -41,7 +41,8 @@ since and data directory, so Status is gone from the sidebar.
   has a warning-colored edge and says why in words; the others stay plain. Each leads to its page.
 - **Needs attention** lists one row for each problem: MCParr's own health messages, an app that
   can't be reached, refused its login or has an address not yet confirmed, and the warnings an app
-  gives of itself. Each row has the severity, the app, a short name for the check, the sentence, and
+  gives of itself, three for each app and then one line for the rest, inside a list that scrolls so a noisy
+  app cannot push the others away. Each row has the severity, the app, a short name for the check, the sentence, and
   a link to the page where it is fixed. The section is gone when there is nothing.
 - **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
   app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login
@@ -93,8 +94,15 @@ and **Refresh** (`?refresh=1`) asks anew, unless a run began less than 5 seconds
 sent unless someone asks. A request waits at most 3 seconds, then answers with `checking` for the
 apps that haven't answered, and the page asks again; the run goes on without the request that began
 it. The answer holds `complete`, `checked_at`, one row for each instance (`state`, `version`, `ms`,
-`detail`, the app's name, icon and group) and `warnings`, a list that may be empty, for the apps'
-own warnings (#450). A row's `detail` is masked as the application log is.
+`detail`, the app's name, icon and group) and `warnings`, a list that may be empty, of what the
+apps say about themselves (#450, #467). It is read by the function `stack_health` uses, beside each
+app's status request and in the same run, so an app that keeps such a list is asked twice per run
+and no more often than before (Test sends no more). Each entry has the instance, the check's name,
+`error` or `warning`, the text and the tool that shows the whole list. The text is masked as
+`stack_health` masks it, and shown as text, never as markup. An app lists at most five, then one
+entry for the rest. A list that can't be read, or that takes more than 3 seconds after the status
+answer, is one entry saying the app is not fully checked, and an app that is down lists none. A
+row's `detail` is masked as the application log is.
 
 `GET /api/v1/home` holds the rest of what Home shows. It is made from MCParr's own data and sends no
 request to an app.
@@ -221,7 +229,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | --- | --- |
 | `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
 | `timed out` | The app, or the whole call, took longer than MCParr waits. |
-| `refused` | The app rejected the login or the key (HTTP 401 or 403), or MCParr sends no login because the same credential was rejected before. |
+| `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
 | `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
 | `unknown instance` | The call named an instance that doesn't exist or is switched off. |
 | `not confirmed` | The instance's credential is not yet confirmed for its address, so nothing was sent. |
@@ -229,7 +237,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | `too large` | The answer, or the result, was bigger than MCParr returns. |
 | `switched off` | The tool is on MCParr's list but switched off on the Tools page, or its service has no enabled instance. |
 | `unexpected answer` | The app answered, but not in a form MCParr reads: a redirect, text that isn't JSON, a login answer it doesn't know. |
-| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is pausing logins after one. |
+| `app error` | The app answered with another HTTP error (a 400 or a 500, say), or MCParr is not logging in for a while after a login that failed (with an error, a timeout, a 403 or an answer it doesn't know). |
 | `unreadable` | A file or folder MCParr reads for the instance could not be read. |
 | `internal` | Anything else: a fault in MCParr, or a failure with no word of its own. |
 
@@ -278,7 +286,10 @@ masking:
       file_path: mask      # its folder paths may not
 ```
 
-An answer from an app that shows more than its defaults begins with a line that says so. Activity,
+An answer from an app that shows more than its defaults begins with a line that says so. The tools
+that read several apps, `stack_find` and `stack_health`, mask as the defaults do and show nothing
+more, whatever an app shows in its own tools; in `stack_health` the warnings an app reports about
+itself are also hidden where that app's setting hides them. Activity,
 MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
 whatever you choose here. [What each app can hold](services.md) is listed for each of them. MCParr
 also hides credentials that it doesn't store, where it knows them by their form, but it can miss

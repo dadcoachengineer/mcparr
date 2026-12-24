@@ -185,8 +185,9 @@ TOOLS: Final = (
         name="qbitmanage_last_run",
         title="qbit_manage last run",
         description=(
-            "qbit_manage's last finished run, from its log: when it finished (its local time), "
-            "how long it took and what it did (counts above zero), and whether a run has started "
+            "Did qbit_manage's scheduled job run? Its last finished run, from its log: when it "
+            "finished (its local time), how long it took and what it did (counts above zero), "
+            "and whether a run has started "
             "since."
         ),
         service=KIND,

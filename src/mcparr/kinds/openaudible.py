@@ -68,6 +68,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import (
+    Internal,
     TooLarge,
     ToolContext,
     ToolError,
@@ -643,7 +644,7 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
     status_path, log_path = context.files(instance)
     options = context.options(instance)
     if not isinstance(options, Options):
-        raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
+        raise Internal(f"{KIND} instance {instance!r}: its options cannot be used")
     try:
         content, changed = await read_in_thread(_read_status, status_path)
         state = status(content, changed)
@@ -874,7 +875,7 @@ async def find_titles(
     except ValidationError:
         options = None
     if not isinstance(options, Options):
-        raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
+        raise Internal(f"{KIND} instance {instance!r}: its options cannot be used")
     if options.library_file is None:
         raise Unreadable(f"{KIND} instance {instance!r}: no library file is named")
     try:

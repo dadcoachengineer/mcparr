@@ -2,10 +2,10 @@
 
 ``text()`` and ``message()`` (``kinds/common.py``) are the masker's path for every kind. This test
 is a tripwire for the plain case, not a proof: it reads each module under ``mcparr/kinds`` and
-fails where one *calls* ``redact``, ``redact_within``, ``fence``, ``one_line`` or ``bounded_text``
-by name, also when imported under another name. It does not see a helper that returns raw text,
-``fn = redact``, an f-string or a list of raw text, or ``ToolError(str(error))``: review looks for
-those.
+fails where one *calls* ``redact``, ``redact_within``, ``fence``, ``one_line``, ``bounded_text``
+or ``text_keeping`` by name, also when imported under another name. It does not see a helper that
+returns raw text, ``fn = redact``, an f-string or a list of raw text, or ``ToolError(str(error))``:
+review looks for those.
 """
 
 from __future__ import annotations
@@ -27,8 +27,12 @@ ALLOWED: dict[str, frozenset[str]] = {
     "openaudible": frozenset({"redact"}),
     "tdarr": frozenset({"fence", "one_line"}),
     "npm": frozenset({"one_line"}),
+    # An image's tag, whose form tells a version of four numbers from an address (#410).
+    "docker": frozenset({"text_keeping"}),
 }
-OUT_PAST_THE_MASKER = frozenset({"redact", "redact_within", "fence", "one_line", "bounded_text"})
+OUT_PAST_THE_MASKER = frozenset(
+    {"redact", "redact_within", "fence", "one_line", "bounded_text", "text_keeping"}
+)
 
 
 def _modules() -> list[str]:

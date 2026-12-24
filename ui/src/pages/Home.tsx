@@ -80,6 +80,50 @@ const SENTENCE: Partial<Record<StateRow["state"], string>> = {
   not_confirmed: "Nothing is sent to it until its address is confirmed.",
 };
 
+// Each app shows its first few warnings, then one line for the rest, so one noisy app (40 of them)
+// does not push everything else off the page. The apps' own texts are shown as text.
+const PER_APP = 3;
+
+function appWarnings(warnings: AppWarning[]): Concern[] {
+  const byApp = new Map<string, AppWarning[]>();
+  for (const warning of warnings) {
+    const key = warning.instance ?? "MCParr";
+    byApp.set(key, [...(byApp.get(key) ?? []), warning]);
+  }
+  const found: Concern[] = [];
+  for (const [app, list] of byApp) {
+    const listed = list.filter((w) => w.check !== "more");
+    const shown = listed.slice(0, PER_APP);
+    const hidden =
+      listed.length -
+      shown.length +
+      list.reduce((sum, w) => sum + (w.check === "more" ? Number(w.more ?? 0) : 0), 0);
+    const fix = app !== "MCParr" ? INSTANCES : { href: "#/system/logs", label: "Logs" };
+    shown.forEach((warning, index) => {
+      found.push({
+        key: `warning:${app}:${index}`,
+        severity: warning.severity,
+        app,
+        check: warning.check,
+        message: warning.message,
+        fix,
+      });
+    });
+    if (hidden > 0) {
+      const see = list.find((w) => w.see !== undefined)?.see;
+      found.push({
+        key: `warning:${app}:more`,
+        severity: shown.some((w) => w.severity === "error") ? "error" : "warning",
+        app,
+        check: "more",
+        message: `and ${hidden} more${see !== undefined ? `. The tool ${see} shows all of them.` : "."}`,
+        fix,
+      });
+    }
+  }
+  return found;
+}
+
 function concerns(
   status: SystemStatus | null,
   rows: StateRow[],
@@ -109,16 +153,7 @@ function concerns(
       });
     }
   }
-  warnings.forEach((warning, index) => {
-    found.push({
-      key: `warning:${index}`,
-      severity: warning.severity,
-      app: warning.instance ?? "MCParr",
-      check: warning.check,
-      message: warning.message,
-      fix: warning.instance !== null ? INSTANCES : { href: "#/system/logs", label: "Logs" },
-    });
-  });
+  found.push(...appWarnings(warnings));
   return found.sort(
     (a, b) =>
       Number(b.severity === "error") - Number(a.severity === "error") ||
@@ -319,6 +354,7 @@ function Attention({
   return (
     <section className="card attention" aria-labelledby={heading} ref={ref} tabIndex={-1}>
       <h2 id={heading}>Needs attention</h2>
+      <div className="attention-scroll" tabIndex={0} role="group" aria-label="The list of what needs attention">
       <table className="table concerns">
         <thead>
           <tr>
@@ -355,6 +391,7 @@ function Attention({
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

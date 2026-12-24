@@ -407,3 +407,46 @@ test("a name the server refuses is explained, marked, and the nearest allowed na
   await expect(name).toHaveValue("fakearr-4k");
   await expect(name).toHaveAttribute("aria-invalid", "false");
 });
+
+test("the warnings of an app are shown as text, and forty of them do not push the rest away", async ({
+  page,
+}) => {
+  const many = Array.from({ length: 5 }, (_, n) => ({
+    instance: "movies",
+    check: `Check${n}`,
+    severity: "warning",
+    message: n === 0 ? "<img src=x onerror=alert(1)> Indexers unavailable" : `Notice ${n}`,
+    see: "radarr_status",
+  }));
+  many.push({
+    instance: "movies",
+    check: "more",
+    severity: "warning",
+    message: "and 35 more",
+    see: "radarr_status",
+    more: "35",
+  } as never);
+  await fakeHome(page, [
+    SETTLED([row("tv", "sonarr"), row("movies", "radarr")], [
+      ...many,
+      {
+        instance: "tv",
+        check: "its own warnings",
+        severity: "warning",
+        message: "Its own warnings could not be read, so it is not fully checked.",
+        see: "sonarr_status",
+      },
+    ]),
+  ]);
+  await logIn(page);
+  const attention = page.getByRole("region", { name: "Needs attention" });
+  // Three of the app's, one line for the other 37, and the other app's line.
+  await expect(attention.getByRole("row")).toHaveCount(1 + 3 + 1 + 1);
+  await expect(attention.getByText("and 37 more. The tool radarr_status shows all of them.")).toBeVisible();
+  await expect(attention.getByText("not fully checked")).toBeVisible();
+  // An app's text is text: no element came of it.
+  await expect(attention.getByText("<img src=x onerror=alert(1)> Indexers unavailable")).toBeVisible();
+  await expect(attention.locator("img")).toHaveCount(0);
+  // The apps are still there below.
+  await expect(page.locator("table.apps")).toBeVisible();
+});

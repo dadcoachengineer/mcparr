@@ -144,6 +144,12 @@ class ToolError(Exception):
     code: ClassVar[str] = reasons.INTERNAL
 
 
+class Internal(ToolError):
+    """A failure that fits no other word, chosen on purpose (a fault in MCParr's own store)."""
+
+    code: ClassVar[str] = reasons.INTERNAL
+
+
 class UnknownInstance(ToolError):
     code: ClassVar[str] = reasons.UNKNOWN_INSTANCE
 

@@ -647,3 +647,21 @@ button.copy {
 .token-steps .client-picker {
   margin-top: 0;
 }
+
+/* A long list scrolls inside its card, so a noisy app cannot push the apps off the page. */
+.attention-scroll {
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.attention-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-alt, var(--panel-body));
+}
+
+@media (max-width: 720px) {
+  .attention-scroll {
+    max-height: 26rem;
+  }
+}

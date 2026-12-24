@@ -475,7 +475,12 @@ def web_state(
         kinds=kinds,
         tools=tool_names(kinds),
         env=env,
-        states=StateBoard(lambda: service.runtime.config.instances, kinds, service.state_context),
+        states=StateBoard(
+            lambda: service.runtime.config.instances,
+            kinds,
+            service.state_context,
+            masking=service.state_masking,
+        ),
     )
 
 
