@@ -466,6 +466,13 @@ def _field(
 _PORT_AFTER: Final = re.compile(r":[0-9]{1,5}(?![0-9A-Za-z])")
 
 
+def _a_known_name(run: re.Match[str], known: frozenset[str]) -> bool:
+    """Whether ``run`` is the name of a job the call has read. Not a word that is a host name
+    from end to end: a job named so is no proof it is not a host."""
+    word = run.group()
+    return word in known and HOST_NAME.fullmatch(word) is None
+
+
 def _hide_hosts(
     *, keep_releases: bool, known: frozenset[str] = frozenset()
 ) -> Callable[[str], str]:
@@ -486,7 +493,7 @@ def _hide_hosts(
             if (
                 keep_releases
                 and run is not None
-                and (run.group() in known or is_release_name(run.group()))
+                and (_a_known_name(run, known) or is_release_name(run.group()))
             ):
                 pieces.append(masked[done : run.end()])
                 done = run.end()
@@ -1384,6 +1391,14 @@ async def probe(client: ServiceClient) -> Probe:
     return Probe(version=clean_version(version))
 
 
+_STILL_HISTORY: Final = (
+    " A news server's host in a message is hidden by its form in any language, and so can a "
+    "release's name that has no tag SABnzbd's reader knows (it then shows as a host marker: "
+    "it is no server). This tool reads no server list, so a host of one plain word shows in a "
+    "translated sentence here whatever the server's keyword, and so can one a server's own "
+    "reply names."
+)
+
 _STILL: Final = (
     " A news server's host in a message is hidden by its form in any language, and so can a "
     "release's name that has no tag SABnzbd's reader knows (it then shows as a host marker: "
@@ -1423,7 +1438,7 @@ TOOLS: Final = (
             "post-processing: read `state`. A failed job fetched from a link has the link in "
             "its name: it is cut, and nothing of it is shown. No field is a url, path, password, "
             "script output or archive; a path inside a failure message follows the owner's "
-            "masking setting." + _STILL
+            "masking setting." + _STILL_HISTORY
         ),
         service=KIND,
         input_model=HistoryInput,

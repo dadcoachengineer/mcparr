@@ -1526,7 +1526,7 @@ async def test_a_host_of_one_word_shows_where_the_keyword_was_renamed() -> None:
 
 
 async def test_a_job_name_of_the_page_is_kept_in_a_failure_message_though_it_has_no_tag() -> None:
-    name = "Album.Title.Disc.Two"
+    name = "Album.Title.Disc.Two-GRP"
     items = [
         hist(1, status="Failed", name=name, fail_message=f"Aborted {name} (bad)"),
         hist(2, status="Failed", name="Other", fail_message="Aborted Not.On.This.Page (bad)"),
@@ -1586,3 +1586,34 @@ def test_a_host_word_is_masked_and_a_release_is_not_by_the_pass_itself() -> None
         "a Some.Show.S01E02.1080p.WEB-GRP b [REDACTED-HOST] c"
     )
     assert _hide_hosts(keep_releases=False)("n.host.example:563") == "[REDACTED-HOST]"
+
+
+async def test_a_job_named_as_a_host_does_not_bring_the_host_back_in_a_failure() -> None:
+    def failure(index: int, name: str, message: str) -> dict[str, Any]:
+        return hist(index, status="Failed", name=name, fail_message=message)
+
+    items = [
+        failure(1, "news.realhost.example", "Aborted news.realhost.example now"),
+        failure(2, "Plain", "Aborted news.realhost.example:563 now"),
+        failure(3, "Album.Title.Disc.Two-GRP", "x Album.Title.Disc.Two-GRP y"),
+    ]
+    output, _ = await run("sabnzbd_history", FakeSab(history=items))
+    errors = [job.error or "" for job in output.items]
+    assert "realhost" not in errors[0]
+    assert "realhost" not in errors[1]
+    assert "563" not in errors[1]
+    assert "Album.Title.Disc.Two-GRP" in errors[2]
+
+
+async def test_the_history_says_it_reads_no_server_list() -> None:
+    descriptions = {t.name: t.description for t in SABNZBD.tools}
+    assert "reads no server list" in descriptions["sabnzbd_history"]
+    assert "reads no server list" not in descriptions["sabnzbd_warnings"]
+    assert "reads no server list" not in descriptions["sabnzbd_status"]
+
+
+async def test_a_one_word_host_shows_in_the_history_even_with_a_host_and_port_keyword() -> None:
+    item = hist(1, status="Failed", name="Plain", fail_message="Fehler Server newsbox [x]")
+    fake = FakeSab(history=[item], servers=_servers_keyed("newsbox:563"))
+    output, _ = await run("sabnzbd_history", fake)
+    assert "newsbox" in (output.items[0].error or "")
