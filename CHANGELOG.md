@@ -34,6 +34,8 @@ heading to the next, as the notes of that version's GitHub Release.
   and `timeshift`. A link with a host that has the shape is hidden whatever the parts are, so
   `https://site.example/series/some-show/season-1/12` reads `[REDACTED]` in both parts.
 
+||||||| 7cff9d22
+
 - **A tracker's passkey in the path of a download link is hidden**
   ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of every link is now `[REDACTED]`, so a key in it can't show. The
   link's host was hidden already. That also hides a path that holds no key, such as
@@ -71,6 +73,189 @@ heading to the next, as the notes of that version's GitHub Release.
   `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000` reads as a slug); a path with
   none of those words, a key in the host, and a link inside a link's path; a link broken over two
   lines; the front of a key in a line another program cut.
+- **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
+- **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
+  by hand, or a release the app could not match to a series or movie, used to be left out, and the
+  tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
+  result has `known_total` and `unknown_total`, so a count says how many rows are which (a season pack
+  is a row for each episode). The tools ask the app with `includeUnknownSeriesItems=true` (Sonarr) or
+  `includeUnknownMovieItems=true` (Radarr), which only stop the app dropping those entries from its
+  in-memory queue, and read up to 500 rows in one request: the counts are of those rows, and are null
+  when more are queued.
+- **Paging and filters for the arrs' history and missing lists
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
+  `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
+  to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
+  have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
+  `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
+  `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
+  dropped. With `since`, `total` is exact when the page held a row on or after it and reached an
+  older row or the end, and null otherwise (also for a page past every match). An app too old to filter by id (Radarr before 5.2) is named. A call without the new
+  arguments gives the answer it gave.
+- **`sonarr_storage` and `radarr_storage`: how full is the disk
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
+  and size of each disk the app sees (mounts of one file system are one disk), and each root folder's state, from the app's
+  `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
+  tools of their own, and not a part of the status tools, so a status call stays a health check and
+  the root folders' listing is read only when asked for. The figures are what the app sees for its
+  folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
+  it. Paths follow the file path setting, and each disk has a number so two can be told apart when
+  paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
+  `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
+  Radarr lists network drives too. The first line gives each root folder's own free space,
+  lowest first (three at most, the rest counted), after any folder that is not accessible or
+  reports none; a disk's size and percent are added only when the disk's path and free space
+  (within 0.1 percent) both match the folder's, else its size is not known.
+  The tools count goes up by two.
+- **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
+  `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
+  at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
+  `2h` or a time with its zone, and `contains`, a plain-text search of the lines read in the text
+  as it is shown, so a hidden value can't be found, whole or in pieces. It says how many lines were
+  searched. With `since` the first line says how far back the answer looked where older lines
+  were left out. `docker_containers` shows each published port once (IPv4 and IPv6 were two
+  entries), with `scope` (`all`, `specific` or `loopback`) and no address, and adds `health`
+  (`none`, `starting`, `healthy`, `unhealthy`). The restart count stays in `docker_container`.
+- **`npm_certificates` says whether a certificate is still used
+  ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
+  proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
+  (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
+  Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
+  streams from v2.13.0), so a certificate is never called unused for want of an answer.
+  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It
+  can't see a custom config that names a certificate's files. The tool asks for the host lists
+  with the certificates (one request, or up to three against an older NPM, which answers HTTP 500
+  to a list it doesn't know), reads each certificate as it arrives and keeps only the counts. The
+  account needs nothing beyond View on certificates.
+- **`npm_proxy_hosts` says whether a host's custom config holds access rules:**
+  `config_access_rules` and `location_access_rules` (custom locations have a config of their own)
+  are `rules`, `no_rules` or `unknown`. It looks for `allow`, `deny`, `auth_basic`, `auth_request`
+  and `satisfy` as nginx reads them (comments, quotes, blocks and line breaks; `allow all` and
+  `auth_basic off` are no rules) and says `unknown` for an `include`, Lua, a `return` of a 4xx or
+  of a variable, or text it can't read. A hint that rules exist, never who can reach the host. No
+  part of the config is returned.
+- **Apps that work but are not set up completely say so
+  ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
+  - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
+    into its stream, guide and image addresses at its next rebuild, unless its own domain setting
+    is set. `differs` means the address in its answer is not the one MCParr asked at, so the
+    setting is set or a proxy sends its own `Host` (MCParr cannot tell which). `same` means MCParr
+    cannot tell whether the setting is set, and recommends it. The address is never returned, and
+    no request is added.
+  - `threadfin_status` has `plex_channels_left`, how many more channels Plex can be given up to
+    the 480 Threadfin warns above, from the count that fits the guide source, and two findings,
+    `plex_limit_passed` and `plex_limit_close` (under 5 percent left). Both come after every
+    earlier finding, and matter only if the media server is Plex.
+  - `stack_health` has `incomplete` for an instance that works but whose tool cannot be used until
+    an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
+    `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
+    tool that is switched off is not listed. `setup_gaps` gives the same list from the
+    configuration alone, with no request; no web page shows it yet, and the first line of
+    `stack_health` does not count it.
+  - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
+    only after a restart.
+- **MCParr stops within Docker's 10 seconds
+  ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
+  a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
+  killed it. Now an open request is cut off 3 seconds after the signal, a request to `/mcp` whose
+  body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
+  done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
+  line. The log export saves its place also for a batch a stop cut short.
+- **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
+  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
+  are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
+  a search, filters, Open all and Close all, a count of unsaved changes and a question before you
+  leave.
+  One Save writes both the `tools` and `masking` sections of `config.yaml`, or neither
+  (`PUT /api/v1/apps`; the two older routes still work). Masked and Shown are two buttons, a tool
+  that reads a file says so instead of "0 requests", and the label "own setting" is gone. `#/tools`
+  and `#/settings/masking` lead to the new page.
+- **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
+  `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
+  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
+  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
+  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
+  between them.
+- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
+  is closed, so `docs/services.md` lists what was read in its public documentation and what could
+  not be confirmed. With Jellyfin that makes 27 apps and 90 tools.
+- **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
+  encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
+  and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
+  `tdarr_failed` gives the reason Tdarr keeps in the file's row (`transcodeErrorReason`,
+  `healthCheckErrorReason`; Tdarr 3.10.00 and later) when it has one and the job did not succeed
+  or get cancelled, with no request for the report. Else, and in `tdarr_job`, the error is the
+  last line of the report that names the reason: `Unknown encoder 'no_such_encoder'`, or `error
+  while decoding MB 17 16`. A line that only points elsewhere, names the file, or is one of
+  ffmpeg's or HandBrake's closing statistics (`0 frames decoded; 0 decode errors`) counts only
+  when no better line stands above it, and a clause that is a count of nothing (`0 errors`,
+  `errors=0`, `no errors`) is no error. A line gives way only when it is recognized whole, so
+  `Process exited with code 0 but failed to write output` stays a cause. A row's reason that only
+  points elsewhere gives way to a better line of the report. The reason is masked, and its paths
+  cut to a file's name, like any report line.
+  ffmpeg's `Unknown encoder`, `Unknown decoder`, `Unknown filter` and `Unrecognized option` now
+  count as naming a reason; a line that says only `failure` yields to a line above it that says
+  `error` or `failed`. `tdarr_job` also gives a `detail`: the codec's own line above the error,
+  without its address, as `[eac3] error decoding the audio block`. The tool descriptions,
+  `docs/PRD.md` and `docs/services.md` no longer say Tdarr stores no error message.
+  `tdarr_missing_video`'s summary said `0 files judged (1 now)` when the one file it looked at
+  could not be judged: it now says `0 suspects of 0 files judged in all, 1 not judged; this call
+  looked at 1 file`.
+- **`stack_health` says what an app reports about itself
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
+  answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
+  now adds how many warnings and errors the app reports, the first five shortened, and the tool
+  that shows all of them, and its first line no longer reads as if all were well. `state` still
+  means whether MCParr can read the app. Each such app gets one more request, for the results of
+  its last health checks, at the same time as its status request; the Test button sends no more
+  than before. An app whose list can't be read keeps its state, and the answer says its warnings
+  were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
+  the defaults mask it and also where the app's own setting hides more, and never shows more than
+  either. The list has 3 seconds once the status request has answered.
+- **What MCParr tells an assistant when it connects now points to the right tool:** for "is
+  everything fine?" or "why is this red?" it says to start with `stack_health` (when listed) and use
+  the tools it names, says what `stack_find` is for, what `[REDACTED]` and its numbered forms mean
+  and where a number is looked up, and that a tool that isn't listed is switched off or its app
+  isn't set up. The first 512 characters hold the read-only rule, the fence and `stack_health`.
+- **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
+  Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
+  it red?", "did the nightly job run?"): descriptions only.
+- **`kuma_status` says what a down push monitor means
+  ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
+  problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
+  says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
+  tools, which hold the cause. A group is down because a monitor in it is.
+- **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
+  outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
+  `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,
+  `unexpected answer`, `app error`, `unreadable`, `internal`), chosen from the kind of failure and
+  never from an app's text. It is on the Activity page and its filters, in `GET /api/v1/activity`
+  (`reason`) and in the log export (`reason`, only for a failed call). A Test from the Instances
+  page logs the same word. Release 0.6.0 adds a column to the activity table when it opens the
+  database, as 0.5.0 did, so 0.5.0 still starts on it, and rows made before have none.
+- **`docker_containers` and `docker_container` show an image's version
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
+  `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
+  The tag, after the last `:` of the image's name and after its last `/`, is no longer read as an
+  address. A registry named by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with
+  a four-number tag behind it, and so are a value MCParr holds and an address in any other field. An address written as a
+  tag (`x:192.0.2.10`) can't be told from a version and is shown.
+- **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
+  five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
+  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
+  condition as the test it was (what was measured, how it was compared, the limit) and never shows
+  the address, the error text of an action or the evidence. The watched and history tools say what
+  Tracearr leaves out of their lists.
+- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
+  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
+  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
+  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
+  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
+  `free-space` asks only for the download folder that `session-get` named in the same call.
+  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
+  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
+  and never again until it changes.
 
 - **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file

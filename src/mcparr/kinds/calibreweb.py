@@ -58,7 +58,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.files import FoundFile, read_in_thread, walk_files
-from mcparr.kinds.base import Folder, Probe, ServiceKind
+from mcparr.kinds.base import Folder, Probe, ServiceKind, ToolNeed
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
@@ -77,11 +77,14 @@ from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
+    BadArguments,
+    TooLarge,
     ToolContext,
-    ToolError,
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
+    Unreadable,
 )
 
 KIND: Final = "calibreweb"
@@ -129,6 +132,10 @@ def paths(options: BaseModel) -> list[Path]:
     if not isinstance(options, Options):
         raise TypeError("not Calibre-Web's options")
     return [Folder(options.ingest_folder)] if options.ingest_folder is not None else []
+
+
+def _has_ingest_folder(options: BaseModel) -> bool:
+    return isinstance(options, Options) and options.ingest_folder is not None
 
 
 REQUESTS: Final = RequestList(
@@ -242,15 +249,17 @@ async def _feed(
         why = f"its answer is larger than MCParr reads ({cap} MiB); use more specific words"
         if rule != "search":
             why = f"its newest books' feed is larger than MCParr reads ({cap} MiB)"
-        raise ToolError(f"{KIND} instance {instance!r}: {why}") from None
+        raise TooLarge(f"{KIND} instance {instance!r}: {why}") from None
     finally:
         await client.aclose()
     try:
         root = fromstring(response.content, forbid_dtd=True)
     except (ParseError, DefusedXmlException, ValueError, LookupError):
-        raise ToolError(f"{KIND} instance {instance!r}: the answer is not an OPDS feed") from None
+        raise UnexpectedAnswer(
+            f"{KIND} instance {instance!r}: the answer is not an OPDS feed"
+        ) from None
     if root.tag != f"{_ATOM}feed":
-        raise ToolError(f"{KIND} instance {instance!r}: the answer is not an OPDS feed")
+        raise UnexpectedAnswer(f"{KIND} instance {instance!r}: the answer is not an OPDS feed")
     return root
 
 
@@ -359,7 +368,7 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     instance = choose_instance(context, KIND, arguments.instance)
     term = arguments.words.strip()
     if not term:
-        raise ToolError("words: give at least one character that is not a space")
+        raise BadArguments("words: give at least one character that is not a space")
     root = await _feed(context, instance, "search", {"query": term})
     entries = root.findall(f"{_ATOM}entry")
     found = [_book(entry) for entry in entries[: arguments.limit]]
@@ -432,13 +441,13 @@ async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
     instance = choose_instance(context, KIND, arguments.instance)
     folders = context.files(instance)
     if not folders:
-        raise ToolError(f"{KIND} instance {instance!r} has no ingest folder set")
+        raise Unreadable(f"{KIND} instance {instance!r} has no ingest folder set")
     [folder] = folders
     try:
         found, complete = await read_in_thread(walk_files, folder, INGEST_DEPTH, INGEST_ENTRIES)
     except OSError as error:
         name = type(error).__name__
-        raise ToolError(
+        raise Unreadable(
             f"{KIND} instance {instance!r}: its ingest folder cannot be read ({name})"
         ) from None
     states = [_state(f.parts[-1]) for f in found]
@@ -531,4 +540,5 @@ CALIBREWEB: Final = ServiceKind(
     tools=TOOLS,
     paths=paths,
     max_response_bytes=MAX_FEED_BYTES,
+    needs=(ToolNeed("calibreweb_ingest", "ingest_folder", _has_ingest_folder),),
 )

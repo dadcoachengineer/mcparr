@@ -75,7 +75,9 @@ Every kind's text goes through the shared masker (`src/mcparr/safety/masker.py`)
 `message()` in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
 writes no masking code of its own (`tests/test_kinds_use_the_masker.py` is a tripwire for a direct
 call of the redactor or the fence, also under another name; a helper that returns raw text, an
-f-string or `ToolError(str(error))` it does not see, so review does). For each
+f-string or `ToolError(str(error))` it does not see, so review does). `text_keeping()` in
+`kinds/common.py` lets a run of digits and dots that a field's own form tells from an address (an
+image's four-number tag) show, and only Docker's image field may call it. For each
 call a kind declares every sensitive value it read, also from fields it drops (a URL it never
 returns), as a `Literal` with its category (a URL's password is `credential`), and passes them to
 `text()` as `declared`, so each value is masked in every free-text field of the call. A URL is

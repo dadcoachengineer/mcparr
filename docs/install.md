@@ -35,15 +35,18 @@ marked as a user name, and 0.4.3 reads that entry as before. Release 0.5.0 opens
 of 0.4.4 and adds two tables for the log of masking changes and a column to the activity table,
 keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
 that has a `masking` section, an instance of Nginx Proxy Manager or Threadfin, or a switch for one
-of their tools, all new in 0.5.0. So before going back, set the Masking page to its defaults, which
-takes the section out, and remove those instances. Then take every line that begins with `npm_` or
+of their tools, all new in 0.5.0. So before going back, set every choice on the Tools and Masking
+page back to its default, which takes the section out, and remove those instances. Then take every line that begins with `npm_` or
 `threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
 the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
-is stopped, is the surest way back.
+is stopped, is the surest way back. Release 0.6.0 opens the data directory of 0.5.0 and adds a
+column, with an index, to the activity table for the reason a call failed, keeping the schema
+version. 0.5.0 can still use the database afterwards: it names the columns it reads and writes, so
+its new rows have no reason. Activity shows none for them, and for the rows made before 0.6.0.
 Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
 together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
 ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
-records no transport or address.
+records no transport, address or reason.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
@@ -52,6 +55,11 @@ so until the client reconnects, that process answers as the release it started a
 configuration it read then, and without any newer tools. Then call `stack_health`, over HTTP and
 over each stdio client, and check that its `mcparr_version` is the release you installed: that is
 the check for both transports.
+
+**After switching a tool on.** MCParr tells its clients that the tool list changed, over stdio as
+well as HTTP. Whether a client then asks for the list again is up to the client: Claude Desktop
+took the new tools up only after it was restarted (observed on 2026-12-24, one install). If a tool
+you switched on is not offered, restart the client.
 
 Where MCParr is installed from PyPI and upgraded in place, as `pip install --upgrade` or `uv tool
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
@@ -174,6 +182,20 @@ address.
 An `MCPARR_BIND` that isn't an IP address stops startup. A port already in use ends it with one line
 and exit code 2. The log removes IP addresses, so its startup line says in words which addresses the
 server listens on, and where that setting came from (#12).
+
+## Stopping
+
+MCParr ends by itself within about 7 seconds of SIGTERM, which is before the 10 seconds that
+`docker stop` waits. A request still open after 3 seconds is cut off, and a stop that is not done
+after 7 seconds ends the process. When something had to be cut off, the log has one line that
+starts `stop cut something off` and says what kind of thing it was. It never holds what a client
+sent. When the process is ended after 7 seconds, the line is written on a best-effort basis and
+may be missing, if the log itself is what was stuck (#449).
+
+A POST to `/mcp` has 30 seconds, counted from when it began, to send its whole body, however
+slowly the client sends it; after that it gets a 408. An MCP request is one small JSON message, so a
+client that works needs a fraction of a second, and one that takes 30 seconds is stalled. The limit
+is also what lets a stop end when a client has stopped sending.
 
 ## Default port
 

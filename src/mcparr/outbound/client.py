@@ -19,6 +19,7 @@ from typing import Any, Final
 import anyio
 import httpx
 
+from mcparr import reasons
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
@@ -26,6 +27,8 @@ from mcparr.outbound.login import (
     LoginRejected,
     LoginUnusable,
     Session,
+    SessionCache,
+    SessionHandshake,
     SessionKey,
 )
 from mcparr.outbound.rules import (
@@ -134,13 +137,24 @@ def make_client(
 
 
 class ServiceError(Exception):
-    """A failed request to a service. Its message names the service, instance and status, no URL."""
+    """A failed request to a service. Its message names the service, instance and status, no URL.
 
-    def __init__(self, kind: str, instance: str, reason: str, status: int | None = None) -> None:
+    ``code`` is the word Activity records for it (one of :data:`mcparr.reasons.REASONS`), given
+    where the error is raised and never read from ``reason``; none given is ``internal`` (#421)."""
+
+    def __init__(
+        self,
+        kind: str,
+        instance: str,
+        reason: str,
+        status: int | None = None,
+        code: str = reasons.INTERNAL,
+    ) -> None:
         self.kind = kind
         self.instance = instance
         self.reason = reason
         self.status = status
+        self.code = code
         # The first bytes of an error answer, kept only where a login form asks for them (see
         # LoginForm.rejected_body): never part of the message or of repr.
         self.answer_body = b""
@@ -155,6 +169,9 @@ ANSWER_BODY_BYTES: Final = 4096
 class ResponseTooLarge(ServiceError):
     """The answer was larger than MCParr reads."""
 
+    def __init__(self, kind: str, instance: str, reason: str) -> None:
+        super().__init__(kind, instance, reason, code=reasons.TOO_LARGE)
+
 
 class LoginWithheld(ServiceError):
     """No login was sent: this credential's login was rejected before (R1)."""
@@ -165,6 +182,7 @@ class LoginWithheld(ServiceError):
             instance,
             "a login with this credential was rejected, by this or another instance; change "
             "the credential, or retry it from the instance's Test in the web interface",
+            code=reasons.REFUSED,
         )
 
 
@@ -177,12 +195,16 @@ class LoginPaused(ServiceError):
             kind,
             instance,
             f"the last login failed; none is sent for another {math.ceil(seconds)} seconds",
+            code=reasons.APP_ERROR,
         )
 
 
 class LoginConfiguration(ServiceError):
     """The login worked, but the account cannot be used as it is: the reason is the kind's own
     fixed text. Nothing is stored as a rejection, since the credential was right."""
+
+    def __init__(self, kind: str, instance: str, reason: str) -> None:
+        super().__init__(kind, instance, reason, code=reasons.REFUSED)
 
 
 @dataclass(frozen=True)
@@ -237,6 +259,9 @@ class ServiceClient:
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         transport: httpx.AsyncBaseTransport | None = None,
         login: LoginGate | None = None,
+        handshake: SessionHandshake | None = None,
+        sessions: SessionCache | None = None,
+        body_credentials: Mapping[str, str] | None = None,
     ) -> None:
         if not math.isfinite(deadline) or deadline < timeout:
             raise ValueError("deadline must be finite and at least the timeout")
@@ -256,6 +281,12 @@ class ServiceClient:
                 raise ValueError(f"{self.kind}: a header name or value holds invalid characters")
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
         self._login = login
+        self._handshake = handshake
+        if handshake is not None and handshake.header.lower() in FORBIDDEN_HEADERS:
+            raise ValueError(f"{self.kind}: the header {handshake.header!r} cannot be set")
+        # Where a session id the service offers is held, so that it is masked in every text.
+        self._sessions = sessions if sessions is not None else (login.sessions if login else None)
+        self._body_credentials = dict(body_credentials or {})
         self._logged_in = False
         # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
         self._token: str | None = None
@@ -268,9 +299,17 @@ class ServiceClient:
 
     @property
     def session_value(self) -> str | None:
-        """What the login gave this client (a cookie, ``Bearer <token>``, or a body token): a
+        """What the login gave this client (a cookie, ``Bearer <token>``, or a body token), or the
+        session id its service offered (:class:`~mcparr.outbound.login.SessionHandshake`): a
         credential, which a kind may declare so that it is masked wherever it shows."""
         return self._session_value
+
+    @property
+    def origin(self) -> tuple[str, str, int]:
+        """The scheme, lower-case host and port (the scheme's default when absent) this client's
+        instance is asked at. For a kind that compares it with an address an app reports; never
+        to be returned."""
+        return origin_of(httpx.URL(self._base_url))
 
     @property
     def can_sign_in(self) -> bool:
@@ -293,9 +332,7 @@ class ServiceClient:
         query: Mapping[str, Scalar] | None = None,
         body: Mapping[str, Scalar] | None = None,
     ) -> Response:
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-        )
+        request = self._build(rule_name, path=path, query=query, body=body)
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None
@@ -308,8 +345,47 @@ class ServiceClient:
                     self._login, rule_name, path=path, query=query, body=body
                 )
             request.headers.update(self._headers)
-            return await self._read(request)
-        raise ServiceError(self.kind, self.instance, "timed out")
+            response = await self._read(request)
+            gate = self._login
+            if (
+                gate is None
+                or gate.form.ended_answer is None
+                or not gate.form.logs_in_before(rule_name)
+                or not gate.form.ended_answer(response)
+            ):
+                return response
+            # The service answered that the session is no longer good: one new login, and this
+            # read once more. A second such answer is the error, and a pause on logins.
+            await self._renew(gate)
+            request.headers.pop(gate.form.header, None)
+            request.headers.update(self._headers)
+            response = await self._read(request)
+            if gate.form.ended_answer(response):
+                self._forget(gate)
+                self._pause(gate, self._session_key(gate))
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "the session was refused right after a login",
+                    code=reasons.REFUSED,
+                )
+            return response
+        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+
+    def _forget(self, gate: LoginGate) -> None:
+        """End this client's session and the one the process holds for its credential."""
+        key = self._session_key(gate)
+        if key is not None and gate.sessions is not None:
+            gate.sessions.drop(key, only=self._session_value)
+        self._logged_in = False
+
+    async def _renew(self, gate: LoginGate) -> None:
+        """Forget the session and log in again (:meth:`_log_in` still withholds a credential that
+        was rejected and honors a pause)."""
+        self._forget(gate)
+        self._headers.pop(gate.form.header, None)
+        self._session_value = None
+        await self._log_in(gate)
 
     def _with_token(
         self,
@@ -325,16 +401,29 @@ class ServiceClient:
         key = gate.form.body_key
         rule = self._request_list.rule(rule_name)
         if key is None or key not in rule.free_body:
-            return build_request(
-                self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-            )
+            return self._build(rule_name, path=path, query=query, body=body)
+        return self._build(
+            rule_name, path=path, query=query, body={**(body or {}), key: self._token}
+        )
+
+    def _build(
+        self,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+        body: Mapping[str, Scalar] | None = None,
+    ) -> httpx.Request:
+        """The request of ``rule_name``, with the kind's body credential if its rule takes one."""
+        rule = self._request_list.rule(rule_name)
         return build_request(
             self._request_list,
             rule_name,
             self._base_url,
             path=path,
             query=query,
-            body={**(body or {}), key: self._token},
+            body=body,
+            auth=self._body_credentials if rule.auth_body else None,
         )
 
     async def send_each(
@@ -344,18 +433,23 @@ class ServiceClient:
         *,
         path: Mapping[str, ArgValue] | None = None,
         query: Mapping[str, Scalar] | None = None,
+        max_element_chars: int | None = None,
     ) -> None:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
         The array is read as it arrives, one element at a time, so an answer of up to
         :data:`MAX_STREAMED_BYTES` costs the memory of one element and of what ``on_element`` keeps
         (a whole library, read to match a title). An answer that is not one array is a
-        :class:`ServiceError`.
+        :class:`ServiceError`. ``max_element_chars`` raises the longest element read, for an answer
+        whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
+        has the default).
         """
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query
+        request = self._build(rule_name, path=path, query=query)
+        reader = (
+            ArrayReader(on_element)
+            if max_element_chars is None
+            else ArrayReader(on_element, max_element_chars=max_element_chars)
         )
-        reader = ArrayReader(on_element)
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None
@@ -372,9 +466,14 @@ class ServiceClient:
                 malformed = True
             # Raised outside the except block, as every failure here is: no context to carry.
             if malformed:
-                raise ServiceError(self.kind, self.instance, "answer is not a JSON list")
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "answer is not a JSON list",
+                    code=reasons.UNEXPECTED_ANSWER,
+                )
             return
-        raise ServiceError(self.kind, self.instance, "timed out")
+        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
 
     async def _log_in(self, gate: LoginGate) -> None:
         """Log in once, unless this credential's login was rejected before (R1).
@@ -426,27 +525,44 @@ class ServiceClient:
         # answer that is arriving as the deadline fires is still read. No answer by then stores
         # nothing, as a login that times out does.
         answer: Response | ServiceError | None = None
+        offered: list[str] = []
         deadline = anyio.current_effective_deadline() + self._timeout
         with anyio.CancelScope(shield=True, deadline=deadline):
             try:
                 answer = await self._exchange(
                     request,
                     error_body_limit=ANSWER_BODY_BYTES if gate.form.rejected_body else 0,
+                    offered=offered if self._handshake else None,
                 )
             except ServiceError as error:
                 answer = error
         key = self._session_key(gate)
         if answer is None:
             self._pause(gate, key)
-            raise ServiceError(self.kind, self.instance, "timed out")
+            raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
         rejected = False
         reason = "login rejected"
         session: str | Session | None = None
-        if isinstance(answer, ServiceError):
+        # An API that checks the credential before it checks the session id (Transmission) answers
+        # a good one with its refusal and the id: that is the login's answer, and the id is taken.
+        handshake = self._handshake
+        if (
+            isinstance(answer, ServiceError)
+            and handshake is not None
+            and offered
+            and answer.status == handshake.status
+        ):
+            status = answer.status
+            self._take_session_id(offered[0])
+        elif isinstance(answer, ServiceError):
             if answer.status == 403:
                 self._pause(gate, key)
                 raise ServiceError(
-                    self.kind, self.instance, "login refused; the address may be banned", 403
+                    self.kind,
+                    self.instance,
+                    "login refused; the address may be banned",
+                    403,
+                    reasons.REFUSED,
                 )
             form = gate.form
             if answer.status not in form.rejected_statuses:
@@ -458,7 +574,7 @@ class ServiceClient:
                     rejected = True
                 elif (why := form.not_a_refusal(answer.answer_body)) is not None:
                     self._pause(gate, key)
-                    raise ServiceError(self.kind, self.instance, why, status)
+                    raise ServiceError(self.kind, self.instance, why, status, reasons.APP_ERROR)
                 else:
                     rejected, reason = True, form.unrecognized_reason
             else:
@@ -471,7 +587,12 @@ class ServiceClient:
                 rejected, reason = True, refusal.reason
             except LoginAnswerUnexpected:
                 self._pause(gate, key)
-                raise ServiceError(self.kind, self.instance, "unexpected login answer") from None
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "unexpected login answer",
+                    code=reasons.UNEXPECTED_ANSWER,
+                ) from None
             except LoginUnusable as unusable:
                 # The credential was right: nothing is stored, and the reason is the kind's own.
                 self._pause(gate, key)
@@ -480,15 +601,22 @@ class ServiceClient:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(gate.record_rejection)
-            raise ServiceError(self.kind, self.instance, reason, status)
+            raise ServiceError(self.kind, self.instance, reason, status, reasons.REFUSED)
         value = session.value if isinstance(session, Session) else session
         if value is None and gate.form.session_required:
             self._pause(gate, key)
-            raise ServiceError(self.kind, self.instance, "unexpected login answer")
+            raise ServiceError(
+                self.kind, self.instance, "unexpected login answer", code=reasons.UNEXPECTED_ANSWER
+            )
         if value is not None:
             if not _HEADER_VALUE.fullmatch(value) or gate.form.header.lower() in FORBIDDEN_HEADERS:
                 self._pause(gate, key)
-                raise ServiceError(self.kind, self.instance, "unexpected login answer")
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "unexpected login answer",
+                    code=reasons.UNEXPECTED_ANSWER,
+                )
             self._session_value = value
             if gate.form.body_key is None:
                 self._headers[gate.form.header] = value
@@ -526,15 +654,50 @@ class ServiceClient:
     async def _read(self, request: httpx.Request, *, reader: ArrayReader | None = None) -> Response:
         """A read after the login: one the service refuses as no longer logged in ends the session
         (the next call logs in), and is not sent again."""
+        offered: list[str] = []
         try:
+            try:
+                return await self._exchange(
+                    request, reader=reader, offered=offered if self._handshake else None
+                )
+            except ServiceError:
+                handshake = self._handshake
+                if not (handshake and offered):
+                    raise
+            # The service offered a session id: it is sent with this request again, once, and
+            # with every later one. A second refusal is the error it is.
+            self._take_session_id(offered[0])
+            request.headers[handshake.header] = offered[0]
             return await self._exchange(request, reader=reader)
         except ServiceError as error:
             gate = self._login
+            if (
+                gate is not None
+                and self._handshake is not None
+                and self._logged_in
+                and error.status in gate.form.rejected_statuses
+            ):
+                # A service whose login is answered by its session id (Transmission) checks the
+                # credential on every request: this refusal of a read is a rejection the login
+                # could not see, so it is stored and the credential is not sent again (R1).
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(gate.record_rejection)
             if gate is not None and error.status in gate.form.ended_statuses:
                 key = self._session_key(gate)
                 if key is not None and gate.sessions is not None:
-                    gate.sessions.drop(key)
+                    gate.sessions.drop(key, only=self._session_value)
             raise
+
+    def _take_session_id(self, value: str) -> None:
+        """Send ``value``, the session id the service offered, with every later request, and hold
+        it so that it is masked in every text."""
+        handshake = self._handshake
+        if handshake is None:
+            raise ValueError("no session id is offered without a handshake")
+        self._headers[handshake.header] = value
+        self._session_value = value
+        if self._sessions is not None:
+            self._sessions.hold(value)
 
     @staticmethod
     async def _first_bytes(response: httpx.Response, limit: int) -> bytes:
@@ -555,6 +718,7 @@ class ServiceClient:
         *,
         reader: ArrayReader | None = None,
         error_body_limit: int = 0,
+        offered: list[str] | None = None,
     ) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
@@ -567,16 +731,37 @@ class ServiceClient:
         except httpx.HTTPError:
             failure = "unreachable"
         if response is None:
-            raise ServiceError(self.kind, self.instance, failure or "unreachable")
+            raise ServiceError(
+                self.kind,
+                self.instance,
+                failure or "unreachable",
+                code=reasons.TIMED_OUT if failure == "timed out" else reasons.UNREACHABLE,
+            )
         try:
             if 300 <= response.status_code < 400:
                 raise ServiceError(
-                    self.kind, self.instance, "redirect refused", response.status_code
+                    self.kind,
+                    self.instance,
+                    "redirect refused",
+                    response.status_code,
+                    reasons.UNEXPECTED_ANSWER,
                 )
             if response.status_code >= 400:
                 failed = ServiceError(
-                    self.kind, self.instance, "request failed", response.status_code
+                    self.kind,
+                    self.instance,
+                    "request failed",
+                    response.status_code,
+                    reasons.for_status(response.status_code),
                 )
+                handshake = self._handshake
+                if (
+                    offered is not None
+                    and handshake is not None
+                    and response.status_code == handshake.status
+                    and (value := handshake.offered(response.headers)) is not None
+                ):
+                    offered.append(value)
                 if error_body_limit > 0:
                     failed.answer_body = await self._first_bytes(response, error_body_limit)
                 raise failed
@@ -586,6 +771,7 @@ class ServiceClient:
             content = bytearray()
             size = 0
             interrupted = False
+            late = False
             try:
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
@@ -595,10 +781,17 @@ class ServiceClient:
                         content.extend(chunk)
                     else:
                         reader.feed(chunk)
+            except httpx.TimeoutException:
+                interrupted = late = True
             except httpx.HTTPError:
                 interrupted = True
             if interrupted:
-                raise ServiceError(self.kind, self.instance, "response interrupted")
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "response interrupted",
+                    code=reasons.TIMED_OUT if late else reasons.UNREACHABLE,
+                )
             if size > limit:
                 raise ResponseTooLarge(self.kind, self.instance, "response too large")
             return Response(response.status_code, bytes(content), response.headers)
