@@ -503,8 +503,9 @@ async def test_the_queue_in_its_own_order_with_each_job_in_full() -> None:
     assert first.model_dump() == {
         "id": 11, "download": None, "name": fenced("job.name", "Show.S01E01.1080p"), "kind": "NZB",
         "category": fenced("job.category", "tv"), "state": "DOWNLOADING",
-        "state_meaning": "Being downloaded.", "priority": "high", "size_bytes": 6_000_000_000,
-        "left_bytes": 2_000_000_000, "progress_percent": 66.7, "health_percent": 99.6,
+        "state_meaning": "Being downloaded.", "standing": "downloading", "priority": "high",
+        "size_bytes": 6_000_000_000, "left_bytes": 2_000_000_000, "progress_percent": 66.7,
+        "health_percent": 99.6,
         "failed_articles": 5, "activity": None,
     }  # fmt: skip
     assert paused.state == "PAUSED"
@@ -1557,3 +1558,124 @@ async def test_the_context_holds_only_the_rules_a_tool_names() -> None:
                 await client.send(other)
     finally:
         await client.aclose()
+
+
+# --- why the queue does not move, and where each job stands (#531) -----------------------------
+
+
+async def test_a_queue_that_moves_says_nothing() -> None:
+    output = await run("nzbget_queue")
+    assert output.not_moving_because == []
+    assert output.resume_at is None
+    assert "Not moving" not in output.text()
+
+
+@pytest.mark.parametrize(
+    ("status", "why", "resumes"),
+    [
+        ({"DownloadPaused": True}, ["paused"], False),
+        ({"DownloadPaused": True, "ResumeTime": NOW + 600}, ["paused_for_a_time"], True),
+        ({"QuotaReached": True}, ["quota_used_up"], False),
+        ({"DownloadPaused": True, "QuotaReached": True}, ["paused", "quota_used_up"], False),
+        ({**sized("FreeDiskSpace", 0)}, ["no_space_left"], False),
+        ({"DownloadLimit": 5_000}, ["speed_limit_near_zero"], False),
+        ({"DownloadLimit": 10_240}, [], False),
+        ({"NewsServers": []}, ["no_news_server_on"], False),
+        ({"NewsServers": [{"ID": 1, "Active": False}]}, ["no_news_server_on"], False),
+        ({"NewsServers": [{"ID": 1, "Active": True}]}, [], False),
+    ],
+)
+async def test_the_queue_says_what_nzbget_states_as_the_reason(
+    status: dict[str, Any], why: list[str], resumes: bool
+) -> None:
+    output = await run("nzbget_queue", results={"status": {**STATUS, **status}})
+    assert output.not_moving_because == why
+    assert (output.resume_at is not None) == resumes
+    assert ("Not moving" in output.text()) == bool(why)
+
+
+async def test_nothing_is_said_about_space_or_servers_for_an_empty_queue() -> None:
+    results = {
+        "listgroups": [],
+        "status": {**STATUS, "NewsServers": [], **sized("FreeDiskSpace", 0)},
+    }
+    output = await run("nzbget_queue", results=results)
+    assert output.not_moving_because == []
+
+
+async def test_the_queue_reads_the_status_once_more_and_no_more() -> None:
+    calls: list[str] = []
+    inner = server({**RESULTS})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content)["method"])
+        return inner(request)  # type: ignore[no-any-return]
+
+    await run("nzbget_queue", handler=handler)
+    assert sorted(calls) == ["listgroups", "status"]
+
+
+@pytest.mark.parametrize(
+    ("state", "word"),
+    [
+        ("QUEUED", "queued"),
+        ("PAUSED", "paused"),
+        ("DOWNLOADING", "downloading"),
+        ("FETCHING", "waiting"),
+        ("PP_QUEUED", "queued"),
+        ("LOADING_PARS", "checking"),
+        ("VERIFYING_SOURCES", "checking"),
+        ("VERIFYING_REPAIRED", "checking"),
+        ("RENAMING", "checking"),
+        ("REPAIRING", "repairing"),
+        ("UNPACKING", "unpacking"),
+        ("POST_UNPACK_RENAMING", "unpacking"),
+        ("MOVING", "moving"),
+        ("EXECUTING_SCRIPT", None),
+        ("PP_FINISHED", None),
+    ],
+)
+async def test_a_job_stands_in_the_words_every_download_client_shares(
+    state: str, word: str | None
+) -> None:
+    output = await run("nzbget_queue", results={"listgroups": [group(1, "Job", state)]})
+    assert output.items[0].standing == word
+    assert output.items[0].state == state
+
+
+# --- what the reasons never say (#531, the review) ----------------------------------------------
+
+
+async def test_a_disk_of_size_zero_is_one_nzbget_could_not_read() -> None:
+    unread = {**STATUS, **sized("FreeDiskSpace", 0), **sized("TotalDiskSpace", 0)}
+    output = await run("nzbget_queue", results={"status": unread})
+    assert "no_space_left" not in output.not_moving_because
+
+
+async def test_an_empty_queue_says_no_reason_whatever_the_state() -> None:
+    results = {"listgroups": [], "status": {**STATUS, "DownloadPaused": True, "QuotaReached": True}}
+    output = await run("nzbget_queue", results=results)
+    assert output.not_moving_because == []
+    assert output.not_moving_unchecked == []
+    assert output.resume_at is None
+
+
+async def test_a_failing_status_leaves_the_queue_and_says_what_is_not_known() -> None:
+    inner = server({**RESULTS})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["method"] == "status":
+            return httpx.Response(500, text="boom")
+        return inner(request)  # type: ignore[no-any-return]
+
+    output = await run("nzbget_queue", handler=handler)
+    assert output.returned == output.total == 4
+    assert output.not_moving_because == []
+    assert "paused" in output.not_moving_unchecked
+    assert "news_servers_blocked" not in output.not_moving_unchecked  # it is never said
+    assert "Not known" in output.text()
+
+
+async def test_nzbget_never_says_that_news_servers_are_blocked() -> None:
+    output = await run("nzbget_queue", results={"status": {**STATUS, "NewsServers": []}})
+    assert "news_servers_blocked" not in output.not_moving_because

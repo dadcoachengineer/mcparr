@@ -63,6 +63,7 @@ from pydantic import Field
 
 from mcparr import download_code
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     DownloadInput,
@@ -661,11 +662,34 @@ class QueueInput(OffsetInput):
     )
 
 
+# SABnzbd's own word for a job (``status``, in English whatever the interface's language) and the
+# shared word for where it stands (:mod:`mcparr.kinds.standing`). ``Fetching`` is a job downloading
+# extra par2 files (``constants.py``, 3.7.2 and 5.2.0), which is data coming in; ``Grabbing`` is
+# getting the NZB from a site, and a job with a delay left (``Propagating``) is waiting. A word not
+# here has no shared one.
+STANDING: Final[dict[str, words.Standing]] = {
+    "downloading": "downloading",
+    "paused": "paused",
+    "queued": "queued",
+    "fetching": "downloading",
+    "grabbing": "waiting",
+    "propagating": "waiting",
+    "checking": "checking",
+    "quickcheck": "checking",
+    "verifying": "checking",
+    "repairing": "repairing",
+    "extracting": "unpacking",
+    "moving": "moving",
+    "failed": "failed",
+}
+
+
 class QueueJob(ToolItem):
     download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
-    state: str | None
+    state: str | None = Field(description="SABnzbd's own word for the job's status")
+    standing: words.Standing | None = Field(description=words.STANDING_DESCRIPTION)
     priority: str | None
     size_bytes: int | None
     left_bytes: int | None
@@ -686,11 +710,16 @@ class Queue(ToolOutput):
     returned: int
     truncated: bool
     items: list[QueueJob]
+    not_moving_because: list[words.Why] = Field(description=words.WHY_DESCRIPTION)
+    not_moving_unchecked: list[words.Why] = Field(description=words.UNCHECKED_DESCRIPTION)
+    resumes_in_seconds: int | None = Field(description="Left of a timed pause, where there is one")
     note: str | None = None
 
     def text(self) -> str:
         of = f" of {self.total}" if self.total is not None else ""
         lines = [f"{KIND} {self.instance}: {self.returned}{of} queued jobs"]
+        if (why := words.sentence(self.not_moving_because, self.not_moving_unchecked)) is not None:
+            lines.append(why)
         if self.note is not None:
             lines.append(self.note)
         for job in self.items:
@@ -750,6 +779,7 @@ def _job(item: dict[str, Any], declared: masker.Declared | None, ids: JobIds) ->
         name=_field("job.name", name, declared) if name else None,
         category=_field("job.category", item.get("cat"), declared),
         state=word(item.get("status")),
+        standing=words.from_state(item.get("status"), STANDING),
         priority=word(item.get("priority")),
         size_bytes=size if size is not None else _size(item.get("size")),
         left_bytes=left if left is not None else _size(item.get("sizeleft")),
@@ -798,8 +828,9 @@ async def _with_download(
     key: str,
     body: Mapping[str, str | int],
     wanted: str,
-) -> list[dict[str, Any]]:
-    """The jobs of a list that have the download code ``wanted``. A code can't be turned back into
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The jobs of a list that have the download code ``wanted``, and the last page read (its
+    head says whether SABnzbd is paused, and the rest). A code can't be turned back into
     a job id, so the list is read in its own order (a history is newest first), :data:`SCAN_PAGE`
     jobs at a time, and the search ends with the page that holds the job. A job not found within
     :data:`MAX_SCAN_JOBS` jobs is refused as too far back to look for, and not found."""
@@ -810,16 +841,66 @@ async def _with_download(
         )
         page = _slots(section)
         if found := [j for j in page if download_code.is_for(wanted, j.get("nzo_id"))]:
-            return found
+            return found, section
         total = _count(section.get("noofslots"))
         start += SCAN_PAGE
         if len(page) < SCAN_PAGE or (total is not None and start >= total):
-            return []
+            return [], section
         if start >= MAX_SCAN_JOBS:
             raise TooLarge(
                 f"{KIND} instance {instance!r}: the download was not among the first "
                 f"{MAX_SCAN_JOBS} jobs, which is as far as a search by a download code looks"
             )
+
+
+def _not_moving(
+    head: dict[str, Any], servers: list[dict[str, Any]] | None, servers_failed: bool = False
+) -> tuple[list[words.Why], int | None, list[words.Why]]:
+    """Why the whole queue does not move, from the queue's head (and ``servers``, ``fullstatus``'s
+    list, read only where nothing else explains a queue that has jobs and no speed), each a fact
+    SABnzbd states; the seconds left of a timed pause; and the reasons that could not be checked
+    because the read of the servers failed. SABnzbd does not say whether a pause is the schedule's
+    or a person's, so that is ``paused`` and no more. A queue with no job in it has no reason.
+    ``serveractive`` is False only for a server SABnzbd has blocked (``Server.deactivate``, after
+    a failure, until a timer ends), and is True for one with nothing to do; ``servererror`` is
+    set at a failure and not cleared, so it says nothing about now and is never read."""
+    reasons: list[words.Why] = []
+    unchecked: list[words.Why] = ["no_news_server_on", "news_servers_blocked"]
+    if (_count(head.get("noofslots")) or 0) == 0:
+        return [], None, []
+    paused = marked(head.get("paused"))
+    timer = _timer(head.get("pause_int"))
+    have_quota = marked(head.get("have_quota"))
+    quota_spent = bool(have_quota) and _quota_left(head.get("left_quota")) == 0
+    if paused:
+        reasons.append("paused_for_a_time" if timer is not None else "paused")
+    if quota_spent:
+        reasons.append("quota_used_up")
+    working = _count(head.get("noofslots_total"))
+    # Free 0 of a disk of size 0 is what SABnzbd gives where it could not read the disk.
+    disk = _scaled(head.get("diskspacetotal1"), _GIB)
+    if working and disk and _scaled(head.get("diskspace1"), _GIB) == 0:
+        reasons.append("no_space_left")
+    limit = _count(head.get("speedlimit_abs"))
+    if limit is not None and 0 < limit < words.NEAR_ZERO:
+        reasons.append("speed_limit_near_zero")
+    if servers is not None:
+        if not servers:
+            reasons.append("no_news_server_on")
+        elif not any(marked(s.get("serveractive")) for s in servers):
+            reasons.append("news_servers_blocked")
+    return reasons, timer if paused else None, unchecked if servers_failed else []
+
+
+def _servers_needed(head: dict[str, Any]) -> bool:
+    """Whether the news servers are asked about: jobs are waiting, nothing is paused, the quota
+    is not used up, and nothing is coming in. One more read, and only then."""
+    if marked(head.get("paused")) or (_count(head.get("noofslots_total")) or 0) == 0:
+        return False
+    if marked(head.get("have_quota")) and _quota_left(head.get("left_quota")) == 0:
+        return False
+    speed = _scaled(head.get("kbpersec"), 1024)
+    return speed == 0
 
 
 async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
@@ -830,13 +911,22 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         body["cat"] = arguments.category
     client = context.client(instance)
     matched: list[dict[str, Any]] | None = None
+    servers: list[dict[str, Any]] | None = None
+    servers_failed = False
     try:
         if arguments.download is None:
             section = await _section(client, "queue", instance, "queue", body)
         else:
-            matched = await _with_download(
+            matched, section = await _with_download(
                 client, "queue", instance, "queue", body, arguments.download
             )
+        if _servers_needed(section):
+            # The queue is the answer: a failure of this one read leaves out the reasons that need
+            # it, and says so.
+            try:
+                servers = _status_servers(await _section(client, "fullstatus", instance, "status"))
+            except (ToolError, ServiceError):
+                servers_failed = True
     finally:
         await client.aclose()
     if matched is None:
@@ -847,12 +937,16 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         total = len(matched)
     _category_asked(items, "cat", arguments.category, instance)
     projected, note = await masking(POOL, _queue_project, items, arguments.limit)
+    reasons, resumes, unchecked = _not_moving(section, servers, servers_failed)
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
         truncated=len(items) > arguments.limit,
         items=projected,
+        not_moving_because=reasons,
+        not_moving_unchecked=unchecked,
+        resumes_in_seconds=resumes,
         note=note,
     )
 
@@ -1008,7 +1102,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         if arguments.download is None:
             section = await _section(client, "history", instance, "history", body)
         else:
-            matched = await _with_download(
+            matched, _ = await _with_download(
                 client, "history", instance, "history", body, arguments.download
             )
     finally:
@@ -1079,7 +1173,11 @@ class Transfer(ToolOutput):
     post_processing_jobs: int | None = Field(description="Jobs in post-processing, when asked")
     download_speed: int | None = Field(description="Bytes per second")
     download_limit: int | None = Field(description="Bytes per second; null when no limit is set")
-    queued_jobs: int | None
+    queued_jobs: int | None = Field(
+        description="Jobs SABnzbd is working through: paused jobs and jobs being checked are not "
+        "counted (read in 3.7.2, 4.5.3 and 5.2.0), so it can be smaller than the `total` of "
+        "sabnzbd_queue, which counts every job"
+    )
     queue_size_bytes: int | None
     queue_left_bytes: int | None
     eta_seconds: int | None
@@ -1553,19 +1651,28 @@ TOOLS: Final = (
         description=(
             "SABnzbd's download queue in its own order: a `download` code (the same code "
             "as the arrs' queue and a client's list give for this download; `download` as an "
-            "argument lists that one job, with its total), name, category, state, priority, "
+            "argument lists that one job, with its total), name, category, state (SABnzbd's own "
+            "word) and standing (the same words as the other download clients), priority, "
             "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
             "added and its labels. " + _PAGE_NOTE + " Never a job's password or script, or its id: "
             "the code stands for it, in a name or a message too. A job whose id is shorter than "
             "16 characters has no code (SABnzbd's own are longer), and two such jobs of one name "
             "can be told apart only by their place in the list. A job "
-            "name is cut before any link or {{password}} in it."
+            "name is cut before any link or {{password}} in it. `not_moving_because` says why the "
+            "whole queue does not move where SABnzbd states it: paused, paused for a time (with "
+            "`resumes_in_seconds`), quota used up, no free space, a speed limit under 10 KiB/s, "
+            "and, only when jobs wait with no speed and nothing else explains it, one more read "
+            "of the news servers: none switched on, or none accepting a connection. SABnzbd does "
+            "not say whether a pause is a schedule's or a person's. Empty means SABnzbd states "
+            "no reason, not that the queue moves. `total` counts every job, paused ones too, "
+            "and sabnzbd_transfer's `queued_jobs` does not count paused jobs or jobs being "
+            "checked, so it can be smaller."
         ),
         service=KIND,
         input_model=QueueInput,
         output_model=Queue,
         run=queue,
-        requests=("queue",),
+        requests=("queue", "fullstatus"),
     ),
     ToolSpec(
         name="sabnzbd_history",
@@ -1598,7 +1705,9 @@ TOOLS: Final = (
             "post-processing, and a resume does not end that wait), speed and limit, queue size "
             "and time left, free space of the download and complete folders, quota, warnings "
             "kept and each news server's traffic and article counts, the name hidden. A server's "
-            "number is its place in this list only, not the one of sabnzbd_status."
+            "number is its place in this list only, not the one of sabnzbd_status. `queued_jobs` "
+            "does not count paused jobs or jobs being checked, so it can be smaller than the "
+            "`total` of sabnzbd_queue, which counts every job."
         ),
         service=KIND,
         input_model=InstanceInput,
