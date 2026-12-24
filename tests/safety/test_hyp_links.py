@@ -242,3 +242,32 @@ def test_an_encoded_ipv6_host_after_a_hidden_user_name_is_a_host() -> None:
         "[REDACTED-USER-1]@%5B2001%3Adb8%3A%3A1%5D%2Fget.php%3Fusername%3Dbgbgq%26password%3Dx"
     )
     assert "bgbgq" not in found, found
+
+
+def test_a_name_that_is_no_secret_is_read_up_to_six_times_and_hidden_past_that() -> None:
+    """``_MOST_DECODED``: ``page`` written with its first letter percent-encoded 1 to 6 times is
+    read, and so is no secret and its value stays; 7 times or more it is not read and the value is
+    hidden. One level more or less would move this line."""
+
+    def name(times: int) -> str:
+        return "%" + "25" * (times - 1) + f"{ord('p'):02x}" + "age"
+
+    for times in range(1, 11):
+        line = f"http://tv.example/get.php?{name(times)}=2&sort=asc"
+        found = redact(line)
+        if times <= 6:
+            assert found == line, (times, found)
+        else:
+            assert "[REDACTED]" in found, (times, found)
+            assert "=2&" not in found, (times, found)
+
+
+@pytest.mark.parametrize("local", ["bob", "j.smith", "Name_1", "a-b"])
+def test_a_mail_before_a_path_is_no_host_and_a_hidden_user_before_it_is(local: str) -> None:
+    """The ``@`` rule of ``_ANY_LINK``: ``bob@/download/1/KEY`` is not read as a link (the text is
+    left as it is), while the same path after a marker and an ``@`` is."""
+    key = "bbbbq3z9z3j3g9z3"
+    text = f"{local}@/download/1/{key}"
+    assert redact(text) == text
+    marked = f"[REDACTED-USER-1]@/download/1/{key}"
+    assert key not in redact(marked)
