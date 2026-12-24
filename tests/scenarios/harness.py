@@ -9,7 +9,8 @@ list, the masking and the text are the real ones.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,7 @@ class Stack:
     sent: list[httpx.Request] = field(default_factory=list)
     # By host: what to do instead of answering from the world.
     broken: dict[str, Misbehaviour] = field(default_factory=dict)
+    _open: Client | None = field(default=None, repr=False)
 
     @classmethod
     def build(cls, tmp_path: Path, world: World, apps: Mapping[str, App] | None = None) -> Stack:
@@ -121,13 +123,29 @@ class Stack:
             raise httpx.ConnectError("connection refused", request=request)
         return server(request)
 
-    async def call(self, tool: str, **arguments: Any) -> Reply:
-        async with Client(
+    def _client(self) -> Client:
+        return Client(
             self.service.server,
             mode="legacy",
             client_info=types.Implementation(name="scenario", version="1"),
-        ) as client:
-            result = await client.call_tool(tool, arguments)
+        )
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[Stack]:
+        """Keep one client open for many calls, as a real assistant does (and faster)."""
+        async with self._client() as client:
+            self._open = client
+            try:
+                yield self
+            finally:
+                self._open = None
+
+    async def call(self, tool: str, **arguments: Any) -> Reply:
+        if self._open is not None:
+            result = await self._open.call_tool(tool, arguments)
+        else:
+            async with self._client() as client:
+                result = await client.call_tool(tool, arguments)
         text = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
         return Reply(tool, arguments, bool(result.is_error), text, result.structured_content or {})
 

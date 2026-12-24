@@ -738,7 +738,12 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
             )
         kind = params.get("media_type", "movie")
         rows = [r for r in rows if r["media_type"] == kind]
-        return ok({"data": rows, "meta": {"nextCursor": None, "pageSize": 100}})
+        size = int(params.get("pageSize", "25"))
+        start = int((params.get("cursor") or "c0")[1:])
+        nxt = f"c{start + size}" if start + size < len(rows) else None
+        return ok(
+            {"data": rows[start : start + size], "meta": {"nextCursor": nxt, "pageSize": size}}
+        )
 
     return route(
         request,
