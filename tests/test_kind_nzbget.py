@@ -1095,6 +1095,39 @@ async def test_a_key_hidden_from_a_word_is_hidden_in_a_line_with_no_link_in_any_
     assert "Later" in dumped(output)
 
 
+async def test_a_key_hidden_from_a_word_is_declared_for_a_line_the_masker_would_miss() -> None:
+    """A fixed key (mixed case and digits, 20 characters) that the masker's own shapes let through
+    where it stands in a job's name: it is hidden there only because the first line gave it."""
+    key = "rCGIZEG8pSH4487q7J58"
+    name_line = line(2, "WARNING", f"Queueing idx_rss_{key}_get.nzb for post-processing")
+    alone = await run("nzbget_messages", results={"log": [name_line]})
+    assert key.lower() in dumped(alone).lower()  # nothing to declare from: it shows
+    both = [
+        line(1, "ERROR", f"Gizmo exploded while frobnicating indexer/rss/{key}/get.nzb"),
+        name_line,
+    ]
+    output = await run("nzbget_messages", results={"log": both})
+    assert key.lower() not in dumped(output).lower()
+    assert "Queueing" in dumped(output)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/downloads/rCGIZEG8pSH4487q7J58/file?x=1",
+        "/downloads/inter/rCGIZEG8pSH4487q7J58;v2/a%2Fb",
+        "\\\\server\\share\\rCGIZEG8pSH4487q7J58",
+        "~/rCGIZEG8pSH4487q7J58/x?y",
+        "./rCGIZEG8pSH4487q7J58/x?y=z",
+        "../rCGIZEG8pSH4487q7J58/x",
+        "C:/Downloads/rCGIZEG8pSH4487q7J58/x?y",
+        "D:\\Media\\rCGIZEG8pSH4487q7J58\\x",
+    ],
+)
+def test_a_path_is_left_as_it_is_whatever_it_holds(path: str) -> None:
+    assert nz._scrub(f"Moving {path} now") == f"Moving {path} now"
+
+
 async def test_a_key_in_a_link_is_hidden_in_a_line_with_no_link_in_any_case() -> None:
     """The key reads as words, so no shape of a key hides it: only its being declared does."""
     quiet = "hunterhunterhunter99"
