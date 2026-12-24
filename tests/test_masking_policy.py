@@ -370,13 +370,16 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
 
 def returns_free_text(module: str) -> bool:
     """Whether the kind's module calls the shared ``text()`` or ``message()`` (or its own wrapper
-    ``_text``): a function call, not a ``.text()`` method of a result."""
-    tree = ast.parse(inspect.getsource(sys.modules[module]))
+    ``_text``): a function call, not a ``.text()`` method of a result. A kind built on the module
+    Jellyfin and Emby share (``mediabrowser``) is read with that module's source."""
+    source = inspect.getsource(sys.modules[module])
+    if "import mediabrowser" in source:
+        source += inspect.getsource(sys.modules["mcparr.kinds.mediabrowser"])
     return any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id in {"text", "message", "_text"}
-        for node in ast.walk(tree)
+        for node in ast.walk(ast.parse(source))
     ) or any(
         # A torrent client's names, categories and hosts are made by the code the clients share.
         isinstance(node, ast.ImportFrom)
@@ -384,7 +387,7 @@ def returns_free_text(module: str) -> bool:
             node.module == "mcparr.kinds.torrents"
             or (node.module == "mcparr.kinds" and any(a.name == "torrents" for a in node.names))
         )
-        for node in ast.walk(tree)
+        for node in ast.walk(ast.parse(source))
     )
 
 
@@ -403,7 +406,7 @@ def test_the_kinds_only_some_services_have() -> None:
         for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
     }
     assert having[V.IRC_NICK] == {"autobrr"}
-    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "tracearr", "seerr"}
+    assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
         "recyclarr", "openaudible",
@@ -415,7 +418,8 @@ def test_the_kinds_only_some_services_have() -> None:
 
 DOC_NAMES = {
     "Sonarr": "sonarr", "Radarr": "radarr", "Prowlarr": "prowlarr", "Bazarr": "bazarr",
-    "Plex": "plex", "Tautulli": "tautulli", "Seerr": "seerr", "qBittorrent": "qbittorrent",
+    "Plex": "plex", "Jellyfin": "jellyfin", "Emby": "emby", "Tautulli": "tautulli",
+    "Seerr": "seerr", "qBittorrent": "qbittorrent",
     "autobrr": "autobrr", "Tdarr": "tdarr", "Calibre-Web": "calibreweb", "Docker": "docker",
     "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
