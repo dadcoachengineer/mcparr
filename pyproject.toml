@@ -33,6 +33,7 @@ Repository = "https://github.com/dadcoachengineer/mcparr"
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.100",
     "mypy>=1.13",
     "pytest>=8.3",
     "pytest-cov>=6.0",
@@ -74,7 +75,14 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["mcparr", "check_hygiene", "sync_counts", "settle_merge", "compare_changes"]
+known-first-party = [
+    "mcparr",
+    "check_hygiene",
+    "sync_counts",
+    "settle_merge",
+    "compare_changes",
+    "break_changed_lines",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S603"]  # fake credentials, sys.executable subprocesses
