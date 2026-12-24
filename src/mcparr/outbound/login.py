@@ -85,6 +85,11 @@ class LoginForm:
     kept in memory (:class:`SessionCache`) and used until it is near its end, so a login is not
     sent for each call. ``ended_statuses`` are the statuses of a read that mean the session is no
     longer good: it is forgotten, and the next call logs in (the read is not sent again).
+    ``ended_answer``, if given, is asked of the answer to a read that succeeded (HTTP 200) and says
+    whether it is the service's way of saying the session is no longer good (Deluge's
+    ``error.code`` 1): the session is forgotten, one login is sent, and the read is sent again once.
+    A second such answer is an error, and no login is sent again for ``backoff_seconds``, so a
+    service that refuses every session cannot make a login for every call.
     ``rejected_body``, if given, is asked of the first bytes of an error answer whose status is in
     ``checked_statuses`` (a subset of ``rejected_statuses``; any other status there is a rejection
     whatever the body). Where it says yes the credential is rejected, as the service's own answer
@@ -113,6 +118,7 @@ class LoginForm:
     body_key: str | None = None
     header: str = "Cookie"
     ended_statuses: frozenset[int] = frozenset()
+    ended_answer: Callable[[Response], bool] | None = None
     session_required: bool = False
     backoff_seconds: float = 0.0
 
