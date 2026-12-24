@@ -115,6 +115,22 @@ def test_plain_text_messages() -> None:
     )
 
 
+def test_a_failed_calls_reason_is_one_more_field_and_no_other_record_has_it() -> None:
+    # #421: added without moving a field a reader already has.
+    failed = ActivityEntry(WHEN, "c", "t", None, "{}", "error", 12, 0, reason="timed out")
+    data = body(record(activity_entry(ActivityRecord(1, failed)), dest(), "h"))
+    assert data["reason"] == "timed out"
+    kept = ActivityEntry(WHEN, "c", "t", None, "{}", "ok", 12, 0)
+    assert "reason" not in body(record(activity_entry(ActivityRecord(1, kept)), dest(), "h"))
+    text = record(activity_entry(ActivityRecord(1, failed)), dest(message="text"), "h").decode()
+    assert text.endswith(
+        " - tool call tool=t outcome=error client=c instance=- duration_ms=12 result_bytes=0"
+        ' reason="timed out" arguments={}'
+    )
+    text = record(activity_entry(ActivityRecord(1, kept)), dest(message="text"), "h").decode()
+    assert " reason=" not in text
+
+
 def _pairs(text: str) -> list[tuple[str, str]]:
     """The key=value pairs of a text activity record, read as logfmt reads them, from its start up
     to the arguments, which run to the end of the line."""

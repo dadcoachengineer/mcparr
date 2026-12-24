@@ -129,10 +129,11 @@ test.describe("lookup", () => {
               transport: "http",
               address: null,
               masking_shown: null,
+              reason: null,
             },
           ],
           next_before: null,
-          values: { tool: ["stack_find"], instance: [], outcome: ["ok"] },
+          values: { tool: ["stack_find"], instance: [], outcome: ["ok"], reason: [] },
         }),
       });
     });

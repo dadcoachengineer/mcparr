@@ -61,7 +61,7 @@ from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import KindMasking, capabilities, resolve
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
-from mcparr.safety.redact import holding_also
+from mcparr.safety.redact import holding_also, without_held
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -487,6 +487,7 @@ async def _activity(request: Request, state: WebState) -> Response:
                     "transport": r.entry.transport,
                     "address": r.entry.address,
                     "masking_shown": r.entry.masking_shown,
+                    "reason": r.entry.reason,
                 }
                 for r in records
             ],
@@ -1091,10 +1092,19 @@ async def _test_instance(request: Request, state: WebState) -> Response:
                 state.login_locks,
                 retry_login=retry_mark,
             )
+            # What the app answered is hidden of the values held now, as of the Test's own: a
+            # session id the app gave in this very answer is held from the moment it is kept.
+            result = dataclasses.replace(
+                result,
+                version=None if result.version is None else without_held(result.version),
+                detail=None if result.detail is None else without_held(result.detail),
+            )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.
+            # The word Activity records for the same failures (mcparr.reasons), then the page's.
+            why = f" [{result.reason}]" if result.reason else ""
             reason = f" ({mask_for_log(result.detail)})" if result.detail else ""
-            _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
+            _log.info("instance %s tested: %s%s%s", plan.instance.name, result.state, why, reason)
     finally:
         state.test_slots.release()
     return JSONResponse(
@@ -1102,6 +1112,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             "state": result.state,
             "version": result.version,
             "detail": result.detail,
+            "reason": result.reason,
             "login_withheld": inst.login_withheld(ws, plan, values),
         }
     )
