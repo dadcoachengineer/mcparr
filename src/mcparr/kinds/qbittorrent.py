@@ -86,7 +86,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient
-from mcparr.outbound.login import LoginForm, LoginRejected
+from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import Budget
@@ -141,6 +141,11 @@ def _session(response: Response) -> str | None:
         value = rest.split(";", 1)[0]
         if _COOKIE_NAME.fullmatch(name.strip()) and _COOKIE_VALUE.fullmatch(value):
             return f"{name.strip()}={value}"
+    # No session cookie: qBittorrent's own word ("Ok.") or its empty answer, when it asks for no
+    # login from this address. Any other answer (a proxy's page, with HTTP 200) is not qBittorrent's
+    # and is no acceptance (#515).
+    if response.content.strip() not in (b"Ok.", b""):
+        raise LoginAnswerUnexpected
     return None
 
 

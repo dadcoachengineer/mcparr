@@ -287,6 +287,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | --- | --- |
 | `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
 | `timed out` | The app, or the whole call, took longer than MCParr waits. |
+| `waited` | The call waited for another instance with the same login, whose login was not answered, and its own time ran out first. This app was not asked. |
 | `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
 | `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
 | `unknown instance` | The call named an instance that doesn't exist or is switched off. |

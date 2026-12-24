@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Instances with the same login no longer hold each other up
+  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
+  login, a later call to that app does not wait for a login to another app that shares the
+  credential, since a ban belongs to one app. The acceptance is kept in memory for the credential
+  and the app's address, and ends with a rejection, a changed credential or a restart. Until it is
+  known, calls still wait their turn, so a wrong login is sent once. A call whose time runs out
+  while it waits now ends as `waited` (`waited for another instance with the same login (<name>),
+  which hasn't answered`), a new reason, and not as `timed out`. `stack_health` says the same
+  for an app it did not get to ask. An accepted app keeps its login pause and a lease for itself.
+  qBittorrent's login counts as accepted only with a session or its own word, not a proxy's page.
 - **A held user name no longer hides MCParr's own words
   ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
   `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
