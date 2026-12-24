@@ -13,6 +13,7 @@ from mcparr.tools.registry import (
     MAX_MEMORY_KEY,
     MAX_MEMORY_ROWS,
     MAX_MEMORY_VALUE,
+    TooLarge,
     ToolError,
     ToolMemory,
 )
@@ -50,7 +51,7 @@ class DatabaseMemory(ToolMemory):
             except (TypeError, ValueError, RecursionError) as error:
                 raise ToolError("a value to keep is not JSON") from error
             if not 0 < len(key) <= MAX_MEMORY_KEY or len(text.encode()) > MAX_MEMORY_VALUE:
-                raise ToolError("a value to keep is too large")
+                raise TooLarge("a value to keep is too large")
             encoded[key] = text
         if not encoded:
             return
@@ -62,7 +63,7 @@ class DatabaseMemory(ToolMemory):
         except DatabaseError as error:
             raise ToolError(f"MCParr's database could not be written: {error}") from None
         if not kept:
-            raise ToolError(f"{self._instance}: MCParr keeps no more for this instance")
+            raise TooLarge(f"{self._instance}: MCParr keeps no more for this instance")
 
     async def forget(self, keys: Collection[str]) -> None:
         if not keys:

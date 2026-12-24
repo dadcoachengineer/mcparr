@@ -11,7 +11,7 @@ from typing import Final, Literal
 
 import anyio
 
-from mcparr import __version__
+from mcparr import __version__, reasons
 from mcparr.config import Instance
 from mcparr.files import read_in_thread
 from mcparr.health import Health, HealthMessage, Severity
@@ -110,6 +110,8 @@ class ProbeResult:
     state: State
     version: str | None = None
     detail: str | None = None
+    # Why the probe failed, one word of mcparr.reasons.REASONS; None where it did not (#421).
+    reason: str | None = None
 
 
 async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> ProbeResult:
@@ -119,15 +121,16 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
     """
     if kind.probe is None:
         await client.aclose()
-        return ProbeResult("error", detail="this kind is read from files")
+        return ProbeResult("error", detail="this kind is read from files", reason=reasons.INTERNAL)
     result: Probe | None = None
     detail: str | None = None
     state: State = "ok"
+    reason: str | None = None
     try:
         with anyio.move_on_after(PROBE_DEADLINE_SECONDS):
             result = await kind.probe(client)
         if result is None:
-            state, detail = "unreachable", "timed out"
+            state, detail, reason = "unreachable", "timed out", reasons.TIMED_OUT
     except ServiceError as error:
         # A withheld or paused login, or an account that cannot log in as it is, is a known state
         # of the instance, not a failure to reach it.
@@ -136,20 +139,21 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         )
         state = "error" if known else "unreachable"
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
+        reason = error.code
     except (RequestNotAllowed, ValueError):
-        state, detail = "error", "unexpected response"
+        state, detail, reason = "error", "unexpected response", reasons.INTERNAL
     except Exception:  # noqa: BLE001 - one odd instance must not hide the others
         _log.exception("probe of %s failed", name)
-        state, detail = "error", "unexpected response"
+        state, detail, reason = "error", "unexpected response", reasons.INTERNAL
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()
     version = clean_version(result.version) if result is not None else None
     if result is not None and result.problem is not None:
-        state, detail = "error", result.problem
+        state, detail, reason = "error", result.problem, result.reason or reasons.INTERNAL
     elif result is not None and result.note is not None:
         detail = result.note
-    return ProbeResult(state, version, detail)
+    return ProbeResult(state, version, detail, reason)
 
 
 async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:

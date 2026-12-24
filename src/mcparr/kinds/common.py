@@ -34,7 +34,15 @@ from mcparr.safety.redact import (
     unstepped,
 )
 from mcparr.safety.shown import declared_names, read_over
-from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput
+from mcparr.tools.registry import (
+    BadArguments,
+    ToolContext,
+    ToolError,
+    ToolInput,
+    ToolOutput,
+    UnexpectedAnswer,
+    UnknownInstance,
+)
 
 DEFAULT_LIMIT: Final = 50
 MAX_LIMIT: Final = 500
@@ -82,13 +90,13 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     names = context.instances(kind)
     if wanted is not None:
         if wanted not in names:
-            raise ToolError(f"no enabled {kind} instance named {wanted!r}")
+            raise UnknownInstance(f"no enabled {kind} instance named {wanted!r}")
         return wanted
     if len(names) == 1:
         return names[0]
     if not names:
-        raise ToolError(f"no enabled {kind} instance")
-    raise ToolError(f"name the {kind} instance to read: one of {', '.join(names)}")
+        raise UnknownInstance(f"no enabled {kind} instance")
+    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
 
 
 async def get_json(
@@ -104,7 +112,7 @@ async def get_json(
     try:
         return json.loads(response.content)
     except (UnicodeDecodeError, ValueError, RecursionError):  # too deep to parse is not JSON (#163)
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{client.kind} instance {client.instance!r}: the answer is not JSON"
         ) from None
 
@@ -143,7 +151,9 @@ async def read_each(
 
 
 def unexpected(kind: str, instance: str) -> ToolError:
-    return ToolError(f"{kind} instance {instance!r}: the answer is not in the expected shape")
+    return UnexpectedAnswer(
+        f"{kind} instance {instance!r}: the answer is not in the expected shape"
+    )
 
 
 def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:

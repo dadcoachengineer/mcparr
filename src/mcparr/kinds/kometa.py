@@ -56,7 +56,7 @@ from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, Record, iso, lines, text_record
 from mcparr.masking_policy import ValueKind
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec, Unreadable
 
 KIND: Final = "kometa"
 CURRENT: Final = "meta.log"
@@ -350,7 +350,7 @@ def started(content: bytes, cut: bool) -> str | None:
 def _unreadable(instance: str, error: OSError) -> ToolError:
     """The error names the error's type only: never the path, which is the administrator's."""
     name = type(error).__name__
-    return ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})")
+    return Unreadable(f"{KIND} instance {instance!r}: its log cannot be read ({name})")
 
 
 async def _read(

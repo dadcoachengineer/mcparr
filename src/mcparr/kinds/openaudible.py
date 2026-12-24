@@ -67,7 +67,16 @@ from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, pl
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    TooLarge,
+    ToolContext,
+    ToolError,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+    Unreadable,
+)
 
 KIND: Final = "openaudible"
 STATUS_BYTES: Final = 64 * 1024
@@ -640,23 +649,23 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
         state = status(content, changed)
     except OSError as error:
         name = type(error).__name__
-        raise ToolError(
+        raise Unreadable(
             f"{KIND} instance {instance!r}: its status file cannot be read ({name})"
         ) from None
     except FileTooLargeError:
-        raise ToolError(
+        raise TooLarge(
             f"{KIND} instance {instance!r}: its status file is larger than "
             f"{STATUS_BYTES // 1024} KiB"
         ) from None
     except (ValueError, RecursionError):
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{KIND} instance {instance!r}: its status file is not OpenAudible's"
         ) from None
     try:
         tail, _ = await read_in_thread(read_tail, log_path, TAIL_BYTES)
     except OSError as error:
         name = type(error).__name__
-        raise ToolError(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
+        raise Unreadable(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
     saved: str | None = None
     library_error: str | None = None
     if options.library_file is not None:
@@ -867,26 +876,26 @@ async def find_titles(
     if not isinstance(options, Options):
         raise ToolError(f"{KIND} instance {instance!r}: its options cannot be used")
     if options.library_file is None:
-        raise ToolError(f"{KIND} instance {instance!r}: no library file is named")
+        raise Unreadable(f"{KIND} instance {instance!r}: no library file is named")
     try:
         return await read_in_thread(_search, Path(options.library_file), wanted, limit)
     except OSError as error:
         name = type(error).__name__
-        raise ToolError(
+        raise Unreadable(
             f"{KIND} instance {instance!r}: its library file cannot be read ({name})"
         ) from None
     except FileTooLargeError:
-        raise ToolError(
+        raise TooLarge(
             f"{KIND} instance {instance!r}: its library file is larger than "
             f"{LIBRARY_BYTES // 2**20} MiB, so it was not searched"
         ) from None
     except LibraryTooLargeError:
-        raise ToolError(
+        raise TooLarge(
             f"{KIND} instance {instance!r}: its library file holds more than MCParr searches, so "
             "it was not searched"
         ) from None
     except (ValueError, RecursionError):
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{KIND} instance {instance!r}: its library file could not be read as OpenAudible's "
             "library (it may have been saving); try again"
         ) from None

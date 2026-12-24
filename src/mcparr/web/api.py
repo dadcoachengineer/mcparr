@@ -487,6 +487,7 @@ async def _activity(request: Request, state: WebState) -> Response:
                     "transport": r.entry.transport,
                     "address": r.entry.address,
                     "masking_shown": r.entry.masking_shown,
+                    "reason": r.entry.reason,
                 }
                 for r in records
             ],
@@ -1093,8 +1094,10 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.
+            # The word Activity records for the same failures (mcparr.reasons), then the page's.
+            why = f" [{result.reason}]" if result.reason else ""
             reason = f" ({mask_for_log(result.detail)})" if result.detail else ""
-            _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
+            _log.info("instance %s tested: %s%s%s", plan.instance.name, result.state, why, reason)
     finally:
         state.test_slots.release()
     return JSONResponse(
@@ -1102,6 +1105,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             "state": result.state,
             "version": result.version,
             "detail": result.detail,
+            "reason": result.reason,
             "login_withheld": inst.login_withheld(ws, plan, values),
         }
     )

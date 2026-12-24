@@ -19,6 +19,7 @@ from typing import Any, Final
 import anyio
 import httpx
 
+from mcparr import reasons
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
@@ -134,13 +135,24 @@ def make_client(
 
 
 class ServiceError(Exception):
-    """A failed request to a service. Its message names the service, instance and status, no URL."""
+    """A failed request to a service. Its message names the service, instance and status, no URL.
 
-    def __init__(self, kind: str, instance: str, reason: str, status: int | None = None) -> None:
+    ``code`` is the word Activity records for it (one of :data:`mcparr.reasons.REASONS`), given
+    where the error is raised and never read from ``reason``; none given is ``internal`` (#421)."""
+
+    def __init__(
+        self,
+        kind: str,
+        instance: str,
+        reason: str,
+        status: int | None = None,
+        code: str = reasons.INTERNAL,
+    ) -> None:
         self.kind = kind
         self.instance = instance
         self.reason = reason
         self.status = status
+        self.code = code
         # The first bytes of an error answer, kept only where a login form asks for them (see
         # LoginForm.rejected_body): never part of the message or of repr.
         self.answer_body = b""
@@ -155,6 +167,9 @@ ANSWER_BODY_BYTES: Final = 4096
 class ResponseTooLarge(ServiceError):
     """The answer was larger than MCParr reads."""
 
+    def __init__(self, kind: str, instance: str, reason: str) -> None:
+        super().__init__(kind, instance, reason, code=reasons.TOO_LARGE)
+
 
 class LoginWithheld(ServiceError):
     """No login was sent: this credential's login was rejected before (R1)."""
@@ -165,6 +180,7 @@ class LoginWithheld(ServiceError):
             instance,
             "a login with this credential was rejected, by this or another instance; change "
             "the credential, or retry it from the instance's Test in the web interface",
+            code=reasons.REFUSED,
         )
 
 
@@ -177,12 +193,16 @@ class LoginPaused(ServiceError):
             kind,
             instance,
             f"the last login failed; none is sent for another {math.ceil(seconds)} seconds",
+            code=reasons.APP_ERROR,
         )
 
 
 class LoginConfiguration(ServiceError):
     """The login worked, but the account cannot be used as it is: the reason is the kind's own
     fixed text. Nothing is stored as a rejection, since the credential was right."""
+
+    def __init__(self, kind: str, instance: str, reason: str) -> None:
+        super().__init__(kind, instance, reason, code=reasons.REFUSED)
 
 
 @dataclass(frozen=True)
@@ -309,7 +329,7 @@ class ServiceClient:
                 )
             request.headers.update(self._headers)
             return await self._read(request)
-        raise ServiceError(self.kind, self.instance, "timed out")
+        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
 
     def _with_token(
         self,
@@ -372,9 +392,14 @@ class ServiceClient:
                 malformed = True
             # Raised outside the except block, as every failure here is: no context to carry.
             if malformed:
-                raise ServiceError(self.kind, self.instance, "answer is not a JSON list")
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "answer is not a JSON list",
+                    code=reasons.UNEXPECTED_ANSWER,
+                )
             return
-        raise ServiceError(self.kind, self.instance, "timed out")
+        raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
 
     async def _log_in(self, gate: LoginGate) -> None:
         """Log in once, unless this credential's login was rejected before (R1).
@@ -438,7 +463,7 @@ class ServiceClient:
         key = self._session_key(gate)
         if answer is None:
             self._pause(gate, key)
-            raise ServiceError(self.kind, self.instance, "timed out")
+            raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
         rejected = False
         reason = "login rejected"
         session: str | Session | None = None
@@ -446,7 +471,11 @@ class ServiceClient:
             if answer.status == 403:
                 self._pause(gate, key)
                 raise ServiceError(
-                    self.kind, self.instance, "login refused; the address may be banned", 403
+                    self.kind,
+                    self.instance,
+                    "login refused; the address may be banned",
+                    403,
+                    reasons.REFUSED,
                 )
             form = gate.form
             if answer.status not in form.rejected_statuses:
@@ -458,7 +487,7 @@ class ServiceClient:
                     rejected = True
                 elif (why := form.not_a_refusal(answer.answer_body)) is not None:
                     self._pause(gate, key)
-                    raise ServiceError(self.kind, self.instance, why, status)
+                    raise ServiceError(self.kind, self.instance, why, status, reasons.APP_ERROR)
                 else:
                     rejected, reason = True, form.unrecognized_reason
             else:
@@ -471,7 +500,12 @@ class ServiceClient:
                 rejected, reason = True, refusal.reason
             except LoginAnswerUnexpected:
                 self._pause(gate, key)
-                raise ServiceError(self.kind, self.instance, "unexpected login answer") from None
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "unexpected login answer",
+                    code=reasons.UNEXPECTED_ANSWER,
+                ) from None
             except LoginUnusable as unusable:
                 # The credential was right: nothing is stored, and the reason is the kind's own.
                 self._pause(gate, key)
@@ -480,15 +514,22 @@ class ServiceClient:
             # The service has counted a failed login: store it whatever happens next.
             with anyio.CancelScope(shield=True):
                 await anyio.to_thread.run_sync(gate.record_rejection)
-            raise ServiceError(self.kind, self.instance, reason, status)
+            raise ServiceError(self.kind, self.instance, reason, status, reasons.REFUSED)
         value = session.value if isinstance(session, Session) else session
         if value is None and gate.form.session_required:
             self._pause(gate, key)
-            raise ServiceError(self.kind, self.instance, "unexpected login answer")
+            raise ServiceError(
+                self.kind, self.instance, "unexpected login answer", code=reasons.UNEXPECTED_ANSWER
+            )
         if value is not None:
             if not _HEADER_VALUE.fullmatch(value) or gate.form.header.lower() in FORBIDDEN_HEADERS:
                 self._pause(gate, key)
-                raise ServiceError(self.kind, self.instance, "unexpected login answer")
+                raise ServiceError(
+                    self.kind,
+                    self.instance,
+                    "unexpected login answer",
+                    code=reasons.UNEXPECTED_ANSWER,
+                )
             self._session_value = value
             if gate.form.body_key is None:
                 self._headers[gate.form.header] = value
@@ -567,15 +608,28 @@ class ServiceClient:
         except httpx.HTTPError:
             failure = "unreachable"
         if response is None:
-            raise ServiceError(self.kind, self.instance, failure or "unreachable")
+            raise ServiceError(
+                self.kind,
+                self.instance,
+                failure or "unreachable",
+                code=reasons.TIMED_OUT if failure == "timed out" else reasons.UNREACHABLE,
+            )
         try:
             if 300 <= response.status_code < 400:
                 raise ServiceError(
-                    self.kind, self.instance, "redirect refused", response.status_code
+                    self.kind,
+                    self.instance,
+                    "redirect refused",
+                    response.status_code,
+                    reasons.UNEXPECTED_ANSWER,
                 )
             if response.status_code >= 400:
                 failed = ServiceError(
-                    self.kind, self.instance, "request failed", response.status_code
+                    self.kind,
+                    self.instance,
+                    "request failed",
+                    response.status_code,
+                    reasons.for_status(response.status_code),
                 )
                 if error_body_limit > 0:
                     failed.answer_body = await self._first_bytes(response, error_body_limit)
@@ -598,7 +652,9 @@ class ServiceClient:
             except httpx.HTTPError:
                 interrupted = True
             if interrupted:
-                raise ServiceError(self.kind, self.instance, "response interrupted")
+                raise ServiceError(
+                    self.kind, self.instance, "response interrupted", code=reasons.UNREACHABLE
+                )
             if size > limit:
                 raise ResponseTooLarge(self.kind, self.instance, "response too large")
             return Response(response.status_code, bytes(content), response.headers)

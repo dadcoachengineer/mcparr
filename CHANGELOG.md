@@ -3,6 +3,17 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
+  outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
+  `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,
+  `unexpected answer`, `app error`, `unreadable`, `internal`), chosen from the kind of failure and
+  never from an app's text. It is on the Activity page and its filters, in `GET /api/v1/activity`
+  (`reason`) and in the log export (`reason`, only for a failed call). A Test from the Instances
+  page logs the same word. Release 0.6.0 adds a column to the activity table when it opens the
+  database, as 0.5.0 did, so 0.5.0 still starts on it, and rows made before have none.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user
