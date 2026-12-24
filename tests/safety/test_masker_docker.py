@@ -28,7 +28,6 @@ import main_service
 import masking_docker
 import pytest
 from kind_harness import call, dumped
-from masking_timing import bound
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mcparr import service
@@ -329,7 +328,7 @@ def test_1500_texts_with_five_held_values_take_at_most_twice_as_long_as_main() -
 
         return work
 
-    assert _best(run(dk)) <= bound(2) * _best(run(main_docker))
+    assert _best(run(dk)) <= 2 * _best(run(main_docker))
 
 
 @pytest.mark.timing
@@ -348,4 +347,4 @@ def test_a_log_of_one_megabyte_takes_at_most_twice_as_long_as_main() -> None:
 
         return work
 
-    assert _best(run(dk)) <= bound(2) * _best(run(main_docker))
+    assert _best(run(dk)) <= 2 * _best(run(main_docker))

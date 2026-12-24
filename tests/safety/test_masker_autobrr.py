@@ -24,7 +24,6 @@ from typing import Any
 import main_autobrr
 import pytest
 from masking_autobrr import read_errors
-from masking_timing import traced
 
 from mcparr.kinds import autobrr as ab
 from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
@@ -351,9 +350,7 @@ def test_a_thousand_network_values_and_an_error_of_a_megabyte_are_read_in_under_
     start = time.perf_counter()
     (net,) = ab._networks([network])
     elapsed = time.perf_counter() - start
-    # The bar is for a plain run (about 0.4 s); the tracer of a run under coverage takes about four
-    # times as long, so there the limit only keeps the cost from growing with the values.
-    assert elapsed < (5.0 if traced() else 3.0), elapsed
+    assert elapsed < 3.0, elapsed  # about 0.4 s
     (shown,) = net.errors
     assert "free0001" in shown
     assert not any(value in shown for value in values)
@@ -381,7 +378,7 @@ def test_errors_with_five_held_values_cost_at_most_1_5_times_the_code_before() -
     now, before = read_with(ab), read_with(main_autobrr)
 
     ratio = _best(now, 2) / _best(before, 2)
-    assert ratio <= (2.0 if traced() else 1.5), ratio
+    assert ratio <= 1.5, ratio
 
 
 def test_an_error_of_which_the_markers_are_longer_than_the_text_is_read_to_its_end() -> None:
