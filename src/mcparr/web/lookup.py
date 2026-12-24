@@ -54,6 +54,7 @@ LABELS: Final = {
     "USER": "User name",
     "TRACKER": "Tracker name",
     "NAME": "Person's name",
+    "DEVICE": "Device name",
 }
 
 _DASHES = dict.fromkeys(

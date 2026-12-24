@@ -709,3 +709,26 @@ button.copy {
 .concerns tr.setup-row code {
   white-space: nowrap;
 }
+
+/* An instance's friendly name first, the app and the id small and gray beside it, below it where
+   the room is short (#468). */
+.iname-friendly {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.iname-main,
+.iname-sub {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.iname-sub {
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 400;
+}

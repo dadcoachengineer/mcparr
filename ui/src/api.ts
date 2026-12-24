@@ -199,6 +199,8 @@ export type StateName =
 
 export interface StateRow {
   instance: string;
+  // The friendly name as a page shows it (#468), or null.
+  label?: string | null;
   kind: string;
   app: string;
   // A neutral icon's name from the server's one list of apps; the interface draws a box for a
@@ -255,6 +257,8 @@ export function states(refresh: boolean): Promise<States> {
 export interface HomeData {
   error?: string;
   mcp?: { path: string; enabled: boolean; token_set: boolean; token_tag?: string | null };
+  // The friendly names of the instances, by id (#468).
+  labels?: Record<string, string>;
   activity: {
     calls_24h: number;
     failed_24h: number;
@@ -340,6 +344,11 @@ export interface Instance {
   // The app's proper name ("Calibre-Web"), from the one list (#463).
   app: string;
   name: string;
+  // What its operator calls it (#468): as written, for the form; and as a page shows it, masked.
+  friendly_name?: string | null;
+  // The saved name holds a stored password or key (written by hand): the form gets none.
+  friendly_name_hidden?: boolean;
+  label?: string | null;
   url: string | null;
   enabled: boolean;
   credential: Record<string, SourceView>;
@@ -362,6 +371,7 @@ export type SourceDraft =
 export interface InstanceDraft {
   kind: string;
   name: string;
+  friendly_name?: string;
   url?: string;
   enabled: boolean;
   credential: Record<string, SourceDraft>;
@@ -505,6 +515,8 @@ export interface ActivityPage {
   entries: ActivityEntry[];
   next_before: number | null;
   values: Record<ActivityFilter, string[]>;
+  // The friendly names of the instances there are now, by id (#468).
+  labels?: Record<string, string>;
 }
 
 export function activity(

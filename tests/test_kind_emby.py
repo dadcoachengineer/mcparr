@@ -551,7 +551,7 @@ async def test_a_session_is_projected_without_addresses_or_devices() -> None:
         "DirectPlay",
         False,
     )
-    for secret in ("192.0.2", "Living Room", "fake-device", "fake-user-guid"):
+    for secret in ("192.0.2", "fake-device", "fake-user-guid"):
         assert secret not in dumped(output)
 
 
@@ -960,3 +960,30 @@ async def test_a_show_is_not_read_for_a_mark_on_emby() -> None:
     output, context = await _played_by({"/emby/Items": body}, item_id="5003")
     assert (output.played_by_anyone, output.users_total) == (None, None)
     assert [r.url.path for r in context.sent] == ["/emby/Items"]
+
+
+async def test_the_history_of_one_emby_item_keeps_only_its_stops() -> None:
+    entries = [
+        stop(f"2025-12-16T{h:02d}:00:00Z", item="5002" if h % 4 == 0 else "5001") for h in range(24)
+    ]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params["StartIndex"])
+        size = int(request.url.params["Limit"])
+        return httpx.Response(200, json=page(entries[start : start + size], len(entries)))
+
+    output, _ = await call(
+        EMBY,
+        "emby_history",
+        answers(**{"/emby/System/ActivityLog/Entries": serve}),
+        {"item_id": "5002"},
+    )
+    assert isinstance(output, mb.History)
+    assert output.returned == 6
+    assert {p.item.item_id for p in output.items if p.item} == {"5002"}
+    assert output.scanned == 24
+
+
+async def test_an_emby_item_id_of_a_history_is_digits() -> None:
+    with pytest.raises(ValidationError):
+        await call(EMBY, "emby_history", answers(), {"item_id": "abc"})

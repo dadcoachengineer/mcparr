@@ -466,6 +466,15 @@ async def _logs(request: Request, state: WebState) -> Response:
     )
 
 
+def _labels(state: WebState) -> dict[str, str]:
+    """The friendly names of the instances the configuration has now (#468); none where it cannot
+    be read."""
+    try:
+        return inst.instance_labels(_workspace(state).config)
+    except inst.InstanceError:
+        return {}
+
+
 async def _activity(request: Request, state: WebState) -> Response:
     filters: dict[str, str] = {}
     for name in ACTIVITY_FILTERS:
@@ -499,6 +508,7 @@ async def _activity(request: Request, state: WebState) -> Response:
             ],
             "next_before": records[-1].id if len(records) == limit else None,
             "values": state.db.activity_values(),
+            "labels": _labels(state),
         }
     )
 
@@ -1086,7 +1096,9 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
+        draft = inst.parse_draft(body["instance"])
+        inst.refuse_secret_name(draft)
+        change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:

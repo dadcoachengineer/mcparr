@@ -228,3 +228,27 @@ async def test_a_changed_option_credential_source_or_held_value_asks_anew() -> N
     assert states._signature([base]) != before
     # Nothing in it is a credential, or a plain hash of one.
     assert "second-secret" not in repr(states._signature([base]))
+
+
+async def test_a_row_carries_the_friendly_name_masked_and_the_signature_follows_it() -> None:
+    from mcparr.safety import redact
+
+    redact.hold_for_process(redact.HeldSecrets(["held-secret-value"]))
+    context = Context({"tv": KINDS["sonarr"]}, {"tv": app([])})
+    named = Instance(
+        kind="sonarr",
+        name="tv",
+        url=BASE_URL,
+        friendly_name="Living room held-secret-value",
+        credential={"api_key": EnvReference(env="K")},
+    )
+    plain = named.model_copy(update={"friendly_name": None})
+    current = [named]
+    states = StateBoard(lambda: current, KINDS, lambda: context)
+    [row] = (await states.read())["instances"]
+    assert row["label"] is not None
+    assert row["label"].startswith("Living room ")
+    assert "held-secret-value" not in row["label"]
+    assert states._signature([named]) != states._signature([plain])
+    [bare] = (await StateBoard(lambda: [plain], KINDS, lambda: context).read())["instances"]
+    assert bare["label"] is None
