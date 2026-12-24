@@ -5,6 +5,24 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The name of a device, hidden by default
+  ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
+  TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
+  Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
+  (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
+  Jellyfin and Emby activity log has no device field, so their histories have none. Only the name a
+  person gave is returned, never a model, an id or an address. It is hidden unless you show it, for
+  all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
+  over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
+  `[REDACTED]` over stdio. It is hidden in other text of the same answer, too. An existing
+  `config.yaml` needs no change: without an entry, the name is hidden.
+- **`item_id` for the history of Jellyfin and Emby
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and
+  `emby_history` can be asked for one item, by the id `jellyfin_item` or `emby_item` takes. The log
+  has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
+  that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
+  where to go on.
+
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the
