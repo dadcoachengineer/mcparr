@@ -162,82 +162,86 @@
         <div class="wrap">
           <h2 id="features-title">Features</h2>
           <p class="section-lede">
-            Ask in plain English. Your assistant picks the tools.
+            Questions that take more than one app. The answer names the apps it went through.
           </p>
           <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why isn't this in Plex yet?</p>
-              <ol class="console-calls"><li>stack_find</li><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
+              <p class="console-ask">Why isn't my episode there?</p>
+              <ol class="console-calls"><li>Sonarr</li><li>SABnzbd</li></ol>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why isn't this in Plex yet?</h3>
-              <p>Finds the title in Sonarr, Radarr and Plex at once, then follows it through the download queue and qBittorrent to the step where it stalled.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why isn't my episode there?</h3>
+              <p>Sonarr says it is downloading. SABnzbd says why nothing moves, such as no news server being switched on. NZBGet works the same way.</p>
             </div>
           </article>
           <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
+              <p class="console-ask">What can I delete that nobody has watched?</p>
+              <ol class="console-calls"><li>Plex</li><li>Tracearr</li><li>Radarr</li><li>Jellyfin</li><li>Emby</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What can I delete that nobody has watched?</h3>
+              <p>Compares what each media server and Tracearr recorded with the files Radarr holds. If it could not read every user, it says so and does not call the title unplayed.</p>
+            </div>
+          </article>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
+              <p class="console-ask">Who asked for this, and did they watch it?</p>
+              <ol class="console-calls"><li>Seerr</li><li>Tracearr</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Who asked for this, and did they watch it?</h3>
+              <p>Matches a request to the plays of the person who made it, and how far they got. <!-- needs #543 --> The person is a code, never a name.</p>
+            </div>
+          </article>
+          <article class="feature feature-flip">
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
+              <p class="console-ask">Which release did this file come from, and what did Tdarr do to it?</p>
+              <ol class="console-calls"><li>Sonarr or Radarr</li><li>autobrr</li><li>qBittorrent</li><li>Tdarr</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Which release did this file come from, and what did Tdarr do to it?</h3>
+              <p>Follows the file from the grab to the download, which has one code in every app, to Tdarr, even if the transcode changed its ending.</p>
+            </div>
+          </article>
+          <article class="feature">
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
+              <p class="console-ask">How much space do finished downloads hold that still seed?</p>
+              <ol class="console-calls"><li>qBittorrent</li></ol>
+            </div>
+            <div class="feature-text">
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>How much space do finished downloads hold that still seed?</h3>
+              <p>Sizes by category, split by whether each torrent reached its goal. It is an upper bound, never a promise of what deleting frees.</p>
+            </div>
+          </article>
+          <article class="feature feature-flip">
+            <div class="console" role="img" aria-label="The apps the assistant goes through for this question">
               <p class="console-ask">What's broken across the stack right now?</p>
-              <ol class="console-calls"><li>stack_health</li><li>sonarr_status</li><li>radarr_status</li><li>prowlarr_status</li><li>bazarr_status</li><li>kuma_status</li></ol>
+              <ol class="console-calls"><li>Sonarr</li><li>Radarr</li><li>Prowlarr</li><li>Bazarr</li><li>Uptime Kuma</li></ol>
             </div>
             <div class="feature-text">
               <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's broken across the stack right now?</h3>
-              <p>Checks that every app answers, then reads each app's own health warnings and your Uptime Kuma monitors. Problems first.</p>
-            </div>
-          </article>
-          <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why is this download stuck?</p>
-              <ol class="console-calls"><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why is this download stuck?</h3>
-              <p>Lines up what Sonarr or Radarr thinks is happening with what qBittorrent is actually doing: errors, stalled torrents, last activity.</p>
-            </div>
-          </article>
-          <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why did this transcode fail?</p>
-              <ol class="console-calls"><li>tdarr_failed</li><li>tdarr_job</li><li>tdarr_file</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why did this transcode fail?</h3>
-              <p>Lists the files Tdarr failed, with the error line from each job report. Then digs into one file's jobs.</p>
-            </div>
-          </article>
-          <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Who's watching, and is it transcoding?</p>
-              <ol class="console-calls"><li>plex_sessions</li><li>tautulli_activity</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Who's watching, and is it transcoding?</h3>
-              <p>Every stream: who, what, and whether Plex is transcoding it. No IP addresses; a device's name is hidden unless you show it.</p>
-            </div>
-          </article>
-          <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Is an indexer down?</p>
-              <ol class="console-calls"><li>prowlarr_indexers</li><li>prowlarr_history</li><li>prowlarr_status</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Is an indexer down?</h3>
-              <p>Which indexers Prowlarr has disabled, until when, and when each last failed. Without testing or searching any of them.</p>
-            </div>
-          </article>
-          <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">What's missing, and what's coming?</p>
-              <ol class="console-calls"><li>sonarr_missing</li><li>radarr_missing</li><li>sonarr_calendar</li><li>radarr_calendar</li><li>bazarr_wanted</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's missing, and what's coming?</h3>
-              <p>Missing episodes and movies, what's coming up, and the subtitles Bazarr is still looking for.</p>
+              <p>Checks that every app answers, then reads each app's own health warnings and your monitors. Problems first.</p>
             </div>
           </article>
         </div>
       </section>
 
-      <section class="band band-grey" id="services" aria-labelledby="services-title">
+      <section class="band band-grey" id="new" aria-labelledby="new-title">
+        <div class="wrap">
+          <h2 id="new-title">New in 0.6.0</h2>
+          <ul class="new-list">
+            <li>Eight more apps: Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet and Lidarr.</li>
+            <li>One code follows a download from app to app.</li>
+            <li>A Home page that says what needs attention.</li>
+            <li>Friendly names for instances. <!-- needs #529 --></li>
+            <li>Choose the containers whose logs may be read from a list. <!-- needs #503 and #547 --></li>
+            <li>Device names and people are hidden as you set it.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band" id="services" aria-labelledby="services-title">
         <div class="wrap">
           <h2 id="services-title">32 services, 114 tools</h2>
           <p class="section-lede">
@@ -358,7 +362,7 @@
         </div>
       </section>
 
-      <section class="band" id="safety" aria-labelledby="safety-title">
+      <section class="band band-grey" id="safety" aria-labelledby="safety-title">
         <div class="wrap">
           <h2 id="safety-title">Read-only, for now</h2>
           <p class="section-lede">
@@ -403,7 +407,7 @@
         </div>
       </section>
 
-      <section class="band band-grey" id="action" aria-labelledby="action-title">
+      <section class="band" id="action" aria-labelledby="action-title">
         <div class="wrap">
           <h2 id="action-title">Next: fixes you approve <span class="badge">Planned</span></h2>
           <p class="section-lede">
@@ -418,7 +422,7 @@
         </div>
       </section>
 
-      <section class="band" id="quickstart" aria-labelledby="quickstart-title">
+      <section class="band band-grey" id="quickstart" aria-labelledby="quickstart-title">
         <div class="wrap">
           <h2 id="quickstart-title">Quickstart</h2>
           <div class="steps">

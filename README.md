@@ -23,16 +23,21 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
 ## What you can ask
 
-| Ask | What your assistant checks | Tools |
-|---|---|---|
-| *Why isn't this in Plex yet?* | The title in Sonarr, Radarr and Plex at once, then the queue and the torrent. | `stack_find`, `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
-| *What's broken across the stack right now?* | Whether every app answers, each app's own health warnings, and Uptime Kuma monitors that are down. | `stack_health`, `sonarr_status`, `radarr_status`, `prowlarr_status`, `bazarr_status`, `kuma_status` |
-| *Why is this download stuck?* | What Sonarr or Radarr thinks is happening next to what qBittorrent is actually doing. | `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
-| *How full is the disk? Is there room?* | Percent used, used and free space of each disk Sonarr and Radarr see, and whether their root folders are reachable. | `sonarr_storage`, `radarr_storage` |
-| *Why did this transcode fail?* | The files Tdarr failed, with the error line from each job report. | `tdarr_failed`, `tdarr_job`, `tdarr_file` |
-| *Who's watching, and is it transcoding?* | Every stream: who, what, and whether it's transcoded. No IP addresses. | `plex_sessions`, `tautulli_activity` |
-| *Is an indexer down?* | Which indexers Prowlarr has disabled, until when, and when each last failed. Nothing is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
-| *What's missing, and what's coming?* | Missing episodes and movies, the release calendar, and subtitles still wanted. | `sonarr_missing`, `sonarr_calendar`, `radarr_missing`, `radarr_calendar`, `bazarr_wanted` |
+Questions that take more than one app. The answer names the apps it went through.
+
+| Ask | The apps it goes through |
+|---|---|
+| *Why isn't my episode there?* | Sonarr says it is downloading. SABnzbd says why nothing moves, such as no news server being switched on. NZBGet works the same way. |
+| *What can I delete that nobody has watched?* | Plex, Tracearr, Radarr, Jellyfin and Emby. If it could not read every user, it says so and does not call the title unplayed. |
+| *Who asked for this, and did they watch it?* | Seerr and Tracearr. The person is a code, never a name. |
+| *Which release did this file come from, and what did Tdarr do to it?* | Sonarr or Radarr, autobrr, qBittorrent and Tdarr, by the file's name and the download's code, which is the same in every app. |
+| *How much space do finished downloads hold that still seed?* | qBittorrent. An upper bound, never a promise of what deleting frees. |
+| *What's broken across the stack right now?* | Sonarr, Radarr, Prowlarr, Bazarr and Uptime Kuma, each app's own health warnings first. |
+
+**New in 0.6.0:** eight more apps (Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet
+and Lidarr), one code that follows a download from app to app, a Home page that says what needs
+attention, friendly names for instances, a list to choose the containers whose logs may be read,
+and device names and people hidden as you set it.
 
 ## Quickstart
 
