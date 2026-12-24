@@ -1171,6 +1171,13 @@ class HeldSecrets:
             spans += found if at is None else [(at[s], at[e - 1] + 1) for s, e in found]
         return spans
 
+    def crosses(self, text: str, *points: int) -> bool:
+        """Whether a held value in ``text`` has one of ``points`` (indexes into it) inside it,
+        not at its edge: a value that a cut there would split."""
+        if not self:
+            return False
+        return any(a < p < b for a, b in self._spans(text, note=False) for p in points)
+
     def extent(self, text: str, start: int = 0, end: int = 0) -> tuple[int, int]:
         """How much of ``text`` the held values cover, as the number of runs and their total
         length, not counting a value wholly inside ``text[start:end]`` (MCParr's own constant).

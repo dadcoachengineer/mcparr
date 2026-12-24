@@ -23,7 +23,7 @@ import sqlite3
 import time
 import unicodedata
 import weakref
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -667,6 +667,29 @@ def _fit(
     return best
 
 
+def _assistant_around(
+    message: str, kept: Sequence[tuple[int, int]], *, lines: bool = False
+) -> str | None:
+    """``message`` as :func:`_for_assistant` masks it, except the runs ``kept`` (a tool's name,
+    MCParr's own constant): each part between them is masked on its own. None where a held value
+    stands across the edge of a kept run, so that a cut there would split it: the caller then
+    masks the whole message, the name too (#409)."""
+    held = current_held()
+    edges = [point for run in kept for point in run]
+    if held is not None and held.crosses(message, *edges):
+        return None
+    parts: list[str] = []
+    done = 0
+    for start, end in kept:
+        if start > done:
+            parts.append(_for_assistant(message[done:start], lines=lines))
+        parts.append(message[start:end])
+        done = end
+    if done < len(message):
+        parts.append(_for_assistant(message[done:], lines=lines))
+    return "".join(parts)
+
+
 def _error_result(
     message: str,
     held: HeldSecrets | None = None,
@@ -674,30 +697,55 @@ def _error_result(
     *,
     tool: str | None = None,
     cause: str | None = None,
+    named: str | None = None,
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
     with ``held``, its values too (#134, #333). Where the call is numbered, an
     address or an email in it is too, with the numbers of the call's results (#333).
 
-    ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given. Where the masker hides the whole
-    of it, the result keeps the tool's name, masked as any name is, and then ``cause`` where
-    MCParr wrote it itself and nothing of a client or an app is in it; else the marker."""
+    ``message`` is ``"<tool>: <cause>"`` when ``tool`` is given, and ``tool`` is the name of a tool
+    MCParr has: a constant of MCParr's, kept as it is (#409). So is ``named``, a tool's name that
+    ``message`` shows between quotes. Where the masker hides the rest of the message whole, the
+    result keeps the name and then ``cause`` where MCParr wrote it itself and nothing of a client
+    or an app is in it; else the marker. Where a held value stands across the edge of a name, the
+    whole message is masked, the name too, and the name is then masked as any name is."""
     with holding(held) if held is not None else nullcontext():
-        answer = _for_assistant(message, lines=True)
-        if answer == REDACTED and tool is not None:
-            name = (
-                _held_label(held, tool, _for_assistant)
-                if held is not None
-                else _label(tool, _for_assistant)
+        kept: list[tuple[int, int]] = []
+        if tool is not None and message.startswith(f"{tool}: "):
+            kept.append((0, len(tool)))
+        if named is not None and (at := message.find(repr(named))) >= 0:
+            kept.append((at + 1, at + 1 + len(named)))
+        answer = _assistant_around(message, kept, lines=True) if kept else None
+        # The rest is masked with its separator, so a held value that begins at the colon is
+        # found: ": boom" held, "boom" in the error.
+        if (
+            answer is not None
+            and tool is not None
+            and kept[0] == (0, len(tool))
+            and REDACTED
+            in (
+                _for_assistant(message[len(tool) :], lines=True),
+                _for_assistant(message[len(tool) + 2 :], lines=True),
             )
-            if name:
-                answer = f"{name}: {REDACTED if cause is None else cause}"
+        ):
+            answer = f"{tool}: {REDACTED if cause is None else cause}"
+        if answer is None:
+            answer = _for_assistant(message, lines=True)
+            if answer == REDACTED and tool is not None:
+                name = (
+                    _held_label(held, tool, _for_assistant)
+                    if held is not None
+                    else _label(tool, _for_assistant)
+                )
+                if name:
+                    answer = f"{name}: {REDACTED if cause is None else cause}"
+    masked: str = answer
     answer = marker_guard.attempt(
         "numbering an error",
         markers.mark_runs,
-        lambda: answer,
+        lambda: masked,
         message,
-        answer,
+        masked,
         None,
         kind or "",
         lines=True,
@@ -1187,7 +1235,10 @@ class McpService:
         self._track(ctx)
         started = time.monotonic()
         arguments = dict(params.arguments or {})
-        tool = _held_label(self._held, params.name)
+        # The name of a tool MCParr has, offered or not, is MCParr's own constant, recorded and
+        # shown as it is. Any other name is the client's text, masked as such (#409).
+        ours = params.name in self.registry.tools
+        tool = params.name if ours else _held_label(self._held, params.name)
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "error"
         result_bytes = 0
@@ -1205,8 +1256,12 @@ class McpService:
             ) as numbered:
                 if spec is None:
                     outcome = "refused"
-                    name = _error_label(self._held, params.name)
-                    result = _error_result(f"no tool named {name!r} is offered", self._held)
+                    name = params.name if ours else _error_label(self._held, params.name)
+                    result = _error_result(
+                        f"no tool named {name!r} is offered",
+                        self._held,
+                        named=params.name if ours else None,
+                    )
                 else:
                     result, outcome, result_bytes = await self._run(spec, arguments, used, policy)
                 if numbered is not None:
