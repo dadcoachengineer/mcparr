@@ -449,7 +449,13 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             ),
             ("ids",),
         ),
-        ("by_ids", "GET", "/Items", tuple(sorted((*_SLIM, ("recursive", "true")))), ("ids",)),
+        (
+            "by_ids",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "DateCreated")))),
+            ("ids",),
+        ),
         (
             "collections",
             "GET",

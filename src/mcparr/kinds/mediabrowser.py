@@ -186,7 +186,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             "by_ids",
             "GET",
             d.path("/Items"),
-            fixed_query={**slim, q("recursive"): "true", **named()},
+            fixed_query={**slim, q("recursive"): "true", **named("DateCreated")},
             free_query=frozenset({q("ids")}),
         ),
         RequestRule(
@@ -697,7 +697,10 @@ async def item(d: Dialect, context: ToolContext, arguments: ItemInput) -> ItemDe
 class Collection(ToolItem):
     collection_id: str | None = Field(description="The collection tool takes it")
     title: str | None
-    items: int | None = Field(description="How many items it holds")
+    items: int | None = Field(
+        description="How many items it holds; null where the server does not say it (Emby does "
+        "not send it through its item list), never 0 for that"
+    )
     added: str | None
 
 

@@ -259,12 +259,15 @@ def dumped(output: ToolOutput) -> str:
     return json.dumps(output.model_dump(mode="json"))
 
 
-EMBY_ON_REQUEST = ("ProductionYear", "IndexNumber", "SeriesName")
+EMBY_ON_REQUEST = ("ProductionYear", "DateCreated", "ProviderIds", "MediaSources")
+EMBY_NEVER = ("ChildCount",)
 
 
 def like_emby(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[..., httpx.Response]:
-    """Answer as Emby 4.10.3 does on a development server: the fields in :data:`EMBY_ON_REQUEST`
-    are in an item only when the request's ``Fields`` names them (#496)."""
+    """Answer as Emby 4.10.3.0 did on a development server through ``/Items`` with an API key: the
+    fields in :data:`EMBY_ON_REQUEST` are in an item only when the request's ``Fields`` names
+    them, and :data:`EMBY_NEVER` are never in one, named or not (#496). Of an episode's
+    ``IndexNumber``, ``ParentIndexNumber`` and ``SeriesName`` it left nothing out."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         response = handler(request)
@@ -273,7 +276,11 @@ def like_emby(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[..
         if not isinstance(body, dict) or not isinstance(body.get("Items"), list):
             return response
         rows = [
-            {k: v for k, v in row.items() if k not in EMBY_ON_REQUEST or k in asked}
+            {
+                k: v
+                for k, v in row.items()
+                if k not in EMBY_NEVER and (k not in EMBY_ON_REQUEST or k in asked)
+            }
             if isinstance(row, dict)
             else row
             for row in body["Items"]
