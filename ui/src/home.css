@@ -709,3 +709,11 @@ button.copy {
 .concerns tr.setup-row code {
   white-space: nowrap;
 }
+
+/* An instance's friendly name, with the id small beside it (#468). */
+.iname-id {
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}

@@ -110,7 +110,9 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         return names[0]
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
-    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
+    friendly = context.friendly_names(kind)
+    listed = ", ".join(f'{n} ("{friendly[n]}")' if n in friendly else n for n in names)
+    raise BadArguments(f"name the {kind} instance to read: one of {listed}")
 
 
 async def get_response_json(

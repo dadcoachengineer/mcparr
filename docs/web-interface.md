@@ -142,6 +142,18 @@ The Instances page edits `config.yaml` and the credential file for you.
   a letter or a digit. The form says so under the field. A name that doesn't fit is refused in those
   words (not as a pattern), the field is marked, and the nearest allowed name (`Radarr 4K` gives
   `radarr-4k`) is offered to take or leave. The words and the suggestion come from the server.
+- **A friendly name** (#468) is optional: what you call the instance (`Radarr UHD`), the first field
+  of the form. It may hold letters of any language, spaces and common signs, 1 to 60 characters on
+  one line, and the form says so under the field. Where there is one, every page shows it first with
+  the name small beside it (Home, the cards, Activity and its Instance filter, the attention list);
+  where there is none, the name alone, as before. Typing it in a new instance offers a name from it
+  (`Radarr UHD` gives `radarr-uhd`) until you type a name yourself. Two instances can't share a
+  friendly name (case aside), and one can't be another instance's name. It is shown as text, never
+  as markup, and a stored password or key typed into it is hidden as anywhere else. Changing it
+  changes nothing else: not the credential, the confirmed address, a setting or an old Activity
+  entry. An assistant sees it too: `stack_health` gives each instance's name and friendly name, and
+  the answer that asks which instance to read lists both, but a tool takes the name only. In
+  `config.yaml` it is `friendly_name:` on the instance.
 
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and

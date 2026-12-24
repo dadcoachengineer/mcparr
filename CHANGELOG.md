@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
+  any language, spaces and common signs, up to 60 characters, one line), the first field in the
+  Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
+  `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
+  name small beside it. `stack_health` gives both, and the answer that asks which instance to read
+  lists both, but a tool still takes the name only. Two instances can't share one, nor use another's
+  name. Changing it changes nothing else. A stored password or key in it is hidden as anywhere. An
+  older MCParr refuses a `config.yaml` that has one (`docs/install.md`).
 - **A Home page (#460):** the page after signing in says whether it is working (figures, what
   needs attention, each app with its version, answer time and state), how to connect an assistant
   (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and

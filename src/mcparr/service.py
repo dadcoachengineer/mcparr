@@ -407,6 +407,13 @@ class _Context:
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
 
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return {
+            i.name: i.friendly_name
+            for i in self._runtime.config.instances
+            if i.kind == kind and i.enabled and i.friendly_name is not None
+        }
+
     def files(self, instance: str) -> list[Path]:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:

@@ -319,9 +319,43 @@ type CredentialSource = Annotated[
 ]
 
 
+FRIENDLY_NAME_RULE: Final = (
+    "A friendly name has 1 to 60 characters on one line: letters of any language, digits, spaces "
+    "and common signs, no control characters."
+)
+MAX_FRIENDLY_NAME: Final = 60
+
+
+def clean_friendly_name(value: str) -> str | None:
+    """``value`` as a friendly name (spaces at the ends dropped), or
+    None where it is empty, too long, or has a character that is not text on one line (a control,
+    format, line or paragraph separator, private or unassigned character)."""
+    text = value.strip(" ")
+    if not text or len(text) > MAX_FRIENDLY_NAME:
+        return None
+    for char in text:
+        if char != " " and unicodedata.category(char)[0] in {"C", "Z"}:
+            return None
+    return text
+
+
 class Instance(_Strict):
     kind: str
     name: Annotated[str, Field(pattern=_NAME)]
+    # What a person calls it (``Radarr UHD``), beside the id an assistant passes to a tool (#468).
+    # The operator's own text: shown as text, never as markup, and masked like any text.
+    friendly_name: str | None = None
+
+    @field_validator("friendly_name")
+    @classmethod
+    def _friendly(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = clean_friendly_name(value)
+        if cleaned is None:
+            raise ValueError(FRIENDLY_NAME_RULE)
+        return cleaned
+
     url: str | None = None
     enabled: bool = True
     credential: Mapping[str, CredentialSource] = Field(default_factory=dict)
@@ -560,11 +594,22 @@ class Bind:
 
 def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None:
     seen: set[str] = set()
+    friendly_seen: set[str] = set()
+    ids = {i.name for i in config.instances}
     for index, instance in enumerate(config.instances):
         where = f"instances[{index}] ({instance.name})"
+        own = instance.friendly_name
+        if own is not None and own.casefold() in ids and own.casefold() != instance.name:
+            raise ConfigError(f"{where}: the friendly name is another instance's name")
         if instance.name in seen:
             raise ConfigError(f"{where}: instance name used twice")
         seen.add(instance.name)
+        friendly = instance.friendly_name
+        if friendly is not None:
+            key = friendly.casefold()
+            if key in friendly_seen:
+                raise ConfigError(f"{where}: friendly name used twice")
+            friendly_seen.add(key)
         schema = kinds.get(instance.kind)
         if schema is None:
             raise ConfigError(f"{where}: unknown kind {instance.kind!r}")

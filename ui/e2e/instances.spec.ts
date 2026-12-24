@@ -59,7 +59,7 @@ test("adding an instance names the address, saves with no password, and follows 
   await expect(
     dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source"),
   ).toHaveValue("none");
-  await dialog.getByLabel("Name").fill("main");
+  await dialog.getByLabel("Name", { exact: true }).fill("main");
   await dialog.getByLabel("URL").fill(URL);
   await dialog.getByLabel("Value").fill(SECRET);
   await dialog.getByLabel("Timeout (optional)").fill("45");
@@ -79,6 +79,8 @@ test("adding an instance names the address, saves with no password, and follows 
     instance: {
       kind: "fakearr",
       name: "main",
+      // Blank: none, and a blank one clears a friendly name that was set (#468).
+      friendly_name: "",
       url: URL,
       enabled: true,
       credential: { api_key: { source: "stored", value: SECRET } },
@@ -122,6 +124,7 @@ test("editing keeps a stored value it never shows, and Test results are text", a
     instance: {
       kind: "fakearr",
       name: "main",
+      friendly_name: "",
       url: URL,
       enabled: true,
       credential: { api_key: { source: "stored" } },
@@ -335,7 +338,7 @@ test("a kind that sends no alternatives still opens its form", async ({ page }) 
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 
@@ -345,7 +348,7 @@ test("a kind with one credential shows no choice", async ({ page }) => {
   await page.getByRole("button", { name: "Add instance" }).click();
   await page.getByRole("button", { name: "fakearr" }).click();
   const dialog = page.getByRole("dialog", { name: "Add fakearr" });
-  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Give one credential")).toHaveCount(0);
 });
 

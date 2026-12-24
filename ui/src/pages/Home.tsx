@@ -12,6 +12,7 @@ import {
 } from "../api";
 import { Ago } from "../components/Ago";
 import { AppIcon } from "../components/AppIcon";
+import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { StateLabel, stateWord } from "../components/StateLabel";
 import { ClientPicker } from "../components/ClientPicker";
@@ -226,6 +227,17 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
   const warnings = states.answer?.warnings ?? [];
   const setup = states.answer?.setup ?? [];
   const list = concerns(status, rows, warnings, setup);
+  // The friendly names by id, from the states and from Home's own data, for every place that names
+  // an instance: the attention list, the failures (#468).
+  const labels = useMemo(() => {
+    const found: Record<string, string> = { ...(data?.labels ?? {}) };
+    for (const row of rows) {
+      if (row.label !== undefined && row.label !== null) {
+        found[row.instance] = row.label;
+      }
+    }
+    return found;
+  }, [data, rows]);
   const asked = states.answer !== null;
   const configured = asked ? rows.length : null;
   const first = asked && rows.length === 0;
@@ -265,7 +277,7 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
                 status={status}
                 statusError={statusError}
               />
-              {list.length > 0 && <Attention ref={attention} list={list} />}
+              {list.length > 0 && <Attention ref={attention} list={list} labels={labels} />}
               <AppsTable rows={rows} asked={asked} busy={states.busy} checkedAt={states.answer?.checked_at ?? null} />
             </>
           )}
@@ -435,9 +447,11 @@ function Figures({
 
 function Attention({
   list,
+  labels,
   ref,
 }: {
   list: Concern[];
+  labels: Record<string, string>;
   ref: Ref<HTMLElement>;
 }): ReactNode {
   const heading = useId();
@@ -467,7 +481,9 @@ function Attention({
                   c.more !== true && <span className={`level level-${c.severity}`}>{c.severity}</span>
                 )}
               </td>
-              <td data-label="App">{c.app}</td>
+              <td data-label="App">
+                <InstanceName id={c.app} label={labels[c.app]} />
+              </td>
               <td data-label="Check">
                 <code>{c.check}</code>
               </td>
@@ -478,7 +494,7 @@ function Attention({
                 <a href={c.fix.href}>
                   {c.fix.label}
                   <ArrowRight size={13} aria-hidden />
-                  <span className="visually-hidden"> to fix {c.app}</span>
+                  <span className="visually-hidden"> to fix {labels[c.app] ?? c.app}</span>
                 </a>
               </td>
             </tr>
@@ -513,7 +529,10 @@ function AppsTable({
         name,
         rank: members[0]?.group_rank ?? 0,
         members: [...members].sort((a, b) =>
-          a.instance.localeCompare(b.instance, undefined, { numeric: true, sensitivity: "base" }),
+          (a.label ?? a.instance).localeCompare(b.label ?? b.instance, undefined, {
+            numeric: true,
+            sensitivity: "base",
+          }),
         ),
       }))
       .sort((a, b) => a.rank - b.rank);
@@ -551,8 +570,11 @@ function AppsTable({
               <tr key={row.instance}>
                 <th scope="row" data-label="App" className="app-cell">
                   <AppIcon name={row.icon} />
-                  <a href="#/instances">{row.instance}</a>
-                  {!row.instance.toLowerCase().includes(row.app.toLowerCase()) && (
+                  <a href="#/instances">
+                    <InstanceName id={row.instance} label={row.label} />
+                  </a>
+                  {!row.instance.toLowerCase().includes(row.app.toLowerCase()) &&
+                    !(row.label ?? "").toLowerCase().includes(row.app.toLowerCase()) && (
                     <span className="hint"> {row.app}</span>
                   )}
                 </th>
@@ -670,7 +692,14 @@ function Lately({
                     <td data-label="Tool">
                       <code>{failure.tool}</code>
                     </td>
-                    <td data-label="Instance">{failure.instance ?? ""}</td>
+                    <td data-label="Instance">
+                      {failure.instance !== null && failure.instance !== undefined && (
+                        <InstanceName
+                          id={failure.instance}
+                          label={data?.labels?.[failure.instance]}
+                        />
+                      )}
+                    </td>
                     <td data-label="Why">
                       <span className="outcome outcome-bad">{failure.outcome}</span>
                       {failure.reason !== null && (

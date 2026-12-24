@@ -109,6 +109,8 @@ class InstanceHealth(ToolItem):
     state: State
     version: str | None = None
     detail: str | None = None
+    # What its operator calls it (``Radarr UHD``), beside the id above; null where none is set.
+    friendly_name: str | None = None
     # None for a kind that keeps no such list, or an app that was not reached.
     reported: Reported | None = None
     # Tools that are switched on and cannot work yet for want of an option, whatever the state.
@@ -154,7 +156,8 @@ class StackHealth(ToolOutput):
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
-            lines.append(f"{item.kind} {item.instance}: {item.state}{version}{detail}")
+            friendly = f' ("{item.friendly_name}")' if item.friendly_name else ""
+            lines.append(f"{item.kind} {item.instance}{friendly}: {item.state}{version}{detail}")
             lines.extend(f"  not set up: {gap.message}" for gap in item.incomplete)
             reported = item.reported
             if reported is None:
@@ -375,7 +378,11 @@ def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Report
 
 
 async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+    base: dict[str, Any] = {
+        "instance": instance.name,
+        "kind": instance.kind,
+        "friendly_name": instance.friendly_name,
+    }
     result = await probe_instance(context, instance, kind, warnings=True)
     return InstanceHealth(
         **base,

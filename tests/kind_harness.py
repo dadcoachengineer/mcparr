@@ -110,6 +110,11 @@ class FakeContext(ToolContext):
         self._instances = list(instances)
         self.sent: list[httpx.Request] = []
         self.rejected = False
+        # Friendly names by instance name, for tests of the answers that name both (#468).
+        self.friendly: dict[str, str] = {}
+
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return dict(self.friendly) if kind == self._kind.name else {}
 
     def instances(self, kind: str) -> list[str]:
         if kind == self._kind.name:

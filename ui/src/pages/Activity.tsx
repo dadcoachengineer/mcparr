@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 
 import { type ActivityEntry, type ActivityFilter, activity, describeError } from "../api";
 import { Ago } from "../components/Ago";
+import { InstanceName, instanceText } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 
 // The Activity page (PRD section 7): every tool call, newest first. Results are not kept; the
@@ -42,6 +43,7 @@ export function ActivityPage(): ReactNode {
     outcome: [],
     reason: [],
   });
+  const [labels, setLabels] = useState<Record<string, string>>({});
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -63,6 +65,7 @@ export function ActivityPage(): ReactNode {
         }
         setEntries((shown) => (before === null ? page.entries : [...shown, ...page.entries]));
         setValues(page.values);
+        setLabels(page.labels ?? {});
         setNext(page.next_before);
         setError(null);
       } catch (caught) {
@@ -99,7 +102,7 @@ export function ActivityPage(): ReactNode {
               <option value="">all</option>
               {(values[name] ?? []).map((value) => (
                 <option key={value} value={value}>
-                  {value}
+                  {name === "instance" ? instanceText(value, labels[value]) : value}
                 </option>
               ))}
             </select>
@@ -141,7 +144,11 @@ export function ActivityPage(): ReactNode {
                   <td data-label="Tool">
                     <code>{entry.tool}</code>
                   </td>
-                  <td data-label="Instance">{entry.instance ?? ""}</td>
+                  <td data-label="Instance">
+                    {entry.instance !== null && (
+                      <InstanceName id={entry.instance} label={labels[entry.instance]} />
+                    )}
+                  </td>
                   <td data-label="Client">
                     {entry.client}
                     <Via entry={entry} />

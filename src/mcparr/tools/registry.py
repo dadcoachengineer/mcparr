@@ -219,6 +219,11 @@ class ToolContext(Protocol):
         """Names of the enabled instances of ``kind``, in config order."""
         ...
 
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        """The friendly name of each enabled instance of ``kind`` that has one, by name (#468): for
+        telling a person's wording from the id, which a tool alone takes."""
+        ...
+
     def client(self, instance: str) -> ServiceClient:
         """A guarded client for ``instance``; raises :class:`ToolError` if it cannot be used."""
         ...
