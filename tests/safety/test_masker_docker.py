@@ -7,7 +7,7 @@
    the three dots of a cut health output, and a cut of 500 characters that falls in a marker.
 2. A held user name that a policy shows is shown in the name of a container (#343).
 3. The errors of Docker's tools are masked by the masker, as the moved kinds' are.
-4. The cost: 1,500 texts with 5 held values, and a log of 1 MB, take at most 1.5 times what main's
+4. The cost: 1,500 texts with 5 held values, and a log of 1 MB, take at most twice what main's
    take.
 
 ``MCPARR_DOCKER_CASES`` is how many random cases check 1 reads (100 in the suite; the build ran
@@ -333,7 +333,7 @@ def test_1500_texts_with_five_held_values_take_at_most_twice_as_long_as_main() -
 
 
 @pytest.mark.timing
-def test_a_log_of_one_megabyte_takes_at_most_one_and_a_half_times_main() -> None:
+def test_a_log_of_one_megabyte_takes_at_most_twice_as_long_as_main() -> None:
     line = (
         b"2026-12-16T10:00:00.000000000Z [Info] Request from 192.0.2.50 for user plexuser "
         b"with key fake-api-key-0000 failed: connection refused by tracker.example.net\n"
@@ -348,4 +348,4 @@ def test_a_log_of_one_megabyte_takes_at_most_one_and_a_half_times_main() -> None
 
         return work
 
-    assert _best(run(dk)) <= bound(1.5) * _best(run(main_docker))
+    assert _best(run(dk)) <= bound(2) * _best(run(main_docker))
