@@ -125,18 +125,33 @@ async def test_a_status_read_records_the_word_of_an_error_answer_and_of_the_cap(
     assert (entry.outcome, entry.reason) == ("error", reason)
 
 
-@pytest.mark.parametrize("tool", ["nzbget_queue", "nzbget_history"])
-@pytest.mark.parametrize("answer", [ERROR_ANSWER, BAD_LOGIN_ANSWER])
-async def test_an_error_answer_in_place_of_a_streamed_result_is_an_unexpected_answer(
-    tmp_path: Path, tool: str, answer: object
+@pytest.mark.parametrize("tool", ["nzbget_queue", "nzbget_history", "nzbget_transfer"])
+@pytest.mark.parametrize(
+    ("answer", "reason"), [(ERROR_ANSWER, "app error"), (BAD_LOGIN_ANSWER, "refused")]
+)
+async def test_an_error_answer_in_place_of_a_streamed_result_keeps_nzbgets_own_class(
+    tmp_path: Path, tool: str, answer: object, reason: str
 ) -> None:
-    """The stream is read for its ``result`` and skips other members, so NZBGet's error code is
-    not read: the call fails clearly, as an unexpected answer, and never as an empty list."""
-    service = serve(tmp_path, says(answer))
+    """The ``error`` member is small and is read though the stream skips the rest; the call fails
+    clearly and never as an empty list."""
+    handler = says(answer) if tool != "nzbget_transfer" else routed(answer)
+    service = serve(tmp_path, handler)
     result = await call(service, tool, {"instance": "usenet"})
     assert result.is_error
     [entry] = service._db.recent_activity()
-    assert entry.reason == "unexpected answer"
+    assert entry.reason == reason
+
+
+def routed(answer: object) -> Handler:
+    """``status`` and ``servervolumes`` answer, and the queue read has an error in its place."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        method = json.loads(request.content)["method"]
+        if method == "listgroups":
+            return httpx.Response(200, content=json.dumps(answer).encode())
+        return httpx.Response(200, content=json.dumps({"version": "1.1", "result": {}}).encode())
+
+    return handler
 
 
 async def test_a_history_over_the_streaming_cap_is_too_large(tmp_path: Path) -> None:

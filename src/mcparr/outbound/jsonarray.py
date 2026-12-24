@@ -12,7 +12,7 @@ from __future__ import annotations
 import codecs
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from enum import Enum, auto
 from typing import Any, Final
 
@@ -63,7 +63,8 @@ class ArrayReader:
 
     With ``within``, the answer is an object and the array is the value of its key ``within``
     (JSON-RPC's ``{"version": "1.1", "result": [...]}``): each other member is read whole, and
-    must be small as an element is, and kept by no one; the key must stand once, with an array.
+    must be small as an element is, and kept by no one but those named in ``keep``, which go into
+    ``kept`` by name; the key must stand once, with an array.
     """
 
     def __init__(
@@ -72,7 +73,12 @@ class ArrayReader:
         *,
         max_element_chars: int = MAX_ELEMENT_CHARS,
         within: str | None = None,
+        keep: Collection[str] = (),
+        kept: dict[str, Any] | None = None,
     ) -> None:
+        self._keep = frozenset(keep)
+        self._kept = kept if kept is not None else {}
+        self._key = ""
         self._on_element = on_element
         self._max_element_chars = max_element_chars
         self._within = within
@@ -179,6 +185,8 @@ class ArrayReader:
             found = self._value(text, at, final=final)
             if found is None:
                 return None
+            if self._key in self._keep:
+                self._kept[self._key] = found[0]
             self._state = _State.MEMBER_AFTER
             return found[1]
         if char != '"':
@@ -187,6 +195,7 @@ class ArrayReader:
         if found is None:
             return None
         key = found[0]
+        self._key = key if isinstance(key, str) else ""
         self._wanted = key == self._within
         if self._wanted and self._found:
             raise NotAnArray("the answer holds its array twice")

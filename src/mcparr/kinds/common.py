@@ -12,7 +12,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
@@ -151,13 +151,15 @@ async def read_each(
     *,
     path: Mapping[str, ArgValue] | None = None,
     within: str | None = None,
+    keep: Collection[str] = (),
+    kept: dict[str, Any] | None = None,
 ) -> None:
     """Send one request whose answer is a JSON array (with ``within``, the member of an object
     that holds it), and pass each element to ``on_element`` as it arrives, keeping none of them
     (:meth:`ServiceClient.send_each`)."""
     client = context.client(instance)
     try:
-        await client.send_each(rule, on_element, path=path, within=within)
+        await client.send_each(rule, on_element, path=path, within=within, keep=keep, kept=kept)
     finally:
         await client.aclose()
 

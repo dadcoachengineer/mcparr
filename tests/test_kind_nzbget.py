@@ -120,7 +120,8 @@ QUEUE = [
     group(11, "Show.S01E01.1080p", "DOWNLOADING", size=6_000_000_000, left=2_000_000_000,
           MaxPriority=50, PostInfoText="NONE"),
     group(12, "Film.2024.2160p", "PAUSED", Category="movies", size=45_000_000_000,
-          left=45_000_000_000, MaxPriority=-100),
+          left=45_000_000_000, MaxPriority=-100,
+          **sized("PausedSize", 3_000_000_000)),
     group(13, "Show.S01E02.1080p", "QUEUED", MaxPriority=900),
     group(14, "Show.S01E00.720p", "UNPACKING", left=0, PostInfoText="Unpacking part01.rar",
           Category=""),
@@ -634,7 +635,8 @@ async def test_the_transfer_state_says_which_part_is_paused() -> None:
         "instance": "main", "paused": False, "post_processing_paused": False,
         "scan_paused": True, "paused_because": None, "resume_at": None, "standby": False,
         "download_speed": 5_000_000, "average_download_speed": 3_000_000, "download_limit": 0,
-        "left_bytes": 8_000_000_000, "eta_seconds": 1600, "downloaded_session": 5_000_000_000,
+        "left_bytes": 8_000_000_000, "paused_bytes": 3_000_000_000,
+        "eta_seconds": 1000, "downloaded_session": 5_000_000_000,
         "downloaded_today": 4_000_000_000, "downloaded_month": 90_000_000_000,
         "quota_reached": False, "free_bytes": 3_000_000_000_000,
         "total_bytes": 8_000_000_000_000, "uptime_seconds": 86400, "post_processing_jobs": 1,
@@ -850,7 +852,7 @@ async def test_a_refused_sign_in_line_cut_off_hides_all_after_its_opening(name: 
         rest = after_the_opening(output)
         # Where the cut leaves what looks like the closing words, a name's own are told from them
         # by nothing: what shows is only that and what follows, never the name.
-        assert rest == "" or rest.startswith("[REDACTED]"), (cut, rest)
+        assert rest in ("", "[REDACTED]", "[REDACTED]) or password invalid"), (cut, rest)
         assert name.strip(" )") not in rest or name.strip(" )") in "[REDACTED]) or password invalid"
 
 
@@ -877,6 +879,125 @@ async def test_an_address_nzbget_runs_on_is_left_to_the_settings_for_addresses()
     log = [line(1, "ERROR", "nzbget runs on 192.0.2.5:6789")]
     output = await run("nzbget_messages", results={"log": log})
     assert "192.0.2.5" not in dumped(output)  # masked by shape, not by this rule
+
+
+async def test_a_key_in_a_job_name_is_masked_past_the_first_thousand_links() -> None:
+    """A job without a name is named for its link (host and path, ``/`` as ``_``): the links of the
+    page are declared first, whatever number the answer holds before them."""
+    many = [
+        entry(
+            n, f"idx{n}.example_rss_pk{n:05d}zq_get.nzb", "FAILURE/FETCH", NOW - n, Kind="URL",
+            URL=f"https://idx{n}.example/rss/pk{n:05d}zq/get.nzb",
+        )
+        for n in range(1500)
+    ]  # fmt: skip
+    output = await run("nzbget_history", {"limit": 5, "offset": 1200}, results={"history": many})
+    assert [h.id for h in output.items] == [1200, 1201, 1202, 1203, 1204]
+    shown = dumped(output)
+    for n in range(1200, 1205):
+        assert f"pk{n:05d}zq" not in shown, n
+
+
+LINKED = [
+    ("URL idx.example/rss/KEYa1B2c3D4e5/get.nzb failed: HTTP/1.1 404 Not Found", "KEYa1B2c3D4e5"),
+    ("URL idx.example/api?t=get&apikey=KEYa1B2c3D4e5 failed: Unexpected end of file",
+     "KEYa1B2c3D4e5"),
+    ("URL idx.example/get.nzb?r=KEYa1B2c3D4e5: Connection closed by remote host", "KEYa1B2c3D4e5"),
+    ("URL idx.example/rss/KEYa1B2c3D4e5/get.nzb: GUnzip failed", "KEYa1B2c3D4e5"),
+    ("Download idx.example/rss/KEYa1B2c3D4e5/get.nzb failed", "KEYa1B2c3D4e5"),
+    ("Download idx.example/rss/KEYa1B2c3D4e5/get.nzb cancelled", "KEYa1B2c3D4e5"),
+    ("URL is not valid: htp://idx.example/rss/KEYa1B2c3D4e5/get.nzb with a space", "KEYa1B2c3D4e5"),
+    ("Unsupported protocol in URL: ftp://u:KEYa1B2c3D4e5@idx.example/get.nzb", "KEYa1B2c3D4e5"),
+    ("Program was compiled without TLS/SSL-support. Cannot download using https protocol. "
+     "URL: https://idx.example/get?apikey=KEYa1B2c3D4e5", "KEYa1B2c3D4e5"),
+    ("URL https://idx.example/get?r=KEYa1B2c3D4e5 redirected to "
+     "https://cdn.example/x/KEYz9Y8x7W6v5/get.nzb", "KEYa1B2c3D4e5"),
+    ("URL https://idx.example/get?r=KEYa1B2c3D4e5 redirected to "
+     "https://cdn.example/x/KEYz9Y8x7W6v5/get.nzb", "KEYz9Y8x7W6v5"),
+    ("Deleting URL idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
+    ("Deleting active URL idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
+    ("Cancelling hanging url download idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
+    ("Queue idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
+    ("Deleting https://idx.example/rss/KEYa1B2c3D4e5/get.nzb from feed history", "KEYa1B2c3D4e5"),
+    ("Web-Server: 404 Not Found, Resource: /hunter:KEYa1B2c3D4e5/jsonrpc", "KEYa1B2c3D4e5"),
+    ("Web-Server: 404 Not Found, Resource: /x?r=KEYa1B2c3D4e5", "KEYa1B2c3D4e5"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("sentence", "key"), LINKED)
+async def test_a_link_in_a_log_sentence_keeps_the_host_at_most_whatever_its_form(
+    sentence: str, key: str
+) -> None:
+    output = await run(
+        "nzbget_messages", {"kind": "any"}, results={"log": [line(1, "ERROR", sentence)]}
+    )
+    assert key not in dumped(output)
+    assert "/get.nzb" not in dumped(output)
+    assert "apikey=" not in dumped(output)
+
+
+async def test_a_key_that_a_sentence_gives_is_masked_in_the_other_lines_that_hold_it() -> None:
+    log = [
+        line(1, "ERROR", "URL idx.example/rss/swordfish77/get.nzb failed: HTTP/1.1 404"),
+        line(2, "WARNING", "Queueing idx.example_rss_swordfish77_get.nzb for post-processing"),
+    ]
+    output = await run("nzbget_messages", results={"log": log})
+    assert "swordfish77" not in dumped(output)
+    first = next(m.text or "" for m in output.items if m.id == 1)
+    assert "idx.example" in first
+    assert "failed: HTTP/1.1 404" in first
+
+
+async def test_the_host_of_a_link_stays_and_the_rest_of_the_sentence_with_it() -> None:
+    log = [line(1, "ERROR", "URL idx.example/rss/KEYa1B2c3D4e5/get.nzb failed: Connection refused")]
+    output = await run("nzbget_messages", results={"log": log})
+    (message,) = output.items
+    assert message.text is not None
+    assert "URL idx.example failed: Connection refused" in message.text
+
+
+@pytest.mark.parametrize(
+    "forwarded", ["not an address <script>", "1.2.3.4, evil words", "h.example"]
+)
+async def test_x_forwarded_for_that_is_not_an_address_is_hidden(forwarded: str) -> None:
+    sentence = REFUSED_LOGIN.format(name="n", forwarded=f" (forwarded for: {forwarded})")
+    output = await run("nzbget_messages", results={"log": [line(1, "WARNING", sentence)]})
+    shown = dumped(output)
+    for word in ("script", "evil", "h.example"):
+        assert word not in shown
+
+
+async def test_x_forwarded_for_that_is_addresses_is_left_to_the_settings_for_addresses() -> None:
+    sentence = REFUSED_LOGIN.format(
+        name="n", forwarded=" (forwarded for: 198.51.100.4, 203.0.113.8)"
+    )
+    output = await run("nzbget_messages", results={"log": [line(1, "WARNING", sentence)]})
+    assert "198.51.100.4" not in dumped(output)
+    assert "forwarded for" in dumped(output)
+
+
+async def test_a_line_that_ends_with_the_closing_words_is_whole_and_any_other_is_cut() -> None:
+    whole_line = REFUSED_LOGIN.format(name="a) or password invalid) tail", forwarded="")
+    cut_line = whole_line[: whole_line.index("tail") + 4]  # the name's own words end the line
+    for text in (whole_line, cut_line):
+        output = await run("nzbget_messages", results={"log": [line(1, "WARNING", text)]})
+        assert "tail" not in dumped(output)
+    cut = await run("nzbget_messages", results={"log": [line(1, "WARNING", cut_line)]})
+    assert after_the_opening(cut) == "[REDACTED]"
+    full = await run("nzbget_messages", results={"log": [line(1, "WARNING", whole_line)]})
+    assert after_the_opening(full) == "[REDACTED]) or password invalid"
+
+
+async def test_a_transfer_eta_leaves_out_the_paused_files() -> None:
+    queue = [group(1, "a", "PAUSED", left=6_000_000_000, **sized("PausedSize", 6_000_000_000))]
+    output = await run("nzbget_transfer", results={"listgroups": queue})
+    assert (output.paused_bytes, output.left_bytes) == (6_000_000_000, 8_000_000_000)
+    assert output.eta_seconds == 400
+    nothing = await run(
+        "nzbget_transfer",
+        results={"listgroups": [group(1, "a", "PAUSED", **sized("PausedSize", 9_000_000_000))]},
+    )
+    assert nothing.eta_seconds is None  # paused more than is left: no figure
 
 
 async def test_a_message_that_gives_orders_stays_inside_its_fence() -> None:

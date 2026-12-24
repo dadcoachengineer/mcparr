@@ -265,3 +265,29 @@ def test_a_member_that_comes_twice_is_an_error_after_the_first_rows() -> None:
     with pytest.raises(NotAnArray):
         reader.feed(b'{"result":[1],"result":[2]}')
     assert got == [1]
+
+
+@pytest.mark.parametrize("size", [1, 5, 1000])
+def test_a_member_asked_to_be_kept_is_given_by_name_and_the_others_are_not(size: int) -> None:
+    document = b'{"version":"1.1","error":{"code":401,"name":"x"},"other":[7],"result":[1,2]}'
+    got: list[Any] = []
+    kept: dict[str, Any] = {}
+    reader = ArrayReader(
+        got.append, max_element_chars=1000, within="result", keep=("error",), kept=kept
+    )
+    for start in range(0, len(document), size):
+        reader.feed(document[start : start + size])
+    reader.close()
+    assert got == [1, 2]
+    assert kept == {"error": {"code": 401, "name": "x"}}
+
+
+def test_an_error_in_place_of_the_array_is_kept_and_the_answer_still_fails() -> None:
+    kept: dict[str, Any] = {}
+    reader = ArrayReader(
+        lambda element: None, max_element_chars=1000, within="result", keep=("error",), kept=kept
+    )
+    reader.feed(b'{"version":"1.1","error":{"code":7}}')
+    with pytest.raises(NotAnArray):
+        reader.close()
+    assert kept == {"error": {"code": 7}}

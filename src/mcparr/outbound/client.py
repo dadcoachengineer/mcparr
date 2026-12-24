@@ -12,7 +12,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -388,11 +388,15 @@ class ServiceClient:
         path: Mapping[str, ArgValue] | None = None,
         query: Mapping[str, Scalar] | None = None,
         within: str | None = None,
+        keep: Collection[str] = (),
+        kept: dict[str, Any] | None = None,
     ) -> None:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
         With ``within``, the answer is an object and the array is its member of that name (a
-        JSON-RPC answer, ``{"result": [...]}``): the other members are skipped.
+        JSON-RPC answer, ``{"result": [...]}``): the other members are skipped, except
+        those named in ``keep``, whose values go into ``kept`` (an ``error`` member says what an
+        answer with no array held).
 
         The array is read as it arrives, one element at a time, so an answer of up to
         :data:`MAX_STREAMED_BYTES` costs the memory of one element and of what ``on_element`` keeps
@@ -400,7 +404,7 @@ class ServiceClient:
         :class:`ServiceError`.
         """
         request = self._build(rule_name, path=path, query=query)
-        reader = ArrayReader(on_element, within=within)
+        reader = ArrayReader(on_element, within=within, keep=keep, kept=kept)
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None

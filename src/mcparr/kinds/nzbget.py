@@ -41,7 +41,7 @@ import ipaddress
 import math
 import re
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final
@@ -73,7 +73,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.masker import mask_held
@@ -442,6 +442,7 @@ _KEEP: Final = (
     "MarkStatus",
     *_JOB_PATHS,
     "Parameters",
+    "URL",
 )
 
 
@@ -505,16 +506,42 @@ async def _stream(
     outcome: str | None = None,
 ) -> _Read:
     state = _Read(take, offset, newest_first=newest_first, outcome=outcome)
-    await read_each(context, instance, rule, state.add, within="result")
+    client = context.client(instance)
+    try:
+        await _each(client, instance, rule, state.add)
+    finally:
+        await client.aclose()
     return state
 
 
+async def _each(
+    client: ServiceClient, instance: str, rule: str, on_element: Callable[[Any], None]
+) -> None:
+    """Read the array of ``result`` as it arrives. An answer with an ``error`` in place of it is
+    NZBGet's refusal, with the class of one (``AppError``, or ``Refused`` for code 401), not an
+    unexpected answer: the ``error`` member is small and is read though the rest is not kept."""
+    kept: dict[str, Any] = {}
+    failure: ServiceError | None = None
+    try:
+        await client.send_each(rule, on_element, within="result", keep=("error",), kept=kept)
+    except ServiceError as error:
+        failure = error
+    if failure is not None:
+        if "error" in kept:
+            _result({"error": kept["error"]}, instance)
+        raise failure
+
+
 def _declared_for(state: _Read, page: Sequence[Mapping[str, Any]]) -> masker.Declared | None:
-    """Declared from every URL the stream saw and every sensitive field of the jobs of the page.
-    Runs in a worker thread."""
+    """Declared from the URL of every job of the page, first and whatever the count, then from
+    every other URL the stream saw (up to :data:`MAX_URLS`), and every sensitive field of the jobs
+    of the page. A job's name that NZBGet made from its link holds the link's key, and only a job of
+    the page has its name shown, so no name shown holds a key that was not declared. Runs in a
+    worker thread."""
     deadline = time.monotonic() + DEADLINE
     sensitive = [lit for item in page for lit in _sensitive(item)]
-    return _declared(state.urls, sensitive, deadline)
+    own = dict.fromkeys(url for item in page if isinstance(url := item.get("URL"), str) and url)
+    return _declared({**own, **state.urls}, sensitive, deadline)
 
 
 def _names_too_long(page: Sequence[Mapping[str, Any]]) -> bool:
@@ -781,8 +808,12 @@ class Transfer(ToolOutput):
     average_download_speed: int | None = Field(description="Bytes per second since NZBGet started")
     download_limit: int | None = Field(description="Bytes per second; 0 is no limit")
     left_bytes: int | None = Field(description="Still to download, the whole queue")
+    paused_bytes: int | None = Field(description="Of left_bytes, in files that are paused")
     eta_seconds: int | None = Field(
-        description="MCParr's figure: left_bytes over download_speed, null when not downloading"
+        description=(
+            "MCParr's figure: left_bytes without paused_bytes, over download_speed; null when not "
+            "downloading"
+        )
     )
     downloaded_session: int | None
     downloaded_today: int | None
@@ -837,12 +868,25 @@ def _servers(volumes: object, active: Mapping[int, bool | None]) -> list[NewsSer
     return servers
 
 
+class _PausedSize:
+    """The bytes of paused files in the queue, summed as the queue arrives."""
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def add(self, item: object) -> None:
+        if isinstance(item, dict):
+            self.total += _bytes(item, "PausedSize") or 0
+
+
 async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)  # one client for both reads
     try:
         status = as_dict(_result(await get_json(client, "status"), instance), KIND, instance)
         volumes = _result(await get_json(client, "volumes"), instance)
+        paused_files = _PausedSize()
+        await _each(client, instance, "queue", paused_files.add)
     finally:
         await client.aclose()
     active: dict[int, bool | None] = {}
@@ -877,9 +921,15 @@ async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
         or _count(status.get("AverageDownloadRate")),
         download_limit=_count(status.get("DownloadLimit")),
         left_bytes=left,
+        paused_bytes=paused_files.total,
         eta_seconds=(
-            math.ceil(left / speed)
-            if left is not None and speed and speed > 0 and not paused and not quota
+            math.ceil((left - paused_files.total) / speed)
+            if left is not None
+            and left >= paused_files.total
+            and speed
+            and speed > 0
+            and not paused
+            and not quota
             else None
         ),
         downloaded_session=_bytes(status, "DownloadedSize"),
@@ -936,20 +986,81 @@ class Messages(ToolOutput):
         return "\n".join(lines)
 
 
+_CLOSING_WORDS: Final = _ATTEMPT_CLOSES
+_FORWARDED: Final = re.compile(r" \(forwarded for: (.*)\)(?=, but username \()", re.DOTALL)
+# The sentences of NZBGet that hold a link, or the name it makes of one (``MakeNiceUrlName``: the
+# host and the path with the query, or the link whole when it is not valid). Each regex has the
+# link in its group 1.
+_LINK_SENTENCES: Final = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"\bURL (?!is not valid)(\S+?)(?=:? failed|: |:$|$| redirected to)",
+        r"redirected to (\S+)",
+        r"\bDownload (\S+) (?:failed|cancelled|completed)",
+        r"\bDownloading (\S+)$",
+        r"\bDeleting (?:active )?URL (\S+)",
+        r"\bCancelling hanging (?:url|feed) download (\S+)",
+        r"^Queue (\S+)$",
+        r"\bDeleting (\S+) from feed history",
+        r"URL is not valid: (.*)",
+        r"Unsupported protocol in URL: (.*)",
+        r"\bURL: (.*)",
+    )
+)
+_WEB_RESOURCE: Final = re.compile(r"(Web-Server: [^\r\n]*?, Resource: ).*", re.DOTALL)
+_SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_PLAIN_HOST: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(?::\d{1,5})?$")
+
+
+def _host_only(link: str) -> str:
+    """A link or the name made of one without its userinfo, path, query and fragment: the host
+    (and port) at most, or the redaction marker when what is left is not a host."""
+    rest = _SCHEME.sub("", link, count=1)
+    cut = min((i for i in (rest.find(c) for c in "/?#") if i != -1), default=len(rest))
+    host = rest[:cut].rpartition("@")[2]
+    return host if _PLAIN_HOST.match(host) else REDACTED
+
+
+def _links(value: str) -> list[str]:
+    """What the sentences of :data:`_LINK_SENTENCES` hold, whole."""
+    return [m.group(1) for rx in _LINK_SENTENCES for m in rx.finditer(value)]
+
+
 def _scrub(value: str) -> str:
-    """A log line without what a refused sign-in typed and without the host NZBGet says it runs
-    on, unless that is an address (which the masker's shapes and settings handle)."""
-    out = value
+    """A log line without what a refused sign-in typed or forwarded, the host NZBGet says it runs
+    on (unless an address), the path of a request, and the path and query of a link."""
+    out = _FORWARDED.sub(_forwarded, value)
     start = out.find(_ATTEMPT_OPENS)
     while start != -1:
         begin = start + len(_ATTEMPT_OPENS)
-        # The last closing of the sentence, so a name that holds the closing words is all inside;
-        # a line cut off before it hides everything after the opening.
-        end = out.rfind(_ATTEMPT_CLOSES, begin)
+        # NZBGet cuts a line at 1,024 characters. A line that ends with the closing words is whole,
+        # and what is typed is all up to the last of them; any other line is cut, and all after
+        # the opening is typed.
+        closed = out.rstrip().endswith(_CLOSING_WORDS)
+        end = out.rstrip().rfind(_CLOSING_WORDS, begin) if closed else -1
         end = len(out) if end == -1 else end
         out = f"{out[:begin]}{REDACTED}{out[end:]}"
         start = out.find(_ATTEMPT_OPENS, begin + len(REDACTED))
+    out = _WEB_RESOURCE.sub(lambda m: f"{m.group(1)}{REDACTED}", out)
+    for rx in _LINK_SENTENCES:
+        out = rx.sub(lambda m: _replace_group(m, _host_only(m.group(1))), out)
     return _RUNS_ON.sub(_hide_host, out)
+
+
+def _replace_group(found: re.Match[str], new: str) -> str:
+    whole_match, start = found.group(0), found.start(0)
+    return whole_match[: found.start(1) - start] + new + whole_match[found.end(1) - start :]
+
+
+def _forwarded(found: re.Match[str]) -> str:
+    """``X-Forwarded-For`` is written by whoever reaches the login: it stays only as addresses."""
+    parts = [part.strip() for part in found.group(1).split(",")]
+    for part in parts:
+        try:
+            ipaddress.ip_address(part)
+        except ValueError:
+            return f" (forwarded for: {REDACTED})"
+    return found.group(0)
 
 
 def _hide_host(found: re.Match[str]) -> str:
@@ -968,14 +1079,18 @@ def _project_messages(
     name tried in a refused sign-in). Runs in a worker thread."""
     deadline = time.monotonic() + DEADLINE
     names: list[masker.Literal] = []
+    links: dict[str, None] = {}
     for entry in wanted:
         value = entry.get("Text")
         if not isinstance(value, str):
             continue
+        for link in _links(value):
+            if len(links) < MAX_URLS:
+                links[link if _SCHEME.match(link) else f"https://{link}"] = None
         value = _scrub(value)
         for host in (*_HOST_IN_PARENS.findall(value), *_HOST_AFTER_WORDS.findall(value)):
             names.extend(host_literals(host))
-    declared = _declared((), names, deadline)
+    declared = _declared(links, names, deadline)
     messages: list[Message] = []
     for entry in wanted:
         _check(deadline)
@@ -1104,7 +1219,7 @@ TOOLS: Final = (
         input_model=InstanceInput,
         output_model=Transfer,
         run=transfer,
-        requests=("status", "volumes"),
+        requests=("status", "volumes", "queue"),
     ),
     ToolSpec(
         name="nzbget_messages",
