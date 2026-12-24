@@ -63,6 +63,7 @@ DIALECT: Final = mb.Dialect(
     activity_fixed={"hasUserId": "true"},
     stop_types={"VideoPlaybackStopped": "video", "AudioPlaybackStopped": "audio"},
     headers=headers,
+    log_days=30,
 )
 
 REQUESTS: Final = RequestList(kind=KIND, rules=mb.request_rules(DIALECT))

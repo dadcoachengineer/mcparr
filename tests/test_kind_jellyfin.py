@@ -8,6 +8,7 @@ with made-up names, ids and addresses.
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Callable
 from typing import Any
@@ -220,6 +221,9 @@ IDLE: dict[str, Any] = {
 }
 
 
+_ENTRY_IDS = itertools.count(1000)
+
+
 def stop(
     when: str,
     *,
@@ -228,7 +232,7 @@ def stop(
     kind: str = "VideoPlaybackStopped",
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {
-        "Id": 1,
+        "Id": next(_ENTRY_IDS),
         "Name": "Example Viewer has finished playing Example Film on Example's Living Room TV",
         "Overview": "192.0.2.50",
         "ShortOverview": INJECT,
@@ -295,44 +299,76 @@ TASKS: list[dict[str, Any]] = [
 ]
 
 
+VIDEO_ID, CHANNEL_ITEM_ID = hexid(0xA6), hexid(0xC2)
+
+
 def items_router(
-    *, rows: dict[str, list[dict[str, Any]]] | None = None, total: int | None = None
+    *,
+    rows: dict[str, list[dict[str, Any]]] | None = None,
+    total: int | None = None,
+    ignores_types: bool = False,
+    children: int | None = None,
 ) -> Callable[[httpx.Request], httpx.Response]:
-    """``/Items``, answering as the server does for the filter the request names: ``ids`` (by
-    id), ``parentId`` (a collection's members or a library's items), ``searchTerm``, or neither
-    (the recently added, as the request's ``includeItemTypes`` asks)."""
-    library = {
-        MOVIE_ID: movie(),
-        EPISODE_ID: episode(),
-        ALBUM_ID: album(),
-        BOXSET_ID: {"Name": "Example Collection", "Id": BOXSET_ID, "Type": "BoxSet"},
-        SERIES_ID: {
-            "Name": "Example Show",
-            "Id": SERIES_ID,
-            "Type": "Series",
-            "ProductionYear": 2024,
-        },
-    }
+    """``/Items``, answering as Jellyfin 12.4 does for what the request names (read from a running
+    server): ``ids`` by id; ``parentId`` of a collection lists its members only with
+    ``recursive=true``, of a library its items, and of any other id (an item's, a channel's, an
+    unknown one) every item with a 200; ``searchTerm`` also finds folders and collections unless
+    ``includeItemTypes`` says what is wanted; ``fields=ChildCount`` adds a collection's count.
+    ``ignores_types`` makes it ignore ``includeItemTypes``, as a misspelt name would be."""
+    held = rows or {}
+    everyone = [movie(), episode(), album(), video()]
+    boxset_row = {"Name": "Example Collection", "Id": BOXSET_ID, "Type": "BoxSet"}
+    series = {"Name": "Example Show", "Id": SERIES_ID, "Type": "Series", "ProductionYear": 2024}
+    folder = {"Name": "Movies", "Id": LIBRARY_ID, "Type": "CollectionFolder"}
+    pool = {m["Id"]: m for m in [*everyone, boxset_row, series, folder]}
+    for group in held.values():
+        pool.update({m["Id"]: m for m in group if isinstance(m.get("Id"), str)})
 
     def answer(request: httpx.Request) -> httpx.Response:
         params = request.url.params
-        if "ids" in params:
-            found = [library[i] for i in params["ids"].split(",") if i in library]
-            return httpx.Response(200, json=page(found))
-        if "searchTerm" in params:
-            hits = [m for m in library.values() if m["Type"] in ("Movie", "Series", "MusicAlbum")]
-            return httpx.Response(200, json=page(hits, total))
-        if "parentId" in params:
-            return httpx.Response(200, json=page((rows or {}).get("members", [movie()]), total))
-        if params.get("includeItemTypes") == "BoxSet":
-            return httpx.Response(
-                200, json=page((rows or {}).get("boxsets", [library[BOXSET_ID]]), total)
-            )
-        return httpx.Response(
-            200, json=page((rows or {}).get("recent", [episode(), movie(), album()]), total)
+        wanted = (
+            set(params["includeItemTypes"].split(",")) if "includeItemTypes" in params else None
         )
+        recursive = params.get("recursive") == "true"
+        fields = set(params.get("fields", "").split(","))
+        if "ids" in params:
+            found = [pool[i] for i in params["ids"].split(",") if i in pool]
+        elif "parentId" in params:
+            parent = params["parentId"]
+            if parent == BOXSET_ID:
+                found = held.get("members", [movie()]) if recursive else []
+            elif parent == LIBRARY_ID:
+                found = held.get("recent", [episode(), movie(), album()])
+            else:
+                found = [*everyone, series]  # not a folder: the server lists everything
+        elif "searchTerm" in params:
+            found = [m for m in pool.values() if not wanted or m["Type"] in wanted]
+        elif wanted == {"BoxSet"}:
+            found = held.get("boxsets", [boxset_row])
+        else:
+            found = held.get("recent", [episode(), movie(), album()])
+        if wanted and not ignores_types and "searchTerm" not in params:
+            found = [m for m in found if m["Type"] in wanted]
+        found = [dict(m) for m in found]
+        if "ChildCount" in fields:
+            for m in found:
+                if m["Type"] == "BoxSet" and m["Id"] == BOXSET_ID:
+                    members = held.get("members", [movie()])
+                    m["ChildCount"] = children if children is not None else len(members)
+        return httpx.Response(200, json=page(found, total))
 
     return answer
+
+
+def video(**fields: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "Name": "Home Video",
+        "Id": VIDEO_ID,
+        "Type": "Video",
+        "DateCreated": "2025-12-14T10:00:00Z",
+    }
+    found.update(fields)
+    return found
 
 
 def answers(**overrides: Any) -> dict[str, Any]:
@@ -391,7 +427,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                         ("recursive", "true"),
                         ("sortBy", "DateCreated"),
                         ("sortOrder", "Descending"),
-                        ("includeItemTypes", "Movie,Episode,MusicAlbum"),
+                        ("includeItemTypes", "Movie,Episode,MusicAlbum,Video"),
                         ("fields", "DateCreated"),
                     )
                 )
@@ -432,10 +468,17 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             ("limit",),
         ),
         (
+            "collection",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "ChildCount")))),
+            ("ids",),
+        ),
+        (
             "collection_items",
             "GET",
             "/Items",
-            tuple(sorted((*_SLIM, ("fields", "DateCreated")))),
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "DateCreated")))),
             ("limit", "parentId"),
         ),
         (
@@ -447,7 +490,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                     (
                         *_SLIM,
                         ("recursive", "true"),
-                        ("includeItemTypes", "Movie,Series,MusicAlbum"),
+                        ("includeItemTypes", "Movie,Series,MusicAlbum,Video"),
                     )
                 )
             ),
@@ -842,7 +885,7 @@ async def test_recent_items_are_projected_and_the_filters_are_the_servers() -> N
     assert params["limit"] == "3"
     assert params["sortBy"] == "DateCreated"
     assert params["sortOrder"] == "Descending"
-    assert params["includeItemTypes"] == "Movie,Episode,MusicAlbum"
+    assert params["includeItemTypes"] == "Movie,Episode,MusicAlbum,Video"
     assert "parentId" not in params
     ep, film, music = output.items
     assert (ep.type, ep.show, ep.season, ep.episode, ep.year) == (
@@ -870,7 +913,9 @@ async def test_recent_items_are_projected_and_the_filters_are_the_servers() -> N
 
 async def test_recent_of_one_library() -> None:
     _, context = await call(JELLYFIN, "jellyfin_recent", answers(), {"library_id": LIBRARY_ID})
-    assert context.sent[0].url.params["parentId"] == LIBRARY_ID
+    libraries, recent = context.sent
+    assert libraries.url.path == "/Library/VirtualFolders"
+    assert recent.url.params["parentId"] == LIBRARY_ID
 
 
 async def test_recent_reports_the_total_and_that_the_list_is_cut() -> None:
@@ -899,7 +944,8 @@ async def test_recent_without_a_total_counts_what_came() -> None:
 async def test_a_server_that_ignored_the_type_filter_is_an_error() -> None:
     # Jellyfin ignores a query name it does not know: a series where films were asked for.
     router = items_router(
-        rows={"recent": [movie(), {"Name": "Show", "Id": SERIES_ID, "Type": "Series"}]}
+        rows={"recent": [movie(), {"Name": "Show", "Id": SERIES_ID, "Type": "Series"}]},
+        ignores_types=True,
     )
     with pytest.raises(ToolError, match="did not apply the filter"):
         await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}))
@@ -935,7 +981,7 @@ async def test_a_title_with_instructions_or_a_held_value_is_fenced_and_masked() 
 )
 async def test_an_old_or_odd_item_has_nulls_not_errors(fields: dict[str, Any]) -> None:
     rows = [{"Type": "Movie", **fields}]
-    router = items_router(rows={"recent": rows})
+    router = items_router(rows={"recent": rows}, ignores_types=True)
     if fields.get("Type", "Movie") != "Movie":
         with pytest.raises(ToolError):
             await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}))
@@ -1153,7 +1199,7 @@ async def test_collections_are_listed_with_their_counts() -> None:
 
 
 async def test_a_server_that_ignored_the_collection_filter_is_an_error() -> None:
-    router = items_router(rows={"boxsets": [boxset(1), movie()]})
+    router = items_router(rows={"boxsets": [boxset(1), movie()]}, ignores_types=True)
     with pytest.raises(ToolError, match="did not apply the filter"):
         await call(JELLYFIN, "jellyfin_collections", answers(**{"/Items": router}))
 
@@ -1450,8 +1496,8 @@ async def test_history_filters_the_entry_type_itself_so_an_old_server_gives_the_
     entries = [
         LOGIN,
         stop("2025-12-16T10:00:00Z", kind="AudioPlaybackStopped"),
-        LOGIN,
-        {**LOGIN, "Type": "VideoPlaybackStarted"},
+        {**LOGIN, "Id": 3},
+        {**LOGIN, "Id": 4, "Type": "VideoPlaybackStarted"},
         stop("2025-12-16T11:00:00Z"),
     ]
     output, _ = await call(
@@ -1656,7 +1702,7 @@ async def test_find_titles_asks_the_server_and_checks_each_title_again() -> None
     assert more is False
     params = context.sent[0].url.params
     assert (params["searchTerm"], params["limit"]) == ("example", "5")
-    assert params["includeItemTypes"] == "Movie,Series,MusicAlbum"
+    assert params["includeItemTypes"] == "Movie,Series,MusicAlbum,Video"
     none, _ = await find_titles(context, "main", "zzz", 5)  # type: ignore[arg-type]
     assert none == []
 
@@ -1665,3 +1711,244 @@ def test_the_dialect_pins_what_this_kind_sends() -> None:
     assert DIALECT.kind == "jellyfin"
     assert (DIALECT.prefix, DIALECT.pascal) == ("", False)
     assert KINDS.get("jellyfin") in (None, JELLYFIN)
+
+
+# --- a parent id is sent only after the server's own list has named it (PRD R1) ------------------
+
+
+def _recorded(router: Callable[[httpx.Request], httpx.Response]) -> tuple[Any, list[str]]:
+    """``router`` that writes down each request's query, to see what was sent."""
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url.query, "ascii"))
+        return router(request)
+
+    return answer, seen
+
+
+CHANNEL_LIBRARY_ID = hexid(0xB9)
+WITH_A_CHANNEL = [
+    *FOLDERS,
+    {"Name": "Channels", "CollectionType": "channels", "ItemId": CHANNEL_LIBRARY_ID},
+]
+
+
+@pytest.mark.parametrize(
+    "library_id",
+    [MOVIE_ID, hexid(0x999), CHANNEL_ITEM_ID, CHANNEL_LIBRARY_ID, BOXSET_ID],
+    ids=["an item's id", "an unknown id", "a channel's id", "a channel library", "a collection"],
+)
+async def test_a_library_id_the_server_does_not_list_is_never_sent_as_a_parent(
+    library_id: str,
+) -> None:
+    router, seen = _recorded(items_router())
+    with pytest.raises(ToolError, match="no library with that id"):
+        await call(
+            JELLYFIN,
+            "jellyfin_recent",
+            answers(**{"/Items": router, "/Library/VirtualFolders": WITH_A_CHANNEL}),
+            {"library_id": library_id},
+        )
+    assert seen == []  # not one /Items request, with or without recursive
+
+
+async def test_channel_libraries_are_not_offered() -> None:
+    output, _ = await call(
+        JELLYFIN, "jellyfin_libraries", answers(**{"/Library/VirtualFolders": WITH_A_CHANNEL})
+    )
+    assert isinstance(output, mb.Libraries)
+    assert CHANNEL_LIBRARY_ID not in dumped(output)
+    assert len(output.libraries) == 3
+
+
+async def test_a_library_the_server_lists_is_used_as_a_parent() -> None:
+    router, seen = _recorded(items_router())
+    await call(
+        JELLYFIN,
+        "jellyfin_recent",
+        answers(**{"/Items": router}),
+        {"library_id": LIBRARY_ID.upper()},
+    )
+    assert len(seen) == 1
+    assert f"parentId={LIBRARY_ID}" in seen[0]
+
+
+@pytest.mark.parametrize(
+    ("collection_id", "message"),
+    [
+        (MOVIE_ID, "not a collection"),
+        (SERIES_ID, "not a collection"),
+        (CHANNEL_ITEM_ID, "not a collection"),
+        (LIBRARY_ID, "not a collection"),
+        (hexid(0x999), "no collection with that id"),
+    ],
+    ids=["an item's id", "a show's id", "a channel's id", "a library's id", "an unknown id"],
+)
+async def test_a_collection_id_is_a_parent_only_if_the_server_says_it_is_a_box_set(
+    collection_id: str, message: str
+) -> None:
+    channel = {"Name": "A channel", "Id": CHANNEL_ITEM_ID, "Type": "Channel"}
+    router, seen = _recorded(items_router(rows={"extra": [channel]}))
+    with pytest.raises(ToolError, match=message):
+        await call(
+            JELLYFIN,
+            "jellyfin_collection",
+            answers(**{"/Items": router}),
+            {"collection_id": collection_id},
+        )
+    assert len(seen) == 1
+    assert "parentId" not in seen[0]
+
+
+async def test_a_collection_is_read_with_recursive_as_jellyfin_needs() -> None:
+    # Jellyfin 12.4 lists a collection's members only with recursive=true (read from a running
+    # server): the router answers as it does, so a call that left it out would see no members.
+    router, seen = _recorded(items_router(rows={"members": [movie(), video()]}))
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_collection",
+        answers(**{"/Items": router}),
+        {"collection_id": BOXSET_ID},
+    )
+    assert isinstance(output, mb.CollectionItems)
+    assert [i.type for i in output.items] == ["movie", "video"]
+    assert "recursive=true" in seen[1]
+    assert f"parentId={BOXSET_ID}" in seen[1]
+
+
+async def test_a_collection_that_says_it_has_members_and_lists_none_is_an_error() -> None:
+    router = items_router(rows={"members": []}, children=3)
+    with pytest.raises(ToolError, match="says it holds 3 items and the server listed none"):
+        await call(
+            JELLYFIN,
+            "jellyfin_collection",
+            answers(**{"/Items": router}),
+            {"collection_id": BOXSET_ID},
+        )
+
+
+async def test_a_collection_that_says_it_is_empty_is_empty() -> None:
+    router = items_router(rows={"members": []}, children=0)
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_collection",
+        answers(**{"/Items": router}),
+        {"collection_id": BOXSET_ID},
+    )
+    assert isinstance(output, mb.CollectionItems)
+    assert output.items == []
+
+
+# --- home videos, and how a list is read ---------------------------------------------------------
+
+
+async def test_home_videos_are_in_recent_and_in_the_search() -> None:
+    router = items_router(rows={"recent": [video(), movie()]})
+    output, _ = await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}))
+    assert isinstance(output, mb.Recent)
+    assert [i.type for i in output.items] == ["video", "movie"]
+    assert output.items[0].item_id == VIDEO_ID
+    assert "(video)" in output.text()
+
+
+async def test_a_session_playing_a_home_video_is_not_live() -> None:
+    entry = playing(NowPlayingItem=video())
+    output, _ = await call(JELLYFIN, "jellyfin_sessions", answers(**{"/Sessions": [entry]}))
+    assert isinstance(output, mb.Sessions)
+    assert output.sessions[0].live is False
+
+
+async def test_a_music_track_is_not_written_as_a_season_and_an_episode() -> None:
+    track = {
+        "Name": "Example Song",
+        "Id": hexid(0xA9),
+        "Type": "Audio",
+        "ParentIndexNumber": 1,
+        "IndexNumber": 5,
+        "AlbumArtist": "Example Artist",
+    }
+    router = items_router(rows={"recent": [track]}, ignores_types=True)
+    with pytest.raises(ToolError):  # a track is not among the types recent asks for
+        await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": router}))
+    item = mb._item(DIALECT, track)
+    assert (item.season, item.episode) == (1, 5)
+    assert "S01E05" not in mb._item_text(item)
+    assert "S01E05" in mb._item_text(mb._item(DIALECT, episode(ParentIndexNumber=1, IndexNumber=5)))
+
+
+# --- the history: stops, how far back, repeated pages, times --------------------------------------
+
+
+async def test_the_history_says_stopped_and_how_far_back_the_log_goes() -> None:
+    output, _ = await call(JELLYFIN, "jellyfin_history", answers())
+    assert isinstance(output, mb.History)
+    assert output.log_days == 30
+    assert output.oldest_entry == "2025-12-16T15:00:00Z"
+    text = output.text()
+    assert "stopped" in text
+    assert "finished" not in text
+    assert "back to 2025-12-16T15:00:00Z" in text
+    assert "keeps 30 days of log by default" in text
+    for name in ("jellyfin_history",):
+        description = tool(JELLYFIN, name).description
+        assert "stopped" in description
+        assert "finished" not in description
+
+
+async def test_the_times_of_plays_are_compared_as_times_not_as_text() -> None:
+    # As text "…:00Z" sorts after "…:00.5Z" ("Z" is after "."), though 0.5 s is later.
+    entries = [
+        stop("2025-12-16T10:00:00Z"),
+        stop("2025-12-16T10:00:00.5Z"),
+        stop("2025-12-16T09:59:59.999999Z"),
+    ]
+    output, _ = await call(
+        JELLYFIN, "jellyfin_history", answers(**{"/System/ActivityLog/Entries": activity(entries)})
+    )
+    assert isinstance(output, mb.History)
+    assert [p.date for p in output.items] == [
+        "2025-12-16T10:00:00.500000Z",
+        "2025-12-16T10:00:00Z",
+        "2025-12-16T09:59:59.999999Z",
+    ]
+    assert output.oldest_entry == "2025-12-16T09:59:59.999999Z"
+
+
+async def test_an_entry_a_later_page_repeats_counts_once() -> None:
+    entries = [{**LOGIN, "Id": n} for n in range(300)]
+
+    def shifted(request: httpx.Request) -> httpx.Response:
+        # A new entry arrived between the pages, so the second page starts with the last entry of
+        # the first.
+        start = int(request.url.params["startIndex"])
+        size = int(request.url.params["limit"])
+        begin = max(start - 1, 0)
+        return httpx.Response(200, json=page(entries[begin : begin + size], len(entries)))
+
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": shifted}),
+        {"limit": 100},
+    )
+    assert isinstance(output, mb.History)
+    assert output.scanned == 300
+
+
+async def test_a_short_page_is_not_the_end_of_the_log() -> None:
+    # Jellyfin 12.4 gave 4 rows for limit=5 with more behind them: the total says whether
+    # there is more, not the length of a page.
+    entries = [{**LOGIN, "Id": n} for n in range(500)]
+
+    def short(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params["startIndex"])
+        return httpx.Response(200, json=page(entries[start : start + 150], len(entries)))
+
+    output, context = await call(
+        JELLYFIN, "jellyfin_history", answers(**{"/System/ActivityLog/Entries": short})
+    )
+    assert isinstance(output, mb.History)
+    assert [r.url.params["startIndex"] for r in context.sent] == ["0", "150", "300"]
+    assert output.truncated is True
+    assert output.scanned == 450

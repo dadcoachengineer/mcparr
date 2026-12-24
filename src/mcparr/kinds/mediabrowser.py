@@ -12,9 +12,17 @@ full metadata refresh from the providers for a person with missing metadata
 user: an API key has none, and the server then reads every library. Jellyfin ignores a query
 parameter it does not know, so a misspelt filter gives the wrong data with a 200. Every name sent is
 one the dialect's source or API description lists (each request's source is in docs/services.md,
-and ``tests/test_kind_mediabrowser.py`` holds the names), and each answer is checked against what
+and ``tests/test_kind_jellyfin.py`` and ``tests/test_kind_emby.py`` hold the names), and each
+answer is checked against what
 was asked where that is cheap: the item's id for ``ids``, the types for a type filter, the number
 for a limit.
+
+A parent id. ``parentId`` takes any id and answers with a 200: an id that is no folder lists every
+library's items, and the id of a channel makes Jellyfin ask the channel plugin's remote server and
+write a cache file (``ChannelManager.GetChannelItemsInternal``). So an id is sent as ``parentId``
+only after the server's own list has named it: a library by the libraries' answer (channels
+left out), a collection by a read by ``ids`` that says its type is a box set. A collection's
+members need ``recursive=true`` as well.
 
 Never returned: file and folder paths (an item's or a media source's ``Path``, a library's
 ``Locations``), addresses (``RemoteEndPoint``, a server's local and wide-area addresses), device
@@ -32,6 +40,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Final, Self
 
@@ -73,10 +82,10 @@ IDS_PER_READ: Final = 50
 CLOSE_SECONDS: Final = 5.0
 TICKS_PER_SECOND: Final = 10_000_000
 
-# What ``jellyfin_recent`` lists, and what ``stack_find`` searches: a film, an episode, an album;
-# a film, a show, an album.
-RECENT_TYPES: Final = ("Movie", "Episode", "MusicAlbum")
-FIND_TYPES: Final = ("Movie", "Series", "MusicAlbum")
+# What ``jellyfin_recent`` lists, and what ``stack_find`` searches: a film, an episode, an album, a
+# home video; a film, a show, an album, a home video.
+RECENT_TYPES: Final = ("Movie", "Episode", "MusicAlbum", "Video")
+FIND_TYPES: Final = ("Movie", "Series", "MusicAlbum", "Video")
 _ITEM_FIELDS: Final = "ProviderIds,MediaSources,DateCreated"
 
 
@@ -108,6 +117,8 @@ class Dialect:
     # One user by the whole number the activity log names them with (Emby's log does not use the
     # user's id), as a path with a ``{user:int}`` placeholder; None where the log names the id.
     user_path: str | None = None
+    # How many days the server keeps its activity log by default; None where that is not known.
+    log_days: int | None = None
 
     def param(self, name: str) -> str:
         return name[:1].upper() + name[1:] if self.pascal else name
@@ -171,10 +182,17 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             free_query=frozenset({q("limit")}),
         ),
         RequestRule(
+            "collection",
+            "GET",
+            d.path("/Items"),
+            fixed_query={**slim, q("recursive"): "true", q("fields"): "ChildCount"},
+            free_query=frozenset({q("ids")}),
+        ),
+        RequestRule(
             "collection_items",
             "GET",
             d.path("/Items"),
-            fixed_query={**slim, q("fields"): "DateCreated"},
+            fixed_query={**slim, q("recursive"): "true", q("fields"): "DateCreated"},
             free_query=frozenset({q("parentId"), q("limit")}),
         ),
         RequestRule(
@@ -263,6 +281,7 @@ _TYPES: Final = {
     "musicalbum": "album",
     "audio": "track",
     "boxset": "collection",
+    "video": "video",
     "tvchannel": "channel",
     "livetvchannel": "channel",
     "program": "program",
@@ -326,7 +345,7 @@ def _season(kind: str | None, meta: Mapping[str, Any]) -> int | None:
 
 def _item_text(item: Item) -> str:
     number_ = ""
-    if item.season is not None and item.episode is not None:
+    if item.type == "episode" and item.season is not None and item.episode is not None:
         number_ = f" S{item.season:02d}E{item.episode:02d}"
     title = item.title or "(unknown)"
     return f"{item.show} -{number_} {title}" if item.show else title
@@ -406,11 +425,21 @@ def _library(d: Dialect, folder: Mapping[str, Any]) -> Library:
     )
 
 
+def _folders(d: Dialect, answer: object, instance: str) -> list[dict[str, Any]]:
+    """The libraries an answer lists, without a channel library: a channel's id as a parent makes
+    the server ask the channel plugin's remote server (PRD R1), so none is offered or used."""
+    return [
+        f
+        for f in _rows(answer, d.kind, instance)
+        if _kind_of(f.get("CollectionType")) != "channels"
+    ]
+
+
 async def libraries(d: Dialect, context: ToolContext, arguments: InstanceInput) -> Libraries:
     instance = choose_instance(context, d.kind, arguments.instance)
     client = context.client(instance)
     try:
-        folders = _rows(await get_json(client, "libraries"), d.kind, instance)
+        folders = _folders(d, await get_json(client, "libraries"), instance)
     finally:
         await client.aclose()
     return Libraries(
@@ -457,10 +486,18 @@ class Recent(MediaPage):
 async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Recent:
     instance = choose_instance(context, d.kind, arguments.instance)
     query: dict[str, str | int] = {d.param("limit"): arguments.limit}
-    if arguments.library_id is not None:
-        query[d.param("parentId")] = _scoped(d, arguments.library_id)
+    wanted = None if arguments.library_id is None else _scoped(d, arguments.library_id)
     client = context.client(instance)
     try:
+        if wanted is not None:
+            # Only an id the server's own list of libraries names is sent as a parent.
+            named = _folders(d, await get_json(client, "libraries"), instance)
+            if wanted not in {_id(d, f.get("ItemId")) for f in named}:
+                raise ToolError(
+                    f"{d.kind} instance {instance!r}: no library with that id; "
+                    f"{d.kind}_libraries lists them"
+                )
+            query[d.param("parentId")] = wanted
         answer = await get_json(client, "recent", query=query)
     finally:
         await client.aclose()
@@ -704,12 +741,13 @@ async def collection(
     wanted = _scoped(d, arguments.collection_id)
     client = context.client(instance)
     try:
-        parent = await get_json(client, "by_ids", query={d.param("ids"): wanted})
+        parent = await get_json(client, "collection", query={d.param("ids"): wanted})
         found = [m for m in _rows(parent, d.kind, instance) if _id(d, m.get("Id")) == wanted]
         if not found:
             raise ToolError(f"{d.kind} instance {instance!r}: no collection with that id")
         if _kind_of(found[0].get("Type")) != "boxset":
             raise ToolError(f"{d.kind} instance {instance!r}: that id is not a collection")
+        promised = _positive_or_zero(found[0].get("ChildCount"))
         answer = await get_json(
             client,
             "collection_items",
@@ -718,6 +756,11 @@ async def collection(
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
+    if promised and not rows:
+        raise ToolError(
+            f"{d.kind} instance {instance!r}: the collection says it holds {promised} items "
+            "and the server listed none"
+        )
     members = [_item(d, m) for m in rows[: arguments.limit]]
     total = _total(answer, len(rows))
     return CollectionItems(
@@ -837,7 +880,7 @@ class HistoryInput(InstanceInput):
 
 
 class Play(ToolItem):
-    date: str | None = Field(description="When the play ended (UTC)")
+    date: str | None = Field(description="When the play stopped (UTC)")
     user: str | None = Field(description="The user's name on the server")
     media_type: str | None = Field(description="video or audio, where the log says")
     item: Item | None = Field(description="What was played; null if the log does not name it")
@@ -847,13 +890,33 @@ class History(MediaPage):
     items_field = "items"
 
     scanned: int = Field(description="Log entries read, newest first, of every kind")
+    oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")
+    log_days: int | None = Field(
+        description="How many days the app keeps its log by default; null where that is not "
+        "known. An administrator may have set another number"
+    )
+    names_unread: int = Field(
+        description="Plays whose user's name was not read because the call reads at most 25 "
+        "users by name (a user the server no longer has is not counted)"
+    )
     items: list[Play]
 
     def text(self) -> str:
-        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} plays"]
+        lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} stops"]
         for p in self.items:
             what = _item_text(p.item) if p.item is not None else "(item not named)"
-            lines.append(f"{p.date or '?'}: {p.user or '?'} played {what}")
+            lines.append(f"{p.date or '?'}: {p.user or '?'} stopped {what}")
+        keeps = (
+            f"keeps {self.log_days} days of log by default"
+            if self.log_days is not None
+            else "how long it keeps its log is not known"
+        )
+        lines.append(
+            f"Read {self.scanned} log entries back to {self.oldest_entry or '?'}; the app {keeps}. "
+            "Every stop is logged, also one after a few seconds."
+        )
+        if self.names_unread:
+            lines.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
         return "\n".join(lines)
 
 
@@ -863,6 +926,17 @@ class _Stop:
     user: str | None
     item: str | None
     media_type: str | None
+
+
+def _moment(value: str | None) -> datetime:
+    """A time ``when()`` wrote, to compare as a time (its fraction may have any length)."""
+    try:
+        return datetime.fromisoformat(value) if value else _EPOCH
+    except ValueError:
+        return _EPOCH
+
+
+_EPOCH: Final = datetime.min.replace(tzinfo=UTC)
 
 
 def _stop(d: Dialect, entry: Mapping[str, Any]) -> _Stop | None:
@@ -891,14 +965,18 @@ def _is_number(user: str) -> bool:
 
 async def _names(
     d: Dialect, client: ServiceClient, instance: str, users: Sequence[str]
-) -> dict[str, str]:
+) -> tuple[dict[str, str], set[str]]:
     """The names of the users the log names, never a user's other fields. A user the log names
     with a whole number is read by that number (at most :data:`MAX_USERS` of them, and one the
-    server no longer has has no name); any other id is looked up in the one list of users."""
+    server no longer has has no name); any other id is looked up in the one list of users. The
+    second value is the users that were not read because of the cap."""
     names: dict[str, str] = {}
+    unread: set[str] = set()
     distinct = list(dict.fromkeys(users))
     if d.user_path is not None:
-        for user in [u for u in distinct if _is_number(u)][:MAX_USERS]:
+        numbered = [u for u in distinct if _is_number(u)]
+        unread = set(numbered[MAX_USERS:])
+        for user in numbered[:MAX_USERS]:
             try:
                 answer = as_dict(
                     await get_json(client, "user", path={"user": int(user)}), d.kind, instance
@@ -915,7 +993,7 @@ async def _names(
             key, name = entry.get("Id"), entry.get("Name")
             if isinstance(key, str) and isinstance(name, str):
                 names[key.replace("-", "").lower()] = name
-    return names
+    return names, unread
 
 
 async def _played(
@@ -938,27 +1016,51 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
     instance = choose_instance(context, d.kind, arguments.instance)
     stops: list[_Stop] = []
     scanned, logged = 0, 0
+    seen: set[str] = set()
+    oldest: str | None = None
+    received = 0
     client = context.client(instance)
     try:
-        for page in range(ACTIVITY_PAGES):
+        for _ in range(ACTIVITY_PAGES):
             answer = await get_json(
                 client,
                 "activity",
                 query={
                     d.param("limit"): ACTIVITY_PAGE,
-                    d.param("startIndex"): page * ACTIVITY_PAGE,
+                    # Where the last page ended, not a multiple of the page: a server may send
+                    # fewer rows than asked for (Jellyfin 12.4 did) with more behind them.
+                    d.param("startIndex"): received,
                 },
             )
-            entries = _rows(answer, d.kind, instance)
+            rows = _rows(answer, d.kind, instance)
+            received += len(rows)
+            fresh: list[dict[str, Any]] = []
+            for entry in rows:
+                # A page may repeat an entry that a newer one pushed down: it counts once.
+                key = entry.get("Id")
+                if isinstance(key, (int, str)) and not isinstance(key, bool):
+                    if str(key) in seen:
+                        continue
+                    seen.add(str(key))
+                fresh.append(entry)
+            entries = fresh
+            for entry in entries:
+                logged_at = when(entry.get("Date"))
+                if logged_at is not None and (
+                    oldest is None or _moment(logged_at) < _moment(oldest)
+                ):
+                    oldest = logged_at
             scanned += len(entries)
-            logged = _total(answer, scanned)
+            logged = _total(answer, received)
             stops.extend(s for s in (_stop(d, e) for e in entries) if s is not None)
-            if len(entries) < ACTIVITY_PAGE or scanned >= logged or len(stops) >= arguments.limit:
+            if not rows or received >= logged or len(stops) >= arguments.limit:
                 break
-        stops.sort(key=lambda s: s.date or "", reverse=True)
+        stops.sort(key=lambda s: _moment(s.date), reverse=True)
         shown = stops[: arguments.limit]
-        names = (
-            await _names(d, client, instance, [s.user for s in shown if s.user]) if shown else {}
+        names, unread = (
+            await _names(d, client, instance, [s.user for s in shown if s.user])
+            if shown
+            else ({}, set())
         )
         ids = list(dict.fromkeys(s.item for s in shown if s.item is not None))
         items = await _played(d, client, instance, ids) if ids else {}
@@ -978,8 +1080,11 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
         instance=instance,
         total=len(stops),
         returned=len(plays),
-        truncated=len(stops) > len(plays) or scanned < logged,
+        truncated=len(stops) > len(plays) or received < logged,
         scanned=scanned,
+        oldest_entry=oldest,
+        log_days=d.log_days,
+        names_unread=sum(1 for s in shown if s.user in unread),
         items=plays,
     ).made_by(d)
 
@@ -1104,7 +1209,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             input_model=recent_input,
             output_model=Recent,
             run=partial(recent, d),
-            requests=("recent",),
+            requests=("libraries", "recent"),
         ),
         ToolSpec(
             name=f"{kind}_item",
@@ -1147,7 +1252,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             input_model=collection_input,
             output_model=CollectionItems,
             run=partial(collection, d),
-            requests=("by_ids", "collection_items"),
+            requests=("collection", "collection_items"),
         ),
         ToolSpec(
             name=f"{kind}_sessions",
@@ -1171,9 +1276,12 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             title=f"{label} history",
             description=described(
                 "history",
-                f"Who finished playing what on {label}, newest first, from its activity log "
-                "(30 days by default): when, the user's name, the kind of play and the item. "
-                "The log's own sentences, which name the device, are never read.",
+                f"Who stopped playing what on {label}, newest first, from its activity log: "
+                "when, the user's name, the kind of play and the item. The log has every stop, "
+                "also one after a few seconds, so a stop is not a play watched to its end. The "
+                "answer "
+                "says how far back the log reached and how long the app keeps it. The log's own "
+                "sentences, which name the device, are never read.",
             ),
             service=kind,
             input_model=HistoryInput,
