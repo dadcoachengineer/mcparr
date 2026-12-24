@@ -63,7 +63,7 @@ FOLDERS = page(
         {"Name": f"Shows {LEAKY}", "CollectionType": "tvshows", "ItemId": "102"},
     ]
 )
-ITEM_FIELDS = "ProviderIds,MediaSources,DateCreated,ProductionYear,IndexNumber,SeriesName"
+ITEM_FIELDS = "ProviderIds,MediaSources,DateCreated,ProductionYear"
 MOVIE = {
     "Name": "Example Film",
     "Id": "5001",
@@ -169,7 +169,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("SortBy", "DateCreated"),
                 ("SortOrder", "Descending"),
                 ("IncludeItemTypes", "Movie,Episode,MusicAlbum,Video"),
-                ("Fields", "DateCreated,ProductionYear,IndexNumber,SeriesName"),
+                ("Fields", "DateCreated,ProductionYear"),
             ),
             ("Limit", "ParentId"),
         ),
@@ -188,7 +188,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "by_ids",
             "GET",
             "/emby/Items",
-            key(*_SLIM, ("Recursive", "true"), ("Fields", "ProductionYear,IndexNumber,SeriesName")),
+            key(*_SLIM, ("Recursive", "true"), ("Fields", "DateCreated,ProductionYear")),
             ("Ids",),
         ),
         (
@@ -218,7 +218,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             key(
                 *_SLIM,
                 ("Recursive", "true"),
-                ("Fields", "DateCreated,ProductionYear,IndexNumber,SeriesName"),
+                ("Fields", "DateCreated,ProductionYear"),
             ),
             ("Limit", "ParentId"),
         ),
@@ -230,7 +230,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 *_SLIM,
                 ("Recursive", "true"),
                 ("IncludeItemTypes", "Movie,Series,MusicAlbum,Video"),
-                ("Fields", "ProductionYear,IndexNumber,SeriesName"),
+                ("Fields", "ProductionYear"),
             ),
             ("Limit", "SearchTerm"),
         ),
@@ -709,10 +709,21 @@ async def test_a_collection_lists_its_members_and_says_when_none_came() -> None:
             return httpx.Response(200, json=page([]))
         return _items()(request)
 
-    with pytest.raises(ToolError, match="holds 2 items and the server listed none"):
-        await call(
-            EMBY, "emby_collection", answers(**{"/emby/Items": none}), {"collection_id": "7"}
-        )
+    # Emby sends no ChildCount, so a collection that lists nothing is no contradiction.
+    empty, _ = await call(
+        EMBY, "emby_collection", answers(**{"/emby/Items": like_emby(none)}), {"collection_id": "7"}
+    )
+    assert isinstance(empty, mb.CollectionItems)
+    assert (empty.total, empty.returned, empty.items) == (0, 0, [])
+
+
+async def test_a_collection_has_no_item_count_where_emby_sends_none() -> None:
+    """Emby 4.10.3.0 never sent ``ChildCount`` through ``/Items``, named or not: null, not 0."""
+    output, _ = await call(EMBY, "emby_collections", answers(), {})
+    assert isinstance(output, mb.Collections)
+    [box] = output.collections
+    assert (box.collection_id, box.items) == ("7", None)
+    assert "(? items)" in output.text()
 
 
 # --- stack_find ---------------------------------------------------------------------------------
@@ -753,30 +764,35 @@ async def test_find_titles_asks_with_embys_names() -> None:
 # --- fields Emby sends only when asked (#496) ----------------------------------------------------
 
 
-async def test_every_read_of_items_asks_for_the_fields_emby_leaves_out() -> None:
-    """On a development Emby 4.10.3 an item had no ``ProductionYear`` unless ``Fields`` named it,
-    so every ``year`` was null. Each read that shows an item names it, and the episode's number
-    and its show's name, which ``ItemFields`` lists the same way."""
-    seen: dict[str, str] = {}
+async def test_every_read_of_items_asks_for_the_year_emby_leaves_out() -> None:
+    """A development Emby 4.10.3.0 left ``ProductionYear`` out of an item unless ``Fields`` named
+    it, so every ``year`` was null. Each read that shows an item names it. (An episode's
+    ``IndexNumber``, ``ParentIndexNumber`` and ``SeriesName`` came without being asked.)"""
+    seen: list[str] = []
 
     def record(request: httpx.Request) -> httpx.Response:
-        seen[request.url.params.get("IncludeItemTypes", request.url.query.decode()[:40])] = (
-            request.url.params.get("Fields", "")
-        )
+        seen.append(request.url.params.get("Fields", ""))
         return _items()(request)
 
     for name, arguments in (
         ("emby_recent", {}),
         ("emby_item", {"item_id": "5001"}),
         ("emby_collection", {"collection_id": "7"}),
+        ("emby_history", {}),
     ):
         seen.clear()
         await call(EMBY, name, answers(**{"/emby/Items": record}), arguments)
-        asked = [f for f in seen.values() if "ProductionYear" in f]
-        assert asked, name
-        assert all(
-            {"ProductionYear", "IndexNumber", "SeriesName"} <= set(f.split(",")) for f in asked
-        ), name
+        assert seen, name
+        assert any("ProductionYear" in f.split(",") for f in seen), name
+
+
+async def test_the_history_shows_the_year_and_the_day_a_played_item_was_added() -> None:
+    """The play's item is read by ``Ids``: Emby 4.10.3.0 leaves ``ProductionYear`` and
+    ``DateCreated`` out of it unless they are named."""
+    output, _ = await call(EMBY, "emby_history", answers())
+    assert isinstance(output, mb.History)
+    played = {p.item.item_id: p.item for p in output.items if p.item is not None}
+    assert (played["5001"].year, played["5001"].added) == (2025, "2025-12-16T16:00:00Z")
 
 
 async def test_a_year_is_shown_for_every_kind_of_item_emby_answers_with_it() -> None:

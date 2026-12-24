@@ -51,8 +51,8 @@ DIALECT: Final = mb.Dialect(
     item_id=re.compile(r"[0-9]{1,12}"),
     item_id_text="digits, as the other Emby tools give an id",
     guid_ids=False,
-    item_fields="ProviderIds,MediaSources,DateCreated,ProductionYear,IndexNumber,SeriesName",
-    item_extras="ProductionYear,IndexNumber,SeriesName",
+    item_fields="ProviderIds,MediaSources,DateCreated,ProductionYear",
+    item_extras="ProductionYear",
     activity_fixed={},
     stop_types={
         "playback.stop": None,
