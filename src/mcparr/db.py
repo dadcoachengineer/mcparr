@@ -814,7 +814,7 @@ class Database:
                     return None
                 stored: list[MaskingChange] = []
                 if update.store:
-                    stored = update.changes[-MAX_MASKING_ROWS:]
+                    stored = update.changes
                     for change in stored:
                         conn.execute(
                             "INSERT INTO masking_changes"

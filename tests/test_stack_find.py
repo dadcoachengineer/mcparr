@@ -247,7 +247,7 @@ async def test_a_title_is_found_across_the_stack() -> None:
             "10",
             fenced("plex", "item.title", "The Expanse Documentary"),
             2019,
-            "in " + fenced("plex", "item.library", "Films"),
+            fenced("plex", "item.library", "Films") + " is its library",
         ),
         (
             "plex",
@@ -256,7 +256,7 @@ async def test_a_title_is_found_across_the_stack() -> None:
             "20",
             fenced("plex", "item.title", "The Expanse"),
             2015,
-            "in " + fenced("plex", "item.library", "TV"),
+            fenced("plex", "item.library", "TV") + " is its library",
         ),
         (
             "plex",
@@ -265,7 +265,7 @@ async def test_a_title_is_found_across_the_stack() -> None:
             "30",
             fenced("plex", "item.title", "Leviathan Wakes"),
             None,
-            "in " + fenced("plex", "item.library", "Audiobooks"),
+            fenced("plex", "item.library", "Audiobooks") + " is its library",
         ),
         (
             "calibreweb",
@@ -806,3 +806,35 @@ async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_pat
     assert [(s.instance, s.state) for s in output.sources] == [("oa", "ok")]
     with pytest.raises(ToolError, match="read from files"):
         context.client("oa")
+
+
+async def test_a_held_kind_name_leaves_the_plex_line_and_its_fences_whole() -> None:
+    # With ``plex`` held, the service name (a fixed value) and the fence's label (at the start of
+    # the detail) are MCParr's own and stay; the held value is hidden where it is text.
+    from mcparr.service import clean_result
+
+    found = await run({"title": "Expanse"})
+    output = found[0].model_copy(
+        update={
+            "matches": [
+                m.model_copy(update={"instance": "px"})
+                for m in found[0].matches
+                if m.instance == "px"
+            ][:1]
+        }
+    )
+    assert output.matches[0].service == "plex"
+    assert output.matches[0].detail is not None
+    assert output.matches[0].detail.startswith("<<untrusted:plex.item.library>>")
+    dumped_output = output.model_dump(mode="json")
+    cleaned = clean_result(StackFind, dumped_output, HeldSecrets(["plex"]), None, ["plex"])
+    assert cleaned == dumped_output
+    text = StackFind.model_validate(cleaned).text()
+    assert "[REDACTED]" not in text
+    assert text.startswith("stack_find: 1 matches\nplex px: movie ")
+
+
+def test_the_service_of_a_match_and_of_a_source_is_one_of_the_kinds_it_reads() -> None:
+    for model in (fd.Match, fd.Source):
+        schema = model.model_json_schema(mode="serialization")
+        assert set(schema["$defs"]["Service"]["enum"]) == set(dict(STACK_FIND.reads))

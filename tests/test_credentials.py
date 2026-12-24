@@ -910,6 +910,42 @@ def test_an_own_file_replaced_just_before_the_opening_is_refused(
         resolve(file_ref(path, FileFormat.RAW), data_dir=data)
 
 
+def test_a_data_directory_that_cannot_be_listed_reads_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _data_dir(tmp_path)
+    path = tmp_path / "key"
+    path.write_text(FAKE, encoding="utf-8")
+
+    def denied(_: object) -> None:
+        raise PermissionError("no listing")
+
+    monkeypatch.setattr("mcparr.credentials.os.scandir", denied)
+    with pytest.raises(OwnDataError, match="cannot list its data directory"):
+        resolve(file_ref(path, FileFormat.RAW), data_dir=data)
+    assert is_own_file(path, data)
+
+
+def test_a_reference_lists_the_data_directory_twice_before_and_after_the_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Before: a link to a file MCParr then replaces is still found. After: a file swapped in
+    # between is found. Both are needed, and no third listing is.
+    data = _data_dir(tmp_path)
+    path = tmp_path / "key"
+    path.write_text(FAKE, encoding="utf-8")
+    listings: list[object] = []
+    real = os.scandir
+
+    def counted(target: Any) -> Any:
+        listings.append(target)
+        return real(target)
+
+    monkeypatch.setattr("mcparr.credentials.os.scandir", counted)
+    assert resolve(file_ref(path, FileFormat.RAW), data_dir=data) == FAKE
+    assert len(listings) == 2
+
+
 @pytest.mark.parametrize(
     "name", ["arr.key", "secrets.yaml", "config.yaml.old", ".credentials.x", "mcparr.dbx"]
 )

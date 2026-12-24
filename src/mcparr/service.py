@@ -53,7 +53,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.masker import MARKERS, mask_text, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
@@ -98,9 +98,12 @@ SHORT_CREDENTIAL_BELOW: Final = 5
 USER_NAME_HEALTH_PREFIX: Final = "user-name-found:"
 # The credential parts that hold a user name, not a secret.
 _USER_NAME_PARTS: Final = USER_NAME_PARTS
+# What the shared masker does by length (``safety/masker.py``): 4 characters or more anywhere,
+# fewer only as a whole word. A longer credential avoids both.
 _MASKED_ON_ITS_OWN: Final = (
-    "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
-    "MCParr returns"
+    "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
+    "characters wherever it stands as a word of its own, one of 4 characters anywhere, inside "
+    "longer words too. A longer credential avoids this"
 )
 
 _log = logging.getLogger("mcparr.service")
@@ -120,6 +123,19 @@ def _serialization_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 def _short(value: str) -> bool:
     return 0 < len(value) < SHORT_CREDENTIAL_BELOW
+
+
+def _short_note(shorts: Iterable[str], names: Iterable[str]) -> str:
+    """The warning's ending: what a short value masks, and, if an instance's name is or holds
+    one, that the name is hidden in results too, though a client needs it as an argument."""
+    with holding(HeldSecrets([v for v in shorts if _short(v)])):
+        hidden = sorted(n for n in set(names) if mask_text(n) != n)
+    if not hidden:
+        return _MASKED_ON_ITS_OWN
+    return (
+        f"{_MASKED_ON_ITS_OWN}. The name of instance {', '.join(hidden)} is or holds it, so "
+        "results hide that name too, and a client needs it as an argument: rename the instance"
+    )
 
 
 def _current_values(runtime: Runtime) -> frozenset[str]:
@@ -1046,8 +1062,9 @@ class McpService:
 
     def _short_credential_warning(self, name: str) -> str | None:
         """The warning for an instance that holds a short value, now or as an old one, or None."""
-        if any(_short(v) for v in self.runtime.held_by_instance.get(name, ())):
-            return f"instance {name}: a credential value is short, {_MASKED_ON_ITS_OWN}"
+        held = self.runtime.held_by_instance.get(name, ())
+        if any(_short(v) for v in held):
+            return f"instance {name}: a credential value is short, {self._note(held)}"
         # Old values: changed while MCParr ran, or old stored ones the credential file keeps.
         old = dict(self.runtime.changed.get(name, {}))
         if self.runtime.config.server.changed_credentials_held_days > 0:
@@ -1060,8 +1077,14 @@ class McpService:
         ends = [until for value, until in old.items() if _short(value)]
         if not ends:
             return None
-        held = _held_until(max(ends))
-        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
+        held_until = _held_until(max(ends))
+        return (
+            f"instance {name}: an old credential value, {held_until}, is short, {self._note(old)}"
+        )
+
+    def _note(self, shorts: Iterable[str], *more: str) -> str:
+        names = [i.name for i in self.runtime.config.instances]
+        return _short_note(shorts, [*names, *more])
 
     def _update_unsaved_health(self) -> None:
         """A warning for each instance a Test used a short value for that is still held, as for
@@ -1075,7 +1098,7 @@ class McpService:
                     f"{SHORT_UNSAVED_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
                     f"instance {name}: a credential value used by Test and not saved, "
-                    f"{_held_until(max(ends))}, is short, {_MASKED_ON_ITS_OWN}",
+                    f"{_held_until(max(ends))}, is short, {self._note(values, name)}",
                     until=max(ends),
                 )
 

@@ -503,6 +503,10 @@ OWN_DATA_REFUSAL: Final = (
     "a credential file cannot be one of MCParr's own files (credentials.json, mcparr.db, "
     "config.yaml and the others it writes in its data directory)"
 )
+OWN_DATA_UNCHECKED: Final = (
+    "MCParr cannot list its data directory, so it cannot check that this file is not one of its "
+    "own, and does not read it"
+)
 # What MCParr itself writes in its data directory: the credential file, the database with its
 # SQLite side files, config.yaml with its backup, and the setup token; and the temporary files
 # the writers make (``tempfile.mkstemp``: the prefix and eight characters) before they move
@@ -532,10 +536,11 @@ def _own_name(name: str) -> bool:
     return name in _OWN_NAMES or _OWN_TEMP.fullmatch(name) is not None
 
 
-def is_own_file(path: Path, data_dir: Path) -> bool:
+def is_own_file(path: Path, data_dir: Path, own: set[tuple[int, int]] | None = None) -> bool:
     """Whether ``path`` is one of MCParr's own files: by its name, with links and ``..``
-    resolved, or by its identity, so a hard link to one, another spelling of its name, and the
-    file that one of them is itself a link to are found too."""
+    resolved, or by its identity (against ``own``, or the directory's listing now), so a hard
+    link to one, another spelling of its name, and the file that one of them is itself a link
+    to are found too. A directory that cannot be listed counts as yes."""
     try:
         resolved = Path(os.path.realpath(path))
         root = Path(os.path.realpath(data_dir))
@@ -547,11 +552,16 @@ def is_own_file(path: Path, data_dir: Path) -> bool:
         info = os.stat(resolved)
     except (OSError, ValueError):
         return False  # nothing there to read
-    return (info.st_dev, info.st_ino) in _own_file_ids(data_dir)
+    try:
+        return (info.st_dev, info.st_ino) in (own if own is not None else _own_file_ids(data_dir))
+    except OwnDataError:
+        return True  # cannot tell: refuse
 
 
 def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
-    """The (device, inode) of each of MCParr's own files, of its target where one is a link."""
+    """The (device, inode) of each of MCParr's own files, of its target where one is a link. A
+    directory that exists and cannot be listed is an :class:`OwnDataError`: no file can be
+    checked."""
     ids: set[tuple[int, int]] = set()
     try:
         with os.scandir(data_dir) as entries:
@@ -563,8 +573,10 @@ def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
                 except OSError:
                     continue
                 ids.add((info.st_dev, info.st_ino))
+    except FileNotFoundError:
+        pass  # no directory, so no file of MCParr's in it
     except OSError:
-        pass
+        raise OwnDataError(OWN_DATA_UNCHECKED) from None
     return ids
 
 
@@ -575,9 +587,9 @@ def _read_reference(path: Path, data_dir: Path) -> str:
     the file that was opened, so a link swapped in after the first check does not get past it. The
     identities are read both before and after the opening, as MCParr replaces its files.
     """
-    if is_own_file(path, data_dir):
-        raise OwnDataError(OWN_DATA_REFUSAL)
     own = _own_file_ids(data_dir)
+    if is_own_file(path, data_dir, own):
+        raise OwnDataError(OWN_DATA_REFUSAL)
 
     def refuse_own(info: os.stat_result) -> None:
         if (info.st_dev, info.st_ino) in own | _own_file_ids(data_dir):

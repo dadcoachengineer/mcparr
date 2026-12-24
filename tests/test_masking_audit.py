@@ -728,6 +728,14 @@ def test_an_old_database_whose_trigger_refuses_every_delete_trims_after_opening(
     _refused(db)
 
 
+def test_one_update_can_never_hold_more_rows_than_the_log_keeps() -> None:
+    # A row is one kind of value of one service, so the log needs no cut of its own before it
+    # stores them: the trim keeps the newest rows after any insert.
+    from mcparr.kinds import KINDS
+
+    assert len(KINDS) * len(ValueKind) * 10 < MAX_MASKING_ROWS
+
+
 _CRASH = """
 import os, sys
 import mcparr.db as db
