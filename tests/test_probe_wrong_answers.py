@@ -149,7 +149,10 @@ async def test_a_version_that_starts_with_a_number_is_accepted_whatever_follows(
 
 
 @pytest.mark.parametrize("name", ["qbittorrent", "maintainerr"])
-@pytest.mark.parametrize("version", ["nightly", "develop", "", "OK", "<html>5.0</html>", "v"])
+@pytest.mark.parametrize(
+    "version",
+    ["nightly", "develop", "", "OK", "<html>5.0</html>", "v", "42", "v7", "404 page not found"],
+)
 async def test_text_that_does_not_start_with_a_number_is_not_these_apps(
     name: str, version: str
 ) -> None:
@@ -172,6 +175,8 @@ async def test_sabnzbd_accepts_a_branch_name_as_its_version() -> None:
     ("name", "body"),
     [
         ("mousehole", {"lastMamContactResult": "ok"}),
+        # Never made contact: v0.5.0 and v0.6.0 `classify(undefined)` is "pending", always sent.
+        ("mousehole", {"lastMamContactResult": "pending"}),
         ("mousehole", {"ok": True, "isOnline": True}),  # v0.4.0 and before
         ("readmeabook", {"version": "v1.4.0"}),
         ("readmeabook", {"fullVersion": "1.4.0", "version": "v1.4.0", "success": True}),

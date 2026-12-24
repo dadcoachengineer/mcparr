@@ -206,12 +206,12 @@ def as_app_dict(value: object, kind: str, instance: str, *keys: str) -> dict[str
     return data
 
 
-_DIGIT_VERSION: Final = re.compile(r"v?[0-9][ -~]{0,63}")
+_DIGIT_VERSION: Final = re.compile(r"v?[0-9]+\.[ -~]{0,63}")
 
 
 def app_version(value: object, kind: str, instance: str) -> str | None:
-    """The version of an app whose own version text always starts with a digit, after an optional
-    ``v`` (qBittorrent's ``QBT_VERSION`` is ``v`` and the number, a build or status suffix
+    """The version of an app whose own version text always has a number with a dot, after an
+    optional ``v`` (qBittorrent's ``QBT_VERSION`` is ``v`` and the number, a build or status suffix
     after it; Maintainerr's is its package version, ``0.0.0`` without one), whatever follows:
     ``5.3.0.1``, ``v4.6.7``, ``4.6.7rc1``. Any other text is not the app's (#506), and nothing
     printable is turned away for what follows the number. The result is the version as it is

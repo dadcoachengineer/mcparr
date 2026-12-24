@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
+import time
 from pathlib import Path
 from typing import Any
 
@@ -252,3 +253,60 @@ def test_a_list_of_names_is_unfenced_item_by_item() -> None:
     assert module._walk(["a &amp; b", "c"], schema, {}) == ["a & b", "c"]
     fixed = {"type": "array", "items": {"type": "string", "enum": ["a&amp;b"]}}
     assert module._walk(["a&amp;b"], fixed, {}) == ["a&amp;b"]
+
+
+# --- a whole mark is removed even where the pattern refuses its marks (#505 review)
+
+
+async def test_a_container_name_as_shown_is_found(tmp_path: Path) -> None:
+    service, _ = serve(tmp_path)
+    result = await call(
+        service, "docker_logs", {"container": fence("docker", "container.name", "web")}
+    )
+    assert not result.is_error, result
+
+
+def test_a_container_id_and_a_file_name_as_shown_are_unfenced() -> None:
+    container = next(t for t in KINDS["docker"].tools if t.name == "docker_container")
+    shown_id = fence("docker", "container.id", "0123456789ab")
+    assert unfence_arguments(container.input_model, {"container": shown_id}) == {
+        "container": "0123456789ab"
+    }
+    tdarr = next(t for t in KINDS["tdarr"].tools if t.name == "tdarr_file")
+    path = fence("tdarr", "file.path", "/media/films/A &B.mkv")
+    got = unfence_arguments(tdarr.input_model, {"file_path": path})
+    assert got == {"file_path": "/media/films/A &B.mkv"}
+
+
+def test_what_a_pattern_refuses_is_still_refused_after_a_fence_is_removed() -> None:
+    # The result is validated as if it had been typed: nothing is let through that typing it
+    # would not let through.
+    logs = next(t for t in KINDS["docker"].tools if t.name == "docker_logs")
+    shown_bad = fence("docker", "container.name", "../etc")
+    got = unfence_arguments(logs.input_model, {"container": shown_bad})
+    assert got == {"container": "../etc"}
+    with pytest.raises(ValueError, match="String should match pattern"):
+        logs.input_model.model_validate_json(json.dumps(got))
+
+
+def test_a_text_longer_than_any_name_is_not_read() -> None:
+    long = fence("radarr", "movie.title", "x") + "&amp;" * 20_000
+    assert unfence(long) == long
+
+
+@pytest.mark.timing
+def test_unclosed_marks_cost_in_proportion_to_their_number() -> None:
+    from mcparr.safety import unfence as module
+
+    def cost(count: int) -> float:
+        text = "<<untrusted:a.b>>" * count
+        best = float("inf")
+        for _ in range(3):
+            started = time.perf_counter()
+            module._FENCE.sub(lambda found: found.group(1), text)
+            best = min(best, time.perf_counter() - started)
+        return best
+
+    small, large = cost(4_000), cost(16_000)
+    # Four times the marks: a straight line is about 4 times the time, a square is 16 times.
+    assert large < max(small, 0.005) * 9

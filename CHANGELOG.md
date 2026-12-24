@@ -25,6 +25,10 @@ heading to the next, as the notes of that version's GitHub Release.
   sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
   line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
   you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
+  A fence is read only up to the first `<`, which the fence escapes, so a text of unclosed marks costs
+  time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
+  removed even where the argument's pattern refuses its marks, such as a container's name, and the
+  result is then checked as if typed.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album

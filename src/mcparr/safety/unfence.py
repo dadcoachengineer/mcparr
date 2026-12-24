@@ -5,8 +5,9 @@ MCParr writes text from an app as ``<<untrusted:SERVICE.FIELD>>text<</>>`` with 
 must find what it names, so a free-text argument has each whole fence removed and the three
 escapes undone, once, as the reverse of what the fence writes. It is done where the arguments are
 validated, for every tool. An argument with a fixed set of values, or a format, is validated as it
-came. One with a pattern is unfenced only if the pattern takes both the text as it came and the
-result, so unfencing never lets through what the pattern refused. Lengths are checked on the
+came. Where a whole fence was removed, the result is validated as if it had been typed, with the
+same pattern and lengths. Where only escapes were undone, a pattern must take both the text as it
+came and the result, so that never lets through what the pattern refused. Lengths are checked on the
 result.
 
 What the fence did that cannot be undone, and so is left as it came:
@@ -33,7 +34,13 @@ from pydantic import BaseModel
 
 _LABEL: Final = r"[a-z][a-z0-9_]*"
 # One whole fence: the opening mark, its text (escaped, so it holds no mark), the closing mark.
-_FENCE: Final = re.compile(rf"<<untrusted:{_LABEL}(?:\.{_LABEL})+>>(.*?)<</>>", re.DOTALL)
+# The text holds no ``<``, so the match stops at the first one: an opening mark with no closing
+# mark costs the text up to the next ``<``, never up to the end of the value.
+_FENCE: Final = re.compile(rf"<<untrusted:{_LABEL}(?:\.{_LABEL})+>>([^<]*)<</>>")
+# A name copied from an answer is far shorter than this (the fence cuts text to a few hundred
+# characters, and escaping makes it at most five times as long), so a longer value is left as it
+# came and never read.
+MAX_UNFENCED: Final = 16384
 _ESCAPES: Final = re.compile(r"&(amp|lt|gt);")
 _UNESCAPED: Final = {"amp": "&", "lt": "<", "gt": ">"}
 _FIXED: Final = frozenset({"enum", "const", "format"})
@@ -42,7 +49,7 @@ _FIXED: Final = frozenset({"enum", "const", "format"})
 def unfence(value: str) -> str:
     """``value`` without whole fence marks, and with ``&amp;``, ``&lt;`` and ``&gt;`` undone once
     (``&amp;lt;`` is ``&lt;``, not ``<``)."""
-    if "&" not in value and "<<" not in value:
+    if len(value) > MAX_UNFENCED or ("&" not in value and "<<" not in value):
         return value
     inner = _FENCE.sub(lambda found: found.group(1), value)
     return _ESCAPES.sub(lambda found: _UNESCAPED[found.group(1)], inner)
@@ -87,6 +94,10 @@ def _unfenced(value: str, schema: dict[str, Any], defs: dict[str, Any]) -> str:
         return value
     result = unfence(value)
     if result == value or not patterns:
+        return result
+    if _FENCE.search(value):
+        # A whole fence was removed: the original, with its marks, could never match a name, and
+        # the result is checked by the model just as if it had been typed.
         return result
     # A pattern must take the argument as it came and the result alike: what it refused is never
     # let through by unfencing, and what it took is not turned away.
