@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **NZBGet, read-only:** `nzbget_queue`, `nzbget_history`, `nzbget_transfer`, `nzbget_messages` and
+  `nzbget_categories`, through its JSON-RPC API with HTTP Basic authentication. Every request is one
+  `POST /jsonrpc` whose whole body is pinned, so none can reach `config`, which gives the news
+  servers' passwords to the control user. The history, which NZBGet does not page, is read as it
+  arrives and only the page is kept.
 - **Follow a title from the arrs to Tdarr by its file name
   ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 2):** `sonarr_item` with
   `episodes` true lists the episodes of one season (the newest unless `season` is given), a page at
