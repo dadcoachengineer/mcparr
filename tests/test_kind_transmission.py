@@ -11,6 +11,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from fake_transmission import (
@@ -39,8 +40,10 @@ from mcparr.kinds.transmission import (
     TorrentFilter,
     probe,
 )
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import LoginWithheld, ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety import shown
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
@@ -1071,18 +1074,28 @@ def library(count: int, trackers: int = 3) -> list[dict[str, Any]]:
     return rows
 
 
-@pytest.mark.timing
-async def test_five_thousand_torrents_are_one_request_and_a_page_in_time() -> None:
-    net = FakeTransmission(library(5000))
+async def _timed_page(count: int) -> tuple[dict[str, Any], FakeTransmission, float]:
+    net = FakeTransmission(library(count))
     started = time.perf_counter()
     page = await listed(net, {"limit": 500})
-    elapsed = time.perf_counter() - started
+    return page, net, time.perf_counter() - started
+
+
+@pytest.mark.timing
+async def test_five_thousand_torrents_are_one_request_and_the_time_grows_with_their_number() -> (
+    None
+):
+    _, _, small = await _timed_page(1000)
+    page, net, large = await _timed_page(5000)
     assert (page["total"], page["returned"], page["truncated"]) == (5000, 500, True)
     assert page["note"] is None
     assert net.methods == ["torrent-get"]
     assert net.sizes[-1] < TRANSMISSION.max_response_bytes
-    assert elapsed < 20
     assert secrets_out(json.dumps(page)) == []
+    # Five times the torrents may take about five times as long, with room for a machine under
+    # load and for the work that grows faster than the count; not seconds, which a loaded machine
+    # changes.
+    assert large < 15 * max(small, 0.05)
 
 
 # --- the kind is registered -----------------------------------------------------------------------
@@ -1145,5 +1158,110 @@ async def test_a_login_answered_with_html_bodies_is_no_error_and_shows_nothing_o
     net = FakeTransmission(users=(USER, PASSWORD))
     output, _ = await call(TRANSMISSION, TORRENTS, {RPC: net})
     assert net.statuses == [409, 200]
-    assert "invalid session_id" not in dumped(output)
+    assert "Resend the request" not in dumped(output)
     assert SESSION_ID not in dumped(output)
+
+
+# --- a local error names folders and files (masked where the owner masks file paths) -------------
+
+PATH_ERRORS = [
+    "Couldn't save '/data/downloads/tv/Show.torrent': Permission denied (13)",
+    "Couldn't move '/data/downloads/tv' to '/mnt/nas/old'",
+    "Couldn't use metainfo from '/config/torrents/x.torrent' for 'magnet:?xt=urn:btih:8c21'",
+    "Couldn't save 'C:\\Users\\fake\\Downloads\\Show.S01.torrent': Access is denied (5)",
+    "Couldn't read '/data/my shows/it's \"quoted\" name/file.mkv': No such file or directory",
+    "Couldn't save '/data/downloads/tv/Show.tor",  # a text cut in the middle of a path
+]
+FOLDERS = [
+    "/data/downloads/tv",
+    "/mnt/nas/old",
+    "/config/torrents",
+    "Users\\fake\\Downloads",
+    "/data/my shows",
+    "/data/downloads/tv/Show.tor",
+]
+
+
+async def _error_under(shows_paths: bool, text: str) -> str:
+    offered = TRANSMISSION.values
+    shows = (DEFAULT_SHOWN | {ValueKind.FILE_PATH}) - (
+        set() if shows_paths else {ValueKind.FILE_PATH}
+    )
+    policy = MaskPolicy({"transmission": shows & offered}, {"transmission": offered})
+    row = torrent(0, error=3, errorString=text)
+    with shown.calling(policy, "transmission"):
+        output, _ = await call(TRANSMISSION, TORRENTS, {RPC: FakeTransmission([row])})
+    return json.dumps(output.model_dump(mode="json")) + output.text()
+
+
+@pytest.mark.parametrize(("text", "folder"), list(zip(PATH_ERRORS, FOLDERS, strict=True)))
+async def test_a_path_in_an_error_is_hidden_where_the_owner_masks_file_paths(
+    text: str, folder: str
+) -> None:
+    out = await _error_under(False, text)
+    assert folder not in out
+    assert folder.replace("\\", "\\\\") not in out
+    assert "[REDACTED" in out
+    assert "Couldn't" in out
+
+
+@pytest.mark.parametrize(("text", "folder"), list(zip(PATH_ERRORS, FOLDERS, strict=True)))
+async def test_a_path_in_an_error_is_shown_where_file_paths_are_shown(
+    text: str, folder: str
+) -> None:
+    out = await _error_under(True, text)
+    assert folder in out or folder.replace("\\", "\\\\") in out
+
+
+# --- a failing or hung free-space read, and a magnet link with no metadata ------------------------
+
+
+def _free_space_fails(net: FakeTransmission, answer: httpx.Response) -> Any:
+    def serve(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("method") == "free-space":
+            return answer
+        return net(request)
+
+    return serve
+
+
+@pytest.mark.parametrize("status", [500, 503, 404])
+async def test_an_http_error_on_free_space_gives_null_and_the_rest_of_the_answer(
+    status: int,
+) -> None:
+    net = FakeTransmission()
+    served = _free_space_fails(net, httpx.Response(status))
+    output, _ = await call(TRANSMISSION, TRANSFER, {RPC: served})
+    assert output.model_dump()["free_space"] is None
+    assert output.model_dump()["download_speed"] == 2048
+
+
+async def test_a_free_space_read_that_hangs_gives_null_within_its_own_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tr, "FREE_SPACE_SECONDS", 0.2)
+    net = FakeTransmission()
+
+    async def serve(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("method") == "free-space":
+            await anyio.sleep(30)
+        return net(request)
+
+    started = time.perf_counter()
+    output, _ = await call(TRANSMISSION, TRANSFER, {RPC: serve})
+    assert time.perf_counter() - started < 5
+    assert output.model_dump()["free_space"] is None
+    assert output.model_dump()["upload_speed"] is not None
+
+
+async def test_a_magnet_link_with_no_metadata_has_no_size_and_no_progress() -> None:
+    row = torrent(0, status=4, percentDone=0, sizeWhenDone=0, uploadRatio=-1, totalSize=0)
+    page = await listed(FakeTransmission([row]))
+    [item] = page["items"]
+    assert item["size"] is None
+    assert item["progress"] is None
+    assert item["ratio"] is None
+    assert item["state"] == "downloading"
+    whole = await listed(FakeTransmission([torrent(1, percentDone=0.25)]))
+    assert whole["items"][0]["progress"] == 0.25
+    assert whole["items"][0]["size"] == 1073741824

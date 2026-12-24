@@ -614,3 +614,57 @@ def test_an_id_held_again_moves_to_the_newest_place_and_outlasts_the_ones_before
     assert "fillerSessionId00000000" not in cache.held_values()
     assert len(cache.held_values()) == MAX_SEEN
     assert cache.revision == revision + 5
+
+
+class Changed:
+    """A service that answers the login with its id, and then refuses the read with ``status``
+    (the password was changed between the two, or it checks it on every request)."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.sent: list[str | None] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        sent_id = request.headers.get(HEADER)
+        self.sent.append(sent_id)
+        if sent_id != ID:
+            return httpx.Response(409, headers={HEADER: ID})
+        return httpx.Response(self.status, headers={"WWW-Authenticate": 'Basic realm="x"'})
+
+
+async def test_a_read_refused_with_401_after_a_login_answered_by_the_id_is_a_stored_rejection() -> (
+    None
+):
+    net, store = Changed(401), Store()
+    c = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.status == 401
+    assert net.sent == [None, ID]
+    assert store.recorded == 1
+    # The same password is never sent again, by this client or another.
+    again = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(LoginWithheld):
+        await again.send("status")
+    await again.aclose()
+    assert net.sent == [None, ID]
+    assert store.recorded == 1
+
+
+@pytest.mark.parametrize("status", [403, 404, 421, 500])
+async def test_a_read_refused_with_another_status_stores_no_rejection(status: int) -> None:
+    net, store = Changed(status), Store()
+    c = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(ServiceError):
+        await c.send("status")
+    await c.aclose()
+    assert store.recorded == 0
+
+
+def test_only_transmission_uses_a_handshake_so_no_other_kind_reaches_the_new_branch() -> None:
+    from mcparr.kinds import KINDS
+
+    assert sorted(name for name, kind in KINDS.items() if kind.handshake is not None) == [
+        "transmission"
+    ]

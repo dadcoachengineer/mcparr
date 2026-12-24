@@ -98,6 +98,7 @@ PATH: Final = "/transmission/rpc"
 # The RPC version that brought labels (Transmission 3.00).
 LABELS_FROM: Final = 16
 # Most distinct labels a call returns, and, as for a torrent's name, the most characters of one.
+FREE_SPACE_SECONDS: Final = 5.0
 MAX_LABELS: Final = 500
 
 SCHEMA: Final = KindSchema(
@@ -324,11 +325,15 @@ async def _free_space(client: ServiceClient, folder: object) -> int | None:
     ``free-space`` can take or Transmission could not tell."""
     if not isinstance(folder, str) or _PATH_RE.fullmatch(folder) is None:
         return None
-    try:
-        answer = await _ask(client, "free_space", body={"path": folder})
-    except ToolError:
-        return None
-    return _bytes(answer.get("size-bytes"))
+    # A folder on a network mount that hangs must not use up the call's time: the free space is
+    # then unknown (null) and the rest of the answer is given.
+    with anyio.move_on_after(FREE_SPACE_SECONDS):
+        try:
+            answer = await _ask(client, "free_space", body={"path": folder})
+        except (ToolError, ServiceError):
+            return None
+        return _bytes(answer.get("size-bytes"))
+    return None
 
 
 async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
@@ -412,7 +417,9 @@ class Torrent(tq.Torrent):
 
     error: str | None = Field(
         description="Transmission's own text for a tracker warning, a tracker error or a local "
-        "error, as it wrote it with every secret hidden; null when the torrent has none."
+        "error, with every secret hidden; null when the torrent has none. A local error can name "
+        "a folder or file: those paths are hidden where the owner masks file paths for "
+        "Transmission (Settings, Masking), and shown otherwise, as the default does."
     )
 
 
@@ -420,9 +427,11 @@ class Torrents(tq.Torrents):
     """A page of torrents, newest first. ``total`` is the number that match, exactly. ``category``
     is all of a torrent's labels, joined with ", ". ``state`` is Transmission's word for its status.
     ``ratio`` is null when Transmission has none: -1 (nothing uploaded and no size to divide by) or
-    -2 (infinite: something uploaded and no size). A time of 0 is null. ``note`` says why every
-    name, category, error and tracker host is hidden, when the answer holds more tracker values than
-    one call can mask (:data:`mcparr.kinds.torrents.MAX_DECLARED`)."""
+    -2 (infinite: something uploaded and no size). A time of 0 is null. ``size`` and ``progress``
+    are null for a magnet link whose metadata has not arrived (Transmission says 0 for both).
+    ``note`` says why every name, category, error and tracker host is hidden, when the answer
+    holds more tracker values than one call can mask
+    (:data:`mcparr.kinds.torrents.MAX_DECLARED`)."""
 
     kind = KIND
     # The shared page's items are its own ``Torrent``: this one adds ``error``. The registry wants
@@ -485,13 +494,16 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
     """One torrent; with no ``declared`` (the answer was over the cap), its name, category, error
     and tracker host are the redaction marker."""
     labels = ", ".join(_labels(item))
+    # A magnet link whose metadata has not arrived has no size yet: 0 bytes, 0 percent. Neither is
+    # a fact about the torrent, so both are null.
+    no_size = whole(item.get("sizeWhenDone")) == 0
     return Torrent(
         name=tq.field(KIND, "torrent.name", item.get("name"), declared),
         category=tq.field(KIND, "torrent.category", labels, declared),
         state=_state(item.get("status")),
-        progress=_fraction(item.get("percentDone")),
+        progress=None if no_size else _fraction(item.get("percentDone")),
         ratio=_ratio(item.get("uploadRatio")),
-        size=_bytes(item.get("sizeWhenDone")),
+        size=None if no_size else _bytes(item.get("sizeWhenDone")),
         seeding_time=_bytes(item.get("secondsSeeding")),
         added=tq.unix_time(item.get("addedDate")),
         completed=tq.unix_time(item.get("doneDate")),
@@ -656,7 +668,13 @@ TOOLS: Final = (
 
 TRANSMISSION: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.TRACKER_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.FILE_PATH,
+            ValueKind.TRACKER_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

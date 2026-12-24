@@ -406,7 +406,7 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
-        "recyclarr", "openaudible",
+        "recyclarr", "openaudible", "transmission",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
         "sonarr", "radarr", "prowlarr", "qbittorrent", "autobrr", "transmission",

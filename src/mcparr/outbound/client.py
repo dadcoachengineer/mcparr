@@ -618,6 +618,17 @@ class ServiceClient:
             return await self._exchange(request, reader=reader)
         except ServiceError as error:
             gate = self._login
+            if (
+                gate is not None
+                and self._handshake is not None
+                and self._logged_in
+                and error.status in gate.form.rejected_statuses
+            ):
+                # A service whose login is answered by its session id (Transmission) checks the
+                # credential on every request: this refusal of a read is a rejection the login
+                # could not see, so it is stored and the credential is not sent again (R1).
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(gate.record_rejection)
             if gate is not None and error.status in gate.form.ended_statuses:
                 key = self._session_key(gate)
                 if key is not None and gate.sessions is not None:

@@ -191,7 +191,7 @@ class FakeTransmission:
             return httpx.Response(
                 409,
                 headers={"X-Transmission-Session-Id": self.session_id},
-                text="<p>Your request had an invalid session_id header.</p>",
+                text="<p>Resend the request with the session header from this answer.</p>",
             )
         if request.method != "POST":
             return httpx.Response(405)
