@@ -24,7 +24,7 @@ from mcparr.credentials import open_credential_file
 from mcparr.db import ActivityEntry, Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
-from mcparr.kinds.base import Probe
+from mcparr.kinds.base import AppWarning, Probe
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import SessionHandshake
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -80,6 +80,12 @@ async def noting_probe(client: ServiceClient) -> Probe:
     return Probe(version=data.get("version"), note=str(data["appName"]))
 
 
+async def reading_warnings(client: ServiceClient) -> list[AppWarning]:
+    """The app's own list of warnings: what it says in ``warn``, as it wrote it."""
+    data = json.loads((await client.send("status")).content)
+    return [AppWarning("warning", "app", str(data["warn"]))]
+
+
 RPC = dataclasses.replace(
     FAKEARR,
     request_list=RequestList(
@@ -97,6 +103,9 @@ RPC = dataclasses.replace(
     ),
     handshake=SessionHandshake(HEADER),
     probe=noting_probe,
+    warnings=reading_warnings,
+    warning_requests=("status",),
+    warnings_tool="fakearr_status",
     tools=(
         *FAKEARR.tools,
         ToolSpec(
@@ -126,12 +135,15 @@ class Net:
         self.sent: list[str | None] = []
         self.said = f"echoes {ID} back"
         self.version = "4.0.6"
+        self.warn = "nothing to say"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request.headers.get(HEADER))
         if request.headers.get(HEADER) != ID:
             return httpx.Response(409, headers={HEADER: ID})
-        return httpx.Response(200, json={"version": self.version, "appName": self.said})
+        return httpx.Response(
+            200, json={"version": self.version, "appName": self.said, "warn": self.warn}
+        )
 
 
 def serve(tmp_path: Path, name: str = "main") -> tuple[McpService, Net]:
@@ -347,6 +359,21 @@ async def test_the_test_button_does_not_show_the_id_in_the_answer_it_gave(
     assert ID not in result.text
     assert REDACTED in result.json()["detail"]
     assert REDACTED in result.json()["version"]
+
+
+async def test_stack_health_hides_the_id_in_an_apps_own_warning_of_the_call_that_took_it(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path)
+    net.said = "plain"
+    net.warn = f"the session {ID} is open"
+    async with _client(service) as client:
+        answer = await client.call_tool("stack_health", {})
+    assert not answer.is_error
+    assert ID in service._held.values
+    assert "the session" in _shown(answer)
+    assert ID not in _shown(answer)
+    assert REDACTED in _shown(answer)
 
 
 def _row(service: McpService) -> ActivityEntry:
