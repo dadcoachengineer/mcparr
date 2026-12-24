@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping
@@ -22,6 +23,7 @@ import httpx
 from kind_harness import Answer
 from masking_apply_case import Case
 from test_kind_kometa import run_log as kometa_log
+from test_kind_openaudible import STATUS_TIME
 from test_kind_openaudible import sample_log as openaudible_log
 from test_kind_openaudible import status_json as openaudible_status
 from test_kind_recyclarr import SERVER_FILE as RECYCLARR_SERVER_FILE
@@ -183,7 +185,9 @@ def _xml(value: str) -> str:
 
 def _openaudible_files(text: str) -> Mapping[str, Answer]:
     folder = _folder("openaudible")
-    (folder / "status.json").write_text(json.dumps(openaudible_status(Downloading=text)))
+    status = folder / "status.json"
+    status.write_text(json.dumps(openaudible_status(Downloading=text)))
+    os.utime(status, (STATUS_TIME, STATUS_TIME))  # the result gives it: the same for each call
     (folder / "log.txt").write_text(openaudible_log(), encoding="utf-8")
     return {}
 
