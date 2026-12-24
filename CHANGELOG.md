@@ -13,9 +13,6 @@ heading to the next, as the notes of that version's GitHub Release.
   (`reason`) and in the log export (`reason`, only for a failed call). A Test from the Instances
   page logs the same word. Release 0.6.0 adds a column to the activity table when it opens the
   database, as 0.5.0 did, so 0.5.0 still starts on it, and rows made before have none.
-
-## Unreleased
-
 - **`docker_containers` and `docker_container` show an image's version
   ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
   `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
