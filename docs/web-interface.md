@@ -52,7 +52,7 @@ since and data directory, so Status is gone from the sidebar.
 - **Nothing is called fine that is not known.** An app that has not answered this run is never
   counted as answering: its row says *Checking*, with its old result beside it as old and how long
   ago, and after the last try (20 asks, 1.5 seconds apart) *Didn't answer in time*, which counts
-  with the apps that do not answer. The first two figures say *Checking* until every app has
+  with the apps that do not answer, and the Warnings figure says *not known for* that many. The first two figures say *Checking* until every app has
   answered and MCParr's own status has come.
 - **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
   app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login

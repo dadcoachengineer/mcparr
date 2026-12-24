@@ -315,6 +315,7 @@ function Figures({
   const answering = probed.filter((row) => row.state === "ok" || row.state === "files");
   const checking = rows.some((row) => row.state === "checking");
   const silent = probed.length - answering.length;
+  const late = rows.filter((row) => row.state === "late").length;
   // Nothing is "fine" while it is not known: the warnings of the apps are not all in, or MCParr's
   // own messages (the system status) have not come.
   const waiting = !asked || checking || status === null;
@@ -345,6 +346,8 @@ function Figures({
     ...(errors > 0 ? [plural(errors, "error", "errors")] : []),
     ...(warnings > 0 ? [plural(warnings, "warning", "warnings")] : []),
     ...(unread > 0 ? [`${unread} not fully checked`] : []),
+    // An app that did not answer in time has not said what it reports: that is not "nothing".
+    ...(late > 0 ? [`not known for ${late}`] : []),
   ];
   const figures: Figure[] = [
     {
@@ -371,7 +374,7 @@ function Figures({
         : warningParts.length === 0
           ? "Nothing to look at"
           : warningParts.join(", "),
-      attention: !waiting && (reported > 0 || unread > 0),
+      attention: !waiting && (reported > 0 || unread > 0 || late > 0),
       onClick: list.some((c) => c.setup !== true) ? onAttention : undefined,
     },
     {

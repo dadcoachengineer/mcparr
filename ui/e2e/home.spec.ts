@@ -633,6 +633,7 @@ test("an app that has not answered this run is never counted as answering, and s
     await expect(movies).toContainText("Didn't answer in time", { timeout: 300 });
   }).toPass({ timeout: 60_000 });
   await expect(figures.getByText("1 does not")).toBeVisible();
+  await expect(figures.getByText("not known for 1")).toBeVisible();
   await expect(figures.getByText("Checking")).toHaveCount(0);
 });
 
