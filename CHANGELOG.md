@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A stop tells the client what it cut off
+  ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#492](https://github.com/dadcoachengineer/mcparr/issues/492),
+  [#493](https://github.com/dadcoachengineer/mcparr/issues/493)):** a tool call still running when
+  MCParr stops is ended with an error result, which Activity records with the new reason `stopped`,
+  and the log line names the tool. A request cut off before it was answered gets HTTP 503 with
+  `Connection: close`, not 500. A `mcparr --stdio` process now answers every request it read before
+  its input closed, for up to 3 seconds, where it used to drop all but the first few; what is still
+  open then is cut off, with one log line that says how many.
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
