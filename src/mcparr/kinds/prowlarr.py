@@ -105,7 +105,7 @@ class Indexers(Paged):
     items: list[Indexer]
 
     def text(self) -> str:
-        failing = sum(1 for i in self.items if i.most_recent_failure)
+        failing = sum(1 for i in self.whole().items if i.most_recent_failure)
         lines = [f"{KIND} {self.instance}: {self.total} indexers, {failing} with failures"]
         for i in self.items:
             state = "enabled" if i.enabled else "disabled"
@@ -172,6 +172,7 @@ _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
 
 
 class HistoryInput(PagedInput):
+    narrows = ("event",)
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
 
 

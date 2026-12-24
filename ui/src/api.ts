@@ -328,6 +328,8 @@ export interface Kind {
   // The ways the credential can be given, each a set of parts; an instance gives exactly one.
   alternatives?: string[][];
   options: JsonSchema;
+  // The options that are lists of names the app can list, chosen from checkboxes (#503).
+  choices?: string[];
   testable: boolean;
 }
 
@@ -425,6 +427,29 @@ export function deleteInstance(name: string, revision: string): Promise<{ revisi
 // credential to an address changed by hand in config.yaml.
 export function confirmInstance(name: string, revision: string): Promise<{ instance: Instance }> {
   return request("POST", `instances/${encodeURIComponent(name)}/confirm`, { revision });
+}
+
+// The names an option of a saved instance can be chosen from, read from the app now (#503). Where
+// they cannot be read, `names` is null and `error` says why.
+export interface ChoiceItem {
+  name: string;
+  // Runs an app MCParr knows (the server decides), and is not running.
+  media: boolean;
+  stopped: boolean;
+}
+
+export interface Choices {
+  names: string[] | null;
+  items?: ChoiceItem[];
+  reason?: string;
+  error?: string;
+}
+
+export function instanceChoices(name: string, option: string): Promise<Choices> {
+  return request<Choices>(
+    "GET",
+    `instances/${encodeURIComponent(name)}/choices/${encodeURIComponent(option)}`,
+  );
 }
 
 export function testInstance(

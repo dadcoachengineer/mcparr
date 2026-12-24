@@ -483,7 +483,7 @@ class Irc(Paged):
     networks: list[Network]
 
     def text(self) -> str:
-        unhealthy = sum(1 for n in self.networks if n.enabled and not n.healthy)
+        unhealthy = sum(1 for n in self.whole().networks if n.enabled and not n.healthy)
         lines = [
             f"{KIND} {self.instance}: {self.returned} of {self.total} IRC networks, "
             f"{unhealthy} of these unhealthy"
@@ -581,6 +581,7 @@ type MatchValue = bool | int | float | str | list[str]
 
 
 class FiltersInput(PagedInput):
+    narrows = ("id",)
     id: int | None = Field(
         default=None, ge=1, le=2_000_000_000, description="One filter's match fields and actions"
     )
@@ -734,6 +735,7 @@ _PUSH_STATUS: Final = {
 
 
 class ReleasesInput(PagedInput):
+    narrows = ("push_status",)
     push_status: PushStatus | None = Field(
         default=None, description="Only releases with an action push of this status"
     )
