@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A stop tells the client what it cut off
+  ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#492](https://github.com/dadcoachengineer/mcparr/issues/492),
+  [#493](https://github.com/dadcoachengineer/mcparr/issues/493)):** a tool call still running when
+  MCParr stops is ended with an error result, which Activity records with the new reason `stopped`,
+  and the log line names the tool. A request cut off before it was answered gets HTTP 503 with
+  `Connection: close`, not 500. A `mcparr --stdio` process now answers every request it read before
+  its input closed, for up to 3 seconds, where it used to drop all but the first few; what is still
+  open then is cut off, with one log line that says how many.
 - **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
   (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
   category ("no category" its own entry), how many torrents there are and their size in bytes,

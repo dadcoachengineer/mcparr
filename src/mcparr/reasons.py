@@ -21,6 +21,7 @@ SWITCHED_OFF: Final = "switched off"
 UNEXPECTED_ANSWER: Final = "unexpected answer"
 APP_ERROR: Final = "app error"
 UNREADABLE: Final = "unreadable"
+STOPPED: Final = "stopped"
 INTERNAL: Final = "internal"
 
 # In the order docs/web-interface.md explains them.
@@ -37,6 +38,7 @@ REASONS: Final = (
     UNEXPECTED_ANSWER,
     APP_ERROR,
     UNREADABLE,
+    STOPPED,
     INTERNAL,
 )
 
