@@ -22,6 +22,7 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
@@ -67,6 +68,30 @@ def _queue(value: str) -> Mapping[str, Answer]:
         "protocol": "torrent",
     }
     return {"/api/v3/queue": {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [record]}}
+
+
+def _lidarr_queue(value: str) -> Mapping[str, Answer]:
+    record = {
+        "title": f"Artist-Album-{value.upper()}-FLAC",
+        "indexer": value,
+        "downloadClient": BESIDE,
+        "status": "downloading",
+        "protocol": "torrent",
+    }
+    return {"/api/v1/queue": {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [record]}}
+
+
+def _lidarr_history(value: str) -> Mapping[str, Answer]:
+    # The indexer is only in the row's data, which the tool never returns: the name is masked
+    # in the release title only because the tool declared it.
+    record = {
+        "id": 1,
+        "eventType": "grabbed",
+        "date": "2026-01-02T03:04:05Z",
+        "sourceTitle": f"Artist-Album-{value} {value.upper()} {BESIDE}",
+        "data": {"indexer": value},
+    }
+    return {"/api/v1/history": {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [record]}}
 
 
 def _prowlarr_indexers(value: str) -> Mapping[str, Answer]:
@@ -285,6 +310,8 @@ def _tracearr_violations(value: str) -> Mapping[str, Answer]:
 CASES: tuple[NameCase, ...] = (
     NameCase(SONARR, TRACKER, "sonarr_queue", INDEXER, _queue),
     NameCase(RADARR, TRACKER, "radarr_queue", INDEXER, _queue),
+    NameCase(LIDARR, TRACKER, "lidarr_queue", INDEXER, _lidarr_queue),
+    NameCase(LIDARR, TRACKER, "lidarr_history", INDEXER, _lidarr_history),
     NameCase(
         PROWLARR,
         TRACKER,
