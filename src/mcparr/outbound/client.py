@@ -244,6 +244,7 @@ class _Waiting:
     """Who a call is waiting for: the instance whose login holds the turn, or a process."""
 
     holder: str | None
+    digest: str = ""
 
 
 class ServiceClient:
@@ -504,10 +505,21 @@ class ServiceClient:
     def _deadline_error(self) -> ServiceError:
         """The error of a call whose deadline passed: its own app's, unless it was still waiting
         for another instance's login with the same credential, which is said as that."""
-        waiting = self._waiting
+        waiting = self.waiting_error()
         if waiting is None:
             return ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
-        who = f" ({waiting.holder})" if waiting.holder else ""
+        return waiting
+
+    def waiting_error(self) -> ServiceError | None:
+        """The error of a call that is still waiting for another instance's login, or None. It
+        names the instance that holds the turn now, not the one it began to wait for."""
+        waiting = self._waiting
+        if waiting is None:
+            return None
+        holder = waiting.holder
+        if self._login is not None and waiting.digest:
+            holder = self._login.standing.holder(waiting.digest) or holder
+        who = f" ({holder})" if holder else ""
         return ServiceError(
             self.kind,
             self.instance,
@@ -532,10 +544,18 @@ class ServiceClient:
             async with gate.standing.own_lock(address):
                 if self._logged_in or self._from_memory(gate):
                     return
-                await self._send_login(gate)
+                # Everything else of a login still holds: the pause after a failed login, the
+                # stored rejection (in _send_login) and one login at a time across processes,
+                # for this app. Only the wait for another app's login is gone.
+                await self._check_pause(gate)
+                await self._lease_and_send(
+                    gate,
+                    lambda seconds: gate.take_app_lease(seconds, address),
+                    lambda: gate.release_app_lease(address),
+                )
             return
         digest = gate.session_key
-        waiting = _Waiting(gate.standing.holder(digest) if digest else None)
+        waiting = _Waiting(gate.standing.holder(digest) if digest else None, digest)
         if gate.lock.locked():
             self._waiting = waiting
         # A cancel while waiting leaves ``_waiting`` set, for the error the deadline gives.
@@ -548,30 +568,43 @@ class ServiceClient:
                 return
             if self._from_memory(gate):
                 return
-            if (paused := self._paused(gate)) > 0:
-                # A login refused since then, a person's Test, is what there is to say.
-                if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
-                    raise LoginWithheld(self.kind, self.instance)
-                raise LoginPaused(self.kind, self.instance, paused)
-            # The login can outlast this call's deadline by one timeout (see _send_login).
-            seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
-            try:
-                while not await anyio.to_thread.run_sync(gate.take_lease, seconds):
-                    if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
-                        raise LoginWithheld(self.kind, self.instance)
-                    # Another process holds the lease: it is waited for, and said so if the
-                    # deadline passes meanwhile.
-                    self._waiting = _Waiting("another MCParr process")
-                    await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
-                self._waiting = None
-                await self._send_login(gate)
-            finally:
-                with anyio.CancelScope(shield=True):
-                    await anyio.to_thread.run_sync(gate.release_lease)
+            await self._check_pause(gate)
+            await self._lease_and_send(gate, gate.take_lease, gate.release_lease)
         finally:
             if digest:
                 gate.standing.release(digest, self.instance)
             gate.lock.release()
+
+    async def _check_pause(self, gate: LoginGate) -> None:
+        if (paused := self._paused(gate)) > 0:
+            # A login refused since then, a person's Test, is what there is to say.
+            if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                raise LoginWithheld(self.kind, self.instance)
+            raise LoginPaused(self.kind, self.instance, paused)
+
+    async def _lease_and_send(
+        self,
+        gate: LoginGate,
+        take: Callable[[float], bool],
+        release: Callable[[], None],
+    ) -> None:
+        """Take the lease in the database (another process may hold it), send the login, give the
+        lease back once its outcome is stored."""
+        # The login can outlast this call's deadline by one timeout (see _send_login).
+        seconds = self._deadline + self._timeout + LOGIN_LEASE_MARGIN_SECONDS
+        try:
+            while not await anyio.to_thread.run_sync(take, seconds):
+                if await anyio.to_thread.run_sync(gate.rejected_meanwhile):
+                    raise LoginWithheld(self.kind, self.instance)
+                # Another process holds the lease: it is waited for, and said so if the deadline
+                # passes meanwhile.
+                self._waiting = _Waiting("another MCParr process")
+                await anyio.sleep(LOGIN_LEASE_POLL_SECONDS)
+            self._waiting = None
+            await self._send_login(gate)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(release)
 
     def _from_memory(self, gate: LoginGate) -> bool:
         """Take the session this process holds for the credential at this address, if one is

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import secrets
@@ -13,7 +14,7 @@ import anyio
 from mcparr.credentials import CredentialFile
 from mcparr.db import Database, DatabaseError, LoginRetryClaim
 from mcparr.kinds.base import ServiceKind
-from mcparr.outbound.login import LoginGate, LoginStanding, SessionCache
+from mcparr.outbound.login import LoginGate, LoginStanding, SessionCache, SessionKey
 
 _log = logging.getLogger("mcparr.logins")
 
@@ -93,6 +94,21 @@ def login_gate(
     def take_lease(seconds: float) -> bool:
         return db.take_login_lease(digest, holder, now=time.time(), seconds=seconds)
 
+    def app_key(address: SessionKey) -> str:
+        # The lease row of one app's logins: a hash, so no address is written in the database.
+        return hashlib.sha256(f"{digest}\x00{address[1:]!r}".encode()).hexdigest()
+
+    def take_app_lease(seconds: float, address: SessionKey) -> bool:
+        return db.take_login_lease(app_key(address), holder, now=time.time(), seconds=seconds)
+
+    def release_app_lease(address: SessionKey) -> None:
+        try:
+            db.release_login_lease(app_key(address), holder)
+        except DatabaseError:
+            _log.warning(
+                "instance %s: the login lease could not be released; it ends on its own", instance
+            )
+
     def record_rejection() -> None:
         db.record_login_rejection(instance, digest)
         # A rejection ends every acceptance of the credential, at every app (#515).
@@ -122,6 +138,8 @@ def login_gate(
         use_sessions=retry is None,
         honor_pause=not testing,
         standing=locks.standing,
+        take_app_lease=take_app_lease,
+        release_app_lease=release_app_lease,
     )
 
 

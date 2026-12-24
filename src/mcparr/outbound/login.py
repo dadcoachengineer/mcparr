@@ -337,3 +337,7 @@ class LoginGate:
     use_sessions: bool = True
     honor_pause: bool = True
     standing: LoginStanding = field(default_factory=LoginStanding, repr=False)
+    # The lease of an accepted app's logins (#515): one process at a time sends a login to that app
+    # with the credential, so a password changed there is tried once, not once for each process.
+    take_app_lease: Callable[[float, SessionKey], bool] = lambda *_: True
+    release_app_lease: Callable[[SessionKey], None] = lambda _: None
