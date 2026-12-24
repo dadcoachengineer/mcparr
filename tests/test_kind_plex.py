@@ -493,6 +493,12 @@ async def test_a_match_is_read_from_the_guid_as_plex_wrote_it() -> None:
     assert isinstance(output, px.ItemDetail)
     assert output.guid == "[REDACTED]://episode/5d9c0874ffd9ef001e99607a"
     assert output.match == "matched"
+    # With an address in it, the guid is not shown.
+    meta = {**EPISODE, "guid": "plex://192.0.2.5/x", "librarySectionID": None}
+    given = answers(**{"/library/metadata/4348": container(Metadata=[meta])})
+    output, _ = await call(PLEX, "plex_item", given, {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert (output.guid, output.match) == (None, "matched")
 
 
 async def test_an_item_with_its_guids_and_its_sections_agent() -> None:
