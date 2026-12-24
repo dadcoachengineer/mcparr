@@ -15,6 +15,12 @@ heading to the next, as the notes of that version's GitHub Release.
   which hasn't answered`), a new reason, and not as `timed out`. `stack_health` says the same
   for an app it did not get to ask. An accepted app keeps its login pause and a lease for itself.
   qBittorrent's login counts as accepted only with a session or its own word, not a proxy's page.
+- **A held user name no longer hides MCParr's own words
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
+  `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
+  `instance` field and in the error for an unknown instance; they now read as they are, also over
+  HTTP, while a user name in an app's own text is hidden as before. A password, key or cookie with
+  the text of an instance's name still hides it, and the instance gets a health warning.
 - **Whether anyone has played an item, on Jellyfin and Emby
   ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)):** `jellyfin_item` and
   `emby_item` give `played_by_anyone` (yes, no, or null), `users_played`, `users_read`,
@@ -93,7 +99,7 @@ heading to the next, as the notes of that version's GitHub Release.
   `drone` parameter) with a key derived from the installation's secret. The same download has the
   same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
   the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
-  A torrent's hash is never returned, and a title that holds an id shows the code in its place. An
+  A torrent's hash is never returned, nor is SABnzbd's job id (`sabnzbd_queue` and `sabnzbd_history` have no `id`; a job without a code is told from another of its name by its place in the list), and a title that holds an id shows the code in its place. An
   id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
   with only its number) gets `null` and is not hidden in a title, since a short id could match
   another download. Without the secret, nobody can check a hash against a code, and another

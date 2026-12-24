@@ -559,6 +559,65 @@ def unlink(value: object) -> tuple[object, list[str]]:
     return _LINK.sub("[link]", value), _LINK.findall(value)
 
 
+# An id SABnzbd made is "SABnzbd_nzo_" and eight characters of a-z, 0-9 and "_" (``mkstemp`` in
+# ``get_new_id``, read in 3.7.2, 4.5.3 and 5.2.0). Eight and no more: an "_word" right behind an id
+# is not a part of it. A shorter run that nothing of the alphabet follows is read too.
+_JOB_ID: Final = re.compile(
+    r"SABnzbd_nzo_(?:[a-z0-9_]{8}|[a-z0-9_]{1,7}(?![a-z0-9_]))", re.IGNORECASE
+)
+
+
+# A GUID (``8-4-4-4-12`` hexadecimal digits): what a running SABnzbd 5 gives as a job's id, found in
+# a message of its own that names a job this call did not read (a warning).
+_GUID: Final = re.compile(
+    r"(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])",
+    re.IGNORECASE,
+)
+
+
+class JobIds:
+    """The ids (``nzo_id``) of the jobs a call read, to be hidden in everything it returns: in
+    any case, wherever they stand in a text, whatever they look like (SABnzbd 5 gives a GUID,
+    older ones ``SABnzbd_nzo_`` and eight characters)."""
+
+    def __init__(self, items: Iterable[object]) -> None:
+        found = {
+            i.strip()
+            for item in items
+            if isinstance(item, dict) and isinstance(i := item.get("nzo_id"), str)
+            if download_code.code(i) is not None
+        }
+        # The longest first, so that an id that holds another is read whole.
+        ordered = sorted(found, key=lambda i: (-len(i), i))
+        self._pattern = (
+            re.compile("|".join(re.escape(i) for i in ordered), re.IGNORECASE) if ordered else None
+        )
+
+    def hide(self, text: str) -> str:
+        if self._pattern is None:
+            return text
+        return self._pattern.sub(lambda m: download_code.code(m.group()) or "[id]", text)
+
+
+def without_ids(value: object, ids: JobIds | None = None) -> object:
+    """``value`` with a job's id (SABnzbd's ``nzo_id``) replaced by its download code, wherever it
+    stands in a name or a message: the id is not returned, only the code. ``ids`` are those of the
+    jobs the call read, which are found whatever they look like; any other is found by its shape
+    (``SABnzbd_nzo_`` and the characters after it), which is read from the source and not seen on
+    a running app. An id that has no code (shorter than 16 characters) is replaced by ``[id]``."""
+    if not isinstance(value, str):
+        return value
+    hidden = ids.hide(value) if ids is not None else value
+    return _JOB_ID.sub(lambda m: download_code.code(m.group()) or "[id]", hidden)
+
+
+def _guids_hidden(value: str) -> str:
+    """``value`` with each GUID in it as ``[id]``: no GUID in a message is of use to a person, and
+    one is a job's id. The id of a job this call read is already its code (see :class:`JobIds`):
+    any GUID left is of a job it did not read, and a code made of it would lead nowhere."""
+    return _GUID.sub("[id]", value)
+
+
 def _message(
     field: str,
     value: object,
@@ -566,6 +625,7 @@ def _message(
     *,
     about_a_server: bool = False,
     known: frozenset[str] = frozenset(),
+    ids: JobIds | None = None,
 ) -> str | None:
     """A message of the app (a failure, a warning, a server's complaint): no link in it, then
     masked with what the call declared, and every word in the form of a host name, whatever the
@@ -573,7 +633,7 @@ def _message(
     about one news server only, and all but a release's name where it may name releases."""
     return _field(
         field,
-        unlink(value)[0],
+        _guids_hidden(str(without_ids(unlink(value)[0], ids))) if isinstance(value, str) else value,
         declared,
         max_length=500,
         then=_hide_hosts(keep_releases=not about_a_server, known=known),
@@ -602,7 +662,6 @@ class QueueInput(OffsetInput):
 
 
 class QueueJob(ToolItem):
-    id: str | None
     download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
@@ -677,16 +736,16 @@ def _queue_values(items: list[dict[str, Any]]) -> _Values:
     return values
 
 
-def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
+def _job(item: dict[str, Any], declared: masker.Declared | None, ids: JobIds) -> QueueJob:
     raw = item.get("filename")
     name = split_name(raw)[0] if isinstance(raw, str) and len(raw) <= MAX_NAME else raw
+    name = without_ids(name, ids)
     size = _scaled(item.get("mb"), _MIB)
     left = _scaled(item.get("mbleft"), _MIB)
     percent = _count(item.get("percentage"))
     eta = _clock(item.get("timeleft"))
     labels = item.get("labels")
     return QueueJob(
-        id=word(item.get("nzo_id"), identifier=True),
         download=download_code.code(item.get("nzo_id")),
         name=_field("job.name", name, declared) if name else None,
         category=_field("job.category", item.get("cat"), declared),
@@ -705,6 +764,7 @@ def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
 def _queue_project(items: list[dict[str, Any]], limit: int) -> tuple[list[QueueJob], str | None]:
     deadline = time.monotonic() + DEADLINE
     shown = items[:limit]
+    ids = JobIds(items)
     declared: masker.Declared | None = None
     if not _too_long(*(i.get("filename") for i in shown), *(i.get("cat") for i in shown)):
         declared = _queue_values(items).declared()
@@ -714,12 +774,12 @@ def _queue_project(items: list[dict[str, Any]], limit: int) -> tuple[list[QueueJ
             declared.masker(frozenset(), current_held())
             for item in shown:
                 _check(deadline)
-                projected.append(_job(item, declared))
+                projected.append(_job(item, declared, ids))
             _check(deadline)
         except _Late:
             declared = None
     if declared is None:
-        projected = [_job(item, None) for item in shown]
+        projected = [_job(item, None, ids) for item in shown]
     return projected, None if declared is not None else _note()
 
 
@@ -805,7 +865,6 @@ class HistoryInput(QueueInput):
 
 
 class HistoryJob(ToolItem):
-    id: str | None
     download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
@@ -876,7 +935,10 @@ def _history_name(item: dict[str, Any]) -> object:
 
 
 def _history_job(
-    item: dict[str, Any], declared: masker.Declared | None, known: frozenset[str] = frozenset()
+    item: dict[str, Any],
+    declared: masker.Declared | None,
+    ids: JobIds,
+    known: frozenset[str] = frozenset(),
 ) -> HistoryJob:
     size = _scaled(item.get("bytes"), 1)
     # A job still in post-processing comes with ``completed`` set to now and ``postproc_time``
@@ -884,16 +946,21 @@ def _history_job(
     status = item.get("status")
     done = isinstance(status, str) and status.casefold() in {"completed", "failed"}
     return HistoryJob(
-        id=word(item.get("nzo_id"), identifier=True),
         download=download_code.code(item.get("nzo_id")),
-        name=_field("job.name", _history_name(item), declared),
+        name=_field("job.name", without_ids(_history_name(item), ids), declared),
         category=_field("job.category", item.get("category"), declared),
         state=word(item.get("status")),
         completed=_time(item.get("completed")) if done else None,
         size_bytes=size if size is not None else _size(item.get("size")),
         download_seconds=_seconds(item.get("download_time")),
         postprocess_seconds=_seconds(item.get("postproc_time")) if done else None,
-        error=_message("job.error", item.get("fail_message"), declared, known=known),
+        error=_message(
+            "job.error",
+            item.get("fail_message"),
+            declared,
+            known=known,
+            ids=ids,
+        ),
     )
 
 
@@ -902,6 +969,7 @@ def _history_project(
 ) -> tuple[list[HistoryJob], str | None]:
     deadline = time.monotonic() + DEADLINE
     shown = items[:limit]
+    ids = JobIds(items)
     # The names of the jobs on this page: a word of a failure message that is one of them is a
     # release's name and not a host, whatever tags it has.
     known = frozenset(n for n in (_history_name(i) for i in items) if isinstance(n, str) and n)
@@ -918,12 +986,12 @@ def _history_project(
             declared.masker(frozenset(), current_held())
             for item in shown:
                 _check(deadline)
-                projected.append(_history_job(item, declared, known))
+                projected.append(_history_job(item, declared, ids, known))
             _check(deadline)
         except _Late:
             declared = None
     if declared is None:
-        projected = [_history_job(item, None, known) for item in shown]
+        projected = [_history_job(item, None, ids, known) for item in shown]
     return projected, None if declared is not None else _note()
 
 
@@ -1483,11 +1551,14 @@ TOOLS: Final = (
         name="sabnzbd_queue",
         title="SABnzbd queue",
         description=(
-            "SABnzbd's download queue in its own order: job id, a `download` code (the same code "
+            "SABnzbd's download queue in its own order: a `download` code (the same code "
             "as the arrs' queue and a client's list give for this download; `download` as an "
             "argument lists that one job, with its total), name, category, state, priority, "
             "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
-            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script. A job "
+            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script, or its id: "
+            "the code stands for it, in a name or a message too. A job whose id is shorter than "
+            "16 characters has no code (SABnzbd's own are longer), and two such jobs of one name "
+            "can be told apart only by their place in the list. A job "
             "name is cut before any link or {{password}} in it."
         ),
         service=KIND,
@@ -1501,7 +1572,7 @@ TOOLS: Final = (
         title="SABnzbd history",
         description=(
             "SABnzbd's finished jobs, newest first, with jobs still in post-processing first: "
-            "job id, a `download` code (as in the queue; also an argument), name, category, state "
+            "a `download` code (as in the queue; also an argument), name, category, state "
             "(Completed, Failed, Extracting and so on), when it "
             "completed, size, download and post-processing seconds and the failure message. "
             + _PAGE_NOTE
@@ -1509,7 +1580,9 @@ TOOLS: Final = (
             "post-processing: read `state`. A failed job fetched from a link has the link in "
             "its name: it is cut, and nothing of it is shown. No field is a url, path, password, "
             "script output or archive; a path inside a failure message follows the owner's "
-            "masking setting." + _STILL_HISTORY
+            "masking setting. A job has no id field: its `download` code stands for it, in a "
+            "name or a message too, and a job with no code (an id under 16 characters) can be "
+            "told from another of its name only by its place in the list." + _STILL_HISTORY
         ),
         service=KIND,
         input_model=HistoryInput,

@@ -177,11 +177,13 @@ async def test_a_cleaning_that_the_output_refuses_is_made_again_without_sentinel
     real = service_module.clean_result
     calls: list[Any] = []
 
-    def refused_once(model: Any, value: Any, held: Any, call: Any = None, kinds: Any = ()) -> Any:
+    def refused_once(
+        model: Any, value: Any, held: Any, call: Any = None, kinds: Any = (), own: Any = ()
+    ) -> Any:
         calls.append(call)
         if call is not None:
             return {"nonsense": 1}
-        return real(model, value, held, None, kinds)
+        return real(model, value, held, None, kinds, own)
 
     monkeypatch.setattr(service_module, "clean_result", refused_once)
     result = await ms.call(

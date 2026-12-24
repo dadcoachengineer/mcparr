@@ -4,6 +4,7 @@ key, password or path out of a job's name or a message (R4)."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -24,11 +25,12 @@ from sabnzbd_fixtures import (
     slot,
 )
 
-from mcparr import reasons
+from mcparr import download_code, reasons
 from mcparr.kinds import sabnzbd as sab
 from mcparr.kinds.sabnzbd import REQUESTS, SABNZBD, probe, split_name
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety import masker
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -328,7 +330,7 @@ async def test_the_queue_is_a_page_of_jobs_with_their_numbers_read() -> None:
     assert output.returned == 6
     assert output.truncated is False
     first = output.items[0]
-    assert first.id == "SABnzbd_nzo_q0001"
+    assert first.download == download_code.code("SABnzbd_nzo_q0001")
     assert first.name.endswith("Show.S01E01.1080p.WEB-DL<</>>")
     assert (first.category.endswith("tv<</>>"), first.state, first.priority) == (
         True,
@@ -385,7 +387,10 @@ async def test_a_job_name_that_gives_instructions_is_fenced_text() -> None:
 
 async def test_the_queue_pages_with_limit_and_offset_and_says_when_more_are_left() -> None:
     output, fake = await run("sabnzbd_queue", arguments={"limit": 2, "offset": 1})
-    assert [i.id for i in output.items] == ["SABnzbd_nzo_q0002", "SABnzbd_nzo_q0003"]
+    assert [i.download for i in output.items] == [
+        download_code.code("SABnzbd_nzo_q0002"),
+        download_code.code("SABnzbd_nzo_q0003"),
+    ]
     assert output.total == 6
     assert output.truncated is True
     assert fake.seen[0]["start"] == "1"
@@ -433,7 +438,8 @@ async def test_an_old_queue_with_missing_fields_has_none_for_them() -> None:
     bare = {"nzo_id": "SABnzbd_nzo_x", "filename": "Old.Job", "status": "Queued"}
     output, _ = await run("sabnzbd_queue", FakeSab(queue=[bare], old=True))
     job = output.items[0]
-    assert job.id == "SABnzbd_nzo_x"
+    assert job.download is None  # an id under 16 characters has no code
+    assert not hasattr(job, "id")
     assert job.state == "Queued"
     assert (job.size_bytes, job.left_bytes, job.progress_percent, job.eta_seconds) == (
         None,
@@ -510,7 +516,7 @@ async def test_the_history_reads_each_jobs_numbers_and_leaves_the_rest() -> None
     assert output.total == 5
     assert output.returned == 5
     done = output.items[0]
-    assert done.id == "SABnzbd_nzo_h0001"
+    assert done.download == download_code.code("SABnzbd_nzo_h0001")
     assert done.state == "Completed"
     assert done.size_bytes == 4_294_967_296
     assert (done.download_seconds, done.postprocess_seconds) == (410, 35)
@@ -1617,3 +1623,172 @@ async def test_a_one_word_host_shows_in_the_history_even_with_a_host_and_port_ke
     fake = FakeSab(history=[item], servers=_servers_keyed("newsbox:563"))
     output, _ = await run("sabnzbd_history", fake)
     assert "newsbox" in (output.items[0].error or "")
+
+
+# --- a history of failed jobs costs time in proportion to its length (#519) --------------------
+
+
+def _history_of_failed_jobs(count: int) -> list[dict[str, Any]]:
+    from sabnzbd_fixtures import failed
+
+    return [failed(n) for n in range(1, count + 1)]
+
+
+async def test_the_maskers_built_for_a_page_do_not_grow_with_its_jobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built = [0]
+    real = masker.Masker.__init__
+
+    def counting(self: masker.Masker, *args: Any, **kwargs: Any) -> None:
+        built[0] += 1
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(masker.Masker, "__init__", counting)
+    counts = []
+    for jobs in (50, 500):
+        built[0] = 0
+        output, _ = await run(
+            "sabnzbd_history",
+            FakeSab(history=_history_of_failed_jobs(jobs)),
+            {"limit": jobs},
+        )
+        assert output.returned == jobs
+        counts.append(built[0])
+    # A masker is built for the page's values and one for the held ones, not one for each job's
+    # link: 500 jobs build no more than 50 do.
+    assert counts[1] <= counts[0] < 20
+
+
+@pytest.mark.timing
+async def test_the_time_for_500_failed_jobs_is_in_proportion_to_that_for_50() -> None:
+    async def cost(jobs: int) -> float:
+        fake = FakeSab(history=_history_of_failed_jobs(jobs))
+        start = time.perf_counter()
+        await run("sabnzbd_history", fake, {"limit": jobs})
+        return time.perf_counter() - start
+
+    await cost(50)
+    small = min([await cost(50) for _ in range(3)])
+    large = min([await cost(500) for _ in range(3)])
+    # Ten times the jobs, and the time is far from a hundred times (a linear cost is 10).
+    assert large < small * 30
+
+
+# --- a job's id is nowhere in an answer (#516) ------------------------------------------------
+
+OWN_ID = "SABnzbd_nzo_k3m9x2pq"
+OTHER_ID = "SABnzbd_nzo_zz99yy88"
+
+
+async def test_an_id_in_a_queue_name_shows_the_code_and_never_the_id() -> None:
+    fake = FakeSab(queue=[slot(1, nzo_id=OWN_ID, filename=f"Pack.{OWN_ID.lower()}.x")])
+    output, _ = await run("sabnzbd_queue", fake)
+    name = output.items[0].name
+    assert download_code.code(OWN_ID) in name
+    assert OWN_ID.lower() not in dumped(output).lower()
+    assert "nzo_k3m9x2pq" not in dumped(output).lower()
+
+
+async def test_an_id_in_a_history_name_and_a_failure_message_shows_the_code() -> None:
+    row = hist(
+        1, nzo_id=OWN_ID, name=f"Done {OWN_ID}", status="Failed", fail_message=f"{OTHER_ID} gone"
+    )
+    output, _ = await run("sabnzbd_history", FakeSab(history=[row]))
+    shown = dumped(output).lower()
+    assert OWN_ID.lower() not in shown
+    assert OTHER_ID.lower() not in shown
+    assert download_code.code(OWN_ID) in output.items[0].name
+    assert download_code.code(OTHER_ID) in (output.items[0].error or "")
+
+
+async def test_a_warning_with_an_id_shows_its_code() -> None:
+    fake = FakeSab(warnings=[recent(f"Job {OTHER_ID} was paused")])
+    output, _ = await run("sabnzbd_warnings", fake)
+    assert OTHER_ID.lower() not in dumped(output).lower()
+    assert str(download_code.code(OTHER_ID)) in dumped(output)
+
+
+def test_an_id_that_is_too_short_for_a_code_reads_id_in_its_place() -> None:
+    assert sab.without_ids("Job SABnzbd_nzo_x ended") == "Job [id] ended"
+    assert sab.without_ids("Job SABnzbd_nzo_x1 ended") == "Job [id] ended"
+
+
+def test_the_jobs_own_id_is_found_first_in_any_case_and_the_shape_after_it() -> None:
+    code = download_code.code(OWN_ID)
+    other = download_code.code(OTHER_ID)
+    assert (
+        sab.without_ids(f"a {OWN_ID.upper()} b {OTHER_ID}", sab.JobIds([{"nzo_id": OWN_ID}]))
+        == f"a {code} b {other}"
+    )
+    # What stands behind an id is no part of it.
+    assert sab.without_ids(f"a {OTHER_ID}_word") == f"a {other}_word"
+    assert sab.without_ids(f"a {OWN_ID}_word", sab.JobIds([{"nzo_id": OWN_ID}])) == f"a {code}_word"
+    assert sab.without_ids(5, sab.JobIds([])) == 5
+
+
+GUID_A = "3f2b8c1e-9a47-4d6b-8e15-0c7a52d4f9b1"
+GUID_B = "a1b2c3d4-0000-4fff-8aaa-123456789abc"
+GUID_C = "0e9d8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b"
+
+
+async def test_a_dashed_id_of_any_job_read_is_hidden_in_every_name_and_message() -> None:
+    queue = [
+        slot(1, nzo_id=GUID_A, filename=f"One {GUID_B.upper()}"),
+        slot(2, nzo_id=GUID_B, filename=f"Two {GUID_A}"),
+    ]
+    queue_out, _ = await run("sabnzbd_queue", FakeSab(queue=queue))
+    history = [
+        hist(
+            1, nzo_id=GUID_A, name=f"Done {GUID_B}", status="Failed", fail_message=f"{GUID_B} bad"
+        ),
+        hist(2, nzo_id=GUID_B, name="Other", status="Failed", fail_message=f"{GUID_A.upper()} bad"),
+    ]
+    history_out, _ = await run("sabnzbd_history", FakeSab(history=history))
+    for out in (queue_out, history_out):
+        shown = dumped(out).lower()
+        assert GUID_A not in shown
+        assert GUID_B not in shown
+        assert str(download_code.code(GUID_B)) in dumped(out)  # a job this call read: its code
+
+
+async def test_a_guid_in_a_warning_shows_its_code_and_a_uuid_look_alike_in_a_name_is_left() -> None:
+    out, _ = await run(
+        "sabnzbd_warnings", FakeSab(warnings=[recent(f"Job {GUID_C} failed in {GUID_C[:13]}")])
+    )
+    assert GUID_C not in dumped(out)
+    assert str(download_code.code(GUID_C)) not in dumped(out)  # no job was read: no code leads
+    assert "Job [id] failed" in dumped(out)
+    assert GUID_C[:13] in dumped(out)  # a part of one is no id
+
+
+async def test_a_guid_of_a_job_the_call_did_not_read_is_id_and_not_a_code() -> None:
+    history = [hist(1, nzo_id=GUID_A, name="One", status="Failed", fail_message=f"see {GUID_C}")]
+    out, _ = await run("sabnzbd_history", FakeSab(history=history))
+    assert out.items[0].error == "<<untrusted:sabnzbd.job.error>>see [id]<</>>"
+
+
+async def test_the_ids_are_those_the_call_read_and_not_only_those_it_shows() -> None:
+    # Two jobs read, one shown (limit 1): the shown job's message names the other, which is
+    # hidden as its code all the same.
+    history = [
+        hist(1, nzo_id=GUID_A, name="One", status="Failed", fail_message=f"same as {GUID_B}"),
+        hist(2, nzo_id=GUID_B, name="Two", status="Failed", fail_message="x"),
+    ]
+    out, _ = await run("sabnzbd_history", FakeSab(history=history), {"limit": 1})
+    assert len(out.items) == 1
+    assert out.items[0].error == (
+        f"<<untrusted:sabnzbd.job.error>>same as {download_code.code(GUID_B)}<</>>"
+    )
+
+
+def test_the_longest_id_is_read_first_and_a_guid_has_no_other_guid_stuck_to_it() -> None:
+    short = "SABnzbd_nzo_abcdefgh"
+    longer = f"{short}-extra"
+    ids = sab.JobIds([{"nzo_id": short}, {"nzo_id": longer}])
+    assert sab.without_ids(f"a {longer} b", ids) == f"a {download_code.code(longer)} b"
+    assert sab.without_ids(f"a {short} b", ids) == f"a {download_code.code(short)} b"
+    # Only a whole GUID is one: not one with a hexadecimal digit or a dash before or after it.
+    assert sab._guids_hidden(f"a {GUID_C} b") == "a [id] b"
+    for stuck in (f"f{GUID_C}", f"-{GUID_C}", f"{GUID_C}0", f"{GUID_C}-1"):
+        assert sab._guids_hidden(stuck) == stuck

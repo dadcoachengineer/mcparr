@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Literal
@@ -36,7 +37,8 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
-from mcparr.safety.redact import REDACTED
+from mcparr.safety.own import without_own_user_names
+from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
 from mcparr.tools.registry import (
@@ -492,13 +494,20 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             first = [HealthMessage(INSTALL_HEALTH_KEY, Severity.WARNING, stale)]
         else:
             first = []
-        messages = [
-            Message(
-                severity="error" if m.severity == "error" else "warning",
-                message=mask_text(m.message, lines=True) or REDACTED,
-            )
-            for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
-        ]
+        # MCParr writes these messages whole: a held user name that is an instance's name or a
+        # kind's hides nothing in them, and every other held value still does (#517).
+        own = {*sources.kinds, *(i.name for i in instances)}
+        current = current_held()
+        with (
+            holding(without_own_user_names(current, own)) if current is not None else nullcontext()
+        ):
+            messages = [
+                Message(
+                    severity="error" if m.severity == "error" else "warning",
+                    message=mask_text(m.message, lines=True) or REDACTED,
+                )
+                for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
+            ]
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,

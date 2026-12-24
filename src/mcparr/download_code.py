@@ -50,7 +50,10 @@ characters, so a chance match is possible but very unlikely). An answer that mat
 checked against the client's name, which the arrs' queue rows give as ``download_client``.
 
 A torrent's hash is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
-nothing of it. SABnzbd's job id (``nzo_id``) is not a secret and is still shown as its ``id``.
+nothing of it. SABnzbd's job id (``nzo_id``) is not returned either (#516): ``sabnzbd_queue`` and
+``sabnzbd_history`` have no ``id``, and the id, in a job's name or a message, reads as its code.
+A job with no code (an id under :data:`MIN_ID`) can be told from another of its name only by its
+place in the list.
 """
 
 from __future__ import annotations
