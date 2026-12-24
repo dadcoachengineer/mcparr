@@ -252,7 +252,10 @@ async def test_a_value_of_every_kind_is_found_by_its_marker_when_the_setting_mas
 async def test_a_value_of_every_kind_is_in_no_number_when_the_setting_shows_it(
     tmp_path: Path,
 ) -> None:
-    shown = {k: "show" for k in ("address", "email", "user_name", "tracker_name", "display_name")}
+    shown = {
+        k: "show"
+        for k in ("address", "email", "user_name", "tracker_name", "display_name", "device_name")
+    }
     lab = Lab(tmp_path, shown)
     read = await lab.call(case_of())
     assert markers_in(read) == []
@@ -271,10 +274,12 @@ async def test_the_default_settings_number_what_they_mask_and_not_what_they_show
 ) -> None:
     read = await lab.call(case_of())
     kinds = {m.split("-")[1] for m in markers_in(read)}
-    # tracker and person names are shown by default: no number, and nothing to look up.
-    assert kinds == {"IP", "HOST", "EMAIL", "USER"}
+    # tracker and person names are shown by default: no number, and nothing to look up. A
+    # device's name is hidden by default, and has a number.
+    assert kinds == {"IP", "HOST", "EMAIL", "USER", "DEVICE"}
     assert "Example Tracker" in read
     assert "Pat Example" in read
+    assert "Example Living Room TV" not in read
 
 
 # --- a credential is never stored and never shown -----------------------------------------------
@@ -639,7 +644,7 @@ async def test_a_value_is_in_no_file_no_database_row_no_log_line_no_activity_and
         await c.get("/api/v1/activity", headers=headers)
         await c.get("/api/v1/system/logs", headers=headers)
     values = [r["value"] for r in answer["results"]]
-    assert len(values) == 6
+    assert len(values) == 7
     assert all(v not in read.lower() for v in values)
     haystacks = [caplog.text.lower(), repr(lab.service.markers).lower(), repr(lab.state).lower()]
     for entry in lab.db.recent_activity():
