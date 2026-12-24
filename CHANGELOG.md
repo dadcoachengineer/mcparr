@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
+  and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
+  sends only these reads with the API key in the request body, and no link, key or password of a
+  job or server is shown.
 - **A stop tells the client what it cut off
   ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
   [#492](https://github.com/dadcoachengineer/mcparr/issues/492),

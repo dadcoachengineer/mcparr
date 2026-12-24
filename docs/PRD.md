@@ -46,7 +46,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 |---|---|
 | Library managers | Sonarr, Radarr, Lidarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, Deluge, qbit_manage, Transmission, FlareSolverr, MouseHole |
+| Download | qBittorrent, Deluge, SABnzbd, qbit_manage, Transmission, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -74,6 +74,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
 | Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only; the whole library is read), `deluge_categories` (the Label plugin's names) |
+| SABnzbd | `sabnzbd_queue` (job id, name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
 | Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
