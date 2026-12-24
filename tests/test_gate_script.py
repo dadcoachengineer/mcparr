@@ -71,12 +71,14 @@ def repo(tmp_path: Path) -> Path:
 def _run(
     repo: Path, *args: str, cwd: Path | None = None, fail_on: str = ""
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    calls = repo / "calls.log"
+    calls = repo.parent / f"{repo.name}-calls.log"  # beside the repository: it is not a change
     calls.unlink(missing_ok=True)
     env = {
         **os.environ,
         "PATH": f"{repo.parent / (repo.name + '-bin')}{os.pathsep}{os.environ['PATH']}",
         "CALLS": str(calls),
+        "GIT_CONFIG_GLOBAL": "/dev/null",  # the machine's own ignore list must not decide
+        "GIT_CONFIG_NOSYSTEM": "1",
         "FAIL_ON": fail_on,
     }
     done = subprocess.run(

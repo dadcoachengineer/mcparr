@@ -29,7 +29,7 @@ import re
 import stat
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -42,6 +42,7 @@ from pydantic import BaseModel
 from mcparr import reasons, yamlstrict
 from mcparr.config import (
     CONFIG_FILE,
+    FRIENDLY_NAME_RULE,
     MAX_CONFIG_BYTES,
     NAME_RULE,
     Config,
@@ -51,6 +52,7 @@ from mcparr.config import (
     FileReference,
     Instance,
     StoredCredential,
+    clean_friendly_name,
     is_name,
     parse_config,
     part_is_secret,
@@ -77,6 +79,9 @@ from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
+from mcparr.safety import markers
+from mcparr.safety.masker import mask_for_log, mask_text_found
+from mcparr.safety.redact import HeldSecrets, holding, process_held
 from mcparr.tools.stack import ProbeResult, run_probe
 
 BACKUP_FILE: Final = "config.yaml.bak"
@@ -382,12 +387,68 @@ def is_confirmed(instance: Instance, db: Database) -> bool:
     )
 
 
+def holds_a_credential(text: str, typed: Iterable[str] = ()) -> bool:
+    """Whether the masker finds a stored password or key in ``text``, in any form it reads (case,
+    HTML references, a JSON escape, percent encoding), or a value ``typed`` in the form it came
+    with. It is the masker the pages use, asked with the credentials only: a held user name or an
+    address is hidden by the pages as before, but is no reason to refuse a name (#468)."""
+    held = process_held()
+    values = [*(markers.credentials_of(held) if held is not None else ()), *typed]
+    if not values:
+        return False
+    with holding(HeldSecrets(values)):
+        return mask_text_found(text)[1]
+
+
+NAME_HOLDS_VALUE: Final = (
+    "This name contains a stored password or key, so it would be hidden everywhere. "
+    "Choose another name."
+)
+NAME_HIDDEN_NOTE: Final = (
+    "The saved friendly name contains a stored password or key, so pages show it hidden. "
+    "Type another name, or leave this empty to have none."
+)
+
+
+def refuse_secret_name(draft: Draft) -> None:
+    """Refuse a friendly name that holds a stored password or key, at its field, without the
+    value in the message and without saying whose it is (#468): a name is shown on every page and
+    sent in answers, and what can be saved is what can be shown."""
+    name = draft.entry.get("friendly_name")
+    typed = [v for v in draft.new_values.values() if v]
+    if isinstance(name, str) and holds_a_credential(name, typed):
+        raise InstanceError(400, NAME_HOLDS_VALUE, field="friendly_name")
+
+
+def shown_name(instance: Instance) -> str | None:
+    """The friendly name as a page shows it: masked like any text MCParr shows, so a held
+    credential typed into it is hidden. None where the instance has none."""
+    if instance.friendly_name is None:
+        return None
+    return mask_for_log(instance.friendly_name)
+
+
+def instance_labels(config: Config) -> dict[str, str]:
+    """The friendly name, as a page shows it, of each instance that has one, by instance name."""
+    return {i.name: label for i in config.instances if (label := shown_name(i)) is not None}
+
+
 def instance_view(instance: Instance, credentials: CredentialFile, db: Database) -> dict[str, Any]:
     stored = credentials.stored.get(instance.name, {})
+    hidden = instance.friendly_name is not None and holds_a_credential(instance.friendly_name)
     return {
         "kind": instance.kind,
         "app": app_name(instance.kind),
         "name": instance.name,
+        # The operator's text as written (for the form) and as the pages show it: masked like
+        # any text, so a held credential in it is hidden (#468).
+        # A name that holds a stored password (written by hand) is not given back to the form,
+        # which would save its hidden text: the field is empty and says why.
+        "friendly_name": (
+            None if instance.friendly_name is None or hidden else instance.friendly_name
+        ),
+        "friendly_name_hidden": hidden,
+        "label": shown_name(instance),
         "url": instance.url,
         "enabled": instance.enabled,
         "credential": {
@@ -428,7 +489,7 @@ def parse_draft(data: object) -> Draft:
     """Turn the form's JSON into a config entry. Validation of the entry is parse_config's job."""
     if not isinstance(data, dict):
         raise InstanceError(400, "instance must be an object")
-    allowed = {"kind", "name", "url", "enabled", "credential", "options"}
+    allowed = {"kind", "name", "friendly_name", "url", "enabled", "credential", "options"}
     if not set(data) <= allowed:
         raise InstanceError(400, f"instance has unknown fields: {sorted(set(data) - allowed)}")
     entry: dict[str, Any] = {
@@ -437,6 +498,12 @@ def parse_draft(data: object) -> Draft:
     }
     if not is_name(entry["name"]):
         raise InstanceError(400, NAME_RULE, field="name", suggestion=suggest_name(entry["name"]))
+    friendly = data.get("friendly_name")
+    if friendly is not None and not (isinstance(friendly, str) and friendly.strip(" ") == ""):
+        cleaned = clean_friendly_name(_text(friendly, "friendly name", limit=200))
+        if cleaned is None:
+            raise InstanceError(400, FRIENDLY_NAME_RULE, field="friendly_name")
+        entry["friendly_name"] = cleaned
     url = data.get("url")
     if url is not None and url != "":
         entry["url"] = _text(url, "url", limit=2048).strip()
@@ -541,7 +608,16 @@ def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
     try:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
-        raise InstanceError(400, str(error)) from None
+        text = str(error)
+        if "friendly name" in text and "used twice" in text:
+            raise InstanceError(
+                400, "Another instance has this friendly name.", field="friendly_name"
+            ) from None
+        if "friendly name is another instance's name" in text:
+            raise InstanceError(
+                400, "This is the name of another instance.", field="friendly_name"
+            ) from None
+        raise InstanceError(400, text) from None
 
 
 def _pairs(instance: Instance) -> list[tuple[str, str]]:

@@ -19,9 +19,9 @@ from typing import Annotated, Any, Final
 import anyio.from_thread
 import anyio.to_thread
 import httpx
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator
 
-from mcparr import download_code
+from mcparr import download_code, person_code
 from mcparr.kinds.base import clean_version
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
@@ -41,6 +41,7 @@ from mcparr.safety.masker import (
     mask_held,
     mask_text,
 )
+from mcparr.safety.own import quoted_name
 from mcparr.safety.redact import (
     REDACTED,
     current_held,
@@ -51,7 +52,7 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.shown import declared_names, hides, read_over
 from mcparr.tools.registry import (
-    BadArguments,
+    NameAnInstance,
     ToolContext,
     ToolError,
     ToolInput,
@@ -130,6 +131,28 @@ class DownloadInput(PagedInput):
         return value
 
 
+def _is_a_person_code(value: object) -> object:
+    if value is not None and not person_code.is_code(value):
+        raise ValueError(
+            "person: not a person code. Give a `person` value an app returned: "
+            f"{person_code.PREFIX} and {person_code.LENGTH} letters or digits"
+        )
+    return value
+
+
+PersonCode = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=person_code.LENGTH + len(person_code.PREFIX),
+        pattern=person_code.PATTERN.pattern,
+    ),
+    BeforeValidator(_is_a_person_code),
+]
+"""A person's code, as an argument: only the form of one is accepted, never an account id, so a
+code cannot be tested against guessed ids through an argument (#534)."""
+
+
 class Paged(ToolOutput):
     """A page of a list: how many there are, how many came back, and whether some were left."""
 
@@ -161,7 +184,20 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         return names[0]
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
-    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
+    friendly = context.friendly_names(kind)
+    text = f"name the {kind} instance to read: one of "
+    spans = [(len("name the "), len("name the ") + len(kind))]
+    for index, name in enumerate(names):
+        if index:
+            text += ", "
+        spans.append((len(text), len(text) + len(name)))
+        text += name
+        if name in friendly:
+            text += ' ("'
+            shown = quoted_name(friendly[name])
+            spans.append((len(text), len(text) + len(shown)))
+            text += shown + '")'
+    raise NameAnInstance(text, tuple(spans))
 
 
 async def get_response_json(

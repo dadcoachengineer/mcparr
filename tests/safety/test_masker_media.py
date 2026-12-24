@@ -522,6 +522,7 @@ def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
     session = plex.Session.model_validate(
         {
             "user": None,
+            "person": None,
             "device": None,
             "item": {
                 "rating_key": None,
