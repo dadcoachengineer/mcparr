@@ -47,6 +47,8 @@ def model(text: str) -> str:
     cut = len(text) > end + len(after)
     if len(body) > LOG_MAX_LENGTH:
         body, cut = body[: start if start < LOG_MAX_LENGTH < start + 10 else LOG_MAX_LENGTH], True
+    if cut:  # and without the word the cut is in
+        body = body[: body.rindex(" ") + 1]
     return body + (NOTICE if cut else "")
 
 
@@ -87,8 +89,8 @@ def test_a_marker_that_the_cut_would_split_is_left_out_whole() -> None:
 def test_the_cut_falls_at_the_limit_in_plain_text_after_markers() -> None:
     head = "[REDACTED-IP] " * 4000  # 56,000 characters
     out = mask_for_log("1.2.3.4 " * 4000 + "ab " * 30000)
-    assert out == head + ("ab " * 30000)[: LOG_MAX_LENGTH - len(head)] + NOTICE
-    assert len(out) == LOG_MAX_LENGTH + len(NOTICE)
+    assert out == head + "ab " * ((LOG_MAX_LENGTH - len(head)) // 3) + NOTICE
+    assert LOG_MAX_LENGTH - 3 < len(out) - len(NOTICE) <= LOG_MAX_LENGTH
 
 
 def test_the_last_step_shortens_the_text_and_the_cut_falls_where_it_does_without_it() -> None:
@@ -176,6 +178,75 @@ def test_a_secret_that_ends_at_the_limit_costs_the_record_its_end_only(
     assert "?k=[REDACTED] " in out
     assert KEY[:4] not in out
     assert not any(TOKEN[at : at + 3] in out for at in range(len(TOKEN) - 2))
+
+
+SHAPES = (
+    '{"token":"%s"}',
+    "{'token': '%s'}",
+    'password="%s"',
+    "token=%s",
+    "api_key: %s",
+    "Authorization: Bearer %s",
+    "https://u:%s@h.example/x",
+)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("keys", [0, 3])
+def test_no_piece_of_a_secret_shows_where_the_cut_takes_what_tells_it(
+    shape: str, keys: int
+) -> None:
+    # A closing quote or an "@" behind the cut is what the passes know the secret by.
+    secret = shape % TOKEN
+    filler = "a b c d e f "
+    for inside in range(4, len(secret), 5):
+        text = f"{KEY} " * keys + filler * 6000
+        text = text[: 65536 - inside + keys * (len(KEY) - MARK_LENGTH)] + secret + filler * 90
+        out = mask_for_log(text)
+        assert not any(TOKEN[at : at + 4] in out for at in range(len(TOKEN) - 3)), inside
+        assert len(out) > 50000
+        # A header's marker takes in the rest of its line, the notice too.
+        assert out.endswith((NOTICE, "Authorization: [REDACTED]"))
+
+
+def test_of_a_long_last_word_only_its_end_goes_and_no_marker_is_split() -> None:
+    drop = masker_module._without_last_word
+    size = masker_module._LAST_WORD
+    assert drop("ab cd") == "ab "
+    assert drop("ab ") == "ab "
+    assert drop("ab\ncd") == "ab\n"
+    assert drop("abcd") == ""
+    assert drop("x" * (size + 50)) == "x" * 50
+    for at in range(1, 10):
+        # The place falls inside the marker, so the marker goes whole.
+        assert drop("x" * 40 + "[REDACTED]" + "y" * (size - 10 + at)) == "x" * 40
+    assert drop("x" * 40 + "[REDACTED]" + "y" * size) == "x" * 40 + "[REDACTED]"
+    assert drop("x" * 40 + "[REDACTED]" + "y" * (size - 10)) == "x" * 40
+
+
+def test_a_long_record_that_cannot_be_written_as_it_is_cut_is_written_shorter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = masker_module.masked_whole
+    asked: list[int] = []
+
+    def gives_up_on_long(text: str, *args: object, **kw: object) -> object:
+        asked.append(len(text))
+        return (None, []) if len(text) > LOG_MAX_LENGTH else real(text, *args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(masker_module, "masked_whole", gives_up_on_long)
+    # The shorter part would end inside the key, which is hidden with it.
+    pad = "ab " * (masker_module._SHORTER // 3 - 4)
+    out = mask_for_log(pad + KEY + " cd" * 9000)
+    assert out == pad + NOTICE
+    assert len(asked) == 2
+    # Nor inside a held value with spaces, of which the last word alone would go.
+    redact.hold_for_process(HeldSecrets(["correct horse battery"]))
+    pad = pad + "ab "
+    out = mask_for_log(pad + "correct horse battery" + " cd" * 9000)
+    assert out == pad + NOTICE
+    monkeypatch.setattr(masker_module, "masked_whole", lambda *a, **k: (None, []))
+    assert mask_for_log(pad * 2) == "[REDACTED]"
 
 
 def test_a_cut_text_that_can_be_read_as_showing_the_secret_is_cut_before_it() -> None:
