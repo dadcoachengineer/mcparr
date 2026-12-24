@@ -61,6 +61,7 @@ from mcparr.kinds.servarr import (
     Status,
     Storage,
     Unmatched,
+    declare_indexers,
     filtered_window,
     headers,
     history_window,
@@ -452,14 +453,6 @@ def _history_item(item: Mapping[str, Any]) -> HistoryItem:
     )
 
 
-def _declare_indexers(rows: list[dict[str, Any]]) -> None:
-    """The indexer names a history row's ``data`` holds, which are never returned."""
-    declare(
-        ValueKind.TRACKER_NAME,
-        (d.get("indexer") for d in (_object(r.get("data")) for r in rows) if d is not None),
-    )
-
-
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
     extra: dict[str, int] = {}
@@ -487,7 +480,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         cannot_filter="Lidarr did not filter its history by artist: it answered for other "
         "artists too",
     )
-    _declare_indexers(rows)
+    declare_indexers(rows)
     projected = [_history_item(row) for row in rows[: arguments.limit]]
     return History(
         instance=instance,

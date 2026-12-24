@@ -528,6 +528,16 @@ async def test_several_rows_for_one_episode_give_their_number_and_the_worst_firs
         {"id": 7, "episodes": True},
     )
     assert "queue_rows" not in only.model_dump()["season_episodes"]["items"][0]
+    # A warning comes before a row with nothing the matter.
+    warn_first, _ = await call(
+        SONARR,
+        "sonarr_item",
+        {**answers, "/api/v3/queue": queue([fine, warned])},
+        {"id": 7, "episodes": True},
+    )
+    assert warn_first.model_dump()["season_episodes"]["items"][0]["download"] == (
+        download_code.code("22" * 20)
+    )
     # Of rows as bad as each other, the first the app listed.
     twin = {**fine, "downloadId": "44" * 20}
     first, _ = await call(
@@ -565,8 +575,9 @@ async def test_lidarr_history_leads_from_an_incomplete_import_to_the_queue() -> 
         (LIDARR, "lidarr_history", "/api/v1/history"),
     ],
 )
+@pytest.mark.parametrize("key", ["indexer", "Indexer"])
 async def test_an_indexer_in_a_reason_is_hidden_when_tracker_names_are(
-    kind: Any, name: str, path: str
+    kind: Any, name: str, path: str, key: str
 ) -> None:
     from mcparr.masking_policy import MaskPolicy
     from mcparr.masking_policy import ValueKind as V
@@ -577,7 +588,7 @@ async def test_an_indexer_in_a_reason_is_hidden_when_tracker_names_are(
     rows = [
         record(
             "downloadFailed",
-            {"message": "Quirkytracker said the torrent was removed", "indexer": "Quirkytracker"},
+            {"message": "Quirkytracker said the torrent was removed", key: "Quirkytracker"},
         )
     ]
     answers = {path: history(rows)}
