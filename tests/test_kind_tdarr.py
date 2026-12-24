@@ -1574,6 +1574,7 @@ async def test_the_error_of_a_job_that_a_plugin_failed_says_why() -> None:
         (f'{_AT}   "error": false,', False),
         (f"{_BY}Worker config [-error-]: no such encoder", True),
         ('"error": "no such encoder"', True),
+        ('"error": true, no such encoder', True),
         ('{"error": true, "message": "no such encoder"}', True),
         ("Conversion failed!", True),
         ("[-error-]: x", True),
