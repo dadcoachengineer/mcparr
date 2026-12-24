@@ -1004,7 +1004,7 @@ def test_a_long_run_of_spaces_is_read_in_linear_time() -> None:
     ):
         began = time.perf_counter()
         lookup.read(text)
-        assert time.perf_counter() - began < 3
+        assert time.perf_counter() - began < 0.5
 
 
 async def test_a_long_paste_is_read_whole_up_to_the_limit_and_refused_above_it(lab: Lab) -> None:
