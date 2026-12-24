@@ -1792,3 +1792,140 @@ def test_the_longest_id_is_read_first_and_a_guid_has_no_other_guid_stuck_to_it()
     assert sab._guids_hidden(f"a {GUID_C} b") == "a [id] b"
     for stuck in (f"f{GUID_C}", f"-{GUID_C}", f"{GUID_C}0", f"{GUID_C}-1"):
         assert sab._guids_hidden(stuck) == stuck
+
+
+# --- why the queue does not move, and where each job stands (#531) -----------------------------
+
+
+def _modes(fake: FakeSab) -> list[str]:
+    return [f.get("mode", "") for f in fake.seen]
+
+
+async def test_a_queue_that_moves_says_nothing_and_asks_nothing_more() -> None:
+    output, fake = await run("sabnzbd_queue")
+    assert output.not_moving_because == []
+    assert output.resumes_in_seconds is None
+    assert "fullstatus" not in _modes(fake)
+    assert "Not moving" not in output.text()
+
+
+@pytest.mark.parametrize(
+    ("options", "why", "resumes"),
+    [
+        ({"paused": True}, ["paused"], None),
+        ({"paused": True, "paused_all": True}, ["paused"], None),
+        ({"paused": True, "pause_int": "0:05:00"}, ["paused_for_a_time"], 300),
+        (
+            {"paused": True, "have_quota": True, "left_quota": "0 B"},
+            ["paused", "quota_used_up"],
+            None,
+        ),
+        ({"have_quota": True, "left_quota": "0 B"}, ["quota_used_up"], None),
+        ({"have_quota": True, "left_quota": "10 G"}, [], None),
+        ({"free": "0.00"}, ["no_space_left"], None),
+        ({"free": "0.40"}, [], None),
+        ({"limit_abs": "5120"}, ["speed_limit_near_zero"], None),
+        ({"limit_abs": "10240"}, [], None),
+        ({"limit_abs": "0"}, [], None),
+    ],
+)
+async def test_the_queue_says_what_sabnzbd_states_as_the_reason(
+    options: dict[str, Any], why: list[str], resumes: int | None
+) -> None:
+    output, fake = await run("sabnzbd_queue", FakeSab(**options))
+    assert output.not_moving_because == why
+    assert output.resumes_in_seconds == resumes
+    assert ("Not moving" in output.text()) == bool(why)
+    assert "fullstatus" not in _modes(fake)  # it moves: speed is above zero
+
+
+async def test_the_news_servers_are_asked_only_when_jobs_wait_with_no_speed() -> None:
+    output, fake = await run("sabnzbd_queue", FakeSab(kb_per_sec="0.00"))
+    assert _modes(fake).count("fullstatus") == 1
+    assert fake.seen[_modes(fake).index("fullstatus")].get("skip_dashboard") == "1"
+    assert output.not_moving_because == []  # the first server is on, and none says it is blocked
+
+
+@pytest.mark.parametrize(
+    ("servers", "why"),
+    [
+        ([], ["no_news_server_on"]),
+        ([{"servername": "P", "serveractive": False}], ["no_server_answers"]),
+        (
+            [
+                {"servername": "P", "serveractive": True, "servererror": "Login failed"},
+                {"servername": "Q", "serveractive": True, "servererror": "Timed out"},
+            ],
+            ["no_server_answers"],
+        ),
+        (
+            [
+                {"servername": "P", "serveractive": True, "servererror": "Login failed"},
+                {"servername": "Q", "serveractive": True, "servererror": ""},
+            ],
+            [],
+        ),
+    ],
+)
+async def test_no_news_server_on_and_no_server_answering_are_told_apart(
+    servers: list[dict[str, Any]], why: list[str]
+) -> None:
+    output, _ = await run("sabnzbd_queue", FakeSab(kb_per_sec="0.00", full=servers))
+    assert output.not_moving_because == why
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"paused": True},
+        {"have_quota": True, "left_quota": "0 B"},
+    ],
+)
+async def test_the_servers_are_not_asked_when_a_pause_or_the_quota_explains_it(
+    options: dict[str, Any],
+) -> None:
+    _, fake = await run("sabnzbd_queue", FakeSab(kb_per_sec="0.00", **options))
+    assert "fullstatus" not in _modes(fake)
+
+
+async def test_an_empty_queue_with_no_speed_asks_nothing_more() -> None:
+    output, fake = await run("sabnzbd_queue", FakeSab(queue=[], kb_per_sec="0.00", full=[]))
+    assert output.not_moving_because == []
+    assert "fullstatus" not in _modes(fake)
+
+
+async def test_the_reason_is_read_when_one_job_is_asked_for_by_its_code() -> None:
+    code = download_code.code("SABnzbd_nzo_q0001")
+    output, _ = await run(
+        "sabnzbd_queue", FakeSab(paused=True, pause_int="0:01:00"), {"download": code}
+    )
+    assert output.total == 1
+    assert output.not_moving_because == ["paused_for_a_time"]
+    assert output.resumes_in_seconds == 60
+
+
+@pytest.mark.parametrize(
+    ("status", "word"),
+    [
+        ("Downloading", "downloading"),
+        ("Paused", "paused"),
+        ("Queued", "queued"),
+        ("Fetching", "waiting"),
+        ("Grabbing", "waiting"),
+        ("Propagating", "waiting"),
+        ("Checking", "checking"),
+        ("QuickCheck", "checking"),
+        ("Verifying", "checking"),
+        ("Repairing", "repairing"),
+        ("Extracting", "unpacking"),
+        ("Moving", "moving"),
+        ("Running", None),
+        ("Something New", None),
+    ],
+)
+async def test_a_job_stands_in_the_words_every_download_client_shares(
+    status: str, word: str | None
+) -> None:
+    output, _ = await run("sabnzbd_queue", FakeSab(queue=[slot(1, status=status)]))
+    assert output.items[0].standing == word
+    assert output.items[0].state == status

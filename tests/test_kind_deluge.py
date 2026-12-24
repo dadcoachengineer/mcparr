@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import time
+import urllib.parse
 from typing import Any
 
 import anyio
@@ -23,8 +24,11 @@ from mcparr.kinds import deluge as dl
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.common import InstanceInput
 from mcparr.kinds.deluge import DELUGE, IDS, REQUESTS, TorrentState
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
+from mcparr.safety import shown
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -285,7 +289,7 @@ def test_the_torrent_request_names_its_keys_and_leaves_out_the_text_it_never_ret
     }
     assert dl.TORRENT_KEYS
     for never in (
-        "message", "tracker_status", "files", "peers", "hash", "comment", "download_location",
+        "files", "peers", "hash", "comment", "download_location",
         "save_path", "tracker", "creator", "file_progress", "orig_files", "move_completed_path",
         "owner", "stop_at_ratio", "stop_ratio",
     ):  # fmt: skip
@@ -848,8 +852,10 @@ def test_an_answer_with_more_than_was_asked_is_cut_to_the_keys_asked_for() -> No
     assert len(cut) == 3
     for item in cut:
         assert set(item) <= {*dl.TORRENT_KEYS, "download"}
-        for never in ("message", "tracker_status", "files", "peers", "comment", "save_path"):
+        for never in ("files", "peers", "comment", "save_path"):
             assert never not in item
+        # A tracker is cut to its url: its own message and last error are free text.
+        assert all(set(t) == {"url"} for t in item["trackers"])
     assert not any("0000000000000000000000000000000000000000" in repr(item) for item in cut)
 
 
@@ -1233,3 +1239,135 @@ async def test_one_whole_library_read_runs_at_a_time_for_each_instance(
         for _ in range(3):
             group.start_soon(run, "deluge_torrents", server)
     assert most == 1
+
+
+# --- an error's own text (#531): masked, never raw ---------------------------------------------
+
+HOST_IP = "203.0.113.9"
+
+
+def _error_of(row: dict[str, Any]) -> Any:
+    async def go() -> Any:
+        out, _ = await run("deluge_torrents", Deluge(library(row)))
+        return out.items[0]
+
+    return go()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Not registered: {ANNOUNCE}",
+        f"Not registered: {urllib.parse.quote(ANNOUNCE, safe='')}",
+        f"Not registered: {urllib.parse.quote(urllib.parse.quote(ANNOUNCE, safe=''), safe='')}",
+        f"Bad key https://tracker.example.org/{PASSKEY}/announce",
+        f"Bad key https://tracker.example.org/announce?passkey={PASSKEY}&x=1",
+        f"Bad key https://tracker.example.org/announce?x=1&apikey={PASSKEY[:20]}",
+        f"Login https://bob:{PASSKEY}@tracker.example.org/announce failed",
+        f"Unregistered, your key {PASSKEY} is not known",
+        f"Unregistered, your key {PASSKEY.upper()} is not known",
+        f"Unregistered, your key {PASSKEY[:16]}{PASSKEY[16:]} is not known",
+    ],
+)
+async def test_a_tracker_link_with_a_passkey_in_any_form_is_masked_in_an_error(text: str) -> None:
+    for row in (
+        torrent("Show", state="Error", message=text),
+        torrent("Show", tracker_status=f"Error: {text}"),
+    ):
+        item = await _error_of(row)
+        shown = dumped(item).lower()
+        assert PASSKEY.lower() not in shown
+        assert urllib.parse.quote(PASSKEY.lower()) not in shown
+        assert (
+            "unregistered" in shown
+            or "not registered" in shown
+            or "bad key" in shown
+            or "login" in shown
+        )
+        assert item.error is not None
+
+
+PATH_TEXT = f"Could not save '/data/downloads/tv/Show.torrent' for peer {HOST_IP}:6881"
+
+
+async def _error_under(shows_paths: bool) -> str:
+    offered = DELUGE.values
+    shows = (DEFAULT_SHOWN | {ValueKind.FILE_PATH}) - (
+        set() if shows_paths else {ValueKind.FILE_PATH}
+    )
+    policy = MaskPolicy({"deluge": shows & offered}, {"deluge": offered})
+    with shown.calling(policy, "deluge"):
+        out, _ = await run(
+            "deluge_torrents", Deluge(library(torrent("T", state="Error", message=PATH_TEXT)))
+        )
+    return dumped(out)
+
+
+async def test_a_path_in_an_error_is_hidden_where_the_owner_masks_file_paths() -> None:
+    out = await _error_under(False)
+    assert "/data/downloads/tv" not in out
+    assert "Could not save" in out
+
+
+async def test_a_path_in_an_error_is_shown_where_file_paths_are_shown() -> None:
+    assert "/data/downloads/tv/Show.torrent" in await _error_under(True)
+
+
+async def test_an_address_in_an_error_is_hidden_by_default() -> None:
+    assert HOST_IP not in await _error_under(True)
+
+
+async def test_a_torrent_with_no_error_has_none_and_a_status_that_is_not_one_is_not_returned() -> (
+    None
+):
+    fine = await _error_of(torrent("Fine", message=f"OK {ANNOUNCE}", tracker_status="Announce OK"))
+    warned = await _error_of(torrent("W", tracker_status="Warning: slow", message="stale"))
+    broken = await _error_of(torrent("B", state="Error", message="   "))
+    assert (fine.error, warned.error, broken.error) == (None, None, None)
+
+
+async def test_the_message_of_a_torrent_in_error_wins_over_its_tracker_status() -> None:
+    item = await _error_of(
+        torrent("B", state="Error", message="Disk full", tracker_status="Error: key expired")
+    )
+    assert inner(item.error) == "Disk full"
+    assert item.standing == "failed"
+
+
+async def test_a_held_credential_in_an_error_is_masked() -> None:
+    row = torrent("B", state="Error", message="login failed for fake-held-secret-0000")
+    with holding(HeldSecrets(["fake-held-secret-0000"])):
+        out, _ = await run("deluge_torrents", Deluge(library(row)))
+    assert "fake-held-secret-0000" not in dumped(out)
+
+
+async def test_an_error_over_the_length_limit_hides_every_name_and_error_in_the_call() -> None:
+    row = torrent("B", state="Error", message="x" * (tq.MAX_NAME + 1))
+    out, _ = await run("deluge_torrents", Deluge(library(row)))
+    assert out.note is not None
+    assert "x" * 50 not in dumped(out)
+
+
+@pytest.mark.parametrize(
+    ("state", "extra", "word"),
+    [
+        ("Allocating", {}, "waiting"),
+        ("Checking", {}, "checking"),
+        ("Downloading", {"num_peers": 5, "download_payload_rate": 100}, "downloading"),
+        ("Downloading", {"num_peers": 0, "download_payload_rate": 0}, "stalled"),
+        ("Downloading", {"num_peers": 0, "download_payload_rate": 50}, "downloading"),
+        ("Downloading", {"num_peers": 3, "download_payload_rate": 0}, "downloading"),
+        ("Seeding", {"num_peers": 0, "download_payload_rate": 0}, "seeding"),
+        ("Paused", {}, "paused"),
+        ("Error", {}, "failed"),
+        ("Queued", {}, "queued"),
+        ("Moving", {}, "moving"),
+        ("Strange", {}, None),
+    ],
+)
+async def test_a_torrent_stands_in_the_words_every_download_client_shares(
+    state: str, extra: dict[str, Any], word: str | None
+) -> None:
+    item = await _error_of(torrent("T", state=state, **extra))
+    assert item.standing == word
+    assert item.state == state

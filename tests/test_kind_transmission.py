@@ -574,6 +574,7 @@ async def test_one_torrent_is_every_field() -> None:
         "name": "<<untrusted:transmission.torrent.name>>Downloading.Two<</>>",
         "category": "<<untrusted:transmission.torrent.category>>movies, 4k<</>>",
         "state": "downloading",
+        "standing": "downloading",
         "progress": 0.4375,
         "ratio": None,
         "size": 1073741824,
@@ -1268,3 +1269,37 @@ async def test_a_magnet_link_with_no_metadata_has_no_size_and_no_progress() -> N
     whole = await listed(FakeTransmission([torrent(1, percentDone=0.25)]))
     assert whole["items"][0]["progress"] == 0.25
     assert whole["items"][0]["size"] == 1073741824
+
+
+# --- where each torrent stands, in the words every download client shares (#531) ----------------
+
+
+@pytest.mark.parametrize(
+    ("extra", "word"),
+    [
+        ({"status": 0}, "paused"),
+        ({"status": 1}, "queued"),
+        ({"status": 2}, "checking"),
+        ({"status": 3}, "queued"),
+        ({"status": 4}, "downloading"),
+        ({"status": 4, "isStalled": False}, "downloading"),
+        ({"status": 4, "isStalled": True}, "stalled"),
+        ({"status": 5}, "queued"),
+        ({"status": 6}, "seeding"),
+        ({"status": 6, "isStalled": True}, "seeding"),
+        ({"status": 4, "error": 1, "errorString": "Tracker warning"}, "downloading"),
+        ({"status": 4, "error": 2, "errorString": "Tracker error"}, "downloading"),
+        ({"status": 0, "error": 3, "errorString": "No data found!"}, "failed"),
+        ({"status": 4, "error": 3, "errorString": "Disk full"}, "failed"),
+        ({"status": 9}, None),
+    ],
+)
+async def test_a_torrent_stands_in_the_words_every_download_client_shares(
+    extra: dict[str, Any], word: str | None
+) -> None:
+    page = await listed(FakeTransmission([torrent(0, **extra)]))
+    assert page["items"][0]["standing"] == word
+
+
+def test_transmission_is_asked_for_its_own_stalled_flag() -> None:
+    assert "isStalled" in tr.TORRENT_FIELDS

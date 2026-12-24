@@ -51,6 +51,7 @@ from pydantic import Field
 
 from mcparr import download_code
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -235,6 +236,23 @@ QUEUE_MEANINGS: Final = {
     "POST_UNPACK_RENAMING": "Post-processing: renaming obfuscated files after unpacking.",
     "EXECUTING_SCRIPT": "Post-processing: a script is running.",
     "PP_FINISHED": "Post-processing is finished: it moves to the history next.",
+}
+# NZBGet's own word for a queued job and the shared word for where it stands
+# (:mod:`mcparr.kinds.standing`); a word not here has none (a script is running, or it is finished).
+STANDING: Final[dict[str, words.Standing]] = {
+    "queued": "queued",
+    "paused": "paused",
+    "downloading": "downloading",
+    "fetching": "waiting",
+    "pp_queued": "queued",
+    "loading_pars": "checking",
+    "verifying_sources": "checking",
+    "verifying_repaired": "checking",
+    "renaming": "checking",
+    "repairing": "repairing",
+    "unpacking": "unpacking",
+    "post_unpack_renaming": "unpacking",
+    "moving": "moving",
 }
 HISTORY_MEANINGS: Final = {
     "SUCCESS/ALL": "Downloaded, checked and unpacked, and every script succeeded.",
@@ -603,6 +621,7 @@ class Job(ToolItem):
     category: str | None
     state: str | None = Field(description="NZBGet's own word for the job's status")
     state_meaning: str | None = Field(description="That word in a plain sentence, where known")
+    standing: words.Standing | None = Field(description=words.STANDING_DESCRIPTION)
     priority: str | None = Field(description="very low, low, normal, high, very high or force")
     size_bytes: int | None
     left_bytes: int | None = Field(description="Still to download")
@@ -624,10 +643,14 @@ class Queue(ToolOutput):
     returned: int
     truncated: bool
     items: list[Job]
+    not_moving_because: list[words.Why] = Field(description=words.WHY_DESCRIPTION)
+    resume_at: str | None = Field(description="When a scheduled resume will start downloading")
     note: str | None = None
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        if (why := words.sentence(self.not_moving_because)) is not None:
+            lines.append(why)
         if self.note is not None:
             lines.append(self.note)
         for job in self.items:
@@ -656,6 +679,7 @@ def _job(item: Mapping[str, Any], declared: masker.Declared | None) -> Job:
         category=_field("job.category", item.get("Category"), declared),
         state=status,
         state_meaning=QUEUE_MEANINGS.get(status) if status is not None else None,
+        standing=words.from_state(status, STANDING),
         priority=_priority(item.get("MaxPriority")),
         size_bytes=size,
         left_bytes=left,
@@ -674,6 +698,32 @@ def _project_queue(state: _Read) -> tuple[list[Job], str | None]:
     return [_job(item, declared) for item in page], _note(declared)
 
 
+def _not_moving(status: Mapping[str, Any], waiting: bool) -> tuple[list[words.Why], str | None]:
+    """Why the whole queue does not move, from ``status``, each a fact NZBGet states, and when a
+    scheduled resume will start it. The news servers are those NZBGet lists with ``Active``
+    (switched on in its settings): none on is said, but whether a server accepts a connection
+    is not in ``status``, so ``no_server_answers`` is never said here. Free space and the news
+    servers are looked at only where jobs wait."""
+    reasons: list[words.Why] = []
+    resume = _time(status.get("ResumeTime"))
+    if flag(status.get("DownloadPaused")):
+        reasons.append("paused_for_a_time" if resume is not None else "paused")
+    if flag(status.get("QuotaReached")):
+        reasons.append("quota_used_up")
+    free, total = _disk(status)
+    if waiting and total and free == 0:
+        reasons.append("no_space_left")
+    limit = _count(status.get("DownloadLimit"))
+    if limit is not None and 0 < limit < words.NEAR_ZERO:
+        reasons.append("speed_limit_near_zero")
+    listed = status.get("NewsServers")
+    if waiting and isinstance(listed, list):
+        rows = [r for r in listed if isinstance(r, dict)]
+        if not any(flag(r.get("Active")) for r in rows):
+            reasons.append("no_news_server_on")
+    return reasons, resume if "paused_for_a_time" in reasons else None
+
+
 async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
     state = await _stream(
@@ -686,12 +736,20 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         download=arguments.download,
     )
     items, note = await masking(POOL, _project_queue, state)
+    client = context.client(instance)
+    try:
+        status = as_dict(_result(await get_json(client, "status"), instance), KIND, instance)
+    finally:
+        await client.aclose()
+    reasons, resume = _not_moving(status, waiting=state.total > 0)
     return Queue(
         instance=instance,
         total=state.total,
         returned=len(items),
         truncated=state.total > arguments.offset + len(items),
         items=items,
+        not_moving_because=reasons,
+        resume_at=resume,
         note=note,
     )
 
@@ -1442,14 +1500,19 @@ TOOLS: Final = (
             "NZBGet's download queue in its own order: a `download` code (the same as an arr's "
             "queue gives, null for a job no arr added; `download` as an argument lists that one, "
             "with its total), name, category, status (its own word and a plain sentence), "
-            "priority, size, what is left, progress and health. Never a URL, "
-            "folder, file name or job parameter."
+            "priority, size, what is left, progress and health, and `standing` (the same words as "
+            "the other download clients). `not_moving_because` says why the whole queue does "
+            "not move where NZBGet states it: paused, paused for a time (with `resume_at`), "
+            "quota reached, no free space, a speed limit under 10 KiB/s, or no news server "
+            "switched on, from one more read of its status. Empty means NZBGet states no "
+            "reason, not that the queue moves; whether a news server accepts a connection is "
+            "not in its status. Never a URL, folder, file name or job parameter."
         ),
         service=KIND,
         input_model=QueueInput,
         output_model=Queue,
         run=queue,
-        requests=("queue",),
+        requests=("queue", "status"),
     ),
     ToolSpec(
         name="nzbget_history",
