@@ -1311,3 +1311,138 @@ async def test_a_call_that_found_the_session_after_waiting_is_timed_out_if_its_r
             await settle(fleet)
             assert results["second"].startswith("timed out: timed out")
             await clock.forward(Fleet.HANG)
+
+
+# --- the leases of a login (#515) -----------------------------------------------------------------
+
+
+def lease_rows(tmp_path: Path) -> int:
+    return leases(tmp_path)
+
+
+async def test_one_process_accepted_and_the_other_not_send_one_login_after_a_password_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.outbound import client as outbound
+
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0.001)
+    server = Fleet(tmp_path)
+    stdio = Fleet(tmp_path, like=server)
+    await accepted(server, "a")  # the server accepted; stdio has just started
+    before = server.logins("192.0.2.11")
+    server.rejecting.add("192.0.2.11")
+    server.slow_reject[0] = True
+    results: dict[str, str] = {}
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(one_call, server.client("a", APPS["a"]), results, "server")
+        tg.start_soon(one_call, stdio.client("a", APPS["a"]), results, "stdio")
+    assert server.logins("192.0.2.11") == before + 1
+    assert lease_rows(tmp_path) == 0
+
+
+async def test_every_lease_is_given_back_after_a_login_whichever_way_it_ends(
+    tmp_path: Path,
+) -> None:
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")  # not accepted before: the credential's lease and the app's
+    assert lease_rows(tmp_path) == 0
+    await accepted(fleet, "a")  # accepted: the app's alone
+    assert lease_rows(tmp_path) == 0
+    fleet.rejecting.add("192.0.2.12")
+    await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
+    assert lease_rows(tmp_path) == 0
+    fleet.rejecting.clear()
+    other = Fleet(tmp_path, like=fleet)
+    fleet.hung.add("192.0.2.13")
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, other.client("c", APPS["c"]), {}, "c")
+            await settle(fleet, "192.0.2.13")
+            await clock.forward(Fleet.HANG)  # no answer
+    assert lease_rows(tmp_path) == 0
+
+
+async def test_one_app_lease_does_not_hold_up_another_app(tmp_path: Path) -> None:
+    fleet = Fleet(tmp_path)
+    for name in "ab":
+        await accepted(fleet, name)
+    digest = credential_hmac(fleet.file, CREDENTIALS)
+    probe_a = fleet.client("a", APPS["a"])
+    gate = probe_a._login
+    assert gate is not None
+    address_a = probe_a._address_key(gate)
+    assert address_a is not None
+    await probe_a.aclose()
+    # Another process holds app a's lease: a call to app b is not held up by it.
+    assert fleet.db.take_login_lease(
+        logins.app_lease_key(digest, address_a), "other", now=time.time(), seconds=60
+    )
+    results: dict[str, str] = {}
+    await one_call(fleet.client("b", APPS["b"]), results, "b")
+    assert results["b"] == "ok"
+    assert logins.app_lease_key(digest, address_a) != digest
+
+
+def test_a_holder_is_only_taken_away_by_its_own_instance() -> None:
+    from mcparr.outbound.login import LoginStanding
+
+    standing = LoginStanding()
+    standing.hold("k", "b")
+    standing.release("k", "c")  # c was not the holder
+    assert standing.holder("k") == "b"
+    standing.release("k", "b")
+    assert standing.holder("k") is None
+
+
+async def test_a_call_that_waited_for_a_lease_is_timed_out_if_its_read_is_slow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.outbound import client as outbound
+
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0.001)
+    fleet = Fleet(tmp_path)
+    fleet.slow_reads.add("192.0.2.13")
+    digest = credential_hmac(fleet.file, CREDENTIALS)
+    assert fleet.db.take_login_lease(digest, "other", now=time.time(), seconds=600)
+    results: dict[str, str] = {}
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=6.0), results, "c")
+            await settle(fleet)
+            assert fleet.logins() == 0  # it waits for the other process's lease
+            fleet.db.release_login_lease(digest, "other")
+            await settle(fleet, "192.0.2.13")
+            await clock.forward(6.5)  # its time (6 s) is over, in the slow read after its login
+            await settle(fleet)
+            assert results["c"].startswith("timed out: timed out")
+            await clock.forward(Fleet.HANG)
+
+
+async def test_a_lease_wait_ends_withheld_when_another_process_stored_a_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.outbound import client as outbound
+
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0.001)
+    fleet = Fleet(tmp_path)
+    await accepted(fleet, "a")
+    probe_a = fleet.client("a", APPS["a"])
+    gate = probe_a._login
+    assert gate is not None
+    address_a = probe_a._address_key(gate)
+    assert address_a is not None
+    await probe_a.aclose()
+    digest = credential_hmac(fleet.file, CREDENTIALS)
+    app_key = logins.app_lease_key(digest, address_a)
+    assert fleet.db.take_login_lease(app_key, "other", now=time.time(), seconds=600)
+    results: dict[str, str] = {}
+    before = fleet.logins()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
+        await settle(fleet)
+        assert fleet.locks.standing.is_accepted(address_a)
+        fleet.db.record_login_rejection("elsewhere", digest)  # another process's rejection
+        await settle(fleet)
+    assert "change the credential" in results["a"]
+    assert fleet.logins() == before
+    assert not fleet.locks.standing.is_accepted(address_a)
