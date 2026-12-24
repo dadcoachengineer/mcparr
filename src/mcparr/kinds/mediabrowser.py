@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Final, Self
@@ -49,6 +49,7 @@ from pydantic import Field, PrivateAttr, create_model
 
 from mcparr.kinds.base import HeaderFunction, Probe, ProbeFunction, clean_version
 from mcparr.kinds.common import (
+    NOT_SHOWN_AS_PLAYED,
     InstanceInput,
     Paged,
     PagedInput,
@@ -86,6 +87,7 @@ MAX_SESSIONS: Final = 100
 MAX_TASKS: Final = 100
 MAX_MEDIA: Final = 5
 MAX_HISTORY: Final = 100
+MAX_OFFSET: Final = 1_000_000
 ACTIVITY_PAGE: Final = 200
 ACTIVITY_PAGES: Final = 3
 IDS_PER_READ: Final = 50
@@ -137,6 +139,15 @@ class Dialect:
     # (Emby's ``ItemFields`` lists them, and a development Emby 4.10.3 sent no ``ProductionYear``
     # without it); "" where the server sends them all, as Jellyfin does.
     item_extras: str = ""
+    # Where the server lists its users (the ids are all that is read) and the read of one item as
+    # one user sees it, with that user's play mark: ``/Items`` with a ``userId`` query for Jellyfin,
+    # ``/Users/{user}/Items`` for Emby. None where the list is not known.
+    players_path: str | None = None
+    played_path: str = "/Items"
+
+    @property
+    def played_in_path(self) -> bool:
+        return "{user}" in self.played_path
 
     def param(self, name: str) -> str:
         return name[:1].upper() + name[1:] if self.pascal else name
@@ -249,6 +260,22 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             "GET",
             d.path("/ScheduledTasks"),
             fixed_query={q("isHidden"): "false"},
+        ),
+        *(
+            [
+                RequestRule("players", "GET", d.path(d.players_path)),
+                RequestRule(
+                    "played",
+                    "GET",
+                    d.path(d.played_path),
+                    fixed_query={**slim, q("enableUserData"): "true", q("recursive"): "true"},
+                    free_query=frozenset(
+                        {q("ids")} if d.played_in_path else {q("ids"), q("userId")}
+                    ),
+                ),
+            ]
+            if d.players_path is not None
+            else []
         ),
         *([RequestRule("users", "GET", d.path(d.users_path))] if d.users_path is not None else []),
         *([RequestRule("user", "GET", d.path(d.user_path))] if d.user_path is not None else []),
@@ -692,9 +719,118 @@ def _external_ids(meta: Mapping[str, Any]) -> list[str]:
     return found
 
 
+# What may carry a play mark of its own: a series, a season, a collection or an album does not
+# (the server works its mark out from the parts), so a part of one of those is asked about instead.
+_PLAYABLE: Final = frozenset({"movie", "episode", "video", "track", "musicvideo", "trailer"})
+MAX_PLAYERS: Final = 25
+_USER_ID: Final = re.compile(r"[0-9a-f]{32}")
+_SKIPPED_USER: Final = frozenset({401, 403, 404})
+
+
+@dataclass(frozen=True)
+class _Mark:
+    """Whether anybody has played an item, over the users the server lists."""
+
+    anyone: bool | None
+    played: int | None
+    read: int
+    total: int | None
+    note: str
+
+
+def _user_id(value: object) -> str | None:
+    found = value.replace("-", "").lower() if isinstance(value, str) else None
+    return found if found is not None and _USER_ID.fullmatch(found) else None
+
+
+def _marked(d: Dialect, answer: object, instance: str, wanted: str) -> bool | None:
+    """The play mark one user has on the item, from that user's read of it. None where the answer
+    does not hold the item (the user may not see it) or holds no mark: that is not "not played"."""
+    for meta in _rows(answer, d.kind, instance):
+        if _id(d, meta.get("Id")) == wanted:
+            data = meta.get("UserData")
+            played = data.get("Played") if isinstance(data, dict) else None
+            return played if isinstance(played, bool) else None
+    return None
+
+
+async def _marks(d: Dialect, client: ServiceClient, instance: str, wanted: str) -> _Mark:
+    """Read the item once for each user (at most :data:`MAX_PLAYERS`), with the API key: the mark
+    belongs to a user, and the server's play count does not stand for it (Emby has ``Played`` true
+    with a count of 0). Only the mark is read. A user whose read is refused or does not hold the
+    item, or any read after a failure, counts as not read; unread is never "not played"."""
+    try:
+        listed = await get_json(client, "players")
+        rows = _rows(listed, d.kind, instance)
+    except (ServiceError, UnexpectedAnswer):
+        return _Mark(
+            None, None, 0, None, "The list of users could not be read, so no one's mark was."
+        )
+    users = list(dict.fromkeys(u for u in (_user_id(r.get("Id")) for r in rows) if u))
+    total = max(len(users), _total(listed, len(rows)))
+    marks: list[bool] = []
+    for user in users[:MAX_PLAYERS]:
+        try:
+            answer = await get_json(
+                client,
+                "played",
+                path={"user": user} if d.played_in_path else None,
+                query={
+                    d.param("ids"): wanted,
+                    **({} if d.played_in_path else {d.param("userId"): user}),
+                },
+            )
+        except ServiceError as error:
+            if error.status in _SKIPPED_USER:
+                continue
+            break
+        except UnexpectedAnswer:
+            continue
+        mark = _marked(d, answer, instance, wanted)
+        if mark is not None:
+            marks.append(mark)
+    played = sum(marks)
+    unread = total - len(marks)
+    if played:
+        anyone: bool | None = True
+    elif marks and not unread:
+        anyone = False
+    else:
+        anyone = None
+    if total == 0:
+        note = "The server lists no users, so there is no mark to read."
+    elif not unread:
+        note = f"Read for all {total} users."
+    else:
+        note = (
+            f"Read for {len(marks)} of {total} users; the other {unread} were not read (more than "
+            f"{MAX_PLAYERS} users, a refused read, or an item they cannot see). "
+            + (
+                "At least that many have played it."
+                if played
+                else "No mark found among those read does not mean it was not played."
+            )
+        )
+    return _Mark(anyone, played if marks else None, len(marks), total, note)
+
+
 class ItemDetail(MediaOutput):
     instance: str
     item: Item
+    played_by_anyone: bool | None = Field(
+        description="True if at least one user has the item marked as played on the server; "
+        "false only if every user the server lists was read and none has; null if that could not "
+        "be read for every user (see played_note) or the item is a show, season, collection or "
+        "album, whose parts carry the mark. A mark set by hand counts, and so does a play of a "
+        "few seconds that the activity log keeps no more. Never read null as not played"
+    )
+    users_played: int | None = Field(
+        description="How many of the users read have it marked as played (at least that many "
+        "when users_read is less than users_total); no names"
+    )
+    users_read: int = Field(description="Users whose mark was read")
+    users_total: int | None = Field(description="Users the server lists")
+    played_note: str = Field(description="What was read, or why it was not")
     external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
     media: list[MediaVersion] = Field(
         description="Each version of its media (an episode or film may have several): running "
@@ -704,8 +840,19 @@ class ItemDetail(MediaOutput):
     def text(self) -> str:
         return (
             f"{self._service} {self.instance}: {_item_text(self.item)} ({self.item.type or '?'}): "
-            f"{', '.join(self.external_ids) or 'no external ids'}"
+            f"{', '.join(self.external_ids) or 'no external ids'}. "
+            f"{_played_text(self)}"
         )
+
+
+def _played_text(detail: ItemDetail) -> str:
+    if detail.played_by_anyone is None:
+        said = "Whether anyone has played it is not known."
+    elif detail.played_by_anyone:
+        said = f"Marked as played by {detail.users_played} user(s)."
+    else:
+        said = "Marked as played by no user."
+    return f"{said} {detail.played_note}"
 
 
 async def item(d: Dialect, context: ToolContext, arguments: ItemInput) -> ItemDetail:
@@ -714,19 +861,37 @@ async def item(d: Dialect, context: ToolContext, arguments: ItemInput) -> ItemDe
     client = context.client(instance)
     try:
         answer = await get_json(client, "item", query={d.param("ids"): wanted})
+        found = [m for m in _rows(answer, d.kind, instance) if _id(d, m.get("Id")) == wanted]
+        if not found:
+            raise NotFound(f"{d.kind} instance {instance!r}: no item with that id")
+        meta = found[0]
+        shown = _item(d, meta)
+        if d.players_path is None:
+            mark = _Mark(None, None, 0, None, "This server's users are not read.")
+        elif shown.type in _PLAYABLE:
+            mark = await _marks(d, client, instance, wanted)
+        else:
+            mark = _Mark(
+                None,
+                None,
+                0,
+                None,
+                "Only a film, episode, video or track has a mark of its own: ask about its parts.",
+            )
     finally:
         await client.aclose()
-    found = [m for m in _rows(answer, d.kind, instance) if _id(d, m.get("Id")) == wanted]
-    if not found:
-        raise NotFound(f"{d.kind} instance {instance!r}: no item with that id")
-    meta = found[0]
     sources = meta.get("MediaSources")
     versions = [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
     return ItemDetail(
         instance=instance,
-        item=_item(d, meta),
+        item=shown,
         external_ids=_external_ids(meta),
         media=[_media(s) for s in versions[:MAX_MEDIA]],
+        played_by_anyone=mark.anyone,
+        users_played=mark.played,
+        users_read=mark.read,
+        users_total=mark.total,
+        played_note=mark.note,
     ).made_by(d)
 
 
@@ -984,6 +1149,13 @@ async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -
 
 class HistoryInput(InstanceInput):
     limit: int = Field(default=25, ge=1, le=MAX_HISTORY, description="Most plays (1 to 100)")
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_OFFSET,
+        description="Log entries to skip, newest first: the next_offset of an earlier answer, "
+        "to read further back",
+    )
 
 
 class Play(ToolItem):
@@ -998,6 +1170,10 @@ class History(MediaPage):
 
     scanned: int = Field(description="Log entries read, newest first, of every kind")
     oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")
+    next_offset: int | None = Field(
+        description="The offset that reads on from the last play shown, further back in the log; "
+        "null when the log has no more entries"
+    )
     log_days: int | None = Field(
         description="How many days the app keeps its log by default; null where that is not "
         "known. An administrator may have set another number"
@@ -1033,6 +1209,8 @@ class _Stop:
     user: str | None
     item: str | None
     media_type: str | None
+    # Where the entry stands in the log, newest first: what ``offset`` counts.
+    index: int = 0
 
 
 def _moment(value: str | None) -> datetime:
@@ -1125,7 +1303,7 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
     scanned, logged = 0, 0
     seen: set[str] = set()
     oldest: str | None = None
-    received = 0
+    received = arguments.offset
     client = context.client(instance)
     try:
         for _ in range(ACTIVITY_PAGES):
@@ -1140,18 +1318,18 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
                 },
             )
             rows = _rows(answer, d.kind, instance)
-            received += len(rows)
-            fresh: list[dict[str, Any]] = []
-            for entry in rows:
+            fresh: list[tuple[int, dict[str, Any]]] = []
+            for position, entry in enumerate(rows, start=received):
                 # A page may repeat an entry that a newer one pushed down: it counts once.
                 key = entry.get("Id")
                 if isinstance(key, (int, str)) and not isinstance(key, bool):
                     if str(key) in seen:
                         continue
                     seen.add(str(key))
-                fresh.append(entry)
+                fresh.append((position, entry))
+            received += len(rows)
             entries = fresh
-            for entry in entries:
+            for _, entry in entries:
                 logged_at = when(entry.get("Date"))
                 if logged_at is not None and (
                     oldest is None or _moment(logged_at) < _moment(oldest)
@@ -1159,11 +1337,19 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
                     oldest = logged_at
             scanned += len(entries)
             logged = _total(answer, received)
-            stops.extend(s for s in (_stop(d, e) for e in entries) if s is not None)
+            stops.extend(
+                replace(s, index=position)
+                for position, entry in entries
+                if (s := _stop(d, entry)) is not None
+            )
             if not rows or received >= logged or len(stops) >= arguments.limit:
                 break
         stops.sort(key=lambda s: _moment(s.date), reverse=True)
         shown = stops[: arguments.limit]
+        # Where to read on from: the oldest stop left out of this answer, else the end of what was
+        # read. A stop read but not shown is read again by the next call, never skipped.
+        left_out = [s.index for s in stops[arguments.limit :]]
+        resume = min(left_out) if left_out else received
         names, unread = (
             await _names(d, client, instance, [s.user for s in shown if s.user])
             if shown
@@ -1190,6 +1376,7 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
         truncated=len(stops) > len(plays) or received < logged,
         scanned=scanned,
         oldest_entry=oldest,
+        next_offset=resume if resume < logged else None,
         log_days=d.log_days,
         names_unread=sum(1 for s in shown if s.user in unread),
         items=plays,
@@ -1326,13 +1513,16 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "item",
                 f"One {label} item by id: its title, type, year, external ids and, for each "
                 "version of its media, running time, size, container, video codec, size in "
-                "pixels and bitrates. Read from the database without a refresh; no file paths.",
+                "pixels and bitrates. It also says whether any user has it marked as played "
+                "on the server (played_by_anyone, with how many users, no names): that mark "
+                "covers plays the history tools no longer list, and null means not known, "
+                "never not played. Read from the database without a refresh; no file paths.",
             ),
             service=kind,
             input_model=item_input,
             output_model=ItemDetail,
             run=partial(item, d),
-            requests=("item",),
+            requests=("item", *(("players", "played") if d.players_path is not None else ())),
         ),
         ToolSpec(
             name=f"{kind}_collections",
@@ -1388,8 +1578,10 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "when, the user's name, the kind of play and the item. The log has every stop, "
                 "also one after a few seconds, so a stop is not a play watched to its end. The "
                 "answer "
-                "says how far back the log reached and how long the app keeps it. The log's own "
-                "sentences, which name the device, are never read.",
+                "says how far back the log reached and how long the app keeps it, and gives "
+                "next_offset to read further back. The log's own sentences, which name the "
+                f"device, are never read. {NOT_SHOWN_AS_PLAYED} {kind}_item says whether any "
+                "user has an item marked as played.",
             ),
             service=kind,
             input_model=HistoryInput,

@@ -57,6 +57,7 @@ from pydantic import Field, model_validator
 
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    NOT_SHOWN_AS_PLAYED,
     InstanceInput,
     RatingKeyNumber,
     as_dict,
@@ -1342,7 +1343,7 @@ TOOLS: Final = (
             "shows. A title not in the list may be one "
             "never played since Tracearr began to record: it does not mean it was not watched. "
             "One page a call: pass next_cursor as cursor for the next, which can be empty when "
-            "the last page was full."
+            "the last page was full. " + NOT_SHOWN_AS_PLAYED
         ),
         service=KIND,
         input_model=HistoryInput,
@@ -1369,7 +1370,8 @@ TOOLS: Final = (
             "in its library (an unknown count is never watched), else partial. A title absent "
             "from the list may be one never played since Tracearr began to record, or one whose "
             "plays Tracearr could not match to a title: it does not mean it was not watched. "
-            "Before you call a title unwatched, look in tracearr_history too."
+            "Before you call a title unwatched, look in tracearr_history too. "
+            + NOT_SHOWN_AS_PLAYED
         ),
         service=KIND,
         input_model=WatchedInput,

@@ -76,6 +76,15 @@ class InstanceInput(ToolInput):
     )
 
 
+# The one sentence every tool that an assistant may use to tell what was played carries (#520): a
+# title missing from a history is not shown to be unplayed.
+NOT_SHOWN_AS_PLAYED = (
+    "A title not shown as played here may still have been played: a history reaches back only so "
+    "far, a short play may be left out, and a mark set by hand is not a play, so never call "
+    "something unwatched on this alone."
+)
+
+
 class PagedInput(InstanceInput):
     limit: Limit = DEFAULT_LIMIT
 

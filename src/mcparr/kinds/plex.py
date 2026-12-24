@@ -51,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    NOT_SHOWN_AS_PLAYED,
     InstanceInput,
     Paged,
     PagedInput,
@@ -828,7 +829,7 @@ TOOLS: Final = (
             "agent, whether it is matched (read from the GUID's scheme, a heuristic), and when it "
             "was added. Read from Plex's database without a refresh; no file paths. An id belongs "
             "to its own server: another Plex server's rating key, or a Jellyfin or Emby id, can be "
-            "another title or none."
+            "another title or none. It carries no play data. " + NOT_SHOWN_AS_PLAYED
         ),
         service=KIND,
         input_model=ItemInput,

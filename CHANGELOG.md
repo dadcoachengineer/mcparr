@@ -5,6 +5,22 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Whether anyone has played an item, on Jellyfin and Emby
+  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)):** `jellyfin_item` and
+  `emby_item` give `played_by_anyone` (yes, no, or null), `users_played`, `users_read`,
+  `users_total` and a `played_note`. The mark belongs to a user, so the tool reads the item once
+  for each user the server lists, at most 25, and names no one. It says no only if every user
+  was read and none has the mark; a user whose read was refused, who cannot see the item, or
+  whose answer has no mark counts as not read, never as not played. Emby can mark an item played
+  with a count of 0, so the mark counts, not the number. A show, season, collection or album
+  answers null with a note. The answer for a user list that cannot be read is null, and the item
+  is still returned. `jellyfin_history` and `emby_history` take `offset` and give `next_offset`,
+  to read further back in the log. Every tool that lists plays (`jellyfin_history`,
+  `emby_history`, `tracearr_history`, `tracearr_watched`, `tautulli_history`) and `plex_item`,
+  which has no play data, says in one sentence that a title missing there may still have been
+  played. A list of the items nobody has played is not added: it would need every item's id and
+  every user's played ids, which is far more than one bounded request.
+
 - **A code for each download, the same in every app
   ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
   history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
