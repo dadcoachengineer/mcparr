@@ -1313,9 +1313,9 @@ TOOLS: Final = (
             "mark; a show is watched when its watched episodes number at least the episodes now "
             "in its library (an unknown count is never watched), else partial. A title absent "
             "from the list may be one never played since Tracearr began to record, or one whose "
-            "plays Tracearr could not match to a title of its library (those are in "
-            "tracearr_history alone): it does not mean it was not watched. Look in "
-            "tracearr_history too before you call a title unwatched."
+            "plays Tracearr could not match to a title: it does not mean it was not watched. "
+            "Before you call a title unwatched, look for its name in tracearr_history too, by "
+            "time range and media type: an id does not find an unmatched play."
         ),
         service=KIND,
         input_model=WatchedInput,
