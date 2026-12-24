@@ -38,7 +38,7 @@ import httpx
 import yaml
 from pydantic import BaseModel
 
-from mcparr import yamlstrict
+from mcparr import reasons, yamlstrict
 from mcparr.config import (
     CONFIG_FILE,
     MAX_CONFIG_BYTES,
@@ -813,28 +813,46 @@ async def _checked_in_time(kind: ServiceKind, instance: Instance) -> ProbeResult
         try:
             return await read_in_thread(check_paths, kind, instance)
         except FileReadsStuckError:
-            return ProbeResult("error", detail="too many file reads are under way; try again later")
+            return ProbeResult(
+                "error",
+                detail="too many file reads are under way; try again later",
+                reason=reasons.UNREADABLE,
+            )
     return ProbeResult(
-        "error", detail=f"the paths did not answer within {PATH_CHECK_SECONDS:g} seconds"
+        "error",
+        detail=f"the paths did not answer within {PATH_CHECK_SECONDS:g} seconds",
+        reason=reasons.TIMED_OUT,
     )
 
 
 def check_paths(kind: ServiceKind, instance: Instance) -> ProbeResult:
     """Check that each path a file-read kind needs is there and readable."""
     if kind.paths is None:
-        return ProbeResult("error", detail="this kind has nothing to test")
+        return ProbeResult("error", detail="this kind has nothing to test", reason=reasons.INTERNAL)
     options: BaseModel = kind.schema.options.model_validate(dict(instance.options))
     for path in kind.paths(options):
         shown = str(path)[:200]
         if len(str(path)) > MAX_PATH_LENGTH:
-            return ProbeResult("error", detail=f"{shown}...: the path is too long")
+            return ProbeResult(
+                "error", detail=f"{shown}...: the path is too long", reason=reasons.BAD_ARGUMENTS
+            )
         try:
             if not path.exists():
-                return ProbeResult("error", detail=f"{shown} is not there")
+                return ProbeResult(
+                    "error", detail=f"{shown} is not there", reason=reasons.NOT_FOUND
+                )
             if isinstance(path, Folder) and not path.is_dir():
-                return ProbeResult("error", detail=f"{shown} is not a folder")
+                return ProbeResult(
+                    "error", detail=f"{shown} is not a folder", reason=reasons.UNREADABLE
+                )
             if not os.access(path, os.R_OK | (os.X_OK if path.is_dir() else 0)):
-                return ProbeResult("error", detail=f"{shown} cannot be read")
+                return ProbeResult(
+                    "error", detail=f"{shown} cannot be read", reason=reasons.UNREADABLE
+                )
         except (OSError, ValueError) as error:
-            return ProbeResult("error", detail=f"{shown} cannot be checked: {type(error).__name__}")
+            return ProbeResult(
+                "error",
+                detail=f"{shown} cannot be checked: {type(error).__name__}",
+                reason=reasons.UNREADABLE,
+            )
     return ProbeResult("ok")

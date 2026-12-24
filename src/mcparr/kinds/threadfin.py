@@ -67,6 +67,7 @@ from typing import Final
 
 from pydantic import Field
 
+from mcparr import reasons
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -87,7 +88,7 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec, UnexpectedAnswer
 
 KIND: Final = "threadfin"
 
@@ -210,7 +211,7 @@ def _tuner(data: dict[str, object], instance: str) -> tuple[str | None, int | No
     """The version and tuner count of a ``/discover.json`` answer, or ToolError if it is not
     Threadfin's."""
     if data.get("DeviceAuth") != APP_NAME:
-        raise ToolError(f"{KIND} instance {instance!r}: the answer is not Threadfin's")
+        raise UnexpectedAnswer(f"{KIND} instance {instance!r}: the answer is not Threadfin's")
     return clean_version(data.get("FirmwareVersion")), _count(data.get("TunerCount"))
 
 
@@ -289,6 +290,17 @@ PROBLEMS: Final[dict[Api, str]] = {
     Api.no_api_right: "Threadfin accepted the user name and password, but the user lacks the "
     "API right: give it that right in Threadfin",
     Api.failed: "Threadfin answers, but its API failed with an error or a redirect",
+}
+# The word Test logs for each problem (mcparr.reasons), by what was found, never by its text.
+PROBLEM_REASONS: Final[dict[Api, str]] = {
+    Api.off: reasons.REFUSED,
+    Api.refused: reasons.REFUSED,
+    Api.refused_signed_in: reasons.REFUSED,
+    Api.blocked: reasons.REFUSED,
+    Api.sign_in_unexpected: reasons.UNEXPECTED_ANSWER,
+    Api.sign_in_rejected: reasons.REFUSED,
+    Api.no_api_right: reasons.REFUSED,
+    Api.failed: reasons.APP_ERROR,
 }
 NO_SIGN_IN_NEEDED: Final = (
     "Threadfin's API needs no sign-in (its API authentication is off), so the user name and "
@@ -449,7 +461,7 @@ async def probe(client: ServiceClient) -> Probe:
         return Probe(version=version)
     api, _, _ = await _api(client)
     if api is not Api.read:
-        return Probe(version=version, problem=PROBLEMS[api])
+        return Probe(version=version, problem=PROBLEMS[api], reason=PROBLEM_REASONS[api])
     return Probe(version=version, note=None if client.holds_token else NO_SIGN_IN_NEEDED)
 
 

@@ -4,7 +4,8 @@ SQLite in WAL mode with a busy timeout, so the server process and any number of 
 processes can write to it at once. It holds:
 
 - ``activity``: one row per tool call (never its result), with the transport it came over and,
-  over HTTP, the client address after ``server.trusted_proxies`` (#324);
+  over HTTP, the client address after ``server.trusted_proxies`` (#324), and, for a failed call,
+  one word of why (#421);
 - ``app_log``: application-log records, already passed through the R4 redactor;
 - ``login_rejections``: rejected logins, each recorded under the instance that saw it and found by
   an HMAC of the credential alone, so no process retries a login the service already rejected
@@ -67,7 +68,8 @@ CREATE TABLE IF NOT EXISTS activity (
     result_bytes INTEGER NOT NULL,
     transport TEXT,
     address TEXT,
-    masking_shown TEXT
+    masking_shown TEXT,
+    reason TEXT
 );
 CREATE INDEX IF NOT EXISTS activity_time ON activity (time);
 -- The Activity page's filter lists (#23): each list reads its index, not the table.
@@ -231,6 +233,9 @@ class ActivityEntry:
     # The kinds of value the call's service showed beyond its defaults, as a comma list (#333);
     # None where it showed none, and in a row recorded before MCParr kept it.
     masking_shown: str | None = None
+    # Why a failed call failed: one word of mcparr.reasons.REASONS, MCParr's own, never an app's
+    # text (#421). None for a call that did not fail, and in a row recorded before MCParr kept it.
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -241,12 +246,14 @@ class ActivityRecord:
     entry: ActivityEntry
 
 
-ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome")
+ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome", "reason")
 _DISTINCT_ACTIVITY: Final = {
     "tool": "SELECT DISTINCT tool FROM activity ORDER BY tool LIMIT ?",
     "instance": "SELECT DISTINCT instance FROM activity WHERE instance IS NOT NULL"
     " ORDER BY instance LIMIT ?",
     "outcome": "SELECT DISTINCT outcome FROM activity ORDER BY outcome LIMIT ?",
+    "reason": "SELECT DISTINCT reason FROM activity WHERE reason IS NOT NULL"
+    " ORDER BY reason LIMIT ?",
 }
 
 
@@ -384,8 +391,8 @@ class Database:
                 )
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
-                " duration_ms, result_bytes, transport, address, masking_shown)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_ms, result_bytes, transport, address, masking_shown, reason)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.time,
                     entry.client,
@@ -398,6 +405,7 @@ class Database:
                     entry.transport,
                     entry.address,
                     entry.masking_shown,
+                    entry.reason,
                 ),
             )
             return _stored_highs(conn) if marker_highs else {}
@@ -406,7 +414,7 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address, masking_shown FROM activity"
+                " result_bytes, transport, address, masking_shown, reason FROM activity"
                 " ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -424,21 +432,23 @@ class Database:
         unknown = set(given) - set(ACTIVITY_FILTERS)
         if unknown:
             raise ValueError(f"no activity filter named {sorted(unknown)}")
-        tool, instance, outcome = (given.get(column) for column in ACTIVITY_FILTERS)
+        tool, instance, outcome, reason = (given.get(column) for column in ACTIVITY_FILTERS)
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address, masking_shown FROM activity"
+                " result_bytes, transport, address, masking_shown, reason FROM activity"
                 " WHERE (:before IS NULL OR id < :before)"
                 " AND (:tool IS NULL OR tool = :tool)"
                 " AND (:instance IS NULL OR instance = :instance)"
                 " AND (:outcome IS NULL OR outcome = :outcome)"
+                " AND (:reason IS NULL OR reason = :reason)"
                 " ORDER BY id DESC LIMIT :limit",
                 {
                     "before": before_id,
                     "tool": tool,
                     "instance": instance,
                     "outcome": outcome,
+                    "reason": reason,
                     "limit": limit,
                 },
             ).fetchall()
@@ -675,7 +685,9 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes FROM activity WHERE id > ? ORDER BY id LIMIT ?",
+                # The client's transport and address are not exported: NULL stands in for each.
+                " result_bytes, NULL, NULL, NULL, reason FROM activity"
+                " WHERE id > ? ORDER BY id LIMIT ?",
                 (after_id, limit),
             ).fetchall()
         return [ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in rows]
@@ -970,14 +982,16 @@ def _add_rejection_seq(conn: sqlite3.Connection) -> None:
 
 
 def _add_activity_transport(conn: sqlite3.Connection) -> None:
-    """Add ``activity.transport``, ``activity.address`` and ``activity.masking_shown`` to a database
-    made before them (#324, #333):
+    """Add ``activity.transport``, ``activity.address``, ``activity.masking_shown`` and
+    ``activity.reason`` to a database made before them (#324, #333, #421):
     older rows read as NULL, unknown. The schema version stays 2: an older MCParr names its
-    columns, so it never reads these and its rows leave them NULL."""
+    columns, so it never reads these and its rows leave them NULL. The reason's index is made here,
+    after the column, since a database from before it has none to index at open."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity)")}
-    for column in ("transport", "address", "masking_shown"):
+    for column in ("transport", "address", "masking_shown", "reason"):
         if column not in columns:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS activity_reason ON activity (reason)")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:
