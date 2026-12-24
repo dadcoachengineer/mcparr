@@ -32,6 +32,7 @@ from mcparr.kinds import KINDS as ALL_KINDS
 from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.nzbget import NZBGET
+from mcparr.kinds.nzbget import PATH as NZBGET_PATH
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sabnzbd import SABNZBD
@@ -593,7 +594,7 @@ DRONE = "5f3c9a0e1b7d4c2f8a6e0d9b3c1a7f42"
 
 def _nzbget_answers(method: str, row: Any) -> Any:
     def make(identifier: str) -> dict[str, Any]:
-        from test_kind_nzbget import RESULTS, nz, server
+        from test_kind_nzbget import RESULTS, server
 
         parameters = [
             {"Name": "*Unpack:Password", "Value": "job-unpack-pw-77"},
@@ -603,7 +604,7 @@ def _nzbget_answers(method: str, row: Any) -> Any:
             row(1, "Other.Show", parameters=[{"Name": "drone", "Value": "0" * 32}]),
             row(2, "Show", parameters=parameters),
         ]
-        return {nz.PATH: server({**RESULTS, method: rows})}
+        return {NZBGET_PATH: server({**RESULTS, method: rows})}
 
     return make
 
@@ -737,12 +738,12 @@ def test_no_kind_that_lists_downloads_is_missing_from_the_table() -> None:
 
 
 async def _nzbget(method: str, rows: list[dict[str, Any]], tool: str, **arguments: Any) -> Any:
-    from test_kind_nzbget import CREDENTIALS, RESULTS, nz, server
+    from test_kind_nzbget import CREDENTIALS, RESULTS, server
 
     out, _ = await call(
         NZBGET,
         tool,
-        {nz.PATH: server({**RESULTS, method: rows})},
+        {NZBGET_PATH: server({**RESULTS, method: rows})},
         arguments,
         credentials=CREDENTIALS,
     )
@@ -789,10 +790,10 @@ async def test_only_the_drone_parameter_is_read_and_nothing_else_of_parameters_i
         return real(identifier)
 
     try:
-        download_code.code = spy  # type: ignore[assignment]
+        download_code.code = spy
         out = await _nzbget("listgroups", [group(5, "Show", Parameters=parameters)], "nzbget_queue")
     finally:
-        download_code.code = real  # type: ignore[assignment]
+        download_code.code = real
     assert seen == [DRONE]
     blob = json.dumps(out.model_dump()) + out.text()
     for secret in (JOB_PASSWORD, "indexer-login-x", DRONE, "a" * 40):
