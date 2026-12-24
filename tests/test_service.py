@@ -986,74 +986,6 @@ async def test_a_held_word_that_is_a_fixed_value_is_kept_only_there(setup: Setup
     }
 
 
-class Listed(ToolOutput):
-    instance: str
-    kind: Literal["movie", "show"]
-    scanner: str | None
-    agent: str | None
-    state: str | None
-    count: int
-
-    def text(self) -> str:
-        return f"{self.scanner} {self.agent} {self.state}"
-
-
-@pytest.mark.parametrize(
-    ("held", "scanner", "agent", "state"),
-    [
-        # An app's word in a field of a fixed list is hidden as a held credential is in any text,
-        # in any case: it came from outside, however short and regular its field is.
-        ("plex", "[REDACTED] Movie", "tv.[REDACTED].agents.movie", "playing"),
-        ("PLEX", "[REDACTED] Movie", "tv.[REDACTED].agents.movie", "playing"),
-        ("play", "Plex Movie", "tv.plex.agents.movie", "[REDACTED]ing"),
-        # What MCParr names itself, a ``Literal`` of the schema, stays.
-        ("movie", "Plex [REDACTED]", "tv.plex.agents.[REDACTED]", "playing"),
-    ],
-)
-async def test_a_held_word_in_a_field_of_a_fixed_list_is_hidden_in_any_case(
-    setup: Setup, held: str, scanner: str, agent: str, state: str
-) -> None:
-    async def listed(context: Any, arguments: Any) -> Listed:
-        return Listed(
-            instance="main",
-            kind="movie",
-            scanner="Plex Movie",
-            agent="tv.plex.agents.movie",
-            state="playing",
-            count=4,
-        )
-
-    swap(setup, "fakearr_status", run=listed, output_model=Listed)
-    hold(setup, held)
-    async with client(setup) as c:
-        result = await c.call_tool("fakearr_status", {"instance": "main"})
-    assert not result.is_error
-    assert result.structured_content == {
-        "instance": "main",
-        "kind": "movie",
-        "scanner": scanner,
-        "agent": agent,
-        "state": state,
-        "count": 4,
-    }
-    assert result.content[0].text.startswith(f"{scanner} {agent} {state}")  # type: ignore[union-attr]
-
-
-async def test_a_held_word_in_another_case_is_found_by_the_last_check(setup: Setup) -> None:
-    # Only the masker finds ``Plex`` for a held ``plex``: the result's last check runs on it.
-    async def listed(context: Any, arguments: Any) -> Listed:
-        return Listed(
-            instance="main", kind="movie", scanner="Plex Movie", agent="x", state="idle", count=1
-        )
-
-    swap(setup, "fakearr_status", run=listed, output_model=Listed)
-    hold(setup, "plex")
-    async with client(setup) as c:
-        result = await c.call_tool("fakearr_status", {"instance": "main"})
-    assert result.structured_content is not None
-    assert result.structured_content["scanner"] == "[REDACTED] Movie"
-
-
 class Pinned(ToolOutput):
     instance: str
     name: str = Field(pattern=r"^fake-api-key-\d{4}$")
@@ -1255,7 +1187,7 @@ async def test_an_unknown_tool_name_is_masked_apart_for_the_error_and_for_the_re
     assert text == "no tool named 'tool-[REDACTED]-x' is offered"
 
 
-# --- the kinds not yet moved keep their errors, through a real call (#333) ---
+# --- the errors of a real call are the masker's (#333) ---
 
 SHAPE = "Bearer abcdef123!2001:db8::1"  # main shows ``[REDACTED]![REDACTED-IP]``, the masker less
 

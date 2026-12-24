@@ -7,9 +7,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **The shared masker is the default for every text (#333, step 8):** `stack_health`'s messages,
   `stack_find`'s error details and a Test's logged reason no longer go through the redactor alone.
-  A held credential in a field filled from a fixed list (`plex_libraries`' `agent`, `scanner`) is
-  hidden in any case, as in any text; before, only an exact match was. What MCParr itself names (a
-  kind, a tool, a schema's fixed values) and numbers stay. A common word held as a password hides
+  A held credential in a value an app reports from a fixed list (`plex_libraries`' `agent` and
+  `scanner`, a state, a codec) is hidden in any case, as in any text; before, only an exact match
+  was, and only by the result's last check, which is unchanged. What MCParr itself names (an
+  instance's name, a kind, a tool) and the ids a client passes back (`imdb_id`, Maintainerr's
+  library and media server ids) stay. A common word held as a password hides
   that word there too: `state` `playing` with `play` held shows `[REDACTED]ing`. A kind no longer
   has to be switched onto the masker, and the Masking page lists services by whether their results
   hold any kind of value. OpenAudible's two checks and autobrr's passes still call the redactor:

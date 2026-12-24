@@ -73,8 +73,9 @@ shown address, and any run beside a held value, stays hidden.
 
 Every kind's text goes through the shared masker (`src/mcparr/safety/masker.py`): `text()` and
 `message()` in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
-writes no masking code of its own (`tests/test_kinds_use_the_masker.py` fails where one calls the
-redactor or the fence on text it returns). For each
+writes no masking code of its own (`tests/test_kinds_use_the_masker.py` is a tripwire for a direct
+call of the redactor or the fence, also under another name; a helper that returns raw text, an
+f-string or `ToolError(str(error))` it does not see, so review does). For each
 call a kind declares every sensitive value it read, also from fields it drops (a URL it never
 returns), as a `Literal` with its category (a URL's password is `credential`), and passes them to
 `text()` as `declared`, so each value is masked in every free-text field of the call. A URL is
@@ -119,11 +120,10 @@ where MCParr wrote it.
 A new kind declares two things: `values`, the kinds of value its results can hold (a setting
 offers exactly those; a kind with free text and none fails a test), and, for what it knows is
 sensitive beyond what a call holds, `declared=` literals on `text()`. A field filled from a fixed
-list (`word()`, `fixed()` and their like) is text from outside: the result's last check hides a
-held credential in it as in any text, in any case, and keeps what MCParr itself names (a kind, a
-tool, a `Literal` or enum of the result's schema) and numbers. A field whose exact value a client
-passes back (an id) can lose a part of it where it holds a held value: that is the cost, and it is
-rare.
+list by an app (`word()`, `shown.fixed()`) is text from outside: it is masked as `text()` masks, a
+held credential in it in any case. What MCParr names itself (an instance's name, a kind, a tool,
+a schema's fixed values), numbers, and an id a client passes back (`word(..., identifier=True)`)
+stay as they are, and the result's last check still looks for a held credential as it is written.
 
 ### Before you change how text is masked
 

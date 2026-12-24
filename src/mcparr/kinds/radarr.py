@@ -320,7 +320,7 @@ def _movie(item: Mapping[str, Any]) -> Movie:
         available=flag(item.get("isAvailable")),
         studio=text(KIND, "movie.studio", item.get("studio")),
         tmdb_id=whole(item.get("tmdbId")),
-        imdb_id=word(item.get("imdbId")),
+        imdb_id=word(item.get("imdbId"), identifier=True),
         in_cinemas=when(item.get("inCinemas")),
         digital_release=when(item.get("digitalRelease")),
         physical_release=when(item.get("physicalRelease")),
