@@ -148,6 +148,7 @@ test.describe("masking", () => {
     await expect.poll(configText).toMatch(/address: show/);
     // The next save that applies takes the notice away.
     await page.unroute("**/api/v1/settings/masking");
+    await loaded(page);
     await select.focus();
     await page.keyboard.press("m");
     await page.getByRole("button", { name: "Save" }).click();
