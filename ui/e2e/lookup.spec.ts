@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { logIn } from "./fake-api";
 
@@ -13,47 +13,31 @@ test.describe("lookup", () => {
     await logIn(page);
     await page.getByRole("link", { name: "Lookup" }).click();
     await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
-    await expect(
-      page.getByText("MCParr never gives the value to the assistant."),
-    ).toBeVisible();
+    await expect(page.getByText("MCParr never gives the value to the assistant.")).toBeVisible();
     const box = page.getByLabel("Marker, or a sentence that holds one");
     await box.fill("The assistant said [REDACTED-IP-3] refuses connections");
-    await expect(
-      page.getByRole("heading", { name: /\[REDACTED-IP-3\]/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\[REDACTED-IP-3\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
-    await expect(
-      page.getByText("probably ran against another MCParr server"),
-    ).toBeVisible();
+    await expect(page.getByText("probably ran against another MCParr server")).toBeVisible();
     await box.fill("ip 4");
-    await expect(
-      page.getByRole("heading", { name: /\[REDACTED-IP-4\]/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\[REDACTED-IP-4\]/ })).toBeVisible();
     await box.fill("hello");
-    await expect(
-      page.getByText("No marker with a number was found"),
-    ).toBeVisible();
+    await expect(page.getByText("No marker with a number was found")).toBeVisible();
     await box.fill("[REDACTED-IP]");
     await expect(page.getByText("A marker with no number")).toBeVisible();
   });
 
-  test("it works from the keyboard and Activity-style links fill the box", async ({
-    page,
-  }) => {
+  test("it works from the keyboard and Activity-style links fill the box", async ({ page }) => {
     await logIn(page);
     await page.goto("./#/lookup?m=%5BREDACTED-HOST-2%5D");
     const box = page.getByLabel("Marker, or a sentence that holds one");
     await expect(box).toHaveValue("[REDACTED-HOST-2]");
-    await expect(
-      page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ })).toBeVisible();
     await box.fill("");
     await box.focus();
     await page.keyboard.type("user 7");
     await page.keyboard.press("Enter");
-    await expect(
-      page.getByRole("heading", { name: /\[REDACTED-USER-7\]/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: /\[REDACTED-USER-7\]/ })).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Look up" })).toBeFocused();
     await page.getByText("How the numbers work").click();
@@ -156,12 +140,10 @@ test.describe("lookup", () => {
     await page.getByRole("link", { name: "Activity" }).click();
     await page.getByRole("link", { name: "[REDACTED-HOST-2]" }).click();
     await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
-    await expect(
-      page.getByLabel("Marker, or a sentence that holds one"),
-    ).toHaveValue("[REDACTED-HOST-2]");
-    await expect(
-      page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ }),
-    ).toBeVisible();
+    await expect(page.getByLabel("Marker, or a sentence that holds one")).toHaveValue(
+      "[REDACTED-HOST-2]",
+    );
+    await expect(page.getByRole("heading", { name: /\[REDACTED-HOST-2\]/ })).toBeVisible();
     await expect(page.getByText("not given", { exact: true })).toBeVisible();
   });
 
@@ -230,6 +212,8 @@ test.describe("lookup", () => {
     await lookupAs(page, true, "found");
     await expect(page.getByText("192.0.2.1")).toBeVisible();
     await expect(page.getByText(NEVER)).toBeVisible();
+    await page.getByText("How the numbers work").click();
+    await expect(page.getByText(NEVER_GIVEN)).toBeVisible();
     await expect(page.getByText("could not be stored or read")).toHaveCount(0);
   });
 
@@ -264,4 +248,17 @@ test.describe("lookup", () => {
     await expect(before).toBeVisible();
     await expect(before).not.toContainText(NEVER_GIVEN);
   });
+
+  for (const kept of [true, false]) {
+    test(`a value that is no longer held ${kept ? "has" : "has no"} promise`, async ({ page }) => {
+      await lookupAs(page, kept, "gone");
+      const gone = page.locator("p", { hasText: "but no longer holds its value" });
+      await expect(gone).toBeVisible();
+      if (kept) {
+        await expect(gone).toContainText(NEVER);
+      } else {
+        await expect(gone).not.toContainText(NEVER);
+      }
+    });
+  }
 });
