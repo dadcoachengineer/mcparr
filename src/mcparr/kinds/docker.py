@@ -44,7 +44,7 @@ import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import Probe, ServiceKind, ToolNeed, clean_version
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
@@ -118,6 +118,10 @@ class Options(BaseModel):
             ),
         ),
     ] = []
+
+
+def _has_log_containers(options: BaseModel) -> bool:
+    return isinstance(options, Options) and bool(options.log_containers)
 
 
 SCHEMA: Final = KindSchema(
@@ -811,4 +815,5 @@ DOCKER: Final = ServiceKind(
     probe=probe,
     probe_requests=("version",),
     tools=TOOLS,
+    needs=(ToolNeed("docker_logs", "log_containers", _has_log_containers),),
 )

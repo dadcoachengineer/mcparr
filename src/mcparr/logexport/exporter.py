@@ -4,8 +4,9 @@
   directory (an overlapping container replacement) waits instead of sending the same records.
 - Each enabled destination is a task of its own. It reads new records from the database in id
   order, so records written by ``--stdio`` processes are exported too, and saves the last id sent
-  per stream after each batch, so a restart neither loses nor repeats records. (A process killed
-  between a send and that save sends at most that one batch again.)
+  per stream after each batch, and when a batch is cut short by a failure or a stop, so a restart
+  neither loses nor repeats records. (A process killed between a send and that save sends at most
+  that one batch again.)
 - A destination seen for the first time starts after the newest record, so a new collector is not
   sent the whole retained history.
 - A destination that fails reconnects with backoff and catches up. Records that retention removed
@@ -281,13 +282,21 @@ class Exporter:
             if not entries:
                 continue
             self._count_gap(destination.name, entries[0].id - cursors[stream] - 1)
-            for entry in entries:
-                data = make_record(entry, destination, self._hostname)
-                await connection.send(frame(data, connection.framing))
-            cursors[stream] = entries[-1].id
-            await anyio.to_thread.run_sync(
-                self._db.save_export_cursor, destination.name, stream, cursors[stream]
-            )
+            last = cursors[stream]
+            try:
+                for entry in entries:
+                    data = make_record(entry, destination, self._hostname)
+                    await connection.send(frame(data, connection.framing))
+                    last = entry.id
+            finally:
+                # Also when the batch is cut short, by a failure or a stop: the place is where
+                # the last record sent was, so a restart does not send those again (#449).
+                if last != cursors[stream]:
+                    cursors[stream] = last
+                    with anyio.CancelScope(shield=True):
+                        await anyio.to_thread.run_sync(
+                            self._db.save_export_cursor, destination.name, stream, last
+                        )
             sent = True
             if len(entries) == BATCH and entries[-1].time < self._clock() - LAG_SECONDS:
                 behind = True
