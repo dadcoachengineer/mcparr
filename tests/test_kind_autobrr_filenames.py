@@ -15,7 +15,6 @@ import time
 
 import pytest
 from masking_autobrr import read_errors
-from masking_timing import traced
 
 from mcparr.kinds import autobrr as ab
 from mcparr.safety.redact import REDACTED_HOST, HeldSecrets, holding
@@ -303,7 +302,7 @@ def test_the_signs_of_a_release() -> None:
 def test_a_megabyte_of_names_and_hosts_costs_about_what_it_did(text: str) -> None:
     started = time.perf_counter()
     read_errors("network.error", [text], [])
-    assert time.perf_counter() - started < (6.0 if traced() else 2.0)
+    assert time.perf_counter() - started < 2.0
 
 
 @pytest.mark.timing
@@ -322,7 +321,7 @@ def test_the_host_name_pass_itself_reads_a_megabyte_in_well_under_a_second(text:
     # The kind cuts a text before it reads it, so the tests above hardly reach this pass.
     started = time.perf_counter()
     ab._host_names(ab._HOST, text)
-    assert time.perf_counter() - started < (4.0 if traced() else 1.0)
+    assert time.perf_counter() - started < 1.0
 
 
 @pytest.mark.parametrize(
