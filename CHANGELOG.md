@@ -179,6 +179,16 @@ heading to the next, as the notes of that version's GitHub Release.
   the address, the error text of an action or the evidence. The watched and history tools say what
   Tracearr leaves out of their lists.
 
+- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
+  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
+  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
+  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
+  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
+  `free-space` asks only for the download folder that `session-get` named in the same call.
+  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
+  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
+  and never again until it changes.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

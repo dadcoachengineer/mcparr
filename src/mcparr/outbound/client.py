@@ -486,12 +486,14 @@ class ServiceClient:
         # answer that is arriving as the deadline fires is still read. No answer by then stores
         # nothing, as a login that times out does.
         answer: Response | ServiceError | None = None
+        offered: list[str] = []
         deadline = anyio.current_effective_deadline() + self._timeout
         with anyio.CancelScope(shield=True, deadline=deadline):
             try:
                 answer = await self._exchange(
                     request,
                     error_body_limit=ANSWER_BODY_BYTES if gate.form.rejected_body else 0,
+                    offered=offered if self._handshake else None,
                 )
             except ServiceError as error:
                 answer = error
@@ -502,7 +504,18 @@ class ServiceClient:
         rejected = False
         reason = "login rejected"
         session: str | Session | None = None
-        if isinstance(answer, ServiceError):
+        # An API that checks the credential before it checks the session id (Transmission) answers
+        # a good one with its refusal and the id: that is the login's answer, and the id is taken.
+        handshake = self._handshake
+        if (
+            isinstance(answer, ServiceError)
+            and handshake is not None
+            and offered
+            and answer.status == handshake.status
+        ):
+            status = answer.status
+            self._take_session_id(offered[0])
+        elif isinstance(answer, ServiceError):
             if answer.status == 403:
                 self._pause(gate, key)
                 raise ServiceError(
@@ -614,18 +627,38 @@ class ServiceClient:
                     raise
             # The service offered a session id: it is sent with this request again, once, and
             # with every later one. A second refusal is the error it is.
-            self._headers[handshake.header] = request.headers[handshake.header] = offered[0]
-            self._session_value = offered[0]
-            if self._sessions is not None:
-                self._sessions.hold(offered[0])
+            self._take_session_id(offered[0])
+            request.headers[handshake.header] = offered[0]
             return await self._exchange(request, reader=reader)
         except ServiceError as error:
             gate = self._login
+            if (
+                gate is not None
+                and self._handshake is not None
+                and self._logged_in
+                and error.status in gate.form.rejected_statuses
+            ):
+                # A service whose login is answered by its session id (Transmission) checks the
+                # credential on every request: this refusal of a read is a rejection the login
+                # could not see, so it is stored and the credential is not sent again (R1).
+                with anyio.CancelScope(shield=True):
+                    await anyio.to_thread.run_sync(gate.record_rejection)
             if gate is not None and error.status in gate.form.ended_statuses:
                 key = self._session_key(gate)
                 if key is not None and gate.sessions is not None:
                     gate.sessions.drop(key)
             raise
+
+    def _take_session_id(self, value: str) -> None:
+        """Send ``value``, the session id the service offered, with every later request, and hold
+        it so that it is masked in every text."""
+        handshake = self._handshake
+        if handshake is None:
+            raise ValueError("no session id is offered without a handshake")
+        self._headers[handshake.header] = value
+        self._session_value = value
+        if self._sessions is not None:
+            self._sessions.hold(value)
 
     @staticmethod
     async def _first_bytes(response: httpx.Response, limit: int) -> bytes:
