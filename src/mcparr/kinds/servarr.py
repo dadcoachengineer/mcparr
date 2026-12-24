@@ -571,11 +571,11 @@ async def read_storage(
                     best = (length, index) if best is None or length > best[0] else best
         if best is not None:
             # A match by path alone is not believed: the disk's free space must be the folder's,
-            # within about 1 percent of the disk's size (a download between the two reads).
+            # within 0.1 percent of the disk's size (a download between the two reads).
             first = groups[best[1]][0]
             size, held = number(first.get("totalSpace")), number(first.get("freeSpace"))
             close = (
-                free is not None and held is not None and abs(held - free) <= 0.01 * (size or 0.0)
+                free is not None and held is not None and abs(held - free) <= 0.001 * (size or 0.0)
             )
             if not close:
                 best = None

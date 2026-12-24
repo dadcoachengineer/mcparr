@@ -37,7 +37,7 @@ heading to the next, as the notes of that version's GitHub Release.
   `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
   Radarr lists network drives too. The first line gives each root folder's own free space, lowest first (three at most, the rest
   counted), after any folder that is not accessible or reports none; a disk's size and percent are
-  added only when the disk's path and free space both match the folder's, else its size is not
+  added only when the disk's path and free space (within 0.1 percent) both match the folder's, else its size is not
   known. The tools count goes up by two.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,

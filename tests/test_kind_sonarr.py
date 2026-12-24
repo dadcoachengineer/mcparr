@@ -995,8 +995,9 @@ def _root(number: int, path: str, free: int | None, accessible: bool = True) -> 
     [
         # path and free space both match: the disk's figures are added
         ("/data", 80 * GB, "/data/tv", 80 * GB, True, True, "on disk 1 (20.0% used of 93.1 GiB)"),
-        # within 1% of the disk's size: a download between the two reads
-        ("/data", 80 * GB, "/data/tv", 80 * GB - GB // 2, True, True, "on disk 1"),
+        # within 0.1% of the disk's size: a download between the two reads
+        ("/data", 80 * GB, "/data/tv", 80 * GB - GB // 20, True, True, "on disk 1"),
+        ("/data", 80 * GB, "/data/tv", 80 * GB - GB // 2, True, False, "its size is not known"),
         # the path matches and the free space differs: a share the app does not list
         (
             "/data",
