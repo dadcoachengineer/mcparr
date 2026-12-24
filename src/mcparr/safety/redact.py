@@ -347,11 +347,13 @@ _GLUED: Final = re.compile(r"""[^\s&;,"'#%=:]{0,4096}[=:]|\\""")
 def _escaped_quotes(text: str) -> str:
     """``text`` with each quoted value that follows a credential's name, and that the passes would
     leave in part (escaped quotes, a quote that never closes), taken into a marker. Nothing else
-    changes, so the passes after it give the answer they gave."""
+    changes, so the passes after it give the answer they gave. The note of a cut is no part of a
+    value: one that never closes ends before it."""
     if '"' not in text and "'" not in text:
         return text
+    body = text.removesuffix(TRUNCATED)
     spans = quoted_spans(
-        text,
+        body,
         _ESCAPED_PREFIXES,
         lambda prefix: _NOT_SECRET.search(prefix.replace("\\", "")) is not None,
     )
@@ -364,7 +366,7 @@ def _escaped_quotes(text: str) -> str:
         # A name or a backslash glued to the end of the value (``"x"\\nX-Plex-Token='y'``) would
         # be read with the marker as the value by a pass after this one, and the key's own value
         # would show: a space keeps them apart.
-        glued = end < len(text) and _GLUED.match(text, end) is not None
+        glued = end < len(body) and _GLUED.match(body, end) is not None
         parts += (text[last:start], marker, " " if glued else "")
         last = end
     parts.append(text[last:])
