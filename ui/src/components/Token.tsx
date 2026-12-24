@@ -2,7 +2,7 @@ import { KeyRound } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
-import { ago } from "../hooks";
+import { ago, useLeaveGuard } from "../hooks";
 import { ClientPicker } from "./ClientPicker";
 import { CopyButton } from "./CopyButton";
 import { ErrorNote } from "./Layout";
@@ -24,8 +24,13 @@ const POLL_FOR_MS = 10 * 60 * 1000;
 
 // "It works": the first call that comes in after the token was made, read from the same activity
 // the Activity page shows.
-function useFirstCall(started: boolean): { client: string; last: number } | null {
+function useFirstCall(
+  started: boolean,
+  tag: string | null,
+): { seen: { client: string; last: number } | null; replaced: boolean } {
   const [seen, setSeen] = useState<{ client: string; last: number } | null>(null);
+  // Another session made a newer token: this one no longer works.
+  const [replaced, setReplaced] = useState(false);
   useEffect(() => {
     if (!started) {
       return;
@@ -35,7 +40,14 @@ function useFirstCall(started: boolean): { client: string; last: number } | null
     const begun = Date.now();
     const poll = async (): Promise<void> => {
       try {
-        const latest = (await loadHome()).activity.clients[0];
+        const home = await loadHome();
+        const current = home.mcp?.token_tag;
+        if (tag !== null && current !== undefined && current !== null && current !== tag) {
+          stopped = true;
+          setReplaced(true);
+          return;
+        }
+        const latest = home.activity.clients[0];
         const last = latest?.last ?? 0;
         if (baseline === null) {
           baseline = last;
@@ -59,8 +71,8 @@ function useFirstCall(started: boolean): { client: string; last: number } | null
       stopped = true;
       clearInterval(timer);
     };
-  }, [started]);
-  return seen;
+  }, [started, tag]);
+  return { seen, replaced };
 }
 
 export function TokenDialog({
@@ -83,7 +95,8 @@ export function TokenDialog({
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const copyToken = useRef<HTMLButtonElement>(null);
-  const first = useFirstCall(token !== null);
+  const [tag, setTag] = useState<string | null>(null);
+  const { seen: first, replaced } = useFirstCall(token !== null, tag);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
   useEffect(() => {
@@ -96,7 +109,9 @@ export function TokenDialog({
     setBusy(true);
     setError(null);
     try {
-      setToken((await newBearerToken()).token);
+      const made = await newBearerToken();
+      setTag(made.tag ?? null);
+      setToken(made.token);
       onMade();
     } catch (caught) {
       setError(refusal(caught));
@@ -105,7 +120,14 @@ export function TokenDialog({
     }
   }
 
-  const unsafe = token !== null && !copied && !saved;
+  const unsafe = token !== null && !copied && !saved && !replaced;
+  // Back, Forward, a reload or closing the tab ends the dialog too, after the old token has
+  // stopped working: ask first while the new one is neither copied nor marked as saved.
+  useLeaveGuard(
+    unsafe,
+    (route) => route === "/home",
+    "The new token is not copied or marked as saved, and it cannot be shown again. Leave anyway?",
+  );
   return (
     <Modal
       title={token === null ? "Make a token" : "Connect an assistant"}
@@ -163,7 +185,14 @@ export function TokenDialog({
         <div className="token-steps">
           <section aria-label="The token">
             <h3>Your token</h3>
-            <p role="status">Copy it now. It is not shown again.</p>
+            {replaced ? (
+              <p role="alert" className="warn-line">
+                Another session made a newer token, so this one no longer works. Close this dialog
+                and use the newer one.
+              </p>
+            ) : (
+              <p role="status">Copy it now. It is not shown again.</p>
+            )}
             <div className="copy-line">
               <code tabIndex={0} aria-label="New bearer token">
                 {token}

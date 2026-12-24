@@ -1,4 +1,5 @@
-"""The Tools page's data (PRD section 7): every tool, the requests it may send, and its switch.
+"""The tools half of the Tools and Masking page's data (PRD section 7): every tool, the requests it
+may send, and its switch.
 
 The switches are the ``tools`` section of ``config.yaml``; a change is written through the same
 checked, atomic writer as the Instances page (:mod:`mcparr.web.instances`). The request list shown

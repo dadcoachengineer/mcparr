@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 
 import type { StateName, StateRow } from "../api";
+import { ago } from "../hooks";
 
 interface Look {
   word: string;
@@ -35,6 +36,11 @@ const LOOKS: Readonly<Record<StateName, Look>> = {
   },
   disabled: { word: "Switched off", icon: <PowerOff size={13} aria-hidden />, tone: "calm" },
   files: { word: "Reads files", icon: <FileText size={13} aria-hidden />, tone: "calm" },
+  late: {
+    word: "Didn't answer in time",
+    icon: <TriangleExclamationPoint size={13} aria-hidden />,
+    tone: "warn",
+  },
   checking: { word: "Checking", icon: <Hourglass size={13} aria-hidden />, tone: "calm" },
 };
 
@@ -58,9 +64,11 @@ export function reportsWord(reports: StateRow["reports"] | undefined): string | 
 export function StateLabel({
   state,
   reports,
+  before,
 }: {
   state: StateName;
   reports?: StateRow["reports"] | undefined;
+  before?: StateRow["before"] | undefined;
 }): ReactNode {
   const look = LOOKS[state] ?? { word: state, icon: <CircleQuestionMark size={13} aria-hidden />, tone: "calm" };
   return (
@@ -70,6 +78,13 @@ export function StateLabel({
         {look.word}
         {state === "ok" && reportsWord(reports) !== null && (
           <span className="state-reports">, {reportsWord(reports)}</span>
+        )}
+        {before !== undefined && (state === "checking" || state === "late") && (
+          <span className="state-old">
+            {" "}
+            (was {LOOKS[before.state].word.toLowerCase()}
+            {before.at !== null && `, ${ago(before.at)}`})
+          </span>
         )}
       </span>
     </span>

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { shellWord, tomlString } from "../src/clients";
 import { FakeInstances, KIND, logIn } from "./fake-api";
 
 // Home (#460) and the state on each Instances card (#462). The kept answer of the server's states
@@ -170,7 +171,7 @@ test("a new install shows the first steps, and the commands still carry a placeh
   await expect(page.getByRole("link", { name: "Add an app" })).toHaveAttribute("href", "#/instances");
   await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(0);
   await expect(page.getByText("No calls yet.")).toBeVisible();
-  await expect(page.locator("pre").first()).toContainText('--header "Authorization: Bearer <token>"');
+  await expect(page.locator("pre").first()).toContainText("--header 'Authorization: Bearer <token>'");
 });
 
 test("each client gets its setup with the address the browser uses and a placeholder for the token", async ({
@@ -185,12 +186,14 @@ test("each client gets its setup with the address the browser uses and a placeho
     await connect.getByRole("radio", { name }).check();
   };
   await expect(connect.getByLabel("Setup for Claude Code")).toContainText(
-    `claude mcp add --transport http mcparr ${address}`,
+    `claude mcp add --transport http mcparr '${address}'`,
   );
   await expect(connect.getByLabel("Setup for Claude Code")).toContainText("Bearer <token>");
   await pick("Codex");
-  await expect(connect.getByLabel("Setup for Codex")).toContainText(`url = "${address}"`);
-  await expect(connect.getByLabel("Setup for Codex")).toContainText("bearer_token_env_var");
+  // Two blocks: the environment, and the file.
+  await expect(connect.getByLabel("Setup for Codex, environment")).toContainText("export MCPARR_TOKEN='<token>'");
+  await expect(connect.getByLabel("Setup for Codex, config file")).toContainText(`url = "${address}"`);
+  await expect(connect.getByLabel("Setup for Codex, config file")).toContainText("bearer_token_env_var");
   await pick("Open WebUI");
   await expect(connect.getByLabel("Setup for Open WebUI")).toContainText(`URL:   ${address}`);
   await pick("Another client");
@@ -199,7 +202,7 @@ test("each client gets its setup with the address the browser uses and a placeho
   await expect(connect.getByLabel("Setup for Claude Desktop (this machine)")).toContainText('"--stdio"');
   // A client that cannot reach a home network gets a sentence, not a command.
   await pick("ChatGPT or a Claude connector");
-  await expect(connect.getByRole("note")).toContainText("cannot reach an address on your home network");
+  await expect(connect.getByRole("note")).toContainText("do not work with MCParr on a home network with a token");
   await expect(connect.locator("fieldset pre")).toHaveCount(0);
   // The documentation links open another tab and send nothing.
   await pick("Codex");
@@ -231,7 +234,7 @@ test("making a token leads to a connected assistant, and says when the first cal
   await expect(dialog.getByLabel("Setup for Claude Code")).toContainText(`Bearer ${token}`);
   await expect(dialog.getByLabel("Setup for Claude Code")).not.toContainText("<token>");
   await dialog.getByRole("radio", { name: "Codex" }).check();
-  await expect(dialog.getByLabel("Setup for Codex")).toContainText(`MCPARR_TOKEN="${token}"`);
+  await expect(dialog.getByLabel("Setup for Codex, environment")).toContainText(`MCPARR_TOKEN='${token}'`);
   await expect(dialog.getByText("Waiting for the first call")).toBeVisible();
   await expect(dialog.getByText(/It works: a call came in from example-assistant/)).toBeVisible({
     timeout: 15000,
@@ -583,6 +586,129 @@ test("with nothing else wrong, a setup note leaves the figures fine", async ({ p
   // The tile for apps and the one for warnings stay plain (the calls tile has its own failures).
   await expect(figures.locator(".figure-attention")).toHaveCount(1);
   await expect(figures.locator(".figure-attention")).toContainText("Calls in 24 hours");
-  await expect(page.getByRole("region", { name: "Setup notes" })).toContainText("Setup");
+  await expect(page.getByRole("region", { name: "What is missing" })).toContainText("Setup");
   await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(0);
+});
+
+test("an address or token with quotes cannot end a shell word or a TOML string", () => {
+  expect(shellWord("a'b")).toBe("'a'\\''b'");
+  expect(shellWord("$(id)")).toBe("'$(id)'");
+  expect(tomlString('a"b\\c')).toBe('"a\\"b\\\\c"');
+  expect(tomlString("a\nb")).toBe('"a\\u000ab"');
+});
+
+test("an app that has not answered this run is never counted as answering, and says so at the end", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const done = SETTLED([row("tv", "sonarr"), row("movies", "radarr")]);
+  const pending = {
+    complete: false,
+    checked_at: null,
+    instances: [
+      row("tv", "sonarr"),
+      row("movies", "radarr", { state: "checking", version: null, ms: null }),
+    ],
+    warnings: [],
+    setup: [],
+  };
+  await fakeHome(page, [done, pending]);
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("All of them")).toBeVisible();
+  await expect(figures.getByText("Nothing to look at")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  // Still on its way: both tiles say so, the app is not Working, and the old result is shown as old.
+  await expect(figures.getByText("Checking")).toHaveCount(2);
+  await expect(figures.getByText("All of them")).toHaveCount(0);
+  await expect(figures.getByText("Nothing to look at")).toHaveCount(0);
+  const movies = page.locator("table.apps tr", { hasText: "movies" });
+  await expect(movies).toContainText("Checking");
+  await expect(movies).toContainText("was working");
+  await expect(movies).not.toContainText("Working");
+  // After the last try the row says that it did not answer in time, and the tile counts it.
+  test.setTimeout(90_000);
+  await expect(async () => {
+    await page.clock.fastForward(1600);
+    await expect(movies).toContainText("Didn't answer in time", { timeout: 300 });
+  }).toPass({ timeout: 60_000 });
+  await expect(figures.getByText("1 does not")).toBeVisible();
+  await expect(figures.getByText("Checking")).toHaveCount(0);
+});
+
+test("the warnings tile is not fine before the status of MCParr itself has come", async ({
+  page,
+}) => {
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  let release: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/api\/v1\/system\/status$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("All of them")).toBeVisible();
+  await expect(figures.getByText("Nothing to look at")).toHaveCount(0);
+  release?.();
+  await expect(figures.getByText("Nothing to look at")).toBeVisible();
+});
+
+test("a new token that is not copied is not lost to Back, a link or a reload without a question", async ({
+  page,
+}) => {
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  await logIn(page);
+  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  const asked: string[] = [];
+  page.on("dialog", (confirm) => {
+    asked.push(confirm.message());
+    void confirm.dismiss();
+  });
+  // A move to another page (Back, Forward, an address typed) asks, and a refusal stays.
+  await page.evaluate(() => {
+    window.location.hash = "#/activity";
+  });
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain("cannot be shown again");
+  await expect(page).not.toHaveURL(/activity/);
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  // Once the token is marked as saved nothing is asked.
+  await dialog.getByLabel("I have saved the token somewhere safe").check();
+  await page.evaluate(() => {
+    window.location.hash = "#/activity";
+  });
+  await expect(page).toHaveURL(/#\/activity$/);
+  expect(asked.length).toBe(1);
+});
+
+test("a second session that makes a newer token is noticed by the first dialog", async ({ page }) => {
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  let tag = "";
+  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { token: string };
+    tag = "aaaaaaaa";
+    await route.fulfill({ response, json: { ...body, tag } });
+  });
+  let other = false;
+  await page.route(/\/api\/v1\/home$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { mcp: Record<string, unknown> };
+    body.mcp["token_tag"] = other ? "bbbbbbbb" : tag === "" ? null : tag;
+    await route.fulfill({ response, json: body });
+  });
+  await logIn(page);
+  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  await expect(dialog.getByText("Copy it now. It is not shown again.")).toBeVisible();
+  other = true;
+  await expect(dialog.getByText(/no longer works/)).toBeVisible({ timeout: 10000 });
 });

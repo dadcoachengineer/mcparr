@@ -248,7 +248,7 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 
 ## MCP over HTTP
 
-The HTTP transport is off by default. Switch it on in Settings, General, or set
+The HTTP transport is off by default. Switch it on in Settings, General (the token is made on Home), or set
 `server.http_transport.enabled: true` in `config.yaml` and run `mcparr token`. Clients then send
 `Authorization: Bearer <token>` to `/mcp`. The Home page makes the token and shows the setup for
 Claude Code, Codex, Open WebUI and other clients; [the web interface](web-interface.md) describes it.

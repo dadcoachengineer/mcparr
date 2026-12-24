@@ -30,8 +30,8 @@ import {
   useLeaveGuard,
 } from "../hooks";
 
-// Settings (PRD section 7). General edits config.yaml's server section, makes the HTTP transport's
-// bearer token and changes the login. Only changing the username or the password asks for the
+// Settings (PRD section 7). General edits config.yaml's server section, switches the HTTP transport on or off (the bearer
+// token is made on Home) and changes the login. Only changing the username or the password asks for the
 // password again. UI holds this browser's own preferences.
 
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];

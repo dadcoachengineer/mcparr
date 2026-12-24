@@ -694,3 +694,8 @@ button.copy {
   font-size: 12.5px;
   text-align: left;
 }
+
+/* A tool's name in a setup note stays in one piece. */
+.concerns tr.setup-row code {
+  white-space: nowrap;
+}

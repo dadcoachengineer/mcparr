@@ -22,6 +22,8 @@ export function ClientPicker({
     return null;
   }
   const text = client.text(address, token ?? TOKEN_PLACEHOLDER);
+  const second = client.second?.text(address, token ?? TOKEN_PLACEHOLDER) ?? null;
+  const several = client.second !== undefined;
   return (
     <fieldset className="client-picker">
       <legend>Which client do you use?</legend>
@@ -42,10 +44,19 @@ export function ClientPicker({
       {client.lead !== null && <p className="hint">{client.lead}</p>}
       {text !== null && (
         <>
-          <pre tabIndex={0} aria-label={`Setup for ${client.label}`}>
+          <pre tabIndex={0} aria-label={`Setup for ${client.label}${several ? ", environment" : ""}`}>
             {text}
           </pre>
-          <CopyButton text={text} label={`Copy ${client.label} setup`} />
+          <CopyButton text={text} label={`Copy ${client.label} ${several ? "environment" : "setup"}`} />
+        </>
+      )}
+      {client.second !== undefined && second !== null && (
+        <>
+          <p className="hint">{client.second.lead}</p>
+          <pre tabIndex={0} aria-label={`Setup for ${client.label}, ${client.second.label}`}>
+            {second}
+          </pre>
+          <CopyButton text={second} label={`Copy ${client.label} ${client.second.label}`} />
         </>
       )}
       {client.cannot !== undefined && <p role="note">{client.cannot}</p>}

@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import logging
 import re
+import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -41,7 +44,19 @@ JOIN_SECONDS: Final = 5.0
 _log = logging.getLogger("mcparr.web")
 
 
-type Signature = tuple[tuple[str, str, str | None, bool], ...]
+type Signature = tuple[tuple[str, str, str | None, bool, str], ...]
+
+# Keyed, so that what a run is remembered by is not a plain hash of a credential. It lives only in
+# this process and is never written or shown.
+_KEY: Final = secrets.token_bytes(32)
+
+
+def _digest(*parts: str) -> str:
+    mac = hmac.new(_KEY, digestmod=hashlib.sha256)
+    for part in parts:
+        mac.update(part.encode("utf-8", "surrogatepass"))
+        mac.update(b"\0")
+    return mac.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -165,6 +180,7 @@ class StateBoard:
         cache_seconds: float = CACHE_SECONDS,
         wait_seconds: float = WAIT_SECONDS,
         tools: Callable[[], Tools] = Tools,
+        held: Callable[[], Mapping[str, frozenset[str]]] = dict,
     ) -> None:
         self._instances = instances
         self._kinds = kinds
@@ -176,13 +192,30 @@ class StateBoard:
         self._wait = wait_seconds
         # The tool allowlist, for the setup notes (#479).
         self._tools = tools
+        # The values each instance holds now, whatever their source, to tell a changed credential.
+        self._held = held
         self._run: _Run | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def _signature(
-        self, instances: Sequence[Instance]
-    ) -> tuple[tuple[str, str, str | None, bool], ...]:
-        return tuple((i.name, i.kind, i.url, i.enabled) for i in instances)
+    def _signature(self, instances: Sequence[Instance]) -> Signature:
+        """What a run was made for: an instance's name, kind, address and switch, and a keyed
+        digest of everything else a probe reads: its options, where each credential part comes
+        from (a variable, a file and its key) and the values it holds now. A change of any of them
+        asks anew; none of it is kept in the clear."""
+        held = self._held()
+        return tuple(
+            (
+                i.name,
+                i.kind,
+                i.url,
+                i.enabled,
+                _digest(
+                    i.model_dump_json(exclude={"name", "kind", "url", "enabled"}),
+                    *sorted(held.get(i.name, frozenset())),
+                ),
+            )
+            for i in instances
+        )
 
     def _wanted(self, refresh: bool, instances: Sequence[Instance]) -> bool:
         """Whether this ask begins a run."""

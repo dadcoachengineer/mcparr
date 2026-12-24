@@ -1,5 +1,5 @@
-"""The Settings, Masking page's data (#333, step 4): which kinds of value each service shows the
-assistant, and the log of changes to that.
+"""The masking half of the Tools and Masking page's data (#333, step 4): which kinds of value each
+service shows the assistant, and the log of changes to that.
 
 The page reads and writes the ``masking`` section of ``config.yaml`` through the same checked,
 atomic writer as the other pages. A change applies when it is saved, with no password: the session

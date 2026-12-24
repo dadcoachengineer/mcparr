@@ -1620,3 +1620,8 @@ button.danger {
   color: var(--muted);
   font-size: 13px;
 }
+
+.state-old {
+  color: var(--muted);
+  font-weight: 400;
+}

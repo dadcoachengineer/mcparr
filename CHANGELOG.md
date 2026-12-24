@@ -12,7 +12,15 @@ heading to the next, as the notes of that version's GitHub Release.
   General links to it. Making one opens a dialog that takes you to a connected assistant: the token
   once, a choice of client (Claude Code, Codex, Open WebUI and others) with its setup and the token,
   recommended instructions for the assistant's prompt, and a line when the first call comes in.
-  Status is part of Home, and its old address opens Home.
+  Status is part of Home, and its old address opens Home. The token dialog asks before Back, a
+  link, a reload or closing the tab ends it while the token is neither copied nor marked as saved,
+  and says so if another session makes a newer token. The setup texts quote the address for a
+  shell and for TOML, and Codex's has two blocks (the `export` line, the config file). Open WebUI's
+  steps follow its current documentation.
+  Home never says "fine" for what it does not know: an app that has not answered this run is
+  shown as checking (with its old result marked as old), and after the last try as not having
+  answered in time; the Warnings figure says "Checking" until every app and MCParr's own status
+  are in.
 - **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
   `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
   version, and a search box from 12 instances on. Home and Instances read one kept answer

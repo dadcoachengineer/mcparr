@@ -83,8 +83,8 @@ page, you choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 
-- **Claude Code, over HTTP.** In Settings, General, switch on the HTTP transport and make a bearer
-  token (it is shown once). Then:
+- **Claude Code, over HTTP.** Switch on the HTTP transport in Settings, General, then make a
+  bearer token on Home (it is shown once). Then:
 
   ```sh
   claude mcp add --transport http mcparr http://localhost:9797/mcp \

@@ -482,6 +482,7 @@ def web_state(
             service.state_context,
             masking=service.state_masking,
             tools=lambda: service.runtime.config.tools,
+            held=lambda: service.runtime.held_by_instance,
         ),
     )
 

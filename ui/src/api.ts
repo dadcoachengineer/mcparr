@@ -193,7 +193,9 @@ export type StateName =
   | "not_confirmed"
   | "disabled"
   | "files"
-  | "checking";
+  | "checking"
+  // Made by the page, not the server: it asked until the last try and the app had not answered.
+  | "late";
 
 export interface StateRow {
   instance: string;
@@ -211,6 +213,9 @@ export interface StateRow {
   ms: number | null;
   // What the app reports about itself, counted in full; null where it keeps no list or is not ok.
   reports: { read: boolean; errors: number; warnings: number } | null;
+  // Set by the page for an app that has not answered this run: what the last run said, and when.
+  // It is shown as old and never counted as an answer.
+  before?: { state: StateName; at: number | null };
 }
 
 // A warning an app gives of itself (#450): the app it is about, a short name for the check, and
@@ -249,7 +254,7 @@ export function states(refresh: boolean): Promise<States> {
 
 export interface HomeData {
   error?: string;
-  mcp?: { path: string; enabled: boolean; token_set: boolean };
+  mcp?: { path: string; enabled: boolean; token_set: boolean; token_tag?: string | null };
   activity: {
     calls_24h: number;
     failed_24h: number;
@@ -570,8 +575,8 @@ export function saveGeneralSettings(
   return request<GeneralSettings>("PUT", "settings/general", { revision, server });
 }
 
-export function newBearerToken(): Promise<{ token: string }> {
-  return request<{ token: string }>("POST", "settings/token", {});
+export function newBearerToken(): Promise<{ token: string; tag?: string }> {
+  return request<{ token: string; tag?: string }>("POST", "settings/token", {});
 }
 
 // Every other session ends; this one goes on with a new session id and CSRF token.

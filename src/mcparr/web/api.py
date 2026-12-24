@@ -786,7 +786,10 @@ async def _new_token(request: Request, state: WebState) -> Response:
         return _instance_error(error)
     _log.info("a new bearer token was created for the HTTP transport")
     # Shown this once; only its hash is kept.
-    return JSONResponse({"token": token}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        {"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _change_login(request: Request, state: WebState) -> Response:

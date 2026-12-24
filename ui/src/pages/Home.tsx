@@ -83,6 +83,7 @@ const SENTENCE: Partial<Record<StateRow["state"], string>> = {
   refused: "It refused the login or the key.",
   error: "It answered, but not in a way MCParr can use.",
   not_confirmed: "Nothing is sent to it until its address is confirmed.",
+  late: "It did not answer in time. Refresh asks again.",
 };
 
 // Each app shows its first few warnings, then one line for the rest, so one noisy app (40 of them)
@@ -189,7 +190,7 @@ function concerns(
     if (sentence !== undefined) {
       found.push({
         key: `state:${row.instance}`,
-        severity: row.state === "not_confirmed" ? "warning" : "error",
+        severity: row.state === "not_confirmed" || row.state === "late" ? "warning" : "error",
         app: row.instance,
         check: stateWord(row.state).toLowerCase(),
         message: row.detail !== null ? `${sentence} ${row.detail}` : sentence,
@@ -260,6 +261,8 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
                 data={data}
                 concerns={list}
                 onAttention={() => attention.current?.focus()}
+                status={status}
+                statusError={statusError}
               />
               {list.length > 0 && <Attention ref={attention} list={list} />}
               <AppsTable rows={rows} asked={asked} busy={states.busy} checkedAt={states.answer?.checked_at ?? null} />
@@ -297,17 +300,24 @@ function Figures({
   data,
   concerns: list,
   onAttention,
+  status,
+  statusError,
 }: {
   rows: StateRow[];
   asked: boolean;
   data: HomeData | null;
   concerns: Concern[];
   onAttention: () => void;
+  status: SystemStatus | null;
+  statusError: string | null;
 }): ReactNode {
   const probed = rows.filter((row) => row.state !== "disabled");
   const answering = probed.filter((row) => row.state === "ok" || row.state === "files");
   const checking = rows.some((row) => row.state === "checking");
   const silent = probed.length - answering.length;
+  // Nothing is "fine" while it is not known: the warnings of the apps are not all in, or MCParr's
+  // own messages (the system status) have not come.
+  const waiting = !asked || checking || status === null;
   // What the apps report about themselves, counted in full (not the rows listed), and MCParr's own
   // messages. An app that cannot be reached is in the first tile already, so not here.
   let errors = 0;
@@ -353,9 +363,15 @@ function Figures({
     {
       id: "warnings",
       label: "Warnings",
-      value: asked ? String(reported) : "…",
-      line: warningParts.length === 0 ? "Nothing to look at" : warningParts.join(", "),
-      attention: reported > 0 || unread > 0,
+      value: waiting ? "…" : String(reported),
+      line: waiting
+        ? status === null && statusError !== null && asked && !checking
+          ? "MCParr's own messages could not be read"
+          : "Checking"
+        : warningParts.length === 0
+          ? "Nothing to look at"
+          : warningParts.join(", "),
+      attention: !waiting && (reported > 0 || unread > 0),
       onClick: list.some((c) => c.setup !== true) ? onAttention : undefined,
     },
     {
@@ -423,7 +439,7 @@ function Attention({
   const heading = useId();
   return (
     <section className="card attention" aria-labelledby={heading} ref={ref} tabIndex={-1}>
-      <h2 id={heading}>{list.some((c) => c.setup !== true) ? "Needs attention" : "Setup notes"}</h2>
+      <h2 id={heading}>{list.some((c) => c.setup !== true) ? "Needs attention" : "What is missing"}</h2>
       <div className="attention-scroll" tabIndex={0} role="group" aria-label="The list of what needs attention">
       <table className="table concerns">
         <thead>
@@ -541,7 +557,7 @@ function AppsTable({
                   {row.ms !== null ? <span className={row.ms >= 2000 ? "slow" : ""}>{row.ms} ms</span> : ""}
                 </td>
                 <td data-label="State">
-                  <StateLabel state={row.state} reports={row.reports} />
+                  <StateLabel state={row.state} reports={row.reports} before={row.before} />
                 </td>
               </tr>
             ))}

@@ -48,7 +48,12 @@ since and data directory, so Status is gone from the sidebar.
   (#479) is listed last, labeled *Setup*, with the sentence `stack_health` gives (`incomplete`)
   and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
   does not count it, the app stays *Working*, and when it is all there is, the page reads as fine
-  and the section is called *Setup notes*.
+  and the section is called *What is missing*.
+- **Nothing is called fine that is not known.** An app that has not answered this run is never
+  counted as answering: its row says *Checking*, with its old result beside it as old and how long
+  ago, and after the last try (20 asks, 1.5 seconds apart) *Didn't answer in time*, which counts
+  with the apps that do not answer. The first two figures say *Checking* until every app has
+  answered and MCParr's own status has come.
 - **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
   app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login
   refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
@@ -58,13 +63,17 @@ since and data directory, so Status is gone from the sidebar.
   all the way to a connected assistant:
   1. The token is shown once, with a copy button and the sentence that it is not shown again.
      Closing the dialog (Escape, the close button or Done) asks first if the token was neither
-     copied nor marked as saved. When a token is set, the first step says that replacing it ends
+     copied nor marked as saved, and so do Back, a link to another page, a reload and closing the
+     tab. If another session makes a newer token meanwhile, the dialog says that this one no longer
+     works (the page compares the first characters of the token's hash, `token_tag`). When a token
+     is set, the first step says that replacing it ends
      the old one.
   2. "Which client do you use?" offers Claude Code, Codex, Open WebUI, another client and Claude
      Desktop on the same machine, and shows the setup for the choice with the address filled in
      and the token in it, to copy in one go. ChatGPT and the connectors of Claude on the web or in
      Claude Desktop get one sentence instead of a command: they connect from the provider's
-     servers, which cannot reach an address on a home network.
+     servers, which cannot reach an address on a home network, so they do not work with MCParr on a
+     home network with a token.
   3. "Recommended instructions" is a short text for the client's system or project prompt, folded.
      MCParr sends the main points to a client by itself when it connects. The text is kept in one
      place (`web/assistant.py`), and a test checks that every tool it names exists.
@@ -77,8 +86,11 @@ since and data directory, so Status is gone from the sidebar.
   are those of the README. Codex's are from its own documentation, which has the server's address
   in `config.toml` and the token in an environment variable
   ([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Open WebUI's
-  are the steps of its documentation: Admin Settings, External Tools, a server of the type MCP
-  (Streamable HTTP) ([Open WebUI MCP documentation](https://docs.openwebui.com/features/extensibility/mcp)).
+  are the steps of its documentation: Settings, Integrations, the + beside Connectors under Tools,
+  a connection of the type MCP (Streamable HTTP) with the Bearer auth and the token as its key
+  ([Open WebUI MCP documentation](https://docs.openwebui.com/features/tools/mcp)). The addresses
+  in the commands are quoted for a shell, and the one in Codex's file for TOML; Codex's setup is
+  two blocks, the `export` line and the config file.
   Its documentation names OAuth 2.1 for authentication and does not say that Bearer is offered, so
   check the Auth choices in your version.
 - **What was it asked lately** counts the calls and failed calls of the last 24 hours, names the

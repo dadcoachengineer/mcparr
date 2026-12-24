@@ -146,3 +146,85 @@ async def test_a_setup_note_comes_from_the_configuration_and_changes_no_state_or
     assert "cannot be used until" in note["message"]
     off = await read_setup(Tools(overrides={"docker_logs": ToolDefault.DISABLED}))
     assert off["setup"] == []
+
+
+async def test_the_apps_are_asked_at_once_not_one_after_another() -> None:
+    """Each answer waits for the other app's request to have begun, so a run that goes one app
+    after another never finishes."""
+    began = {"tv": anyio.Event(), "movies": anyio.Event()}
+
+    def meeting(me: str, other: str) -> Callable[..., Any]:
+        async def answer(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/system/status"):
+                began[me].set()
+                await began[other].wait()
+                return httpx.Response(200, json=STATUS)
+            return httpx.Response(200, json=[])
+
+        return answer
+
+    states, _ = board({"tv": meeting("tv", "movies"), "movies": meeting("movies", "tv")})
+    with anyio.fail_after(5):
+        answer = await states.read()
+    assert [row["state"] for row in answer["instances"]] == ["ok", "ok"]
+
+
+async def test_an_apps_text_is_read_under_the_masking_the_stack_tool_reads_under() -> None:
+    from contextlib import AbstractContextManager, contextmanager
+
+    entered: list[str] = []
+
+    @contextmanager
+    def masking() -> Any:
+        entered.append("in")
+        yield
+        entered.append("out")
+
+    def make() -> AbstractContextManager[object]:
+        return masking()
+
+    context = Context({"tv": KINDS["sonarr"]}, {"tv": app([check("warning", "x")])})
+    instances = [
+        Instance(
+            kind="sonarr", name="tv", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+        )
+    ]
+    states = StateBoard(lambda: instances, KINDS, lambda: context, masking=make)
+    await states.read()
+    assert entered == ["in", "out"]
+
+
+async def test_a_detail_is_masked_like_any_text_MCParr_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def probed(*_: Any, **__: Any) -> stack.ProbeResult:
+        return stack.ProbeResult("error", detail="login as ann@example.com at 192.0.2.7 failed")
+
+    monkeypatch.setattr("mcparr.web.states.probe_instance", probed)
+    states, _ = board({"tv": app([])})
+    answer = await states.read()
+    detail = answer["instances"][0]["detail"]
+    assert detail is not None
+    assert "ann@example.com" not in detail
+    assert "192.0.2.7" not in detail
+
+
+async def test_a_changed_option_credential_source_or_held_value_asks_anew() -> None:
+    held: dict[str, frozenset[str]] = {"tv": frozenset({"first-secret"})}
+    base = Instance(
+        kind="sonarr", name="tv", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+    )
+    current = [base]
+    states = StateBoard(lambda: current, KINDS, lambda: Context({}, {}), held=lambda: held)
+    before = states._signature(current)
+    assert states._signature([base.model_copy()]) == before
+    changed = {
+        "option": base.model_copy(update={"options": {"folder": "/example/a"}}),
+        "source": base.model_copy(update={"credential": {"api_key": EnvReference(env="OTHER")}}),
+    }
+    for name, instance in changed.items():
+        assert states._signature([instance]) != before, name
+    held["tv"] = frozenset({"second-secret"})
+    assert states._signature([base]) != before
+    # Nothing in it is a credential, or a plain hash of one.
+    assert "second-secret" not in repr(states._signature([base]))

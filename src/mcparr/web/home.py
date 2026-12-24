@@ -69,6 +69,9 @@ def home_view(
             "path": f"{config.server.url_base}/mcp",
             "enabled": config.server.http_transport.enabled,
             "token_set": ws.credentials.mcp_token_sha256 is not None,
+            # The first characters of the token's hash: enough for a page to tell that another
+            # session made a newer token, nothing a token could be found from.
+            "token_tag": (ws.credentials.mcp_token_sha256 or "")[:8] or None,
         },
         "activity": activity_view(db, moment),
         "tools": {"on": on, "total": len(specs)},

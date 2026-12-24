@@ -218,6 +218,10 @@ async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
     assert credentials.mcp_token_matches(new)
     assert not credentials.mcp_token_matches(old)
     assert listed["token_set"] is True
+    # A page can tell that a newer token was made (its tag differs), and no token follows from it.
+    assert first.json()["tag"] != second.json()["tag"]
+    assert credentials.mcp_token_sha256 is not None
+    assert credentials.mcp_token_sha256.startswith(second.json()["tag"])
     assert new not in str(listed)
     assert new not in (site.data_dir / "credentials.json").read_text()
 

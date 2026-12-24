@@ -194,7 +194,12 @@ async def test_home_counts_the_last_day_and_names_the_failures(tmp_path: Path) -
         ("unreachable", "assistant-b"),
         ("refused", "assistant-c"),
     ]
-    assert body["mcp"] == {"path": "/mcp", "enabled": False, "token_set": False}
+    assert body["mcp"] == {
+        "path": "/mcp",
+        "enabled": False,
+        "token_set": False,
+        "token_tag": None,
+    }
     assert body["tools"]["on"] >= 1
     assert body["masking"] == []
 
@@ -216,3 +221,23 @@ def test_the_recommended_instructions_name_only_tools_that_exist() -> None:
     mentioned = set(re.findall(r"`([a-z0-9_]+)`", RECOMMENDED_INSTRUCTIONS))
     assert mentioned, "the text names a tool to start with"
     assert mentioned <= names
+
+
+async def test_the_route_asks_anew_for_refresh_and_not_without_it(tmp_path: Path) -> None:
+    stack = Stack(tmp_path, Net(ok))
+    web = web_state(stack.service, stack.db, tmp_path, Health(), KINDS, stack.env)
+    auth.create_admin(stack.db, tmp_path, "admin", PASSWORD)
+    origin = "http://localhost:9797"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=build_api(web)),
+        base_url=origin,
+        headers={"origin": origin},
+    ) as client:
+        await client.post("/api/v1/login", json={"username": "admin", "password": PASSWORD})
+        await client.get("/api/v1/states")
+        await client.get("/api/v1/states")
+        assert stack.net.paths.count(VERSION) == 1
+        await client.get("/api/v1/states?refresh=1")
+        assert stack.net.paths.count(VERSION) == 2
+        await client.get("/api/v1/states?refresh=0")
+        assert stack.net.paths.count(VERSION) == 2
