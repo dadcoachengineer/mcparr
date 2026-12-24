@@ -812,14 +812,12 @@ async def test_an_emby_transcode_names_its_reasons_or_none() -> None:
         **SESSION,
         "PlayState": {"PositionTicks": 6_000_000_000, "IsPaused": False, "PlayMethod": "Transcode"},
     }
-    for sent, shown in (
-        (["VideoCodecNotSupported", "SubtitleCodecNotSupported"], None),
-        ([], []),
-        (["not a name", 5], []),
-    ):
+    two = ["VideoCodecNotSupported", "SubtitleCodecNotSupported"]
+    for sent, expected in ((two, two), ([], []), (["not a name", 5], None), ("x", None)):
         entry = {**transcode, "TranscodingInfo": {"TranscodeReasons": sent}}
         output, _ = await call(EMBY, "emby_sessions", answers(**{"/emby/Sessions": [entry]}))
         assert isinstance(output, mb.Sessions)
         [session] = output.sessions
         assert session.transcoding
-        assert session.transcode_reasons == (sent if shown is None else shown)
+        assert session.transcode_reasons == expected
+        assert ("transcoding: no reason given" in output.text()) == (expected == [])
