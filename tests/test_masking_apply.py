@@ -24,7 +24,7 @@ from mcparr.safety import shown
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolOutput
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
 
 KEY = "Zq9-fake-key-0000"
 PIECES = {"address": "192.0.2.50", "email": "amy@example.com", "user_name": "jsmith"}

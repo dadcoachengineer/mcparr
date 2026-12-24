@@ -21,7 +21,7 @@ import anyio.to_thread
 import httpx
 from pydantic import BeforeValidator, Field, field_validator
 
-from mcparr import download_code, person_code
+from mcparr import download_code, left_out, person_code
 from mcparr.kinds.base import clean_version
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
@@ -257,6 +257,7 @@ async def read_each(
     within: str | None = None,
     keep: Collection[str] = (),
     kept: dict[str, Any] | None = None,
+    rows: Collection[str] = (),
 ) -> None:
     """Send one request whose answer is a JSON array (with ``within``, the member of an object
     that holds it), and pass each element to ``on_element`` as it arrives, keeping none of them
@@ -264,7 +265,14 @@ async def read_each(
     client = context.client(instance)
     try:
         await client.send_each(
-            rule, on_element, path=path, query=query, within=within, keep=keep, kept=kept
+            rule,
+            on_element,
+            path=path,
+            query=query,
+            within=within,
+            keep=keep,
+            kept=kept,
+            rows=rows,
         )
     finally:
         await client.aclose()
@@ -274,6 +282,39 @@ def unexpected(kind: str, instance: str) -> ToolError:
     return UnexpectedAnswer(
         f"{kind} instance {instance!r}: the answer is not in the expected shape"
     )
+
+
+def read_rows(value: object, kind: str, instance: str, *keys: str) -> list[dict[str, Any]]:
+    """The rows of a list the app answers: the objects that hold at least one of ``keys``, the
+    key or keys every row of that app has (#540). A row that is not an object, or has none of
+    them, is left out and counted, and the result says how many (:mod:`mcparr.left_out`). A list
+    of which no row can be read is not in the expected shape: never an empty list, which would
+    say that the app has nothing. With no ``keys`` any object is a row (a list whose rows have no
+    one key in common, Tracearr's). A list the app sends empty is an empty list."""
+    found = as_list(value, kind, instance)
+    rows = [r for r in found if isinstance(r, dict) and (not keys or any(key in r for key in keys))]
+    if found and not rows:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(rows))
+    return rows
+
+
+def read_keyed(value: object, kind: str, instance: str, *keys: str) -> dict[str, dict[str, Any]]:
+    """The members of an object the app keys by id (Tdarr's nodes, Deluge's torrents): those that
+    are objects holding at least one of ``keys``, by their key. As :func:`read_rows`: others are
+    left out and counted, and an object of which no member can be read is not in the expected
+    shape. An empty object stays empty."""
+    found = as_dict(value, kind, instance)
+    kept = {k: v for k, v in found.items() if isinstance(v, dict) and any(key in v for key in keys)}
+    if found and not kept:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(kept))
+    return kept
+
+
+def read_members(value: object, kind: str, instance: str, *keys: str) -> list[dict[str, Any]]:
+    """:func:`read_keyed`, as the list of its members."""
+    return list(read_keyed(value, kind, instance, *keys).values())
 
 
 def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:
@@ -316,9 +357,11 @@ def as_list(value: object, kind: str, instance: str) -> list[Any]:
 def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any]], int]:
     """The records and total of a Servarr-style page (``records`` and ``totalRecords``)."""
     page = as_dict(value, kind, instance)
-    items = [
-        item for item in as_list(page.get("records"), kind, instance) if isinstance(item, dict)
-    ]
+    found = as_list(page.get("records"), kind, instance)
+    items = [item for item in found if isinstance(item, dict)]
+    if found and not items:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(items))
     total = whole(page.get("totalRecords"))
     return items, max(total if total is not None else 0, len(items))
 
