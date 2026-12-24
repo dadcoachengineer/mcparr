@@ -14,6 +14,11 @@ heading to the next, as the notes of that version's GitHub Release.
   its last health checks, at the same time as its status request; the Test button sends no more
   than before. An app whose list can't be read keeps its state, and the answer says its warnings
   were not read.
+- **`kuma_status` says what a down push monitor means
+  ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
+  problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
+  says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
+  tools, which hold the cause. A group is down because a monitor in it is.
 
 ## 0.5.0
 
