@@ -10,13 +10,17 @@ from pydantic import ValidationError
 
 from mcparr.kinds.servarr import (
     MAX_OFFSET,
+    MAX_SCAN,
+    SCAN_PAGE,
     Newest,
     OffsetInput,
     SinceInput,
+    filtered_window,
     moment,
     read_window,
     shown_range,
 )
+from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
 
@@ -135,3 +139,54 @@ def test_the_range_line_names_the_items_only_past_the_first_page() -> None:
     assert shown_range(10, 0) == ""
     assert shown_range(0, 50) == ""
     assert shown_range(10, 50) == " (items 51 to 60)"
+
+
+class Big:
+    """``count`` records, ids 1 to ``count``, paged by a fetch that notes each request."""
+
+    def __init__(self, count: int, *, repeat: bool = False) -> None:
+        self.records = [{"id": n, "even": n % 2 == 0} for n in range(1, count + 1)]
+        self.repeat = repeat
+        self.asked: list[tuple[int, int]] = []
+
+    async def fetch(self, page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        self.asked.append((page, size))
+        chunk = self.records[(page - 1) * size : page * size]
+        if self.repeat and page == 2:
+            chunk = [self.records[size - 1], *chunk]  # the last record of page 1 moved down
+        return chunk, len(self.records)
+
+
+async def test_a_filter_reads_every_page_and_pages_over_what_it_keeps() -> None:
+    big = Big(1_200)
+    items, total = await filtered_window(big.fetch, lambda r: bool(r["even"]), 0, 5)
+    assert [r["id"] for r in items] == [2, 4, 6, 8, 10]
+    assert total == 600
+    assert big.asked == [(1, SCAN_PAGE), (2, SCAN_PAGE), (3, SCAN_PAGE)]
+    later, same = await filtered_window(Big(1_200).fetch, lambda r: bool(r["even"]), 595, 50)
+    assert [r["id"] for r in later] == [1192, 1194, 1196, 1198, 1200]
+    assert same == 600
+
+
+async def test_a_record_that_moves_between_pages_is_counted_once() -> None:
+    items, total = await filtered_window(Big(700, repeat=True).fetch, lambda r: True, 495, 10)
+    assert total == 700
+    assert [r["id"] for r in items] == list(range(496, 506))
+
+
+async def test_a_filter_on_a_list_of_one_page_asks_once() -> None:
+    big = Big(30)
+    items, total = await filtered_window(big.fetch, lambda r: r["id"] == 7, 0, 10)
+    assert ([r["id"] for r in items], total) == ([7], 1)
+    assert len(big.asked) == 1
+
+
+async def test_a_list_too_long_to_read_whole_is_refused_after_one_request() -> None:
+    big = Big(MAX_SCAN + 1)
+    with pytest.raises(ToolError, match="too many to filter"):
+        await filtered_window(big.fetch, lambda r: True, 0, 10)
+    assert len(big.asked) == 1
+    items, total = await filtered_window(
+        Big(MAX_SCAN).fetch, lambda r: r["id"] > MAX_SCAN - 3, 0, 9
+    )
+    assert (len(items), total) == (3, 3)

@@ -30,10 +30,12 @@ from mcparr.kinds.common import (
 )
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import Scalar
-from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput
 
 MAX_STATUS_MESSAGES: Final = 5
 MAX_OFFSET: Final = 10_000
+MAX_SCAN: Final = 10_000
+SCAN_PAGE: Final = 500
 
 
 class NoOptions(BaseModel):
@@ -195,6 +197,41 @@ async def read_window(
         more, total = await fetch(index + 2, limit)
         items = [*items, *more]
     return items[skip : skip + limit], total
+
+
+async def filtered_window(
+    fetch: Callable[[int, int], Awaitable[Page]],
+    keep: Callable[[dict[str, Any]], bool],
+    offset: int,
+    limit: int,
+) -> Page:
+    """``limit`` records from ``offset`` among those of a paged list that ``keep`` accepts, and how
+    many it accepts, for a list the app can not filter itself. The whole list is read, in pages of
+    :data:`SCAN_PAGE`, so one of more than :data:`MAX_SCAN` records is refused. A record seen on
+    two pages (a list whose order moved between two requests) counts once, by its ``id``."""
+    items, total = await fetch(1, SCAN_PAGE)
+    if total > MAX_SCAN:
+        raise ToolError(
+            f"{total} records are too many to filter (at most {MAX_SCAN}): "
+            "read it by offset, with no filter"
+        )
+    matched: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    page = 1
+    while True:
+        for record in items:
+            identifier = record.get("id")
+            if isinstance(identifier, int) and not isinstance(identifier, bool):
+                if identifier in seen:
+                    continue
+                seen.add(identifier)
+            if keep(record):
+                matched.append(record)
+        if len(items) < SCAN_PAGE or page * SCAN_PAGE >= total:
+            break
+        page += 1
+        items, _ = await fetch(page, SCAN_PAGE)
+    return matched[offset : offset + limit], len(matched)
 
 
 async def stream_list(
