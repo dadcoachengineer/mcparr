@@ -1402,17 +1402,22 @@ async def test_every_lease_is_given_back_after_a_login_whichever_way_it_ends(
     assert lease_rows(tmp_path) == 0
     await accepted(fleet, "a")  # accepted: the app's alone
     assert lease_rows(tmp_path) == 0
-    fleet.rejecting.add("192.0.2.12")
-    await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
-    assert lease_rows(tmp_path) == 0
-    fleet.rejecting.clear()
+    # A login that does not answer, from another process: it holds its leases while it waits (the
+    # test reaches that login before it moves the clock) and gives them back when it times out.
     other = Fleet(tmp_path, like=fleet)
     fleet.hung.add("192.0.2.13")
+    got: dict[str, str] = {}
     with loop_clock() as clock:
         async with anyio.create_task_group() as tg:
-            tg.start_soon(one_call, other.client("c", APPS["c"]), {}, "c")
-            await settle(fleet)
+            tg.start_soon(one_call, other.client("c", APPS["c"]), got, "c")
+            await settle(fleet, "192.0.2.13")
+            assert lease_rows(tmp_path) > 0
             await clock.forward(Fleet.HANG)  # no answer
+    assert got["c"].startswith("timed out")
+    assert lease_rows(tmp_path) == 0
+    fleet.hung.clear()
+    fleet.rejecting.add("192.0.2.12")
+    await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
     assert lease_rows(tmp_path) == 0
 
 
