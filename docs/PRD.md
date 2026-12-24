@@ -181,7 +181,8 @@ Each must be proven by a test.
   value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
   user name or IP address either. A result from a service that shows more than its defaults opens
   with `Kinds shown: ...`, and Activity records the same list; Activity, the application log and
-  the log export mask every kind always. A masked tracker or indexer name, display name or path is
+  the log export always hide credentials, addresses, email addresses and user names, whatever a
+  setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
   hidden in its field and wherever else the same result holds it. A tool that reads several
   services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
   do. Structured results are projected by allowlist. A log
@@ -264,19 +265,32 @@ Each must be proven by a test.
   a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
-  **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
+  **Numbered markers (#333).** In a result or an error sent over HTTP,
   an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
   `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
   `[REDACTED-NAME-1]`: one number for each value, the same in the structured
-  data, the text and every call until MCParr restarts, and no way back to the value. A credential
+  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  marker. It can learn that two markers are one value, in which order values were first seen in the
+  process, and how many distinct values the process has met. It can also test a guess: a value it
+  puts in a tool argument that comes back in a masked text (a container's name for
+  `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
+  comes back as the number of that value, so it learns whether its guess is the value that was
+  masked. If the numbering fails, the call answers without numbers and logs one warning. Such a call, and any call over HTTP while numbers are off, still makes text from outside that is written like a numbered marker read as text. If a reload cannot clear the table of numbers, numbers stop and Health says so; the next reload tries again with a new table, whose numbers begin again. Near the 256 KiB limit a result over HTTP can hold one item fewer than over stdio, as a number is longer than a plain marker. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
   numbered in a call; a later one keeps the marker it has without numbers. Text from outside that is
   written like a numbered marker is made to read as text (its brackets become parentheses). Over
   stdio, in the log, in Activity and in the log export a marker has no number. The table behind
   the numbers is in memory, keeps at most 4,096 values of a kind, and forgets a value that a
-  credential comes to equal. A value pushed out (someone who can put many distinct addresses
-  into results can do it, 16 new ones a call) gets a new number when it returns, never an old one,
-  so check a number across calls before relying on it. A result with a value past the 16th ends
+  credential comes to equal. A number is never given to a second value, also after a restart or
+  a reload that builds a new table: the highest number of each kind (a count, never a value) is
+  stored with the row of the call, before the client has the result, and the numbers go on from
+  there. A number from before a restart is no longer known to the Lookup page. If the database
+  cannot be written or read, no call fails: the numbers go on in memory, may begin again after the
+  next start, and Health and the Lookup page say so. A database restored from an older backup
+  has lower counts, which MCParr cannot notice: numbers given since the backup can be given
+  again. The counters stop at 999,999,999 of a kind, past which a marker reads without a number.
+  A value pushed out (someone who can put many distinct addresses into results can do it, 16 new
+  ones a call) gets a new number when it returns, never an old one. A result with a value past the 16th ends
   its text with a line that says those have no number.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets

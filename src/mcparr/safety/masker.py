@@ -130,6 +130,7 @@ from mcparr.safety.redact import (
     shows_other,
     stepped,
     unstepped,
+    with_joined_keys,
     with_last_step,
     written_forms,
 )
@@ -1273,35 +1274,11 @@ def _written_over(
     where that can be laid over the text so as to show a character of a run of ``must`` (the
     runs of ``found``, unless given): it is the text with runs replaced, which can be laid over
     it in more than one way too, and stands only if every way hides all that was to be hidden."""
-    for bound in _bounds(found, limit):
-        written = _written(text, found, bound)
-        reach = len(text) if bound is None else bound
-        union = _union(
-            (s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach
-        )
-        certain = _laid(text, written, certain=True, padded=padded) or []
-        if not _not_in(union, _union((s, e) for s, e, _ in certain)):
-            return written
-    return None
-
-
-# Where a cut text that cannot be verified is cut shorter (see ``_bounds``): the log's own only.
-_SHORTER: Final[contextvars.ContextVar[bool]] = contextvars.ContextVar(
-    "mcparr_cut_shorter", default=False
-)
-
-
-def _bounds(found: _Hidden, limit: int | None) -> Iterator[int | None]:
-    """The places a written text may be cut, in turn: at ``limit``; then, for the log (a record is
-    never lost for a cut that cannot be laid over the text one way only, as a piece standing at
-    the cut can stand in two places), where the last run before it starts, and where the first
-    does. A shorter text shows less, never more."""
-    yield limit
-    if limit is None or not _SHORTER.get():
-        return
-    starts = sorted({s for s, _, _ in found if s < limit})
-    yield from dict.fromkeys(reversed(starts[:1] + starts[-1:]))
-    yield 0
+    written = _written(text, found, limit)
+    reach = len(text) if limit is None else limit
+    union = _union((s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach)
+    certain = _laid(text, written, certain=True, padded=padded) or []
+    return written if not _not_in(union, _union((s, e) for s, e, _ in certain)) else None
 
 
 _WORD: Final = re.compile(r"\S+")
@@ -1425,6 +1402,20 @@ def held_masker(held: HeldSecrets | None) -> Masker:
         if found is None:
             found = _HELD_ONLY[held] = Masker(Declared(), held=held)
         return found
+
+
+def held_in(text: str, held: HeldSecrets | None) -> bool:
+    """Whether ``text`` holds a value of ``held``, found as the masker finds one: in any case and
+    in any form of the module's docstring."""
+    return bool(held_masker(held).spans(text))
+
+
+def mask_held(text: str, held: HeldSecrets | None) -> str:
+    """``text`` with each value of ``held`` replaced by the marker, found as the masker finds it,
+    and nothing else changed: for a string that no pass reads, a field that an app fills from a
+    fixed list, which the result's last check still hides a credential in (#333)."""
+    spans = held_masker(held).spans(text)
+    return marked(text, spans, REDACTED) if spans else text
 
 
 def mask_text(
@@ -1576,6 +1567,21 @@ def _mask_found(
     least: int = EDGE_LEAST,
     found: list[bool] | None = None,
 ) -> tuple[str | None, bool]:
+    """:func:`_mask_once`, or that with a joined key read (see
+    :func:`~mcparr.safety.redact.with_joined_keys`)."""
+    return with_joined_keys(
+        line, lambda: _mask_once(line, masker, held, edge, least, found), lambda made: made[0]
+    )
+
+
+def _mask_once(
+    line: str,
+    masker: Masker,
+    held: HeldSecrets | None,
+    edge: Edge | None = None,
+    least: int = EDGE_LEAST,
+    found: list[bool] | None = None,
+) -> tuple[str | None, bool]:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
     and whether one was found (not whether the passes fell back: that is ``found``'s, see
     :func:`_mask_spans`).
@@ -1632,9 +1638,10 @@ def masked_whole(
     fell back to older output with no value found, which the returned answer does not say (the
     log compares with the redactor there).
 
-    With ``log`` main's answer is what :func:`~mcparr.safety.redact.redact_for_log` gave: the
-    redactor under the held values, which has a fallback of its own and gives a text, never the
-    marker alone where main's log did not. The marker alone comes only from the masker."""
+    With ``log`` main's answer is what the log gave: the redactor under the held values (see
+    :func:`~mcparr.safety.redact.holding_for_log`), which has a fallback of its own and gives a
+    text, never the marker alone where main's log did not. The marker alone comes only from the
+    masker."""
     masked, seen = mask_text_found(text, lines=lines, found=found)
     held = current_held()
     # Where the masker found no value the text is masked as main masked it: it finds all that the
@@ -1728,14 +1735,6 @@ def mask_for_log(text: str) -> str:
 
 
 def _for_log(text: str) -> str:
-    token = _SHORTER.set(True)
-    try:
-        return _for_log_cut_shorter(text)
-    finally:
-        _SHORTER.reset(token)
-
-
-def _for_log_cut_shorter(text: str) -> str:
     """:func:`mask_for_log` with the values held, whose are the call's or the process's. Every
     pick is made without the last step and the step is laid over what is left (#379). A record is
     cut once and says so once: the redactor's own notice of a cut is taken off, and the log's

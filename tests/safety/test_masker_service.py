@@ -260,7 +260,9 @@ _SYMBOLS = "S3cr3t&P@ss/word+=2024!"
     [
         # Main hid the whole for what its cut to 64 characters left, and shows a part of it uncut.
         "jsmith2001:db8::15<S3cr3t%2526P%2540ss%252Fword%252B%253D2024%2521<",
-        f"YWRtaW4=>Unauthorized,fake-pass-1111<jsmith%{base64.b64encode(base64.b64encode(b'fake-pass-1111')).decode()}%admin\t",
+        "YWRtaW4=>Unauthorized,fake-pass-1111<jsmith%"
+        + base64.b64encode(base64.b64encode(b"fake-pass-1111")).decode()
+        + "%admin\t",
     ],
 )
 def test_a_label_main_hid_whole_as_cut_is_hidden_whole(text: str) -> None:
@@ -279,6 +281,26 @@ def test_the_step_shows_nothing_beside_a_value_that_it_hid_in_main_s_answer() ->
     )
     held = service_corpus.wide_held()
     assert not shows_other(_error_text(held, text), main_service.error_text(held, text))
+
+
+@pytest.mark.parametrize(
+    ("place", "now"),
+    [
+        ("ZmFrZeKAi2tleS0yMjIyLVh5Wjc4OQ===", "[REDACTED]"),
+        (
+            "45663?movies<b1Ab9AeA9FBBebdb71C75F8=S3CR3T&P@SS/WORD+=2024!: C97E9FA@",
+            "45663?[REDACTED]<[REDACTED] C97E9FA@",
+        ),
+    ],
+)
+def test_the_place_of_an_error_hides_what_main_hid_as_it_redacted_first(
+    place: str, now: str
+) -> None:
+    # Main made the place's label before it removed the held values: what that hides beyond the
+    # other order (a mark that Base64 or a name leaves) stays hidden.
+    with holding(service_corpus.wide_held()):
+        assert service._for_place(place) == now
+        assert service._for_assistant(place) != now
 
 
 def test_a_client_can_not_write_the_sign_for_a_text_that_goes_whole() -> None:
@@ -515,8 +537,9 @@ def test_a_validation_error_is_labelled_by_the_masker() -> None:
 _WHOLE = "userFake%26Key%3c1%3e@example.com"  # main hid this whole, with the key held
 
 
-def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcparr_wrote() -> None:
-    # A held value can be a part of the tool's name (``radarr``): the name is masked as any is.
+def test_an_error_hidden_whole_keeps_the_name_of_its_tool_and_a_cause_mcparr_wrote() -> None:
+    # A held value can be a part of the tool's name (``radarr``): the name is MCParr's constant
+    # and stays (#409), unless a held value stands across its edge.
     held = HeldSecrets(["Fake&Key<1>", "radarr"])
     message = f"radarr_queue: {_WHOLE}"
     assert main_service.error_text(held, message) == REDACTED
@@ -526,12 +549,16 @@ def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcp
         return str(getattr(result.content[0], "text", ""))
 
     # The cause is kept where MCParr wrote it, and the marker stands where text of an app is.
-    assert shown("radarr", None) == f"{REDACTED}_queue: {REDACTED}"
-    assert shown("radarr", "timed out") == f"{REDACTED}_queue: timed out"
+    assert shown("radarr", None) == f"radarr_queue: {REDACTED}"
+    assert shown("radarr", "timed out") == "radarr_queue: timed out"
     # No tool given: main's answer, the marker alone. The kind changes neither name nor cause.
     assert shown("radarr", None, tool=None) == REDACTED
-    assert shown("autobrr", "timed out") == f"{REDACTED}_queue: timed out"
+    assert shown("autobrr", "timed out") == "radarr_queue: timed out"
     assert shown(None, None, tool=None) == REDACTED
+    # A held value across the end of the name: the whole message, name included, is masked.
+    across = HeldSecrets(["queue: userFake", "radarr"])
+    result = service._error_result(message, across, "radarr", tool="radarr_queue", cause="x")
+    assert "queue" not in str(getattr(result.content[0], "text", ""))
 
 
 def _registered_tools() -> list[Any]:

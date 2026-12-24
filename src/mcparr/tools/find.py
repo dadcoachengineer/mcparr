@@ -26,7 +26,8 @@ from pydantic import Field
 from mcparr.kinds import calibreweb, openaudible, plex, radarr, readmeabook, sonarr
 from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
-from mcparr.safety.redact import redact
+from mcparr.safety.masker import mask_text
+from mcparr.safety.redact import REDACTED
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -283,7 +284,7 @@ async def _one(
     except TimeoutError:
         return [], Source(**base, state="timed_out", matches=0, more=False, detail=None)
     except ToolError as error:
-        detail = redact(str(error))
+        detail = mask_text(str(error), lines=True) or REDACTED
         return [], Source(**base, state="error", matches=0, more=False, detail=detail)
     except ServiceError as error:
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"

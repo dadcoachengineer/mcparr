@@ -735,3 +735,51 @@ def test_the_instance_form_offers_the_login_or_the_key() -> None:
         ("password", "Password", True),
         ("api_key", "API key", True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("tracker", "masked"),
+    [
+        ("https://trackuser:fake-pass-9@tracker.example.org/announce", "[REDACTED] uploads"),
+        ("https://trackuser@tracker.example.org/announce", "[REDACTED] uploads"),
+        ("https://tracker.example.org/announce", "TrackUser uploads"),
+        ("https://tu:fake-pass-9@tracker.example.org/announce", "TrackUser uploads"),
+    ],
+)
+async def test_the_user_name_of_a_tracker_url_is_masked_in_a_torrent_s_name(
+    tracker: str, masked: str
+) -> None:
+    # In the tracker field, and in the magnet link's own ``tr=`` (#333, step 4g).
+    from urllib.parse import quote
+
+    only = torrent("TrackUser uploads", tracker=tracker, magnet_uri="magnet:?xt=urn:btih:8c21")
+    magnet = torrent(
+        "TrackUser uploads",
+        tracker="",
+        magnet_uri=f"magnet:?xt=urn:btih:8c21&tr={quote(tracker, safe='')}",
+    )
+    for item in (only, magnet):
+        output, _ = await call(QBITTORRENT, "qbittorrent_torrents", listing([item]))
+        assert isinstance(output, Torrents)
+        assert [t.name for t in output.items] == [
+            f"<<untrusted:qbittorrent.torrent.name>>{masked}<</>>"
+        ]
+
+
+async def test_a_tracker_user_name_is_shown_when_the_setting_shows_it() -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    item = torrent(
+        "TrackUser uploads", tracker="https://trackuser:fake-pass-9@tracker.example.org/announce"
+    )
+    for kinds, text in (
+        (frozenset(), "[REDACTED] uploads"),
+        (frozenset({V.USER_NAME}), "TrackUser uploads"),
+    ):
+        policy = MaskPolicy({"qbittorrent": kinds}, {"qbittorrent": QBITTORRENT.values})
+        with shown.calling(policy, "qbittorrent"):
+            output, _ = await call(QBITTORRENT, "qbittorrent_torrents", listing([item]))
+        assert isinstance(output, Torrents)
+        assert output.items[0].name == f"<<untrusted:qbittorrent.torrent.name>>{text}<</>>", kinds

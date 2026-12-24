@@ -63,7 +63,6 @@ from mcparr.kinds.common import (
     marked,
     number,
     text,
-    use_masker,
     whole,
     word,
 )
@@ -74,7 +73,6 @@ from mcparr.safety.shown import declare, fixed
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
-use_masker(KIND)
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10
@@ -716,8 +714,8 @@ class Sessions(ToolOutput):
     more_sessions: bool
 
     def text(self) -> str:
-        unknown = f", {self.live_unknown} not saying whether live" if self.live_unknown else ""
-        lines = [f"{KIND} {self.instance}: {self.count} sessions ({self.live_count} live{unknown})"]
+        live = f" ({self.live_count} live)" if self.live_count else ""
+        lines = [f"{KIND} {self.instance}: {self.count} sessions{live}"]
         for s in self.sessions:
             progress = "?%" if s.progress_percent is None else f"{s.progress_percent:.0f}%"
             if s.live:

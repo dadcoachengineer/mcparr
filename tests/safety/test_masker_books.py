@@ -1,7 +1,7 @@
 """The books and files group on the shared masker (#333, step 3, PR 4), against the migration bar.
 
 ReadMeABook, Calibre-Web, OpenAudible and qbit_manage return their free text through ``text()``
-alone, so the switch (``use_masker``) is the whole move. Each test compares with main
+alone, so every text of them is masked as the masker masks it. Each test compares with main
 (``2871863``), whose output ``masking_corpus_books.py`` snapshotted for 984 realistic cases under
 four sets of held values, then runs this checkout under three hash seeds:
 
@@ -28,7 +28,7 @@ import pytest
 from kind_harness import FAKE_KEY, call
 
 from mcparr.kinds import calibreweb, openaudible, qbitmanage, readmeabook
-from mcparr.kinds.common import _MASKER_KINDS, text, unfenced
+from mcparr.kinds.common import unfenced
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, shows_other
 from mcparr.service import clean_result
@@ -217,20 +217,6 @@ def test_the_last_check_covers_a_held_key_in_a_path_left_alone() -> None:
     assert held.appears_in(json.dumps(structured))
     cleaned = clean_result(readmeabook.Requests, structured, held)
     assert FAKE_KEY not in json.dumps(cleaned)
-
-
-def test_each_service_is_on_the_masker() -> None:
-    assert set(SERVICES) <= _MASKER_KINDS
-
-
-def test_a_service_off_the_masker_would_show_a_short_password_in_a_word() -> None:
-    """The yardstick for the 4-character rule: the redactor's path, on text the masker hides."""
-    with holding(HeldSecrets(("movies",))):
-        assert text("kuma", "x", "Moviesaurus") == "<<untrusted:kuma.x>>Moviesaurus<</>>"
-        assert (
-            text("readmeabook", "x", "Moviesaurus")
-            == "<<untrusted:readmeabook.x>>[REDACTED]aurus<</>>"
-        )
 
 
 @pytest.mark.parametrize("seed", SEEDS)

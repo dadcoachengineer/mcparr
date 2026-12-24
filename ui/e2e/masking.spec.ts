@@ -50,6 +50,10 @@ test.describe("masking", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator("input[type=password], input[type=checkbox]")).toHaveCount(0);
     await expect(page.getByText("Always masked").first()).toBeVisible();
+    await expect(page.getByText(/always hide passwords, addresses, email addresses/)).toBeVisible();
+    // Every service follows its settings now, so no service waits for them: the sentence that
+    // lists such services is not there.
+    await expect(page.getByText("always use the default masking")).toHaveCount(0);
     // The credential row has no control: its row holds no select, button or input.
     const credentials = page.getByRole("row", { name: /^Credentials/ }).first();
     await expect(credentials.locator("select, button, input")).toHaveCount(0);
@@ -83,6 +87,14 @@ test.describe("masking", () => {
     await expect(page.getByText("Once saved, the assistant will see")).toHaveCount(0);
     await expect(page.getByText("changed", { exact: true })).toBeVisible();
     await expect(page.getByText("shows addresses")).toBeVisible();
+    // The row says it shows more than the default, also after a reload, in one short line.
+    const reminder = page.getByText(
+      "More than the default: the assistant sees IP addresses and host names from qBittorrent.",
+    );
+    await expect(reminder).toBeVisible();
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(reminder).toBeVisible();
+    await expect(page.getByText("More than the default")).toHaveCount(1);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.postData()).not.toContain("password");
 
@@ -99,8 +111,39 @@ test.describe("masking", () => {
     await save.focus();
     await page.keyboard.press("Enter");
     await expect.poll(configText).not.toMatch(/masking/);
+    await expect(page.getByText("More than the default")).toHaveCount(0);
     await expect(log.getByRole("row")).toHaveCount(3);
     expect(sent).toHaveLength(2);
+  });
+
+  test("a save the server could not apply yet says it is saved and not applied", async ({
+    page,
+  }) => {
+    await masking(page);
+    await page.route("**/api/v1/settings/masking", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.fallback();
+        return;
+      }
+      const real = await route.fetch();
+      await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
+    });
+    const notice = page.getByText("Saved, but not applied yet");
+    await expect(notice).toHaveCount(0);
+    const select = page.getByLabel("qBittorrent addresses");
+    await select.focus();
+    await page.keyboard.press("s");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(notice).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("System says why");
+    await expect.poll(configText).toMatch(/address: show/);
+    // The next save that applies takes the notice away.
+    await page.unroute("**/api/v1/settings/masking");
+    await select.focus();
+    await page.keyboard.press("m");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(notice).toHaveCount(0);
+    await expect.poll(configText).not.toMatch(/masking/);
   });
 
   test("the log shows the newest 10 and a button says how many are older", async ({ page }) => {

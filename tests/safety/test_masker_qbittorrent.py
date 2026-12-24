@@ -61,6 +61,10 @@ _SHAPE = (
     "and a digit): an accepted difference, the definition on #333 lists it"
 )
 _FORMS = "a passkey in a form main did not look for (bar 2): other case, percent-encoded, split"
+_USER = (
+    "the user name of a tracker URL, declared as a user_name and masked as a whole word in any "
+    "case (step 4g)"
+)
 _PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
 # Each corpus name ``qbittorrent_torrents`` now returns otherwise than main, with and without held
 # values: what it returns, and why. Every one masks more.
@@ -80,6 +84,11 @@ DIFFERENCES: dict[str, tuple[str, str]] = {
     "Backups fake-password-0000": (f"{_N}Backups [REDACTED]<</>>", _USERINFO),
     "Push fake-token-0000": (f"{_N}Push [REDACTED]<</>>", _PARAM),
     "Long " * 39 + "fake-password-0000 end": (f"{_N}{'Long ' * 39}[REDACTED] end<</>>", _USERINFO),
+    "Watcher heartbeat": (f"{_N}[REDACTED] heartbeat<</>>", _USER),
+    "WATCHER": (f"{_N}[REDACTED]<</>>", _USER),
+    "watcher heartbeat": (f"{_N}[REDACTED] heartbeat<</>>", _USER),
+    "Uploaded by trackuser": (f"{_N}Uploaded by [REDACTED]<</>>", _USER),
+    "TrackUser uploads": (f"{_N}[REDACTED] uploads<</>>", _USER),
     "Show.Name.S01E01.1080p.fake-passkey-0000.mkv": (
         f"{_N}Show.Name.S01E01.1080p.[REDACTED].mkv<</>>",
         _PARAM,

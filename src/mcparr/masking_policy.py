@@ -65,45 +65,26 @@ DEFAULT_SHOWN: Final = frozenset(
 LOCKED: Final = frozenset({ValueKind.CREDENTIAL})
 
 
-@dataclass(frozen=True)
-class KindMasking:
-    """What a service kind offers a setting: the kinds of value it can show, and whether its text
-    goes through the shared masker (only then does a setting reach it)."""
-
-    values: frozenset[ValueKind]
-    on_masker: bool
-
-
 class _Declares(Protocol):
     @property
     def values(self) -> frozenset[ValueKind]: ...
 
 
-# The kinds that pass what they declare to the shared masker (``text(..., declared=...)``): Uptime
-# Kuma, qBittorrent, Nginx Proxy Manager and autobrr (the values of each IRC network). The kinds
-# that moved to it with ``use_masker`` are in ``kinds.common``. Together they are the one record of
-# which kinds a setting reaches.
-DECLARING: Final = frozenset({"kuma", "qbittorrent", "npm", "autobrr"})
+@dataclass(frozen=True)
+class KindMasking:
+    """What a service kind offers a setting: the kinds of value it can show."""
 
-
-def on_masker() -> frozenset[str]:
-    """The kinds whose text goes through the shared masker, the only path a setting reaches."""
-    from mcparr.kinds import common  # here: the kinds import this module
-
-    return DECLARING | frozenset(getattr(common, "_MASKER_KINDS", ()))
+    values: frozenset[ValueKind]
 
 
 def capabilities(kinds: Mapping[str, _Declares]) -> dict[str, KindMasking]:
-    """Each service kind's :class:`KindMasking`, from what the kind declares and the record of
-    which kinds are on the masker."""
-    moved = on_masker()
-    return {name: KindMasking(kind.values, name in moved) for name, kind in kinds.items()}
+    """Each service kind's :class:`KindMasking`, from what the kind declares."""
+    return {name: KindMasking(kind.values) for name, kind in kinds.items()}
 
 
 class Problem(StrEnum):
     STRUCTURE = "structure"  # the section is not a mapping of services, or is far too large
     UNKNOWN = "unknown"  # a service, kind of value or key MCParr has not got
-    NOT_MOVED = "not_moved"  # a service that has not moved to the shared masker
     NOT_HAD = "not_had"  # a kind of value the service does not have
     CREDENTIAL = "credential"  # an entry for the credential
     BAD_VALUE = "bad_value"  # a value that is neither show nor mask
@@ -157,12 +138,12 @@ class Resolved:
 
 
 def _offers(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]:
-    return {name: k.values for name, k in kinds.items() if k.on_masker}
+    return {name: k.values for name, k in kinds.items()}
 
 
 def defaults(kinds: Mapping[str, KindMasking]) -> dict[str, frozenset[ValueKind]]:
     """What each service on the shared masker shows with no entry at all."""
-    return {name: DEFAULT_SHOWN & k.values for name, k in kinds.items() if k.on_masker}
+    return {name: DEFAULT_SHOWN & k.values for name, k in kinds.items()}
 
 
 def resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
@@ -172,9 +153,7 @@ def resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
         return _resolve(raw, kinds)
     except Exception:  # noqa: BLE001 - nothing a person wrote may stop MCParr or widen a policy
         return Resolved(
-            MaskPolicy(
-                {name: frozenset() for name, k in kinds.items() if k.on_masker}, _offers(kinds)
-            ),
+            MaskPolicy({name: frozenset() for name in kinds}, _offers(kinds)),
             (Report(Problem.UNREADABLE, 1),),
         )
 
@@ -188,7 +167,7 @@ def _resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
     if raw is None:
         return Resolved(MaskPolicy(defaults(kinds), _offers(kinds)))
     strictest = Resolved(
-        MaskPolicy({name: frozenset() for name, k in kinds.items() if k.on_masker}, _offers(kinds)),
+        MaskPolicy({name: frozenset() for name in kinds}, _offers(kinds)),
         (Report(Problem.STRUCTURE, 1),),
     )
     if not isinstance(raw, Mapping):
@@ -215,9 +194,6 @@ def _resolve(raw: object, kinds: Mapping[str, KindMasking]) -> Resolved:
         offered = kinds.get(service) if isinstance(service, str) else None
         if offered is None:
             note(Problem.UNKNOWN)
-            continue
-        if not offered.on_masker:
-            note(Problem.NOT_MOVED, service)
             continue
         if not isinstance(entries, Mapping) or len(entries) > MAX_KINDS:
             # Cannot be read: this service shows nothing, descriptive kinds too.
@@ -265,10 +241,6 @@ _LINES: Final = {
     Problem.UNKNOWN: (
         "masking in config.yaml has {count} entries naming a service, a kind of value or a key "
         "MCParr does not have: ignored"
-    ),
-    Problem.NOT_MOVED: (
-        "masking in config.yaml has an entry for a service that has not moved to the shared "
-        "masker ({services}): ignored"
     ),
     Problem.NOT_HAD: (
         "masking in config.yaml has an entry for a kind of value the service does not have "

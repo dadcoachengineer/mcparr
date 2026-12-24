@@ -6,15 +6,17 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import anyio
 import pytest
 import yaml
 
 from mcparr.cli import logged_reload, record_start
 from mcparr.config import KindSchema
-from mcparr.db import MAX_MASKING_ROWS, Database, DatabaseError, MaskingChange, MaskingUpdate
+from mcparr.db import MAX_MASKING_ROWS, Database, DatabaseError, MaskingUpdate
 from mcparr.health import Health, Severity
 from mcparr.masking_audit import NOTE_MEANINGS, MaskingLog
 from mcparr.masking_policy import KindMasking, MaskPolicy, Problem, Report, ValueKind, defaults
@@ -23,9 +25,8 @@ from mcparr.runtime import Runtime, load_runtime, watch_candidates
 
 V = ValueKind
 CAPABLE: Mapping[str, KindMasking] = {
-    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.USER_NAME}), True),
-    "other": KindMasking(frozenset({V.ADDRESS, V.FILE_PATH}), True),
-    "legacy": KindMasking(frozenset({V.ADDRESS}), False),
+    "moved": KindMasking(frozenset({V.ADDRESS, V.EMAIL, V.FILE_PATH, V.USER_NAME})),
+    "other": KindMasking(frozenset({V.ADDRESS, V.FILE_PATH})),
 }
 BASE = defaults(CAPABLE)
 DEFAULT = MaskPolicy(BASE)
@@ -152,30 +153,6 @@ def test_a_file_that_changes_back_and_forth_gives_one_row_for_each_change(
     ]
 
 
-def test_an_entry_for_a_service_not_on_the_masker_is_no_change_until_it_moves(
-    db: Database, log: MaskingLog
-) -> None:
-    # resolve() leaves a service that has not moved out of the policy, so a hand edit for it
-    # changes nothing that is logged.
-    log.record(DEFAULT)
-    log.record(DEFAULT)
-    assert rows(db) == []
-    # A later release moves "legacy": its entry now takes effect, and is logged then.
-    moved = MaskPolicy({**BASE, "legacy": frozenset({V.ADDRESS})})
-    log.record(moved, startup=True)
-    assert rows(db) == [("legacy", "address", "mask", "show", "file", None, "moved,startup")]
-
-
-def test_a_service_that_moves_with_only_defaults_in_the_file_logs_nothing(
-    db: Database, log: MaskingLog
-) -> None:
-    log = MaskingLog(db, {**CAPABLE, "legacy": KindMasking(frozenset({V.FILE_PATH}), True)})
-    log.record(DEFAULT)
-    log.record(MaskPolicy({**BASE, "legacy": frozenset({V.FILE_PATH})}), startup=True)
-    assert rows(db) == []
-    assert db.update_masking(lambda logged: None) is None  # and it is in the snapshot
-
-
 def test_a_section_that_cannot_be_read_logs_every_kind_it_hides_with_a_note(
     db: Database, log: MaskingLog
 ) -> None:
@@ -201,7 +178,7 @@ def test_a_logged_kind_the_service_no_longer_offers_is_no_change_and_no_crash(
     db: Database,
 ) -> None:
     # A release listed display_name for "moved"; a later one does not. The snapshot still names it.
-    earlier = {"moved": KindMasking(CAPABLE["moved"].values | {V.DISPLAY_NAME}, True)}
+    earlier = {"moved": KindMasking(CAPABLE["moved"].values | {V.DISPLAY_NAME})}
     MaskingLog(db, {**CAPABLE, **earlier}).record(
         MaskPolicy({**BASE, "moved": BASE["moved"] | {V.DISPLAY_NAME}})
     )
@@ -449,6 +426,177 @@ def test_a_log_that_cannot_be_written_holds_a_widening_and_serves_a_narrowing(
     assert len(rows(harness.db)) == 2
 
 
+def _widen_and_break(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    harness.log.record(harness.reloader.runtime.policy, startup=True)
+
+    def broken(decide: Callable[[dict[str, list[str]] | None], MaskingUpdate | None]) -> None:
+        raise DatabaseError("database error: OperationalError SQLITE_BUSY")
+
+    monkeypatch.setattr(harness.db, "update_masking", broken)
+    harness.write({"moved": {"address": "show"}})
+
+
+def test_a_widening_that_is_held_back_warns_and_sets_health_once_not_at_every_poll(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _widen_and_break(harness, monkeypatch)
+    sets: list[str] = []
+    real_set = harness.health.set
+
+    def counting_set(key: str, severity: Severity, message: str) -> None:
+        sets.append(message)
+        real_set(key, severity, message)
+
+    monkeypatch.setattr(harness.health, "set", counting_set)
+    with caplog.at_level(logging.WARNING):
+        results = [harness.reloader.check() for _ in range(6)]
+    assert results == [False] * 6
+    assert harness.applied == []
+    assert len(sets) == 1
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+    monkeypatch.undo()
+    assert harness.reloader.check()  # still retried each poll, and served once it is logged
+    assert harness.health.messages() == []
+    assert len(rows(harness.db)) == 1
+
+
+def test_the_same_reason_is_said_again_after_a_policy_was_served(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    working = harness.db.update_masking
+    _widen_and_break(harness, monkeypatch)
+    failing = harness.db.update_masking
+    assert not harness.reloader.check()
+    monkeypatch.setattr(harness.db, "update_masking", working)
+    assert harness.reloader.check()
+    assert harness.health.messages() == []
+    monkeypatch.setattr(harness.db, "update_masking", failing)
+    harness.write({"moved": {"address": "show", "email": "show"}})
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert not harness.reloader.check()
+        assert not harness.reloader.check()
+    assert len(harness.health.messages()) == 1
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+
+def test_a_held_widening_that_fails_for_another_reason_is_said_again(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _widen_and_break(harness, monkeypatch)
+    with caplog.at_level(logging.WARNING):
+        harness.reloader.check()
+
+        def other(decide: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(harness.db, "update_masking", other)
+        harness.reloader.check()
+    assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 2
+
+
+def test_an_apply_that_fails_after_the_log_was_written_is_tried_again_at_the_next_poll(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    harness.log.record(harness.reloader.runtime.policy, startup=True)
+    real = harness.on_change
+    failures = [RuntimeError("boom"), RuntimeError("boom")]
+
+    def flaky(runtime: Runtime) -> None:
+        if failures:
+            raise failures.pop()
+        real(runtime)
+
+    harness.reloader._on_change = flaky
+    harness.write({"moved": {"address": "show"}})
+    with caplog.at_level(logging.WARNING):
+        assert harness.reloader.check() is False
+        assert len(rows(harness.db)) == 1  # logged before it was served
+        assert harness.reloader.check() is False  # the same failure again
+        assert len([r for r in caplog.records if "not applied" in r.getMessage()]) == 2
+        assert len([r for r in caplog.records if "not reloaded" in r.getMessage()]) == 1
+        assert harness.applied == []
+        assert harness.reloader.check()  # the next poll serves it, without a second row
+    assert harness.applied[-1].policy.shown_for("moved") == {V.ADDRESS, V.FILE_PATH}
+    assert len(rows(harness.db)) == 1
+    assert harness.health.messages() == []
+
+
+@pytest.mark.anyio
+async def test_a_reload_loads_and_logs_in_a_worker_thread_and_serves_on_the_loop(
+    harness: Harness,
+) -> None:
+    loop_thread = threading.get_ident()
+    seen: dict[str, int] = {}
+    inner = harness.reloader._audit
+    assert inner is not None
+
+    def audit(runtime: Runtime, unchanged: Callable[[], bool]) -> bool:
+        seen["audit"] = threading.get_ident()
+        return inner(runtime, unchanged)
+
+    real_on_change = harness.on_change
+
+    def on_change(runtime: Runtime) -> None:
+        seen["serve"] = threading.get_ident()
+        real_on_change(runtime)
+
+    harness.reloader._audit = audit
+    harness.reloader._on_change = on_change
+    harness.log.record(harness.reloader.runtime.policy, startup=True)
+    harness.write({"moved": {"address": "show"}})
+    async with anyio.create_task_group() as group:
+        group.start_soon(harness.reloader.run, 0.01)
+        with anyio.fail_after(10):
+            while not harness.applied:
+                await anyio.sleep(0.01)
+        group.cancel_scope.cancel()
+    assert seen["audit"] != loop_thread
+    assert seen["serve"] == loop_thread
+    assert harness.seen_before_apply == [1]  # logged first, then served
+
+
+@pytest.mark.timing
+@pytest.mark.anyio
+async def test_a_locked_database_holds_up_a_widening_but_not_the_requests(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mcparr.db.BUSY_TIMEOUT_MS", 1500)
+    harness.log.record(harness.reloader.runtime.policy, startup=True)
+    lock = sqlite3.connect(harness.db.path, isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")  # another process holds the write lock
+    harness.write({"moved": {"address": "show"}})
+    answered: list[float] = []
+    worst = 0.0
+
+    async def requests() -> None:
+        nonlocal worst
+        last = time.monotonic()
+        while True:
+            await anyio.sleep(0.01)  # a request answered on the loop
+            now = time.monotonic()
+            worst = max(worst, now - last)
+            last = now
+            answered.append(now)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(requests)
+        group.start_soon(harness.reloader.run, 0.01)
+        await anyio.sleep(2.2)  # more than one full wait on the lock
+        assert harness.applied == []  # the widening is held back, not served unlogged
+        assert [m.severity for m in harness.health.messages()] == [Severity.ERROR]
+        lock.execute("ROLLBACK")
+        lock.close()
+        with anyio.fail_after(10):
+            while not harness.applied:
+                await anyio.sleep(0.01)
+        group.cancel_scope.cancel()
+    assert len(answered) > 100
+    assert worst < 0.5  # the loop never waited the 1.5 seconds the lock held the thread
+    assert harness.seen_before_apply == [1]
+    assert len(rows(harness.db)) == 1
+
+
 # --- start --------------------------------------------------------------------------------------
 
 
@@ -501,26 +649,137 @@ def test_a_start_reads_again_if_the_file_changes_while_it_is_logged_and_gives_up
 # --- the cap ------------------------------------------------------------------------------------
 
 
-def test_a_log_that_is_full_stops_storing_rows_but_still_writes_the_lines(
-    db: Database, caplog: pytest.LogCaptureFixture
-) -> None:
-    log = MaskingLog(db, CAPABLE)
-    log.record(DEFAULT)
+def _fill(db: Database, count: int) -> None:
     with sqlite3.connect(db.path) as conn:
         conn.executemany(
             "INSERT INTO masking_changes (time, service, kind, from_state, to_state, source)"
-            " VALUES (1, 'x', 'address', 'mask', 'show', 'file')",
-            [() for _ in range(MAX_MASKING_ROWS - 1)],
+            " VALUES (1, 'old', 'address', 'mask', 'show', 'file')",
+            [() for _ in range(count)],
         )
+
+
+def test_a_full_log_drops_its_oldest_rows_and_keeps_the_newest_change(
+    db: Database, log: MaskingLog, caplog: pytest.LogCaptureFixture
+) -> None:
+    log.record(DEFAULT)
+    _fill(db, MAX_MASKING_ROWS - 1)
     with caplog.at_level(logging.INFO, logger="mcparr.masking"):
-        log.record(policy(moved={V.ADDRESS, V.EMAIL}))
-        log.record(DEFAULT)
+        log.record(policy(moved={V.ADDRESS, V.EMAIL}))  # two rows: one over the limit
+        log.record(DEFAULT)  # two more
     assert len(db.masking_changes(limit=10**6)) == MAX_MASKING_ROWS
-    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
-    assert len(infos) == 4
-    assert caplog.text.count("log is full") == 1
-    stored: MaskingChange = db.masking_changes(limit=1)[0]
-    assert stored.kind == "address"
+    newest = db.masking_changes(limit=4)
+    assert [(c.kind, c.to_state) for c in newest] == [
+        ("email", "mask"),
+        ("address", "mask"),
+        ("email", "show"),
+        ("address", "show"),
+    ]
+    with sqlite3.connect(db.path) as conn:
+        (oldest,) = conn.execute("SELECT MIN(id) FROM masking_changes").fetchone()
+    assert oldest == 4  # 50,003 rows were written, so the first three went
+    assert len([r for r in caplog.records if r.levelno == logging.INFO]) == 4
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def _small_log(db: Database, monkeypatch: pytest.MonkeyPatch, limit: int = 5) -> MaskingLog:
+    monkeypatch.setattr("mcparr.db.MAX_MASKING_ROWS", limit)
+    return MaskingLog(db, CAPABLE, clock=lambda: 1000.0)
+
+
+def _refused(db: Database) -> None:
+    with sqlite3.connect(db.path) as conn:
+        for statement in (
+            "UPDATE masking_changes SET to_state = 'mask'",
+            "DELETE FROM masking_changes",
+            "DELETE FROM masking_changes WHERE id = (SELECT MAX(id) FROM masking_changes)",
+            "DELETE FROM masking_changes WHERE id = (SELECT MIN(id) FROM masking_changes)",
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                conn.execute(statement)
+        assert conn.execute("SELECT 1 FROM meta WHERE key = 'masking_trim_to'").fetchone() is None
+
+
+def test_the_table_still_refuses_update_and_delete_after_it_trimmed(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = _small_log(db, monkeypatch)
+    for step in range(8):
+        log.record(policy(moved={V.ADDRESS}) if step % 2 == 0 else DEFAULT)
+    assert len(rows(db)) == 5
+    _refused(db)
+
+
+def test_an_old_database_whose_trigger_refuses_every_delete_trims_after_opening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "mcparr.db"
+    Database(path)
+    with sqlite3.connect(path) as conn:  # the trigger as the first release made it
+        conn.execute("DROP TRIGGER masking_changes_no_delete")
+        conn.execute(
+            "CREATE TRIGGER masking_changes_no_delete BEFORE DELETE ON masking_changes"
+            " BEGIN SELECT RAISE(ABORT, 'masking_changes is append-only'); END"
+        )
+    db = Database(path)
+    log = _small_log(db, monkeypatch)
+    for step in range(8):
+        log.record(policy(moved={V.ADDRESS}) if step % 2 == 0 else DEFAULT)
+    assert len(rows(db)) == 5
+    _refused(db)
+
+
+_CRASH = """
+import os, sys
+import mcparr.db as db
+db.MAX_MASKING_ROWS = 5
+db._end_trim = lambda conn: os._exit(9)  # dies after the delete, before the commit
+change = db.MaskingChange(1.0, "moved", "address", "mask", "show", "file", None, None)
+database = db.Database(sys.argv[1])
+database.update_masking(lambda logged: db.MaskingUpdate({"moved": ["address"]}, [change] * 3))
+"""
+
+
+def test_a_crash_in_the_middle_of_a_trim_loses_the_whole_write_and_keeps_the_guard(
+    db: Database,
+) -> None:
+    _fill(db, 4)
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _CRASH, str(db.path)], timeout=60, check=False
+    )
+    assert result.returncode == 9
+    assert len(db.masking_changes(limit=100)) == 4  # no row added, none trimmed
+    with sqlite3.connect(db.path) as conn:
+        (policy_row,) = conn.execute("SELECT COUNT(*) FROM masking_snapshot").fetchone()
+    assert policy_row == 0  # the logged policy did not move either
+    _refused(db)
+
+
+_WRITER = """
+import sys
+import mcparr.db as db
+db.MAX_MASKING_ROWS = 20
+who = sys.argv[2]
+database = db.Database(sys.argv[1])
+for step in range(150):
+    change = db.MaskingChange(1.0, who, "address", "mask", "show", "file", None, str(step))
+    database.update_masking(lambda logged: db.MaskingUpdate({"moved": [who, str(step)]}, [change]))
+"""
+
+
+def test_two_processes_writing_keep_the_newest_rows_and_the_guard(db: Database) -> None:
+    procs = [
+        subprocess.Popen([sys.executable, "-I", "-c", _WRITER, str(db.path), who])
+        for who in ("a", "b")
+    ]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0]
+    with sqlite3.connect(db.path) as conn:
+        found = conn.execute("SELECT id, service, note FROM masking_changes ORDER BY id").fetchall()
+    assert len(found) == 20
+    assert [r[0] for r in found] == list(range(281, 301))  # the newest 20 of the 300 writes
+    for who in ("a", "b"):
+        own = [int(note) for _, service, note in found if service == who]
+        assert own == sorted(own)
+    _refused(db)
 
 
 # --- the log export -----------------------------------------------------------------------------
@@ -690,8 +949,7 @@ def test_a_change_a_person_made_on_the_page_has_no_note_about_how_the_file_was_f
 ) -> None:
     log = MaskingLog(db, CAPABLE)
     log.record(policy(moved={V.ADDRESS}), source="web", actor="admin", startup=True)
-    log.record(MaskPolicy({**BASE, "legacy": frozenset({V.ADDRESS})}), source="web", actor="admin")
-    assert [r[6] for r in rows(db)] == [None, None, None]
+    assert [r[6] for r in rows(db)] == [None]
 
 
 def test_every_note_a_row_can_carry_has_a_meaning() -> None:

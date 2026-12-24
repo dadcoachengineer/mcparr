@@ -15,7 +15,7 @@ import {
   type MaskState,
   saveMaskingSettings,
 } from "../api";
-import { ErrorNote, PageToolbar } from "../components/Layout";
+import { ErrorNote, NotAppliedNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
 
 // Settings, Masking (#333): which kinds of value each service shows the assistant. A change applies
@@ -31,7 +31,7 @@ type Draft = Record<string, Record<string, MaskState>>;
 function draftOf(settings: MaskingSettings): Draft {
   return Object.fromEntries(
     settings.services
-      .filter((service) => service.on_masker)
+      .filter((service) => service.has_values)
       .map((service) => [
         service.kind,
         Object.fromEntries(service.values.map((value) => [value.kind, value.current])),
@@ -48,6 +48,7 @@ export function MaskingSettingsPage(): ReactNode {
   const [settings, setSettings] = useState<MaskingSettings | null>(null);
   const [draft, setDraft] = useState<Draft>({});
   const [changes, setChanges] = useState<MaskingChanges | null>(null);
+  const [notApplied, setNotApplied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Set at once, not at the next render: a held Enter repeats faster than a render.
@@ -68,6 +69,7 @@ export function MaskingSettingsPage(): ReactNode {
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
+    setNotApplied(false);
     try {
       show(await maskingSettings());
     } catch (caught) {
@@ -102,8 +104,11 @@ export function MaskingSettingsPage(): ReactNode {
     running.current = true;
     setBusy(true);
     setError(null);
+    setNotApplied(false);
     try {
-      show(await saveMaskingSettings(revision, draft));
+      const answer = await saveMaskingSettings(revision, draft);
+      show(answer);
+      setNotApplied(answer.applied === false);
       await loadChanges();
     } catch (caught) {
       const message = describeError(caught);
@@ -130,7 +135,7 @@ export function MaskingSettingsPage(): ReactNode {
     }
   }
 
-  const withSettings = services.filter((service) => service.on_masker);
+  const withSettings = services.filter((service) => service.has_values);
   const setUp = withSettings.filter((service) => service.instances > 0);
   const others = withSettings.filter((service) => service.instances === 0);
 
@@ -152,14 +157,15 @@ export function MaskingSettingsPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
+      <NotAppliedNote shown={notApplied} />
       <p className="hint page-hint">
         Masking keeps private details out of what the assistant reads: a masked value is replaced in
         the text by a marker such as <code>[REDACTED-IP]</code>. Here you choose, for each service
         and each kind of value, whether the assistant sees the value or the marker. A change applies
-        when you click Save. Activity, the logs and the log export always mask every kind of value,
-        whatever is chosen here. The tools that read several services at once,{" "}
-        <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s choice: they
-        mask as the defaults do.
+        when you click Save. Activity, the logs and the log export always hide passwords, addresses,
+        email addresses and user names, whatever is chosen here. The tools that read several services
+        at once, <code>stack_find</code> and <code>stack_health</code>, follow no service&apos;s
+        choice: they mask as the defaults do.
       </p>
       <Problems problems={problems} />
       {setUp.map((service) => (
@@ -267,29 +273,18 @@ function names(services: MaskingService[]): string {
   return services.map((service) => service.title).join(", ");
 }
 
-// The services that have no settings here yet, said once for all of them.
+// The services whose results hold nothing a setting covers, said once for all of them.
 function NoSettings({ services }: { services: MaskingService[] }): ReactNode {
-  const waiting = services.filter((service) => !service.on_masker && service.has_values);
-  const nothing = services.filter((service) => !service.on_masker && !service.has_values);
-  if (waiting.length === 0 && nothing.length === 0) {
+  const nothing = services.filter((service) => !service.has_values);
+  if (nothing.length === 0) {
     return null;
   }
-  const setUp = waiting.filter((service) => service.instances > 0);
   return (
     <section className="card" aria-labelledby="masking-none">
-      <h2 id="masking-none">No settings yet</h2>
-      {waiting.length > 0 && (
-        <p className="hint">
-          These services still mask as before and have no settings here. They get them when they
-          move to the shared masker, and anything written for them in config.yaml is ignored until
-          then: {names(waiting)}.{setUp.length > 0 && <> Set up here: {names(setUp)}.</>}
-        </p>
-      )}
-      {nothing.length > 0 && (
-        <p className="hint">
-          Nothing to set for {names(nothing)}: their results hold none of these kinds of value.
-        </p>
-      )}
+      <h2 id="masking-none">Nothing to set</h2>
+      <p className="hint">
+        Nothing to set for {names(nothing)}: their results hold none of these kinds of value.
+      </p>
     </section>
   );
 }
@@ -371,6 +366,11 @@ function ValueRow(props: {
           )}
         </div>
         <div id={`${id}-warning`} aria-live="polite">
+          {!unsaved && wider && (
+            <span className="why">
+              More than the default: the assistant sees {value.what} from {service.title}.
+            </span>
+          )}
           {wider && unsaved && (
             <p className="warn">
               Once saved, the assistant will see {value.what} from {service.title} in every result

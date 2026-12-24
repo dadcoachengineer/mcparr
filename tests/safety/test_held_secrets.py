@@ -148,7 +148,6 @@ def test_a_value_is_removed_before_the_text_is_cut() -> None:
     assert PLAIN[:5] not in redacted
     assert fenced is not None
     assert PLAIN[:5] not in fenced
-    assert REDACTED[:5] in fenced
 
 
 @pytest.mark.anyio

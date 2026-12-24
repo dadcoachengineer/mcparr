@@ -47,11 +47,28 @@ HELD = (KUMA_KEY, FAKE_KEY, "fake-qbit-pass-0000", "mediafake", *USER_NAMES)
 SECRET_URL = "https://watcher:fake-password-0000@203.0.113.5/health?token=fake-token-0000"
 URLS = (
     SECRET_URL,
-    "https://example.com",
+    "https://status.example.net",
     "https://probe7:fake%40pass-0002@198.51.100.20:8443/ping?apikey=fake-apikey-0003&x=1",
     "http://203.0.113.9:8096/health",
     # A user name that is a common word, which a monitor's name holds as one (#343).
     "http://admin:fake-admin-pass-0004@203.0.113.30/",
+    # A user name of 3 characters or more and a domain name that a name may write, and one of two
+    # characters, which is never declared (step 4g).
+    "https://ci:fake-pw-0005@registry.example.com:5000/v2/",
+    "https://ab:fake-pw-0006@203.0.113.40/",
+)
+# What each monitor's ``monitor_hostname`` label holds, in turn (step 4g): none, a domain name, one
+# plain word (a service's own name: never declared), an address, a machine's name with a hyphen, a
+# bare IPv6 address, another plain word, a name with a digit.
+HOSTS = (
+    "null",
+    "nas.example.com",
+    "plex",
+    "198.51.100.20",
+    "media-01.example.net",
+    "2001:db8::53",
+    "movies",
+    "pve01",
 )
 
 _KUMA_FIXTURES = (
@@ -84,6 +101,29 @@ _MONITOR_NAMES = (
     "plex-server ping",
     "Downloads Dashboard",
     "Grafana dashboard",
+    # The hosts of HOSTS and the URLs' hosts and user names, as a monitor's name writes them
+    # (step 4g).
+    "NAS nas.example.com",
+    "NAS (nas)",
+    "Nas.Example.Com:443 ping",
+    "Plex (plex) ping",
+    "plex",
+    "Movies",
+    "movies server",
+    "media-01.example.net up",
+    "Media-01 ping",
+    "pve01 down",
+    "PVE01",
+    "Ping 2001:db8::53",
+    "Registry registry.example.com:5000",
+    "status.example.net",
+    "Web status.example.net",
+    "ci pipeline",
+    "ab test",
+    "Watcher heartbeat",
+    "WATCHER",
+    "probe7 and Probe7",
+    "NAS ci",
     "DNS 2001:db8::53",
     "Jellyfin https://watcher:fake-password-0000@media.example.com/health",
     "qBittorrent http://203.0.113.9:8080/api/v2/app/version?token=fake-token-0000",
@@ -131,8 +171,8 @@ def held() -> HeldSecrets:
 async def _returned(corpus: list[str]) -> list[str | None]:
     lines = [
         f'monitor_status{{monitor_id="{i}",monitor_name="{_label(name)}",monitor_type="http",'
-        f'monitor_url="{_label(URLS[i % len(URLS)])}",monitor_hostname="null",'
-        f'monitor_port="null"}} 1'
+        f'monitor_url="{_label(URLS[i % len(URLS)])}",'
+        f'monitor_hostname="{_label(HOSTS[i % len(HOSTS)])}",monitor_port="null"}} 1'
         for i, name in enumerate(corpus)
     ]
     body = "\n".join(["# TYPE monitor_status gauge", *lines, ""]).encode()
@@ -193,6 +233,7 @@ QBT_HELD = (*HELD, QBT_KEY)
 # as one), the Kuma URLs' userinfo and parameters, no tracker yet, one that is no host, a host in
 # capitals, and one in another script.
 QBT_TRACKERS = (
+    "https://trackuser:fake-pass-9@tracker.example.org/announce",
     "https://tracker.example.org:443/9f8e7d6c5b4a39281706f5e4d3c2b1a0/announce",
     "https://tracker.example.net/announce?passkey=fake-passkey-0000&uid=12345",
     "udp://open.example.com:6969/announce",
@@ -298,6 +339,8 @@ _RELEASES = (
     "Movie.Title.2022.[REDACTED].1080p",
     "Release shared by user admin",
     "Release shared by Admin",
+    "Uploaded by trackuser",
+    "TrackUser uploads",
     "plex.Media.Server.Setup.2024.exe",
     "Mediafake.Presents.Movie.Title.2022",
     "Show.Name.S01E01.1080p.fake-passkey-0000.mkv",

@@ -19,14 +19,12 @@ from urllib.parse import quote
 
 import pytest
 
-from mcparr.kinds.common import use_masker
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
 from mcparr.safety import shown
 from mcparr.safety.masker import _laid, mask_text
 from mcparr.safety.redact import HeldSecrets, holding
 
-use_masker("plex")
 CREDENTIALS = (
     "Zq9-fake-key-0000",
     "fake-pass-1111",

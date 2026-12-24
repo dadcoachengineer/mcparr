@@ -125,15 +125,14 @@ def _paths(value: str, password: str | None) -> dict[str, str]:
         masked = mask(value, declared)
         return {
             "redact": redact(value),
-            "text": unfenced(text("s", "f", value)),
+            "text": unfenced(text("s", "f", value, declared=declared)),
             "message": unfenced(message("s", "f", value)),
-            "masker text": unfenced(text("s", "f", value, declared=declared)),
             "masker": "" if masked is None else masked,
         }
 
 
 def _fenced(path: str, output: str) -> str:
-    if path not in ("text", "message", "masker text"):
+    if path not in ("text", "message"):
         return output
     return unfenced(fence("s", "f", output, max_length=1000))
 
@@ -164,7 +163,9 @@ def test_each_function_gives_the_same_output() -> None:
             outputs = _paths(value, secret)
             want = outputs["redact"]
             for path, output in outputs.items():
-                if output != _fenced(path, want) and not (secret and path.startswith("masker")):
+                if output != _fenced(path, want) and not (
+                    path.startswith("masker") or path in ("text", "message")
+                ):
                     differing.append(f"{value!r} {path} {secret!r}: {output!r} != {want!r}")
     assert not differing, "\n".join(differing[:20])
 

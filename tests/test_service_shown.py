@@ -1,6 +1,7 @@
 """The settings of #333 step 4b through the MCP service: what a service's results and errors show,
 the line that says so, Activity's column, the snapshot a call keeps, and what Activity, the log
-and the export never show. The rules of the masking itself are in ``tests/safety/test_shown.py``.
+and the export always hide (credentials, addresses, email addresses and user names). The rules of
+the masking itself are in ``tests/safety/test_shown.py``.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from test_service_reads import KINDS as READ_KINDS
 from test_service_reads import SEERR_KEY, SEERR_URL, SONARR_KEY, SONARR_URL
 from test_service_reads import call as client_call
 
-import mcparr.masking_policy as policy_module
 from mcparr import service as service_module
 from mcparr.cli import tool_names
 from mcparr.db import Database
@@ -37,13 +37,6 @@ ADDRESS = "192.0.2.5"
 EMAIL = "amy@example.com"
 TEXT = f"up on {ADDRESS} for {EMAIL}"
 SECRET = "fake-key-0000-abcd"
-
-
-@pytest.fixture(autouse=True)
-def _fakenum_is_on_the_masker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        policy_module, "DECLARING", policy_module.DECLARING | frozenset({ms.KIND, "seerr"})
-    )
 
 
 def load(data_dir: Path, shown: dict[str, dict[str, str]] | None, key: str = SECRET) -> Runtime:

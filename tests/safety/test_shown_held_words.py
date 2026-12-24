@@ -16,13 +16,11 @@ from contextlib import ExitStack
 import pytest
 
 from mcparr.kinds.common import text as masked_text
-from mcparr.kinds.common import use_masker
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
 from mcparr.safety import markers, shown
 from mcparr.safety.redact import HeldSecrets, holding
 
-use_masker("sonarr")
 OFFERED = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK, V.FILE_PATH, V.TRACKER_NAME})
 WORDS = ["Movies", "movies", "MovIEs", "Plex", "plex", "PLEX", "xplexy", "plexamp"]
 SEPARATORS = [

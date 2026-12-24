@@ -18,6 +18,7 @@ import mcparr
 from mcparr import cli, files, installed
 from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import INSTALL_FOLDER, installed_version
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools import stack
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import (
@@ -187,6 +188,13 @@ async def test_the_warning_comes_before_other_messages() -> None:
     result = await health(lambda: NEWER, lambda: [other])
     assert [m.severity for m in result.messages] == ["warning", "error"]
     assert result.messages[0].message.startswith(f"MCParr {RUNNING} is running")
+
+
+async def test_a_health_message_that_holds_a_credential_is_masked_as_any_text_is() -> None:
+    held = HealthMessage("config", Severity.ERROR, "could not read ZetaPlex\nin config.yaml")
+    with holding(HeldSecrets(["zetaplex"])):
+        result = await health(lambda: RUNNING, lambda: [held])
+    assert [m.message for m in result.messages] == ["could not read [REDACTED]\nin config.yaml"]
 
 
 async def until_no_read_runs() -> None:

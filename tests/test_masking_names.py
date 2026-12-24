@@ -18,7 +18,7 @@ from kind_harness import call
 from masking_names_cases import CASES, NameCase
 
 from mcparr.kinds import KINDS
-from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind, on_masker
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.safety import shown
 from mcparr.tools.registry import ToolOutput
 
@@ -53,10 +53,7 @@ def written(output: ToolOutput) -> str:
 
 def test_every_name_a_service_offers_has_a_case() -> None:
     offered = {
-        (name, kind)
-        for name, service in KINDS.items()
-        if name in on_masker()
-        for kind in service.values & set(NAMES)
+        (name, kind) for name, service in KINDS.items() for kind in service.values & set(NAMES)
     }
     assert offered == {(c.service, c.name_kind) for c in CASES}
 

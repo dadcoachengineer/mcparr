@@ -32,8 +32,8 @@ import masking_corpus
 import pytest
 from time_limit import within
 
-from mcparr.kinds.common import text, unfenced
-from mcparr.safety.fence import TRUNCATION_MARKER, fence
+from mcparr.kinds.common import bounded_text, text, unfenced
+from mcparr.safety.fence import TRUNCATION_MARKER, fence, one_line
 from mcparr.safety.masker import (
     _JSON,
     _PERCENT,
@@ -64,10 +64,11 @@ from mcparr.safety.redact import (
     is_credential_name,
     redact,
     redact_strict,
+    redact_within,
     shows_other,
     written_forms,
 )
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import host_literals, url_literals
 
 C, U = Category.CREDENTIAL, Category.USERINFO
 LIMIT = 200
@@ -76,6 +77,16 @@ SNAPSHOT = json.loads(masking_corpus.SNAPSHOT.read_text(encoding="utf-8"))
 
 def name(value: str, declared: Declared | None) -> str | None:
     return text("kuma", "monitor.name", value, max_length=LIMIT, declared=declared)
+
+
+def main_name(value: str) -> str | None:
+    """The text as main gave it: the redactor alone, as one line, cut to the limit, and fenced."""
+
+    def make() -> str:
+        shown, cut = redact_within(one_line(value), LIMIT)
+        return fence("kuma", "monitor.name", shown, max_length=LIMIT, cut=cut)
+
+    return bounded_text("kuma", "monitor.name", make, LIMIT)
 
 
 def bare(fenced: str | None) -> str:
@@ -300,7 +311,7 @@ def test_a_watched_held_value_is_noted_unless_the_whole_text_is_masked(held: Hel
 def test_strict_mode_masks_the_words_where_redact_gives_older_output(
     value: str, older: str, masked: str
 ) -> None:
-    assert name(value, None) == fence("kuma", "monitor.name", older)
+    assert main_name(value) == fence("kuma", "monitor.name", older)
     assert redact_strict(value) is None
     assert name(value, Declared()) == fence("kuma", "monitor.name", masked)
 
@@ -549,6 +560,14 @@ _IP_AND_JWT = (
 )
 _W = "<<untrusted:kuma.monitor.name>>"
 _REASON_DECLARED = "a declared value of a monitor's URL, masked wherever it stands (bar 3)"
+_REASON_USER = (
+    "the user name of a monitor's URL, declared as a user_name and masked as a whole word in "
+    "any case (step 4g)"
+)
+_REASON_HOST = (
+    "the host of a monitor's URL or its hostname label, declared as an address and masked in "
+    "any case (step 4g)"
+)
 _REASON_CUT = "the cut no longer splits a marker: main showed its start (#333)"
 _REASON_PASSWORD = "a password with punctuation before an @ and a host, masked whole (#357)"
 _FUZZED = "%%a.bx@3-1.com_.@db4.example.org:F2TUmv!byazcyy@4xe1y2b.y5d1xyc.example.org"
@@ -581,6 +600,21 @@ DIFFERENCES: dict[str, tuple[str, str]] = {
         f"{_W}{'Long ' * 39}{TRUNCATION_MARKER}<</>>",
         f"{_REASON_DECLARED}; {_REASON_CUT}",
     ),
+    "Router Admin page": (f"{_W}Router [REDACTED] page<</>>", _REASON_USER),
+    "Admin": (f"{_W}[REDACTED]<</>>", _REASON_USER),
+    "NAS nas.example.com": (f"{_W}NAS [REDACTED]<</>>", _REASON_HOST),
+    "Nas.Example.Com:443 ping": (f"{_W}[REDACTED]:443 ping<</>>", _REASON_HOST),
+    "media-01.example.net up": (f"{_W}[REDACTED] up<</>>", _REASON_HOST),
+    "pve01 down": (f"{_W}[REDACTED] down<</>>", _REASON_HOST),
+    "PVE01": (f"{_W}[REDACTED]<</>>", _REASON_HOST),
+    "Registry registry.example.com:5000": (f"{_W}Registry [REDACTED]:5000<</>>", _REASON_HOST),
+    "status.example.net": (f"{_W}[REDACTED]<</>>", _REASON_HOST),
+    "Web status.example.net": (f"{_W}Web [REDACTED]<</>>", _REASON_HOST),
+    "Watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_USER),
+    "WATCHER": (f"{_W}[REDACTED]<</>>", _REASON_USER),
+    "probe7 and Probe7": (f"{_W}[REDACTED] and [REDACTED]<</>>", _REASON_USER),
+    "watcher heartbeat": (f"{_W}[REDACTED] heartbeat<</>>", _REASON_USER),
+    "probe7 edge": (f"{_W}[REDACTED] edge<</>>", _REASON_USER),
 }
 SEEDS = ("0", "1", "2", "7", "42", "1234", "4294967295", "random")
 
@@ -831,7 +865,7 @@ def test_a_value_that_is_part_of_a_marker_never_matches_inside_one() -> None:
     declared = Declared(tuple(Literal(p, C) for p in parts))
     assert (
         name(plain, declared)
-        == name(plain, None)
+        == main_name(plain)
         == fence(
             "kuma",
             "monitor.name",
@@ -909,7 +943,10 @@ def _bar_4_texts() -> list[str]:
 
 def _declared_for_the_corpus() -> Declared:
     """What Kuma declares for the corpus's call, with the values of bar 2."""
-    found = {lit for url in masking_corpus.URLS for lit in url_literals(url)}
+    found = {
+        lit for url in masking_corpus.URLS for lit in url_literals(url, users=True, hosts=True)
+    }
+    found |= {lit for host in masking_corpus.HOSTS for lit in host_literals(host)}
     ordered = sorted(found, key=lambda lit: (lit.value, lit.category))
     return Declared((*ordered, *DECLARED.literals))
 
@@ -918,7 +955,7 @@ def test_differences_from_main_show_nothing_main_hid(held: HeldSecrets) -> None:
     declared = _declared_for_the_corpus()
     shown_other: dict[str, tuple[str | None, str | None]] = {}
     for value in _bar_4_texts():
-        main, now = name(value, None), name(value, declared)
+        main, now = main_name(value), name(value, declared)
         if now != main and shows_other(unfenced(now), unfenced(main)):
             shown_other[value] = (main, now)
     assert shown_other == {}
@@ -931,7 +968,7 @@ def test_a_listed_difference_shows_what_main_hid_but_no_held_value(
     value: str, values: tuple[str, ...]
 ) -> None:
     with holding(HeldSecrets(values)):
-        main, now = name(value, None), name(value, Declared())
+        main, now = main_name(value), name(value, Declared())
     assert main == fence("kuma", "monitor.name", REDACTED)
     assert shows_other(unfenced(now), unfenced(main))
     assert [f for v in values for f in written_forms(v) if f in unfenced(now)] == []

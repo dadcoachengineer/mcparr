@@ -71,9 +71,11 @@ Activity, the application log or the log export: `_for_assistant` and `_for_reco
 writes back only the runs the default hid as that kind (`safety/shown.py`); a password before a
 shown address, and any run beside a held value, stays hidden.
 
-Adapters move to the shared masker (`src/mcparr/safety/masker.py`) one at a time; Uptime Kuma is
-the first, qBittorrent the second. An adapter on it writes no masking code of its own. For each
-call it declares every sensitive value it read, also from fields it drops (a URL it never
+Every kind's text goes through the shared masker (`src/mcparr/safety/masker.py`): `text()` and
+`message()` in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
+writes no masking code of its own (`tests/test_kinds_use_the_masker.py` fails where one calls the
+redactor or the fence on text it returns). For each
+call a kind declares every sensitive value it read, also from fields it drops (a URL it never
 returns), as a `Literal` with its category (a URL's password is `credential`), and passes them to
 `text()` as `declared`, so each value is masked in every free-text field of the call. A URL is
 read by the shared reader, `src/mcparr/safety/urls.py`, not by an adapter's own code; a tracker's
@@ -82,8 +84,13 @@ characters, or of 8 or more with a letter and a digit). Declare values, not patt
 masker finds each value, and each held credential, in the encodings migration bar 2 names (#333):
 any case, percent-encoding in UTF-8 or Latin-1, JSON string escapes, HTML character references
 (decimal, hex, zero-padded, named), and the value split by invisible or default-ignorable
-characters. A form outside that list may be missed. A URL's user name is not declared until the
-per-service `user_name` setting lands, and a value MCParr holds only as a user name, for any
+characters. A form outside that list may be missed. A URL is read for more than its credentials where a
+setting governs what it holds: `url_literals(url, users=True, hosts=True)` declares its user name
+(3 characters or more) as a `user_name` and each host it may have as an `address`, and
+`host_literals` does so for a host label. Uptime Kuma declares both for each monitor's URL and host label, qBittorrent the user
+name of each tracker URL. A host that is one plain word (`plex`, `nas`) is not declared, since it
+is what a service goes by and every name that holds it would be hidden; nor is an address the
+shape passes already hide. A value MCParr holds only as a user name, for any
 instance, enabled or disabled, whatever its source, now or as an old value after it changed (the
 credential file marks such an entry `"user_name": true`), is found as the redactor finds it (as
 written, all uppercase or all lowercase, as a whole word if short); one held as a credential
@@ -105,9 +112,18 @@ it too, and so does the application log (`mask_for_log`: no setting reaches it, 
 numbers nothing). What the assistant reads (an error) and what MCParr writes down (a label, an
 Activity entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
 came and never from the other's output, so that a service's settings can reach the first and not
-the second. Every kind is on the masker. A validation message's place has the held values removed
+the second. A validation message's place has the held values removed
 before it is cut. An error that the masker hides whole keeps the tool's masked name, and the cause
 where MCParr wrote it.
+
+A new kind declares two things: `values`, the kinds of value its results can hold (a setting
+offers exactly those; a kind with free text and none fails a test), and, for what it knows is
+sensitive beyond what a call holds, `declared=` literals on `text()`. A field filled from a fixed
+list (`word()`, `fixed()` and their like) is text from outside: the result's last check hides a
+held credential in it as in any text, in any case, and keeps what MCParr itself names (a kind, a
+tool, a `Literal` or enum of the result's schema) and numbers. A field whose exact value a client
+passes back (an id) can lose a part of it where it holds a held value: that is the cost, and it is
+rare.
 
 ### Before you change how text is masked
 

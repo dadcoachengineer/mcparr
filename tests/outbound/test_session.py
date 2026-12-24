@@ -9,7 +9,14 @@ import anyio
 import httpx
 import pytest
 
-from mcparr.outbound.client import LoginPaused, Response, ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    DEFAULT_DEADLINE_SECONDS,
+    DEFAULT_TIMEOUT_SECONDS,
+    LoginPaused,
+    Response,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected, Session, SessionCache
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 
@@ -207,7 +214,7 @@ async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
             raise httpx.ReadTimeout("timed out", request=request)
         return httpx.Response(200, content=b"x" * 2_000)
 
-    def client() -> ServiceClient:
+    def client(timeout: float, deadline: float) -> ServiceClient:
         gate = LoginGate(
             form=FORM,
             credentials=CREDENTIALS,
@@ -221,18 +228,21 @@ async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
             BASE,
             REQUESTS,
             transport=httpx.MockTransport(handle),
-            timeout=0.05,
-            deadline=0.1,
+            timeout=timeout,
+            deadline=deadline,
             max_response_bytes=1_000,
             login=gate,
         )
 
-    first = client()
+    # Only the first client waits for an answer that never comes, so only it has short limits. The
+    # second must say the login is paused: it never sends, and its limits are the defaults, so a
+    # slow machine cannot end its call as "timed out" before it gets there.
+    first = client(0.05, 0.1)
     with pytest.raises(ServiceError) as raised:
         await first.send("status")
     assert not isinstance(raised.value, LoginPaused)
     await first.aclose()
-    second = client()
+    second = client(DEFAULT_TIMEOUT_SECONDS, DEFAULT_DEADLINE_SECONDS)
     with pytest.raises(LoginPaused):
         await second.send("status")
     await second.aclose()

@@ -14,7 +14,6 @@ import anyio
 import markers_service as ms
 
 from mcparr.cli import serve_http
-from mcparr.kinds import common
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import PagedInput
 from mcparr.safety.masker import Category, Literal
@@ -27,7 +26,9 @@ def kinds(data_dir: Path) -> dict[str, ServiceKind]:
     async def read(context: ToolContext, arguments: PagedInput) -> ms.Items:
         raw = json.loads((data_dir / "case.json").read_text(encoding="utf-8"))
         ms.CASE = ms.Case(
-            texts=raw["texts"], declared=[Literal(v, Category(c)) for v, c in raw["declared"]]
+            texts=raw["texts"],
+            sleep=raw.get("sleep", 0.0),
+            declared=[Literal(v, Category(c)) for v, c in raw["declared"]],
         )
         return await ms.read(context, arguments)
 
@@ -36,6 +37,5 @@ def kinds(data_dir: Path) -> dict[str, ServiceKind]:
 
 
 if __name__ == "__main__":
-    common.use_masker(ms.KIND)
     folder = Path(sys.argv[1])
     anyio.run(lambda: serve_http(folder, kinds=kinds(folder), env={}))

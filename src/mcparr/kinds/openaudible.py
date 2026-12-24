@@ -63,14 +63,13 @@ from mcparr.files import (
     read_tail,
 )
 from mcparr.kinds.base import ServiceKind, clean_version
-from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, text, use_masker, word
+from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, text, word
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "openaudible"
-use_masker(KIND)
 STATUS_BYTES: Final = 64 * 1024
 TAIL_BYTES: Final = 2 * 1024 * 1024
 DEFAULT_EVENTS: Final = 20
