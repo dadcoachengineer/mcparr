@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -475,6 +476,54 @@ async def test_two_reloads_at_once_never_run_over_each_other(harness: Harness) -
     assert len(harness.applied) == 1
     assert most == 1
     assert overlap == 1
+
+
+@pytest.mark.anyio
+async def test_a_reload_that_applied_says_so_while_the_next_one_is_at_work(
+    harness: Harness,
+) -> None:
+    settled = harness.reloader.settled
+    load = harness.reloader.load_and_log
+
+    def late() -> bool:
+        time.sleep(0.05)  # Long enough for the next reload to begin, if it may.
+        return settled()
+
+    def slow() -> Runtime | None:
+        with harness.reloader._busy:
+            time.sleep(0.1)
+        return load()
+
+    harness.reloader.settled = late  # type: ignore[method-assign]
+    harness.reloader.load_and_log = slow  # type: ignore[method-assign]
+    harness.write({"server": {"log_level": "error"}})
+    results: list[bool] = []
+
+    async def one() -> None:
+        results.append(await harness.reloader.reload())
+
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(one)
+    assert results == [True] * 3
+
+
+@pytest.mark.anyio
+async def test_a_disk_that_is_slow_to_say_whether_it_applied_does_not_hold_a_save(
+    harness: Harness,
+) -> None:
+    settled = harness.reloader.settled
+
+    def stalled() -> bool:
+        time.sleep(1.5)
+        return settled()
+
+    harness.reloader.settled = stalled  # type: ignore[method-assign]
+    harness.write({"server": {"log_level": "error"}})
+    began = time.monotonic()
+    assert await harness.reloader.reload(timeout=0.5) is False
+    assert time.monotonic() - began < 1.2
+    assert len(harness.applied) == 1
 
 
 @pytest.mark.anyio

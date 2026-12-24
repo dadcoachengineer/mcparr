@@ -270,15 +270,17 @@ class Reloader:
         serves what it loaded, and the health message says the change is waiting. MCP clients are
         not waited for: see :meth:`tell_clients`."""
         try:
-            await self._cycle(timeout)
+            return await self._cycle(timeout, ask=True)
         except TimeoutError:
             self._refuse(
                 "the change is saved and is applied as soon as it can be", once=True, watch=False
             )
             raise
-        return await anyio.to_thread.run_sync(self.settled)
 
-    async def _cycle(self, timeout: float | None) -> None:
+    async def _cycle(self, timeout: float | None, *, ask: bool = False) -> bool:
+        """One reload. With ``ask``, returns whether it :meth:`settled`: asked before the turn is
+        given up, as the next reload at work would make the answer no, and False if the disk takes
+        longer than what is left of ``timeout``."""
         end = None if timeout is None else anyio.current_time() + timeout
 
         def left() -> float | None:
@@ -292,6 +294,11 @@ class Reloader:
             runtime, self._ready = self._ready, None
             if runtime is not None and self.serve(runtime):
                 self._to_tell = True
+            settled = False
+            if ask:
+                with anyio.move_on_after(left()):
+                    settled = await anyio.to_thread.run_sync(self.settled, abandon_on_cancel=True)
+            return settled
         finally:
             self._turn.release()
 
