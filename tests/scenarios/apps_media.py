@@ -589,7 +589,7 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                         {"Name": person_name(world, p.key, d.name), "Id": user_guid(d, n)}
                         for n, p in enumerate(world.people)
                     ],
-                    "TotalRecordCount": len(world.people),
+                    "TotalRecordCount": len(world.people) + world.unlisted_users,
                 }
             ),
             "/Library/VirtualFolders": lambda: ok([folder]),

@@ -57,7 +57,7 @@ def bazarr(world: World, request: httpx.Request) -> httpx.Response:
                 "language": _language(s.language),
                 "provider": s.provider,
                 "score": "90%",
-                "upgradable": False,
+                "upgradable": s.upgradable,
             }
             for s in world.subtitles_found
             if (s.episode is not None) is episodes

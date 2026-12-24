@@ -18,20 +18,24 @@ import html
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from scenarios.harness import Reply, Stack
 from scenarios.links import plain
 from scenarios.proof import FENCE
 from scenarios.world import (
+    NOW,
     World,
     album_played,
+    album_searched,
     album_stuck,
     buffering_living_room,
     busy_evening,
     episode_not_imported,
     episode_not_scanned,
     episode_stuck,
+    iso,
     leaving_soon,
     marked_played_by_hand,
     media_disk_full,
@@ -676,7 +680,11 @@ QUESTIONS: tuple[Question, ...] = (
         situation="Bazarr has none for S02E05, fetched an English one for S02E04, and misses a "
         "French one for Lantern Harbor.",
         change=subtitles_missing,
-        path=(Step("bazarr_wanted"), Step("bazarr_history")),
+        path=(
+            Step("bazarr_wanted"),
+            Step("bazarr_history"),
+            Step("bazarr_history", {"media": "movies"}),
+        ),
         facts=(
             Fact(
                 "S02E05 is missing English",
@@ -691,7 +699,16 @@ QUESTIONS: tuple[Question, ...] = (
                 lambda a: any(
                     (i["item"]["season"], i["item"]["episode"]) == (2, 4)
                     and i["language"]["code"] == "en"
+                    and i["provider"] == "example-provider"
+                    and i["upgradable"] is True
                     for i in a.first("bazarr_history")["items"]
+                ),
+            ),
+            Fact(
+                "the film's subtitle came from another provider and cannot be upgraded",
+                lambda a: any(
+                    i["provider"] == "other-provider" and i["upgradable"] is False
+                    for i in a.of("bazarr_history")[1].data["items"]
                 ),
             ),
         ),
@@ -702,7 +719,7 @@ QUESTIONS: tuple[Question, ...] = (
                 for i in a.first("bazarr_history")["items"]
             ),
         ),
-        max_calls=2,
+        max_calls=3,
     ),
     Question(
         id="leaving-soon-watched",
@@ -716,6 +733,14 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         facts=(
             entry("maintainerr_pending", type="movie", action="delete"),
+            Fact(
+                "Glass Meridian is due 30 days after it was added (5 days from now), Silent "
+                "Orchard 20 days later",
+                lambda a: (
+                    [i["due"] for i in a.first("maintainerr_pending")["items"]]
+                    == [iso(NOW + timedelta(days=5)), iso(NOW + timedelta(days=20))]
+                ),
+            ),
             Fact(
                 "the first item (Glass Meridian, due first) has plays in Tracearr",
                 lambda a: (
@@ -733,6 +758,28 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("tmdb 910004 has been played", "maintainerr_pending"),
         max_calls=3,
+    ),
+    Question(
+        id="album-searched",
+        ask="Did Lidarr look for the new album?",
+        situation="Lidarr searched for Second Record two days ago and found nothing.",
+        change=album_searched,
+        path=(Step("lidarr_missing"),),
+        facts=(
+            says("the example band: second record", "lidarr_missing"),
+            Fact(
+                "its last search was two days ago",
+                lambda a: (
+                    a.first("lidarr_missing")["items"][0]["last_search"]
+                    == iso(NOW - timedelta(days=2))
+                ),
+            ),
+        ),
+        trap=Trap(
+            "an answer says Lidarr never searched",
+            lambda a: a.first("lidarr_missing")["items"][0]["last_search"] is None,
+        ),
+        max_calls=1,
     ),
     Question(
         id="disk-full",

@@ -227,6 +227,7 @@ class Subtitle:
     episode: tuple[int, int] | None = None
     provider: str = ""  # set for one that was fetched
     when: datetime | None = None
+    upgradable: bool = False
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,8 @@ class World:
     second_copies: frozenset[tuple[str, str]] = frozenset()
     # Albums Lidarr has searched for (a title's key): its last search was two days ago.
     searched: frozenset[str] = frozenset()
+    # Users a server counts but does not list (Emby's total is higher than its list).
+    unlisted_users: int = 0
     # Bazarr: the subtitles missing, and those it fetched. Maintainerr: what it will delete.
     subtitles_missing: tuple[Subtitle, ...] = ()
     subtitles_found: tuple[Subtitle, ...] = ()
@@ -806,7 +809,10 @@ def subtitles_missing(world: World) -> World:
             Subtitle(LANTERN, "French"),
             Subtitle(GLASS, "English"),
         ),
-        subtitles_found=(Subtitle(PAPER, "English", (2, 4), "example-provider", ago(days=2)),),
+        subtitles_found=(
+            Subtitle(PAPER, "English", (2, 4), "example-provider", ago(days=2), upgradable=True),
+            Subtitle(HARD, "English", None, "other-provider", ago(days=3)),
+        ),
     )
 
 
@@ -820,6 +826,11 @@ def leaving_soon(world: World) -> World:
             Leaving(GLASS, ago(days=25)),
         ),
     )
+
+
+def unlisted_users(world: World) -> World:
+    """Emby counts two users more than it lists, and nobody has played anything on it."""
+    return replace(world, unlisted_users=2)
 
 
 def every_state(world: World) -> World:

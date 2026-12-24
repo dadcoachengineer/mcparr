@@ -31,6 +31,7 @@ from scenarios.world import (
     World,
     build_world,
     marked_played_by_hand,
+    unlisted_users,
 )
 
 pytestmark = pytest.mark.anyio
@@ -253,4 +254,19 @@ async def test_a_read_without_a_usable_mark_is_not_known_and_not_counted(
     assert data["users_played"] is None, "a count of players came from reads that held no mark"
     assert data["users_read"] == 0, "a user was counted as read though the read held no mark"
     assert data["users_total"] == len(world.people), "the total comes from the list of users"
+    assert "does not mean it was not played" in data["played_note"]
+
+
+async def test_more_users_than_the_server_lists_are_not_nobody(tmp_path: Path) -> None:
+    """Emby counts 6 users and lists 4, and none of the 4 played the film. The two it did not list
+    may have: the answer says not known, and says 4 of 6 were read."""
+    world = unlisted_users(build_world())
+    stack = Stack.build(tmp_path, world)
+    async with stack.session():
+        reply = await stack.call("emby_item", item_id=library_key(world, "emby", LANTERN))
+    assert not reply.error, reply.text[:200]
+    data = reply.data
+    assert data["users_total"] == len(world.people) + 2, "the total is what the server counts"
+    assert data["users_read"] == len(world.people)
+    assert data["played_by_anyone"] is None, "two users were not read: nobody is not known"
     assert "does not mean it was not played" in data["played_note"]
