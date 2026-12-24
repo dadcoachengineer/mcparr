@@ -18,11 +18,12 @@ import functools
 import json
 import logging
 import math
+import re
 import sqlite3
 import time
 import unicodedata
 import weakref
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -171,7 +172,69 @@ def may_hide(dumped: str) -> bool:
     return "\\u" in dumped or "\\b" in dumped or "\x7f" in dumped
 
 
-def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> object:
+class _Cleaner:
+    """How one string of a result is cleaned of held values. ``call`` is the numbering of the call
+    when the result still holds its sentinels: a string is looked at as the markers it stands for,
+    and a string that is left as it was is returned as it was, sentinels and all, so that it keeps
+    its numbers (#407). A string that changes is returned without any. ``kinds`` are the kind
+    names of the stack: the one at the front of a fence's label (``<<untrusted:plex.item>>``) is
+    MCParr's own constant, and is not a held value to hide."""
+
+    def __init__(
+        self, held: HeldSecrets, call: markers.Call | None, kinds: Collection[str]
+    ) -> None:
+        self.held = held
+        self.call = call
+        self._label = (
+            re.compile(r"<<untrusted:(" + "|".join(map(re.escape, sorted(kinds))) + r")\.")
+            if kinds
+            else None
+        )
+
+    def text(self, value: str, fixed: Collection[str] = ()) -> str:
+        plain = (
+            markers.demote(self.call, value) if self.call is not None and "~" in value else value
+        )
+        if plain in fixed:
+            return plain
+        found = self._label.match(plain) if self._label is not None else None
+        cleaned = (
+            self.held.scrub_outside(plain, *found.span(1))
+            if found is not None
+            else self.held.scrub(plain)
+        )
+        return value if cleaned == plain else cleaned
+
+    def reach(self, text: str) -> tuple[int, ...]:
+        """How much of ``text`` the held values cover, leaving alone what :meth:`text` leaves: the
+        runs the check would hide and their length, and how often a held value is in it at all,
+        in any letter case and next to any character, which a short value is not hidden for, one
+        number for each value."""
+        found = self._label.match(text) if self._label is not None else None
+        start, end = found.span(1) if found is not None else (0, 0)
+        runs, covered = self.held.extent(text, start, end)
+        rest = (text[:start] + text[end:]).lower()
+        return runs, covered, *(rest.count(v.lower()) for v in self.held.values if v)
+
+    def tree(self, value: object) -> object:
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self.tree(v) for v in value]
+        if isinstance(value, dict):
+            return {
+                self.text(k) if isinstance(k, str) else k: self.tree(v) for k, v in value.items()
+            }
+        return value
+
+
+def clean_result(
+    model: type[BaseModel],
+    value: object,
+    held: HeldSecrets,
+    call: markers.Call | None = None,
+    kinds: Collection[str] = (),
+) -> object:
     """``value``, a dumped result of ``model``, with ``held``'s values removed from every string,
     keys included, except MCParr's own text where ``model``'s schema puts it: a key the object at
     its place names as a property (#143, #149), a map's key where its keys can only be fixed
@@ -180,37 +243,40 @@ def clean_result(model: type[BaseModel], value: object, held: HeldSecrets) -> ob
     carry a credential: all are in every schema MCParr publishes. A map's free keys, a free-text
     value equal to a fixed one, and anything the schema does not place for certain are cleaned:
     an object or array where the schema allows two kinds of object or two kinds of array, or any
-    value, is cleaned whole, keys included."""
+    value, is cleaned whole, keys included.
+
+    With ``call``, ``value`` may hold the call's sentinels: each string is cleaned as the markers
+    it stands for, and one that is left as it was keeps its sentinels (see :class:`_Cleaner`)."""
     schema = _serialization_schema(model)
-    return _cleaned(schema, schema.get("$defs", {}), value, held)
+    return _cleaned(schema, schema.get("$defs", {}), value, _Cleaner(held, call, kinds))
 
 
-def _cleaned(node: object, definitions: dict[str, Any], value: object, held: HeldSecrets) -> object:
+def _cleaned(node: object, definitions: dict[str, Any], value: object, cleaner: _Cleaner) -> object:
     node = _resolved(node, definitions)
     if not isinstance(node, dict):
-        return held.scrub_json(value)
+        return cleaner.tree(value)
     if isinstance(value, str):
-        return value if value in _fixed_values(node, definitions) else held.scrub(value)
+        return cleaner.text(value, _fixed_values(node, definitions))
     branches = [node, *(_resolved(branch, definitions) for branch in node.get("anyOf") or [])]
     if isinstance(value, dict):
         objects = [b for b in branches if isinstance(b, dict) and b.get("type") == "object"]
         if len(objects) != 1:
-            return held.scrub_json(value)
+            return cleaner.tree(value)
         properties: dict[str, Any] = objects[0].get("properties") or {}
         values = objects[0].get("additionalProperties")
         names = _resolved(objects[0].get("propertyNames"), definitions)
         fixed_keys = _own_fixed(names) if isinstance(names, dict) else set()
         return {
-            (key if key in properties or key in fixed_keys else held.scrub(key)): _cleaned(
-                properties.get(key, values), definitions, item, held
+            (key if key in properties or key in fixed_keys else cleaner.text(key)): _cleaned(
+                properties.get(key, values), definitions, item, cleaner
             )
             for key, item in value.items()
         }
     if isinstance(value, list):
         arrays = [b for b in branches if isinstance(b, dict) and b.get("type") == "array"]
         if len(arrays) != 1:
-            return held.scrub_json(value)
-        return [_cleaned(arrays[0].get("items"), definitions, item, held) for item in value]
+            return cleaner.tree(value)
+        return [_cleaned(arrays[0].get("items"), definitions, item, cleaner) for item in value]
     return value
 
 
@@ -643,6 +709,98 @@ def _error_result(
     )
 
 
+def _cleaned_output(
+    spec: ToolSpec,
+    structured: Any,
+    checked: Any,
+    final: HeldSecrets,
+    call: markers.Call | None,
+    kinds: Collection[str],
+) -> ToolOutput:
+    """``structured`` cleaned of ``final``'s values, as an output of ``spec``. Where the call wrote
+    sentinels, a string the clean leaves as it was keeps its own, so its numbers (#407), and the
+    call is told to look at the numbered result again (see :func:`_numbered`). A cleaning that the
+    output model refuses is made again from ``checked``, which has no sentinel in it."""
+    if call is not None and call.wrote and not marker_guard.failed():
+        # Where the numbered cleaning fails, the same cleaning is made without numbers below: the
+        # values are removed in either, and only the numbers are given up.
+        output = marker_guard.attempt(
+            "cleaning a numbered result",
+            _clean_with_numbers,
+            lambda: None,
+            spec,
+            structured,
+            final,
+            call,
+            kinds,
+        )
+        if output is not None:
+            return output
+    cleaned = clean_result(spec.output_model, checked, final, None, kinds)
+    return spec.output_model.model_validate_json(json.dumps(cleaned))
+
+
+def _clean_with_numbers(
+    spec: ToolSpec,
+    structured: Any,
+    final: HeldSecrets,
+    call: markers.Call,
+    kinds: Collection[str],
+) -> ToolOutput | None:
+    """The cleaning that keeps the numbers of a string it leaves as it was, or None if the output
+    model refuses it. The call is told to look at the numbered result again."""
+    try:
+        cleaned = clean_result(spec.output_model, structured, final, call, kinds)
+        output = spec.output_model.model_validate_json(json.dumps(cleaned))
+    except ValidationError:
+        _log.warning("%s: a cleaned result with numbers was refused", spec.name)
+        return None
+    call.guard = _Cleaner(final, None, kinds).reach
+    return output
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Every string of ``value``, JSON as a tool gives it: each key, then its value."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+
+
+def _shows_more(
+    reach: Callable[[str], tuple[int, ...]],
+    call: markers.Call,
+    result: types.CallToolResult,
+    numbered: types.CallToolResult,
+) -> bool:
+    """Whether a held value covers more of a string of ``numbered`` than of the same string with
+    its markers as they were before the numbers (#407): a value that is part of a marker as it
+    reads with a number, or that the number joins to the text around it. ``reach`` is what the
+    last check would hide in a text, outside MCParr's own constants; it is measured on both and
+    not asked of the plain one alone, so a constant that holds a value does not hide a number
+    that shows one. ``result`` is the call's result, which may still have sentinels in it; its
+    strings are compared with the numbered ones in the same order, and any difference in their
+    count is taken as a yes."""
+    before = _unnumbered(result, 0)[0]
+
+    def texts(value: types.CallToolResult) -> list[str]:
+        found = list(_strings(value.structured_content))
+        return [*found, *(b.text for b in value.content if isinstance(b, types.TextContent))]
+
+    after, plain = texts(numbered), texts(before)
+    if len(after) != len(plain):
+        return True
+    for a, p in zip(after, plain, strict=True):
+        if any(more > less for more, less in zip(reach(a), reach(p), strict=True)):
+            return True
+    return False
+
+
 def _numbered(
     call: markers.Call, result: types.CallToolResult, size: int
 ) -> tuple[types.CallToolResult, int]:
@@ -674,6 +832,8 @@ def _finish(
             type="text", text=f"{content[-1].text}\n\n{markers.CAP_NOTE}"
         )
     numbered = result.model_copy(update={"content": content, "structured_content": structured})
+    if call.guard is not None and _shows_more(call.guard, call, result, numbered):
+        return _unnumbered(result, size)
     wire = len(json.dumps(structured)) if structured is not None else size
     if wire > MAX_RESULT_BYTES:
         # The size was measured with the numbers the table would give then (see _wire_size); one
@@ -1157,6 +1317,7 @@ class McpService:
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
         # stand for: what a held value looks for is the text, not a call's random tags (#333).
+        call = marker_guard.attempt("finding the call numbering", markers.active, lambda: None)
         checked = marker_guard.attempt(
             "reading a result",
             _demoted,
@@ -1172,8 +1333,7 @@ class McpService:
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                cleaned = clean_result(spec.output_model, checked, final)
-                output = spec.output_model.model_validate_json(json.dumps(cleaned))
+                output = _cleaned_output(spec, structured, checked, final, call, self._kinds)
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
                 return (

@@ -71,6 +71,8 @@ class Case:
     # A text put in the result as it is, which no masker has seen.
     raw_note: str | None = None
     max_length: int = 300
+    # The instance's name as the tool reports it (the configured one).
+    instance: str = "main"
     delays: Sequence[float] = ()
     order: list[int] = field(default_factory=list)
 
@@ -113,7 +115,7 @@ async def read(context: ToolContext, arguments: PagedInput) -> Items:
     if case.error is not None:
         raise ToolError(case.error)
     return Items(
-        instance="main",
+        instance=case.instance,
         total=len(results),
         returned=len(results),
         truncated=False,
@@ -157,8 +159,8 @@ FAKENUM = ServiceKind(
 KINDS = {KIND: FAKENUM}
 
 
-def load(data_dir: Path, key: str | None = None) -> Runtime:
-    config: dict[str, Any] = {"kind": KIND, "name": "main"}
+def load(data_dir: Path, key: str | None = None, name: str = "main") -> Runtime:
+    config: dict[str, Any] = {"kind": KIND, "name": name}
     if key is not None:
         config["credential"] = {"api_key": {"env": "NUM_KEY"}}
     (data_dir / "config.yaml").write_text(json.dumps({"instances": [config]}), encoding="utf-8")
@@ -171,9 +173,9 @@ def load(data_dir: Path, key: str | None = None) -> Runtime:
     )
 
 
-def make(data_dir: Path, key: str | None = None) -> McpService:
+def make(data_dir: Path, key: str | None = None, name: str = "main") -> McpService:
     return McpService(
-        runtime=load(data_dir, key),
+        runtime=load(data_dir, key, name),
         kinds=KINDS,
         db=Database(data_dir / "mcparr.db"),
         health=Health(),

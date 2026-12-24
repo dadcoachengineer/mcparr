@@ -1171,6 +1171,32 @@ class HeldSecrets:
             spans += found if at is None else [(at[s], at[e - 1] + 1) for s, e in found]
         return spans
 
+    def extent(self, text: str, start: int = 0, end: int = 0) -> tuple[int, int]:
+        """How much of ``text`` the held values cover, as the number of runs and their total
+        length, not counting a value wholly inside ``text[start:end]`` (MCParr's own constant).
+        What :meth:`scrub_outside` would hide, measured: for comparing two texts."""
+        spans = sorted(
+            s for s in self._spans(text, note=False) if not (start <= s[0] and s[1] <= end)
+        )
+        runs = covered = done = 0
+        for a, b in spans:
+            if b <= done:
+                continue
+            if a >= done:
+                runs += 1
+            covered += b - max(a, done)
+            done = b
+        return runs, covered
+
+    def scrub_outside(self, text: str, start: int, end: int) -> str:
+        """``text`` with every held value replaced by the marker, except one that lies wholly
+        inside ``text[start:end]``: MCParr's own constant text there. A value that reaches out of
+        that part is hidden, the part of it inside as well."""
+        if not self:
+            return text
+        spans = [s for s in self._spans(text) if not (start <= s[0] and s[1] <= end)]
+        return _masked(text, spans) if spans else text
+
     def scrub(
         self,
         text: str,
