@@ -9,11 +9,17 @@ heading to the next, as the notes of that version's GitHub Release.
   any language, spaces and common signs, up to 60 characters, one line), the first field in the
   Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
   `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
-  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give it with the id in
-  brackets. The form calls the name the Id. `stack_health` gives both, and the answer that asks which instance to read
-  lists both, but a tool still takes the id only. Two instances can't share one, nor use another's
-  name. Changing it changes nothing else. It has no `<` or `>`. A stored password or key in it is hidden as anywhere, and a user name only where it is part of a longer friendly name (as a whole friendly name it is readable, like an instance's name). An
-  older MCParr refuses a `config.yaml` that has one (`docs/install.md`).
+  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give
+  it with the id in brackets. The form calls the name the Id. `stack_health` gives both, and the
+  answer that asks which instance to read lists both (a quote or backslash in the name is escaped
+  there), but a tool still takes the id only. Two instances can't share one, nor use another's
+  name, and names that look alike (full width letters, another case, extra spaces) count as the
+  same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
+  the joiner inside an emoji such as a family. A stored password or key can't be saved in it: the
+  form refuses it at the field, without repeating it, and a `config.yaml` edited by hand shows it
+  hidden. A user name is hidden where it is part of a longer friendly name, and readable where it
+  is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
+  (`docs/install.md`).
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the

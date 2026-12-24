@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from kind_harness import BASE_URL, FakeContext
 from pydantic import ValidationError
 from test_web_instances import SECRET, Site, arr, create, revision, site
@@ -68,6 +69,50 @@ def test_a_friendly_name_is_one_line_of_text_of_1_to_60_characters(text: str) ->
     assert clean_friendly_name(text) is None
     with pytest.raises(ValidationError, match="1 to 60 characters"):
         Instance(kind="sonarr", name="tv", url=BASE_URL, friendly_name=text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Family \U0001f468\u200d\U0001f469\u200d\U0001f467 movies",
+        "\U0001f468\U0001f3fb\u200d\U0001f4bb dev",
+        "\u2764\ufe0f\u200d\U0001f525 hot",
+    ],
+)
+def test_a_joined_emoji_such_as_a_family_is_text(text: str) -> None:
+    assert clean_friendly_name(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a\u200db",  # a joiner between letters
+        "\u200dstart",
+        "end\u200d",
+        "\U0001f468\u200d",
+        "x\u200e",  # a direction mark
+        "x\u2066y",  # an isolate
+        "x\ufeffy",  # a byte order mark
+        "x\u00adx",  # a soft hyphen
+        "x\u2060x",  # a word joiner
+    ],
+)
+def test_any_other_invisible_character_is_refused(text: str) -> None:
+    assert clean_friendly_name(text) is None
+
+
+def test_names_that_look_alike_count_as_equal() -> None:
+    # Full width letters, a different case, and doubled or odd spaces are the same name.
+    for first, second in [
+        ("Radarr UHD", "\uff32adarr uhd"),
+        ("Living Room", "living   room"),
+        ("TV", "\uff34\uff36"),
+        ("Cafe", "CAF\u00c9".replace("\u00c9", "E")),
+    ]:
+        with pytest.raises(ConfigError, match="friendly name used twice"):
+            _parse(_document(("one", first), ("two", second)))
+    with pytest.raises(ConfigError, match="another instance's name"):
+        _parse(_document(("tv", "\uff32adarr"), ("radarr", None)))
 
 
 def _document(*pairs: tuple[str, str | None]) -> dict[str, Any]:
@@ -174,16 +219,42 @@ async def test_a_taken_friendly_name_or_an_instance_id_is_refused_at_its_field(s
     assert "name of another instance" in an_id.json()["error"]
 
 
-async def test_a_held_credential_in_a_friendly_name_is_hidden_on_every_page(site: Site) -> None:
+async def test_a_friendly_name_with_a_stored_password_or_key_is_refused_without_repeating_it(
+    site: Site,
+) -> None:
     async with site.client() as c:
-        await create(c, arr(friendly_name=f"Sonarr {SECRET}"))
-        # The running process holds the instance's values once it has loaded the change.
+        # The value typed in the same save, before it is held.
+        typed = await create(c, arr(friendly_name=f"Sonarr {SECRET}"))
+        assert typed.status_code == 400
+        assert typed.json()["field"] == "friendly_name"
+        assert typed.json()["error"] == "This name holds a stored password or key."
+        assert SECRET not in typed.text
+        # A value held already (the running process holds the stored ones).
+        redact.hold_for_process(redact.HeldSecrets([SECRET]))
+        held = await create(c, arr("other", value=None, friendly_name=f"Key {SECRET}"))
+        assert held.status_code == 400
+        assert SECRET not in held.text
+        assert held.json()["field"] == "friendly_name"
+        # A name that holds only a user name is fine: it is not secret.
+        redact.hold_for_process(redact.HeldSecrets([SECRET, "anna"], user_names=["anna"]))
+        fine = await create(c, arr("third", value=SECRET, friendly_name="Anna"))
+    assert fine.status_code == 201
+    assert fine.json()["instance"]["friendly_name"] == "Anna"
+
+
+async def test_a_held_credential_in_a_hand_written_friendly_name_is_hidden_on_every_page(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        document = site.config()
+        document["instances"][0]["friendly_name"] = f"Sonarr {SECRET}"
+        (site.data_dir / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
         redact.hold_for_process(redact.HeldSecrets([SECRET]))
         listed = (await c.get("/api/v1/instances")).json()["instances"][0]
         home = (await c.get("/api/v1/home")).json()
         activity = (await c.get("/api/v1/activity")).json()
-    # The form gets the text as written, to edit it; every page that shows it gets it masked.
-    assert SECRET in listed["friendly_name"]
+    assert SECRET not in listed["friendly_name"]
     assert SECRET not in listed["label"]
     assert SECRET not in str(home["labels"])
     assert SECRET not in str(activity["labels"])

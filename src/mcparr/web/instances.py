@@ -29,7 +29,7 @@ import re
 import stat
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -79,7 +79,9 @@ from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
+from mcparr.safety import markers
 from mcparr.safety.masker import mask_for_log
+from mcparr.safety.redact import HeldSecrets, process_held
 from mcparr.tools.stack import ProbeResult, run_probe
 
 BACKUP_FILE: Final = "config.yaml.bak"
@@ -385,6 +387,27 @@ def is_confirmed(instance: Instance, db: Database) -> bool:
     )
 
 
+def _without_stored_secrets(text: str, typed: Iterable[str] = ()) -> str:
+    """``text`` with each stored password or key hidden, and each value ``typed`` in the form it
+    came with. A held user name is left: it is not secret, and an operator may well name an
+    instance after the account."""
+    held = process_held()
+    values = [*(markers.credentials_of(held) if held is not None else ()), *typed]
+    return HeldSecrets(values).scrub(text) if values else text
+
+
+NAME_HOLDS_VALUE: Final = "This name holds a stored password or key."
+
+
+def refuse_secret_name(draft: Draft) -> None:
+    """Refuse a friendly name that holds a stored password or key, at its field, without the
+    value in the message (#468): a name is shown on every page and sent in answers."""
+    name = draft.entry.get("friendly_name")
+    typed = [v for v in draft.new_values.values() if v]
+    if isinstance(name, str) and _without_stored_secrets(name, typed) != name:
+        raise InstanceError(400, NAME_HOLDS_VALUE, field="friendly_name")
+
+
 def shown_name(instance: Instance) -> str | None:
     """The friendly name as a page shows it: masked like any text MCParr shows, so a held
     credential typed into it is hidden. None where the instance has none."""
@@ -406,7 +429,11 @@ def instance_view(instance: Instance, credentials: CredentialFile, db: Database)
         "name": instance.name,
         # The operator's text as written (for the form) and as the pages show it: masked like
         # any text, so a held credential in it is hidden (#468).
-        "friendly_name": instance.friendly_name,
+        "friendly_name": (
+            None
+            if instance.friendly_name is None
+            else _without_stored_secrets(instance.friendly_name)
+        ),
         "label": shown_name(instance),
         "url": instance.url,
         "enabled": instance.enabled,

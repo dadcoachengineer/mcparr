@@ -37,7 +37,7 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
-from mcparr.safety.own import without_own_user_names
+from mcparr.safety.own import quoted_name, without_own_user_names
 from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
@@ -164,7 +164,7 @@ class StackHealth(ToolOutput):
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
-            friendly = f' ("{item.friendly_name}")' if item.friendly_name else ""
+            friendly = f' ("{quoted_name(item.friendly_name)}")' if item.friendly_name else ""
             lines.append(f"{item.kind} {item.instance}{friendly}: {item.state}{version}{detail}")
             lines.extend(f"  not set up: {gap.message}" for gap in item.incomplete)
             reported = item.reported

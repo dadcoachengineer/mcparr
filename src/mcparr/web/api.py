@@ -1096,7 +1096,9 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
+        draft = inst.parse_draft(body["instance"])
+        inst.refuse_secret_name(draft)
+        change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:

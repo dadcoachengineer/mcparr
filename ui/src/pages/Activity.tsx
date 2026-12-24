@@ -43,7 +43,7 @@ export function ActivityPage(): ReactNode {
     outcome: [],
     reason: [],
   });
-  const [labels, setLabels] = useState<Record<string, string>>({});
+  const [labels, setLabels] = useState<ReadonlyMap<string, string>>(new Map());
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -65,7 +65,7 @@ export function ActivityPage(): ReactNode {
         }
         setEntries((shown) => (before === null ? page.entries : [...shown, ...page.entries]));
         setValues(page.values);
-        setLabels(page.labels ?? {});
+        setLabels(new Map(Object.entries(page.labels ?? {})));
         setNext(page.next_before);
         setError(null);
       } catch (caught) {
@@ -102,7 +102,7 @@ export function ActivityPage(): ReactNode {
               <option value="">all</option>
               {(values[name] ?? []).map((value) => (
                 <option key={value} value={value}>
-                  {name === "instance" ? instanceText(value, labels[value]) : value}
+                  {name === "instance" ? instanceText(value, labels.get(value)) : value}
                 </option>
               ))}
             </select>
@@ -146,7 +146,7 @@ export function ActivityPage(): ReactNode {
                   </td>
                   <td data-label="Instance">
                     {entry.instance !== null && (
-                      <InstanceName id={entry.instance} label={labels[entry.instance]} />
+                      <InstanceName id={entry.instance} label={labels.get(entry.instance)} />
                     )}
                   </td>
                   <td data-label="Client">
