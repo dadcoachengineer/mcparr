@@ -26,6 +26,12 @@ What is in it:
 - `test_states.py`: each torrent client shows each state the world gives it, in its own words.
 - `test_ids.py`: an id from one answer is taken back by another tool in every form (text, number,
   case), or refused with the argument named.
+- `test_played.py`: what MCParr does not know about plays (#520). A mark a user set is never read
+  as not played, a user who could not be read makes the answer "not known", a second copy has a
+  mark of its own, and every tool that lists titles says in its description what it does not know.
+  The question `delete-unwatched` walks the same case.
+- `conftest.py`: the whole-stack survey is read once for the run (under `-n`, by the first worker,
+  into a file the others read), because it is the longest read of the folder.
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.

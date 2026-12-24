@@ -26,6 +26,7 @@ docker_logs.since
 emby_collections.collections
 emby_history.items
 emby_history.log_days
+emby_history.next_offset
 emby_history.oldest_entry
 emby_item.episode
 emby_item.season
@@ -35,6 +36,7 @@ emby_item.video_frame_rate
 emby_libraries.refresh_percent
 emby_recent.episode
 emby_recent.library_id
+emby_recent.note
 emby_recent.season
 emby_recent.show
 emby_sessions.sessions
@@ -42,6 +44,7 @@ emby_tasks.category
 emby_tasks.progress_percent
 jellyfin_collections.collections
 jellyfin_history.episode
+jellyfin_history.next_offset
 jellyfin_history.season
 jellyfin_history.show
 jellyfin_item.episode
@@ -51,10 +54,12 @@ jellyfin_item.video_bitrate
 jellyfin_item.video_frame_rate
 jellyfin_libraries.refresh_percent
 jellyfin_recent.library_id
+jellyfin_recent.note
 jellyfin_sessions.episode
 jellyfin_sessions.progress_percent
 jellyfin_sessions.season
 jellyfin_sessions.show
+jellyfin_sessions.transcode_reasons
 jellyfin_tasks.category
 jellyfin_tasks.progress_percent
 kuma_status.cert_days_remaining

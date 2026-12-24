@@ -20,6 +20,7 @@ from typing import Any, Self
 
 import pytest
 
+from scenarios.conftest import Survey
 from scenarios.discover import merged, survey_worlds
 from scenarios.world import build_world, iso
 
@@ -42,8 +43,9 @@ def answers() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def baseline() -> dict[str, Any]:
-    return answers()
+def baseline(surveyed_all: Survey) -> dict[str, Any]:
+    found: dict[str, Any] = without_versions(dict(surveyed_all[0]))
+    return found
 
 
 @pytest.fixture
@@ -63,16 +65,12 @@ def zone(request: pytest.FixtureRequest) -> Iterator[None]:
 
 
 @pytest.mark.parametrize("zone", ["Pacific/Auckland"], indirect=True)
-def test_no_answer_depends_on_the_zone_of_the_machine(baseline: dict[str, Any], zone: None) -> None:
-    assert answers() == baseline, (
-        "an answer depends on the zone of the machine: a kind reads the clock or a local time"
-    )
-
-
-def test_no_answer_depends_on_the_real_clock(
-    baseline: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_no_answer_depends_on_the_zone_or_the_real_clock(
+    baseline: dict[str, Any], zone: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every kind is shown a clock a year on: the harness must give it the world's instead."""
+    """Every tool is asked again with the machine in another zone and every kind shown a real
+    clock a year on: the harness must give each the world's instant instead. One read serves
+    both, since an answer that depends on either differs from the baseline."""
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + YEAR)
 
@@ -84,8 +82,10 @@ def test_no_answer_depends_on_the_real_clock(
     for name, module in sys.modules.items():
         if name.startswith("mcparr.kinds.") and getattr(module, "datetime", None) is datetime:
             monkeypatch.setattr(module, "datetime", Later)
-    assert answers() == baseline, (
-        "an answer depends on the real clock: a kind reads the date outside the world's clock"
+    again = answers()
+    changed = sorted(tool for tool in baseline if baseline[tool] != again.get(tool))
+    assert not changed, (
+        f"an answer depends on the zone of the machine or on the real clock, in: {changed}"
     )
 
 

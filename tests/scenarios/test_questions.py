@@ -20,9 +20,16 @@ def ids(questions: list[Question]) -> list[str]:
     return [q.id for q in questions]
 
 
+# Each walk is read once for each process: the facts, the trap and the cost of a question are
+# judged on the same answers, which a second walk would only repeat.
+WALKED: dict[tuple[str, bool], Answers] = {}
+
+
 async def asked(tmp_path: Path, question: Question, *, changed: bool = True) -> Answers:
-    world = question.change(build_world()) if changed else build_world()
-    return await walk(Stack.build(tmp_path, world), question)
+    if (question.id, changed) not in WALKED:
+        world = question.change(build_world()) if changed else build_world()
+        WALKED[question.id, changed] = await walk(Stack.build(tmp_path, world), question)
+    return WALKED[question.id, changed]
 
 
 @pytest.mark.parametrize("question", ANSWERABLE, ids=ids(ANSWERABLE))

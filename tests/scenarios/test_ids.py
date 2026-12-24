@@ -8,15 +8,14 @@ or refuses, naming the argument.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scenarios.conftest import Survey
 from scenarios.discover import _found, read_everything, survey_worlds
 from scenarios.harness import Reply, Stack, numbers_for_ids, steady_text
 
@@ -37,11 +36,16 @@ def forms(value: Any) -> dict[str, Any]:
     return made
 
 
+@pytest.fixture(scope="module")
+def survey_answers(surveyed_all: Survey) -> dict[str, list[dict[str, Any]]]:
+    return surveyed_all[0]
+
+
 async def test_an_id_from_an_answer_is_taken_back_in_every_form_or_refused_by_name(
-    tmp_path: Path,
+    tmp_path: Path, survey_answers: dict[str, list[dict[str, Any]]]
 ) -> None:
     stack = Stack.build(tmp_path, survey_worlds()[0])
-    answers, _ = await read_everything(stack)
+    answers = survey_answers
     specs = {s.name: s for s in stack.service.offered()}
     checked = 0
     async with stack.session():
@@ -78,13 +82,6 @@ def _instance(kind: str | None) -> str | None:
     from scenarios.apps import ALL_APPS
 
     return next((a.instance for a in ALL_APPS.values() if a.kind == kind), None)
-
-
-def test_the_survey_runs_outside_a_loop() -> None:
-    with tempfile.TemporaryDirectory() as folder:
-        stack = Stack.build(Path(folder), survey_worlds()[0])
-        answers, _ = asyncio.run(read_everything(stack))
-    assert _found(answers, "rating_key"), "the survey found no rating key in any answer"
 
 
 async def test_an_id_an_app_sends_as_a_number_comes_out_as_the_same_text(tmp_path: Path) -> None:

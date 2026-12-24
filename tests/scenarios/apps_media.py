@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -334,11 +335,65 @@ def _param(request: httpx.Request, name: str) -> str | None:
     return None
 
 
+def user_guid(d: Dialect, number: int) -> str:
+    """The id a server gives its user: 32 hex digits, so a path can hold it."""
+    return d.ident(300 + number) if d.name == "jellyfin" else _hex(0xB000 + number)
+
+
+def _user_of(world: World, d: Dialect, request: httpx.Request, path: str) -> str | None:
+    """The person a read of items is for, by the user id in the path (Emby) or the query."""
+    found = re.fullmatch(r"/Users/([0-9a-f]{32})/Items", path)
+    asked = found.group(1) if found else _param(request, "userId")
+    return next(
+        (p.key for n, p in enumerate(world.people) if user_guid(d, n) == asked),
+        None,
+    )
+
+
+def _with_mark(world: World, d: Dialect, person: str, item: dict[str, Any]) -> dict[str, Any]:
+    """The item with this user's mark. A user the world does not let see the item gets none, as
+    the real servers do. A play of 90 percent or more on the server counts as a mark."""
+    if (d.name, person) in world.blind_users:
+        return {}
+    title = next(
+        t
+        for t in world.titles
+        if item["Name"] == t.name
+        or (item.get("SeriesName") == t.name and item["Type"] == "Episode")
+    )
+    episode = (
+        (item["ParentIndexNumber"], item["IndexNumber"]) if item["Type"] == "Episode" else None
+    )
+    copy = 1 if item["Id"] == d.ident(80 + world.titles.index(title) + 1) else 0
+    marked = any(
+        m.server == d.name
+        and (m.title, m.person, m.episode, m.copy) == (title.key, person, episode, copy)
+        for m in world.marks
+    ) or (
+        copy == 0
+        and any(
+            p.server == d.name
+            and (p.title, p.person, p.episode) == (title.key, person, episode)
+            and p.percent >= 90
+            for p in world.plays
+        )
+    )
+    return {**item, "UserData": {"Played": marked, "PlayCount": 0}}
+
+
 def _mb_item(
-    world: World, d: Dialect, row: Row, *, detail: bool, asked: str = "ProductionYear"
+    world: World,
+    d: Dialect,
+    row: Row,
+    *,
+    detail: bool,
+    asked: str = "ProductionYear",
+    copy: int = 0,
 ) -> dict[str, Any]:
     index = world.titles.index(row.title) + 1
     ident = d.ident(index if not row.episode else 50 + row.episode[1])
+    if copy:
+        ident = d.ident(80 + index)
     item: dict[str, Any] = {
         "Name": row.title.name if not row.episode else f"Chapter {row.episode[1]}",
         "Id": ident,
@@ -395,7 +450,8 @@ def _mb_item(
 
 def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]:
     def handle(world: World, request: httpx.Request) -> httpx.Response:
-        rows = library_rows(world, only=d.only)
+        held = d.only | {t for server, t in world.also_on if server == d.name}
+        rows = library_rows(world, only=held)
         path = request.url.path.removeprefix(d.prefix)
 
         def items() -> httpx.Response:
@@ -407,6 +463,15 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             asked = _param(request, "fields") or ""
             detail = "ProviderIds" in asked
             built = [_mb_item(world, d, r, detail=detail, asked=asked) for r in found]
+            built += [
+                _mb_item(world, d, r, detail=detail, asked=asked, copy=1)
+                for r in found
+                if (d.name, r.title.key) in world.second_copies
+            ]
+            user = _user_of(world, d, request, path)
+            if user is not None and _param(request, "enableUserData") == "true":
+                built = [_with_mark(world, d, user, i) for i in built]
+                built = [i for i in built if i]
             if ids is not None:
                 built = [i for i in built if i["Id"] in ids.split(",")]
             if types is not None:
@@ -453,7 +518,13 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
 
         def activity() -> httpx.Response:
             entries = []
-            for number, play in enumerate(p for p in world.plays if p.server == d.name):
+            for number, play in enumerate(
+                sorted(
+                    (p for p in world.plays if p.server == d.name),
+                    key=lambda p: p.when,
+                    reverse=True,
+                )
+            ):
                 title = world.title(play.title)
                 person = world.person(play.person)
                 entries.append(
@@ -467,7 +538,15 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                         "ItemId": d.ident(world.titles.index(title) + 1),
                     }
                 )
-            return ok({"Items": entries, "TotalRecordCount": len(entries), "StartIndex": 0})
+            start = int(_param(request, "startIndex") or 0)
+            size = int(_param(request, "limit") or len(entries) or 1)
+            return ok(
+                {
+                    "Items": entries[start : start + size],
+                    "TotalRecordCount": len(entries),
+                    "StartIndex": start,
+                }
+            )
 
         pretty = f"{d.name.capitalize()} Server"
         public = {"ServerName": pretty, "Version": d.version, "Id": "fakeserverid0000"}
@@ -500,14 +579,25 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             ),
             "/Users": lambda: ok(
                 [
-                    {"Name": person_name(world, p.key, d.name), "Id": d.ident(300 + n)}
+                    {"Name": person_name(world, p.key, d.name), "Id": user_guid(d, n)}
                     for n, p in enumerate(world.people)
                 ]
+            ),
+            "/Users/Query": lambda: ok(
+                {
+                    "Items": [
+                        {"Name": person_name(world, p.key, d.name), "Id": user_guid(d, n)}
+                        for n, p in enumerate(world.people)
+                    ],
+                    "TotalRecordCount": len(world.people),
+                }
             ),
             "/Library/VirtualFolders": lambda: ok([folder]),
             "/Library/VirtualFolders/Query": lambda: ok({"Items": [folder], "TotalRecordCount": 1}),
         }
-        if d.name == "emby" and path.startswith("/Users/"):
+        if d.name == "emby" and re.fullmatch(r"/Users/[0-9a-f]{32}/Items", path):
+            return items()
+        if d.name == "emby" and re.fullmatch(r"/Users/\d+", path):
             number = int(path.rsplit("/", 1)[1])
             return (
                 ok(

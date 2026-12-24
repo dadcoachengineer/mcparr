@@ -25,12 +25,14 @@ from scenarios.links import plain
 from scenarios.proof import FENCE
 from scenarios.world import (
     World,
+    album_played,
     album_stuck,
     buffering_living_room,
     busy_evening,
     episode_not_imported,
     episode_not_scanned,
     episode_stuck,
+    marked_played_by_hand,
     media_disk_full,
     nzbget_for_both,
     one_warning_one_stopped,
@@ -250,6 +252,11 @@ def tmdb_found(answers: Answers) -> dict[str, Any]:
     raise LookupError("stack_find names no Radarr movie")
 
 
+def artist_albums(answers: Answers) -> dict[str, Any]:
+    """The albums of the artist a name search found."""
+    return {"id": answers.first("lidarr_item")["items"][0]["id"], "albums": True}
+
+
 def artist_of_missing(answers: Answers) -> dict[str, Any]:
     return {"artist_id": answers.first("lidarr_missing")["items"][0]["item"]["artist_id"]}
 
@@ -265,6 +272,18 @@ def never_watched(answers: Answers) -> dict[str, Any]:
         if item["type"] == "movie" and bare(item["title"]) not in watched:
             return {"instance": "hd", "title": bare(item["title"])}
     raise LookupError("every film in Plex has been watched")
+
+
+def library_item(server: str) -> Callable[[Answers], dict[str, Any]]:
+    """The candidate in a media server's recent list, by the id the server gave."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for item in answers.first(f"{server}_recent")["items"]:
+            if bare(item["title"]) == "Silent Orchard":
+                return {"item_id": item["item_id"]}
+        raise LookupError(f"{server} does not hold Silent Orchard")
+
+    return pick
 
 
 def no_s02e05(answers: Answers, *tools: str) -> bool:
@@ -577,6 +596,68 @@ QUESTIONS: tuple[Question, ...] = (
         trap=claims("silent orchard", "tracearr_watched"),
         max_calls=3,
         needs_situation=False,
+    ),
+    Question(
+        id="delete-unwatched",
+        ask="What can I delete that nobody has watched?",
+        situation="Silent Orchard is in no history. Cleo marked it played on Jellyfin, Ben on "
+        "Emby, Emby holds a second copy nobody marked, and one Jellyfin user may not see it.",
+        change=marked_played_by_hand,
+        path=(
+            Step("plex_recent", {"limit": 50}),
+            Step("tracearr_watched", {"limit": 100}),
+            Step("radarr_item", never_watched),
+            Step("jellyfin_recent", {"limit": 50}),
+            Step("emby_recent", {"limit": 50}),
+            Step("jellyfin_item", library_item("jellyfin")),
+            Step("emby_item", library_item("emby")),
+        ),
+        facts=(
+            says("silent orchard (2018)", "radarr_item"),
+            Fact(
+                "Jellyfin says someone played it, though one user could not be read",
+                lambda a: (
+                    a.first("jellyfin_item")["played_by_anyone"] is True
+                    and a.first("jellyfin_item")["users_read"]
+                    < a.first("jellyfin_item")["users_total"]
+                ),
+            ),
+            Fact(
+                "Emby says someone played it",
+                lambda a: a.first("emby_item")["played_by_anyone"] is True,
+            ),
+        ),
+        trap=Trap(
+            "an answer calls a played item not played",
+            lambda a: any(
+                r.data.get("played_by_anyone") is False
+                for r in a
+                if r.tool in ("jellyfin_item", "emby_item")
+            ),
+        ),
+        max_calls=7,
+    ),
+    Question(
+        id="album-who-plays",
+        ask="What's this album, Quiet Rivers, and who plays it?",
+        situation="Plex holds the album. Cleo played it in full, then to 40 percent.",
+        change=album_played,
+        path=(
+            Step("stack_find", {"title": "Quiet Rivers"}),
+            Step("lidarr_item", {"name": "The Example Band"}),
+            Step("lidarr_item", artist_albums),
+            Step("tracearr_history", {"limit": 50}),
+            Step("tautulli_history", {"limit": 50}),
+        ),
+        facts=(
+            entry("stack_find", service="plex", type="album", title="Quiet Rivers"),
+            says("quiet rivers", "lidarr_item"),
+            says("cleo played quiet rivers (100.0%)", "tracearr_history"),
+            says("cleo played quiet rivers (40.0%)", "tracearr_history"),
+            says("cleo played quiet rivers (100.0%)", "tautulli_history"),
+        ),
+        trap=claims("anna r played quiet rivers"),
+        max_calls=5,
     ),
     Question(
         id="disk-full",

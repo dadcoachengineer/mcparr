@@ -192,9 +192,8 @@ def worth_pushing(spec: ToolSpec, name: str) -> Collection[str]:
 
 @pytest.mark.parametrize("tool", tools_of_the_world())
 async def test_each_argument_at_its_limits_gets_an_answer_or_a_clear_refusal(
-    tool: str, tmp_path: Path
+    tool: str, stack: Stack
 ) -> None:
-    stack = Stack.build(tmp_path, build_world())
     spec = next(s for s in offered(stack) if s.name == tool)
     base = base_arguments(spec)
     pushed = [
@@ -323,7 +322,11 @@ async def walk_pages(stack: Stack, spec: ToolSpec, page: int) -> list[Any]:
             return seen
         assert rows, f"{spec.name}: cut but empty: the walk cannot move"
         if "offset" in properties(spec):
-            arguments["offset"] = int(arguments.get("offset", 0)) + len(rows)
+            # next_offset counts what the tool read (a log's entries), not the rows it shows
+            nxt = reply.data.get("next_offset")
+            arguments["offset"] = (
+                nxt if isinstance(nxt, int) else int(arguments.get("offset", 0)) + len(rows)
+            )
         else:
             cursor = reply.data.get("next_cursor")
             assert cursor, f"{spec.name}: cut with no way to read on"
@@ -621,24 +624,7 @@ async def test_every_tool_of_an_app_that_fails_says_so(label: str, tmp_path: Pat
     )
 
 
-# #506: stack_health says "ok" for an app whose answer has the wrong shape. The tests expect the
-# fix, so they are expected failures until it comes: strict, so that they speak up when it does.
-SHAPE_FAILS = [
-    pytest.param(
-        label,
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AssertionError,
-            reason="#506: stack_health shows an app with a wrong-shaped answer as ok",
-        ),
-    )
-    if label in SHAPE_ONLY
-    else label
-    for label in sorted(MISBEHAVIORS)
-]
-
-
-@pytest.mark.parametrize("label", SHAPE_FAILS)
+@pytest.mark.parametrize("label", sorted(MISBEHAVIORS))
 async def test_the_health_report_names_the_app_that_misbehaves_and_only_that_one(
     label: str, tmp_path: Path
 ) -> None:

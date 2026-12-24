@@ -295,15 +295,18 @@ def merged(worlds: list[World]) -> tuple[dict[str, list[dict[str, Any]]], set[st
     return answers, answered, offered
 
 
-def survey() -> tuple[list[str], list[str]]:
-    """The shared groups and the never-filled fields of the worlds."""
-    answers, _, _ = merged(survey_worlds())
+type Survey = tuple[dict[str, list[dict[str, Any]]], set[str], list[str]]
+
+
+def survey(read: Survey | None = None) -> tuple[list[str], list[str]]:
+    """The shared groups and the never-filled fields of the worlds (``read`` if already read)."""
+    answers, _, _ = read or merged(survey_worlds())
     return shared_groups(answers), never_filled(answers)
 
 
-def uncalled() -> tuple[list[str], list[str]]:
+def uncalled(read: Survey | None = None) -> tuple[list[str], list[str]]:
     """The tools the service offers that no call got an answer from, and the offered tools."""
-    _, answered, offered = merged(survey_worlds())
+    _, answered, offered = read or merged(survey_worlds())
     return sorted(set(offered) - answered), offered
 
 

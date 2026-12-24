@@ -20,12 +20,13 @@ from pathlib import Path
 
 import pytest
 
+from scenarios.conftest import Survey
 from scenarios.discover import NOT_CALLED, SNAPSHOTS, describe, survey, uncalled
 
 
 @pytest.fixture(scope="module")
-def surveyed() -> tuple[list[str], list[str]]:
-    return survey()
+def surveyed(surveyed_all: Survey) -> tuple[list[str], list[str]]:
+    return survey(surveyed_all)
 
 
 def _change(name: str, now: list[str]) -> str:
@@ -67,9 +68,9 @@ def test_emby_gives_its_year_like_the_others(surveyed: tuple[list[str], list[str
     )
 
 
-def test_no_tool_is_left_out_without_a_reason() -> None:
+def test_no_tool_is_left_out_without_a_reason(surveyed_all: Survey) -> None:
     """Every tool the service offers gets an answer in the survey, as an assistant would ask it
     (its required arguments from earlier answers), unless NOT_CALLED says why it cannot."""
-    left_out, offered = uncalled()
+    left_out, offered = uncalled(surveyed_all)
     assert left_out == sorted(NOT_CALLED), "a tool is not asked, or is asked and needs no reason"
     assert set(NOT_CALLED) <= set(offered), "NOT_CALLED names a tool the service does not offer"

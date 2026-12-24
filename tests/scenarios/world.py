@@ -208,6 +208,17 @@ class Transcode:
 
 
 @dataclass(frozen=True)
+class Mark:
+    """A user's played mark on a media server: set by hand or by a play no history holds."""
+
+    server: str  # jellyfin or emby
+    title: str
+    person: str
+    episode: tuple[int, int] | None = None
+    copy: int = 0  # 0 is the item in the library's first folder, 1 the same film in a second one
+
+
+@dataclass(frozen=True)
 class ProxyHost:
     domain: str
     app: str  # the app behind it, by name
@@ -238,6 +249,15 @@ class World:
     # What the media servers have scanned: a title's key, or ``paper:2:5`` for a show's episode
     # (a file on disk that is not here is not yet in their libraries).
     scanned: frozenset[str] = frozenset()
+    # The played marks users hold on Jellyfin and Emby, beyond those their plays give.
+    marks: tuple[Mark, ...] = ()
+    # A user the server lists whose read of an item answers an empty list (a library hidden from
+    # them): (server, person).
+    blind_users: frozenset[tuple[str, str]] = frozenset()
+    # A title a media server holds that its usual list leaves out: (server, title).
+    also_on: frozenset[tuple[str, str]] = frozenset()
+    # The same film in a second folder of that server: (server, title).
+    second_copies: frozenset[tuple[str, str]] = frozenset()
 
     def person(self, key: str) -> Person:
         return next(p for p in self.people if p.key == key)
@@ -691,6 +711,35 @@ def stalled_downloads(world: World) -> World:
                 "a8" * 20,
                 error="Tracker gave an error: Unregistered torrent",
             ),
+        ),
+    )
+
+
+def marked_played_by_hand(world: World) -> World:
+    """Silent Orchard is on both media servers and in no history. Cleo marked it played on
+    Jellyfin and Ben on Emby, Emby holds a second copy that nobody marked, and on Jellyfin one
+    user is not allowed to see the film."""
+    return replace(
+        world,
+        marks=(
+            Mark("jellyfin", UNSEEN, CLEO),
+            Mark("emby", UNSEEN, BEN),
+            Mark("emby", GLASS, CLEO),
+        ),
+        also_on=frozenset({("jellyfin", UNSEEN), ("emby", UNSEEN)}),
+        second_copies=frozenset({("emby", UNSEEN), ("emby", GLASS)}),
+        blind_users=frozenset({("jellyfin", ANNA)}),
+    )
+
+
+def album_played(world: World) -> World:
+    """Cleo played the first album twice, once in full and once to 40 percent."""
+    return replace(
+        world,
+        plays=(
+            *world.plays,
+            Play(QUIET, CLEO, "plex", ago(days=3), 100),
+            Play(QUIET, CLEO, "plex", ago(days=1), 40),
         ),
     )
 
