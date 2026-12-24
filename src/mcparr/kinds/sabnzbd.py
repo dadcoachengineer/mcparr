@@ -54,7 +54,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
 
@@ -62,6 +62,7 @@ import anyio
 from pydantic import Field
 
 from mcparr.config import KindSchema
+from mcparr.kinds import autobrr as _names
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
@@ -91,7 +92,8 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
-from mcparr.safety.redact import current_held
+from mcparr.safety.redact import REDACTED_HOST, current_held
+from mcparr.safety.shown import current_setting
 from mcparr.safety.urls import Budget, OverBudget, host_literals, url_literals
 from mcparr.tools.registry import (
     AppError,
@@ -441,13 +443,87 @@ def split_name(name: str) -> tuple[str, list[str], list[str]]:
 
 
 def _field(
-    field: str, value: object, declared: masker.Declared | None, *, max_length: int = 300
+    field: str,
+    value: object,
+    declared: masker.Declared | None,
+    *,
+    max_length: int = 300,
+    then: Callable[[str], str] | None = None,
 ) -> str | None:
     """A text of the app: masked with what the call declared, or the marker alone where it could
     not be declared."""
     if declared is None:
         return redacted(KIND, field, value, max_length=max_length)
-    return text(KIND, field, value, max_length=max_length, declared=declared)
+    return text(KIND, field, value, max_length=max_length, declared=declared, then=then)
+
+
+def _release_name(run: str) -> bool:
+    """Whether a dotted run of name characters is a release's name (``Some.Show.S01E02.1080p.
+    WEB-GRP``): a label after the first is a season or episode, a year, a resolution, a source or
+    a codec, every label before it is a word as a title has them, and every label after it is a
+    tag, a number, a year or a group after a hyphen. Judged by autobrr's labels. Nothing else is:
+    a name with no such mark, or with a label that is no tag (``news.example.net``), is a host."""
+    labels = run.split(".")
+    if len(labels) > 2 and labels[-1].lower() in _names._FILE_EXTENSIONS:
+        labels.pop()
+    if len(labels) < 2:
+        return False
+    first = next(
+        (
+            i
+            for i, label in enumerate(labels)
+            if i and (_names._strong(label) or _names._YEAR.fullmatch(label))
+        ),
+        None,
+    )
+    if first is None:
+        return False
+    before = labels[:first]
+    if any(label.lower() in _names._ADDRESS_ENDS for label in before):
+        return False
+    if not all(_names._TITLE_WORD.fullmatch(label) for label in before):
+        return False
+    titled = _names._EPISODE.fullmatch(_names._tag(labels[first])) is not None
+    for index in range(first + 1, len(labels)):
+        label = labels[index]
+        if titled and _names._TITLE_WORD.fullmatch(label):
+            continue
+        if not _names._tail(label, labels[index - 1], False, ""):
+            return False
+        titled = _names._EPISODE.fullmatch(_names._tag(label)) is not None
+    return True
+
+
+_PORT_AFTER: Final = re.compile(r":[0-9]{1,5}(?![0-9A-Za-z])")
+
+
+def _hide_hosts(*, keep_releases: bool) -> Callable[[str], str]:
+    """The pass of a text that may hold a news server's host in a sentence in any language: each
+    word in the form of a host name (labels joined by dots, the last of letters), with or without
+    a port, in brackets, quotes or parentheses, is masked. With ``keep_releases``, a word that is a
+    release's name (:func:`_release_name`) is not: warnings and failures name releases too. Where
+    the operator shows addresses, nothing is."""
+
+    def then(masked: str) -> str:
+        if current_setting().address:
+            return masked
+        pieces: list[str] = []
+        done = 0
+        for found in _names._HOST.finditer(masked):
+            if found.start() < done:
+                continue
+            run = _names._RUN.match(masked, found.start())
+            if keep_releases and run is not None and _release_name(run.group()):
+                pieces.append(masked[done : run.end()])
+                done = run.end()
+                continue
+            port = _PORT_AFTER.match(masked, found.end())
+            pieces += (masked[done : found.start()], REDACTED_HOST)
+            done = port.end() if port is not None else found.end()
+        pieces.append(masked[done:])
+        return "".join(pieces)
+
+    return then
 
 
 _LINK: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://[^\s\"'<>]*")
@@ -475,7 +551,7 @@ _HOST_SENTENCES: Final = (
     ),
     re.compile(
         r"Failed to connect: .{0,300}?\s(?:\d{1,6}@)?([^\s@()]{1,255}?):\d{1,5} "
-        r"\(([^()\s]{1,255})\)"
+        r"\(([^()\s]{0,255})\)"
     ),
     re.compile(r"\b\d{1,6}@([^\s@:]{1,255}): Received unknown status code"),
 )
@@ -497,10 +573,20 @@ def unlink(value: object) -> tuple[object, list[str]]:
     return _LINK.sub("[link]", value), _LINK.findall(value)
 
 
-def _message(field: str, value: object, declared: masker.Declared | None) -> str | None:
+def _message(
+    field: str, value: object, declared: masker.Declared | None, *, about_a_server: bool = False
+) -> str | None:
     """A message of the app (a failure, a warning, a server's complaint): no link in it, then
-    masked with what the call declared."""
-    return _field(field, unlink(value)[0], declared, max_length=500)
+    masked with what the call declared, and every word in the form of a host name, whatever the
+    language of the sentence (SABnzbd's texts are translated): all of them where the text is
+    about one news server only, and all but a release's name where it may name releases."""
+    return _field(
+        field,
+        unlink(value)[0],
+        declared,
+        max_length=500,
+        then=_hide_hosts(keep_releases=not about_a_server),
+    )
 
 
 def _too_long(*values: object) -> bool:
@@ -884,7 +970,9 @@ class Transfer(ToolOutput):
     downloaded_month_bytes: int | None
     downloaded_week_bytes: int | None
     downloaded_day_bytes: int | None
-    servers: list[ServerTraffic] = Field(description="Numbered as SABnzbd lists them")
+    servers: list[ServerTraffic] = Field(
+        description="Every server SABnzbd has traffic for, numbered in this list only"
+    )
     note: str | None = None
 
     def text(self) -> str:
@@ -1066,9 +1154,9 @@ class ServerState(ToolItem):
 
 
 class Status(ToolOutput):
-    """SABnzbd's version and its news servers' connections, numbered as SABnzbd lists them. The
-    server's address, canonical name and every folder, log path and file name SABnzbd reports are
-    left out."""
+    """SABnzbd's version and its switched-on news servers' connections, by priority, numbered in
+    this list only (``sabnzbd_transfer`` numbers its own list). The server's address,
+    canonical name and every folder, log path and file name SABnzbd reports are left out."""
 
     instance: str
     version: str | None
@@ -1133,8 +1221,12 @@ def _state(rows: list[dict[str, Any]], declared: masker.Declared | None) -> list
                 priority=_count(row.get("serverpriority")),
                 optional=marked(row.get("serveroptional")),
                 download_speed=speed,
-                warning=_message("server.warning", row.get("serverwarning"), declared),
-                error=_message("server.error", row.get("servererror"), declared),
+                warning=_message(
+                    "server.warning", row.get("serverwarning"), declared, about_a_server=True
+                ),
+                error=_message(
+                    "server.error", row.get("servererror"), declared, about_a_server=True
+                ),
             )
         )
     return made
@@ -1307,6 +1399,11 @@ async def probe(client: ServiceClient) -> Probe:
     return Probe(version=clean_version(version))
 
 
+_STILL: Final = (
+    " A news server's host in a message is hidden by its form in any language; a host of one "
+    "plain word in a translated sentence, or one a server's own reply names, can still show."
+)
+
 _PAGE_NOTE: Final = (
     "Pages: `limit` and `offset`. `total` is SABnzbd's own count of the jobs the filter matches."
 )
@@ -1337,8 +1434,9 @@ TOOLS: Final = (
             + _PAGE_NOTE
             + " With `failed_only`, SABnzbd 3.x also lists jobs still in "
             "post-processing: read `state`. A failed job fetched from a link has the link in "
-            "its name: it is cut, and nothing of it is shown. Never a url, path, password, "
-            "script output or archive."
+            "its name: it is cut, and nothing of it is shown. No field is a url, path, password, "
+            "script output or archive; a path inside a failure message follows the owner's "
+            "masking setting." + _STILL
         ),
         service=KIND,
         input_model=HistoryInput,
@@ -1368,9 +1466,8 @@ TOOLS: Final = (
         description=(
             "SABnzbd's version and each news server's state: active, connections, TLS, priority, "
             "speed, warning and error, the name hidden. A server's number is its place in this "
-            "list of the switched-on servers only, not the one of sabnzbd_transfer. Never the "
-            "server's "
-            "address, folders or log paths."
+            "list of the switched-on servers only, not the one of sabnzbd_transfer. No field is "
+            "the server's address, a folder or a log path." + _STILL
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1384,7 +1481,7 @@ TOOLS: Final = (
         description=(
             "The warnings and errors SABnzbd keeps (they stay until it restarts or they are "
             "cleared): level, time and text, newest first, from the last `since_hours` hours "
-            "(24 by default). Never clears them."
+            "(24 by default). Never clears them." + _STILL
         ),
         service=KIND,
         input_model=WarningsInput,

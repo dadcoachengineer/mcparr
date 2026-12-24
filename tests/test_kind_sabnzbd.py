@@ -1298,3 +1298,186 @@ async def test_a_history_failure_message_declares_the_host_of_a_server_sentence(
     )
     output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
     assert "realhost" not in dumped(output)
+
+
+# --- a translated SABnzbd ------------------------------------------------------------------------
+
+# The nine sentences of SABnzbd that hold a news server's host, written in my own words in three
+# languages (German, French and Russian, the last in Cyrillic): no pattern of the kind knows them.
+_H = "news.realhost.example"
+_TRANSLATED = [
+    # German
+    f"Verbindung zum Server {_H} fehlgeschlagen [abgelehnt]",
+    f"Zu viele Verbindungen zu {_H} [Limit]",
+    f"Anmeldung bei {_H} gescheitert [falsches Passwort]",
+    f"Anmeldung von zu vielen Adressen bei {_H} [x]",
+    f"{_H} wird 10 Minuten lang uebergangen",
+    f"{_H} meldet: 502 geht nicht",
+    f"Zertifikat von {_H} nicht vertrauenswuerdig [x]",
+    f"Verbinden gescheitert: Zeitueberschreitung 4@{_H}:563 (edge.realhost.example)",
+    f"4@{_H}: Unbekannter Statuscode 403 fuer Artikel <a@b>",
+    # French
+    f"Impossible de joindre le serveur {_H} [refuse]",
+    f"Trop de connexions vers {_H} [limite]",
+    f"Echec de connexion au serveur {_H} [mauvais mot de passe]",
+    f"Le serveur {_H} sera ignore pendant 10 minutes",
+    f"Le serveur {_H} repond : 502 non",
+    f"Certificat du serveur {_H} non fiable [x]",
+    f"Connexion impossible : delai depasse 4@{_H}:563 (edge.realhost.example)",
+    f"Le serveur ({_H}) a repondu, voir '{_H}:563' et \"{_H}\"",
+    # Russian, in Cyrillic
+    f"Не удалось подключиться к серверу {_H} [отказ]",  # noqa: RUF001
+    f"Слишком много соединений с {_H} [лимит]",  # noqa: RUF001
+    f"Ошибка входа на сервер {_H} [неверный пароль]",
+    f"Сервер {_H} будет пропущен на 10 минут",
+    f"Сервер {_H} ответил: 502",
+    f"Сертификат сервера {_H} не доверенный",
+    f"Не удалось соединиться: тайм-аут 4@{_H}:563 (edge.realhost.example)",  # noqa: RUF001
+    f"4@{_H}: неизвестный код 403 для статьи",
+]
+
+
+@pytest.mark.parametrize("sentence", _TRANSLATED)
+async def test_a_translated_sentence_in_a_servers_complaint_hides_the_host(sentence: str) -> None:
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[0]["serverwarning"] = sentence
+    rows[1]["servererror"] = sentence
+    output, _ = await run("sabnzbd_status", FakeSab(full=rows))
+    assert "realhost" not in dumped(output)
+
+
+@pytest.mark.parametrize("sentence", _TRANSLATED)
+async def test_a_translated_sentence_in_a_warning_hides_the_host(sentence: str) -> None:
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=[recent(sentence)]))
+    assert "realhost" not in dumped(output)
+    assert output.items[0].text is not None
+
+
+@pytest.mark.parametrize("sentence", _TRANSLATED[:6])
+async def test_a_translated_sentence_in_a_failure_hides_the_host(sentence: str) -> None:
+    item = hist(1, status="Failed", name="Plain.Name", fail_message=sentence)
+    output, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert "realhost" not in dumped(output)
+
+
+_RELEASES = [
+    "Some.Show.S01E02.1080p.WEB-GRP",
+    "Some.Show.S01E02.720p.HDTV.x264-GRP",
+    "The.Long.Show.Name.S10E11.2160p.WEB-DL.DDP5.1.H.265-GRP",
+    "Another.Show.S03.1080p.BluRay.x265-GRP",
+    "Movie.Name.2021.1080p.BluRay.x264-GRP",
+    "Movie.Name.2019.2160p.UHD.BluRay.REMUX.HEVC-GRP",
+    "A.Film.2005.720p.WEB-DL.AAC2.0.H.264-GRP",
+    "Old.Movie.1975.1080p.BluRay.x264-GRP",
+    "Film.Title.2022.German.DL.1080p.WEB.x264-GRP",
+    "Series.Name.S02E05.German.1080p.WEB.h264-GRP",
+    "Show.With.Numbers.2.S04E01.720p.WEB.x264-GRP",
+    "Apollo13.1995.1080p.BluRay.x264-GRP",
+    "Spider-Man.No.Way.Home.2021.1080p.WEB-DL.x264-GRP",
+    "My.Show.S05E12.The.Episode.Title.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP",
+    "Docu.Series.S01E03.720p.WEB-DL.AAC2.0.H.264-GRP",
+    "Anime.Title.S01E24.1080p.WEB.H264-GRP",
+    "Mini.Series.S01.COMPLETE.1080p.WEB-DL.x264-GRP",
+    "Show.Name.2020.S02E07.1080p.HDTV.x264-GRP",
+    "Big.Film.2023.1080p.WEB.H264-GRP",
+    "Tiny.Film.2018.480p.DVDRip.x264-GRP",
+    "Space.Show.S07E21.2160p.WEB.H265-GRP",
+    "Cooking.Show.S12E03.720p.HDTV.x264-GRP",
+    "News.Show.2024.01.15.720p.WEB.h264-GRP",
+    "Show.Name.S01E01E02.1080p.BluRay.x264-GRP",
+    "The.Movie.Part.2.2016.1080p.BluRay.x264-GRP",
+    "Comedy.Special.2021.1080p.WEB.h264-GRP",
+    "Western.Show.S03E09.1080p.WEB-DL.DD5.1.H.264-GRP",
+    "Show.Name.S01E02.PROPER.720p.HDTV.x264-GRP",
+    "Show.Name.S01E02.REPACK.1080p.WEB.h264-GRP",
+    "Film.Noir.1948.1080p.BluRay.FLAC1.0.x264-GRP",
+]
+
+
+def test_there_are_thirty_release_names() -> None:
+    assert len(_RELEASES) == len(set(_RELEASES)) == 30
+
+
+@pytest.mark.parametrize("release", _RELEASES)
+async def test_a_release_name_in_a_warning_or_a_failure_stays_readable(release: str) -> None:
+    warning = recent(f"Download of {release} failed, article missing")
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=[warning]))
+    assert release in (output.items[0].text or "")
+    item = hist(1, status="Failed", name="Plain.Name", fail_message=f"Aborted {release} (bad)")
+    history, _ = await run("sabnzbd_history", FakeSab(history=[item]))
+    assert release in (history.items[0].error or "")
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "news.example.net",
+        "news.example.net:563",
+        "eu.news.provider.example",
+        "news.2020.example.com",
+        "web.hdtv.example",
+        "tv.s01.example.net",
+        "www.show.s01e02.1080p.example",
+        "Some.Name.example.org",
+        "x264.example.net",
+    ],
+)
+async def test_a_host_is_hidden_in_a_warning_though_it_has_a_tag_like_label(host: str) -> None:
+    entries = [recent(f"Gesperrt: {host} ist nicht erreichbar")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert host.split(":")[0] not in dumped(output)
+
+
+async def test_every_host_form_word_of_a_servers_complaint_is_hidden_even_a_release_like_one() -> (
+    None
+):
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[0]["serverwarning"] = "Vu: Some.Show.S01E02.1080p.WEB-GRP.example.net et web.example"
+    output, _ = await run("sabnzbd_status", FakeSab(full=rows))
+    assert "Some.Show" not in dumped(output)
+    assert "example.net" not in dumped(output)
+
+
+async def test_where_addresses_are_shown_a_host_in_a_message_is_not_masked_by_form() -> None:
+    from mcparr.kinds.sabnzbd import _hide_hosts
+
+    assert _hide_hosts(keep_releases=False)("Cannot reach news.realhost.example") == (
+        "Cannot reach [REDACTED-HOST]"
+    )
+
+
+async def test_a_one_word_host_in_a_translated_sentence_is_what_can_still_show() -> None:
+    entries = [recent("Verbindung zu usenet fehlgeschlagen")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert "usenet" in (output.items[0].text or "")
+
+
+async def test_failed_to_connect_with_empty_parentheses_hides_the_host() -> None:
+    entries = [recent("Failed to connect: timed out news.realhost.example:563 ()")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert "realhost" not in dumped(output)
+    status_rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    status_rows[0]["serverwarning"] = "Failed to connect: timed out 2@other.realhost.example:563 ()"
+    status, _ = await run("sabnzbd_status", FakeSab(full=status_rows))
+    assert "realhost" not in dumped(status)
+
+
+async def test_the_port_of_a_host_goes_with_it() -> None:
+    entries = [recent("Verbindung zu news.realhost.example:563 abgebrochen")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert "563" not in dumped(output)
+    assert "abgebrochen" in dumped(output)
+
+
+async def test_a_release_name_in_a_servers_complaint_is_hidden_as_any_host_form_word() -> None:
+    rows = [dict(r) for r in FULLSTATUS_SERVERS]
+    rows[0]["serverwarning"] = "Fehler bei Some.Show.S01E02.1080p.WEB-GRP gemeldet"
+    output, _ = await run("sabnzbd_status", FakeSab(full=rows))
+    assert "Some.Show" not in dumped(output)
+    assert "gemeldet" in dumped(output)
+
+
+async def test_the_sentence_with_empty_parentheses_declares_a_host_of_one_word() -> None:
+    entries = [recent("Failed to connect: timed out 4@usenetbox:563 ()")]
+    output, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries))
+    assert "usenetbox" not in dumped(output)
