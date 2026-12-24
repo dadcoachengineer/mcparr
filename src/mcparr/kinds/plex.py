@@ -54,6 +54,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    RatingKeyNumber,
     as_dict,
     as_list,
     choose_instance,
@@ -431,10 +432,7 @@ async def recent(context: ToolContext, arguments: RecentInput) -> Recent:
 # --- plex_item -----------------------------------------------------------------------------------
 
 
-RatingKey = (
-    Annotated[int, Field(ge=1, le=999_999_999)]
-    | Annotated[str, Field(pattern=r"^[1-9][0-9]{0,8}$", max_length=9)]
-)
+RatingKey = RatingKeyNumber | Annotated[str, Field(pattern=r"^[1-9][0-9]{0,8}$", max_length=9)]
 """A rating key as a whole number, or as text of digits, which is how Seerr and Tracearr give it:
 the value of one app is passed to ``plex_item`` as it is."""
 
@@ -819,7 +817,9 @@ TOOLS: Final = (
         description=(
             "One Plex item by rating key: its title, type, GUID, external ids, its library's "
             "agent, whether it is matched (read from the GUID's scheme, a heuristic), and when it "
-            "was added. Read from Plex's database without a refresh; no file paths."
+            "was added. Read from Plex's database without a refresh; no file paths. An id belongs "
+            "to its own server: another Plex server's rating key, or a Jellyfin or Emby id, can be "
+            "another title or none."
         ),
         service=KIND,
         input_model=ItemInput,

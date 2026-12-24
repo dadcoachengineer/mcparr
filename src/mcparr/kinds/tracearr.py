@@ -51,13 +51,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from typing import Any, Final, Self
+from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
+    RatingKeyNumber,
     as_dict,
     as_list,
     choose_instance,
@@ -625,6 +626,9 @@ class Media(StrEnum):
     LIVE = "live"
 
 
+_RatingKeyText = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$", max_length=64)]
+
+
 class HistoryInput(PageInput):
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
     watched: bool | None = Field(
@@ -638,10 +642,8 @@ class HistoryInput(PageInput):
     imdb_id: str | None = Field(default=None, pattern=r"^tt[0-9]{1,10}$", max_length=12)
     tmdb_id: int | None = Field(default=None, ge=1, le=2_000_000_000)
     tvdb_id: int | None = Field(default=None, ge=1, le=2_000_000_000)
-    rating_key: str | None = Field(
+    rating_key: RatingKeyNumber | _RatingKeyText | None = Field(
         default=None,
-        pattern=r"^[A-Za-z0-9_-]{1,64}$",
-        max_length=64,
         description="Only plays of the item with this media server id, as a Plex, Jellyfin or "
         "Emby tool or Seerr gives it. It finds a play Tracearr could not match to a title, too. "
         "Add server_id: two servers can give one id to different items",
@@ -748,7 +750,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         "imdb_id": arguments.imdb_id,
         "tmdb_id": arguments.tmdb_id,
         "tvdb_id": arguments.tvdb_id,
-        "rating_key": arguments.rating_key,
+        "rating_key": None if arguments.rating_key is None else str(arguments.rating_key),
         "server_id": arguments.server_id,
     }
     query.update({k: v for k, v in filters.items() if v is not None})

@@ -219,6 +219,7 @@ class Request(ToolOutput):
 class Requests(Paged):
     items_field = "requests"
 
+    total: int | None  # type: ignore[assignment]
     requests: list[Request]
     searched: int | None = Field(
         description="With tmdb_id: how many of the newest requests were read to find the matches, "
@@ -229,9 +230,21 @@ class Requests(Paged):
     )
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} requests"]
+        shown = "?" if self.total is None else self.total
+        lines = [f"{KIND} {self.instance}: {self.returned} of {shown} requests"]
         if self.searched is not None:
-            lines[0] += f" (searched the newest {self.searched})"
+            if self.total is None:
+                lines[0] += (
+                    f" (searched the newest {self.searched} requests; how many exist is not "
+                    "known, older ones may not be searched)"
+                )
+            elif self.total > self.searched:
+                lines[0] += (
+                    f" (searched the newest {self.searched} of {self.total} requests, "
+                    "older ones not searched)"
+                )
+            else:
+                lines[0] += f" (searched all {self.searched} requests)"
         for r in self.requests:
             name = r.title or f"tmdb {r.tmdb_id} tvdb {r.tvdb_id}"
             lines.append(f"{r.created or '?'}: {r.type} {name} ({r.status}), by {r.requester}")
@@ -266,17 +279,30 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     found = [_request(r) for r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
-    total = max(reported if reported is not None else 0, len(read_results if searching else found))
-    # Searching, "more" means requests not read, which might hold a match: the matches that were
-    # read are all returned up to the limit.
-    unread = total > len(read_results)
+    if not searching:
+        listed = max(reported if reported is not None else 0, len(found))
+        return Requests(
+            instance=instance,
+            total=listed,
+            returned=len(found),
+            truncated=listed > len(found),
+            requests=found,
+            searched=None,
+            titles_unavailable=unavailable,
+        )
+    # Searching, only Seerr's own count says whether every request was read, and only a whole
+    # number at least as large as the number read can be trusted: a missing or smaller one leaves
+    # the total unknown and the search incomplete (not "not found"). The matches that were read are
+    # all returned up to the limit.
+    total = reported if reported is not None and reported >= len(read_results) else None
+    unread = total is None or total > len(read_results)
     return Requests(
         instance=instance,
         total=total,
         returned=len(found),
-        truncated=(unread or len(found) < len(matches)) if searching else total > len(found),
+        truncated=unread or len(found) < len(matches),
         requests=found,
-        searched=len(read_results) if searching else None,
+        searched=len(read_results),
         titles_unavailable=unavailable,
     )
 

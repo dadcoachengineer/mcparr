@@ -1945,6 +1945,11 @@ async def test_history_can_be_asked_for_by_the_media_servers_id_and_server() -> 
     assert not {"rating_key", "server_id"} & set(context.sent[0].url.params)
 
 
+async def test_the_rating_key_may_be_given_as_a_number_too() -> None:
+    _, context = await call(TRACEARR, "tracearr_history", ALL_ANSWERS, {"rating_key": 4348})
+    assert context.sent[0].url.params["rating_key"] == "4348"
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -1953,7 +1958,9 @@ async def test_history_can_be_asked_for_by_the_media_servers_id_and_server() -> 
         {"rating_key": "4348/../x"},
         {"rating_key": "a b"},
         {"rating_key": "x" * 65},
-        {"rating_key": 4348},
+        {"rating_key": 0},
+        {"rating_key": 1_000_000_000},
+        {"rating_key": True},
         {"server_id": "not-a-uuid"},
         {"server_id": SERVER_ID + "0"},
         {"server_id": 5},

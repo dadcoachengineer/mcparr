@@ -60,6 +60,8 @@ MAX_LIMIT: Final = 500
 InstanceName = Annotated[
     str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$", max_length=32, description="Instance name")
 ]
+RatingKeyNumber = Annotated[int, Field(ge=1, le=999_999_999)]
+"""The number form of a media server's item id, shared by ``plex_item`` and ``tracearr_history``."""
 Limit = Annotated[
     int, Field(ge=1, le=MAX_LIMIT, description=f"Most items to return (1 to {MAX_LIMIT})")
 ]

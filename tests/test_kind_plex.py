@@ -7,7 +7,7 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped
+from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -1155,3 +1155,9 @@ async def test_a_hung_close_cannot_hold_a_cancelled_search_forever(
         await px.find_titles(_Context(client), "plex", "x", 5)  # type: ignore[arg-type]
     assert scope.cancelled_caught
     assert not client.closed
+
+
+def test_plex_item_says_an_id_belongs_to_its_own_server() -> None:
+    text = tool(PLEX, "plex_item").description
+    assert "belongs to its own server" in text
+    assert "another title or none" in text

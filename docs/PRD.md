@@ -176,7 +176,7 @@ Each must be proven by a test.
   (Tdarr's `cruddb`, status tables and report list), a single JSON scalar at a fixed key set by the JSON
   serializer, never by building text; so it can add no segment, parameter or key, nor change one the R1
   list pins. The R1 list is matched against the request as finally sent, its serialized body included. An
-  enumerated argument is checked against a closed list. A file's path (`tdarr_file`'s `file_path`,
+  enumerated argument is checked against a closed list. One argument may be a whole number or a text, each form bounded (`check_input_schema` allows that one pair of types: a media server's item id, as `plex_item` and `tracearr_history` take it, since apps give it either way). A file's path (`tdarr_file`'s `file_path`,
   #118) is a value of that kind, not an API path: it is sent only as Tdarr's `data.docID`, one JSON
   scalar at a key the R1 list pins with the collection `FileJSONDB` and the mode `getById`, so Tdarr
   looks up that one record; it must be a full path from a root with no `.` or `..` part and no
