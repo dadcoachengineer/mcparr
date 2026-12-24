@@ -94,10 +94,18 @@ def test_since_is_read_as_an_iso_time_in_utc(given: str, kept: str) -> None:
     assert SinceInput.model_validate({"since": given}).since == kept
 
 
-@pytest.mark.parametrize("bad", ["yesterday", "", "12/01/2026", "2026-13-40", "x" * 41])
+@pytest.mark.parametrize(
+    "bad", ["yesterday", "", "12/01/2026", "2026-13-40", "x" * 41, "2026-12-01\n", "2026-12-01;ls"]
+)
 def test_since_refuses_what_is_not_a_time(bad: str) -> None:
     with pytest.raises(ValidationError):
         SinceInput.model_validate({"since": bad})
+
+
+def test_since_has_the_pattern_a_string_argument_needs() -> None:
+    schema = SinceInput.model_json_schema()["properties"]["since"]["anyOf"][0]
+    assert schema["maxLength"] == 40
+    assert schema["pattern"].startswith("^")
 
 
 def test_since_may_be_left_out() -> None:

@@ -131,6 +131,9 @@ def quality(value: object) -> str | None:
 
 # --- paging by offset, and reads that answer a whole list -----------------------------------------
 
+# A date, or a date and a time with seconds, a fraction and a zone as options.
+_ISO: Final = r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}:\d{2})?$"
+
 Offset = Annotated[
     int,
     Field(
@@ -154,6 +157,7 @@ class SinceInput(OffsetInput):
     since: str | None = Field(
         default=None,
         max_length=40,
+        pattern=_ISO,
         description="Only events at or after this ISO 8601 date or time (UTC when it has no zone)",
     )
 
