@@ -11,6 +11,7 @@ from typing import Final
 
 UNREACHABLE: Final = "unreachable"
 TIMED_OUT: Final = "timed out"
+WAITED: Final = "waited"
 REFUSED: Final = "refused"
 NOT_FOUND: Final = "not found"
 UNKNOWN_INSTANCE: Final = "unknown instance"
@@ -28,6 +29,7 @@ INTERNAL: Final = "internal"
 REASONS: Final = (
     UNREACHABLE,
     TIMED_OUT,
+    WAITED,
     REFUSED,
     NOT_FOUND,
     UNKNOWN_INSTANCE,

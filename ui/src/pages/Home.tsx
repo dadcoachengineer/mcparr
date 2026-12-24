@@ -230,15 +230,16 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
   // The friendly names by id, from the states and from Home's own data, for every place that names
   // an instance: the attention list, the failures (#468).
   const labels = useMemo(() => {
-    const found: Record<string, string> = { ...(data?.labels ?? {}) };
+    // A Map: an instance may be called "constructor" or "__proto__".
+    const found = new Map<string, string>(Object.entries(data?.labels ?? {}));
     for (const row of rows) {
       if (row.label !== undefined && row.label !== null) {
-        found[row.instance] = row.label;
+        found.set(row.instance, row.label);
       }
     }
     return found;
   }, [data, rows]);
-  const appOf = useMemo(() => Object.fromEntries(rows.map((row) => [row.instance, row.app])), [rows]);
+  const appOf = useMemo(() => new Map(rows.map((row) => [row.instance, row.app])), [rows]);
   const asked = states.answer !== null;
   const configured = asked ? rows.length : null;
   const first = asked && rows.length === 0;
@@ -453,8 +454,8 @@ function Attention({
   ref,
 }: {
   list: Concern[];
-  labels: Record<string, string>;
-  appOf: Record<string, string>;
+  labels: ReadonlyMap<string, string>;
+  appOf: ReadonlyMap<string, string>;
   ref: Ref<HTMLElement>;
 }): ReactNode {
   const heading = useId();
@@ -485,7 +486,11 @@ function Attention({
                 )}
               </td>
               <td data-label="App">
-                <InstanceName id={c.app} label={labels[c.app]} app={labels[c.app] ? appOf[c.app] : undefined} />
+                <InstanceName
+                  id={c.app}
+                  label={labels.get(c.app)}
+                  app={labels.has(c.app) ? appOf.get(c.app) : undefined}
+                />
               </td>
               <td data-label="Check">
                 <code>{c.check}</code>
@@ -497,7 +502,7 @@ function Attention({
                 <a href={c.fix.href}>
                   {c.fix.label}
                   <ArrowRight size={13} aria-hidden />
-                  <span className="visually-hidden"> to fix {labels[c.app] ?? c.app}</span>
+                  <span className="visually-hidden"> to fix {labels.get(c.app) ?? c.app}</span>
                 </a>
               </td>
             </tr>
@@ -647,8 +652,8 @@ function Lately({
 }: {
   data: HomeData | null;
   configured: number | null;
-  labels: Record<string, string>;
-  appOf: Record<string, string>;
+  labels: ReadonlyMap<string, string>;
+  appOf: ReadonlyMap<string, string>;
 }): ReactNode {
   const heading = useId();
   const activity = data?.activity;
@@ -707,8 +712,8 @@ function Lately({
                       {failure.instance !== null && failure.instance !== undefined && (
                         <InstanceName
                           id={failure.instance}
-                          label={labels[failure.instance]}
-                          app={labels[failure.instance] ? appOf[failure.instance] : undefined}
+                          label={labels.get(failure.instance)}
+                          app={labels.has(failure.instance) ? appOf.get(failure.instance) : undefined}
                         />
                       )}
                     </td>

@@ -20,7 +20,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.runtime import load_runtime
-from mcparr.safety.redact import REDACTED
+from mcparr.safety.redact import REDACTED, HeldSecrets
 from mcparr.service import McpService
 
 pytestmark = pytest.mark.anyio
@@ -40,7 +40,7 @@ def serve(tmp_path: Path, friendly: str, user: str, password: str = PASSWORD) ->
                     "username": {"env": "ARR_USER"},
                     "password": {"env": "ARR_PASS"},
                 },
-                **({"friendly_name": friendly} if name == "main" else {}),
+                **({"friendly_name": friendly} if friendly and name == "main" else {}),
             }
             for name in ("main", "second")
         ]
@@ -143,3 +143,49 @@ def test_a_friendly_name_cannot_hold_the_marks_of_a_fence(friendly: str) -> None
     from mcparr.config import clean_friendly_name
 
     assert clean_friendly_name(friendly) is None
+
+
+def test_a_friendly_name_is_one_of_the_names_mcparr_calls_its_own(tmp_path: Path) -> None:
+    service = serve(tmp_path, "Anna", "anna")
+    names = service._own_names()
+    assert {"Anna", "main", "second", "stack_health", "qbittorrent_transfer"} <= names
+    assert "anna" not in names
+    (tmp_path / "plain").mkdir()
+    plain = serve(tmp_path / "plain", "", "anna")  # no friendly name: none is added
+    assert "" not in plain._own_names()
+
+
+def test_the_guard_keeps_a_whole_name_readable_only_where_no_password_is_the_same() -> None:
+    from mcparr.service import _own_spans
+
+    tool = "qbittorrent_transfer"
+    text = 'name the qbittorrent instance to read: one of main ("Anna"), second'
+    message = f"{tool}: {text}"
+    shifted = len(tool) + 2
+    start = text.index("Anna")
+    spans = [(start, start + 4)]
+    held = HeldSecrets(["anna"], user_names=["anna"])
+    assert _own_spans(message, tool, held, spans) == {
+        "own": [(start + shifted, start + shifted + 4)]
+    }
+    # The same text held as a password too: hidden.
+    assert _own_spans(message, tool, HeldSecrets(["anna"]), spans) == {}
+    both = HeldSecrets(["anna", "ANNA"], user_names=["anna"])
+    assert _own_spans(message, tool, both, spans) == {}
+    # A span that is only part of a held user name's text is not that name.
+    other = HeldSecrets(["annabel"], user_names=["annabel"])
+    assert _own_spans(message, tool, other, spans) == {}
+    # Nothing held, nothing kept.
+    assert _own_spans(message, tool, HeldSecrets([]), spans) == {}
+
+
+@HTTP
+async def test_quotes_and_brackets_in_a_friendly_name_cannot_end_its_quotes(
+    tmp_path: Path, http: bool
+) -> None:
+    service = serve(tmp_path, 'Kids "x") (ok\\', "mediafake")
+    health = await ask(service, "stack_health", {}, http=http)
+    line = next(ln for ln in ms.text_of(health).splitlines() if ln.startswith("qbittorrent main"))
+    assert line.startswith('qbittorrent main ("Kids \\"x\\") (ok\\\\"): ')
+    asked = await ask(service, "qbittorrent_transfer", {}, http=http)
+    assert 'main ("Kids \\"x\\") (ok\\\\")' in ms.text_of(asked)

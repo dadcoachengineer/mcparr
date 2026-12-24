@@ -318,3 +318,78 @@ test("a 60-character friendly name without a space fits at 320 pixels everywhere
   const box = await dialog.boundingBox();
   expect(box !== null && box.x >= 0 && box.x + box.width <= 320).toBe(true);
 });
+
+function card(name: string, friendly: string | null): Record<string, unknown> {
+  return {
+    kind: "fakearr",
+    name,
+    friendly_name: friendly,
+    label: friendly,
+    url: "http://192.0.2.10:1",
+    enabled: true,
+    credential: {},
+    options: {},
+    confirmed: true,
+  };
+}
+
+test("the cards sort by the friendly name, and by the id where there is none", async ({ page }) => {
+  await routes(page);
+  const fake = new FakeInstances();
+  // By the names shown: Alpha, beta, Zulu, mid (the id of the one with none), in that order, not
+  // by the ids (a-last, b-first, c-mid, mid).
+  fake.instances = [
+    card("b-first", "Zulu"),
+    card("a-last", "beta"),
+    card("mid", null),
+    card("c-mid", "Alpha"),
+  ];
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await expect(page.locator(".instance-card .instance-name")).toHaveText(["Alpha", "beta", "mid", "Zulu"]);
+});
+
+test("the search box finds an instance by its friendly name, from 12 instances on", async ({ page }) => {
+  await routes(page);
+  const fake = new FakeInstances();
+  fake.instances = [
+    card("movies-uhd", "Kids' shows"),
+    ...Array.from({ length: 11 }, (_, i) => card(`app-${i}`, null)),
+  ];
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  const find = page.getByLabel("Find an instance");
+  await expect(find).toBeVisible();
+  await find.fill("kids");
+  await expect(page.locator(".instance-card")).toHaveCount(1);
+  await expect(page.locator(".instance-card .instance-name")).toHaveText(["Kids' shows"]);
+  // A search finds the id too.
+  await find.fill("movies-uhd");
+  await expect(page.locator(".instance-card")).toHaveCount(1);
+});
+
+test("an instance called constructor shows its own name, with no function as its label", async ({
+  page,
+}) => {
+  await routes(page);
+  await page.route(/\/api\/v1\/states(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        complete: true,
+        checked_at: Date.now() / 1000 - 5,
+        instances: [{ ...state("constructor", null), state: "unreachable" }, state("__proto__", null)],
+        warnings: [],
+        setup: [],
+      },
+    }),
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await new FakeInstances().install(page);
+  await logIn(page);
+  await expect(page.getByText("constructor").first()).toBeVisible();
+  await expect(page.getByText("function Object()")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

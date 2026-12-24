@@ -38,6 +38,7 @@ from mcparr.safety.masker import (
     mask_held,
     mask_text,
 )
+from mcparr.safety.own import quoted_name
 from mcparr.safety.redact import (
     REDACTED,
     current_held,
@@ -168,8 +169,9 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         text += name
         if name in friendly:
             text += ' ("'
-            spans.append((len(text), len(text) + len(friendly[name])))
-            text += friendly[name] + '")'
+            shown = quoted_name(friendly[name])
+            spans.append((len(text), len(text) + len(shown)))
+            text += shown + '")'
     raise NameAnInstance(text, tuple(spans))
 
 

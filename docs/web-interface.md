@@ -139,8 +139,9 @@ The Instances page edits `config.yaml` and the credential file for you.
   those of Home, from the same kept answer, so opening the page sends no request of its own. From 12
   instances on there is a search box.
 - **An id** is what the form calls an instance's name, `name` in `config.yaml` and in the docs and
-  errors: both are the same. It is what an assistant uses to name the instance. It has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending with
-  a letter or a digit. The form says so under the field. A name that doesn't fit is refused in those
+  errors: both are the same. It is what an assistant uses to name the instance. It has 1 to 32
+  characters: lowercase letters, digits and hyphens, starting and ending with a letter or a digit.
+  The form says so under the field. A name that doesn't fit is refused in those
   words (not as a pattern), the field is marked, and the nearest allowed name (`Radarr 4K` gives
   `radarr-4k`) is offered to take or leave. The words and the suggestion come from the server.
 - **A friendly name** (#468) is optional: what you call the instance (`Radarr UHD`), the first field
@@ -148,17 +149,22 @@ The Instances page edits `config.yaml` and the credential file for you.
   one line, and the form says so under the field. Where there is one, every page shows it first, in
   the page's own color, with the app and the id in gray beside it (`Radarr · movies-uhd`), below it
   where the room is short (Home, the cards, Activity and its Instance filter, the attention list,
-  and the health messages MCParr writes, which give it with the id in brackets); where there is none, the id alone, as before. Typing it in a new instance offers a name from it
-  (`Radarr UHD` gives `radarr-uhd`) until you type an id yourself. Two instances can't share a
-  friendly name (case aside), and one can't be another instance's name. It is shown as text, never
-  as markup, and has no `<` or `>`, so it cannot hold the marks of a fence in an assistant's answer.
-  It is not fenced, since it is the operator's text and not an app's. A stored password or key typed
-  into it is hidden as anywhere else. A held user name that is the whole friendly name stays
-  readable, as an instance's name does, and one inside a longer friendly name is hidden. Changing it
-  changes nothing else: not the credential, the confirmed address, a setting or an old Activity
-  entry. An assistant sees it too: `stack_health` gives each instance's name and friendly name, and
-  the answer that asks which instance to read lists both, but a tool takes the id only. In
-  `config.yaml` it is `friendly_name:` on the instance.
+  and the health messages MCParr writes, which give it with the id in brackets); where there is
+  none, the id alone, as before. Typing it in a new instance offers a name from it (`Radarr UHD`
+  gives `radarr-uhd`) until you type an id yourself. Two instances can't share a friendly name, and
+  one can't be another instance's name. Names that look alike count as the same: another case, full
+  width letters, extra spaces. It is shown as text, never as markup, and has no `<` or `>`, so it
+  cannot hold the marks of a fence in an assistant's answer. It has no invisible character either,
+  except the joiner inside an emoji such as a family. It is not fenced, since it is the operator's
+  text and not an app's.
+  A stored password or key can't be saved in it: the form refuses it at the field and doesn't repeat
+  it. In a `config.yaml` edited by hand, the page shows such a name hidden. A held user name that is
+  the whole friendly name stays readable, as an instance's name does, and one inside a longer
+  friendly name is hidden. Changing it changes nothing else: not the credential, the confirmed
+  address, a setting or an old Activity entry. An assistant sees it too: `stack_health` gives each
+  instance's name and friendly name, and the answer that asks which instance to read lists both (a
+  quote or backslash in the name is escaped there), but a tool takes the id only. In `config.yaml`
+  it is `friendly_name:` on the instance.
 
 - **A list of names an app can give is chosen with checkboxes** (#503). For a Docker instance, the
   containers whose logs `docker_logs` may read (`log_containers`) are listed by name, each with a
@@ -316,6 +322,7 @@ succeeded or was cancelled, show none. The same word is in the web API (`reason`
 | --- | --- |
 | `unreachable` | MCParr could not connect to the app, or the connection broke while it read the answer. |
 | `timed out` | The app, or the whole call, took longer than MCParr waits. |
+| `waited` | The call waited for another instance with the same login, whose login was not answered, and its own time ran out first. This app was not asked. |
 | `refused` | The app rejected the login or the key (HTTP 401 or 403), MCParr sends no login because the same credential was rejected before, or the account can't be used by MCParr, such as one with two-factor sign-in. |
 | `not found` | The app answered 404, or what the call named is not there: a container, a library, or an item. For a tool name, one that MCParr has never had. |
 | `unknown instance` | The call named an instance that doesn't exist or is switched off. |
