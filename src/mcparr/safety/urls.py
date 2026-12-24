@@ -277,7 +277,7 @@ def host_literals(host: str, budget: Budget | None = None) -> Iterator[masker.Li
     charge(budget, _DECODE * len(host) + _STEP)
     if not host or host.casefold() in _NOT_A_HOST or not _names_a_machine(host):
         return
-    if masker.mask(host, masker.Declared(())) != host:
+    if masker.mask_text(host) != host:
         return
     for value in readings(host, unquote):
         yield masker.Literal(value, masker.Category.ADDRESS)
