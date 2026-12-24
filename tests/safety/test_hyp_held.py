@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import nullcontext
+from typing import NamedTuple
 
 import pytest
 from hypothesis import given
@@ -27,6 +28,7 @@ from safety.hyp_gen import (
     short_secrets,
     texts_with,
     tuned,
+    words_at_cut,
 )
 
 Way = Callable[[str, int], str]
@@ -63,13 +65,32 @@ WAYS: dict[str, Way] = {
 }
 
 
-def _answers(secrets: list[str], value: str, limit: int) -> dict[str, str]:
+class Shown(NamedTuple):
+    """What a way showed, and the words its cut may have ended in (see ``hyp_gen.words_at_cut``)."""
+
+    text: str
+    words: tuple[str, ...]
+
+
+def answers(secrets: list[str], value: str, limit: int) -> dict[str, Shown]:
     with holding(HeldSecrets(secrets)) if secrets else nullcontext():
-        return {name: way(value, limit) for name, way in WAYS.items()}
+        shown = {}
+        for name, way in WAYS.items():
+            # ``message`` always cuts at 500 and the masker does not cut.
+            cut = 500 if name == "message" else limit
+            words = () if name == "masker" else words_at_cut(value, cut)
+            shown[name] = Shown(way(value, limit), words)
+        return shown
+
+
+def leak(secrets: list[str], shown: Shown) -> str | None:
+    return leaked(secrets, shown.text, words_cut=shown.words)
 
 
 @st.composite
-def planted(draw: st.DrawFn, secrets: st.SearchStrategy[str], *, whole: bool, long: bool = False):  # type: ignore[no-untyped-def]
+def planted(
+    draw: st.DrawFn, secrets: st.SearchStrategy[str], *, whole: bool, long: bool = False
+) -> tuple[list[str], str, int]:
     chosen = draw(st.lists(secrets, min_size=1, max_size=2, unique=True))
     value = draw(texts_with(chosen, whole_word_only=whole, longest=480 if long else 0))
     limit = draw(st.integers(1, len(value) + 8))
@@ -82,8 +103,8 @@ def test_a_long_held_credential_shows_in_no_answer_at_any_cut(
     case: tuple[list[str], str, int],
 ) -> None:
     secrets, value, limit = case
-    for name, answer in _answers(secrets, value, limit).items():
-        assert leaked(secrets, answer) is None, (name, secrets, value, limit, answer)
+    for name, answer in answers(secrets, value, limit).items():
+        assert leak(secrets, answer) is None, (name, secrets, value, answer)
 
 
 @tuned(150)
@@ -92,8 +113,8 @@ def test_a_short_held_credential_shows_in_no_answer_at_any_cut(
     case: tuple[list[str], str, int],
 ) -> None:
     secrets, value, limit = case
-    for name, answer in _answers(secrets, value, limit).items():
-        assert leaked(secrets, answer) is None, (name, secrets, value, limit, answer)
+    for name, answer in answers(secrets, value, limit).items():
+        assert leak(secrets, answer) is None, (name, secrets, value, answer)
 
 
 @tuned(120)
@@ -102,8 +123,8 @@ def test_a_held_credential_shows_in_no_answer_of_a_text_that_message_cuts(
     case: tuple[list[str], str, int],
 ) -> None:
     secrets, value, _ = case
-    for name, answer in _answers(secrets, value, 500).items():
-        assert leaked(secrets, answer) is None, (name, secrets, value, answer)
+    for name, answer in answers(secrets, value, 500).items():
+        assert leak(secrets, answer) is None, (name, secrets, value, answer)
 
 
 def test_the_oracle_sees_a_piece_of_a_secret_and_not_a_word_of_the_vocabulary() -> None:
@@ -114,9 +135,23 @@ def test_the_oracle_sees_a_piece_of_a_secret_and_not_a_word_of_the_vocabulary() 
     assert leaked(["3q9xk3mv7wp"], "k%339xK3MV7WP")
 
 
+def test_the_oracle_excuses_the_end_of_a_cut_only_where_the_text_goes_on_with_that_word() -> None:
+    cut = "a lo…[truncated before redaction]"
+    assert leaked(["xxlo0000"], cut) == "lo"
+    assert leaked(["xxlo0000"], cut, words_cut=("login",)) is None
+    assert leaked(["xxlo0000"], cut, words_cut=("lowest",)) == "lo"
+    assert leaked(["xxlo0000"], "a lo", words_cut=("login",)) is None
+    assert leaked(["xxlo0000"], "a lo ok", words_cut=("login",)) == "lo"
+
+
+def test_the_words_a_cut_may_have_ended_in_are_found_whole() -> None:
+    assert "reading" in words_at_cut("password=x lorem reading and more", 22)
+    assert words_at_cut("short", 50) == ()
+
+
 @pytest.mark.parametrize("name", sorted(WAYS))
 def test_each_way_hides_a_secret_in_a_plain_line(name: str) -> None:
     secrets = ["Zq9xK3mV7wPb"]
-    answer = _answers(secrets, "login failed password=Zq9xK3mV7wPb ok", 300)[name]
-    assert leaked(secrets, answer) is None
-    assert "[REDACTED" in answer
+    answer = answers(secrets, "login failed password=Zq9xK3mV7wPb ok", 300)[name]
+    assert leak(secrets, answer) is None
+    assert "[REDACTED" in answer.text

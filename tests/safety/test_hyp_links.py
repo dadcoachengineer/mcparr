@@ -25,18 +25,24 @@ from safety.hyp_gen import (
     download_links,
     hosts_among_releases,
     leaked,
-    least_for,
     login_links,
     tuned,
+    words_at_cut,
 )
 
 
-def _ways(value: str, limit: int) -> dict[str, str]:
-    return {
-        "redact": redact(value, max_length=limit),
-        "text": text("svc", "f", value, max_length=limit) or "",
-        "message": message("svc", "f", value) or "",
+def _leak(secrets: list[str], value: str, limit: int) -> tuple[str, str] | None:
+    """The way that shows a piece of ``secrets`` in ``value`` cut at ``limit``, and the piece."""
+    ways = {
+        "redact": (redact(value, max_length=limit), limit),
+        "text": (text("svc", "f", value, max_length=limit) or "", limit),
+        "message": (message("svc", "f", value) or "", 500),
     }
+    for name, (answer, cut) in ways.items():
+        piece = leaked(secrets, answer, words_cut=words_at_cut(value, cut))
+        if piece is not None:
+            return name, piece
+    return None
 
 
 @tuned(500)
@@ -46,8 +52,7 @@ def test_a_key_in_a_download_link_shows_at_no_cut(
 ) -> None:
     value, key = case
     limit = data.draw(st.integers(1, len(value) + 8))
-    for name, answer in _ways(value, limit).items():
-        assert leaked([key], answer, least=least_for(key)) is None, (name, value, limit, answer)
+    assert _leak([key], value, limit) is None, (value, limit)
 
 
 @tuned(500)
@@ -57,8 +62,7 @@ def test_a_login_in_a_stream_link_shows_at_no_cut(
 ) -> None:
     value, secrets = case
     limit = data.draw(st.integers(1, len(value) + 8))
-    for name, answer in _ways(value, limit).items():
-        assert leaked(secrets, answer) is None, (name, value, limit, answer)
+    assert _leak(secrets, value, limit) is None, (value, limit)
 
 
 @tuned(300)
