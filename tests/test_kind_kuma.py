@@ -16,9 +16,10 @@ from mcparr.kinds import kuma as km
 from mcparr.kinds.kuma import KUMA, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety import masker
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import Category
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import host_literals, url_literals
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -416,21 +417,21 @@ async def test_a_monitor_url_s_credentials_are_masked_in_every_monitor_s_name() 
     output, _ = await call(KUMA, "kuma_status", {METRICS: body}, {"status": "down"})
     assert isinstance(output, km.Monitors)
     [monitor] = output.monitors
-    # The user name waits for its toggle, and the host name and a query value under no
-    # credential's name are shown, as before.
+    # The user name and the host name are declared (step 4g); a query value under no
+    # credential's name is shown, as before.
     assert monitor.name == (
-        "<<untrusted:kuma.monitor.name>>probe7 edge.example.com [REDACTED] [REDACTED] "
+        "<<untrusted:kuma.monitor.name>>[REDACTED] [REDACTED] [REDACTED] [REDACTED] "
         "[REDACTED] status<</>>"
     )
 
 
-async def test_a_user_name_that_is_a_common_word_is_shown() -> None:
+async def test_a_user_name_that_is_a_common_word_is_masked_in_any_case() -> None:
     url = "http://admin:fake-admin-pass-0004@203.0.113.30/"
     named = labels("Router admin page", "http", monitor_id=1, url=url)
     output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(f"monitor_status{named} 1")})
     assert isinstance(output, km.Monitors)
     assert [m.name for m in output.monitors] == [
-        "<<untrusted:kuma.monitor.name>>Router admin page<</>>"
+        "<<untrusted:kuma.monitor.name>>Router [REDACTED] page<</>>"
     ]
 
 
@@ -570,7 +571,7 @@ async def test_the_fixture_url_s_credentials_are_masked_in_a_name() -> None:
     output, _ = await call(KUMA, "kuma_status", {METRICS: body})
     assert isinstance(output, km.Monitors)
     names = [m.name for m in output.monitors]
-    assert "<<untrusted:kuma.monitor.name>>watcher [REDACTED] [REDACTED]<</>>" in names
+    assert "<<untrusted:kuma.monitor.name>>[REDACTED] [REDACTED] [REDACTED]<</>>" in names
 
 
 @pytest.mark.parametrize(
@@ -609,3 +610,149 @@ def test_description_says_a_live_monitor_can_be_missing_after_a_restart() -> Non
     assert "after Kuma restarts" in tool.description
     assert "next heartbeat" in tool.description
     assert "after Kuma restarts" in (km.Monitors.model_fields["counts"].description or "")
+
+
+# --- a monitor's host and the user name of its URL (#333, step 4g) -----------------------------
+
+
+async def _names(*monitors: tuple[str, str, str]) -> list[str | None]:
+    """The names a call returns for monitors given as (name, URL, hostname label)."""
+    lines = [
+        f"monitor_status{labels(name, 'http', monitor_id=i, url=url, host=host)} 1"
+        for i, (name, url, host) in enumerate(monitors, 1)
+    ]
+    output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(*lines)}, {"limit": 500})
+    assert isinstance(output, km.Monitors)
+    by_id = {m.monitor_id: m.name for m in output.monitors}
+    return [by_id[i] for i in range(1, len(monitors) + 1)]
+
+
+def _fenced(text: str) -> str:
+    return f"<<untrusted:kuma.monitor.name>>{text}<</>>"
+
+
+@pytest.mark.parametrize(
+    ("host", "name", "masked"),
+    [
+        ("nas.example.com", "NAS (Nas.Example.Com:443)", "NAS ([REDACTED]:443)"),
+        ("pve01", "pve01 is down", "[REDACTED] is down"),
+        ("media-01", "Media-01 ping", "[REDACTED] ping"),
+        ("nas_2", "NAS_2", "[REDACTED]"),
+        ("xn--bcher-kva.example", "xn--bcher-kva.example up", "[REDACTED] up"),
+        ("b%C3%BCcher.example", "b\u00fccher.example up", "[REDACTED] up"),
+    ],
+)
+async def test_a_monitor_s_host_is_masked_in_every_monitor_s_name(
+    host: str, name: str, masked: str
+) -> None:
+    # In the hostname label, and as the host of the URL, whatever stands before it: each in a call
+    # of its own, so that one does not declare it for the other.
+    [by_label] = await _names((name, "null", host))
+    [by_url] = await _names((name, f"https://user9:fake-pw-0001@{host}:8443/x", "null"))
+    [other] = await _names(("Other", "null", "null"))
+    assert by_label == by_url == _fenced(masked)
+    assert other == _fenced("Other")
+
+
+@pytest.mark.parametrize("host", ["plex", "nas", "movies", "Jellyfin", "localhost", "null", ""])
+async def test_a_host_that_is_one_plain_word_hides_no_name(host: str) -> None:
+    # It is the name a monitor goes by: declaring it would hide every name that holds the word.
+    names = ["Plex", "NAS", "Movies", "movies server", "jellyfin", "localhost check"]
+    got = await _names(*((n, f"http://{host}:8096/", host) for n in names))
+    assert got == [_fenced(n) for n in names]
+
+
+async def test_an_address_the_shape_passes_hide_keeps_their_own_marker() -> None:
+    # Declared, it would read [REDACTED] and not [REDACTED-IP], and no setting could show it.
+    names = ["Ping 2001:db8::53", "NAS 203.0.113.5:8080"]
+    got = await _names(
+        (names[0], "null", "2001:db8::53"), (names[1], "http://203.0.113.5:8080/", "203.0.113.5")
+    )
+    assert got == [_fenced("Ping [REDACTED-IP]"), _fenced("NAS [REDACTED-IP]:8080")]
+
+
+@pytest.mark.parametrize(
+    ("url", "name", "masked"),
+    [
+        (
+            "http://watcher:fake-pw-0001@192.0.2.1/",
+            "Watcher WATCHER watcher",
+            "[REDACTED] [REDACTED] [REDACTED]",
+        ),
+        ("http://watcher@192.0.2.1/", "watcher up", "[REDACTED] up"),
+        ("http://wat%63her:fake-pw-0001@192.0.2.1/", "watcher up", "[REDACTED] up"),
+        ("http://plex:fake-pw-0001@192.0.2.1/", "Plex", "[REDACTED]"),
+        ("http://ci:fake-pw-0001@192.0.2.1/", "ci pipeline", "ci pipeline"),
+        ("http://192.0.2.1/watcher@x.example/", "watcher", "watcher"),
+        ("http://h/p/watcher@x.example/", "h/p/watcher", "h/p/watcher"),
+        ("http://192.0.2.1/?next=http://deep7:fake-pw-0002@x.example/", "deep7", "[REDACTED]"),
+    ],
+)
+async def test_the_user_name_of_a_monitor_s_url_is_masked_as_a_whole_word(
+    url: str, name: str, masked: str
+) -> None:
+    [got] = await _names((name, url, "null"))
+    assert got == _fenced(masked)
+    # Not part of a longer word.
+    [longer] = await _names(("watchers watcher1", "http://watcher:fake-pw-0001@192.0.2.1/", "null"))
+    assert longer == _fenced("watchers watcher1")
+
+
+async def test_what_the_settings_show_is_shown_and_no_more() -> None:
+    from mcparr.masking_policy import MaskPolicy
+    from mcparr.masking_policy import ValueKind as V
+    from mcparr.safety import shown
+
+    url = "https://watcher:fake-pw-0001@nas.example.com/"
+    name = "watcher at nas.example.com"
+    lines = (f"monitor_status{labels(name, 'http', monitor_id=1, url=url)} 1",)
+    expected = {
+        frozenset(): "[REDACTED] at [REDACTED]",
+        frozenset({V.ADDRESS}): "[REDACTED] at nas.example.com",
+        frozenset({V.USER_NAME}): "watcher at [REDACTED]",
+        frozenset({V.ADDRESS, V.USER_NAME}): name,
+    }
+    for kinds, masked in expected.items():
+        policy = MaskPolicy({"kuma": kinds}, {"kuma": KUMA.values})
+        with shown.calling(policy, "kuma"):
+            output, _ = await call(KUMA, "kuma_status", {METRICS: metrics(*lines)})
+        assert isinstance(output, km.Monitors)
+        assert output.monitors[0].name == _fenced(masked), kinds
+
+
+def test_a_url_declares_its_user_name_and_host_only_when_asked() -> None:
+    url = "https://watcher:fake-pw-0001@nas.example.com:8443/x"
+    plain = set(url_literals(url))
+    assert plain == {masker.Literal("fake-pw-0001", Category.CREDENTIAL)}
+    asked = set(url_literals(url, users=True, hosts=True))
+    assert asked - plain == {
+        masker.Literal("watcher", Category.USER_NAME),
+        masker.Literal("nas.example.com", Category.ADDRESS),
+    }
+    assert set(url_literals(url, users=True)) - plain == {
+        masker.Literal("watcher", Category.USER_NAME)
+    }
+
+
+@pytest.mark.parametrize(
+    ("host", "declared"),
+    [
+        ("nas.example.com:8443", {"nas.example.com"}),
+        ("[2001:db8::53]:8443", set()),  # the shape passes hide it
+        ("g::5", {"g::5"}),  # two colons: no port to cut
+        ("pve01.", {"pve01"}),
+        ("Plex", set()),
+        ("plex.", set()),
+        (
+            "b%C3%BCcher.example",
+            {"b%C3%BCcher.example", "b\u00fccher.example", "b\u00c3\u00bccher.example"},
+        ),
+        ("", set()),
+        ("  nas.example.com ", {"nas.example.com"}),
+    ],
+)
+def test_a_host_label_is_declared_without_its_port_or_when_it_names_a_machine(
+    host: str, declared: set[str]
+) -> None:
+    assert {lit.value for lit in host_literals(host)} == declared
+    assert all(lit.category is Category.ADDRESS for lit in host_literals(host))

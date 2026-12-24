@@ -82,8 +82,13 @@ characters, or of 8 or more with a letter and a digit). Declare values, not patt
 masker finds each value, and each held credential, in the encodings migration bar 2 names (#333):
 any case, percent-encoding in UTF-8 or Latin-1, JSON string escapes, HTML character references
 (decimal, hex, zero-padded, named), and the value split by invisible or default-ignorable
-characters. A form outside that list may be missed. A URL's user name is not declared until the
-per-service `user_name` setting lands, and a value MCParr holds only as a user name, for any
+characters. A form outside that list may be missed. A URL is read for more than its credentials where a
+setting governs what it holds: `url_literals(url, users=True, hosts=True)` declares its user name
+(3 characters or more) as a `user_name` and each host it may have as an `address`, and
+`host_literals` does so for a host label. Uptime Kuma declares both for each monitor's URL and host label, qBittorrent the user
+name of each tracker URL. A host that is one plain word (`plex`, `nas`) is not declared, since it
+is what a service goes by and every name that holds it would be hidden; nor is an address the
+shape passes already hide. A value MCParr holds only as a user name, for any
 instance, enabled or disabled, whatever its source, now or as an old value after it changed (the
 credential file marks such an entry `"user_name": true`), is found as the redactor finds it (as
 written, all uppercase or all lowercase, as a whole word if short); one held as a credential

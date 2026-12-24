@@ -86,12 +86,18 @@ def charge(budget: Budget | None, units: int) -> None:
 
 
 def url_literals(
-    url: str, depth: int = 0, *, passkeys: bool = False, budget: Budget | None = None
+    url: str,
+    depth: int = 0,
+    *,
+    passkeys: bool = False,
+    users: bool = False,
+    hosts: bool = False,
+    budget: Budget | None = None,
 ) -> Iterator[masker.Literal]:
     """What a URL an adapter reads and never returns holds, masked wherever it stands: its
-    password, and each value of a parameter named as a credential's, as written and decoded. Not
-    its user name, which waits for the operator's toggle, nor its host, which a monitor's name
-    shows as it did before (#333).
+    password, and each value of a parameter named as a credential's, as written and decoded. Its
+    user name and host are declared only where the adapter asks (``users``, ``hosts``): they are
+    what the operator's ``user_name`` and ``address`` settings govern (#333, step 4g).
 
     The URL is read by hand, as the redactor reads one, not by :func:`urllib.parse.urlsplit`: a
     password may hold a ``/``, ``?``, ``#`` or ``@`` that a parser takes as the end of the host,
@@ -108,6 +114,10 @@ def url_literals(
 
     With ``passkeys``, a tracker's URL: it also declares each passkey (see :func:`_passkeys`), at
     every depth.
+
+    With ``users``, the user name of each userinfo the password rule reads is declared as a
+    ``user_name`` (see :func:`_users`); with ``hosts``, each host a URL may have is declared as an
+    ``address`` (see :func:`host_literals`). Both are read at every depth too.
 
     Without ``passkeys`` the read takes time in proportion to the URL, but for the passwords it
     declares: one for each ``@`` a host follows, each as long as the text before it, so that many
@@ -127,6 +137,10 @@ def url_literals(
         for value in readings(password, unquote):
             charge(budget, _DECODE * len(value) + _STEP)
             yield masker.Literal(value, masker.Category.CREDENTIAL)
+    if users:
+        yield from _users(rest, budget)
+    if hosts:
+        yield from _hosts(rest, budget)
     for found in _PIECE.finditer(rest):
         pair = found.group()
         name, _, raw = pair.partition("=")
@@ -136,7 +150,9 @@ def url_literals(
         forms = readings(raw, unquote_plus)
         if depth < _NESTED_URLS:
             for nested in forms:
-                yield from url_literals(nested, depth + 1, passkeys=passkeys, budget=budget)
+                yield from url_literals(
+                    nested, depth + 1, passkeys=passkeys, users=users, hosts=hosts, budget=budget
+                )
         if not is_credential_name(unquote_plus(name)):
             continue
         # Its length, and what it reads as, are of the value without the characters masked as
@@ -183,6 +199,97 @@ def _passwords(rest: str, budget: Budget | None) -> Iterator[str]:
     for found in _AT_HOST.finditer(rest, colon + 2):
         charge(budget, _STEP + _DECODE * (found.start() - colon))
         yield rest[colon + 1 : found.start()]
+
+
+# The shortest user name that is declared, counting no default-ignorable character: one or two
+# characters ("u", "ci") would hide that word wherever a name has it, as a value under 4 is no
+# credential (#333, step 4g).
+_USER_FROM: Final = 3
+# The longest user name read: a longer text before an ``@`` is no login name, and reading each
+# would cost the square of the URL's length.
+MAX_USER: Final = 256
+
+
+def _users(rest: str, budget: Budget | None) -> Iterator[masker.Literal]:
+    """The user name of each userinfo that a host follows, as a ``user_name``: the text before the
+    first ``:`` that stands before an ``@``, or the text before that ``@`` if no colon does, when
+    no ``/``, ``?`` or ``#`` stands in it, as written and decoded. Not one of fewer than
+    :data:`_USER_FROM` characters, nor of more than :data:`MAX_USER`. A user name that is a
+    common word (``admin``, ``plex``) is declared: it is a login, never a service's own name,
+    and the operator's ``user_name`` setting can show it."""
+    stop = _NOT_IN_USER.search(rest)
+    limit = stop.start() if stop else len(rest)
+    colon = rest.find(":")
+    seen: set[str] = set()
+    for found in _AT_HOST.finditer(rest):
+        at = found.start()
+        end = colon if 0 <= colon < at else at
+        if end > limit or end > MAX_USER:
+            return
+        user = rest[:end]
+        if not user or user in seen:
+            continue
+        seen.add(user)
+        charge(budget, _STEP + _DECODE * len(user))
+        if len(_visible(unquote(user), _USER_FROM, budget)) < _USER_FROM:
+            continue
+        for value in readings(user, unquote):
+            yield masker.Literal(value, masker.Category.USER_NAME)
+
+
+# What ends a host name's written port.
+_PORT: Final = re.compile(r":[0-9]*\Z")
+
+
+def _hosts(rest: str, budget: Budget | None) -> Iterator[masker.Literal]:
+    """Each host a URL may have, as an ``address`` (see :func:`host_literals`): at the start of
+    ``rest`` and after each ``@`` that a host follows, as the passkeys are read."""
+    seen: set[str] = set()
+    for start in _starts(rest):
+        charge(budget, _STEP)
+        host = _HOST.match(rest, start)
+        if host is None or host.group() in seen:
+            continue
+        seen.add(host.group())
+        yield from host_literals(host.group(), budget)
+
+
+def host_literals(host: str, budget: Budget | None = None) -> Iterator[masker.Literal]:
+    """A host name or address (with a port, or in brackets) as an ``address`` to hide where a
+    result's text writes it, as written and decoded, without its port.
+
+    A host that is one plain word (``plex``, ``nas``, ``movies``, ``jellyfin``) is not declared:
+    it is the name a service goes by, so a monitor named for it would have its own name hidden,
+    and so would every other name that holds the word. What is declared has a dot, a colon, a
+    digit, a hyphen or an underscore in it: an address, a domain name, or a machine's own name
+    (``pve-01``, ``nas2``). A name of one plain word stays shown, as Nginx Proxy Manager's does.
+
+    An address that the shape passes already hide (``203.0.113.5``, ``2001:db8::53``) is not
+    declared either: they write ``[REDACTED-IP]`` for it, which a declared value would turn into
+    ``[REDACTED]``, and the setting that shows addresses acts on what they hid (#333, step 4g)."""
+    host = host.strip()
+    if host.startswith("["):
+        host = host[1 : host.find("]") if "]" in host else None]
+    elif host.count(":") < 2:
+        # With two colons or more it is an IPv6 address with no brackets, and no port.
+        host = _PORT.sub("", host)
+    host = host.rstrip(".")
+    charge(budget, _DECODE * len(host) + _STEP)
+    if not host or host.casefold() in _NOT_A_HOST or not _names_a_machine(host):
+        return
+    if masker.mask(host, masker.Declared(())) != host:
+        return
+    for value in readings(host, unquote):
+        yield masker.Literal(value, masker.Category.ADDRESS)
+
+
+# What a monitor's host label says when it has none.
+_NOT_A_HOST: Final = frozenset({"null", "none", "undefined", "localhost"})
+
+
+def _names_a_machine(host: str) -> bool:
+    """Whether a host is more than one plain word: see :func:`host_literals`."""
+    return any(char in ".:_-" or char.isdigit() for char in unquote(host))
 
 
 # A tracker's passkey: this long whatever it holds, or this long with a letter and a digit.

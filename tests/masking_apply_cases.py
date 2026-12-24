@@ -216,7 +216,8 @@ def _kuma(text: str) -> Mapping[str, Answer]:
             'app_version{version="2.0.2",major="2",minor="0",patch="2"} 1',
             "# TYPE monitor_status gauge",
             f'monitor_status{{monitor_id="1",monitor_name="{text}",monitor_type="http",'
-            'monitor_url="https://example.com",monitor_hostname="null",monitor_port="null"} 0',
+            'monitor_url="https://monitor.example.net",monitor_hostname="null",'
+            'monitor_port="null"} 0',
             "",
         ]
     )

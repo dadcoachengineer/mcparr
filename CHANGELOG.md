@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Uptime Kuma's hosts and a URL's user name are masked in names (#333, step 4g):** people put a
+  monitor's host into its name, and Kuma's metrics name the host beside it. Each monitor's host
+  label, the host of its URL and the user name of its URL are declared to the masker, so a name
+  that writes one has it masked, in any case, unless the service's `address` or `user_name` setting
+  shows it. qBittorrent does the same for the user name of a tracker URL. A host that is one plain
+  word (`plex`, `nas`, `movies`) is not declared, or every name that holds the word would be hidden,
+  nor is an IP address (the shape passes hide it, as `[REDACTED-IP]`); a user name of fewer than 3
+  characters is not declared either. On the corpora of both services the lines that change are
+  listed with their reasons in the tests.
 - **Switching a tool off or on applies when you save it (#408):** the server read `config.yaml`
   again every 2 seconds, so for up to that long after the page said it was saved, a tool that was
   switched off could still be called, and one switched on was not offered. The save now asks the

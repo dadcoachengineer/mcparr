@@ -36,10 +36,11 @@ each call that lists torrents, every torrent's ``tracker`` and every ``tr=`` of 
 (percent-encoded once inside the link, so decoded first), the torrent read past the limit too, is
 read by :func:`mcparr.safety.urls.url_literals` with its passkeys: the password of a URL, the value
 of a parameter named as a credential's, and every path segment and parameter value of 16 or more
-characters, or of 8 or more with a letter and a digit. Each is masked, in any encoding the owner
-pinned on #333, in every torrent's name and category. A tracker's host is a tracker name, not a
-hostname: it is shown, masked only as any text is. Category names go through the masker with
-nothing declared.
+characters, or of 8 or more with a letter and a digit. The user name of a URL (3 characters or
+more) is declared as a ``user_name``, which the operator's setting can show. Each is masked, in
+any encoding the owner pinned on #333, in every torrent's name and category. A tracker's host is a
+tracker name, not a hostname: it is shown, masked only as any text is. Category names go through
+the masker with nothing declared.
 
 The declaring and the masking run in a worker thread of :data:`POOL`, so a large answer does not
 hold up the server's other requests (#352), and stop at the next URL or name when the call is
@@ -465,7 +466,7 @@ def _declared(
                 _check(deadline)
                 if named and (host := _host_of(url)) is not None:
                     found.add(masker.Literal(host, masker.Category.TRACKER_NAME))
-                for literal in url_literals(url, passkeys=True, budget=budget):
+                for literal in url_literals(url, passkeys=True, users=True, budget=budget):
                     if literal in found:
                         continue
                     value = literal.value

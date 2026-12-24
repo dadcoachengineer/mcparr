@@ -28,6 +28,14 @@ not Uptime Kuma's metrics.
 MCParr returns each monitor's id, name, type, status, response time and certificate figures. The
 URL, host name and port labels are never returned: a monitor's URL can hold a credential. No
 socket.io client is used, since that interface can change monitors.
+
+People put a monitor's host into its name, so each call declares to the shared masker what the
+labels hold (#333): the password and credential parameters of each URL; the user name of each URL's
+userinfo as a ``user_name``; and each URL's host and each ``monitor_hostname`` as an ``address``,
+which the operator's settings of those names can show. A host that is one plain word (``plex``,
+``nas``) is not declared (see :func:`mcparr.safety.urls.host_literals`): it is the name the
+monitor goes by, and hiding it would hide every name that holds the word. A port is never
+declared.
 """
 
 from __future__ import annotations
@@ -58,7 +66,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety import masker
-from mcparr.safety.urls import url_literals
+from mcparr.safety.urls import host_literals, url_literals
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolSpec
 
 KIND: Final = "kuma"
@@ -233,12 +241,19 @@ def _days(value: float | None) -> int | None:
 
 
 def _declared(samples: list[Sample]) -> masker.Declared:
-    """The sensitive values of every monitor's URL in the call (#333)."""
+    """The sensitive values of every monitor's URL and host in the call (#333)."""
     found: set[masker.Literal] = set()
+    read: set[tuple[str, str]] = set()
     for _, labels, _ in samples:
-        if url := labels.get("monitor_url"):
-            check_cancelled()
-            found.update(url_literals(url))
+        url, host = labels.get("monitor_url", ""), labels.get("monitor_hostname", "")
+        if (url, host) in read:
+            continue
+        read.add((url, host))
+        check_cancelled()
+        if url:
+            found.update(url_literals(url, users=True, hosts=True))
+        if host:
+            found.update(host_literals(host))
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
