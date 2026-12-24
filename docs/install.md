@@ -56,6 +56,11 @@ configuration it read then, and without any newer tools. Then call `stack_health
 over each stdio client, and check that its `mcparr_version` is the release you installed: that is
 the check for both transports.
 
+**After switching a tool on.** MCParr tells its clients that the tool list changed, over stdio as
+well as HTTP. Whether a client then asks for the list again is up to the client: Claude Desktop
+took the new tools up only after it was restarted (observed on 2026-12-24, one install). If a tool
+you switched on is not offered, restart the client.
+
 Where MCParr is installed from PyPI and upgraded in place, as `pip install --upgrade` or `uv tool
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at

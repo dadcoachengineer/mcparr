@@ -113,7 +113,9 @@ it can't be applied then (the log of changes can't be written, it can't be read,
 keeps the old setting meanwhile, and applies the saved one by itself within a few seconds unless the
 file itself is the cause: a file that is refused stays so until it is changed. The answer to a save
 does not wait for MCP clients to be told. A `--stdio` process finds a change within its poll of 2
-seconds.
+seconds. MCParr tells its clients that the tool list changed, over stdio too, but a client decides
+whether to ask for it again: Claude Desktop took a newly switched-on tool up only after a restart
+(observed on 2026-12-24), so restart the client if a tool you switched on is not offered.
 
 A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
 (R6). When that's `config.yaml`'s only problem, the Tools page names those tools and offers to

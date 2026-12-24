@@ -13,7 +13,7 @@ import anyio
 from pydantic import Field
 
 from mcparr import __version__, reasons
-from mcparr.config import Instance
+from mcparr.config import Instance, Tools
 from mcparr.files import read_in_thread
 from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import installed_version
@@ -38,6 +38,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import REDACTED
 from mcparr.safety.shown import reading_as
+from mcparr.setup_gaps import SetupGap, setup_gaps
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -93,6 +94,15 @@ class Reported(ToolItem):
     see: str
 
 
+class Incomplete(ToolItem):
+    """A tool of an instance that cannot be used until an option is filled in (#479). The instance
+    works: this is no state and no warning of the app."""
+
+    tool: str
+    option: str
+    message: str
+
+
 class InstanceHealth(ToolItem):
     instance: str
     kind: str
@@ -101,6 +111,8 @@ class InstanceHealth(ToolItem):
     detail: str | None = None
     # None for a kind that keeps no such list, or an app that was not reached.
     reported: Reported | None = None
+    # Tools that are switched on and cannot work yet for want of an option, whatever the state.
+    incomplete: list[Incomplete] = Field(default_factory=list)
 
 
 class Message(ToolItem):
@@ -133,16 +145,20 @@ class StackHealth(ToolOutput):
                 or (i.reported.read and not i.reported.warnings + i.reported.errors)
             )
         )
+        incomplete = sum(1 for i in self.instances if i.incomplete)
         head = f"{healthy} of {len(self.instances)} instances healthy; "
         if reporting:
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
             head += f"{unread} not fully checked (their own warnings could not be read); "
+        if incomplete:
+            head += f"{incomplete} with a tool that needs an option set (the app is not affected); "
         lines = [head + f"{len(self.messages)} health messages"]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
             lines.append(f"{item.kind} {item.instance}: {item.state}{version}{detail}")
+            lines.extend(f"  not set up: {gap.message}" for gap in item.incomplete)
             reported = item.reported
             if reported is None:
                 continue
@@ -177,6 +193,8 @@ class StackSources:
     kinds: Mapping[str, ServiceKind]
     messages: Callable[[], list[HealthMessage]]
     installed_version: Callable[[], str | None] = installed_version
+    # The tool allowlist, for the tools a kind cannot serve yet for want of an option (#479).
+    tools: Callable[[], Tools] = Tools
 
 
 @dataclass(frozen=True)
@@ -355,6 +373,16 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
     )
 
 
+def _incomplete(gaps: Sequence[SetupGap]) -> dict[str, list[Incomplete]]:
+    """The gaps of each instance, as ``stack_health`` returns them."""
+    by_instance: dict[str, list[Incomplete]] = {}
+    for gap in gaps:
+        by_instance.setdefault(gap.instance, []).append(
+            Incomplete(tool=gap.tool, option=gap.option, message=gap.message)
+        )
+    return by_instance
+
+
 async def _installed(read: Callable[[], str | None]) -> str | _Busy | None:
     """The installed version, or None if it can't be read in time or isn't a version. The read runs
     in a worker thread, abandoned after ``INSTALL_READ_SECONDS``, so a hung disk holds neither this
@@ -417,8 +445,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         instances = list(sources.instances())
         results: list[InstanceHealth | None] = [None] * len(instances)
 
+        gaps = _incomplete(setup_gaps(instances, sources.kinds, sources.tools()))
+
         async def one(index: int, instance: Instance) -> None:
-            results[index] = await _probe(context, instance, sources.kinds[instance.kind])
+            probed = await _probe(context, instance, sources.kinds[instance.kind])
+            results[index] = probed.model_copy(update={"incomplete": gaps.get(instance.name, [])})
 
         async with anyio.create_task_group() as group:
             for index, instance in enumerate(instances):
@@ -460,7 +491,10 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "the first few shortened (reported), and the tool that shows all of them. An app can "
             "be ok and report warnings. Sends each instance its status request and, for those "
             "apps, one request for the results of their last health checks, which starts no "
-            "check. installed_version is null when the install can't "
+            "check. incomplete lists a tool that is switched on and cannot be used until an "
+            "option of its instance is filled in (Calibre-Web's ingest folder, Docker's "
+            "log_containers): the instance works, and its state and its own warnings are "
+            "not affected. installed_version is null when the install can't "
             "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",

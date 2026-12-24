@@ -5,6 +5,26 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Apps that work but are not set up completely say so
+  ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
+  - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
+    into its stream, guide and image addresses at its next rebuild, unless its own domain setting
+    is set. `differs` means the address in its answer is not the one MCParr asked at, so the
+    setting is set or a proxy sends its own `Host` (MCParr cannot tell which). `same` means MCParr
+    cannot tell whether the setting is set, and recommends it. The address is never returned, and
+    no request is added.
+  - `threadfin_status` has `plex_channels_left`, how many more channels Plex can be given up to
+    the 480 Threadfin warns above, from the count that fits the guide source, and two findings,
+    `plex_limit_passed` and `plex_limit_close` (under 5 percent left). Both come after every
+    earlier finding, and matter only if the media server is Plex.
+  - `stack_health` has `incomplete` for an instance that works but whose tool cannot be used until
+    an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
+    `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
+    tool that is switched off is not listed. `setup_gaps` gives the same list from the
+    configuration alone, with no request.
+  - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
+    only after a restart.
+
 - **`stack_health` says what an app reports about itself
   ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
   answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
