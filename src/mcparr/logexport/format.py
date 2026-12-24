@@ -14,7 +14,8 @@ the JSON from its first byte. RFC 3164 has no time zone; its timestamp is UTC.
 In plain text, an activity record is ``tool call`` and its ``key=value`` pairs. The tool, outcome,
 client and instance values come from the MCP client or are about it: one that holds a space, a
 ``"`` or an ``=`` is quoted, with ``"`` escaped, so it cannot pass for more pairs (#35). The
-arguments come last and run to the end of the line.
+arguments come last and run to the end of the line. A failed call's ``reason=`` comes just before
+them (#421).
 """
 
 from __future__ import annotations
@@ -98,6 +99,8 @@ def activity_entry(record: ActivityRecord) -> Entry:
             "outcome": entry.outcome,
             "duration_ms": entry.duration_ms,
             "result_bytes": entry.result_bytes,
+            # Only for a failed call, so a record of any other has the fields it always had (#421).
+            **({"reason": entry.reason} if entry.reason is not None else {}),
         },
     )
 
@@ -189,7 +192,8 @@ def _message(entry: Entry, destination: LogDestination, budget: int | None) -> s
             f" client={_pair_value(fields['client'])}"
             f" instance={_pair_value(fields['instance'] or '-')}"
             f" duration_ms={fields['duration_ms']} result_bytes={fields['result_bytes']}"
-            f" arguments={escape_text(str(fields['arguments']))}"
+            + (f" reason={_pair_value(fields['reason'])}" if "reason" in fields else "")
+            + f" arguments={escape_text(str(fields['arguments']))}"
         )
     text = f"{entry.level} {fields.get('logger', '-')}: {message}"
     return escape_text(str(text))

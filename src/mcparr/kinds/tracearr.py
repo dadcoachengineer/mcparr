@@ -191,7 +191,7 @@ def _clear(error: ServiceError, rule: str = "") -> ServiceError:
         reason = "Tracearr has no violation with that id, or it was dismissed"
     if reason is None:
         return error
-    return ServiceError(error.kind, error.instance, reason, error.status)
+    return ServiceError(error.kind, error.instance, reason, error.status, code=error.code)
 
 
 async def _get(

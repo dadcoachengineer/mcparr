@@ -938,6 +938,11 @@ button.danger {
 .outcome-bad {
   background: var(--error);
 }
+/* Under a failed call's outcome: why it failed, in MCParr's own words (#421). */
+.reason {
+  display: block;
+  font-size: 12px;
+}
 /* Under the client's name: the transport and, over HTTP, the client's address (#324). */
 .via {
   display: block;
@@ -1037,7 +1042,8 @@ button.danger {
 /* A row of a table with a label to a cell, one under another, where four columns will not fit. */
 @media (width <= 720px) {
   .table.kinds thead,
-  .table.changes thead {
+  .table.changes thead,
+  .table.activity thead {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1045,23 +1051,29 @@ button.danger {
     clip-path: inset(50%);
   }
   .table.kinds tr,
-  .table.changes tr {
+  .table.changes tr,
+  .table.activity tr {
     display: block;
     padding: 8px 0;
     border-top: 1px solid var(--border);
   }
   .table.kinds th,
   .table.kinds td,
-  .table.changes td {
+  .table.changes td,
+  .table.activity td {
     display: block;
     padding: 2px 0;
     border: 0;
   }
   .table.kinds td[data-label]::before,
-  .table.changes td[data-label]::before {
+  .table.changes td[data-label]::before,
+  .table.activity td[data-label]::before {
     content: attr(data-label) ": ";
     color: var(--muted);
     font-size: 12px;
+  }
+  .table.activity td:empty {
+    display: none;
   }
   .table.kinds td.setting {
     min-width: 0;

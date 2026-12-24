@@ -67,7 +67,7 @@ from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import host_literals, url_literals
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec, UnexpectedAnswer
 
 KIND: Final = "kuma"
 # The threads that declare and mask a call's monitor names (#352): two, apart from every other
@@ -151,10 +151,10 @@ def _samples(content: bytes) -> list[Sample]:
     try:
         body = content.decode("utf-8")
     except UnicodeDecodeError:
-        raise ToolError("the answer is not Prometheus metrics") from None
+        raise UnexpectedAnswer("the answer is not Prometheus metrics") from None
     lines = body.split("\n")
     if not any(line.startswith(("# TYPE ", "# HELP ")) for line in lines):
-        raise ToolError("the answer is not Prometheus metrics")
+        raise UnexpectedAnswer("the answer is not Prometheus metrics")
     found: list[Sample] = []
     for line in lines:
         if line and not line.startswith("#"):
@@ -174,7 +174,7 @@ async def probe(client: ServiceClient) -> Probe:
         if name == "app_version":
             return Probe(version=clean_version(labels.get("version")))
     # Kuma always reports its version: metrics without it are another exporter's.
-    raise ToolError("the answer is not Uptime Kuma's metrics")
+    raise UnexpectedAnswer("the answer is not Uptime Kuma's metrics")
 
 
 class MonitorStatus(StrEnum):

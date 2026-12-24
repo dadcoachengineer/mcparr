@@ -71,7 +71,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare, fixed
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import NotFound, ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
 MAX_LIBRARIES: Final = 200
@@ -521,7 +521,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
         answer = await get_json(client, "item", path={"item": arguments.rating_key})
         metadata = _items(_container(answer, instance), "Metadata", instance)
         if not metadata:
-            raise ToolError(f"{KIND} instance {instance!r}: no item with that rating key")
+            raise NotFound(f"{KIND} instance {instance!r}: no item with that rating key")
         meta = metadata[0]
         section = _id(meta.get("librarySectionID"))
         agent = None

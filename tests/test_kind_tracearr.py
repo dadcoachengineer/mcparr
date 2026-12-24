@@ -17,6 +17,7 @@ import pytest
 from kind_harness import FAKE_KEY, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import tracearr as tr
 from mcparr.kinds.tracearr import REQUESTS, TRACEARR
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -1664,6 +1665,55 @@ async def test_a_violation_that_is_not_an_object_is_an_error(answer: object) -> 
 async def test_an_answer_that_is_not_json_is_an_error() -> None:
     with pytest.raises(ToolError, match="not JSON"):
         await call(TRACEARR, "tracearr_streams", at("/streams", b"<html>login</html>"))
+
+
+@pytest.mark.parametrize(
+    ("answer", "word"),
+    [
+        (status_answer(401), "refused"),
+        (status_answer(403), "refused"),
+        (status_answer(429), "app error"),
+        (status_answer(400), "app error"),
+        (status_answer(502), "app error"),
+    ],
+)
+async def test_a_refusal_is_recorded_with_the_word_for_it(
+    answer: Callable[[httpx.Request], httpx.Response], word: str
+) -> None:
+    with pytest.raises(ServiceError) as raised:
+        await call(TRACEARR, "tracearr_streams", at("/streams", answer))
+    assert reasons.of(raised.value) == word
+
+
+async def test_the_failures_of_a_tracearr_call_are_recorded_with_their_words() -> None:
+    def code_of(error: BaseException) -> str:
+        return reasons.of(error)
+
+    with pytest.raises(ServiceError) as missing:
+        await call(
+            TRACEARR,
+            "tracearr_violations",
+            {f"{API}/violations/{VID}": status_answer(404)},
+            {"violation_id": VID},
+        )
+    assert code_of(missing.value) == "not found"
+    with pytest.raises(ToolError) as html:
+        await call(TRACEARR, "tracearr_streams", at("/streams", b"<html>login</html>"))
+    assert code_of(html.value) == "unexpected answer"
+    with pytest.raises(ToolError) as unknown:
+        await call(TRACEARR, "tracearr_streams", ALL_ANSWERS, {"instance": "nowhere"})
+    assert code_of(unknown.value) == "unknown instance"
+    bad = {"data": HISTORY["data"], "meta": {"nextCursor": "a b"}}
+    with pytest.raises(ToolError) as cursor:
+        await call(TRACEARR, "tracearr_history", at("/history", bad))
+    assert code_of(cursor.value) == "unexpected answer"
+    with pytest.raises(ServiceError) as down:
+        await call(TRACEARR, "tracearr_streams", at("/streams", _unreachable))
+    assert code_of(down.value) == "unreachable"
+
+
+def _unreachable(_: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("no route")
 
 
 # --- masking (R4, R5) ----------------------------------------------------------------------------
