@@ -17,6 +17,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mcparr import left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
@@ -82,6 +83,7 @@ async def read_warnings(client: ServiceClient) -> list[AppWarning]:
     warnings, and ``ok`` is nothing."""
     checks = as_list(await get_json(client, "health"), client.kind, client.instance)
     found: list[AppWarning] = []
+    left_out.note(sum(not isinstance(check, dict) for check in checks))
     for check in checks:
         # An entry of the app's own has a type and a message (Sonarr, Radarr, Prowlarr and Lidarr's
         # ``HealthResource``): anything else is not one of its checks, and no warning (#506).
@@ -135,6 +137,7 @@ async def read_status(context: ToolContext, kind: str, arguments: InstanceInput)
         checks = as_list(await get_json(client, "health"), kind, instance)
     finally:
         await client.aclose()
+    left_out.note(sum(not isinstance(check, dict) for check in checks))
     return Status(
         instance=instance,
         version=clean_version(system.get("version")),

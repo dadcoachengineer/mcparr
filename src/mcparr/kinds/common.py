@@ -289,9 +289,10 @@ def read_rows(value: object, kind: str, instance: str, *keys: str) -> list[dict[
     key or keys every row of that app has (#540). A row that is not an object, or has none of
     them, is left out and counted, and the result says how many (:mod:`mcparr.left_out`). A list
     of which no row can be read is not in the expected shape: never an empty list, which would
-    say that the app has nothing. A list the app sends empty is an empty list."""
+    say that the app has nothing. With no ``keys`` any object is a row (a list whose rows have no
+    one key in common, Tracearr's). A list the app sends empty is an empty list."""
     found = as_list(value, kind, instance)
-    rows = [r for r in found if isinstance(r, dict) and any(key in r for key in keys)]
+    rows = [r for r in found if isinstance(r, dict) and (not keys or any(key in r for key in keys))]
     if found and not rows:
         raise unexpected(kind, instance)
     left_out.note(len(found) - len(rows))

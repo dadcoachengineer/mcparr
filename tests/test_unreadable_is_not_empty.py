@@ -50,6 +50,9 @@ NPM_TOKEN = "fake-header.fake-payload.fake-signature"
 ODD_ROWS = [1, "two", None, {"records": 3}]
 # A page in the form of the arrs' (``records``), none of whose records is an object.
 ODD_PAGE: dict[str, Any] = {"records": [1, "two", None], "totalRecords": 3}
+# The same, in the other forms a page takes: ``data`` and ``meta`` (Tracearr), ``results`` (Seerr).
+ODD_DATA: dict[str, Any] = {"data": [1, "two", None], "meta": {}}
+ODD_RESULTS: dict[str, Any] = {"results": [1, "two", None], "pageInfo": {"results": 3}}
 WRONG_FORM: dict[str, Any] = {"records": "not a list", "data": 5, "items": {"a": 1}}
 
 
@@ -148,7 +151,9 @@ def lists_of(output: Any, spec: ToolSpec) -> list[list[Any]]:
 
 @pytest.mark.parametrize(("kind", "spec"), list(cases()))
 @pytest.mark.parametrize(
-    "body", [ODD_ROWS, WRONG_FORM, ODD_PAGE], ids=["odd rows", "wrong form", "odd page"]
+    "body",
+    [ODD_ROWS, WRONG_FORM, ODD_PAGE, ODD_DATA, ODD_RESULTS],
+    ids=["odd rows", "wrong form", "odd page", "odd data", "odd results"],
 )
 async def test_a_tool_refuses_an_answer_it_cannot_read_or_shows_no_empty_list(
     kind: ServiceKind, spec: ToolSpec, body: object
@@ -364,3 +369,26 @@ async def test_tdarr_report_names_in_no_form_are_refused_and_odd_ones_counted() 
             TDARR, "tdarr_job", tdarr.failed_answers(**{tdarr.REPORTS: []}), tdarr_job
         )
     assert (output.model_dump()["jobs"], count.rows) == ([], 0)
+
+
+# --- the stack tools share one count with the tools they read through ------------------------
+
+
+async def test_stack_health_counts_the_checks_it_could_not_read() -> None:
+    from test_stack_health_warnings import check, health, sonarr
+
+    with left_out.counting() as count:
+        output, _ = await health("sonarr", sonarr([check("sonarr", "Indexers are down"), 5, "x"]))
+    assert count.rows == 2
+    assert output.instances
+
+
+async def test_stack_find_counts_the_library_rows_it_could_not_read() -> None:
+    from test_stack_find import SERIES as LIBRARY
+    from test_stack_find import run as find
+
+    answers = {"/api/v3/series": [*LIBRARY, 5]}
+    with left_out.counting() as count:
+        output, _ = await find({"title": "expanse"}, son=(SONARR, answers))
+    assert output.matches
+    assert count.rows == 1

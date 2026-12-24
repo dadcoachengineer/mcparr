@@ -50,7 +50,6 @@ from mcparr.kinds.common import (
     PagedInput,
     as_app_dict,
     as_dict,
-    as_list,
     choose_instance,
     flag,
     get_json,
@@ -792,7 +791,9 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
     if arguments.push_status is not None:
         query["push_status"] = _PUSH_STATUS[arguments.push_status]
     page = as_dict(await read(context, instance, "releases", query=query), KIND, instance)
-    items = [i for i in as_list(page.get("data"), KIND, instance) if isinstance(i, dict)]
+    items = read_rows(
+        page.get("data"), KIND, instance, "id", "name", "filter_status", "timestamp", "indexer"
+    )
     count = whole(page.get("count"))
     total = max(count if count is not None else 0, len(items))
     # Read in a worker thread: a long rejection must not hold up the event loop (#134).
