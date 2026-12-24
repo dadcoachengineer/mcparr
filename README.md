@@ -76,8 +76,9 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). Keys
 are never shown again.
 
-Your assistant never sees a password or a key, and at first no address, email address or user name
-either. In Settings, Masking, you choose what each app may show it.
+MCParr hides every password, key and token that it stores from your assistant, and no setting shows
+one. At first it hides addresses, email addresses and user names as well. In Settings, Masking, you
+choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 

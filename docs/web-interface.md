@@ -148,13 +148,13 @@ value itself.
 
 | Kind of value | At first |
 | --- | --- |
-| Passwords, keys and tokens | always masked, with no setting |
+| Passwords, keys and tokens that MCParr stores | always masked, with no setting |
 | Addresses and some host names, email addresses, user names, IRC nicks | masked |
 | Folder and file paths, tracker and indexer names, display names | shown |
 
 A change applies when you save it. The page keeps a log of the changes, which can't be edited. The
 settings are the `masking` section of `config.yaml`, and only what differs from the default is
-written there:
+written there. A save on the page drops comments from the file:
 
 ```yaml
 masking:
@@ -167,7 +167,9 @@ masking:
 
 An answer from an app that shows more than its defaults begins with a line that says so. Activity,
 MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
-whatever you choose here. [What each app can hold](services.md) is listed for each of them.
+whatever you choose here. [What each app can hold](services.md) is listed for each of them. MCParr
+also hides credentials that it doesn't store, where it knows them by their form, but it can miss
+one.
 
 **Numbers and Lookup.** When your assistant connects over HTTP, the placeholders have numbers:
 `[REDACTED-IP-1]` is the same address in the answers of every app, and `[REDACTED-IP-2]` is another.

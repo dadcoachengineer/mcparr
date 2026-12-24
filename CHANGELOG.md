@@ -8,16 +8,17 @@ heading to the next, as the notes of that version's GitHub Release.
 You decide what your assistant may see. Until now MCParr hid every address, email address and user
 name, whatever you thought of it. The new page **Settings, Masking** has a setting for each app and
 each kind of value: show the addresses that qBittorrent returns, for example, or hide Radarr's
-folder paths and tracker names. Passwords, keys and tokens are always hidden, and no setting shows
-one. Two new apps, Nginx Proxy Manager and Threadfin, make it 24 apps and 67 tools, and MCParr is
-still read-only.
+folder paths and tracker names. Every password, key and token that MCParr stores is always hidden,
+and no setting shows one. Two new apps, Nginx Proxy Manager and Threadfin, make it 24 apps and 67
+tools, and MCParr is still read-only.
 
 **Before you upgrade:**
 
 - Release 0.5.0 opens the data directory of 0.4.4 and adds to its database. The defaults hide what
   0.4.4 hid, except the names of films and episodes in autobrr's errors and the codec and group in a
-  release's name. In your compose file, change the image's tag from `0.4` to `0.5`. Upgrade every
-  MCParr process that shares a data directory together, and reconnect every client.
+  release's name. In your compose file, change the image's tag from `0.4` to `0.5`. If you run
+  MCParr more than once on one data directory (the server and a `--stdio` client), upgrade all of
+  them together, and reconnect every client.
 - **Going back:** the database works in 0.4.4 too, but 0.4.4 refuses a `config.yaml` with a
   `masking` section, or with an instance of one of the two new apps. Set the Masking page back to
   its defaults and remove those instances first.
@@ -55,10 +56,11 @@ still read-only.
   has none, such as no playlist loaded or every stream filtered out. Add it with the address that
   your media server uses for it, because Threadfin writes that address into the links it builds.
   Where its API needs a sign-in, give MCParr a user with the API right alone. A login that Threadfin
-  or Nginx Proxy Manager rejects isn't sent again until you press the retry button.
+  or Nginx Proxy Manager rejects isn't sent again until you click **Send one login again** on its
+  instance.
 - **Live TV** ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)): Plex and Tautulli say
-  which streams are live, and Tautulli names the channel. A live stream no longer shows a progress,
-  or counts as 100% watched.
+  which streams are live, and Tautulli names the channel. A live stream no longer shows how far it
+  is, or counts as 100% watched.
 - **Fewer password prompts** ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)): in the
   web interface, a save applies at once. Before a stored credential goes to an address, a line above
   the buttons names it, and an address changed by hand in `config.yaml` waits for its own
@@ -67,19 +69,20 @@ still read-only.
   session ends after a day without use, or after seven days.
 
 **Hidden more reliably:** every app's text, every error, Activity and MCParr's own log now go
-through one shared masker.
+through one shared filter.
 
 - It finds a stored password, key or token in any letter case, and written as a percent, HTML or
   JSON escape or in Base64 ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
-- It also finds credentials that MCParr doesn't store, in more forms: a password named in a sentence
-  (`the password is ...`, which can also hide a harmless word such as `Argon2id`), an AWS access key
-  ID, a login whose `@` is written `%2540`, a qBittorrent cookie with an `&` after it
-  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)), the end of a key after an IPv6
-  login ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)), and a password in quotes in
-  the arguments that Activity shows ([#386](https://github.com/dadcoachengineer/mcparr/issues/386)).
+- It also knows more forms of credentials that MCParr doesn't store: a password named in a sentence
+  (`the password is ...`, which can also hide a harmless word such as `Argon2id`), a password in
+  quotes in the arguments that Activity shows
+  ([#386](https://github.com/dadcoachengineer/mcparr/issues/386)), and a few less common ones, such
+  as AWS key IDs and encoded logins ([#366](https://github.com/dadcoachengineer/mcparr/issues/366),
+  [#380](https://github.com/dadcoachengineer/mcparr/issues/380)). It knows these by their form only,
+  so it can miss one.
 - An Uptime Kuma monitor whose name holds the host it watches, or the user name of its URL, has that
-  part hidden, unless you show it for Uptime Kuma. A host of one plain word, such as `plex`, stays,
-  or too many names would be hidden.
+  part hidden, unless you show it for Uptime Kuma. A host of one plain word, such as `plex`, is not
+  hidden, or too many names would be.
 - An address in a field that an app fills from a fixed list, such as Plex's agent, is left out
   unless you show addresses for that app.
 - A log record of more than 65,536 characters is cut without showing a piece of a password at the
@@ -111,11 +114,11 @@ through one shared masker.
   within a few seconds.
 - On a phone, the buttons of an instance's dialog no longer run past its edge
   ([#385](https://github.com/dadcoachengineer/mcparr/issues/385)).
-- Health says what a password of under 5 characters really hides.
+- The Status page says what a password of fewer than 5 characters really hides.
 
-Known and not fixed in it: an image tag with a four-part version is hidden as an address
-([#410](https://github.com/dadcoachengineer/mcparr/issues/410)), downloads that Sonarr or Radarr
-doesn't recognize are missing from their queue
+Known problems that this release doesn't fix: an image tag with a four-part version is hidden as an
+address ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)), downloads that Sonarr or
+Radarr doesn't recognize are missing from their queue
 ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)), and Activity doesn't say why a call
 failed ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
 
