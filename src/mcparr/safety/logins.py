@@ -35,14 +35,14 @@ from mcparr.safety.links import _BARE_HOST, _HOST, _MARKER, _PATH, _SCHEME, _SEP
 __all__ = ["hide_logins"]
 
 # The text must hold one of these for the pass to look further.
-_WORTH_LOOKING: Final = re.compile(r"(?i)live|movie|series|timeshift|[?]|%3F")
+_WORTH_LOOKING: Final = re.compile(r"(?i)live|movie|series|timeshift|[?]|%(?:25)*3F|u003F")
 _METHOD: Final = (
     r"(?i:(?<=GET )|(?<=POST )|(?<=HEAD )|(?<=PUT )|(?<=DELETE )|(?<=PATCH )|(?<=OPTIONS ))"
 )
 _NO_SCHEME: Final = rf"(?<![A-Za-z0-9:.]){_SEP}{{2}}{_HOST}"
 # A path alone (``/get.php?username=U&password=P``) has only its query read: a path in a file
 # system looks the same, so its parts are not.
-_BARE_PATH: Final = rf"(?P<bare>)(?<![A-Za-z0-9.@_:/\\%-])(?={_SEP})"
+_BARE_PATH: Final = rf"(?P<bare>)(?<![A-Za-z0-9._:/\\%-])(?<!(?<!\])@)(?={_SEP})"
 _LINK: Final = re.compile(
     rf"(?:{_SCHEME}{_HOST}|{_NO_SCHEME}|{_BARE_HOST}|{_METHOD}|{_BARE_PATH})" + _PATH + _TAIL
 )
@@ -54,9 +54,18 @@ _WORDS: Final = frozenset({"live", "movie", "series", "timeshift"})
 _STREAM: Final = re.compile(rf"(?:[0-9]+(?:\.[A-Za-z0-9]{{1,5}})?|{_MARKER})(?![A-Za-z0-9])")
 _MINUTES: Final = re.compile(r"[0-9]+(?![A-Za-z0-9])")
 _START: Final = re.compile(r"(?=[^0-9]*[0-9])[0-9A-Za-z:_-]{4,32}(?![0-9A-Za-z:_-])")
-_MARKER_ONLY: Final = re.compile(r"\[REDACTED[A-Za-z0-9-]*\]")
+_MARKER_ONLY: Final = re.compile(_MARKER)
 
-_QUERY_SEPARATOR: Final = re.compile(r"(&amp;|&|%26|\\+u0026|;)", re.IGNORECASE)
+# The ``?`` that starts a query, the ``&`` between its items and the ``=`` in an item, written
+# plain, percent-encoded any number of times (as the ``/`` of a path is, see ``_SEP``) or as a
+# JSON escape.
+# A backslash, which may itself be percent-encoded when a link with a JSON escape in it is.
+_BACKSLASHES: Final = r"(?:\\|%(?:25)*+5C)++"
+_QUERY_START: Final = re.compile(rf"\?|%(?:25)*+3F|{_BACKSLASHES}u003F", re.IGNORECASE)
+_QUERY_SEPARATOR: Final = re.compile(
+    rf"((?:&|%(?:25)*+26)(?:amp(?:;|%(?:25)*+3B))?|{_BACKSLASHES}u0026|;|%(?:25)*+3B)",
+    re.IGNORECASE,
+)
 # A secret's name, as the masker reads one: a password, a key, a token (``password[]=``). A bare
 # ``p`` is one only beside a user name (see ``_hide_in_query``): ``?p=2`` is a page.
 _PASSWORD_NAME: Final = re.compile(
@@ -68,7 +77,7 @@ _USER_NAME: Final = re.compile(
 )
 _ESCAPE_BEGUN: Final = re.compile(r"\\u[0-9A-Fa-f]{0,3}\Z")
 _DIGITS: Final = re.compile(r"[0-9]+")
-_EQUALS: Final = re.compile(r"=|%3D", re.IGNORECASE)
+_EQUALS: Final = re.compile(rf"=|%(?:25)*+3D|{_BACKSLASHES}u003D", re.IGNORECASE)
 
 
 def hide_logins(text: str, mark: str, cut: str = "") -> str:
@@ -89,6 +98,10 @@ def hide_logins(text: str, mark: str, cut: str = "") -> str:
 # A link in the query of a link in the query of a link: past this depth the query is hidden whole,
 # so the time stays linear.
 _MOST_NESTED: Final = 6
+# The most times a name in a query is read as percent-encoded.
+_MOST_DECODED: Final = 6
+# The name of an item that is still encoded after that many readings.
+_TOO_DEEP: Final = "\x00"
 
 
 def _without_begun_escape(body: str) -> str:
@@ -112,6 +125,11 @@ def _login(link: re.Match[str], mark: str, at_cut: bool, end: int, depth: int) -
     if depth >= _MOST_NESTED and tail:
         shown = path if bare else _hide_in_path(path, mark, cut=False)
         return front + shown + tail[0] + mark
+    if not tail:
+        # A link written whole in percent-encoding has its ``?`` in its last part of the path.
+        found = _QUERY_START.search(path)
+        if found is not None:
+            path, tail = path[: found.start()], path[found.start() :]
     inner = _scan(tail, mark, cut, depth + 1) if tail else tail
     shown = path if bare else _hide_in_path(path, mark, cut=cut and not tail)
     return front + shown + _hide_in_query(inner, mark, cut=cut)
@@ -149,11 +167,15 @@ def _is_stream(word: str, pieces: list[str], at: int) -> bool:
 
 
 def _hide_in_query(tail: str, mark: str, *, cut: bool) -> str:
-    if not tail.startswith("?"):
+    start = _QUERY_START.match(tail)
+    if start is None:
         return tail
-    items = _QUERY_SEPARATOR.split(tail[1:])
+    items = _QUERY_SEPARATOR.split(tail[start.end() :])
     names = [_name(item) for item in items[::2]]
-    secret = {at for at, name in enumerate(names) if _PASSWORD_NAME.search(name)}
+    # A name that is still encoded where the reading ends is no readable text: its value is hidden.
+    secret = {
+        at for at, name in enumerate(names) if name == _TOO_DEEP or _PASSWORD_NAME.search(name)
+    }
     # A ``p`` stands for a password only right beside a user name, and not when both are digits
     # alone (``?user=5&p=2``).
     for at, name in enumerate(names):
@@ -168,7 +190,7 @@ def _hide_in_query(tail: str, mark: str, *, cut: bool) -> str:
     for at, name in enumerate(names):
         if at in secret or _USER_NAME.search(name):
             items[2 * at] = _with_value(items[2 * at], mark)
-    return "?" + "".join(items)
+    return start.group(0) + "".join(items)
 
 
 def _both_numbers(first: str, second: str) -> bool:
@@ -177,7 +199,15 @@ def _both_numbers(first: str, second: str) -> bool:
 
 
 def _name(item: str) -> str:
-    return unquote(_EQUALS.split(item, maxsplit=1)[0]).lower()
+    name = _EQUALS.split(item, maxsplit=1)[0]
+    # Read as deeply as the path is (``_SEP``): until it no longer changes, and no more than the
+    # text can hold (each round takes off at least one ``%``).
+    for _ in range(_MOST_DECODED):
+        decoded = unquote(name)
+        if decoded == name:
+            return name.lower()
+        name = decoded
+    return name.lower() if unquote(name) == name else _TOO_DEEP
 
 
 def _with_value(item: str, mark: str) -> str:
