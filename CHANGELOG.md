@@ -3,6 +3,13 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
+  and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
+  sends only these reads with the API key in the request body, and no link, key or password of a
+  job or server is shown.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

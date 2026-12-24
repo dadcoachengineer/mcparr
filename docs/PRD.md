@@ -46,7 +46,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 |---|---|
 | Library managers | Sonarr, Radarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
+| Download | qBittorrent, SABnzbd, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -72,6 +72,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only), `qbittorrent_categories` |
+| SABnzbd | `sabnzbd_queue` (job id, name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; never a link, path or password), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are masked and numbered |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |

@@ -23,6 +23,7 @@ from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.recyclarr import RECYCLARR
+from mcparr.kinds.sabnzbd import SABNZBD
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.shelfmark import SHELFMARK
 from mcparr.kinds.sonarr import SONARR
@@ -58,6 +59,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             KUMA,
             THREADFIN,
             NPM,
+            SABNZBD,
         )
     }
 )
