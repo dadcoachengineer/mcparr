@@ -612,6 +612,7 @@ async def test_the_schedules_need_no_other_request(monkeypatch: pytest.MonkeyPat
         "nodes",
         "libraries",
         "file",
+        "search",
         "pies",
         "failed_transcodes",
         "failed_health_checks",

@@ -327,7 +327,7 @@ CASES = [(row[0], row[1], row[3]) for row in ROWS]
 
 # Fields of calls added after the snapshot of main: they take the same ``text()`` path, and their
 # leaks are tried in tests/test_kind_sonarr.py and tests/test_kind_radarr.py (the storage tools).
-NEW_SINCE_SNAPSHOT = {"disk.label", "disk.path", "rootfolder.path"}
+NEW_SINCE_SNAPSHOT = {"disk.label", "disk.path", "rootfolder.path", "file.name"}
 
 
 def _called() -> set[str]:
