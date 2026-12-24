@@ -303,10 +303,24 @@ class _UnknownMethod(Exception):
     """Deluge answered code 2: it has no such method."""
 
 
-async def _call(client: ServiceClient, rule: str, *, allow_unknown: bool = False) -> Any:
+async def _parsed(client: ServiceClient, rule: str, *, threaded: bool) -> Any:
+    """The JSON of the answer to ``rule``; a big one is parsed in a worker thread, so the other
+    calls MCParr serves are not held for the seconds it takes."""
+    if not threaded:
+        return await get_json(client, rule)
+    response = await client.send(rule)
+    try:
+        return await masking(POOL, json.loads, response.content)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise unexpected(client.kind, client.instance) from None
+
+
+async def _call(
+    client: ServiceClient, rule: str, *, allow_unknown: bool = False, threaded: bool = False
+) -> Any:
     """The ``result`` of the call ``rule``, once it is an answer to that call and holds no error."""
     try:
-        body = await get_json(client, rule)
+        body = await _parsed(client, rule, threaded=threaded)
     except ServiceError as failed:
         if failed.code != reasons.TIMED_OUT or rule == "connected":
             raise
@@ -376,9 +390,10 @@ def _rate(value: object) -> int | None:
 
 
 def _limit(value: object) -> int | None:
-    """A speed limit in bytes per second: Deluge keeps KiB/s, and a negative one (-1) means none."""
+    """A speed limit in bytes per second: Deluge keeps KiB/s, hands the value to libtorrent, and
+    there 0 means unlimited, as does -1 in Deluge: both are null (no limit), not "0 B/s"."""
     found = number(value)
-    return None if found is None or found < 0 else int(found * 1024)
+    return None if found is None or found <= 0 else int(found * 1024)
 
 
 # --- deluge_transfer ----------------------------------------------------------------------------
@@ -501,6 +516,14 @@ def _tracker_urls(item: Mapping[str, Any], budget: Budget) -> Iterator[str]:
             yield url
 
 
+_LOCKS: Final[dict[str, anyio.Lock]] = {}
+
+
+def _lock(instance: str) -> anyio.Lock:
+    """The lock of ``instance``'s whole-library read."""
+    return _LOCKS.setdefault(instance, anyio.Lock())
+
+
 POOL: Final = anyio.CapacityLimiter(2)  # the threads that declare and mask (#352)
 
 
@@ -516,9 +539,10 @@ def _host(value: object, declared: masker.Declared | None) -> str | None:
 
 
 def _progress(item: Mapping[str, Any]) -> float | None:
-    """Deluge's 0 to 100 as a fraction; a torrent in Error reads 100 there, which says nothing."""
+    """Deluge's 0 to 100 as a fraction. A torrent in Error reads 100 there, which says nothing, and
+    one that is Moving reports the share of its files moved, not of the download."""
     found = number(item.get("progress"))
-    if found is None or item.get("state") == "Error":
+    if found is None or item.get("state") in ("Error", "Moving"):
         return None
     return min(1.0, max(0.0, found / 100))
 
@@ -597,7 +621,12 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     try:
         await _daemon(client)
         paused = flag(await _call(client, "paused"))
-        listed = _cut(await _call(client, "torrents"), instance)
+        # A list of every torrent is up to 48 MiB and about seven times that in memory while it is
+        # parsed and cut: one such read at a time for each instance.
+        async with _lock(instance):
+            answer = await _call(client, "torrents", threaded=True)
+            listed = await masking(POOL, _cut, answer, instance)
+            del answer
     finally:
         await client.aclose()
     now = _now()

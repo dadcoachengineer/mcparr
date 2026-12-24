@@ -7,9 +7,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import threading
 import time
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from deluge_server import ANNOUNCE, NOW, PASSKEY, PASSWORD, Deluge, session_cookie, torrent
@@ -708,7 +710,7 @@ async def test_a_paused_session_a_missing_firewall_and_an_unreadable_folder() ->
     assert out.session_paused is True
     assert out.free_space is None
     assert out.connection_status == "no incoming connections"
-    assert out.download_limit == 0
+    assert out.download_limit is None  # 0 is unlimited in libtorrent, as -1 is in Deluge
     assert out.default_stop_ratio is None
     assert "session paused" in out.text()
 
@@ -1166,3 +1168,68 @@ async def test_a_daemon_gone_after_connected_is_one_timed_out_call_and_no_second
     assert "hung" not in str(raised.value)
     assert server.methods == ["auth.login", "web.connected"]
     assert len(context.sent) == 3  # the login, connected, and the one read that hung
+
+
+@pytest.mark.parametrize(
+    ("kib", "limit"), [(0, None), (0.0, None), (-1, None), (-1.0, None), (1, 1024), (500, 512000)]
+)
+async def test_a_speed_limit_of_zero_or_less_is_no_limit(kib: float, limit: int | None) -> None:
+    server = Deluge()
+    server.config.update(max_download_speed=kib, max_upload_speed=kib)
+    out, _ = await run("deluge_transfer", server)
+    assert (out.download_limit, out.upload_limit) == (limit, limit)
+
+
+async def test_a_torrent_that_is_moving_has_no_progress() -> None:
+    server = Deluge(
+        library(
+            torrent("Moving.One", state="Moving", progress=37.0, time_added=1_765_000_300),
+            torrent("Seeding.One", progress=100.0, time_added=1_765_000_200),
+        )
+    )
+    out, _ = await run("deluge_torrents", server)
+    moving, seeding = out.items
+    assert (moving.state, moving.progress) == ("Moving", None)
+    assert seeding.progress == 1.0
+
+
+async def test_the_library_is_parsed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    where: list[bool] = []
+    real = json.loads
+
+    def watching(content: Any, *args: Any, **kwargs: Any) -> Any:
+        found = real(content, *args, **kwargs)
+        if isinstance(found, dict) and found.get("id") == IDS["torrents"] and "result" in found:
+            where.append(threading.current_thread() is threading.main_thread())
+        return found
+
+    monkeypatch.setattr(json, "loads", watching)
+    # Over 4096 bytes, so the check for an ended session does not read it either.
+    await run("deluge_torrents", Deluge(library(*(torrent(f"T{n}") for n in range(40)))))
+    assert where == [False]
+
+
+async def test_one_whole_library_read_runs_at_a_time_for_each_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    running = 0
+    most = 0
+    guard = threading.Lock()
+    real = dl._cut
+
+    def slow(listed: object, instance: str) -> list[dict[str, Any]]:
+        nonlocal running, most
+        with guard:
+            running += 1
+            most = max(most, running)
+        time.sleep(0.1)
+        with guard:
+            running -= 1
+        return real(listed, instance)
+
+    monkeypatch.setattr(dl, "_cut", slow)
+    server = Deluge(library(torrent("A")))
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(run, "deluge_torrents", server)
+    assert most == 1

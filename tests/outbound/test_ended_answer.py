@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import time
 
+import anyio
 import httpx
 import pytest
 
@@ -117,6 +118,8 @@ def build(
     cache: SessionCache | None = None,
     login: LoginForm | None = None,
     rejections: list[str] | None = None,
+    lock: anyio.Lock | None = None,
+    transport: httpx.MockTransport | None = None,
 ) -> tuple[ServiceClient, SessionCache, list[str]]:
     cache = cache if cache is not None else SessionCache()
     rejections = rejections if rejections is not None else []
@@ -128,7 +131,11 @@ def build(
         sessions=cache,
         session_key="digest",
     )
-    client = ServiceClient("main", BASE, RPC, transport=httpx.MockTransport(server), login=gate)
+    if lock is not None:
+        object.__setattr__(gate, "lock", lock)
+    client = ServiceClient(
+        "main", BASE, RPC, transport=transport or httpx.MockTransport(server), login=gate
+    )
     return client, cache, rejections
 
 
@@ -232,3 +239,45 @@ async def test_an_answer_that_is_not_ended_is_never_renewed() -> None:
     for _ in range(5):
         assert ok(await client.send("status"))
     assert server.methods.count("auth.login") == 1
+
+
+async def test_four_calls_on_one_ended_session_send_one_login_between_them() -> None:
+    server = Server()
+    cache = SessionCache()
+    first, _, _ = build(server, cache)
+    await first.send("status")
+    await first.aclose()
+    server.live.clear()  # the session every call below holds has ended
+    lock = anyio.Lock()  # the process shares one gate lock for an instance
+    results: list[bool] = []
+    late = iter(range(100))
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        # The answers that the session ended come one after another, so a later one arrives
+        # after an earlier call has logged in and stored a new session.
+        if request.headers.get("cookie") == "_session_id=fakesession0001":
+            await anyio.sleep(0.05 * next(late))
+        return server(request)
+
+    async def one() -> None:
+        client, _, _ = build(server, cache, lock=lock, transport=httpx.MockTransport(slow))
+        results.append(ok(await client.send("status")))
+        await client.aclose()
+
+    async with anyio.create_task_group() as group:
+        for _ in range(4):
+            group.start_soon(one)
+    assert results == [True] * 4
+    assert server.count == 2  # the first login, and one for all four calls
+
+
+def test_a_session_is_dropped_only_if_it_is_still_the_one_the_call_used() -> None:
+    cache = SessionCache()
+    cache.put(KEY, Session("new", time.time() + 3600))
+    cache.drop(KEY, only="old")
+    assert cache.get(KEY) is not None
+    cache.drop(KEY, only="new")
+    assert cache.get(KEY) is None
+    cache.put(KEY, Session("new", time.time() + 3600))
+    cache.drop(KEY)  # no value given: dropped as before
+    assert cache.get(KEY) is None

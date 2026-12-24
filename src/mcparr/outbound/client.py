@@ -369,7 +369,7 @@ class ServiceClient:
         """End this client's session and the one the process holds for its credential."""
         key = self._session_key(gate)
         if key is not None and gate.sessions is not None:
-            gate.sessions.drop(key)
+            gate.sessions.drop(key, only=self._session_value)
         self._logged_in = False
 
     async def _renew(self, gate: LoginGate) -> None:
@@ -649,7 +649,7 @@ class ServiceClient:
             if gate is not None and error.status in gate.form.ended_statuses:
                 key = self._session_key(gate)
                 if key is not None and gate.sessions is not None:
-                    gate.sessions.drop(key)
+                    gate.sessions.drop(key, only=self._session_value)
             raise
 
     @staticmethod

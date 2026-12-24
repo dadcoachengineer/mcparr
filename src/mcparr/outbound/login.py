@@ -236,8 +236,13 @@ class SessionCache:
         if session.expires is not None and session.expires - self._margin > now:
             self._sessions[key] = session
 
-    def drop(self, key: SessionKey) -> None:
-        self._sessions.pop(key, None)
+    def drop(self, key: SessionKey, only: str | None = None) -> None:
+        """Forget the session kept for ``key``. With ``only``, forget it just if it is still that
+        value: a call whose session ended must not drop the newer one another call has logged in
+        and stored since."""
+        kept = self._sessions.get(key)
+        if kept is not None and (only is None or kept.value == only):
+            del self._sessions[key]
 
     def block(self, key: SessionKey, seconds: float) -> None:
         now = self._clock()
