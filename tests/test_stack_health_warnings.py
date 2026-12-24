@@ -1,0 +1,281 @@
+"""``stack_health`` says what an app reports about itself (#450): counts, a few shortened texts,
+the tool that shows more, and only stored results, in the same deadline as the probe."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import pytest
+from kind_harness import BASE_URL, FAKE_KEY
+from pydantic import BaseModel
+
+from mcparr.config import EnvReference, Instance
+from mcparr.kinds import KINDS
+from mcparr.kinds.base import ServiceKind
+from mcparr.masking_policy import MaskPolicy
+from mcparr.masking_policy import ValueKind as V
+from mcparr.outbound.client import ServiceClient
+from mcparr.safety import shown
+from mcparr.service import allowed_for
+from mcparr.tools import stack
+from mcparr.tools.registry import ToolContext, ToolError, ToolMemory
+from mcparr.tools.stack import (
+    MAX_REPORTED,
+    REPORTED_LENGTH,
+    StackHealth,
+    StackSources,
+    run_probe,
+    stack_health_tool,
+)
+
+pytestmark = pytest.mark.anyio
+
+STATUS = {"version": "4.0.20.3014"}
+
+
+def check(kind: str, message: str, source: str = "SomeCheck") -> dict[str, str]:
+    return {"source": source, "type": kind, "message": message}
+
+
+class Context(ToolContext):
+    """The context ``stack_health`` gets: one client per instance, holding what the server gives
+    it: the kind's probe and warning requests."""
+
+    def __init__(self, kinds: Mapping[str, ServiceKind], answers: Callable[..., Any]) -> None:
+        self.kinds = kinds
+        self.answers = answers
+        self.paths: list[str] = []
+
+    def client(self, instance: str) -> ServiceClient:
+        kind = self.kinds[instance]
+        allowed = allowed_for(stack_health_tool(self._sources()), KINDS)[kind.name]
+        return ServiceClient(
+            instance,
+            BASE_URL,
+            kind.narrowed(allowed),
+            headers=kind.headers({"api_key": FAKE_KEY}),
+            transport=httpx.MockTransport(self._handle),
+        )
+
+    async def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.path)
+        answer = self.answers(request)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        assert isinstance(answer, httpx.Response)
+        return answer
+
+    def instances(self, kind: str) -> list[str]:
+        return []
+
+    def files(self, instance: str) -> list[Path]:
+        raise ToolError("no files")
+
+    def options(self, instance: str) -> BaseModel:
+        raise ToolError("no options")
+
+    def memory(self, instance: str) -> ToolMemory:
+        raise ToolError("no memory")
+
+    def _sources(self) -> StackSources:
+        return StackSources(lambda: [], KINDS, lambda: [], lambda: None)
+
+
+async def health(
+    kind_name: str,
+    answers: Callable[..., Any],
+    *,
+    policy: MaskPolicy | None = None,
+) -> tuple[StackHealth, Context]:
+    kind = KINDS[kind_name]
+    context = Context({"main": kind}, answers)
+    instance = Instance(
+        kind=kind_name, name="main", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+    )
+    spec = stack_health_tool(StackSources(lambda: [instance], KINDS, lambda: [], lambda: None))
+    if policy is None:
+        output = await spec.run(context, spec.input_model())
+    else:
+        with shown.calling(policy, "stack"):
+            output = await spec.run(context, spec.input_model())
+    assert isinstance(output, StackHealth)
+    return output, context
+
+
+def sonarr(health_answer: Any) -> Callable[..., Any]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/system/status"):
+            return httpx.Response(200, json=STATUS)
+        if request.url.path.endswith("/health"):
+            if isinstance(health_answer, int):
+                return httpx.Response(health_answer)
+            return httpx.Response(200, json=health_answer)
+        return httpx.Response(404)
+
+    return answer
+
+
+async def test_an_app_that_reports_warnings_stays_ok_but_the_first_line_says_so() -> None:
+    items = [
+        check("ok", "fine"),
+        check("notice", "Update available"),
+        check("error", "Indexers unavailable: http://192.0.2.50/api?apikey=fake-api-key-1111"),
+    ]
+    output, context = await health("sonarr", sonarr(items))
+    [one] = output.instances
+    assert one.state == "ok"
+    assert one.reported is not None
+    assert (one.reported.warnings, one.reported.errors) == (1, 1)
+    assert one.reported.see == "sonarr_status"
+    assert [i.level for i in one.reported.items] == ["error", "warning"]
+    first = output.text().splitlines()[0]
+    assert first.startswith("0 of 1 instances healthy")
+    assert "reporting warnings or errors" in first
+    # Fenced as untrusted, and the key in the text is gone.
+    message = one.reported.items[0].message or ""
+    assert message.startswith("<<untrusted:sonarr.health.message>>")
+    assert "fake-api-key-1111" not in output.text()
+    # One request more than the probe, and no other.
+    assert sorted(context.paths) == ["/api/v3/health", "/api/v3/system/status"]
+
+
+async def test_an_app_with_no_warnings_is_healthy_and_says_none() -> None:
+    output, _ = await health("sonarr", sonarr([check("ok", "fine")]))
+    assert output.text().splitlines()[0].startswith("1 of 1 instances healthy; 0 health")
+    assert output.instances[0].reported is not None
+    assert output.instances[0].reported.warnings == 0
+
+
+async def test_the_list_is_capped_and_each_text_is_cut() -> None:
+    items = [check("warning", "x" * 900, f"Check{i}") for i in range(MAX_REPORTED + 3)]
+    output, _ = await health("radarr", sonarr(items))
+    reported = output.instances[0].reported
+    assert reported is not None
+    assert reported.warnings == MAX_REPORTED + 3
+    assert len(reported.items) == MAX_REPORTED
+    assert reported.more == 3
+    assert all(len(i.message or "") < REPORTED_LENGTH + 120 for i in reported.items)
+    assert "and 3 more" in output.text()
+
+
+@pytest.mark.parametrize("answer", [500, {"not": "a list"}])
+async def test_a_list_that_cannot_be_read_keeps_the_state_and_says_so(answer: Any) -> None:
+    output, _ = await health("prowlarr", sonarr(answer))
+    [one] = output.instances
+    assert one.state == "ok"
+    assert one.version == "4.0.20.3014"
+    assert one.reported is not None
+    assert not one.reported.read
+    assert one.reported.see == "prowlarr_status"
+    assert "could not be read" in output.text().splitlines()[0]
+
+
+async def test_a_list_that_hangs_costs_the_state_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stack, "PROBE_DEADLINE_SECONDS", 0.3)
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/health"):
+            await anyio.sleep(30)
+        return httpx.Response(200, json=STATUS)
+
+    output, _ = await health("sonarr", slow)
+    [one] = output.instances
+    assert one.state == "ok"
+    assert one.reported is not None
+    assert not one.reported.read
+
+
+async def test_a_failed_probe_is_reported_as_before() -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/health"):
+            return httpx.Response(200, json=[check("warning", "x")])
+        return httpx.Response(500)
+
+    output, _ = await health("sonarr", down)
+    [one] = output.instances
+    assert one.state == "error"
+    assert one.reported is not None
+    assert one.reported.warnings == 1
+
+
+async def test_bazarr_issues_are_warnings() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"object": "/tv", "issue": "Missing folder"}]})
+
+    output, context = await health("bazarr", answer)
+    reported = output.instances[0].reported
+    assert reported is not None
+    assert reported.warnings == 1
+    assert reported.see == "bazarr_status"
+    assert context.paths == ["/api/system/health"] * 2
+
+
+async def test_a_kind_without_such_a_list_has_none() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"version": "1.0"})
+
+    output, _ = await health("tautulli", answer)
+    assert output.instances[0].reported is None
+
+
+async def test_a_kind_setting_reaches_the_texts_and_the_kinds_line() -> None:
+    items = [check("warning", "Missing root folder /tv/Shows is not writable")]
+    pol = MaskPolicy({"sonarr": frozenset({V.TRACKER_NAME})}, {"sonarr": frozenset({V.FILE_PATH})})
+    hidden, _ = await health("sonarr", sonarr(items), policy=pol)
+    assert "/tv/Shows" not in hidden.text()
+    shown_pol = MaskPolicy(
+        {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS})},
+        {"sonarr": frozenset({V.FILE_PATH, V.ADDRESS})},
+    )
+    shows, _ = await health("sonarr", sonarr(items), policy=shown_pol)
+    assert "/tv/Shows" in shows.text()
+    with shown.calling(shown_pol, "stack"):
+        with shown.reading_as("sonarr"):
+            pass
+        assert shown.kinds_line() == "Kinds shown: address"
+
+
+def test_only_the_stack_tool_may_send_the_warning_request() -> None:
+    spec = stack_health_tool(StackSources(lambda: [], KINDS, lambda: [], lambda: None))
+    allowed = allowed_for(spec, KINDS)
+    for name in ("sonarr", "radarr", "prowlarr"):
+        assert allowed[name] == {"status", "health"}
+        assert KINDS[name].probe_requests == ("status",)
+    assert allowed["tautulli"] == frozenset(KINDS["tautulli"].probe_requests)
+
+
+async def test_the_test_button_sends_no_more_than_the_probe() -> None:
+    paths: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json=STATUS)
+
+    kind = KINDS["sonarr"]
+    client = ServiceClient(
+        "main",
+        BASE_URL,
+        kind.narrowed(kind.probe_requests),
+        headers=kind.headers({"api_key": FAKE_KEY}),
+        transport=httpx.MockTransport(answer),
+    )
+    result = await run_probe(kind, client, "main")
+    assert result.state == "ok"
+    assert result.warnings is None
+    assert paths == ["/api/v3/system/status"]
+
+
+def test_a_kind_declares_its_warnings_whole_or_not_at_all() -> None:
+    import dataclasses
+
+    with pytest.raises(ValueError, match="come together"):
+        dataclasses.replace(KINDS["sonarr"], warnings_tool=None)
+    with pytest.raises(ValueError, match="not on the request list"):
+        dataclasses.replace(KINDS["sonarr"], warning_requests=("nope",))
+    with pytest.raises(ValueError, match="not one of its tools"):
+        dataclasses.replace(KINDS["sonarr"], warnings_tool="sonarr_nothing")

@@ -344,8 +344,12 @@ class _Server(Server[Any]):
 def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, frozenset[str]]:
     """The R1 rules a call of ``spec`` may send, by kind: its own, and those it reads of others."""
     if spec.service == "stack" and not spec.reads:
-        # stack_health: every kind's probe, and nothing else.
-        return {name: frozenset(kind.probe_requests) for name, kind in kinds.items()}
+        # stack_health: every kind's probe and, for an app with a list of its own warnings, the
+        # request that reads it (#450); nothing else.
+        return {
+            name: frozenset(kind.probe_requests) | frozenset(kind.warning_requests)
+            for name, kind in kinds.items()
+        }
     if spec.service == "stack":
         return {kind: frozenset(names) for kind, names in spec.reads}
     allowed = {spec.service: frozenset(spec.requests)}

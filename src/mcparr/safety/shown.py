@@ -149,6 +149,8 @@ class Call:
     literals: set[Literal] = field(default_factory=set)
     names: Declared | None = None
     warned: bool = False
+    # Kinds that texts read for other services showed beyond their defaults (:func:`reading_as`).
+    also: list[str] = field(default_factory=list)
 
     def setting(self, service: str | None) -> Setting:
         try:
@@ -183,6 +185,29 @@ def calling(policy: MaskPolicy, called: str | None) -> Iterator[Call]:
         yield call
     finally:
         _CALL.reset(token)
+
+
+@contextlib.contextmanager
+def reading_as(service: str) -> Iterator[None]:
+    """Within this block, a text follows the setting of ``service``, as if that service had been
+    called, and declares values of its own. For a tool of the stack that shows a service's text
+    (``stack_health``); what the setting shows beyond the defaults is named in the call's
+    ``Kinds shown`` line. Outside a call, nothing changes."""
+    outer = _CALL.get()
+    if outer is None:
+        yield
+        return
+    token = _CALL.set(Call(outer.policy, service))
+    try:
+        yield
+    finally:
+        _CALL.reset(token)
+        try:
+            for name in setting_for(outer.policy, service).beyond:
+                if name not in outer.also:
+                    outer.also.append(name)
+        except Exception as error:  # noqa: BLE001 - the line then names fewer kinds
+            outer.failed("reading the policy", error)
 
 
 def _failed(step: str, error: Exception) -> None:
@@ -240,7 +265,10 @@ def kinds_line() -> str | None:
     """``Kinds shown: ...`` for the call's service where it shows more than its defaults; None
     otherwise, so a result with the default settings reads as it did before."""
     try:
-        beyond = current_setting().beyond
+        beyond = list(current_setting().beyond)
+        call = _CALL.get()
+        if call is not None:
+            beyond.extend(name for name in call.also if name not in beyond)
         return f"Kinds shown: {', '.join(beyond)}" if beyond else None
     except Exception as error:  # noqa: BLE001 - the default's result has no such line
         _failed("writing the kinds line", error)

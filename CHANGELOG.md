@@ -3,6 +3,18 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **`stack_health` says what an app reports about itself
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
+  answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
+  now adds how many warnings and errors the app reports, the first five shortened, and the tool
+  that shows all of them, and its first line no longer reads as if all were well. `state` still
+  means whether MCParr can read the app. Each such app gets one more request, for the results of
+  its last health checks, at the same time as its status request; the Test button sends no more
+  than before. An app whose list can't be read keeps its state, and the answer says its warnings
+  were not read.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

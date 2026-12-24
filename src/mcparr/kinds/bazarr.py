@@ -24,7 +24,7 @@ from typing import Any, Final
 
 from pydantic import Field
 
-from mcparr.kinds.base import Probe, ServiceKind
+from mcparr.kinds.base import AppWarning, Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
@@ -99,6 +99,21 @@ async def probe(client: ServiceClient) -> Probe:
     """Bazarr's health answers only with a valid key; its version is not read (see above)."""
     as_dict(await get_json(client, "health"), KIND, client.instance)
     return Probe(version=None)
+
+
+async def read_warnings(client: ServiceClient) -> list[AppWarning]:
+    """Bazarr's health issues for ``stack_health`` (#450). Bazarr gives no level, so each is a
+    warning."""
+    data = as_dict(await get_json(client, "health"), KIND, client.instance)
+    return [
+        AppWarning(
+            "warning",
+            issue["object"] if isinstance(issue.get("object"), str) else None,
+            issue["issue"] if isinstance(issue.get("issue"), str) else None,
+        )
+        for issue in as_list(data.get("data"), KIND, client.instance)
+        if isinstance(issue, dict)
+    ]
 
 
 class Media(StrEnum):
@@ -380,6 +395,9 @@ BAZARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("health",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="bazarr_status",
     headers=headers,
     tools=TOOLS,
 )

@@ -48,6 +48,7 @@ from mcparr.kinds.servarr import (
     probe,
     quality,
     read_status,
+    read_warnings,
     schema,
     status_messages,
 )
@@ -599,6 +600,9 @@ SONARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("status",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="sonarr_status",
     headers=headers,
     tools=TOOLS,
 )

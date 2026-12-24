@@ -41,7 +41,14 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import Status, headers, probe, read_status, schema
+from mcparr.kinds.servarr import (
+    Status,
+    headers,
+    probe,
+    read_status,
+    read_warnings,
+    schema,
+)
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
@@ -317,6 +324,9 @@ PROWLARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("status",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="prowlarr_status",
     headers=headers,
     tools=TOOLS,
 )
