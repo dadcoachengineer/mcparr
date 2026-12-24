@@ -74,7 +74,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["mcparr", "check_hygiene"]
+known-first-party = ["mcparr", "check_hygiene", "sync_counts", "settle_merge", "compare_changes"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S603"]  # fake credentials, sys.executable subprocesses

@@ -1624,4 +1624,6 @@ button.danger {
 .state-old {
   color: var(--muted);
   font-weight: 400;
+  /* The old result may wrap, so a narrow screen never scrolls sideways for it. */
+  white-space: normal;
 }

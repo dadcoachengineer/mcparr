@@ -497,6 +497,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                         *_SLIM,
                         ("recursive", "true"),
                         ("includeItemTypes", "Movie,Series,MusicAlbum,Video"),
+                        ("fields", "ProviderIds"),
                     )
                 )
             ),

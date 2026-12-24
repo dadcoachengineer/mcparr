@@ -91,8 +91,6 @@ since and data directory, so Status is gone from the sidebar.
   ([Open WebUI MCP documentation](https://docs.openwebui.com/features/tools/mcp)). The addresses
   in the commands are quoted for a shell, and the one in Codex's file for TOML; Codex's setup is
   two blocks, the `export` line and the config file.
-  Its documentation names OAuth 2.1 for authentication and does not say that Bearer is offered, so
-  check the Auth choices in your version.
 - **What was it asked lately** counts the calls and failed calls of the last 24 hours, names the
   last clients seen and lists the latest failures with their reason.
 - **What may it see** says how many tools are on and which apps show more than their defaults.

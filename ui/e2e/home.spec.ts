@@ -789,3 +789,113 @@ for (const width of [1280, 768, 320]) {
     });
   }
 }
+
+const PENDING_MOVIES = {
+  complete: false,
+  checked_at: null,
+  instances: [
+    row("tv", "sonarr"),
+    row("movies", "radarr", { state: "checking", version: null, ms: null }),
+  ],
+  warnings: [],
+  setup: [],
+};
+
+async function pollsUntil(page: Page, fakes: Fakes, count: number): Promise<void> {
+  await expect(async () => {
+    await page.clock.fastForward(1600);
+    expect(fakes.asked.length).toBeGreaterThanOrEqual(count);
+  }).toPass({ timeout: 30_000 });
+}
+
+test("the old result of an app stays beside Checking through every poll, not only the first", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const done = SETTLED([row("tv", "sonarr"), row("movies", "radarr")]);
+  const fakes = await fakeHome(page, [done, PENDING_MOVIES]);
+  await logIn(page);
+  await expect(page.getByRole("list", { name: "Summary" }).getByText("All of them")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const movies = page.locator("table.apps tr", { hasText: "movies" });
+  await expect(movies).toContainText("was working");
+  await pollsUntil(page, fakes, 5);
+  await expect(movies).toContainText("Checking");
+  await expect(movies).toContainText("was working");
+});
+
+test("two Refreshes in a row keep the old result of the last answer, with its age", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.clock.install();
+  const done = SETTLED([row("tv", "sonarr"), row("movies", "radarr")]);
+  await fakeHome(page, [done, PENDING_MOVIES]);
+  await logIn(page);
+  await expect(page.getByRole("list", { name: "Summary" }).getByText("All of them")).toBeVisible();
+  const movies = page.locator("table.apps tr", { hasText: "movies" });
+  await page.clock.fastForward(5 * 60_000);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(movies).toContainText("was working, 5 minutes ago");
+  // The page is busy until the last try, then says the app did not answer, and Refresh is there again.
+  await expect(async () => {
+    await page.clock.fastForward(1600);
+    await expect(movies).toContainText("Didn't answer in time", { timeout: 300 });
+  }).toPass({ timeout: 60_000 });
+  await expect(movies).toContainText(/was working, \d+ minutes? ago/);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  // Asked again: Checking, and still the result of the last answer that held one.
+  await expect(movies).toContainText("Checking");
+  await expect(movies).toContainText(/was working, \d+ minutes? ago/);
+  await expect(movies).not.toContainText("Working");
+});
+
+test("no page is wider than a 320 pixel window with an app that is checking or did not answer", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.clock.install();
+  const fake = new FakeInstances();
+  fake.kind = { ...KIND, icon: "box" };
+  fake.instances = ["tv", "movies"].map((name) => ({
+    kind: "fakearr",
+    name,
+    url: "http://192.0.2.10:8989",
+    enabled: true,
+    credential: {},
+    options: {},
+    confirmed: true,
+  }));
+  await fake.install(page);
+  const done = SETTLED([row("tv", "fakearr"), row("movies", "fakearr")]);
+  const pending = {
+    ...PENDING_MOVIES,
+    instances: [
+      row("tv", "fakearr"),
+      row("movies", "fakearr", { state: "checking", version: null, ms: null }),
+    ],
+  };
+  const fakes = await fakeHome(page, [done, pending]);
+  await logIn(page);
+  await expect(page.getByRole("list", { name: "Summary" }).getByText("All of them")).toBeVisible();
+  await page.clock.fastForward(6 * 60_000);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const wide = (): Promise<boolean> =>
+    page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+  await expect(page.locator("table.apps")).toContainText("was working");
+  expect(await wide()).toBe(false);
+  await pollsUntil(page, fakes, 3);
+  await expect(page.locator("table.apps")).toContainText("Checking");
+  // Until the last try: the row says it did not answer in time.
+  await expect(async () => {
+    await page.clock.fastForward(1600);
+    await expect(page.locator("table.apps")).toContainText("Didn't answer in time", { timeout: 300 });
+  }).toPass({ timeout: 60_000 });
+  expect(await wide()).toBe(false);
+  await page.evaluate(() => {
+    window.location.hash = "#/instances";
+  });
+  await expect(page.locator(".instance-card", { hasText: "movies" })).toBeVisible();
+  expect(await wide()).toBe(false);
+});

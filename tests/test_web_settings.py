@@ -419,3 +419,18 @@ async def test_saving_general_settings_is_logged_without_a_value(
     [line] = [r.getMessage() for r in caplog.records if "were saved" in r.getMessage()]
     assert line == "the general settings (the server section of config.yaml) were saved"
     assert "192.0.2.77" not in caplog.text
+
+
+async def test_the_token_tag_is_eight_characters_and_never_the_whole_hash(site: Site) -> None:
+    async with site.client() as c:
+        made = await c.post("/api/v1/settings/token", json={})
+        home = await c.get("/api/v1/home")
+    credentials = read_credential_file(site.data_dir / "credentials.json")
+    stored = credentials.mcp_token_sha256
+    assert stored is not None
+    tag = made.json()["tag"]
+    assert len(tag) == 8
+    assert home.json()["mcp"]["token_tag"] == tag
+    for body in (made.text, home.text):
+        assert stored not in body
+        assert stored[:9] not in body
