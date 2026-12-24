@@ -1140,10 +1140,10 @@ class McpService:
                 self._health.set(
                     f"{OWN_NAME_HEALTH_PREFIX}{instance.name}",
                     Severity.WARNING,
-                    f"instance {instance.name}: a credential that is not a user name has the "
-                    "text of this instance's name or its kind, so that word is hidden wherever "
-                    "MCParr writes it, and a call cannot name the instance; give the instance "
-                    "another name",
+                    f"instance {instance.name}: one of its credentials, which is not a user name, "
+                    "reads as a word that MCParr also writes itself, so that word is hidden in "
+                    "what MCParr returns and a call may not be able to name the instance; choose "
+                    "another password or key for this login",
                 )
             warning = self._short_credential_warning(instance.name)
             if warning is not None:

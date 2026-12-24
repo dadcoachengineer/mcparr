@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from mcparr.runtime import load_runtime
 from mcparr.safety.own import own_split, scrub_keeping_own
 from mcparr.safety.redact import REDACTED, HeldSecrets
 from mcparr.service import McpService
+from mcparr.service import _own_words as own_words
 
 pytestmark = pytest.mark.anyio
 
@@ -241,3 +243,99 @@ async def test_a_credential_that_reads_as_the_instance_s_name_is_warned_about(
     (tmp_path / "u").mkdir()
     other, _ = serve(tmp_path / "u", "main")
     assert "credential-is-a-name:main" not in {m.key for m in other._health.messages()}
+
+
+def own_for(*held_users: str, names: tuple[str, ...] = ("nzbget", "main")) -> Any:
+    held = HeldSecrets(held_users, watch=held_users, user_names=held_users)
+    return held, own_split(held, set(names))
+
+
+def test_a_fence_that_is_never_closed_runs_to_the_end_and_hides_the_name() -> None:
+    _held, own = own_for("nzbget")
+    assert scrub_keeping_own(own, "<<untrusted:a.b>>login nzbget ok") == (
+        f"<<untrusted:a.b>>login {REDACTED} ok"
+    )
+    assert scrub_keeping_own(own, "nzbget ok <<untrusted:a.b>>nzbget") == (
+        f"nzbget ok <<untrusted:a.b>>{REDACTED}"
+    )
+
+
+def test_the_names_are_compared_without_regard_to_case() -> None:
+    _held, own = own_for("NZBGet")
+    assert own is not None
+    assert scrub_keeping_own(own, "NZBGet main: ok") == "NZBGet main: ok"
+    _held, own = own_for("nzbget", names=("NzbGet",))
+    assert own is not None
+    assert scrub_keeping_own(own, "nzbget main") == "nzbget main"
+
+
+def test_a_name_found_where_it_is_hidden_is_noted_for_the_warning() -> None:
+    held, own = own_for("nzbget")
+    assert held.seen == set()
+    scrub_keeping_own(own, "ok nzbget main")
+    assert held.seen == set()
+    scrub_keeping_own(own, "<<untrusted:a.b>>nzbget<</>>")
+    assert held.seen == {"nzbget"}
+
+
+async def test_the_warning_that_a_user_name_was_found_is_raised_from_an_app_s_text(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path, "fakearr")
+    net.app_name = "the app is fakearr"
+    await ask(service, "fakearr_status", {"instance": "main"}, http=False)
+    assert any(m.key == "user-name-found:main" for m in service._health.messages())
+
+
+def test_only_the_kind_of_the_message_is_kept_in_an_error() -> None:
+    held = HeldSecrets(["foo", "fakearr"], watch=["foo"], user_names=["foo", "fakearr"])
+    kinds = {"fakearr"}
+    message = "t: no enabled fakearr instance named 'x'"
+    assert own_words(message, "t", held, kinds, True) == {"own": [(14, 21)]}
+    assert own_words(message, "t", held, kinds, False) == {}
+    assert own_words("t: no enabled foo instance named 'x'", "t", held, kinds, True) == {}
+    other = HeldSecrets(["foo", "fakearr"], user_names=["foo"])
+    assert own_words(message, "t", other, kinds, True) == {}
+
+
+async def test_the_tools_and_the_instances_are_among_the_names(tmp_path: Path) -> None:
+    service, _ = serve(tmp_path, "mediafake")
+    names = service._own_names()
+    assert {"main", "stack_health", "fakearr_status"} <= names
+
+
+@pytest.mark.parametrize("shape", ["fences", "words", "open"])
+def test_the_time_grows_in_line_with_the_text(shape: str) -> None:
+    _held, own = own_for("nzbget")
+    unit = {
+        "fences": "<<untrusted:a.b>>nzbget x<</>> nzbget ",
+        "words": "nzbget-",
+        "open": "<<untrusted:a.b>>",
+    }[shape]
+
+    def run(count: int) -> float:
+        start = time.perf_counter()
+        scrub_keeping_own(own, unit * count)
+        return time.perf_counter() - start
+
+    run(500)
+    small, large = run(2_000), run(32_000)
+    assert large < max(small, 0.002) * 40
+
+
+async def test_an_error_that_is_not_an_unknown_instance_keeps_the_user_name_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Only the error MCParr writes for an unknown instance has its kind kept: any other error may
+    # hold an app's words, so the same text in it is hidden as before.
+    monkeypatch.setattr("mcparr.service.UnknownInstance", type("Other", (Exception,), {}))
+    service, _ = serve(tmp_path, "fakearr")
+    result = await ask(service, "fakearr_status", {"instance": "nope"}, http=False)
+    assert f"no enabled {REDACTED} instance" in ms.text_of(result)
+
+
+async def test_the_warning_does_not_say_what_the_credential_matches(tmp_path: Path) -> None:
+    service, _ = serve(tmp_path, "mediafake", password="fakearr")
+    [warning] = [m for m in service._health.messages() if m.key.startswith("credential-is-a-name:")]
+    assert "choose another password or key for this login" in warning.message
+    assert "fakearr" not in warning.message.replace("instance main", "")

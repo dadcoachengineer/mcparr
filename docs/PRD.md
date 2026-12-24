@@ -256,8 +256,9 @@ Each must be proven by a test.
   same text (NZBGet's default login is `nzbget`): in a result's fields and lines, in
   `stack_health` and in the error for an unknown instance (#517). A service's text is fenced, and
   there the user name is hidden as before. A held password, key or cookie is hidden everywhere,
-  also when it has the text of an instance's name: that instance gets a health warning that names
-  it, never the value, and the way out is another name for the instance.
+  also when it has the text of an instance's name or its kind: that instance gets a health warning
+  that names it, never the value or which word it matches, and the way out is another password or
+  key for that login.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
