@@ -140,6 +140,43 @@ says in words which addresses the server listens on. Over-redacting never leaks 
 hides, and an allowance for one format would loosen a safety pass for a cosmetic gain, so I keep
 it as it is.
 
+## What your assistant sees
+
+**Settings, Masking** has one setting for each app and each kind of value that its answers can hold.
+*Masked* means that your assistant reads `[REDACTED]` in its place, and *Shown* that it reads the
+value itself.
+
+| Kind of value | At first |
+| --- | --- |
+| Passwords, keys and tokens | always masked, with no setting |
+| Addresses and some host names, email addresses, user names, IRC nicks | masked |
+| Folder and file paths, tracker and indexer names, display names | shown |
+
+A change applies when you save it. The page keeps a log of the changes, which can't be edited. The
+settings are the `masking` section of `config.yaml`, and only what differs from the default is
+written there:
+
+```yaml
+masking:
+  services:
+    qbittorrent:
+      address: show        # its addresses may be read
+    radarr:
+      file_path: mask      # its folder paths may not
+```
+
+An answer from an app that shows more than its defaults begins with a line that says so. Activity,
+MCParr's log and the log export always hide passwords, addresses, email addresses and user names,
+whatever you choose here. [What each app can hold](services.md) is listed for each of them.
+
+**Numbers and Lookup.** When your assistant connects over HTTP, the placeholders have numbers:
+`[REDACTED-IP-1]` is the same address in the answers of every app, and `[REDACTED-IP-2]` is another.
+So your assistant can tell that two apps talk to one machine without learning which. To find out
+yourself, paste the placeholder, or the sentence with it, into the **Lookup** page. It shows the
+value, the apps it was seen in and when. The values are kept in memory only and are gone after a
+restart. A password is never kept. A client that starts `mcparr --stdio` gets placeholders without
+numbers.
+
 ## Settings
 
 **General** edits the `server` section of `config.yaml`, makes the HTTP transport's bearer token,

@@ -14,9 +14,10 @@ still read-only.
 
 **Before you upgrade:**
 
-- Release 0.5.0 uses the data directory of 0.4.4 as it is, and the defaults hide what 0.4.4 hid. The
-  image's minor-version tag is now `0.5`: change `0.4` to upgrade. Upgrade every MCParr process that
-  shares a data directory together, and reconnect every client.
+- Release 0.5.0 opens the data directory of 0.4.4 and adds to its database. The defaults hide what
+  0.4.4 hid, except the names of films and episodes in autobrr's errors and the codec and group in a
+  release's name. In your compose file, change the image's tag from `0.4` to `0.5`. Upgrade every
+  MCParr process that shares a data directory together, and reconnect every client.
 - **Going back:** the database works in 0.4.4 too, but 0.4.4 refuses a `config.yaml` with a
   `masking` section, or with an instance of one of the two new apps. Set the Masking page back to
   its defaults and remove those instances first.
@@ -26,8 +27,8 @@ still read-only.
 - **A script that sends your MCParr password with a settings change gets an error 400.** Leave the
   password out: only a change of the username or the password needs it now.
 - **A credential read from a file can't name one of MCParr's own files** (`credentials.json`, the
-  database, `config.yaml`) any more. If an enabled instance does, MCParr doesn't start until you
-  change it.
+  database, `config.yaml`) any more, which 0.4.4 allowed. If an enabled instance does,
+  MCParr doesn't start until you change it.
 
 **New:**
 
@@ -38,19 +39,23 @@ still read-only.
   top of each result. The page keeps a log of every change, also of one made by hand in
   `config.yaml`. Activity, the log and the log export always hide addresses, email addresses and
   user names.
-- **Hidden values can be told apart.** Over HTTP, an address reads `[REDACTED-IP-1]`, and the same
-  address has the same number in every app's results, so your assistant can see that two apps talk
-  to one machine without learning which. Hosts, email addresses, user, tracker and display names
-  have numbers as well. Over stdio, markers have no number.
-- **The Lookup page says what a marker stands for.** Paste `[REDACTED-IP-1]`, or the sentence your
-  assistant wrote, and see the value, where it was seen and when. Only a signed-in person can use
-  it. The values are kept in memory alone and are gone after a restart. A password is never kept.
+- **Hidden values can be told apart.** When your assistant connects over HTTP, an address reads
+  `[REDACTED-IP-1]`, and the same address has the same number in every app's results, so your
+  assistant can see that two apps talk to one machine without learning which. Hosts, email
+  addresses, user, tracker and display names have numbers as well. A client that starts
+  `mcparr --stdio` gets the placeholders without numbers.
+- **The Lookup page says what a placeholder stands for.** Paste `[REDACTED-IP-1]`, or the sentence
+  your assistant wrote, and see the value, where it was seen and when. Only a signed-in person can
+  use it. The values are kept in memory alone and are gone after a restart. A password is never
+  kept.
 - **Nginx Proxy Manager** ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)): its
   proxy hosts, its certificates with the days they have left, and its access lists as counts. Give
   MCParr an NPM user of its own that can only view. An account with two-factor sign-in doesn't work.
-- **Threadfin:** whether the tuner is up and why it has no channels, such as no playlist loaded or
-  every stream filtered out. Where its API needs a sign-in, give MCParr a user with the API right
-  alone.
+- **Threadfin:** its version and tuner setting, whether it is rebuilding its channels, and why it
+  has none, such as no playlist loaded or every stream filtered out. Add it with the address that
+  your media server uses for it, because Threadfin writes that address into the links it builds.
+  Where its API needs a sign-in, give MCParr a user with the API right alone. A login that Threadfin
+  or Nginx Proxy Manager rejects isn't sent again until you press the retry button.
 - **Live TV** ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)): Plex and Tautulli say
   which streams are live, and Tautulli names the channel. A live stream no longer shows a progress,
   or counts as 100% watched.
@@ -67,13 +72,16 @@ through one shared masker.
 - It finds a stored password, key or token in any letter case, and written as a percent, HTML or
   JSON escape or in Base64 ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
 - It also finds credentials that MCParr doesn't store, in more forms: a password named in a sentence
-  (`the password is ...`), an AWS access key ID, a login with `%2540` for its `@`, a qBittorrent
-  cookie with an `&` after it ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)), the
-  end of a key after an IPv6 login ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)),
-  and a password in quotes in the arguments that Activity shows
-  ([#386](https://github.com/dadcoachengineer/mcparr/issues/386)).
-- The name of an Uptime Kuma monitor no longer shows the host that it watches, or the user name in
-  its URL. One plain word such as `plex` stays, or too many names would be hidden.
+  (`the password is ...`, which can also hide a harmless word such as `Argon2id`), an AWS access key
+  ID, a login whose `@` is written `%2540`, a qBittorrent cookie with an `&` after it
+  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)), the end of a key after an IPv6
+  login ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)), and a password in quotes in
+  the arguments that Activity shows ([#386](https://github.com/dadcoachengineer/mcparr/issues/386)).
+- An Uptime Kuma monitor whose name holds the host it watches, or the user name of its URL, has that
+  part hidden, unless you show it for Uptime Kuma. A host of one plain word, such as `plex`, stays,
+  or too many names would be hidden.
+- An address in a field that an app fills from a fixed list, such as Plex's agent, is left out
+  unless you show addresses for that app.
 - A log record of more than 65,536 characters is cut without showing a piece of a password at the
   cut, and is no longer lost whole when one lies across it.
 
@@ -82,8 +90,8 @@ through one shared masker.
 - **autobrr's errors show the name of a film or an episode**
   ([#384](https://github.com/dadcoachengineer/mcparr/issues/384)), such as
   `Some.Movie.2023.1080p.WEB-DL.mkv`, and still hide the host and the key around it. Music, books
-  and games, and names with unusual labels, stay hidden. An error with a thousand values in it took
-  MCParr 12 seconds to read, and now takes less than one
+  and games, and names with unusual labels, stay hidden. An IRC network with a thousand values and
+  an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
   ([#336](https://github.com/dadcoachengineer/mcparr/issues/336)).
 - **A release's codec and group stay**
   ([#383](https://github.com/dadcoachengineer/mcparr/issues/383)): `WEB.H265-LongExampleGr0up` read

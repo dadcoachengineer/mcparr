@@ -76,6 +76,9 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). Keys
 are never shown again.
 
+Your assistant never sees a password or a key, and at first no address, email address or user name
+either. In Settings, Masking, you choose what each app may show it.
+
 **4. Connect your assistant.** Pick one:
 
 - **Claude Code, over HTTP.** In Settings, General, switch on the HTTP transport and make a bearer
