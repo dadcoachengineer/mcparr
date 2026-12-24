@@ -27,6 +27,13 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   ``data.docID`` free: one file's record, by its path (``tdarr_file``, and the check that a
   suspect's file is still there). No other collection or mode can be sent: ``cruddb`` also
   inserts, updates and removes, and other collections hold users, API keys and settings.
+- ``POST /api/v2/search-db`` with ``data.string`` free and ``data.greaterThanGB`` and
+  ``data.lessThanGB`` pinned (0 and 10000, the bounds Tdarr's own clients send): a search of the
+  file database by the text of a path, in the ``3.12.00`` document ("For searching the file
+  database", marked old, with the status tables as its newer form, which hold no search over every
+  file). It is the only search over all files, and its description is that it only reads. Its
+  answer is an array of whole file records, so ``tdarr_file`` sends only the longest plain run of a
+  name, and keeps the records whose own last part is that name or has its stem (#498).
 - ``POST /api/v2/stats/get-pies`` with ``data.libraryId`` (since ``2.24.01``): one library's file
   counts by transcode and health-check status, codec, container and resolution. Tdarr lists only
   the categories that hold at least one file.
@@ -70,11 +77,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from functools import cache
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import anyio
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -183,6 +190,14 @@ REQUESTS: Final = RequestList(
             body=BodyKind.JSON,
             fixed_body={"data.collection": "FileJSONDB", "data.mode": "getById"},
             free_body=frozenset({"data.docID"}),
+        ),
+        RequestRule(
+            "search",
+            "POST",
+            "/api/v2/search-db",
+            body=BodyKind.JSON,
+            fixed_body={"data.greaterThanGB": 0, "data.lessThanGB": 10000},
+            free_body=frozenset({"data.string"}),
         ),
         RequestRule(
             "pies",
@@ -2865,28 +2880,121 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
 # --- one file, by its path
 
 
+_PLAIN_RUN: Final = re.compile(r"[\w .\-]+")
+_PATTERN_CHARS: Final = re.compile(r"[\\^$|?*+()\[\]{}]")
+MIN_NEEDLE: Final = 4
+MAX_MATCHES: Final = 10
+_NOT_A_NAME: Final = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
+
+
+def _stem(name: str) -> str:
+    """``name`` without its ending (``.mkv``): a dot, then one to five letters or digits."""
+    stem, dot, ending = name.rpartition(".")
+    return stem if dot and stem and 1 <= len(ending) <= 5 and ending.isalnum() else name
+
+
+def _needle(name: str) -> str | None:
+    """The longest run of plain characters (letters, digits, space, dot, hyphen, underscore) of
+    ``name``'s stem, at least :data:`MIN_NEEDLE` long: what a search sends when the whole stem is
+    not safe to send (see :func:`_searches`). Every file with the name has this run in its path."""
+    runs = [run.strip() for run in _PLAIN_RUN.findall(_stem(name))]
+    best = max(runs, key=len, default="")
+    return best if len(best) >= MIN_NEEDLE else None
+
+
+def _searches(name: str) -> list[str]:
+    """The texts to search for, in order, until one finds a file: the whole stem, which is the most
+    exact, as Tdarr's clients describe the search (a substring of the path). Its documentation
+    does not say whether the text is a plain substring or a pattern, so when the stem holds a
+    character a pattern would read as more (a bracket, a parenthesis), the longest plain run of
+    it follows as a second search, for a Tdarr that reads patterns."""
+    stem = _stem(name).strip()
+    searches = [stem]
+    plain = _needle(name)
+    if _PATTERN_CHARS.search(stem) and plain is not None and plain != stem:
+        searches.append(plain)
+    return searches
+
+
 class FileInput(InstanceInput):
-    file_path: str = Field(
+    file_path: str | None = Field(
+        default=None,
         min_length=1,
         max_length=MAX_PATH_ARGUMENT,
         pattern=f"^{_ROOTED.pattern}$",
         description="The file's full path as Tdarr knows it, from its root (/, C:\\ or "
         "\\\\server\\share), with no . or .. part",
     )
+    file_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_STRING_LENGTH,
+        json_schema_extra={FREE_TEXT: True},
+        description="Instead of file_path: the file's name alone (with or without its ending), "
+        "as Radarr's and Sonarr's tools and tdarr_failed give it. Several files can match",
+    )
 
     @field_validator("file_path")
     @classmethod
-    def _rooted(cls, value: str) -> str:
-        if _file_path(value) is None:
+    def _rooted(cls, value: str | None) -> str | None:
+        if value is not None and _file_path(value) is None:
             raise ValueError("file_path must be a full path from a root, with no . or .. part")
         return value
+
+    @field_validator("file_name")
+    @classmethod
+    def _plain_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if _NOT_A_NAME.search(value) or value in {".", ".."}:
+            raise ValueError(
+                "file_name is a name alone, with no folder and no control character: "
+                "give a full path as file_path"
+            )
+        if len(_stem(value).strip()) < MIN_NEEDLE:
+            raise ValueError(
+                f"file_name needs at least {MIN_NEEDLE} characters before its ending: "
+                "a shorter name matches too many files"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.file_path is None) == (self.file_name is None):
+            raise ValueError("give either file_path or file_name")
+        return self
+
+
+class FileMatch(ToolItem):
+    """One of several files that have a name: what tells them apart, never a folder."""
+
+    file: str | None
+    library_id: str | None
+    library: str | None
+    footprint_id: str | None = Field(description="The file's footprint id, for tdarr_job")
+    health_check: str | None
+    transcode: str | None
 
 
 class TdarrFile(ToolOutput):
     instance: str
     found: bool = Field(
-        description="Whether Tdarr has a file record under that path: false when its answer is "
-        "empty, null or {}"
+        description="Whether this answer is one file's record: false when Tdarr has none under "
+        "that path (its answer is empty, null or {}) or no file with that name, and when several "
+        "files have the name (they are in matches)"
+    )
+    matched_by: str | None = Field(
+        default=None,
+        description="With file_name: 'name' when the files' names are the name given, or 'name "
+        "without its ending' when only that matched (a transcode can change .avi to .mkv)",
+    )
+    match_total: int | None = Field(
+        default=None, description="With file_name: how many files matched"
+    )
+    matches: list[FileMatch] = Field(
+        default_factory=list,
+        description="With file_name, when several files match: up to ten of them. None is "
+        "chosen for you: give file_path, or use a footprint_id with tdarr_job",
     )
     file: str | None = Field(description="The file's name, without folders")
     library_id: str | None
@@ -2913,8 +3021,21 @@ class TdarrFile(ToolOutput):
     )
 
     def text(self) -> str:
+        if self.matches:
+            lines = [
+                f"{self.instance}: {self.match_total} files match that name"
+                f" ({self.matched_by}); none is chosen:"
+            ]
+            lines.extend(
+                f"{m.file}, library {m.library or m.library_id or 'unknown'}, "
+                f"health check {m.health_check or 'unknown'}, "
+                f"transcode {m.transcode or 'unknown'}, footprint {m.footprint_id or 'unknown'}"
+                for m in self.matches
+            )
+            return "\n".join(lines)
         if not self.found:
-            return f"{self.instance}: Tdarr has no file with that path"
+            what = "name" if self.match_total is not None else "path"
+            return f"{self.instance}: Tdarr has no file with that {what}"
         parts = [
             f"{self.instance}: {self.file or 'file'}",
             f"health check {self.health_check or 'unknown'}",
@@ -2927,38 +3048,132 @@ class TdarrFile(ToolOutput):
         return ", ".join(parts)
 
 
+def _no_file(
+    instance: str,
+    *,
+    matched_by: str | None = None,
+    total: int | None = None,
+    matches: list[FileMatch] | None = None,
+) -> TdarrFile:
+    return TdarrFile(
+        instance=instance,
+        found=False,
+        matched_by=matched_by,
+        match_total=total,
+        matches=matches or [],
+        file=None,
+        library_id=None,
+        library=None,
+        footprint_id=None,
+        health_check=None,
+        health_checked_at=None,
+        transcode=None,
+        transcoded_at=None,
+        video_codec=None,
+        stream_fps=None,
+        tagged_frames=None,
+        frames=None,
+        frame_ratio=None,
+        rate_ratio=None,
+        check_held_up=None,
+    )
+
+
+def _records(content: bytes) -> list[dict[str, Any]]:
+    """The records of a search's answer: an array of file records."""
+    try:
+        answer = json.loads(content)
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        raise _NotARecord from None
+    if not isinstance(answer, list):
+        raise _NotARecord
+    return [record for record in answer if isinstance(record, dict)]
+
+
+def _named(records: list[dict[str, Any]], name: str) -> tuple[list[dict[str, Any]], str]:
+    """The records whose file has ``name`` as its last part (compared as text, ignoring case), or,
+    when none does, those whose last part has the same stem (``.avi`` and ``.mkv``), with how
+    they matched. The search sends a part of the name, so records of other names come back and
+    are dropped here."""
+    exact: list[dict[str, Any]] = []
+    stem: list[dict[str, Any]] = []
+    wanted, wanted_stem = name.casefold(), _stem(name).casefold()
+    for record in records:
+        path = _file_path(record.get("_id"))
+        if path is None:
+            continue
+        last = _last_part(path).casefold()
+        if last == wanted:
+            exact.append(record)
+        elif _stem(last) == wanted_stem:
+            stem.append(record)
+    return (exact, "name") if exact else (stem, "name without its ending")
+
+
+def _match(record: Mapping[str, Any], names: Mapping[str, str | None]) -> FileMatch:
+    library_id = _id(record.get("DB"))
+    return FileMatch(
+        file=text(KIND, "file", _stored_name(record.get("file") or record.get("_id"))),
+        library_id=library_id,
+        library=names.get(library_id) if library_id is not None else None,
+        footprint_id=_id(record.get("footprintId")),
+        health_check=word(record.get("HealthCheck"), max_length=60),
+        transcode=word(record.get("TranscodeDecisionMaker"), max_length=60),
+    )
+
+
 async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
+    matched_by: str | None = None
+    total: int | None = None
     try:
         names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
-        response = await client.send("file", body={"data.docID": arguments.file_path})
+        path = arguments.file_path
+        if arguments.file_name is not None:
+            matching: list[dict[str, Any]] = []
+            searches = _searches(arguments.file_name)
+            for tried, needle in enumerate(searches, 1):
+                try:
+                    found = await client.send("search", body={"data.string": needle})
+                except ResponseTooLarge:
+                    raise BadArguments(
+                        "file_name: too many files hold those words for one answer; "
+                        "give more of the name, or the full path as file_path"
+                    ) from None
+                except ServiceError as error:
+                    # A pattern that is not valid is refused as a bad request: try the plain run.
+                    if tried < len(searches) and _about_the_file(error):
+                        continue
+                    raise
+                try:
+                    matching, matched_by = _named(_records(found.content), arguments.file_name)
+                except _NotARecord:
+                    raise UnexpectedAnswer(
+                        f"{instance}: Tdarr's answer is not a list of files"
+                    ) from None
+                if matching:
+                    break
+            total = len(matching)
+            if total == 0:
+                return _no_file(instance, total=0)
+            if total > 1:
+                shown = [_match(record, names) for record in matching[:MAX_MATCHES]]
+                return _no_file(instance, matched_by=matched_by, total=total, matches=shown)
+            path = _file_path(matching[0].get("_id"))
+            if path is None:
+                raise UnexpectedAnswer(f"{instance}: Tdarr's answer is not a list of files")
+        if path is None:
+            raise BadArguments("give either file_path or file_name")
+        response = await client.send("file", body={"data.docID": path})
     finally:
         await client.aclose()
     try:
-        row = _file_record(response.content, arguments.file_path)
+        row = _file_record(response.content, path)
     except _NotARecord:
         raise UnexpectedAnswer(f"{instance}: Tdarr's answer is not that file's record") from None
     if row is None:
-        return TdarrFile(
-            instance=instance,
-            found=False,
-            file=None,
-            library_id=None,
-            library=None,
-            footprint_id=None,
-            health_check=None,
-            health_checked_at=None,
-            transcode=None,
-            transcoded_at=None,
-            video_codec=None,
-            stream_fps=None,
-            tagged_frames=None,
-            frames=None,
-            frame_ratio=None,
-            rate_ratio=None,
-            check_held_up=None,
-        )
+        return _no_file(instance, matched_by=matched_by, total=total)
     footprint = _id(row.get("footprintId"))
     library_id = _id(row.get("DB"))
     stream = _video_stream(row)
@@ -2977,6 +3192,8 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     return TdarrFile(
         instance=instance,
         found=True,
+        matched_by=matched_by,
+        match_total=total,
         file=text(KIND, "file", _stored_name(row.get("file"))),
         library_id=library_id,
         library=names.get(library_id) if library_id is not None else None,
@@ -3079,7 +3296,7 @@ TOOLS: Final = (
         "few files per call, and remembers what it judged, so a later call reads only newer "
         "checks; call again until the scan is complete. Says how many files it could not judge, "
         "and why. For a suspect's job reports, pass its footprint_id to tdarr_job; a suspect "
-        "gives its file's name, not its path, so tdarr_file needs the full path from Tdarr.",
+        "gives its file's name, not its path, which tdarr_file takes as file_name.",
         service=KIND,
         input_model=MissingVideoInput,
         output_model=MissingVideo,
@@ -3089,15 +3306,18 @@ TOOLS: Final = (
     ToolSpec(
         name="tdarr_file",
         title="Tdarr file",
-        description="One file Tdarr knows, by its full path: its name, library, health-check and "
+        description="One file Tdarr knows, by its full path or by its name alone (the name "
+        "radarr_item, sonarr_item, tdarr_failed and tdarr_queue give, with or without its "
+        "ending, as a transcode can change it): its name, library, health-check and "
         "transcode status and times, footprint id (for tdarr_job), its video stream's codec, "
         "frame rate and NUMBER_OF_FRAMES tag, and, when tdarr_missing_video judged its latest "
-        "health check, the frames that check decoded.",
+        "health check, the frames that check decoded. Where several files have the name they "
+        "are listed, with library and footprint_id, and none is chosen for you.",
         service=KIND,
         input_model=FileInput,
         output_model=TdarrFile,
         run=tdarr_file,
-        requests=("libraries", "file"),
+        requests=("libraries", "file", "search"),
     ),
 )
 

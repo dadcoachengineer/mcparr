@@ -26,6 +26,7 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    masked_plain,
     message,
     number,
     read,
@@ -160,6 +161,23 @@ def quality(value: object) -> str | None:
     if isinstance(value, dict) and isinstance(value.get("quality"), dict):
         return word(value["quality"].get("name"), max_length=60)
     return None
+
+
+FILE_NAME_LENGTH: Final = 300
+MAX_STORED_PATH: Final = 4096
+
+
+def file_name(kind: str, value: object) -> str | None:
+    """A stored file's name: the last part of its path (``relativePath``, else ``path``), never a
+    folder. The whole path is masked first and its last part taken after, so a held value that a
+    separator splits is hidden whole and no piece of it is left in the name. The name is text from
+    the app (R4, R5) and takes the shared masker like any other. It has no separator, so the
+    file-paths setting, which finds a path by its shape, leaves it as it is, as it leaves a name
+    in ``tdarr_*``. The same last part is what ``tdarr_file`` takes (``file_name``)."""
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_STORED_PATH:
+        return None
+    parts = [part for part in re.split(r"[\\/]", masked_plain(value)) if part.strip()]
+    return text(kind, "file.name", parts[-1], max_length=FILE_NAME_LENGTH) if parts else None
 
 
 # --- paging by offset, and reads that answer a whole list -----------------------------------------
