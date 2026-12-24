@@ -12,7 +12,7 @@ from typing import Any, cast
 import httpx
 import pytest
 import yaml
-from kind_harness import FakeContext, call, dumped
+from kind_harness import FakeContext, call, dumped, like_emby
 from pydantic import ValidationError
 from test_kind_calibreweb import SECOND, entry, feed
 from test_kind_openaudible_library import PATH_SENTINEL, SENTINELS, book, file_entry
@@ -340,7 +340,7 @@ async def test_emby_is_searched_by_its_own_title_search() -> None:
         rows = [{"Id": "4001", "Type": "Series", "Name": "The Expanse", "ProductionYear": 2015}]
         return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 1})
 
-    output, _ = await run({"title": "expanse"}, em=(EMBY, {"/emby/Items": titles}))
+    output, _ = await run({"title": "expanse"}, em=(EMBY, {"/emby/Items": like_emby(titles)}))
     [match] = [m for m in output.matches if m.service == "emby"]
     assert (match.type, match.id, match.year) == ("show", "4001", 2015)
     emby = next(s for s in output.sources if s.service == "emby")

@@ -127,6 +127,10 @@ class Dialect:
     user_path: str | None = None
     # How many days the server keeps its activity log by default; None where that is not known.
     log_days: int | None = None
+    # Fields of an item that the server leaves out of an answer unless ``Fields`` names them
+    # (Emby's ``ItemFields`` lists them, and a development Emby 4.10.3 sent no ``ProductionYear``
+    # without it); "" where the server sends them all, as Jellyfin does.
+    item_extras: str = ""
 
     def param(self, name: str) -> str:
         return name[:1].upper() + name[1:] if self.pascal else name
@@ -144,6 +148,13 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
     that needs one cannot send another."""
     q = d.param
     slim = {q("enableImages"): "false", q("enableUserData"): "false"}
+
+    def named(*base: str) -> dict[str, str]:
+        """The ``fields`` query of a read that projects items: its own fields, then the ones this
+        server sends only when asked, or no ``fields`` at all where there are none."""
+        names = [*base, *([d.item_extras] if d.item_extras else [])]
+        return {q("fields"): ",".join(names)} if names else {}
+
     return (
         RequestRule("public", "GET", d.path("/System/Info/Public")),
         RequestRule("info", "GET", d.path("/System/Info")),
@@ -158,7 +169,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
                 q("sortBy"): "DateCreated",
                 q("sortOrder"): "Descending",
                 q("includeItemTypes"): ",".join(RECENT_TYPES),
-                q("fields"): "DateCreated",
+                **named("DateCreated"),
             },
             free_query=frozenset({q("limit"), q("parentId")}),
         ),
@@ -173,7 +184,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             "by_ids",
             "GET",
             d.path("/Items"),
-            fixed_query={**slim, q("recursive"): "true"},
+            fixed_query={**slim, q("recursive"): "true", **named()},
             free_query=frozenset({q("ids")}),
         ),
         RequestRule(
@@ -200,7 +211,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             "collection_items",
             "GET",
             d.path("/Items"),
-            fixed_query={**slim, q("recursive"): "true", q("fields"): "DateCreated"},
+            fixed_query={**slim, q("recursive"): "true", **named("DateCreated")},
             free_query=frozenset({q("parentId"), q("limit")}),
         ),
         RequestRule(
@@ -211,6 +222,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
                 **slim,
                 q("recursive"): "true",
                 q("includeItemTypes"): ",".join(FIND_TYPES),
+                **named(),
             },
             free_query=frozenset({q("searchTerm"), q("limit")}),
         ),

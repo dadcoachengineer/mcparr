@@ -257,3 +257,27 @@ async def call(
 
 def dumped(output: ToolOutput) -> str:
     return json.dumps(output.model_dump(mode="json"))
+
+
+EMBY_ON_REQUEST = ("ProductionYear", "IndexNumber", "SeriesName")
+
+
+def like_emby(handler: Callable[[httpx.Request], httpx.Response]) -> Callable[..., httpx.Response]:
+    """Answer as Emby 4.10.3 does on a development server: the fields in :data:`EMBY_ON_REQUEST`
+    are in an item only when the request's ``Fields`` names them (#496)."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        asked = set(request.url.params.get("Fields", "").split(","))
+        body = json.loads(response.content) if response.status_code == 200 else None
+        if not isinstance(body, dict) or not isinstance(body.get("Items"), list):
+            return response
+        rows = [
+            {k: v for k, v in row.items() if k not in EMBY_ON_REQUEST or k in asked}
+            if isinstance(row, dict)
+            else row
+            for row in body["Items"]
+        ]
+        return httpx.Response(200, json={**body, "Items": rows})
+
+    return answer

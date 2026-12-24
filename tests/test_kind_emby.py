@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped, tool
+from kind_harness import FAKE_KEY, call, dumped, like_emby, tool
 from pydantic import ValidationError
 
 from mcparr.kinds import mediabrowser as mb
@@ -63,6 +63,7 @@ FOLDERS = page(
         {"Name": f"Shows {LEAKY}", "CollectionType": "tvshows", "ItemId": "102"},
     ]
 )
+ITEM_FIELDS = "ProviderIds,MediaSources,DateCreated,ProductionYear,IndexNumber,SeriesName"
 MOVIE = {
     "Name": "Example Film",
     "Id": "5001",
@@ -168,7 +169,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("SortBy", "DateCreated"),
                 ("SortOrder", "Descending"),
                 ("IncludeItemTypes", "Movie,Episode,MusicAlbum,Video"),
-                ("Fields", "DateCreated"),
+                ("Fields", "DateCreated,ProductionYear,IndexNumber,SeriesName"),
             ),
             ("Limit", "ParentId"),
         ),
@@ -176,10 +177,20 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "item",
             "GET",
             "/emby/Items",
-            key(*_SLIM, ("Recursive", "true"), ("Fields", "ProviderIds,MediaSources,DateCreated")),
+            key(
+                *_SLIM,
+                ("Recursive", "true"),
+                ("Fields", ITEM_FIELDS),
+            ),
             ("Ids",),
         ),
-        ("by_ids", "GET", "/emby/Items", key(*_SLIM, ("Recursive", "true")), ("Ids",)),
+        (
+            "by_ids",
+            "GET",
+            "/emby/Items",
+            key(*_SLIM, ("Recursive", "true"), ("Fields", "ProductionYear,IndexNumber,SeriesName")),
+            ("Ids",),
+        ),
         (
             "collections",
             "GET",
@@ -204,7 +215,11 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "collection_items",
             "GET",
             "/emby/Items",
-            key(*_SLIM, ("Recursive", "true"), ("Fields", "DateCreated")),
+            key(
+                *_SLIM,
+                ("Recursive", "true"),
+                ("Fields", "DateCreated,ProductionYear,IndexNumber,SeriesName"),
+            ),
             ("Limit", "ParentId"),
         ),
         (
@@ -212,7 +227,10 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "GET",
             "/emby/Items",
             key(
-                *_SLIM, ("Recursive", "true"), ("IncludeItemTypes", "Movie,Series,MusicAlbum,Video")
+                *_SLIM,
+                ("Recursive", "true"),
+                ("IncludeItemTypes", "Movie,Series,MusicAlbum,Video"),
+                ("Fields", "ProductionYear,IndexNumber,SeriesName"),
             ),
             ("Limit", "SearchTerm"),
         ),
@@ -353,7 +371,7 @@ def _items(box: dict[str, Any] = BOX) -> Callable[[httpx.Request], httpx.Respons
             return httpx.Response(200, json=page([box]))
         return httpx.Response(200, json=page([EPISODE, MOVIE]))
 
-    return answer
+    return like_emby(answer)
 
 
 def _client(handler: Any) -> ServiceClient:
@@ -730,3 +748,39 @@ async def test_find_titles_asks_with_embys_names() -> None:
     assert more is False
     params = context.sent[0].url.params
     assert (params["SearchTerm"], params["Limit"]) == ("example", "5")
+
+
+# --- fields Emby sends only when asked (#496) ----------------------------------------------------
+
+
+async def test_every_read_of_items_asks_for_the_fields_emby_leaves_out() -> None:
+    """On a development Emby 4.10.3 an item had no ``ProductionYear`` unless ``Fields`` named it,
+    so every ``year`` was null. Each read that shows an item names it, and the episode's number
+    and its show's name, which ``ItemFields`` lists the same way."""
+    seen: dict[str, str] = {}
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen[request.url.params.get("IncludeItemTypes", request.url.query.decode()[:40])] = (
+            request.url.params.get("Fields", "")
+        )
+        return _items()(request)
+
+    for name, arguments in (
+        ("emby_recent", {}),
+        ("emby_item", {"item_id": "5001"}),
+        ("emby_collection", {"collection_id": "7"}),
+    ):
+        seen.clear()
+        await call(EMBY, name, answers(**{"/emby/Items": record}), arguments)
+        asked = [f for f in seen.values() if "ProductionYear" in f]
+        assert asked, name
+        assert all(
+            {"ProductionYear", "IndexNumber", "SeriesName"} <= set(f.split(",")) for f in asked
+        ), name
+
+
+async def test_a_year_is_shown_for_every_kind_of_item_emby_answers_with_it() -> None:
+    output, _ = await call(EMBY, "emby_item", answers(), {"item_id": "5001"})
+    assert output.model_dump()["item"]["year"] == 2025
+    output, _ = await call(EMBY, "emby_recent", answers(), {})
+    assert {i["item_id"]: i["year"] for i in output.model_dump()["items"]}["5001"] == 2025
