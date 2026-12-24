@@ -41,7 +41,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, reasons
+from mcparr import __version__, download_code, reasons
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -67,6 +67,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
+from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
@@ -1480,7 +1481,10 @@ class McpService:
     ) -> tuple[types.CallToolResult, str, int, str | None]:
         """:meth:`_run_called` under ``policy``, the call's settings for ``spec``'s service: the
         service that was called, whatever name a text it reads carries (#333)."""
-        with shown.calling(policy, spec.service):
+        with (
+            shown.calling(policy, spec.service),
+            download_code.deriving(self.runtime.credentials.install_secret),
+        ):
             return await self._run_called(spec, arguments, used)
 
     async def _run_called(
@@ -1489,7 +1493,11 @@ class McpService:
         try:
             # Arguments arrive as JSON, so they are validated as JSON: strict types, and
             # enumerations from their values.
-            parsed = spec.input_model.model_validate_json(json.dumps(arguments))
+            # A name from an earlier answer is unfenced first, for every tool and only in a
+            # free-text argument (#505); the checks of lengths and patterns see the result.
+            parsed = spec.input_model.model_validate_json(
+                json.dumps(unfence_arguments(spec.input_model, arguments))
+            )
         except ValidationError as error:
             invalid = f"{spec.name}: {_validation_message(error, self._held)}"
             result = _error_result(invalid, self._held, spec.service, tool=spec.name)

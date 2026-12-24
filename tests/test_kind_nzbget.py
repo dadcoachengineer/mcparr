@@ -501,7 +501,7 @@ async def test_the_queue_in_its_own_order_with_each_job_in_full() -> None:
     ]
     first, paused, forced, unpacking = output.items
     assert first.model_dump() == {
-        "id": 11, "name": fenced("job.name", "Show.S01E01.1080p"), "kind": "NZB",
+        "id": 11, "download": None, "name": fenced("job.name", "Show.S01E01.1080p"), "kind": "NZB",
         "category": fenced("job.category", "tv"), "state": "DOWNLOADING",
         "state_meaning": "Being downloaded.", "priority": "high", "size_bytes": 6_000_000_000,
         "left_bytes": 2_000_000_000, "progress_percent": 66.7, "health_percent": 99.6,

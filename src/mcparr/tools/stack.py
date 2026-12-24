@@ -51,6 +51,12 @@ from mcparr.tools.registry import (
 _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
+# What an instance's state says when the answer is not the app's: the tools' words, and where the
+# fault usually is (#506).
+NOT_THE_APPS: Final = (
+    "the answer is not in the expected shape: is the address right, or is a login page or a "
+    "proxy in front of the app?"
+)
 # Once the probe has answered, an app's own list has this long more at most (#450).
 WARNINGS_SECONDS: Final = 3.0
 # What stack_health says of an app's own warnings (#450): at most this many per app, each cut to
@@ -252,6 +258,9 @@ async def run_probe(
         _log.exception("probe of %s failed", name)
         # A ToolError of the kind (an answer not its own) has its word; any other is internal.
         state, detail, reason = "error", "unexpected response", reasons.of(error)
+        if reason == reasons.UNEXPECTED_ANSWER:
+            # An answer that is not the app's (#506): in the words its own tools use.
+            detail = NOT_THE_APPS
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()

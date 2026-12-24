@@ -13,6 +13,11 @@ heading to the next, as the notes of that version's GitHub Release.
   lists both, but a tool still takes the name only. Two instances can't share one, nor use another's
   name. Changing it changes nothing else. A stored password or key in it is hidden as anywhere. An
   older MCParr refuses a `config.yaml` that has one (`docs/install.md`).
+- **Over HTTP, one held user name has one numbered marker in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
+  read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
+  whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
+  be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
 - **A Home page (#460):** the page after signing in says whether it is working (figures, what
   needs attention, each app with its version, answer time and state), how to connect an assistant
   (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
@@ -40,6 +45,48 @@ heading to the next, as the notes of that version's GitHub Release.
   limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
   what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
   explained in words, with the nearest allowed name offered.
+- **`stack_health` no longer calls an answer that isn't the app's `ok`
+  ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)):** Sonarr, Radarr, Prowlarr and
+  Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
+  service at the address passed. The status check of every kind now needs a key the app always
+  sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
+  that starts with a digit. Anything else is `error`, "the answer is not in the expected shape"
+  as the app's own tools say, and asks whether the address is right or a login page or proxy is in
+  front of the app. An entry of the health list that is not one of the app's checks is no warning
+  any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
+  Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
+- **A name from one answer works in the next tool
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
+  `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
+  handed to them. For every tool, in each argument that is free text, whole fence marks are now
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, where the arguments are validated. An argument
+  with a fixed set of values is left as it came, one with a pattern only if the pattern takes both
+  forms, and lengths are checked on the result. Activity still shows the argument as the client
+  sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
+  line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
+  you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
+  A fence is read only up to the first `<`, which the fence escapes, so a text of unclosed marks costs
+  time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
+  removed even where the argument's pattern refuses its marks, such as a container's name, and the
+  result is then checked as if typed.
+- **A code for each download, the same in every app
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
+  history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
+  the queue and history of SABnzbd and NZBGet have a `download` field: `dl-` and nine letters and
+  digits, made from the download's id (a torrent's hash in either case, SABnzbd's job id, NZBGet's
+  `drone` parameter) with a key derived from the installation's secret. The same download has the
+  same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
+  the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
+  A torrent's hash is never returned, and a title that holds an id shows the code in its place. An
+  id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
+  with only its number) gets `null` and is not hidden in a title, since a short id could match
+  another download. Without the secret, nobody can check a hash against a code, and another
+  installation gives other codes. The queue and the history also give `series_id` and `episode_id`
+  (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more field, `hashString`. NZBGet
+  reads only the `drone` parameter. A search of a client's list by `download` reads the whole list
+  as a stream, so qBittorrent's `total` is the number of torrents that have the code; SABnzbd's
+  search reads 500 jobs at a time, newest first, ends with the page that holds the job, and refuses
+  one not among the first 10,000. Answers have the new fields and no other change.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
