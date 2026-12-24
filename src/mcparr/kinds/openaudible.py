@@ -21,11 +21,12 @@ title, so it is optional, and only read if the administrator names it. Then
 A file that cannot be read does not fail that call: ``library_saved`` is null and
 ``library_error`` names the error's type. And ``stack_find`` reads it (at most 32 MiB, one book
 at a time) to find a title, keeping only each book's title, author, narrator, series and its
-number, release year and length (:data:`BOOK_FIELDS`): every other field is dropped as each book
-is read, and never returned. Of a book it returns, it also reads its ``files`` list, and of each
-entry only ``kind`` and ``type`` (never ``path``), to say which audio types the library lists for
-the book: what the library lists, not files checked on disk. On one install OpenAudible rewrote
-``books.json`` in place (the same file across a save), so a single-file mount saw each save; this
+number, release year, length and ASIN (checked for its form) (:data:`BOOK_FIELDS`): every
+other field is dropped as each book is read, and never returned. Of a book it returns, it
+also reads its ``files`` list, and of each entry only ``kind`` and ``type`` (never ``path``),
+to say which audio types the library lists for the book: what the library lists, not files
+checked on disk. On one install OpenAudible rewrote ``books.json`` in place (the same file across
+a save), so a single-file mount saw each save; this
 is observed, not documented by OpenAudible.
 
 The log's messages hold the Audible account name, a device id and a sync token, and titles and
@@ -63,7 +64,16 @@ from mcparr.files import (
     read_tail,
 )
 from mcparr.kinds.base import ServiceKind, clean_version
-from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, plain_word, text, word
+from mcparr.kinds.common import (
+    InstanceInput,
+    asin,
+    choose_instance,
+    fold,
+    number,
+    plain_word,
+    text,
+    word,
+)
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
@@ -704,6 +714,7 @@ BOOK_FIELDS: Final = frozenset(
         "series_sequence",
         "release_date",
         "seconds",
+        "asin",
     }
 )
 _RELEASE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -728,6 +739,8 @@ class Book:
     length: str | None
     # The audio types the library lists for the book, sorted: not files checked on disk.
     audio_types: tuple[str, ...] = ()
+    # The book's Audible ASIN as the library writes it, if it has the form of one.
+    asin: str | None = None
 
 
 def kept_fields(element: object) -> dict[str, Any] | None:
@@ -772,6 +785,7 @@ def _book(fields: dict[str, Any], audio_types: tuple[str, ...] = ()) -> Book:
         ),
         year=_release_year(fields.get("release_date")),
         length=_length(fields.get("seconds")),
+        asin=asin(fields.get("asin")),
         audio_types=tuple(
             fenced for t in audio_types if (fenced := text(KIND, "book.audio_type", t)) is not None
         ),

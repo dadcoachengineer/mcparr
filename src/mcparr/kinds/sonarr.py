@@ -620,6 +620,7 @@ class Series(ToolItem):
     monitored: bool | None
     network: str | None
     tvdb_id: int | None
+    tmdb_id: int | None
     imdb_id: str | None
     seasons: int | None
     episodes: int | None
@@ -708,6 +709,7 @@ def _series(item: Mapping[str, Any]) -> Series:
         monitored=flag(item.get("monitored")),
         network=text(KIND, "series.network", item.get("network")),
         tvdb_id=whole(item.get("tvdbId")),
+        tmdb_id=whole(item.get("tmdbId")),
         imdb_id=word(item.get("imdbId"), identifier=True),
         seasons=whole(stats.get("seasonCount")),
         episodes=whole(stats.get("episodeCount")),
