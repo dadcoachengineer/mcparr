@@ -85,8 +85,10 @@ async def serve_until_answered(
     into_run, run_reads = anyio.create_memory_object_stream[SessionMessage | Exception](0)
     run_writes, out_of_run = anyio.create_memory_object_stream[SessionMessage](0)
 
+    reading = anyio.CancelScope()
+
     async def forward_in() -> None:
-        async with into_run:
+        with reading, into_run:
             async for message in read_stream:
                 open_requests.read(message)
                 await into_run.send(message)
@@ -104,8 +106,8 @@ async def serve_until_answered(
         async with write_stream, out_of_run:
             try:
                 async for message in out_of_run:
-                    open_requests.written(message)
                     await write_stream.send(message)
+                    open_requests.written(message)
             except (anyio.BrokenResourceError, anyio.ClosedResourceError):
                 # The client has gone: the library finds its own writes refused, as it does when
                 # it writes to standard output itself.
@@ -119,4 +121,6 @@ async def serve_until_answered(
         finally:
             await run_writes.aclose()
             await run_reads.aclose()
-        group.cancel_scope.cancel()
+        # What the server wrote has been handed to standard output when its writing side is
+        # closed, and the loop of ``forward_out`` ends: only the reading side is cut short.
+        reading.cancel()
