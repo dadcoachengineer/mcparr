@@ -12,10 +12,14 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
+from fake_transmission import FakeTransmission, torrent, tracker
 from kind_harness import Answer
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.lidarr import LIDARR
@@ -27,6 +31,7 @@ from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.kinds.tracearr import TRACEARR
+from mcparr.kinds.transmission import TRANSMISSION
 from mcparr.masking_policy import ValueKind
 
 # What no setting hides: it stands beside the value in every fixture.
@@ -118,6 +123,17 @@ def _qbittorrent(value: str) -> Mapping[str, Answer]:
         "tracker": f"https://{value}/announce",
     }
     return {"/api/v2/torrents/info": [torrent], "/api/v2/torrents/count": b"1"}
+
+
+def _deluge(value: str) -> Mapping[str, Answer]:
+    item = deluge_torrent(f"[{value.upper()}] linux {BESIDE}", tracker_host=value)
+    item["trackers"] = [{"url": f"https://{value}/announce"}]
+    return {"/json": Deluge({"a" * 40: item})}
+
+
+def _transmission(value: str) -> Mapping[str, Answer]:
+    row = torrent(0, name=f"[{value.upper()}] linux {BESIDE}", trackers=[tracker(host=value)])
+    return {"/transmission/rpc": FakeTransmission([row])}
 
 
 def _plex(value: str) -> Mapping[str, Answer]:
@@ -308,6 +324,14 @@ CASES: tuple[NameCase, ...] = (
     NameCase(PROWLARR, TRACKER, "prowlarr_history", INDEXER, _prowlarr_history),
     NameCase(
         QBITTORRENT, TRACKER, "qbittorrent_torrents", "tracker.nimbus.example.org", _qbittorrent
+    ),
+    NameCase(DELUGE, TRACKER, "deluge_torrents", "tracker.nimbus.example.org", _deluge),
+    NameCase(
+        TRANSMISSION,
+        TRACKER,
+        "transmission_torrents",
+        "tracker.nimbus.example.org",
+        _transmission,
     ),
     NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filters, beside="plainword"),
     NameCase(AUTOBRR, TRACKER, "autobrr_filters", INDEXER, _autobrr_filter, arguments={"id": 1}),

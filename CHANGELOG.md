@@ -10,8 +10,9 @@ heading to the next, as the notes of that version's GitHub Release.
   `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`),
   `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
   `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
-  `stack_find`. They are named and work as Sonarr's and Radarr's do. That makes 28 apps and 97 tools.
+  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30 apps and 103 tools.
 
+- **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
   by hand, or a release the app could not match to a series or movie, used to be left out, and the
@@ -185,6 +186,16 @@ heading to the next, as the notes of that version's GitHub Release.
   condition as the test it was (what was measured, how it was compared, the limit) and never shows
   the address, the error text of an action or the evidence. The watched and history tools say what
   Tracearr leaves out of their lists.
+
+- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
+  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
+  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
+  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
+  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
+  `free-space` asks only for the download folder that `session-get` named in the same call.
+  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
+  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
+  and never again until it changes.
 
 ## 0.5.0
 

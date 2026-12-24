@@ -167,6 +167,7 @@ class FakeContext(ToolContext):
             max_response_bytes=self._kind.max_response_bytes,
             transport=httpx.MockTransport(self._handle),
             login=login,
+            handshake=self._kind.handshake,
         )
 
     def _other_client(self, instance: str) -> ServiceClient:

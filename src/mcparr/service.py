@@ -59,6 +59,7 @@ from mcparr.safety.redact import (
     HeldSecrets,
     _noting,
     current_held,
+    held_union,
     hold_for_process,
     holding,
     last_step,
@@ -457,6 +458,9 @@ class _Context:
             config.url,
             kind.narrowed(allowed),
             headers=kind.headers(credentials),
+            body_credentials=kind.body_credentials(credentials),
+            handshake=kind.handshake,
+            sessions=self._login_locks.sessions,
             max_response_bytes=kind.max_response_bytes,
             transport=self._transport,
             login=login_gate(
@@ -1142,6 +1146,13 @@ class McpService:
             hold_for_process(self._held_secrets)
         return self._held_secrets
 
+    def _held_since(self, before: HeldSecrets) -> HeldSecrets:
+        """What a call or a Test that began holding ``before`` must hide in what it gives back:
+        ``before`` and what is held now. A value taken during it (a session id the app gave in
+        the call's first answer) is held now and not in ``before``; a key a save replaced during
+        it is in ``before`` and not held now, though the call used it. Both are hidden."""
+        return held_union(before, self._held)
+
     def _note_user_names(self, held: HeldSecrets, runtime: Runtime) -> None:
         """A warning for each instance whose user name ``held`` has found and masked in text
         MCParr returned or logged (a tool's result or arguments, a line of its own log), until
@@ -1324,7 +1335,8 @@ class McpService:
         # The name of a tool MCParr has, offered or not, is MCParr's own constant, recorded and
         # shown as it is. Any other name is the client's text, masked as such (#409).
         ours = params.name in self.registry.tools
-        tool = params.name if ours else _held_label(self._held, params.name)
+        began = self._held
+        tool = params.name if ours else _held_label(began, params.name)
         spec = next((s for s in self.offered() if s.name == params.name), None)
         outcome = "error"
         reason: str | None = None
@@ -1377,6 +1389,9 @@ class McpService:
             raise
         finally:
             # Every call is recorded, also one the client cancels or abandons.
+            # Hidden: what was held when the call began, and what is held now (a key a save
+            # replaced during it was in the call's arguments).
+            held = self._held_since(began)
             instance = arguments.get("instance")
             if not isinstance(instance, str) and spec is not None:
                 # The instance the tool chose, when it read exactly one of its own service.
@@ -1385,12 +1400,12 @@ class McpService:
             transport, address = _transport(ctx, self.runtime)
             entry = ActivityEntry(
                 time=time.time(),
-                client=_client_name(ctx, self._held),
+                client=_client_name(ctx, held),
                 tool=tool,
                 instance=(
-                    _held_label(self._held, instance) or None if isinstance(instance, str) else None
+                    _held_label(held, instance) or None if isinstance(instance, str) else None
                 ),
-                arguments=_activity_arguments(self._held, arguments),
+                arguments=_activity_arguments(held, arguments),
                 outcome=outcome,
                 reason=_failure_reason(outcome, reason),
                 duration_ms=round((time.monotonic() - started) * 1000),
@@ -1400,7 +1415,7 @@ class McpService:
                 masking_shown=shown.kinds_recorded(policy, spec.service if spec else None),
             )
             # The arguments, a validation error and log lines are noted too (#300).
-            self._note_user_names(self._held, self.runtime)
+            self._note_user_names(held, self.runtime)
             # The highest numbers go in the same transaction, so they are stored before this
             # function returns, and a client has no number the database does not hold. The scope
             # is shielded: a call that is cancelled writes its row and its numbers too.
@@ -1446,9 +1461,7 @@ class McpService:
             self.login_locks,
             used,
         )
-        held, runtime = self._held, self.runtime
-        # A user name that the call's service shows is not looked for in the finished result.
-        final = shown.checked_for(held)
+        began, runtime = self._held, self.runtime
         output: ToolOutput | None = None
         message: str | None = None
         cause: str | None = None
@@ -1456,7 +1469,7 @@ class McpService:
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
-            with holding(held), anyio.move_on_after(CALL_DEADLINE_SECONDS):
+            with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS):
                 output = await spec.run(context, parsed)
             if output is None:
                 cause = "timed out"
@@ -1470,7 +1483,12 @@ class McpService:
         except Exception:  # noqa: BLE001 - the tool boundary: no exception text reaches a client
             _log.exception("%s failed", spec.name)
             cause = "internal error; see MCParr's log"
-        self._note_user_names(held, runtime)
+        # What the call hides at its end is what it began with and what is held now: a session id
+        # the app gave in the call's own answer, and a key a save replaced during it.
+        held = self._held_since(began)
+        # A user name that the call's service shows is not looked for in the finished result.
+        final = shown.checked_for(held)
+        self._note_user_names(began, runtime)
         if output is None:
             if message is None:
                 cause = cause or "failed"
@@ -1515,7 +1533,8 @@ class McpService:
                 )
             structured = output.model_dump(mode="json")
             dumped = json.dumps(structured)
-            self._note_user_names(held, runtime)
+            began.seen |= held.seen
+            self._note_user_names(began, runtime)
         size = _wire_size(structured)
         if size > MAX_RESULT_BYTES:
             fitted = _fit(output, _wire_size)

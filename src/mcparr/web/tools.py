@@ -13,7 +13,7 @@ from typing import Any, Final
 
 from mcparr.config import Config, ConfigError, ToolDefault, parse_config
 from mcparr.kinds.base import ServiceKind
-from mcparr.outbound.rules import RequestRule
+from mcparr.outbound.rules import RequestRule, render_pin
 from mcparr.service import allowed_for, build_registry
 from mcparr.tools.registry import ToolSpec
 from mcparr.tools.stack import StackSources
@@ -34,7 +34,12 @@ def all_specs(kinds: Mapping[str, ServiceKind]) -> list[ToolSpec]:
     return sorted(build_registry(kinds, sources).tools.values(), key=lambda s: s.name)
 
 
-def rule_view(kind: str, rule: RequestRule, auth_query: frozenset[str]) -> dict[str, Any]:
+def rule_view(
+    kind: str,
+    rule: RequestRule,
+    auth_query: frozenset[str],
+    auth_body: frozenset[str] = frozenset(),
+) -> dict[str, Any]:
     """Every part of a rule the client checks, and the credential parameters its list lets any
     request carry (#23): the page shows no less than MCParr allows."""
     return {
@@ -52,6 +57,8 @@ def rule_view(kind: str, rule: RequestRule, auth_query: frozenset[str]) -> dict[
         "fixed_arrays": {
             key: [dict(item) for item in items] for key, items in rule.fixed_arrays.items()
         },
+        "json_body": None if rule.json_body is None else render_pin(rule.json_body),
+        "auth_body": sorted(auth_body) if rule.auth_body else [],
     }
 
 
@@ -64,8 +71,11 @@ def requests_of(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> list[dict[s
         if kind.request_list is None:
             continue
         auth = kind.request_list.auth_query
+        auth_body = kind.request_list.auth_body
         views.extend(
-            rule_view(name, rule, auth) for rule in kind.request_list.rules if rule.name in rules
+            rule_view(name, rule, auth, auth_body)
+            for rule in kind.request_list.rules
+            if rule.name in rules
         )
     return views
 

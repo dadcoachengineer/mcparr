@@ -46,7 +46,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 |---|---|
 | Library managers | Sonarr, Radarr, Lidarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
+| Download | qBittorrent, Deluge, qbit_manage, Transmission, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -73,7 +73,9 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
 | qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only), `qbittorrent_categories` |
+| Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only; the whole library is read), `deluge_categories` (the Label plugin's names) |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
+| Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |
 | Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's or Radarr's stored library holds that id (Plex is not used: it has no read by an external id short of listing a whole library with its GUIDs); requester display name only; no email) |
@@ -180,6 +182,10 @@ Each must be proven by a test.
   scalar at a key the R1 list pins with the collection `FileJSONDB` and the mode `getById`, so Tdarr
   looks up that one record; it must be a full path from a root with no `.` or `..` part and no
   control character (Unicode category Cc), at most 200 characters.
+  For a JSON-RPC API (one path, the method in the body) a rule pins the whole body, every key, array
+  and value, each compared by its JSON type, and only the places it names are free: one whole number in
+  a stated range, or one string that a stated pattern matches as a whole. A credential in a form body
+  is added by the client from the kind's declaration, and no tool gives it.
 - R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL or Plex
   token in any result or error, whatever a setting says; and, unless the operator shows that kind of
   value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,
