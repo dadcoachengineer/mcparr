@@ -433,6 +433,173 @@ def test_a_short_or_odd_cookie_is_held_whole_and_nothing_else_is_taken_from_it(s
     assert set(cache.held_values()) <= {short, short.rpartition(" ")[2]}
 
 
+# --- a login that the session id answers ---------------------------------------------------------
+# Transmission checks the credential before the session id: a good one is refused with the id (409),
+# a wrong one with 401, so the 409 is the login's answer, and the id it offers is taken.
+
+BASIC = {"Authorization": "Basic ZmFrZTpmYWtl"}
+SIGN_IN = RequestList(
+    kind="fakerpc",
+    rules=(
+        RequestRule(
+            "login",
+            "POST",
+            "/rpc",
+            body=BodyKind.JSON,
+            json_body={"method": "session-get", "arguments": {"fields": ("version",)}},
+        ),
+        RequestRule(
+            "status",
+            "POST",
+            "/rpc",
+            body=BodyKind.JSON,
+            json_body={
+                "method": "session-get",
+                "arguments": {"fields": ("version", "rpc-version")},
+            },
+        ),
+    ),
+)
+SIGN_IN_FORM = LoginForm(
+    rule="login", fields=lambda c: {}, session=lambda r: None, parts=frozenset({"username"})
+)
+
+
+class SignIn:
+    """A service with a password: 401 for a wrong one, then 409 with the id, then 200."""
+
+    def __init__(self, status: int | None = None) -> None:
+        self.status = status
+        self.sent: list[tuple[str | None, str | None]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        auth, sent_id = request.headers.get("authorization"), request.headers.get(HEADER)
+        self.sent.append((auth, sent_id))
+        if self.status is not None:
+            return httpx.Response(self.status, headers={HEADER: ID})
+        if auth != BASIC["Authorization"]:
+            return httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="x"'})
+        if sent_id != ID:
+            return httpx.Response(409, headers={HEADER: ID})
+        return httpx.Response(200, json={"result": "success"})
+
+
+def sign_in_client(net: SignIn, store: Store, headers: dict[str, str]) -> ServiceClient:
+    gate = LoginGate(
+        form=SIGN_IN_FORM,
+        credentials={"username": "fake"},
+        is_rejected=lambda: store.rejected,
+        record_rejection=store.record,
+        lock=anyio.Lock(),
+        session_key="digest",
+    )
+    return ServiceClient(
+        "main",
+        BASE,
+        SIGN_IN,
+        headers=headers,
+        transport=httpx.MockTransport(net),
+        handshake=HANDSHAKE,
+        login=gate,
+    )
+
+
+async def test_a_good_credential_is_answered_with_the_id_and_the_read_then_goes_once() -> None:
+    net, store = SignIn(), Store()
+    c = sign_in_client(net, store, BASIC)
+    answer = await c.send("status")
+    await c.send("status")
+    await c.aclose()
+    assert answer.status == 200
+    assert net.sent == [(BASIC["Authorization"], None)] + [(BASIC["Authorization"], ID)] * 2
+    assert c.session_value == ID
+    assert store.recorded == 0
+
+
+async def test_a_wrong_credential_is_stored_once_and_the_read_is_not_sent() -> None:
+    net, store = SignIn(), Store()
+    c = sign_in_client(net, store, {"Authorization": "Basic d3Jvbmc6d3Jvbmc="})
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.status == 401
+    assert len(net.sent) == 1
+    assert store.recorded == 1
+    # Another client with the same credential sends nothing at all.
+    again = sign_in_client(net, store, {"Authorization": "Basic d3Jvbmc6d3Jvbmc="})
+    with pytest.raises(LoginWithheld):
+        await again.send("status")
+    await again.aclose()
+    assert len(net.sent) == 1
+    assert store.recorded == 1
+
+
+@pytest.mark.parametrize("status", [400, 403, 404, 421, 500])
+async def test_any_other_refusal_of_the_login_is_an_error_and_stores_nothing(status: int) -> None:
+    net, store = SignIn(status), Store()
+    c = sign_in_client(net, store, BASIC)
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.status == status
+    assert len(net.sent) == 1
+    assert store.recorded == 0
+
+
+async def test_a_409_that_offers_no_usable_id_does_not_pass_the_login() -> None:
+    def no_id(request: httpx.Request) -> httpx.Response:
+        net.sent.append((None, None))
+        return httpx.Response(409, headers={HEADER: "short"})
+
+    net, store = SignIn(), Store()
+    c = ServiceClient(
+        "main",
+        BASE,
+        SIGN_IN,
+        headers=BASIC,
+        transport=httpx.MockTransport(no_id),
+        handshake=HANDSHAKE,
+        login=LoginGate(
+            form=SIGN_IN_FORM,
+            credentials={"username": "fake"},
+            is_rejected=lambda: store.rejected,
+            record_rejection=store.record,
+            lock=anyio.Lock(),
+        ),
+    )
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.status == 409
+    assert len(net.sent) == 1
+    assert store.recorded == 0
+
+
+async def test_a_service_that_wants_no_id_still_logs_in() -> None:
+    def open_door(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": "success"})
+
+    store = Store()
+    c = ServiceClient(
+        "main",
+        BASE,
+        SIGN_IN,
+        headers=BASIC,
+        transport=httpx.MockTransport(open_door),
+        handshake=HANDSHAKE,
+        login=LoginGate(
+            form=SIGN_IN_FORM,
+            credentials={"username": "fake"},
+            is_rejected=lambda: store.rejected,
+            record_rejection=store.record,
+            lock=anyio.Lock(),
+        ),
+    )
+    assert (await c.send("status")).status == 200
+    await c.aclose()
+    assert c.session_value is None
+
+
 def test_an_id_held_again_moves_to_the_newest_place_and_outlasts_the_ones_before_it() -> None:
     cache = SessionCache()
     cache.hold(ID)
@@ -447,3 +614,57 @@ def test_an_id_held_again_moves_to_the_newest_place_and_outlasts_the_ones_before
     assert "fillerSessionId00000000" not in cache.held_values()
     assert len(cache.held_values()) == MAX_SEEN
     assert cache.revision == revision + 5
+
+
+class Changed:
+    """A service that answers the login with its id, and then refuses the read with ``status``
+    (the password was changed between the two, or it checks it on every request)."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.sent: list[str | None] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        sent_id = request.headers.get(HEADER)
+        self.sent.append(sent_id)
+        if sent_id != ID:
+            return httpx.Response(409, headers={HEADER: ID})
+        return httpx.Response(self.status, headers={"WWW-Authenticate": 'Basic realm="x"'})
+
+
+async def test_a_read_refused_with_401_after_a_login_answered_by_the_id_is_a_stored_rejection() -> (
+    None
+):
+    net, store = Changed(401), Store()
+    c = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(ServiceError) as raised:
+        await c.send("status")
+    await c.aclose()
+    assert raised.value.status == 401
+    assert net.sent == [None, ID]
+    assert store.recorded == 1
+    # The same password is never sent again, by this client or another.
+    again = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(LoginWithheld):
+        await again.send("status")
+    await again.aclose()
+    assert net.sent == [None, ID]
+    assert store.recorded == 1
+
+
+@pytest.mark.parametrize("status", [403, 404, 421, 500])
+async def test_a_read_refused_with_another_status_stores_no_rejection(status: int) -> None:
+    net, store = Changed(status), Store()
+    c = sign_in_client(net, store, BASIC)  # type: ignore[arg-type]
+    with pytest.raises(ServiceError):
+        await c.send("status")
+    await c.aclose()
+    assert store.recorded == 0
+
+
+def test_only_transmission_uses_a_handshake_so_no_other_kind_reaches_the_new_branch() -> None:
+    from mcparr.kinds import KINDS
+
+    assert sorted(name for name, kind in KINDS.items() if kind.handshake is not None) == [
+        "transmission"
+    ]

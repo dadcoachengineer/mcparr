@@ -68,6 +68,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.files import FileReadsStuckError, FileTooLargeError, read_in_thread, read_regular
 from mcparr.kinds.base import Folder, ServiceKind
+from mcparr.kinds.emby import URL_NOTE as EMBY_URL_NOTE
 from mcparr.kinds.threadfin import URL_NOTE as THREADFIN_URL_NOTE
 from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
@@ -242,12 +243,16 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "qbittorrent": KindLabel("qBittorrent", "Downloads"),
     "deluge": KindLabel("Deluge", "Downloads"),
     "qbitmanage": KindLabel("qbit_manage", "Downloads"),
+    "transmission": KindLabel("Transmission", "Downloads"),
     "autobrr": KindLabel("autobrr", "Downloads"),
     "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
     "mousehole": KindLabel("MouseHole", "Downloads"),
     "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE),
     "plex": KindLabel("Plex", "Media"),
+    "jellyfin": KindLabel("Jellyfin", "Media"),
+    "emby": KindLabel("Emby", "Media", url_note=EMBY_URL_NOTE),
     "tautulli": KindLabel("Tautulli", "Media"),
+    "tracearr": KindLabel("Tracearr", "Media"),
     "seerr": KindLabel("Seerr", "Media", ("Overseerr", "Jellyseerr")),
     "maintainerr": KindLabel("Maintainerr", "Media"),
     "kometa": KindLabel("Kometa", "Media"),

@@ -39,10 +39,11 @@ import math
 import re
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from datetime import UTC, datetime
 from typing import Any, ClassVar, Final
 from urllib.parse import unquote, urlsplit
 
-from mcparr.kinds.common import check_cancelled, redacted, text
+from mcparr.kinds.common import check_cancelled, redacted, text, whole
 from mcparr.masking_policy import ValueKind
 from mcparr.safety import masker
 from mcparr.safety.redact import current_held
@@ -115,6 +116,21 @@ class Categories(ToolOutput):
         return f"{self.kind} {self.instance}: {len(self.categories)} categories\n" + "\n".join(
             self.categories
         )
+
+
+# 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time (a client sends -1 or 0
+# for never).
+_EARLIEST: Final = 946684800
+_LATEST: Final = 4102444800
+
+
+def unix_time(value: object) -> str | None:
+    """A Unix time in seconds a client reports, as ISO 8601 in UTC; -1 and 0 mean never, and any
+    other value that is no real time is None."""
+    seconds = whole(value)
+    if seconds is None or not _EARLIEST <= seconds <= _LATEST:
+        return None
+    return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
 def category_names(kind: str, names: Iterable[object]) -> list[str]:

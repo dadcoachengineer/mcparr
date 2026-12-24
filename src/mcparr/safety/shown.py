@@ -149,9 +149,13 @@ class Call:
     literals: set[Literal] = field(default_factory=set)
     names: Declared | None = None
     warned: bool = False
+    # A setting of its own, for a text read under another service's name (:func:`reading_as`).
+    fixed: Setting | None = None
 
     def setting(self, service: str | None) -> Setting:
         try:
+            if self.fixed is not None:
+                return self.fixed
             name = self.called or service
             return PLAIN if name is None else setting_for(self.policy, name)
         except Exception as error:  # noqa: BLE001 - a policy that cannot be read is plain
@@ -181,6 +185,31 @@ def calling(policy: MaskPolicy, called: str | None) -> Iterator[Call]:
     token = _CALL.set(call)
     try:
         yield call
+    finally:
+        _CALL.reset(token)
+
+
+@contextlib.contextmanager
+def reading_as(service: str) -> Iterator[None]:
+    """Within this block, a text is masked as the defaults mask it and, besides, hides what
+    ``service``'s setting hides: never more openly than either (#450). For a tool of the stack
+    that shows a service's text (``stack_health``): a kind that ``service`` shows is still hidden
+    here, so the call shows nothing beyond the defaults and needs no ``Kinds shown`` line. Outside
+    a call, nothing changes. A setting that cannot be read is the strictest: paths hidden."""
+    outer = _CALL.get()
+    if outer is None:
+        yield
+        return
+    try:
+        own = setting_for(outer.policy, service)
+        fixed = Setting(hide_paths=own.hide_paths, hidden=own.hidden)
+    except Exception as error:  # noqa: BLE001 - the strictest setting is used
+        outer.failed("reading the policy", error)
+        fixed = Setting(hide_paths=True)
+    inner = Call(outer.policy, service, fixed=fixed)
+    token = _CALL.set(inner)
+    try:
+        yield
     finally:
         _CALL.reset(token)
 

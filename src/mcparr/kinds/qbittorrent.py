@@ -46,7 +46,6 @@ import math
 import re
 import secrets
 from collections.abc import Iterable, Iterator, Mapping
-from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any, Final
@@ -85,10 +84,6 @@ from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec
 KIND: Final = "qbittorrent"
 _COOKIE_NAME: Final = re.compile(r"SID|QBT_SID_[0-9]{1,5}")
 _COOKIE_VALUE: Final = re.compile(r"[A-Za-z0-9+/=_.-]{1,256}")
-# 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time (qBittorrent sends -1 or
-# 0 for never).
-_EARLIEST: Final = 946684800
-_LATEST: Final = 4102444800
 
 _log = logging.getLogger(__name__)
 _API_KEY: Final = re.compile(r"qbt_[A-Za-z0-9]{28}")
@@ -182,14 +177,6 @@ async def probe(client: ServiceClient) -> Probe:
     except UnicodeDecodeError:
         raise ValueError("not a version") from None
     return Probe(version=clean_version(version))
-
-
-def _time(value: object) -> str | None:
-    """A Unix time qBittorrent reports, as ISO 8601 in UTC; -1 and 0 mean never."""
-    seconds = whole(value)
-    if seconds is None or not _EARLIEST <= seconds <= _LATEST:
-        return None
-    return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------
@@ -307,9 +294,9 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         ratio=number(item.get("ratio")),
         size=whole(item.get("size")),
         seeding_time=whole(item.get("seeding_time")),
-        added=_time(item.get("added_on")),
-        completed=_time(item.get("completion_on")),
-        last_activity=_time(item.get("last_activity")),
+        added=tq.unix_time(item.get("added_on")),
+        completed=tq.unix_time(item.get("completion_on")),
+        last_activity=tq.unix_time(item.get("last_activity")),
         tracker=tq.tracker_host(KIND, item.get("tracker"), declared),
         private=flag(item.get("private")),
     )

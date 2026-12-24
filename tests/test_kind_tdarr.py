@@ -1687,6 +1687,10 @@ async def test_one_files_jobs_latest_first() -> None:
         "started": "2025-12-06T05:46:45Z",
         "ended": "2025-12-06T05:47:40Z",
         "error": fenced("report.error", "Conversion failed!"),
+        # The codec's own line above it, without its address (#362).
+        "detail": fenced(
+            "report.line", "[hevc] Error while decoding stream #0:0: Invalid data found"
+        ),
         "frames": None,
         "decoded_seconds": None,
         "implied_fps": None,
