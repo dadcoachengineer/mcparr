@@ -1,0 +1,133 @@
+"""SABnzbd through the real service: the key in the body, two news servers told apart by number
+over HTTP, and the Test button."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import markers_service as ms
+import mcp_types as types
+import pytest
+import yaml
+from sabnzbd_fixtures import KEY, LINK_KEY, FakeSab, failed
+
+from mcparr.cli import tool_names
+from mcparr.credentials import open_credential_file
+from mcparr.db import Database
+from mcparr.health import Health
+from mcparr.kinds.sabnzbd import SABNZBD
+from mcparr.runtime import load_runtime
+from mcparr.service import McpService
+from mcparr.web import instances as inst
+
+pytestmark = pytest.mark.anyio
+
+URL = "http://192.0.2.10:8080"
+KINDS = {"sabnzbd": SABNZBD}
+
+
+def serve(tmp_path: Path, fake: FakeSab, key: str = KEY) -> McpService:
+    config = {
+        "instances": [
+            {
+                "kind": "sabnzbd",
+                "name": "main",
+                "url": URL,
+                "credential": {"api_key": {"env": "SAB_KEY"}},
+            }
+        ]
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"SAB_KEY": key},
+        create_credentials=True,
+    )
+    db = Database(tmp_path / "mcparr.db")
+    db.confirm_binding("env:SAB_KEY", URL)
+    return McpService(
+        runtime=runtime, kinds=KINDS, db=db, health=Health(), transport=httpx.MockTransport(fake)
+    )
+
+
+async def tool(service: McpService, name: str, arguments: dict[str, Any] | None = None) -> Any:
+    return await service._call_tool(
+        ms.context(http=True),
+        types.CallToolRequestParams(name=name, arguments=arguments or {"instance": "main"}),
+    )
+
+
+async def test_two_news_servers_get_two_numbers_over_http_and_no_host(tmp_path: Path) -> None:
+    service = serve(tmp_path, FakeSab())
+    result = await tool(service, "sabnzbd_transfer")
+    assert not result.is_error
+    names = [s["name"] for s in result.structured_content["servers"]]
+    assert names[0] != names[1]
+    assert "provider-one" not in json.dumps(result.structured_content) + ms.text_of(result)
+    status = await tool(service, "sabnzbd_status")
+    shown = json.dumps(status.structured_content) + ms.text_of(status)
+    assert "provider-one" not in shown
+    assert "provider-two" not in shown
+    first, second = status.structured_content["servers"]
+    assert first["name"] != second["name"]
+
+
+async def test_a_failed_jobs_link_and_key_are_in_no_part_of_the_result(tmp_path: Path) -> None:
+    service = serve(tmp_path, FakeSab(history=[failed(1), failed(2)]))
+    result = await tool(service, "sabnzbd_history", {"instance": "main", "failed_only": True})
+    shown = json.dumps(result.structured_content) + ms.text_of(result)
+    assert LINK_KEY not in shown
+    assert "indexer.example.net" not in shown
+    assert "4471" not in shown
+    assert "Show.S02E01.720p" in shown
+
+
+async def test_the_service_sends_the_key_in_the_body_of_each_call(tmp_path: Path) -> None:
+    fake = FakeSab()
+    service = serve(tmp_path, fake)
+    for name in (
+        "sabnzbd_queue",
+        "sabnzbd_history",
+        "sabnzbd_transfer",
+        "sabnzbd_status",
+        "sabnzbd_warnings",
+        "sabnzbd_categories",
+    ):
+        assert not (await tool(service, name)).is_error
+    for request, fields in zip(fake.requests, fake.seen, strict=True):
+        assert fields["apikey"] == KEY
+        assert KEY not in str(request.url)
+        assert request.url.query == b""
+
+
+async def test_a_wrong_key_is_one_clear_error_and_never_shows_either_key(tmp_path: Path) -> None:
+    service = serve(tmp_path, FakeSab(), key="fake-wrong-key-0000")
+    result = await tool(service, "sabnzbd_queue")
+    assert result.is_error
+    text = ms.text_of(result)
+    assert "API key was refused" in text
+    assert "fake-wrong-key-0000" not in text
+    assert KEY not in text
+
+
+async def test_the_test_button_reads_the_version_and_refuses_a_wrong_key(tmp_path: Path) -> None:
+    for key, state in ((KEY, "ok"), ("fake-wrong-key-0000", "error")):
+        fake = FakeSab()
+        service = serve(tmp_path, fake, key=key)
+        plan = inst.TestPlan(service.runtime.config.instances[0], SABNZBD, {})
+        result = await inst.run_test(
+            plan,
+            {"api_key": key},
+            httpx.MockTransport(fake),
+            service._db,
+            open_credential_file(tmp_path, create=False),
+            service.login_locks,
+        )
+        assert result.state == state, result
+        assert [f["mode"] for f in fake.seen] == ["version", "queue"]
+        assert "apikey" not in fake.seen[0]

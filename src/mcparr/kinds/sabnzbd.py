@@ -1,0 +1,1288 @@
+"""SABnzbd (issue #396): the queue, the history, speed and disk, the news servers and the warnings.
+
+SABnzbd's API (``sabnzbd/api.py``, read 2026-12-24 at tags 3.7.2, 4.5.3 and 5.2.0) is one path,
+``/api``, where the ``mode`` parameter picks the operation and, for some modes, ``name`` picks a
+sub-operation: ``mode=queue&name=delete``, ``mode=history&name=delete``, ``mode=status&name=
+unblock_server`` and ``mode=config&name=speedlimit`` all change something. There is **no key that
+only reads**: the NZB key can add downloads and read nothing, and the API key does everything,
+``get_config`` (which returns the NZB key, server hosts and user names) and ``shutdown`` included.
+So the request list is the protection (PRD rule R1). Every rule is a ``POST /api`` whose form body
+pins ``mode`` and ``output=json`` and takes no ``name``: no argument of any tool can add a field,
+because the body holds only the pinned fields, the few free ones a rule names, and the key.
+
+The key goes in the form body (``apikey``), which SABnzbd reads from a POST (``interface.py``,
+``request_params``): never in a URL, so never in an access log. The request list names it as
+``auth_body`` and the client adds it, to the rules that say so and to no other; no tool code
+handles it. ``mode=version`` needs no key and is sent without one.
+
+The reads, each a report of the app's state:
+
+- ``mode=version``, then ``mode=queue`` with ``limit=1`` (the status check: ``version`` takes no
+  key, so the second read is what tests it);
+- ``mode=queue`` with ``start``, ``limit`` and ``cat``: the jobs, in the queue's order;
+- ``mode=history`` with ``start``, ``limit``, ``cat`` and ``failed_only``: finished jobs, newest
+  first, never the archive (``archive`` is not on the list);
+- ``mode=server_stats``: bytes and article counts for each news server;
+- ``mode=fullstatus`` with ``skip_dashboard=1`` pinned: each server's connections. Without it
+  SABnzbd looks up its public address at an outside host (``getipaddress.py``), and
+  ``calculate_performance`` runs disk and speed tests, which no rule can send;
+- ``mode=warnings`` (no ``name``: ``name=clear`` empties the list) and ``mode=get_cats``.
+
+Never on the list: ``addurl``, ``addfile``, ``addlocalfile``, ``retry``, ``pause``, ``resume``,
+``shutdown``, ``restart``, ``get_config``, ``set_config``, ``del_config``, ``showlog``,
+``scriptlog``, ``browse``, ``nzbsearch`` (which calls an indexer), ``config`` and every ``name``.
+
+Never returned: a job's ``password``, ``script``, ``unpackopts`` and ``labels`` the app did not
+write; a history job's ``url`` (an indexer link with its key), ``url_info``, ``nzb_name``,
+``path``, ``storage``, ``script_line``, ``stage_log`` and ``password``; ``fullstatus``'s server
+address, canonical name, article and file names, folders, log paths, addresses and
+``serversslinfo``; the warnings' ``origin`` (a source file and line).
+
+A failed job fetched from a link has the whole link in its name, as ``<name> - <link>`` or the link
+alone (``urlgrabber.py``, ``fail_to_history``), and while it is fetched the queue's name is
+``Trying to fetch NZB from <link>``. A name is cut at the first ``scheme://``, and the cut piece
+and the history's ``url`` are read by the shared URL reader and declared, so that each of their
+values (the key, the host, a passkey in the path) is masked in every other text of the call. A
+``{{password}}`` in a name is cut and declared as a credential. Free text goes through the shared
+masker (:mod:`mcparr.safety.masker`, #333). The news servers' names are often the provider's host:
+each is declared as an address, so it is masked wherever it stands, and each server also has a
+number.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any, Final, Literal
+
+import anyio
+from pydantic import Field
+
+from mcparr.config import KindSchema
+from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.common import (
+    InstanceInput,
+    PagedInput,
+    as_list,
+    check_cancelled,
+    choose_instance,
+    get_json,
+    marked,
+    masking,
+    redacted,
+    text,
+    whole,
+    word,
+)
+from mcparr.kinds.servarr import schema
+from mcparr.kinds.torrents import (
+    MAX_CHARS,
+    MAX_DEAR,
+    MAX_DECLARED,
+    MAX_NAME,
+    MAX_ORDINARY,
+    MAX_SCAN,
+    MAX_VALUE,
+)
+from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
+from mcparr.safety import masker
+from mcparr.safety.redact import current_held
+from mcparr.safety.urls import Budget, OverBudget, host_literals, url_literals
+from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+
+KIND: Final = "sabnzbd"
+
+SCHEMA: Final[KindSchema] = schema(KIND)
+
+# 2000-01-01 to 2100-01-01: a Unix time outside these is not a real time.
+_EARLIEST: Final = 946684800
+_LATEST: Final = 4102444800
+_MIB: Final = 1024**2
+_GIB: Final = 1024**3
+
+
+def _rule(
+    name: str,
+    mode: str,
+    *,
+    free: tuple[str, ...] = (),
+    fixed: Mapping[str, str] | None = None,
+    key: bool = True,
+) -> RequestRule:
+    """One read: ``POST /api`` with ``mode`` and ``output=json`` pinned, and no ``name``."""
+    return RequestRule(
+        name,
+        "POST",
+        "/api",
+        body=BodyKind.FORM,
+        fixed_body={"mode": mode, "output": "json", **(fixed or {})},
+        free_body=frozenset(free),
+        auth_body=key,
+    )
+
+
+REQUESTS: Final = RequestList(
+    kind=KIND,
+    rules=(
+        _rule("version", "version", key=False),
+        _rule("queue", "queue", free=("start", "limit", "cat")),
+        _rule("history", "history", free=("start", "limit", "cat", "failed_only")),
+        _rule("server_stats", "server_stats"),
+        # skip_dashboard=1 stops the public-address lookup at an outside host; "1" because
+        # SABnzbd reads the flag with int(): "true" is false.
+        _rule("fullstatus", "fullstatus", fixed={"skip_dashboard": "1"}),
+        _rule("warnings", "warnings"),
+        _rule("categories", "get_cats"),
+    ),
+    auth_body=frozenset({"apikey"}),
+)
+
+
+def body_credentials(credentials: Mapping[str, str]) -> Mapping[str, str]:
+    return {"apikey": credentials["api_key"]}
+
+
+# --- reading an answer ------------------------------------------------------------------------
+
+
+def _error_for(instance: str, error: object) -> ToolError:
+    """The error of an answer with ``status: false``: SABnzbd's own two key messages are told
+    apart by their fixed text, which is compared and never shown (its other texts name things a
+    request held)."""
+    said = error.casefold() if isinstance(error, str) else ""
+    if said in {"api key incorrect", "api key required"}:
+        return ToolError(
+            f"{KIND} instance {instance!r}: the API key was refused. Use the API key of "
+            "Config, General: the NZB key can read nothing"
+        )
+    return ToolError(f"{KIND} instance {instance!r}: SABnzbd answered with an error")
+
+
+def _answer(data: Any, instance: str) -> dict[str, Any]:
+    """The JSON object of an answer. HTTP 200 with ``status: false`` is an error."""
+    if not isinstance(data, dict):
+        raise ToolError(f"{KIND} instance {instance!r}: the answer is not in the expected shape")
+    if data.get("status") is False:
+        raise _error_for(instance, data.get("error"))
+    return data
+
+
+async def _post(
+    client: ServiceClient, rule: str, instance: str, body: Mapping[str, str | int] | None = None
+) -> dict[str, Any]:
+    return _answer(await get_json(client, rule, body=body), instance)
+
+
+async def _section(
+    client: ServiceClient,
+    rule: str,
+    instance: str,
+    key: str,
+    body: Mapping[str, str | int] | None = None,
+) -> dict[str, Any]:
+    """``answer[key]`` of a read, which must be an object (``history`` is ``false`` where the
+    app thinks the caller already has it, which no request of MCParr's says)."""
+    data = await _post(client, rule, instance, body)
+    section = data.get(key)
+    if not isinstance(section, dict):
+        raise ToolError(f"{KIND} instance {instance!r}: the answer is not in the expected shape")
+    return section
+
+
+# --- reading a number SABnzbd writes as text ------------------------------------------------------
+
+_DECIMAL: Final = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,6})?")
+_SIZE: Final = re.compile(r"\s*([0-9]{1,15}(?:\.[0-9]{1,6})?)\s*([KMGTP]?)B?\s*")
+_UNITS: Final = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
+_CLOCK: Final = re.compile(r"[0-9]{1,6}(?::[0-9]{1,2}){1,3}")
+_COUNT: Final = re.compile(r"[0-9]{1,15}")
+
+
+def _decimal(value: object) -> float | None:
+    """A decimal as a number or as the text ``"%.2f"`` makes ("1234.56")."""
+    if isinstance(value, str) and _DECIMAL.fullmatch(value):
+        return float(value)
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        found = float(value)
+        return found if math.isfinite(found) and found >= 0 else None
+    return None
+
+
+def _scaled(value: object, factor: int) -> int | None:
+    found = _decimal(value)
+    return None if found is None else round(found * factor)
+
+
+def _size(value: object) -> int | None:
+    """Bytes from SABnzbd's ``to_units`` text ("512 B", "1.2 GB", "100 G"); a bare number is
+    bytes."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return _scaled(value, 1)
+    if not isinstance(value, str):
+        return None
+    found = _SIZE.fullmatch(value)
+    if found is None:
+        return None
+    return round(float(found.group(1)) * _UNITS[found.group(2)])
+
+
+def _clock(value: object) -> int | None:
+    """Seconds of ``H:MM:SS``, ``MM:SS`` or, past a day, ``D:HH:MM:SS`` (``calc_timeleft``,
+    ``pause_int``)."""
+    if not isinstance(value, str) or not _CLOCK.fullmatch(value):
+        return None
+    parts = [int(p) for p in value.split(":")]
+    if len(parts) == 4:
+        days, hours, minutes, seconds = parts
+        return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+    seconds = 0
+    for part in parts:
+        seconds = seconds * 60 + part
+    return seconds
+
+
+def _count(value: object) -> int | None:
+    """A whole number, or the text of one (``have_warnings`` is "3")."""
+    if isinstance(value, str) and _COUNT.fullmatch(value):
+        return int(value)
+    return whole(value) if isinstance(value, int) and value >= 0 else None
+
+
+def _time(value: object) -> str | None:
+    """A Unix time as ISO 8601 in UTC, or None."""
+    seconds = whole(value)
+    if seconds is None or not _EARLIEST <= seconds <= _LATEST:
+        return None
+    return datetime.fromtimestamp(seconds, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _seconds(value: object) -> int | None:
+    found = whole(value)
+    return found if found is not None and 0 <= found <= 10**9 else None
+
+
+# --- what one call declares and masks --------------------------------------------------
+
+POOL: Final = anyio.CapacityLimiter(2)  # the threads that declare and mask (#352)
+DEADLINE: Final = 10.0  # seconds one call works at declaring and masking
+_NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
+_DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
+_URL_START: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://")
+_BRACES: Final = re.compile(r"\{\{")
+_PASSWORD_WORD: Final = re.compile(r"\spassword=", re.IGNORECASE)
+_TRAILING: Final = re.compile(r"[\s\-:|]+\Z")
+
+_OVER: Final = (
+    "Every name and message in this answer is hidden: it holds more than MCParr can mask in one "
+    "call (over {cap} sensitive values, values or names too long or too costly to read, or "
+    "more than {seconds} seconds of work), and a text masked with only some of them could show "
+    "the rest. A smaller limit or a category may avoid this."
+)
+
+
+class _Late(Exception):
+    """The call's time is up."""
+
+
+def _check(deadline: float) -> None:
+    check_cancelled()
+    if time.monotonic() > deadline:
+        raise _Late
+
+
+class _Values:
+    """The sensitive values one call declares, with the limits that keep masking bounded (the
+    torrent clients' own, :mod:`mcparr.kinds.torrents`). ``over`` is true once any is passed: no
+    text can then be masked with all its values, so none is shown."""
+
+    def __init__(self) -> None:
+        self.found: set[masker.Literal] = set()
+        self.budget = Budget(MAX_SCAN)
+        self.over = False
+        self._chars = MAX_CHARS
+        self._ordinary = MAX_ORDINARY
+        self._dear = MAX_DEAR
+
+    def add(self, literals: Iterable[masker.Literal]) -> None:
+        for literal in literals:
+            if literal in self.found:
+                continue
+            value = literal.value
+            if len(value) > MAX_VALUE:
+                self.over = True
+                return
+            self.found.add(literal)
+            self._chars -= len(value)
+            if not (value.isascii() and value.isalnum()):
+                not_cheap = _NOT_CHEAP.subn("", value)[1]
+                very = _DEAR.subn("", value)[1]
+                self._dear -= very
+                self._ordinary -= not_cheap - very
+            if len(self.found) > MAX_DECLARED or min(self._chars, self._ordinary, self._dear) < 0:
+                self.over = True
+                return
+
+    def url(self, link: str) -> None:
+        """What a link holds: its key, user, host and passkeys, each as it is written."""
+        try:
+            self.add(url_literals(link, passkeys=True, users=True, hosts=True, budget=self.budget))
+        except OverBudget:
+            self.over = True
+
+    def messages(self, *values: object) -> None:
+        """The links in messages of the app, declared as any link is."""
+        for value in values:
+            for link in unlink(value)[1]:
+                self.url(link)
+
+    def secret(self, value: object) -> None:
+        if isinstance(value, str) and value.strip():
+            self.add([masker.Literal(value.strip(), masker.Category.CREDENTIAL)])
+
+    def hosts(self, name: object) -> None:
+        """A news server's name, as an address where it names a machine."""
+        if isinstance(name, str) and name.strip():
+            self.add(host_literals(name))
+
+    def address(self, value: object) -> None:
+        if isinstance(value, str) and value.strip():
+            self.add([masker.Literal(value.strip(), masker.Category.ADDRESS)])
+
+    def declared(self) -> masker.Declared | None:
+        if self.over:
+            return None
+        return masker.Declared(tuple(sorted(self.found, key=lambda lit: (lit.value, lit.category))))
+
+
+def split_name(name: str) -> tuple[str, list[str], list[str]]:
+    """A job name as SABnzbd shows it, cut to what is the name: the name, the link pieces and the
+    passwords that were cut.
+
+    A link is cut with everything after it (``<name> - <link>``, ``Trying to fetch NZB from
+    <link>`` and a link alone are all SABnzbd writes), and so are ``{{password}}`` and
+    `` password=...``, where SABnzbd takes a password from a name (``scan_password``)."""
+    links: list[str] = []
+    passwords: list[str] = []
+    start = _URL_START.search(name)
+    if start is not None:
+        links.append(name[start.start() :])
+        name = name[: start.start()]
+    while (opening := _BRACES.search(name)) is not None:
+        closing = name.find("}}", opening.end())
+        inner = name[opening.end() : closing if closing >= 0 else len(name)]
+        passwords.append(inner.strip())
+        name = name[: opening.start()] + (name[closing + 2 :] if closing >= 0 else "")
+    word_at = _PASSWORD_WORD.search(name)
+    if word_at is not None:
+        passwords.append(name[word_at.end() :].strip())
+        name = name[: word_at.start()]
+    return _TRAILING.sub("", name).strip(), links, [p for p in passwords if p]
+
+
+def _field(
+    field: str, value: object, declared: masker.Declared | None, *, max_length: int = 300
+) -> str | None:
+    """A text of the app: masked with what the call declared, or the marker alone where it could
+    not be declared."""
+    if declared is None:
+        return redacted(KIND, field, value, max_length=max_length)
+    return text(KIND, field, value, max_length=max_length, declared=declared)
+
+
+_LINK: Final = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://[^\s\"'<>]*")
+_MESSAGE_CHARS: Final = 2000
+
+
+def unlink(value: object) -> tuple[object, list[str]]:
+    """A message of the app without the links in it, and the links: an indexer link in a failure
+    or a warning holds the indexer's host and key, which the call declares, and none of it is
+    left to read. Only the first 2,000 characters are read: what is shown is at most 500."""
+    if not isinstance(value, str):
+        return value, []
+    value = value[:_MESSAGE_CHARS]
+    if "://" not in value:
+        return value, []
+    return _LINK.sub("[link]", value), _LINK.findall(value)
+
+
+def _message(field: str, value: object, declared: masker.Declared | None) -> str | None:
+    """A message of the app (a failure, a warning, a server's complaint): no link in it, then
+    masked with what the call declared."""
+    return _field(field, unlink(value)[0], declared, max_length=500)
+
+
+def _too_long(*values: object) -> bool:
+    return any(isinstance(v, str) and len(v) > MAX_NAME for v in values)
+
+
+# --- sabnzbd_queue ------------------------------------------------------------------------------
+
+
+class OffsetInput(PagedInput):
+    offset: int = Field(default=0, ge=0, le=1_000_000, description="Jobs to skip")
+
+
+class QueueInput(OffsetInput):
+    category: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+        description="Only jobs in this category (a name from sabnzbd_categories)",
+    )
+
+
+class QueueJob(ToolItem):
+    id: str | None
+    name: str | None
+    category: str | None
+    state: str | None
+    priority: str | None
+    size_bytes: int | None
+    left_bytes: int | None
+    progress_percent: int | None
+    eta_seconds: int | None
+    added: str | None
+    labels: list[str]
+
+
+class Queue(ToolOutput):
+    """A page of SABnzbd's queue: ``total`` is the number of jobs the filter matches. ``note``
+    says why every name is hidden, when the answer holds more than one call can mask."""
+
+    items_field = "items"
+
+    instance: str
+    total: int | None
+    returned: int
+    truncated: bool
+    items: list[QueueJob]
+    note: str | None = None
+
+    def text(self) -> str:
+        of = f" of {self.total}" if self.total is not None else ""
+        lines = [f"{KIND} {self.instance}: {self.returned}{of} queued jobs"]
+        if self.note is not None:
+            lines.append(self.note)
+        for job in self.items:
+            progress = f"{job.progress_percent}%" if job.progress_percent is not None else "?"
+            lines.append(f"{job.name} [{job.state}] {progress}")
+        return "\n".join(lines)
+
+
+def _slots(section: dict[str, Any], key: str = "slots") -> list[dict[str, Any]]:
+    return [slot for slot in as_list_or_empty(section.get(key)) if isinstance(slot, dict)]
+
+
+def as_list_or_empty(value: object) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _category_asked(
+    items: list[dict[str, Any]], key: str, asked: str | None, instance: str
+) -> None:
+    """A parameter an app does not know is ignored and the answer is the whole list: so an answer
+    that holds a job of another category than the one asked for is refused."""
+    if asked is None:
+        return
+    for item in items:
+        got = item.get(key)
+        if isinstance(got, str) and got.casefold() != asked.casefold():
+            raise ToolError(
+                f"{KIND} instance {instance!r}: the answer ignored the category that was asked for"
+            )
+
+
+def _queue_values(items: list[dict[str, Any]]) -> _Values:
+    values = _Values()
+    for item in items:
+        values.secret(item.get("password"))
+        name = item.get("filename")
+        if isinstance(name, str) and len(name) <= MAX_NAME:
+            _, links, passwords = split_name(name)
+            for link in links:
+                values.url(link)
+            for password in passwords:
+                values.secret(password)
+    return values
+
+
+def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
+    raw = item.get("filename")
+    name = split_name(raw)[0] if isinstance(raw, str) and len(raw) <= MAX_NAME else raw
+    size = _scaled(item.get("mb"), _MIB)
+    left = _scaled(item.get("mbleft"), _MIB)
+    percent = _count(item.get("percentage"))
+    eta = _clock(item.get("timeleft"))
+    labels = item.get("labels")
+    return QueueJob(
+        id=word(item.get("nzo_id"), identifier=True),
+        name=_field("job.name", name, declared) if name else None,
+        category=_field("job.category", item.get("cat"), declared),
+        state=word(item.get("status")),
+        priority=word(item.get("priority")),
+        size_bytes=size if size is not None else _size(item.get("size")),
+        left_bytes=left if left is not None else _size(item.get("sizeleft")),
+        progress_percent=percent if percent is not None and percent <= 100 else None,
+        # "0:00:00" is also what SABnzbd writes for a paused job or no speed: not a time left.
+        eta_seconds=eta if eta else None,
+        added=_time(item.get("time_added")),
+        labels=[w for w in (word(x) for x in as_list_or_empty(labels)) if w is not None][:20],
+    )
+
+
+def _queue_project(items: list[dict[str, Any]], limit: int) -> tuple[list[QueueJob], str | None]:
+    deadline = time.monotonic() + DEADLINE
+    shown = items[:limit]
+    declared: masker.Declared | None = None
+    if not _too_long(*(i.get("filename") for i in shown), *(i.get("cat") for i in shown)):
+        declared = _queue_values(items).declared()
+    projected: list[QueueJob] = []
+    if declared is not None:
+        try:
+            declared.masker(frozenset(), current_held())
+            for item in shown:
+                _check(deadline)
+                projected.append(_job(item, declared))
+            _check(deadline)
+        except _Late:
+            declared = None
+    if declared is None:
+        projected = [_job(item, None) for item in shown]
+    return projected, None if declared is not None else _note()
+
+
+def _note() -> str:
+    return _OVER.format(cap=f"{MAX_DECLARED:,}", seconds=f"{DEADLINE:g}")
+
+
+async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
+    instance = choose_instance(context, KIND, arguments.instance)
+    # One more than asked for tells whether some were left, however the app counts.
+    body: dict[str, str | int] = {"start": arguments.offset, "limit": arguments.limit + 1}
+    if arguments.category is not None:
+        body["cat"] = arguments.category
+    client = context.client(instance)
+    try:
+        section = await _section(client, "queue", instance, "queue", body)
+    finally:
+        await client.aclose()
+    items = _slots(section)
+    _category_asked(items, "cat", arguments.category, instance)
+    projected, note = await masking(POOL, _queue_project, items, arguments.limit)
+    return Queue(
+        instance=instance,
+        total=_count(section.get("noofslots")),
+        returned=len(projected),
+        truncated=len(items) > arguments.limit,
+        items=projected,
+        note=note,
+    )
+
+
+# --- sabnzbd_history ----------------------------------------------------------------------------
+
+
+class HistoryInput(QueueInput):
+    failed_only: bool = Field(default=False, description="Only jobs that failed")
+
+
+class HistoryJob(ToolItem):
+    id: str | None
+    name: str | None
+    category: str | None
+    state: str | None
+    completed: str | None
+    size_bytes: int | None
+    download_seconds: int | None
+    postprocess_seconds: int | None
+    error: str | None
+
+
+class History(ToolOutput):
+    """A page of SABnzbd's history, newest first, jobs still in post-processing first of all.
+    ``total`` is the number of jobs the filter matches, post-processing included."""
+
+    items_field = "items"
+
+    instance: str
+    total: int | None
+    returned: int
+    truncated: bool
+    items: list[HistoryJob]
+    note: str | None = None
+
+    def text(self) -> str:
+        of = f" of {self.total}" if self.total is not None else ""
+        lines = [f"{KIND} {self.instance}: {self.returned}{of} history jobs"]
+        if self.note is not None:
+            lines.append(self.note)
+        for job in self.items:
+            lines.append(f"{job.completed} {job.state}: {job.name}")
+        return "\n".join(lines)
+
+
+def _history_values(items: list[dict[str, Any]]) -> _Values:
+    values = _Values()
+    for item in items:
+        values.secret(item.get("password"))
+        values.messages(item.get("fail_message"))
+        for field in ("url", "url_info"):
+            link = item.get(field)
+            if isinstance(link, str) and len(link) <= MAX_NAME * 4:
+                if "://" in link:
+                    values.url(link)
+                if len(link.strip()) <= MAX_VALUE:
+                    # Whole, as written: a link with no scheme is read by nothing else.
+                    values.secret(link)
+        name = item.get("name")
+        if isinstance(name, str) and len(name) <= MAX_NAME:
+            _, links, passwords = split_name(name)
+            for link in links:
+                values.url(link)
+            for password in passwords:
+                values.secret(password)
+    return values
+
+
+def _history_name(item: dict[str, Any]) -> object:
+    """The job's name without the link SABnzbd appends to a failed fetch's, which is also the
+    history's ``url``."""
+    name = item.get("name")
+    if not isinstance(name, str) or len(name) > MAX_NAME:
+        return name
+    link = item.get("url")
+    if isinstance(link, str) and link.strip() and link.strip() in name:
+        name = name[: name.index(link.strip())]
+    return split_name(name)[0] or None
+
+
+def _history_job(item: dict[str, Any], declared: masker.Declared | None) -> HistoryJob:
+    size = _scaled(item.get("bytes"), 1)
+    return HistoryJob(
+        id=word(item.get("nzo_id"), identifier=True),
+        name=_field("job.name", _history_name(item), declared),
+        category=_field("job.category", item.get("category"), declared),
+        state=word(item.get("status")),
+        completed=_time(item.get("completed")),
+        size_bytes=size if size is not None else _size(item.get("size")),
+        download_seconds=_seconds(item.get("download_time")),
+        postprocess_seconds=_seconds(item.get("postproc_time")),
+        error=_message("job.error", item.get("fail_message"), declared),
+    )
+
+
+def _history_project(
+    items: list[dict[str, Any]], limit: int
+) -> tuple[list[HistoryJob], str | None]:
+    deadline = time.monotonic() + DEADLINE
+    shown = items[:limit]
+    declared: masker.Declared | None = None
+    if not _too_long(
+        *(i.get("name") for i in shown),
+        *(i.get("category") for i in shown),
+        *(i.get("fail_message") for i in shown),
+    ):
+        declared = _history_values(items).declared()
+    projected: list[HistoryJob] = []
+    if declared is not None:
+        try:
+            declared.masker(frozenset(), current_held())
+            for item in shown:
+                _check(deadline)
+                projected.append(_history_job(item, declared))
+            _check(deadline)
+        except _Late:
+            declared = None
+    if declared is None:
+        projected = [_history_job(item, None) for item in shown]
+    return projected, None if declared is not None else _note()
+
+
+async def history(context: ToolContext, arguments: HistoryInput) -> History:
+    instance = choose_instance(context, KIND, arguments.instance)
+    body: dict[str, str | int] = {"start": arguments.offset, "limit": arguments.limit + 1}
+    if arguments.category is not None:
+        body["cat"] = arguments.category
+    if arguments.failed_only:
+        body["failed_only"] = 1
+    client = context.client(instance)
+    try:
+        section = await _section(client, "history", instance, "history", body)
+    finally:
+        await client.aclose()
+    items = _slots(section)
+    _category_asked(items, "category", arguments.category, instance)
+    projected, note = await masking(POOL, _history_project, items, arguments.limit)
+    total = _count(section.get("noofslots"))
+    return History(
+        instance=instance,
+        total=total,
+        returned=len(projected),
+        truncated=len(items) > arguments.limit,
+        items=projected,
+        note=note,
+    )
+
+
+# --- sabnzbd_transfer ---------------------------------------------------------------------------
+
+
+PausedBecause = Literal[
+    "all_activity", "timer", "quota", "post_processing_or_manual", "manual_or_schedule", "unknown"
+]
+
+
+class ServerTraffic(ToolItem):
+    number: int
+    name: str | None
+    downloaded_total_bytes: int | None
+    downloaded_month_bytes: int | None
+    downloaded_week_bytes: int | None
+    downloaded_day_bytes: int | None
+    articles_tried: int | None
+    articles_failed: int | None
+
+
+class Transfer(ToolOutput):
+    """What SABnzbd is doing now: paused or not and why, speed and limit, the queue's size, free
+    space, quota, and each news server's traffic. A byte count read from SABnzbd's own text
+    ("1.2 GB") is as exact as that text."""
+
+    instance: str
+    paused: bool | None
+    paused_because: PausedBecause | None = Field(
+        description=(
+            "Why it is paused, where it is: all_activity (everything, post-processing too), "
+            "timer (a timed pause), quota (the quota is used up), post_processing_or_manual "
+            "(jobs are in post-processing: SABnzbd waits for them when set to, and a pause by "
+            "hand looks the same), manual_or_schedule (nothing is in post-processing), or "
+            "unknown (this SABnzbd does not say whether jobs are in post-processing)"
+        )
+    )
+    resumes_in_seconds: int | None = Field(description="Left of a timed pause")
+    post_processing_jobs: int | None = Field(description="Jobs in post-processing, when asked")
+    download_speed: int | None = Field(description="Bytes per second")
+    download_limit: int | None = Field(description="Bytes per second; 0 is no limit")
+    queued_jobs: int | None
+    queue_size_bytes: int | None
+    queue_left_bytes: int | None
+    eta_seconds: int | None
+    free_bytes: int | None = Field(description="Free space in the download (incomplete) folder")
+    total_bytes: int | None = Field(description="Size of the disk of the download folder")
+    complete_free_bytes: int | None = Field(description="Free space in the complete folder")
+    complete_total_bytes: int | None
+    quota_bytes: int | None = Field(description="The quota, if one is set")
+    quota_left_bytes: int | None
+    warnings: int | None = Field(description="Warnings and errors SABnzbd keeps (sabnzbd_warnings)")
+    downloaded_total_bytes: int | None
+    downloaded_month_bytes: int | None
+    downloaded_week_bytes: int | None
+    downloaded_day_bytes: int | None
+    servers: list[ServerTraffic] = Field(description="Numbered as SABnzbd lists them")
+    note: str | None = None
+
+    def text(self) -> str:
+        state = "paused" if self.paused else "running"
+        why = f" ({self.paused_because})" if self.paused_because else ""
+        return (
+            f"{KIND} {self.instance}: {state}{why}, {self.download_speed} B/s, "
+            f"{self.queued_jobs} queued, {len(self.servers)} servers"
+        )
+
+
+def _total(stats: object) -> int | None:
+    """An article count: the number, or the sum of a day-by-day table."""
+    if isinstance(stats, dict):
+        counts = [v for v in stats.values() if isinstance(v, int) and not isinstance(v, bool)]
+        return sum(counts) if len(counts) == len(stats) else None
+    return whole(stats) if isinstance(stats, int) else None
+
+
+def _stats_servers(section: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    servers = section.get("servers")
+    if not isinstance(servers, dict):
+        return []
+    return [(name, row) for name, row in servers.items() if isinstance(row, dict)][:100]
+
+
+def _traffic(
+    section: dict[str, Any], declared: masker.Declared | None
+) -> tuple[list[ServerTraffic], str | None]:
+    deadline = time.monotonic() + DEADLINE
+    rows = _stats_servers(section)
+    if declared is not None:
+        declared.masker(frozenset(), current_held())
+    made: list[ServerTraffic] = []
+    for number_, (name, row) in enumerate(rows, start=1):
+        try:
+            _check(deadline)
+        except _Late:
+            declared = None
+        made.append(
+            ServerTraffic(
+                number=number_,
+                name=_field("server.name", name, declared) if name and len(name) < 300 else None,
+                downloaded_total_bytes=_bytes(row.get("total")),
+                downloaded_month_bytes=_bytes(row.get("month")),
+                downloaded_week_bytes=_bytes(row.get("week")),
+                downloaded_day_bytes=_bytes(row.get("day")),
+                articles_tried=_total(row.get("articles_tried")),
+                articles_failed=_total(row.get("articles_failed")),
+            )
+        )
+    return made, None if declared is not None else _note()
+
+
+def _bytes(value: object) -> int | None:
+    found = _scaled(value, 1)
+    return found if found is not None and found < 2**62 else None
+
+
+def _pause_reason(
+    paused: bool | None,
+    *,
+    everything: bool | None,
+    timer: int | None,
+    quota_spent: bool,
+    processing: int | None,
+) -> PausedBecause | None:
+    if not paused:
+        return None
+    if everything:
+        return "all_activity"
+    if timer is not None:
+        return "timer"
+    if quota_spent:
+        return "quota"
+    if processing is None:
+        return "unknown"
+    return "post_processing_or_manual" if processing > 0 else "manual_or_schedule"
+
+
+def _timer(value: object) -> int | None:
+    """Seconds left of a timed pause (``pause_int``: ``"0"`` for none, ``"m:ss"``)."""
+    left = _clock(value)
+    return left if left else None
+
+
+def _transfer_names(stats: dict[str, Any]) -> masker.Declared | None:
+    values = _Values()
+    for name, _ in _stats_servers(stats):
+        values.hosts(name)
+    return values.declared()
+
+
+async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        head = await _section(client, "queue", instance, "queue", {"limit": 1})
+        stats = _answer(await get_json(client, "server_stats"), instance)
+        paused = marked(head.get("paused"))
+        timer = _timer(head.get("pause_int"))
+        everything = marked(head.get("paused_all"))
+        have_quota = marked(head.get("have_quota"))
+        quota_left = _size(head.get("left_quota")) if have_quota else None
+        quota_spent = bool(have_quota) and quota_left == 0
+        processing: int | None = None
+        if paused and not everything and timer is None and not quota_spent:
+            # A pause by hand, by the schedule or while SABnzbd waits for post-processing
+            # all read the same in the queue; the history says whether jobs are in it. It is
+            # asked for one job: ``ppslots`` counts the jobs in post-processing whatever the
+            # limit is (4.x and 5.x; 3.x has none).
+            section = await _section(client, "history", instance, "history", {"limit": 1})
+            processing = _count(section.get("ppslots"))
+    finally:
+        await client.aclose()
+    declared = await masking(POOL, _transfer_names, stats)
+    servers, note = await masking(POOL, _traffic, stats, declared)
+    free = _scaled(head.get("diskspace1"), _GIB)
+    complete_free = _scaled(head.get("diskspace2"), _GIB)
+    speed = _scaled(head.get("kbpersec"), 1024)
+    left = _scaled(head.get("mbleft"), _MIB)
+    eta = _clock(head.get("timeleft"))
+    limit = _count(head.get("speedlimit_abs"))
+    return Transfer(
+        instance=instance,
+        paused=paused,
+        paused_because=_pause_reason(
+            paused,
+            everything=everything,
+            timer=timer,
+            quota_spent=quota_spent,
+            processing=processing,
+        ),
+        resumes_in_seconds=timer,
+        post_processing_jobs=processing,
+        download_speed=speed if speed is not None else _size(head.get("speed")),
+        download_limit=limit,
+        queued_jobs=_count(head.get("noofslots_total")),
+        queue_size_bytes=_scaled(head.get("mb"), _MIB),
+        queue_left_bytes=left,
+        eta_seconds=eta if eta and left else None,
+        free_bytes=free,
+        total_bytes=_scaled(head.get("diskspacetotal1"), _GIB),
+        complete_free_bytes=complete_free,
+        complete_total_bytes=_scaled(head.get("diskspacetotal2"), _GIB),
+        quota_bytes=_size(head.get("quota")) if have_quota else None,
+        quota_left_bytes=quota_left,
+        warnings=_count(head.get("have_warnings")),
+        downloaded_total_bytes=_bytes(stats.get("total")),
+        downloaded_month_bytes=_bytes(stats.get("month")),
+        downloaded_week_bytes=_bytes(stats.get("week")),
+        downloaded_day_bytes=_bytes(stats.get("day")),
+        servers=servers,
+        note=note,
+    )
+
+
+# --- sabnzbd_status -----------------------------------------------------------------------------
+
+
+class ServerState(ToolItem):
+    number: int
+    name: str | None
+    active: bool | None = Field(description="Whether the server is enabled and not blocked")
+    connections_active: int | None
+    connections_total: int | None
+    ssl: bool | None
+    priority: int | None = Field(description="0 is the first server SABnzbd tries")
+    optional: bool | None
+    download_speed: int | None = Field(description="Bytes per second")
+    warning: str | None
+    error: str | None
+
+
+class Status(ToolOutput):
+    """SABnzbd's version and its news servers' connections, numbered as SABnzbd lists them. The
+    server's address, canonical name and every folder, log path and file name SABnzbd reports are
+    left out."""
+
+    instance: str
+    version: str | None
+    returned: int
+    servers: list[ServerState]
+    note: str | None = None
+
+    def text(self) -> str:
+        lines = [
+            f"{KIND} {self.instance}: version {self.version or 'unknown'}, "
+            f"{self.returned} news servers"
+        ]
+        for server in self.servers:
+            lines.append(
+                f"{server.number} {server.name}: {server.connections_active}/"
+                f"{server.connections_total} connections"
+            )
+        return "\n".join(lines)
+
+
+def _status_servers(section: dict[str, Any]) -> list[dict[str, Any]]:
+    return [s for s in as_list_or_empty(section.get("servers")) if isinstance(s, dict)][:100]
+
+
+def _status_values(rows: list[dict[str, Any]]) -> masker.Declared | None:
+    values = _Values()
+    for row in rows:
+        values.hosts(row.get("servername"))
+        values.hosts(row.get("servercanonname"))
+        values.address(row.get("serveripaddress"))
+        values.messages(row.get("serverwarning"), row.get("servererror"))
+    return values.declared()
+
+
+def _state(rows: list[dict[str, Any]], declared: masker.Declared | None) -> list[ServerState]:
+    deadline = time.monotonic() + DEADLINE
+    if declared is not None:
+        declared.masker(frozenset(), current_held())
+    made: list[ServerState] = []
+    for number_, row in enumerate(rows, start=1):
+        try:
+            _check(deadline)
+        except _Late:
+            declared = None
+        speed = _size(row.get("serverbps"))
+        made.append(
+            ServerState(
+                number=number_,
+                name=_field("server.name", row.get("servername"), declared),
+                active=marked(row.get("serveractive")),
+                connections_active=_count(row.get("serveractiveconn")),
+                connections_total=_count(row.get("servertotalconn")),
+                ssl=marked(row.get("serverssl")),
+                priority=_count(row.get("serverpriority")),
+                optional=marked(row.get("serveroptional")),
+                download_speed=speed,
+                warning=_message("server.warning", row.get("serverwarning"), declared),
+                error=_message("server.error", row.get("servererror"), declared),
+            )
+        )
+    return made
+
+
+async def status(context: ToolContext, arguments: InstanceInput) -> Status:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        section = await _section(client, "fullstatus", instance, "status")
+    finally:
+        await client.aclose()
+    rows = _status_servers(section)
+    declared = await masking(POOL, _status_values, rows)
+    servers = await masking(POOL, _state, rows, declared)
+    return Status(
+        instance=instance,
+        version=clean_version(section.get("version")),
+        returned=len(servers),
+        servers=servers,
+        note=None if declared is not None else _note(),
+    )
+
+
+# --- sabnzbd_warnings ---------------------------------------------------------------------------
+
+
+class WarningsInput(PagedInput):
+    since_hours: int = Field(
+        default=24, ge=1, le=720, description="Only warnings from this many hours back"
+    )
+
+
+class LogEntry(ToolItem):
+    level: str | None
+    time: str | None
+    text: str | None
+
+
+class Warnings(ToolOutput):
+    """The warnings and errors SABnzbd keeps until it restarts or they are cleared, newest first,
+    from the last ``since_hours`` hours. SABnzbd keeps only the last few, so ``total`` is of
+    those."""
+
+    items_field = "items"
+
+    instance: str
+    total: int
+    returned: int
+    truncated: bool
+    items: list[LogEntry]
+    note: str | None = None
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} warnings"]
+        lines.extend(f"{e.time} {e.level}: {e.text}" for e in self.items)
+        return "\n".join(lines)
+
+
+def _log_entries(
+    entries: list[dict[str, Any]], names: masker.Declared | None, limit: int
+) -> list[LogEntry]:
+    deadline = time.monotonic() + DEADLINE
+    if names is not None:
+        names.masker(frozenset(), current_held())
+    made: list[LogEntry] = []
+    for entry in entries[:limit]:
+        try:
+            _check(deadline)
+        except _Late:
+            names = None
+        made.append(
+            LogEntry(
+                level=word(entry.get("type")),
+                time=_time(entry.get("time")),
+                text=_message("warning.text", entry.get("text"), names),
+            )
+        )
+    return made
+
+
+def _recent(data: object, since: float) -> list[dict[str, Any]]:
+    """The entries from ``since`` on, newest first."""
+    found = [e for e in as_list_or_empty(data) if isinstance(e, dict)]
+    recent = [e for e in found if (whole(e.get("time")) or 0) >= since]
+    return sorted(recent, key=lambda e: whole(e.get("time")) or 0, reverse=True)
+
+
+def _warning_values(stats: dict[str, Any], entries: list[dict[str, Any]]) -> masker.Declared | None:
+    """The news servers' names and the links in the warnings."""
+    values = _Values()
+    for name, _ in _stats_servers(stats):
+        values.hosts(name)
+    for entry in entries[:500]:
+        values.messages(entry.get("text"))
+    return values.declared()
+
+
+async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        data = _answer(await get_json(client, "warnings"), instance)
+        # The server names, for masking: a warning about a server names its host.
+        stats = _answer(await get_json(client, "server_stats"), instance)
+    finally:
+        await client.aclose()
+    entries = _recent(data.get("warnings"), time.time() - arguments.since_hours * 3600)
+    declared = await masking(POOL, _warning_values, stats, entries)
+    made = await masking(POOL, _log_entries, entries, declared, arguments.limit)
+    return Warnings(
+        instance=instance,
+        total=len(entries),
+        returned=len(made),
+        truncated=len(entries) > arguments.limit,
+        items=made,
+        note=None if declared is not None else _note(),
+    )
+
+
+# --- sabnzbd_categories -------------------------------------------------------------------------
+
+
+class Categories(ToolOutput):
+    """SABnzbd's category names; ``*`` is the default category."""
+
+    instance: str
+    categories: list[str]
+
+    def text(self) -> str:
+        return f"{KIND} {self.instance}: {len(self.categories)} categories\n" + "\n".join(
+            self.categories
+        )
+
+
+async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
+    instance = choose_instance(context, KIND, arguments.instance)
+    client = context.client(instance)
+    try:
+        data = _answer(await get_json(client, "categories"), instance)
+    finally:
+        await client.aclose()
+    names = as_list(data.get("categories"), KIND, instance)
+    nothing = masker.Declared()
+    found = (text(KIND, "category.name", n, declared=nothing) for n in names[:500])
+    return Categories(instance=instance, categories=[c for c in found if c is not None])
+
+
+# --- the status check ---------------------------------------------------------------------------
+
+
+async def probe(client: ServiceClient) -> Probe:
+    """The version, then a read that needs the key: ``version`` answers without one."""
+    version = _answer(await get_json(client, "version"), client.instance).get("version")
+    try:
+        _answer(await get_json(client, "queue", body={"limit": 1}), client.instance)
+    except ToolError as error:
+        return Probe(version=clean_version(version), problem=str(error))
+    return Probe(version=clean_version(version))
+
+
+_PAGE_NOTE: Final = (
+    "Pages: `limit` and `offset`. `total` is SABnzbd's own count of the jobs the filter matches."
+)
+
+TOOLS: Final = (
+    ToolSpec(
+        name="sabnzbd_queue",
+        title="SABnzbd queue",
+        description=(
+            "SABnzbd's download queue in its own order: job id, name, category, state, priority, "
+            "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
+            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script. A job "
+            "name is cut before any link or {{password}} in it."
+        ),
+        service=KIND,
+        input_model=QueueInput,
+        output_model=Queue,
+        run=queue,
+        requests=("queue",),
+    ),
+    ToolSpec(
+        name="sabnzbd_history",
+        title="SABnzbd history",
+        description=(
+            "SABnzbd's finished jobs, newest first, with jobs still in post-processing first: "
+            "job id, name, category, state (Completed, Failed, Extracting and so on), when it "
+            "completed, size, download and post-processing seconds and the failure message. "
+            + _PAGE_NOTE
+            + " With `failed_only`, SABnzbd 3.x also lists jobs still in "
+            "post-processing: read `state`. A failed job fetched from a link has the link in "
+            "its name: it is cut, and nothing of it is shown. Never a url, path, password, "
+            "script output or archive."
+        ),
+        service=KIND,
+        input_model=HistoryInput,
+        output_model=History,
+        run=history,
+        requests=("history",),
+    ),
+    ToolSpec(
+        name="sabnzbd_transfer",
+        title="SABnzbd transfer",
+        description=(
+            "Whether SABnzbd is paused and why (SABnzbd also reports paused while it waits for "
+            "post-processing, and a resume does not end that wait), speed and limit, queue size "
+            "and time left, free space of the download and complete folders, quota, warnings "
+            "kept and each news server's traffic and article counts, numbered, with the name "
+            "masked."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Transfer,
+        run=transfer,
+        requests=("queue", "history", "server_stats"),
+    ),
+    ToolSpec(
+        name="sabnzbd_status",
+        title="SABnzbd news servers",
+        description=(
+            "SABnzbd's version and each news server's state: active, connections, TLS, priority, "
+            "speed, warning and error, numbered, with the name masked. Never the server's "
+            "address, folders or log paths."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Status,
+        run=status,
+        requests=("fullstatus",),
+    ),
+    ToolSpec(
+        name="sabnzbd_warnings",
+        title="SABnzbd warnings",
+        description=(
+            "The warnings and errors SABnzbd keeps (they stay until it restarts or they are "
+            "cleared): level, time and text, newest first, from the last `since_hours` hours "
+            "(24 by default). Never clears them."
+        ),
+        service=KIND,
+        input_model=WarningsInput,
+        output_model=Warnings,
+        run=warnings,
+        requests=("warnings", "server_stats"),
+    ),
+    ToolSpec(
+        name="sabnzbd_categories",
+        title="SABnzbd categories",
+        description="SABnzbd's category names (`*` is the default). Never their folders.",
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Categories,
+        run=categories,
+        requests=("categories",),
+    ),
+)
+
+SABNZBD: Final = ServiceKind(
+    values=frozenset({ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME}),
+    schema=SCHEMA,
+    request_list=REQUESTS,
+    probe=probe,
+    probe_requests=("version", "queue"),
+    tools=TOOLS,
+    body_credentials=body_credentials,
+)
