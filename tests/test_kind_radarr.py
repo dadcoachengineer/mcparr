@@ -10,11 +10,12 @@ import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import KINDS
 from mcparr.kinds.radarr import RADARR, REQUESTS
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import BadArguments, ToolError, UnexpectedAnswer
 
 pytestmark = pytest.mark.anyio
 
@@ -427,8 +428,9 @@ async def test_missing_is_filtered_by_movie_id_or_title_over_every_page() -> Non
 
 async def test_a_title_of_only_marks_and_a_bad_id_are_refused() -> None:
     answers = {"/api/v3/wanted/missing": _paged(_movies(2))}
-    with pytest.raises(ToolError, match="title: give at least one letter"):
+    with pytest.raises(BadArguments, match="title: give at least one letter") as caught:
         await call(RADARR, "radarr_missing", answers, {"title": " "})
+    assert reasons.of(caught.value) == "bad arguments"
     for bad in ({"movie_id": 0}, {"offset": -1}, {"offset": 10_001}, {"title": ""}):
         with pytest.raises(ValidationError):
             tool(RADARR, "radarr_missing").input_model.model_validate_json(json.dumps(bad))
@@ -604,8 +606,11 @@ async def test_since_with_a_full_page_of_newer_rows_does_not_count() -> None:
 
 async def test_an_app_that_ignores_the_movie_filter_is_named_and_not_believed() -> None:
     answers = {"/api/v3/history": _paged([*_history_rows(2), *_history_rows(1, movie_id=9)])}
-    with pytest.raises(ToolError, match=r"Radarr 5\.2 and later can filter its history by movie"):
+    with pytest.raises(
+        UnexpectedAnswer, match=r"Radarr 5\.2 and later can filter its history by movie"
+    ) as caught:
         await call(RADARR, "radarr_history", answers, {"movie_id": 11})
+    assert reasons.of(caught.value) == "unexpected answer"
 
 
 DISKSPACE = [
@@ -688,5 +693,15 @@ async def test_a_near_name_is_not_the_same_mount() -> None:
 
 async def test_a_history_that_came_sorted_by_something_else_is_refused() -> None:
     swapped = {**HISTORY, "sortKey": "movieMetadata.sortTitle"}
-    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+    with pytest.raises(UnexpectedAnswer, match="did not come sorted by date, descending") as caught:
         await call(RADARR, "radarr_history", {"/api/v3/history": swapped}, {"since": "2026-12-01"})
+    assert reasons.of(caught.value) == "unexpected answer"
+
+
+async def test_an_empty_missing_list_says_it_may_be_a_filter_or_nothing_missing() -> None:
+    answers = {"/api/v3/wanted/missing": _paged([])}
+    output, _ = await call(RADARR, "radarr_missing", answers, {})
+    assert "0 of 0" in output.text().splitlines()[0]
+    assert "(none match, or nothing is missing)" in output.text().splitlines()[0]
+    filtered, _ = await call(RADARR, "radarr_missing", answers, {"title": "nothing like it"})
+    assert "(none match, or nothing is missing)" in filtered.text().splitlines()[0]

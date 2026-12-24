@@ -30,6 +30,7 @@ from typing import Any, ClassVar, Final, Protocol, Self, get_origin
 
 from pydantic import BaseModel, ConfigDict
 
+from mcparr import reasons
 from mcparr.config import Tools
 from mcparr.outbound.client import ServiceClient
 
@@ -134,7 +135,55 @@ def result_text(output: ToolOutput, structured: Mapping[str, Any]) -> str:
 
 
 class ToolError(Exception):
-    """A failure the client sees. Its message never holds a URL, a credential or argument values."""
+    """A failure the client sees. Its message never holds a URL, a credential or argument values.
+
+    ``code`` is the word Activity records for it (one of :data:`mcparr.reasons.REASONS`): a
+    constant of the error's class, never read from the message. A plain ``ToolError`` is
+    ``internal`` (#421)."""
+
+    code: ClassVar[str] = reasons.INTERNAL
+
+
+class Internal(ToolError):
+    """A failure that fits no other word, chosen on purpose (a fault in MCParr's own store)."""
+
+    code: ClassVar[str] = reasons.INTERNAL
+
+
+class UnknownInstance(ToolError):
+    code: ClassVar[str] = reasons.UNKNOWN_INSTANCE
+
+
+class NotConfirmed(ToolError):
+    code: ClassVar[str] = reasons.NOT_CONFIRMED
+
+
+class BadArguments(ToolError):
+    code: ClassVar[str] = reasons.BAD_ARGUMENTS
+
+
+class NotFound(ToolError):
+    code: ClassVar[str] = reasons.NOT_FOUND
+
+
+class TooLarge(ToolError):
+    code: ClassVar[str] = reasons.TOO_LARGE
+
+
+class UnexpectedAnswer(ToolError):
+    code: ClassVar[str] = reasons.UNEXPECTED_ANSWER
+
+
+class Unreadable(ToolError):
+    code: ClassVar[str] = reasons.UNREADABLE
+
+
+class Refused(ToolError):
+    code: ClassVar[str] = reasons.REFUSED
+
+
+class AppError(ToolError):
+    code: ClassVar[str] = reasons.APP_ERROR
 
 
 class ToolMemory(Protocol):

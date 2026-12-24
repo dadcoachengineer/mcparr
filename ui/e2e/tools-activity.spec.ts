@@ -202,10 +202,16 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
             transport: older ? null : "http",
             address: older ? null : "192.0.2.40",
             masking_shown: older ? null : "address,email",
+            reason: older ? null : "timed out",
           },
         ],
         next_before: older ? null : 2,
-        values: { tool: ["stack_health"], instance: [], outcome: ["error", "ok"] },
+        values: {
+          tool: ["stack_health"],
+          instance: [],
+          outcome: ["error", "ok"],
+          reason: ["timed out"],
+        },
       }),
     });
   });
@@ -221,6 +227,11 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   // #333: the kinds of value the call showed beyond its service's defaults, and none for a call
   // that showed none.
   await expect(newest.locator(".pill")).toHaveText(["address", "email"]);
+  // #421: why a failed call failed, beside its outcome; a screen reader hears it named, and a call
+  // recorded before it was kept shows none.
+  await expect(newest.locator(".reason")).toHaveText(", reason: timed out");
+  await expect(newest.locator(".reason .visually-hidden")).toHaveText(", reason: ");
+  await expect(newest.getByRole("cell", { name: /error.*timed out/ })).toBeVisible();
 
   await page.getByRole("button", { name: "Load older calls" }).click();
   await expect(page.getByRole("cell", { name: "{}" })).toBeVisible();
@@ -228,11 +239,24 @@ test("activity is listed as text, filtered and paged", async ({ page }) => {
   const older = page.locator("table.activity tbody tr").nth(1);
   await expect(older.getByRole("cell", { name: "fake-client", exact: true })).toBeVisible();
   await expect(older.locator(".via")).toHaveCount(0);
+  await expect(older.locator(".reason")).toHaveCount(0);
   expect(queries.at(-1)?.get("before")).toBe("2");
 
   await page.getByLabel("Outcome").selectOption("error");
   await expect.poll(() => queries.at(-1)?.get("outcome")).toBe("error");
   expect(queries.at(-1)?.get("before")).toBeNull();
+  await page.getByLabel("Reason").selectOption("timed out");
+  await expect.poll(() => queries.at(-1)?.get("reason")).toBe("timed out");
+
+  // On a phone the page does not scroll sideways, and the filter is still reachable.
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(page.getByLabel("Reason")).toBeVisible();
+    const wide = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(wide).toBe(false);
+  }
 });
 
 function stubTool(name: string, override: "enabled" | "disabled" | null): Record<string, unknown> {
@@ -357,7 +381,12 @@ test("a slow answer to an earlier filter never replaces the current one", async 
           },
         ],
         next_before: null,
-        values: { tool: ["stack_health"], instance: [], outcome: ["error", "ok"] },
+        values: {
+          tool: ["stack_health"],
+          instance: [],
+          outcome: ["error", "ok"],
+          reason: [],
+        },
       }),
     });
   });

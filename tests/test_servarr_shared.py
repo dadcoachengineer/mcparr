@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds.servarr import (
     MAX_OFFSET,
     MAX_SCAN,
@@ -22,7 +23,7 @@ from mcparr.kinds.servarr import (
     records_sorted,
     shown_range,
 )
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import TooLarge, ToolError, UnexpectedAnswer
 
 pytestmark = pytest.mark.anyio
 
@@ -168,8 +169,9 @@ async def test_a_filter_on_a_list_of_one_page_asks_once() -> None:
 
 async def test_a_list_too_long_to_read_whole_is_refused_after_one_request() -> None:
     big = Big(MAX_SCAN + 1)
-    with pytest.raises(ToolError, match="too many to filter"):
+    with pytest.raises(TooLarge, match="too many to filter") as caught:
         await filtered_window(big.fetch, lambda r: True, 0, 10)
+    assert reasons.of(caught.value) == "too large"
     assert len(big.asked) == 1
     items, total = await filtered_window(
         Big(MAX_SCAN).fetch, lambda r: r["id"] > MAX_SCAN - 3, 0, 9
@@ -293,8 +295,9 @@ async def test_the_seam_of_two_pages_never_shows_a_row_twice() -> None:
     ],
 )
 def test_a_list_that_did_not_come_newest_first_is_refused(answer: dict[str, Any]) -> None:
-    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+    with pytest.raises(UnexpectedAnswer, match="did not come sorted by date, descending") as caught:
         records_sorted(answer, "radarr", "main", key="date", direction="descending")
+    assert reasons.of(caught.value) == "unexpected answer"
 
 
 def test_a_list_that_came_newest_first_is_read() -> None:

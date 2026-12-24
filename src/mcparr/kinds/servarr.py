@@ -10,12 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, clean_version
+from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
     PagedInput,
@@ -34,7 +34,13 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.outbound.client import ServiceClient
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput
+from mcparr.tools.registry import (
+    TooLarge,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    UnexpectedAnswer,
+)
 
 MAX_STATUS_MESSAGES: Final = 5
 MAX_OFFSET: Final = 10_000
@@ -62,6 +68,27 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 async def probe(client: ServiceClient) -> Probe:
     data = await get_json(client, "status")
     return Probe(version=data.get("version") if isinstance(data, dict) else None)
+
+
+async def read_warnings(client: ServiceClient) -> list[AppWarning]:
+    """The app's health list for ``stack_health`` (#450): the results of its last checks, no new
+    check. Only ``error`` is an error; ``warning``, ``notice`` and a type this does not know are
+    warnings, and ``ok`` is nothing."""
+    checks = as_list(await get_json(client, "health"), client.kind, client.instance)
+    found: list[AppWarning] = []
+    for check in checks:
+        if not isinstance(check, dict) or check.get("type") == "ok":
+            continue
+        level: Literal["warning", "error"] = "error" if check.get("type") == "error" else "warning"
+        source, text = check.get("source"), check.get("message")
+        found.append(
+            AppWarning(
+                level,
+                source if isinstance(source, str) else None,
+                text if isinstance(text, str) else None,
+            )
+        )
+    return found
 
 
 class HealthIssue(ToolItem):
@@ -206,7 +233,7 @@ def records_sorted(
         or got_key.casefold() != key.casefold()
         or got_direction.casefold() != direction.casefold()
     ):
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{kind} instance {instance!r}: the list did not come sorted by {key}, {direction}, "
             "so it is not read as newest first"
         )
@@ -240,7 +267,7 @@ async def filtered_window(
     two pages (a list whose order moved between two requests) counts once, by its ``id``."""
     items, total = await fetch(1, SCAN_PAGE)
     if total > MAX_SCAN:
-        raise ToolError(
+        raise TooLarge(
             f"{total} records are too many to filter (at most {MAX_SCAN}): "
             "read it by offset, with no filter"
         )
@@ -295,7 +322,7 @@ async def history_window(
     error's message."""
     rows, total = await read_window(fetch, offset, limit)
     if holds is not None and not all(holds(row) for row in rows):
-        raise ToolError(cannot_filter)
+        raise UnexpectedAnswer(cannot_filter)
     if since is None:
         return rows, total
     kept: list[dict[str, Any]] = []

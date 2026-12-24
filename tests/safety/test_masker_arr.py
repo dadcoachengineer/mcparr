@@ -350,7 +350,8 @@ def test_every_text_call_of_the_group_is_in_the_corpus() -> None:
 
 def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
     """Seerr's list of requests shows titles of Sonarr and Radarr, under their names. ``servarr``
-    holds the calls both share, and ``common`` the one ``message()`` makes."""
+    holds the calls both share, ``common`` the one ``message()`` makes, and ``stack`` the text of an
+    app's own warnings that ``stack_health`` shows under that app's name and setting (#450)."""
     found: dict[str, set[str]] = {}
     for package in (kinds, tools):
         for module in pkgutil.iter_modules(package.__path__):
@@ -361,6 +362,7 @@ def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
         "seerr": {"title"},
         "servarr": {"queue.message", "health.message", *NEW_SINCE_SNAPSHOT},
         "common": {masking_coverage.NOT_A_CONSTANT},
+        "stack": {"health.message"},
     }
 
 

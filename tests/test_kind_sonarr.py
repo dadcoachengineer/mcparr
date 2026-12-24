@@ -10,10 +10,11 @@ import pytest
 from kind_harness import FAKE_KEY, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import KINDS
 from mcparr.kinds.sonarr import REQUESTS, SONARR
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import BadArguments, ToolError, UnexpectedAnswer
 
 pytestmark = pytest.mark.anyio
 
@@ -550,8 +551,9 @@ async def test_missing_is_filtered_by_series_id_or_title_over_every_page() -> No
 
 async def test_a_title_of_only_marks_and_a_bad_id_are_refused() -> None:
     answers = {"/api/v3/wanted/missing": _paged(_episodes(2))}
-    with pytest.raises(ToolError, match="title: give at least one letter"):
+    with pytest.raises(BadArguments, match="title: give at least one letter") as caught:
         await call(SONARR, "sonarr_missing", answers, {"title": " "})
+    assert reasons.of(caught.value) == "bad arguments"
     for bad in ({"series_id": 0}, {"offset": -1}, {"offset": 10_001}, {"title": ""}):
         with pytest.raises(ValidationError):
             tool(SONARR, "sonarr_missing").input_model.model_validate_json(json.dumps(bad))
@@ -741,8 +743,11 @@ async def test_since_with_a_full_page_of_newer_rows_does_not_count() -> None:
 
 async def test_an_app_that_ignores_the_series_filter_is_named_and_not_believed() -> None:
     answers = {"/api/v3/history": _paged([*_history_rows(2), *_history_rows(1, series_id=9)])}
-    with pytest.raises(ToolError, match=r"Sonarr 4\.0 and later can filter its history by series"):
+    with pytest.raises(
+        UnexpectedAnswer, match=r"Sonarr 4\.0 and later can filter its history by series"
+    ) as caught:
         await call(SONARR, "sonarr_history", answers, {"series_id": 7})
+    assert reasons.of(caught.value) == "unexpected answer"
     # With no id asked for, rows of any series are as expected.
     output, _ = await call(SONARR, "sonarr_history", answers)
     assert output.model_dump()["total"] == 3
@@ -897,5 +902,15 @@ async def test_percent_used_is_rounded_to_a_tenth(size: int, free: int, percent:
 
 async def test_a_history_that_came_sorted_by_something_else_is_refused() -> None:
     swapped = {**HISTORY, "sortKey": "movieMetadata.sortTitle"}
-    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+    with pytest.raises(UnexpectedAnswer, match="did not come sorted by date, descending") as caught:
         await call(SONARR, "sonarr_history", {"/api/v3/history": swapped}, {"since": "2026-12-01"})
+    assert reasons.of(caught.value) == "unexpected answer"
+
+
+async def test_an_empty_missing_list_says_it_may_be_a_filter_or_nothing_missing() -> None:
+    answers = {"/api/v3/wanted/missing": _paged([])}
+    output, _ = await call(SONARR, "sonarr_missing", answers, {})
+    assert "0 of 0" in output.text().splitlines()[0]
+    assert "(none match, or nothing is missing)" in output.text().splitlines()[0]
+    filtered, _ = await call(SONARR, "sonarr_missing", answers, {"title": "nothing like it"})
+    assert "(none match, or nothing is missing)" in filtered.text().splitlines()[0]

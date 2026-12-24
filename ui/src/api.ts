@@ -251,6 +251,8 @@ export interface TestResult {
   state: "ok" | "error" | "unexpected";
   version: string | null;
   detail: string | null;
+  // The word Activity records for the same failure (#421); null where there was none.
+  reason?: string | null;
   // The credential's login was rejected before, so MCParr sends it no more (R1) unless the
   // administrator asks for one more try, with the button of its own.
   login_withheld?: boolean;
@@ -378,9 +380,12 @@ export interface ActivityEntry {
   // The kinds of value the call's service showed beyond its defaults (#333), as a comma list;
   // null where it showed none.
   masking_shown: string | null;
+  // Why a failed call failed (#421): one word of MCParr's own, never an app's text; null for a
+  // call that did not fail, and for a call recorded before it was kept.
+  reason: string | null;
 }
 
-export type ActivityFilter = "tool" | "instance" | "outcome";
+export type ActivityFilter = "tool" | "instance" | "outcome" | "reason";
 
 export interface ActivityPage {
   entries: ActivityEntry[];
