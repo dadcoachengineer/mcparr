@@ -56,7 +56,7 @@ from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
-from mcparr import person_code
+from mcparr import person_code, reasons
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     NOT_SHOWN_AS_PLAYED,
@@ -66,6 +66,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     get_json,
     library_item_key,
     number,
@@ -191,7 +192,8 @@ _PERSON: Final = (
 )
 _PERSON_NOTE: Final = (
     "Why person is null for plays that have an account Tracearr's users should name: its users "
-    "could not be read, or the account is beyond the users MCParr reads. Empty otherwise"
+    "could not be read, the account is beyond the users MCParr reads, or Tracearr's users do "
+    "not list it. Empty otherwise"
 )
 _PERSON_FILTER: Final = (
     "Only this person's, by the `person` code of an earlier answer of any app (not an id). "
@@ -300,10 +302,15 @@ class _UserList:
 
 
 def _why(error: Exception) -> str:
-    """Why a read of the users failed, in a fixed phrase: the status Tracearr answered, or that its
-    answer was not in a form MCParr reads."""
+    """Why a read of the users failed, in a fixed phrase: the status Tracearr answered, that it did
+    not answer (in time, or at all), or that its answer was not in a form MCParr reads."""
     status = error.status if isinstance(error, ServiceError) else None
-    reasons = {
+    if isinstance(error, ServiceError) and status is None:
+        return {
+            reasons.TIMED_OUT: "it did not answer in time",
+            reasons.UNREACHABLE: "it could not be reached",
+        }.get(error.code, "it did not answer")
+    phrases = {
         401: "Tracearr refused the API key",
         403: "the API key is not an owner account's",
         404: "this Tracearr has no users route (an older release)",
@@ -311,7 +318,7 @@ def _why(error: Exception) -> str:
     }
     if status is None:
         return "its answer was not in a form MCParr reads"
-    return reasons.get(status, f"Tracearr answered HTTP {status}")
+    return phrases.get(status, f"Tracearr answered HTTP {status}")
 
 
 async def _users(
@@ -395,6 +402,11 @@ async def _people(
         return found, (
             f"person is null for plays whose account is not among the first {len(users.rows)} "
             "Tracearr users, the most recent first, which is all that is read"
+        )
+    if len(listed) < len(wanted):
+        return found, (
+            "person is null for plays whose account Tracearr's users do not list "
+            "(the whole list was read)"
         )
     return found, None
 
@@ -677,6 +689,7 @@ class Session(ToolItem):
     )
     source_resolution: str | None = Field(description="The file's resolution, such as 1080p")
     product: str | None = Field(description="The app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     bandwidth_kbps: int | None
     live: bool | None = Field(description="True for live TV")
     server: str | None
@@ -769,6 +782,9 @@ def _session(item: Mapping[str, Any], declared: masker.Declared) -> Session:
         source_resolution=word(item.get("resolution"), max_length=20),
         product=text(
             KIND, "session.product", item.get("product"), max_length=100, declared=declared
+        ),
+        device=device_text(
+            KIND, "session.device", item.get("player"), max_length=100, declared=declared
         ),
         bandwidth_kbps=_count(item.get("bitrate")),
         live=None if media_type is None else media_type == "live",
@@ -864,6 +880,7 @@ class Play(ToolItem):
     watched: bool | None = Field(description="True if it was played to Tracearr's watched mark")
     transcode_decision: str | None
     product: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     live: bool | None = Field(description="True if the play was live TV")
     server: str | None
     server_type: str | None
@@ -930,6 +947,9 @@ def _play(
         watched=None if media_type == "live" else _flag(item.get("watched")),
         transcode_decision=_decision(item),
         product=text(KIND, "play.product", item.get("product"), max_length=100, declared=declared),
+        device=device_text(
+            KIND, "play.device", item.get("player"), max_length=100, declared=declared
+        ),
         live=None if media_type is None else media_type == "live",
         server=text(
             KIND, "play.server", item.get("server_name"), max_length=100, declared=declared
@@ -1549,8 +1569,9 @@ TOOLS: Final = (
             "transcoded, the reasons the media server gives (a transcode can have none: the text "
             "says so). Each stream has the media server's own id of the item (rating_key, and "
             "grandparent_rating_key for the show) and its server_id, to find the item with "
-            "plex_item, jellyfin_item or emby_item, by server_type. No addresses, device names "
-            "or locations. A stream has no person code: Tracearr's streams carry the user's name "
+            "plex_item, jellyfin_item or emby_item, by server_type. No addresses or locations: "
+            "a device's name is hidden unless Masking shows it. A stream has no person code: "
+            "Tracearr's streams carry the user's name "
             "and no user id, so use tracearr_history for who played."
         ),
         service=KIND,
@@ -1647,7 +1668,13 @@ TOOLS: Final = (
 
 TRACEARR: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

@@ -967,14 +967,40 @@ async def test_a_found_account_and_a_complete_list_give_no_note() -> None:
     assert isinstance(output, tr.History)
     assert output.items[1].person is None
     assert output.person_note is None
-    # An account of no Tracearr user in a whole list is none of MCParr's doing either.
+
+
+async def test_a_complete_list_that_lacks_the_account_says_so() -> None:
     missing, _ = await call(
         TRACEARR,
         "tracearr_history",
         {f"{API}/history": history(play_of(THIRD_SU)), f"{API}/users": users()},
     )
     assert isinstance(missing, tr.History)
-    assert missing.person_note is None
+    assert missing.items[0].person is None
+    assert missing.person_note == (
+        "person is null for plays whose account Tracearr's users do not list "
+        "(the whole list was read)"
+    )
+    assert missing.person_note in missing.text()
+
+
+async def test_a_listed_account_without_a_code_ends_the_search_and_is_not_called_missing() -> None:
+    """The owner of a Plex server is listed with the local id 1, which has no code. Listed is not
+    found: the first page names the account, so no more is read and none is said to be missing."""
+    pages: list[str | None] = []
+
+    def route(request: httpx.Request) -> httpx.Response:
+        pages.append(request.url.params.get("cursor"))
+        page = users((OTHER_IDENTITY, [account(OTHER_SU, "plex", "1")]))
+        page["meta"]["nextCursor"] = "bmV4dA"  # more users follow, which are not needed
+        return httpx.Response(200, json=page)
+
+    answers = {f"{API}/history": history(play_of(OTHER_SU, OTHER_IDENTITY)), f"{API}/users": route}
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert pages == [None]
+    assert output.items[0].person is None
+    assert output.person_note is None
 
 
 # --- what the words say ---------------------------------------------------------------------------
@@ -1006,3 +1032,27 @@ def test_the_filter_says_it_also_returns_the_users_other_accounts() -> None:
         assert "also returns that user's plays on their other accounts" in description, model
         assert "whose person codes differ" in description, model
     assert "none is that person only when the whole list was read" in tr._PERSON_FILTER
+
+
+@pytest.mark.parametrize(
+    ("failure", "phrase"),
+    [
+        (httpx.ReadTimeout("slow"), "it did not answer in time"),
+        (httpx.ConnectTimeout("slow"), "it did not answer in time"),
+        (httpx.ConnectError("refused"), "it could not be reached"),
+    ],
+)
+async def test_a_users_read_that_gets_no_answer_says_so_and_not_that_it_was_unreadable(
+    failure: Exception, phrase: str
+) -> None:
+    def route(request: httpx.Request) -> httpx.Response:
+        raise failure
+
+    answers = {f"{API}/history": history(play_of(SU)), f"{API}/users": route}
+    output, _ = await call(TRACEARR, "tracearr_history", answers)
+    assert isinstance(output, tr.History)
+    assert output.person_note is not None
+    assert output.person_note.endswith(phrase)
+    assert "not in a form" not in output.person_note
+    with pytest.raises(ToolError, match=re.escape(f"could not be read: {phrase}")):
+        await call(TRACEARR, "tracearr_history", answers, {"person": "pn-k3m9x2pq7"})

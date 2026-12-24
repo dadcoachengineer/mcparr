@@ -116,7 +116,7 @@ def test_v5_a_value_that_is_not_show_or_mask_masks_that_kind_even_a_default_show
 
 
 def test_v5_an_unreadable_service_entry_shows_nothing() -> None:
-    for raw in ("show", ["address"], 5, {k: "mask" for k in "abcdefghi"}):
+    for raw in ("show", ["address"], 5, {k: "mask" for k in "abcdefghij"}):
         assert shown({"services": {"moved": raw}}) == frozenset()
         assert problems({"services": {"moved": raw}}) == [Problem.BAD_VALUE]
     assert shown({"services": {"moved": None}}) == frozenset()
@@ -409,7 +409,7 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker",
-        "kometa", "recyclarr", "openaudible", "sabnzbd", "transmission", "nzbget",
+        "kometa", "recyclarr", "openaudible", "sabnzbd", "transmission", "nzbget", "deluge",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
         "sonarr", "radarr", "lidarr", "prowlarr", "qbittorrent", "deluge", "autobrr",

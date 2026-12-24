@@ -75,7 +75,7 @@ from mcparr.safety.redact import (
 )
 
 # The kinds of value that are numbered, and the marker each has when it is not (today's).
-KINDS: Final = ("IP", "EMAIL", "HOST", "USER", "TRACKER", "NAME")
+KINDS: Final = ("IP", "EMAIL", "HOST", "USER", "TRACKER", "NAME", "DEVICE")
 # The most distinct values of one kind that are numbered in one call, results and errors together.
 CALL_CAP: Final = 16
 # The most values of one kind the table keeps. All six kinds full (24,576 entries) took 12.7 MB
@@ -256,7 +256,7 @@ def written_form(kind: str, key: str, run: str) -> str:
 
 
 def normalize(kind: str, raw: str) -> str | None:
-    if kind in ("TRACKER", "NAME"):
+    if kind in ("TRACKER", "NAME", "DEVICE"):
         return normalize_name(raw)
     if kind == "IP":
         return normalize_ip(raw)
@@ -559,6 +559,7 @@ def _known(
         "ADDRESS": set(),
         "TRACKER": set(),
         "NAME": set(),
+        "DEVICE": set(),
     }
     for lit in declared.literals if declared is not None else ():
         if lit.category is Category.USER_NAME and (key := normalize_user(lit.value)):
@@ -567,6 +568,8 @@ def _known(
             found["TRACKER"].add(("TRACKER", key))
         elif lit.category is Category.DISPLAY_NAME and (key := normalize_name(lit.value)):
             found["NAME"].add(("NAME", key))
+        elif lit.category is Category.DEVICE_NAME and (key := normalize_name(lit.value)):
+            found["DEVICE"].add(("DEVICE", key))
         elif lit.category is Category.EMAIL and (key := normalize_email(lit.value)):
             found["EMAIL"].add(("EMAIL", key))
         elif lit.category is Category.ADDRESS:
@@ -586,6 +589,7 @@ _POOL: Final = {
     Category.ADDRESS: "ADDRESS",
     Category.TRACKER_NAME: "TRACKER",
     Category.DISPLAY_NAME: "NAME",
+    Category.DEVICE_NAME: "DEVICE",
 }
 
 
@@ -640,6 +644,8 @@ def _own_marker_run(
         candidates = [("TRACKER", normalize_name(text))]
     elif category is Category.DISPLAY_NAME:
         candidates = [("NAME", normalize_name(text))]
+    elif category is Category.DEVICE_NAME:
+        candidates = [("DEVICE", normalize_name(text))]
     elif category is Category.EMAIL:
         candidates = [("EMAIL", normalize_email(text))]
     else:

@@ -331,7 +331,6 @@ async def test_activity_is_projected_without_addresses_devices_or_emails() -> No
         "203.0.113",
         "user@example.com",
         "fake-machine-id",
-        "Living Room",
         "fake-session-id",
         "/media/tv",
         PLEX_TOKEN,
@@ -423,7 +422,7 @@ async def test_history_is_projected_and_paged() -> None:
     assert (episode.percent_complete, episode.watched, episode.location) == (96.0, True, "lan")
     assert (film.season, film.episode, film.watched) == (None, None, False)
     text = dumped(output)
-    for secret in ("192.0.2", "fake-machine-id", "Living Room", "example-user", "avatar", "133788"):
+    for secret in ("192.0.2", "fake-machine-id", "example-user", "avatar", "133788"):
         assert secret not in text, secret
     assert "2 of 1200 plays" in output.text()
 

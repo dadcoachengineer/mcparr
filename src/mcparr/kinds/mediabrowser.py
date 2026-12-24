@@ -26,9 +26,10 @@ members need ``recursive=true`` as well.
 
 Never returned: file and folder paths (an item's or a media source's ``Path``, a library's
 ``Locations``), addresses (``RemoteEndPoint``, a server's local and wide-area addresses), device
-names and ids, user ids, avatars, and the activity log's ``Name``, ``Overview`` and
-``ShortOverview``, which write the user, the item and the device into a sentence. Not one of them is
-read into a result. A user is named by the name the server gives it, as for Plex.
+ids, user ids, avatars, and the activity log's ``Name``, ``Overview`` and ``ShortOverview``, which
+write the user, the item and the device into a sentence. Not one of them is read into a result. A
+session's ``DeviceName`` is returned as ``device``, and hidden unless the Device names setting
+shows it. A user is named by the name the server gives it, as for Plex.
 
 Live TV: a session is live if its item is a channel or a program (Jellyfin's ``TvChannel`` and
 ``Program`` types: ``BaseItemKind.cs`` says of ``TvChannel`` "Type is overridden"). A live session
@@ -60,6 +61,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     flag,
     fold,
     get_json,
@@ -93,6 +95,8 @@ MAX_HISTORY: Final = 100
 MAX_OFFSET: Final = 1_000_000
 ACTIVITY_PAGE: Final = 200
 ACTIVITY_PAGES: Final = 3
+# Asked about one item, the call reads further, since most of the log is other items' stops.
+ACTIVITY_PAGES_FOR_ITEM: Final = 10
 IDS_PER_READ: Final = 50
 CLOSE_SECONDS: Final = 5.0
 TICKS_PER_SECOND: Final = 10_000_000
@@ -1056,6 +1060,7 @@ class Session(ToolItem):
         "reasons that are not a list, or names of a form it does not read"
     )
     product: str | None = Field(description="The app playing it")
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     live: bool | None = Field(
         description="True for live TV, False for a type that is not, None if the type is unknown"
     )
@@ -1145,6 +1150,7 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
         play_method=method,
         transcode_reasons=_reasons(entry.get("TranscodingInfo")),
         product=text(d.kind, "session.product", entry.get("Client"), max_length=100),
+        device=device_text(d.kind, "session.device", entry.get("DeviceName"), max_length=100),
         live=live,
     )
 
@@ -1175,6 +1181,7 @@ async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -
 
 
 class HistoryInput(InstanceInput):
+    item_id: str | None = Field(default=None, max_length=40, description="Only this item's stops")
     limit: int = Field(default=25, ge=1, le=MAX_HISTORY, description="Most plays (1 to 100)")
     offset: int = Field(
         default=0,
@@ -1229,6 +1236,11 @@ class History(MediaPage):
         )
         if self.names_unread:
             lines.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
+        if self.next_offset is not None:
+            lines.append(
+                f"The log was not read to its end: continue at offset {self.next_offset} "
+                "for older entries."
+            )
         return "\n".join(lines)
 
 
@@ -1333,6 +1345,7 @@ async def _played(
 
 async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, d.kind, arguments.instance)
+    wanted = None if arguments.item_id is None else _scoped(d, arguments.item_id)
     stops: list[_Stop] = []
     scanned, logged = 0, 0
     seen: set[str] = set()
@@ -1340,7 +1353,7 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
     received = arguments.offset
     client = context.client(instance)
     try:
-        for _ in range(ACTIVITY_PAGES):
+        for _ in range(ACTIVITY_PAGES if wanted is None else ACTIVITY_PAGES_FOR_ITEM):
             answer = await get_json(
                 client,
                 "activity",
@@ -1374,7 +1387,7 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
             stops.extend(
                 replace(s, index=position)
                 for position, entry in entries
-                if (s := _stop(d, entry)) is not None
+                if (s := _stop(d, entry)) is not None and (wanted is None or s.item == wanted)
             )
             if not rows or received >= logged or len(stops) >= arguments.limit:
                 break
@@ -1500,11 +1513,29 @@ def inputs(d: Dialect) -> tuple[type[ItemInput], type[RecentInput], type[Collect
     )
 
 
+def history_inputs(d: Dialect) -> type[HistoryInput]:
+    """The history tool's input model for ``d``, whose ``item_id`` is an id as ``d`` writes it."""
+    optional: Any = (
+        str | None,
+        Field(
+            default=None,
+            pattern=f"^{d.item_id.pattern}$",
+            max_length=40,
+            description=f"Only this item's stops (an id {d.kind}_item takes): {d.item_id_text}. "
+            "The log has no filter for it, so MCParr reads up to 10 pages of 200 entries and keeps "
+            "the item's stops; the answer says how far back that reached (oldest_entry) and "
+            "gives next_offset to go on",
+        ),
+    )
+    return create_model(f"{d.label}HistoryInput", __base__=HistoryInput, item_id=optional)
+
+
 def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSpec, ...]:
     """The eight tools of a kind, named ``<kind>_<thing>``. ``extra`` adds a sentence to the
     description of the tool it is named for, where that server differs."""
     notes = extra or {}
     item_input, recent_input, collection_input = inputs(d)
+    history_input = history_inputs(d)
 
     def described(name: str, base: str) -> str:
         return f"{base} {notes[name]}" if name in notes else base
@@ -1595,8 +1626,9 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 f"What {label} is playing now: for each session the user's name, the item, "
                 "paused or playing, progress, how it is played (direct or transcoded), the app, "
                 "and whether it is live TV, with a count of live sessions. A live session has "
-                "no progress. No addresses, device names or user ids. For the live TV side, pair "
-                "it with threadfin_status. " + person_code.SENTENCE,
+                "no progress. No addresses or user ids; a device's name is hidden unless Masking "
+                "shows it. For the live TV side, pair it with threadfin_status. "
+                + person_code.SENTENCE,
             ),
             service=kind,
             input_model=InstanceInput,
@@ -1614,12 +1646,13 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "also one after a few seconds, so a stop is not a play watched to its end. The "
                 "answer "
                 "says how far back the log reached and how long the app keeps it, and gives "
-                "next_offset to read further back. The log's own sentences, which name the "
-                f"device, are never read. {NOT_SHOWN_AS_PLAYED} {kind}_item says whether any "
+                "next_offset to read further back. With item_id it keeps one item's stops only. "
+                "The log's own sentences, which name the device, are never read. "
+                f"{NOT_SHOWN_AS_PLAYED} {kind}_item says whether any "
                 f"user has an item marked as played. {person_code.SENTENCE}",
             ),
             service=kind,
-            input_model=HistoryInput,
+            input_model=history_input,
             output_model=History,
             run=partial(history, d),
             requests=(

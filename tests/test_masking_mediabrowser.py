@@ -143,6 +143,7 @@ CASES = (
     Case("collection.title", "collections", {}, _collections),
     Case("session.user", "sessions", {}, _sessions(UserName=1)),
     Case("session.product", "sessions", {}, _sessions(Client=1)),
+    Case("session.device", "sessions", {}, _sessions(DeviceName=1)),
     Case("play.user", "history", {}, _history),
     Case("task.name", "tasks", {}, _tasks(Name=1)),
     Case("task.category", "tasks", {}, _tasks(Category=1)),
