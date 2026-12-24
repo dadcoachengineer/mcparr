@@ -279,6 +279,87 @@ def test_at_the_largest_number_a_kind_gives_no_more_and_its_markers_read_plain()
     assert table.counter("IP") == markers.MAX_NUMBER
 
 
+async def test_a_call_that_spans_a_renewal_of_the_table_shares_no_number_with_a_later_call(
+    tmp_path: Path,
+) -> None:
+    service = ms.make(tmp_path)
+    results: dict[str, Any] = {}
+
+    async def slow() -> None:
+        results["slow"] = await ms.call(
+            service, ms.Case(texts=["192.0.2.1 192.0.2.2"], delays=[0.4])
+        )
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(slow)
+        await anyio.sleep(0.1)  # the slow call began on the first table
+        old = service.markers
+        service._numbering_off = True
+        service.use(ms.load(tmp_path, key="fake-key-0000"))
+        assert service.markers is not old
+        results["fast"] = await ms.call(service, ms.Case(texts=["192.0.2.7 192.0.2.8"]))
+    given = [numbers_of(results[name].structured_content["items"]) for name in ("fast", "slow")]
+    assert sorted(n for part in given for n in part) == [1, 2, 3, 4]
+    assert Database(tmp_path / "mcparr.db").marker_highs()["IP"] == 4
+
+
+def test_two_tables_of_one_set_of_counters_never_give_a_number_twice() -> None:
+    counters = markers.Counters()
+    first, second = markers.Table(counters=counters), markers.Table(counters=counters)
+    seen: list[int] = []
+    for table, ip in ((first, "192.0.2.1"), (second, "192.0.2.2"), (first, "192.0.2.3")):
+        with markers.numbering(table) as call:
+            out = markers.mark_runs(ip, "[REDACTED-IP]", Declared(), "svc")
+            seen += numbers_of([markers.Finisher(call).rewrite(out)])
+    assert seen == [1, 2, 3]
+    assert counters.value("IP") == first.counter("IP") == second.counter("IP") == 3
+    counters.raise_to("IP", 2)  # never lower
+    assert counters.value("IP") == 3
+
+
+async def test_the_counts_of_a_call_that_raised_are_stored_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = ms.make(tmp_path)
+    finish = service_module._numbered
+
+    def numbered_then_failed(*args: Any) -> Any:
+        finish(*args)
+        raise RuntimeError("after the numbers were given")
+
+    monkeypatch.setattr(service_module, "_numbered", numbered_then_failed)
+    with pytest.raises(RuntimeError):
+        await ms.call(service, ms.Case(texts=["192.0.2.1 192.0.2.2"]))
+    assert Database(tmp_path / "mcparr.db").marker_highs().get("IP", 0) == 2
+
+
+async def test_a_higher_count_stored_by_another_server_goes_on_from(tmp_path: Path) -> None:
+    service = ms.make(tmp_path)
+    await ms.call(service, ms.Case(texts=["192.0.2.1"]))
+    # Another server on the same data folder has given numbers up to 40 meanwhile.
+    other = Database(tmp_path / "mcparr.db")
+    other.add_activity(activity(), {"IP": 40})
+    await ms.call(service, ms.Case(texts=["192.0.2.2"]))  # 2: its write finds the 40
+    result = await ms.call(service, ms.Case(texts=["192.0.2.3"]))
+    assert result.structured_content is not None
+    assert numbers_of(result.structured_content["items"]) == [41]
+    assert Database(tmp_path / "mcparr.db").marker_highs()["IP"] == 41
+
+
+def test_a_number_above_the_limit_is_never_given_and_a_dry_run_agrees() -> None:
+    texts = "[REDACTED-IP] [REDACTED-IP] [REDACTED-IP]"
+    outs = []
+    for dry in (True, False):
+        table = markers.Table(first={"IP": markers.MAX_NUMBER - 2})
+        with markers.numbering(table) as call:
+            out = markers.mark_runs("192.0.2.1 192.0.2.2 192.0.2.3", texts, Declared(), "svc")
+            outs.append(markers.Finisher(call, dry=dry).rewrite(out))
+    assert outs[0] == outs[1]
+    assert outs[1] == (
+        f"[REDACTED-IP-{markers.MAX_NUMBER - 1}] [REDACTED-IP-{markers.MAX_NUMBER}] [REDACTED-IP]"
+    )
+
+
 # --- the Lookup page ------------------------------------------------------------------------------
 
 
