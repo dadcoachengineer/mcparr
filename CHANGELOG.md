@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
+  `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
+  at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
+  `2h` or a time with its zone, and `contains`, a plain-text search of the lines read in the text
+  as it is shown, so a hidden value can't be found, whole or in pieces. It says how many lines were
+  searched. With `since` the first line says how far back the answer looked where older lines
+  were left out. `docker_containers` shows each published port once (IPv4 and IPv6 were two
+  entries), with `scope` (`all`, `specific` or `loopback`) and no address, and adds `health`
+  (`none`, `starting`, `healthy`, `unhealthy`). The restart count stays in `docker_container`.
 - **`npm_certificates` says whether a certificate is still used
   ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
   proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
