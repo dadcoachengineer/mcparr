@@ -5,6 +5,7 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A password in quotes that JSON wrote with escapes, or that never closes, is hidden in Activity and in errors (#386):** a call's arguments are written as JSON, where `password="x y"` becomes `password=\"x y\"`, and the passes read the backslash as the value and showed the rest. A new reading of the quote (`src/mcparr/safety/quoted_values.py`) counts the backslashes before it, so it follows a quote at any depth of JSON in JSON, a single quote, a value that ends in a backslash (`password="ab\", "token": ...` no longer takes the next key's quote), and a quote that never closes, which ends where its JSON string ends (an apostrophe in a JSON string, as in `the show's token: 'x`, no longer takes the other arguments). An apostrophe before a word of small letters (`'tis`) is no quote. Measured on 5,000 made-up calls of 2 to 5 arguments, one with a quoted secret at depth 0 to 3: the secret shows in 0 Activity texts (3,515 before), 4,543 are valid JSON (2,862 before), none that were valid are not now, and no harmless argument that was kept is lost. A text with no quote is unchanged.
 - **The shared masker is the default for every text (#333, step 8):** `stack_health`'s messages,
   `stack_find`'s error details and a Test's logged reason no longer go through the redactor alone.
   A held credential in a value an app reports from a fixed list (`plex_libraries`' `agent` and

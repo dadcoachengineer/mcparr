@@ -20,7 +20,9 @@ lines, error bodies). It replaces, in this order:
 5. secret parameters: a name that ends in ``apikey``, ``token``, ``passkey``, ``password`` and
    similar (so ``MY_API_KEY`` and ``SONARR__AUTH__APIKEY`` count), followed by ``=``, ``:`` or
    their percent-encoded forms, in query strings, ``name=value`` text and quoted key forms, an
-   authorization scheme word before the value (``token=Bearer x``) included;
+   authorization scheme word before the value (``token=Bearer x``) included, and a quoted value
+   that JSON wrote with escapes (``password=\\"x y\\"``, one level deeper in JSON in JSON) or that
+   never closes, read by :mod:`mcparr.safety.quoted_values`;
 6. bearer credentials anywhere (``Bearer x``), when the value looks like a credential (a digit, a
    symbol between letters, base64 padding, or 24 or more letters), so prose such as "Bearer
    authentication failed" is left intact;
@@ -86,6 +88,7 @@ from mcparr.safety.fence import (
     strip_invisible,
     strip_invisible_map,
 )
+from mcparr.safety.quoted_values import quoted_spans
 from mcparr.safety.rare_forms import replaced as _replaced
 from mcparr.safety.release_tail import Tails
 
@@ -315,6 +318,61 @@ _SECRET_PARAM_WIDE: Final = re.compile(
     rf"""(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE}){_SEP})"""
     rf"""{_AUTH_SCHEME}(?:{_QUOTED_VALUE_WIDE}|{_PLAIN_VALUE_WIDE})"""
 )
+# A quoted value that JSON wrote with escapes (``password=\"x y\"``, and three backslashes before
+# each quote in a JSON text that is an argument), or that never closes: the key passes above read a
+# quote as ``"`` or ``'`` and took the backslash for the value, leaving the rest showing. Each
+# prefix is a credential's name and separator, with a lookahead for the quote; quoted_values reads
+# the value, to its closing quote of the same depth or to where its string or line ends (#386). The
+# three are the unkeyed, the keyed and the header forms. The older passes and the later ones share
+# it (see _UNMARKED_PASSES), so the older output hides these too, and no pick shows them.
+_QUOTE_AHEAD: Final = r"""(?=\\*["'])"""
+_ESCAPED_PREFIXES: Final = (
+    re.compile(
+        rf"(?i)(?<![{_NAME_CHARS}])([{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE}){_SEP}"
+        rf"{_AUTH_SCHEME}){_QUOTE_AHEAD}"
+    ),
+    re.compile(
+        rf"""(?i)(?<!\\)((\\*["'])[{_NAME_CHARS}]{{0,64}}(?:{_CREDENTIAL_SUFFIXES_WIDE})\2{_SEP})"""
+        rf"{_QUOTE_AHEAD}"
+    ),
+    re.compile(
+        rf"""(?i)(?<!\\)((\\*["'])(?:{_HEADER_NAMES})\2\s{{0,8}}:\s{{0,8}}){_QUOTE_AHEAD}"""
+    ),
+)
+
+
+_GLUED: Final = re.compile(r"""[^\s&;,"'#%=:]{0,4096}[=:]|\\""")
+
+
+def _escaped_quotes(text: str) -> str:
+    """``text`` with each quoted value that follows a credential's name, and that the passes would
+    leave in part (escaped quotes, a quote that never closes), taken into a marker. Nothing else
+    changes, so the passes after it give the answer they gave. The note of a cut is no part of a
+    value: one that never closes ends before it."""
+    if '"' not in text and "'" not in text:
+        return text
+    body = text.removesuffix(TRUNCATED)
+    spans = quoted_spans(
+        body,
+        _ESCAPED_PREFIXES,
+        lambda prefix: _NOT_SECRET.search(prefix.replace("\\", "")) is not None,
+    )
+    if not spans:
+        return text
+    parts: list[str] = []
+    last = 0
+    for start, end in spans:
+        marker = _marker(text[start:end], REDACTED)
+        # A name or a backslash glued to the end of the value (``"x"\\nX-Plex-Token='y'``) would
+        # be read with the marker as the value by a pass after this one, and the key's own value
+        # would show: a space keeps them apart.
+        glued = end < len(body) and _GLUED.match(body, end) is not None
+        parts += (text[last:start], marker, " " if glued else "")
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
+
+
 # A bearer credential anywhere in text, keyed or not. Unkeyed, the word "bearer" is also plain
 # English ("Bearer authentication failed"), so the value must look like a credential: a digit, a
 # symbol between letters, base64 padding, or 24 or more letters.
@@ -2142,6 +2200,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _TRACKER_URL_ENCODED.sub(_tracker_url, text)
     text = _JWT_AT_MARK.sub(REDACTED, text)
     text = _SESSION_COOKIE.sub(REDACTED, text)
+    text = _escaped_quotes(text)
     text = _SECRET_KEYED_WIDE.sub(_secret, text)
     text = _SECRET_PARAM_WIDE.sub(_secret, text)
     text = _BEARER_MARKED.sub(rf"\1{REDACTED}", text)
@@ -2228,6 +2287,7 @@ _UNMARKED_PASSES: Final[tuple[tuple[_Pass, _Pass, tuple[str, ...]], ...]] = (
     *((shared, shared, ()) for shared in _SAME),
     (_sub(_JWT, REDACTED), _sub(_JWT_AT_MARK, REDACTED), (HELD_MARK,)),
     (_unchanged, _sub(_SESSION_COOKIE, REDACTED), ("qbt_sid_",)),
+    (_escaped_quotes, _escaped_quotes, ()),
     (_sub(_SECRET_KEYED, _secret), _sub(_SECRET_KEYED_WIDE, _secret), ("sid_", HELD_MARK)),
     (_sub(_SECRET_PARAM, _secret), _sub(_SECRET_PARAM_WIDE, _secret), ("sid_", HELD_MARK)),
     (_sub(_BEARER, rf"\1{REDACTED}"), _sub(_BEARER_WHOLE, rf"\1{REDACTED}"), ("bearer",)),
