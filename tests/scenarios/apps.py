@@ -110,4 +110,18 @@ ALL_APPS: dict[str, App] = {
     )
 }
 
-NOT_IN_THE_WORLD: dict[str, str] = {}
+# A kind that is not in the world yet, and why. Adding one: write its app in an ``apps_*.py`` file,
+# add it above, move it off this list, and add the links and questions it makes possible.
+NOT_IN_THE_WORLD: dict[str, str] = {
+    "bazarr": "subtitles only: no question or link in the catalogue needs them yet",
+    "flaresolverr": "a health check of a proxy: it names no title, person or download",
+    "mousehole": "a health check and metrics of a helper: it names no title, person or download",
+    "kometa": "reads a log file of a collections job: the world has one nightly job, qbit_manage",
+    "recyclarr": "reads a log file of a profiles job: the world has one nightly job, qbit_manage",
+    "maintainerr": "deletion rules over Plex: no question needs its collections yet",
+    "readmeabook": "audiobook requests: the world has films, a show and an album, no books",
+    "shelfmark": "book downloads: the world has no books",
+    "calibreweb": "an ebook library read from files: the world has no books",
+    "openaudible": "an audiobook library read from files: the world has no books",
+    "threadfin": "live TV playlists: the world has no channels",
+}
