@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -898,29 +899,30 @@ async def test_a_key_in_a_job_name_is_masked_past_the_first_thousand_links() -> 
         assert f"pk{n:05d}zq" not in shown, n
 
 
+K1, K2 = "KEYa1B2c3D4e5F6g7H8", "KEYz9Y8x7W6v5U4t3S2"
 LINKED = [
-    ("URL idx.example/rss/KEYa1B2c3D4e5/get.nzb failed: HTTP/1.1 404 Not Found", "KEYa1B2c3D4e5"),
-    ("URL idx.example/api?t=get&apikey=KEYa1B2c3D4e5 failed: Unexpected end of file",
-     "KEYa1B2c3D4e5"),
-    ("URL idx.example/get.nzb?r=KEYa1B2c3D4e5: Connection closed by remote host", "KEYa1B2c3D4e5"),
-    ("URL idx.example/rss/KEYa1B2c3D4e5/get.nzb: GUnzip failed", "KEYa1B2c3D4e5"),
-    ("Download idx.example/rss/KEYa1B2c3D4e5/get.nzb failed", "KEYa1B2c3D4e5"),
-    ("Download idx.example/rss/KEYa1B2c3D4e5/get.nzb cancelled", "KEYa1B2c3D4e5"),
-    ("URL is not valid: htp://idx.example/rss/KEYa1B2c3D4e5/get.nzb with a space", "KEYa1B2c3D4e5"),
-    ("Unsupported protocol in URL: ftp://u:KEYa1B2c3D4e5@idx.example/get.nzb", "KEYa1B2c3D4e5"),
+    (f"URL idx.example/rss/{K1}/get.nzb failed: HTTP/1.1 404 Not Found", f"{K1}"),
+    (f"URL idx.example/api?t=get&apikey={K1} failed: Unexpected end of file",
+     f"{K1}"),
+    (f"URL idx.example/get.nzb?r={K1}: Connection closed by remote host", f"{K1}"),
+    (f"URL idx.example/rss/{K1}/get.nzb: GUnzip failed", f"{K1}"),
+    (f"Download idx.example/rss/{K1}/get.nzb failed", f"{K1}"),
+    (f"Download idx.example/rss/{K1}/get.nzb cancelled", f"{K1}"),
+    (f"URL is not valid: htp://idx.example/rss/{K1}/get.nzb with a space", f"{K1}"),
+    (f"Unsupported protocol in URL: ftp://u:{K1}@idx.example/get.nzb", f"{K1}"),
     ("Program was compiled without TLS/SSL-support. Cannot download using https protocol. "
-     "URL: https://idx.example/get?apikey=KEYa1B2c3D4e5", "KEYa1B2c3D4e5"),
-    ("URL https://idx.example/get?r=KEYa1B2c3D4e5 redirected to "
-     "https://cdn.example/x/KEYz9Y8x7W6v5/get.nzb", "KEYa1B2c3D4e5"),
-    ("URL https://idx.example/get?r=KEYa1B2c3D4e5 redirected to "
-     "https://cdn.example/x/KEYz9Y8x7W6v5/get.nzb", "KEYz9Y8x7W6v5"),
-    ("Deleting URL idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
-    ("Deleting active URL idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
-    ("Cancelling hanging url download idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
-    ("Queue idx.example/rss/KEYa1B2c3D4e5/get.nzb", "KEYa1B2c3D4e5"),
-    ("Deleting https://idx.example/rss/KEYa1B2c3D4e5/get.nzb from feed history", "KEYa1B2c3D4e5"),
-    ("Web-Server: 404 Not Found, Resource: /hunter:KEYa1B2c3D4e5/jsonrpc", "KEYa1B2c3D4e5"),
-    ("Web-Server: 404 Not Found, Resource: /x?r=KEYa1B2c3D4e5", "KEYa1B2c3D4e5"),
+     f"URL: https://idx.example/get?apikey={K1}", f"{K1}"),
+    (f"URL https://idx.example/get?r={K1} redirected to "
+     f"https://cdn.example/x/{K2}/get.nzb", f"{K1}"),
+    (f"URL https://idx.example/get?r={K1} redirected to "
+     f"https://cdn.example/x/{K2}/get.nzb", f"{K2}"),
+    (f"Deleting URL idx.example/rss/{K1}/get.nzb", f"{K1}"),
+    (f"Deleting active URL idx.example/rss/{K1}/get.nzb", f"{K1}"),
+    (f"Cancelling hanging url download idx.example/rss/{K1}/get.nzb", f"{K1}"),
+    (f"Queue idx.example/rss/{K1}/get.nzb", f"{K1}"),
+    (f"Deleting https://idx.example/rss/{K1}/get.nzb from feed history", f"{K1}"),
+    (f"Web-Server: 404 Not Found, Resource: /hunter:{K1}/jsonrpc", f"{K1}"),
+    (f"Web-Server: 404 Not Found, Resource: /x?r={K1}", f"{K1}"),
 ]  # fmt: skip
 
 
@@ -936,7 +938,6 @@ async def test_a_link_in_a_log_sentence_keeps_the_host_at_most_whatever_its_form
     assert "apikey=" not in dumped(output)
 
 
-K1, K2 = "KEYa1B2c3D4e5", "KEYz9Y8x7W6v5"
 LINK_FORMS = [
     f"idx.example.com/rss/{K1}/get.nzb",
     f"https://idx.example.com/rss/{K1}/get.nzb",
@@ -1022,6 +1023,11 @@ ORDINARY = [
     "Release Show.Name.S01E01-GRP/Show.Name.S01E01.mkv",
     "Warning: low disk 1024 MiB/s",
     "Finished at 12:30/13:00",
+    "Extracting Some.Movie/ep.mkv",
+    "Extracting Some.Movie/ep.part01.rar done",
+    "Repairing Some.Movie/ep.vol01+02.par2",
+    "Folder indexer/rss/get is empty",
+    "Moved Show/Season.01/ep.nfo",
 ]
 
 
@@ -1033,6 +1039,103 @@ async def test_an_ordinary_log_line_is_not_changed_by_the_cut_of_links(sentence:
     )
     (message,) = output.items
     assert sentence in (message.text or "")
+
+
+PK = "PASSKEYr0123abcdEFg7"
+ONE_WORD = [
+    f"indexer/rss/{PK}/get.nzb",
+    f"indexer/api?apikey={PK}",
+    f"indexer/api?t=get&r={PK}",
+    f"indexer\\rss\\{PK}\\get.nzb",
+    f"indexer%2Frss%2F{PK}%2Fget.nzb",
+    f"indexer%2frss%2f{PK}",
+    f"indexer;rss;{PK}",
+    f"idx.example.com./rss/{PK}/get.nzb",
+    f"http://[2001:db8::1]/rss/{PK}/get.nzb",
+    f"[2001:db8::1]/rss/{PK}",
+    f"(indexer/rss/{PK}/get.nzb)",
+    f'"indexer/rss/{PK}"',
+    f"nas.local/dl/{PK}",
+]
+
+
+@pytest.mark.parametrize("link", ONE_WORD)
+async def test_a_key_in_a_link_whose_host_is_one_word_is_hidden_and_the_folders_stay(
+    link: str,
+) -> None:
+    sentence = f"Gizmo exploded while frobnicating {link} twice"
+    output = await run("nzbget_messages", results={"log": [line(1, "ERROR", sentence)]})
+    shown = dumped(output)
+    assert PK not in shown
+    assert "frobnicating" in shown
+    if link.lstrip('("').startswith("indexer") and "?" not in link:
+        assert "rss" in shown
+
+
+async def test_the_sentence_too_many_redirects_gives_no_key() -> None:
+    sentence = f"Too many redirects for indexer/rss/{PK}/get.nzb"
+    output = await run("nzbget_messages", results={"log": [line(1, "ERROR", sentence)]})
+    (message,) = output.items
+    assert PK not in dumped(output)
+    assert "Too many redirects for indexer" in (message.text or "")
+
+
+@pytest.mark.parametrize("word", ["indexer/rss/{}/get.nzb", "indexer/api?apikey={}", "x;{}"])
+async def test_a_key_hidden_from_a_word_is_hidden_in_a_line_with_no_link_in_any_case(
+    word: str,
+) -> None:
+    quiet = "swordfishpasskey9z"  # no shape of a key is in it: only its being declared hides it
+    log = [
+        line(1, "ERROR", f"Gizmo exploded while frobnicating {word.format(quiet)} twice"),
+        line(2, "WARNING", f"Later {quiet} again, and {quiet.upper()}"),
+    ]
+    output = await run("nzbget_messages", results={"log": log})
+    shown = dumped(output).lower()
+    assert quiet not in shown
+    assert "Later" in dumped(output)
+
+
+async def test_a_key_in_a_link_is_hidden_in_a_line_with_no_link_in_any_case() -> None:
+    """The key reads as words, so no shape of a key hides it: only its being declared does."""
+    quiet = "hunterhunterhunter99"
+    log = [
+        line(1, "ERROR", f"Gizmo exploded while frobnicating idx.example.com/rss/{quiet}/get.nzb"),
+        line(2, "WARNING", f"Later {quiet} again, and {quiet.upper()}, and {quiet.title()}"),
+    ]
+    output = await run("nzbget_messages", results={"log": log})
+    assert quiet not in dumped(output).lower()
+    assert "Later" in dumped(output)
+
+
+@pytest.mark.parametrize(
+    ("link", "left"),
+    [
+        ("(idx.example.com/rss/KEY/get.nzb)", "(idx.example.com)"),
+        ('"idx.example.com/rss/KEY/get.nzb"', '"idx.example.com"'),
+        ("[idx.example.com/rss/KEY/get.nzb]", "[idx.example.com]"),
+        ("'idx.example.com/get?r=KEY'", "'idx.example.com'"),
+        ("idx.example.com/get?r=KEY.", "idx.example.com."),
+        ("idx.example.com/get?r=KEY,", "idx.example.com,"),
+        ("<https://idx.example.com/rss/KEY>", "<idx.example.com>"),
+    ],
+)
+def test_the_closing_brackets_and_quotes_of_a_cut_link_stay(link: str, left: str) -> None:
+    assert nz._scrub(f"see {link} now") == f"see {left} now"
+
+
+@pytest.mark.timing
+def test_the_time_to_cut_links_grows_with_the_text_not_with_its_square() -> None:
+    def cost(lines: int, unit: str) -> float:
+        texts = [unit * 1000 for _ in range(lines)]
+        start = time.perf_counter()
+        for text in texts:
+            nz._scrub(text)
+        return time.perf_counter() - start
+
+    for unit in (",", ":", "a@", "@", "a:", "-", ".", "/", "a/", "?", "%2F"):
+        small, large = cost(100, unit), cost(400, unit)
+        assert large < max(small * 8, 0.5), (unit, small, large)
+    assert cost(1000, ",") < 2.0
 
 
 async def test_a_header_on_a_cut_line_is_hidden_to_the_end() -> None:
@@ -1077,7 +1180,11 @@ async def test_a_key_that_a_sentence_gives_is_masked_in_the_other_lines_that_hol
 
 
 async def test_the_host_of_a_link_stays_and_the_rest_of_the_sentence_with_it() -> None:
-    log = [line(1, "ERROR", "URL idx.example/rss/KEYa1B2c3D4e5/get.nzb failed: Connection refused")]
+    log = [
+        line(
+            1, "ERROR", "URL idx.example/rss/KEYa1B2c3D4e5F6g7H8/get.nzb failed: Connection refused"
+        )
+    ]
     output = await run("nzbget_messages", results={"log": log})
     (message,) = output.items
     assert message.text is not None

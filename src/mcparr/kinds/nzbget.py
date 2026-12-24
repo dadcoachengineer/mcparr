@@ -1004,6 +1004,7 @@ _LINK_SENTENCES: Final = tuple(
         r"URL is not valid: (.*)",
         r"Unsupported protocol in URL: (.*)",
         r"\bURL: (.*)",
+        r"\bToo many redirects for (\S+)",
     )
 )
 _WEB_RESOURCE: Final = re.compile(r"(Web-Server: [^\r\n]*?, Resource: ).*", re.DOTALL)
@@ -1011,51 +1012,143 @@ _SCHEME: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 _PLAIN_HOST: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}(?::\d{1,5})?$")
 
 
-# A word that is a host followed by ``/`` or ``?``, in any sentence: with or without a scheme, a
-# port, a user name and password before the host, in quotes or brackets. It is cut to the host, and
-# what follows it up to the next white space, and past that while ``key=value`` words go on. A path
-# starts with ``/`` or a drive letter and is never one (the match is not preceded by a word
-# character, a dot, a slash or an ``@``), and without a scheme or a user name the host must be a
-# dotted name ending in letters, an address of four numbers, or carry a port, so that
-# ``2026/12/24``, ``1/2``, ``MB/s`` and a release name such as ``Show.S01E01.1080p/file.mkv`` stay.
-_WORD_LINK: Final = re.compile(
-    r"(?<![\w./\\@-])"
+# Links in a log line, whatever the sentence (a list of sentences keeps missing one). The line is
+# read word by word, so that the time grows with its length, and each word in two ways.
+#
+# A word that is a host followed by ``/`` or ``?`` (with or without a scheme, a port, a user name
+# and password before the host, in quotes or brackets) is cut to the host, together with what
+# follows it up to the next white space and past that while ``key=value`` words go on. A path
+# starts with ``/``, ``\\``, ``~``, ``.`` or a drive letter and is never one, and without a scheme
+# or a user name the host must be a dotted name ending in letters, an address of four numbers, or
+# carry a port with a letter in the host, so that ``2026/12/24``, ``1/2``, ``MB/s``, ``22:00/06:00``
+# and a release name such as ``Show.S01E01.1080p/file.mkv`` stay. One with a single ``/`` and no
+# ``?`` that ends in a media, archive or repair file's ending (``Some.Movie/ep.mkv``) stays too.
+#
+# Any other word with a slash (also ``\\``, ``%2F``, ``;``) or a ``?`` and a query is not known for
+# a link, since a host of one word cannot be told from a folder (``indexer/rss/KEY/get.nzb``): it
+# keeps its folder and release names, loses everything from its first ``?`` and loses each part
+# between slashes that has the form of a key (:func:`_is_key`). What is hidden is declared.
+_WORD_START: Final = re.compile(
     r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)?"
     r"(?P<user>[^\s/@?#\"'<>()\[\]{}]+@)?"
     r"(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)"
     r"(?P<port>:\d{1,5})?"
     r"(?=[/?])"
-    r"(?P<tail>\S*(?:\s+[A-Za-z0-9_.-]{1,64}=\S*)*)"
 )
+_LEAD: Final = re.compile(r"[\"'(<\[{,;:=]*")
 _DOTTED_HOST: Final = re.compile(r"^(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}$|^\d{1,3}(?:\.\d{1,3}){3}$")
 _CLOSERS: Final = re.compile(r"[\"')\]>}.,;:]+$")
+_KEY_VALUE: Final = re.compile(r"[A-Za-z0-9_.-]{1,64}=\S*")
+_FILE_ENDING: Final = re.compile(
+    r"\.(?:mkv|mp4|m4v|avi|mov|wmv|ts|srt|sub|idx|ass|rar|r\d\d|zip|7z|par2|nfo|jpg|png|mp3|flac)"
+    r"[\"')\]>}.,;:]*$",
+    re.IGNORECASE,
+)
+_SEPARATORS: Final = re.compile(r"(/|\\|;|%2[Ff]|%5[Cc])")
+_PATH_START: Final = re.compile(r"^(?:[/\\~.]|[A-Za-z]:[/\\])")
+_QUERY: Final = re.compile(r"\?(?=[^\s.,;:!?)\]}'\"])")
+_RUN: Final = re.compile(r"[A-Za-z0-9]{16,}")
+_WORD_PARTS: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_VOWELS: Final = frozenset("aeiou")
+KEY_LENGTH: Final = 16
 
 
-def _is_link_word(found: re.Match[str]) -> bool:
+def _is_key(part: str) -> bool:
+    """Whether ``part`` has the form of a key: letters and digits alone, 16 or more, that are
+    neither a number nor words. A small stand-in for the check of the links module of #444 (use
+    that one once it is merged): each piece of letters of it must read as a word (vowels in one of
+    four letters, no run of more than three consonants), a piece of digits has up to 8, and a
+    capitals-only piece is an acronym of 3 to 5."""
+    if len(part) < KEY_LENGTH or not part.isalnum() or not part.isascii() or part.isdigit():
+        return False
+    for piece in _WORD_PARTS.findall(part):
+        if piece.isdigit():
+            if len(piece) > 8:
+                return True
+            continue
+        if piece.isupper() and 3 <= len(piece) <= 5:
+            continue
+        lower = piece.lower()
+        if len(lower) < 3 or sum(c in _VOWELS for c in lower) * 4 < len(lower):
+            return True
+        consonants = 0
+        for char in lower:
+            consonants = 0 if char in _VOWELS else consonants + 1
+            if consonants > 3:
+                return True
+    return False
+
+
+def _is_link_word(found: re.Match[str], core: str) -> bool:
     if found.group("scheme") or found.group("user"):
         return True
     if found.group("port"):  # ``22:00/06:00`` is two times, not a host and its port
         return re.search(r"[A-Za-z]", found.group("host")) is not None
-    return _DOTTED_HOST.match(found.group("host")) is not None
+    if _DOTTED_HOST.match(found.group("host")) is None:
+        return False
+    rest = core[found.end() :]
+    return not (
+        rest.count("/") == 1
+        and "?" not in rest
+        and _FILE_ENDING.search(rest) is not None
+        and not _is_key(rest.strip("/").rsplit(".", 1)[0])
+    )
 
 
-def _cut_link_word(found: re.Match[str]) -> str:
-    if not _is_link_word(found):
-        return found.group(0)
-    first = found.group("tail").split(None, 1)[0] if found.group("tail") else ""
-    closers = _CLOSERS.search(first)
-    return f"{found.group('host')}{found.group('port') or ''}{closers.group(0) if closers else ''}"
+def _loose(core: str, keys: list[str]) -> str | None:
+    """``core`` without its query and its key-like parts, or None if it needs neither."""
+    if _PATH_START.match(core) or "[REDACTED" in core:
+        return None
+    changed = False
+    query = _QUERY.search(core)
+    if query is not None:
+        core, changed = core[: query.start()], True
+    pieces = _SEPARATORS.split(core)
+    for index in range(0, len(pieces), 2):
+        part = pieces[index]
+        inner = part.strip("\"'()[]<>{},:=")
+        if inner and _is_key(inner):
+            keys.append(inner)
+            pieces[index] = part.replace(inner, REDACTED)
+            changed = True
+    return "".join(pieces) if changed else None
 
 
-def _link_words(value: str) -> list[str]:
-    """The links of ``value`` as words of :data:`_WORD_LINK`, whole, for declaring their keys."""
-    words = []
-    for found in _WORD_LINK.finditer(value):
-        if _is_link_word(found):
-            first = found.group("tail").split(None, 1)[0] if found.group("tail") else ""
+def _walk(line: str) -> tuple[str, list[str], list[str]]:
+    """``line`` with its links cut (see above), the links it held as URLs and the keys it hid
+    from words that are not known for links."""
+    out: list[str] = []
+    urls: list[str] = []
+    keys: list[str] = []
+    words = list(re.finditer(r"\S+", line))
+    pos = i = 0
+    while i < len(words):
+        word = words[i].group(0)
+        lead = _LEAD.match(word)
+        start = lead.end() if lead else 0
+        core = word[start:]
+        found = _WORD_START.match(core)
+        replacement: str | None = None
+        used = 1
+        if found is not None and _is_link_word(found, core):
+            closers = _CLOSERS.search(core)
+            replacement = (
+                f"{found.group('host')}{found.group('port') or ''}"
+                f"{closers.group(0) if closers else ''}"
+            )
             body = f"{found.group('user') or ''}{found.group('host')}{found.group('port') or ''}"
-            words.append(f"{found.group('scheme') or 'https://'}{body}{first}")
-    return words
+            urls.append(f"{found.group('scheme') or 'https://'}{body}{core[found.end() :]}")
+            while i + used < len(words) and _KEY_VALUE.fullmatch(words[i + used].group(0)):
+                used += 1
+        else:
+            replacement = _loose(core, keys)
+        if replacement is not None:
+            out.append(line[pos : words[i].start()])
+            out.append(word[:start] + replacement)
+            pos = words[i + used - 1].end()
+        i += used
+    out.append(line[pos:])
+    return "".join(out), urls, keys
 
 
 def _host_only(link: str) -> str:
@@ -1071,7 +1164,7 @@ def _links(value: str) -> list[str]:
     """What the sentences of :data:`_LINK_SENTENCES` hold, whole."""
     return [
         *(m.group(1) for rx in _LINK_SENTENCES for m in rx.finditer(value)),
-        *_link_words(value),
+        *_walk(value)[1],
     ]
 
 
@@ -1196,7 +1289,7 @@ def _scrub(value: str) -> str:
     out = _login_line(value)
     out = _REQUEST_FROM.sub(_request_name, out)
     out = _WEB_RESOURCE.sub(lambda m: f"{m.group(1)}{REDACTED}", out)
-    out = _WORD_LINK.sub(_cut_link_word, out)
+    out = _walk(out)[0]
     for rx in _LINK_SENTENCES:
         out = rx.sub(lambda m: _replace_group(m, _host_only(m.group(1))), out)
     return _RUNS_ON.sub(_hide_host, out)
@@ -1231,6 +1324,9 @@ def _project_messages(
         for link in _links(value):
             if len(links) < MAX_URLS:
                 links[link if _SCHEME.match(link) else f"https://{link}"] = None
+        for key in _walk(value)[2]:
+            if (lit := _literal(key, masker.Category.CREDENTIAL)) is not None:
+                names.append(lit)
         value = _scrub(value)
         for host in (*_HOST_IN_PARENS.findall(value), *_HOST_AFTER_WORDS.findall(value)):
             names.extend(host_literals(host))
