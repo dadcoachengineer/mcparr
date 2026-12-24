@@ -167,11 +167,13 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
     assert allowed_for(STACK_FIND, KINDS) == {
         kind: frozenset(names) for kind, names in STACK_FIND.reads
     }
-    # stack_health still probes every kind and reads nothing else.
+    # stack_health probes every kind and, for an app with a list of its own warnings (#450), reads
+    # that list; nothing else.
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     health = registry.tools["stack_health"]
     assert allowed_for(health, KINDS) == {
-        name: frozenset(kind.probe_requests) for name, kind in KINDS.items()
+        name: frozenset(kind.probe_requests) | frozenset(kind.warning_requests)
+        for name, kind in KINDS.items()
     }
     assert "stack_find" in registry.names
 

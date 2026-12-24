@@ -5,6 +5,30 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_health` says what an app reports about itself
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
+  answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
+  now adds how many warnings and errors the app reports, the first five shortened, and the tool
+  that shows all of them, and its first line no longer reads as if all were well. `state` still
+  means whether MCParr can read the app. Each such app gets one more request, for the results of
+  its last health checks, at the same time as its status request; the Test button sends no more
+  than before. An app whose list can't be read keeps its state, and the answer says its warnings
+  were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
+  the defaults mask it and also where the app's own setting hides more, and never shows more than
+  either. The list has 3 seconds once the status request has answered.
+- **What MCParr tells an assistant when it connects now points to the right tool:** for "is
+  everything fine?" or "why is this red?" it says to start with `stack_health` (when listed) and use
+  the tools it names, says what `stack_find` is for, what `[REDACTED]` and its numbered forms mean
+  and where a number is looked up, and that a tool that isn't listed is switched off or its app
+  isn't set up. The first 512 characters hold the read-only rule, the fence and `stack_health`.
+- **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
+  Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
+  it red?", "did the nightly job run?"): descriptions only.
+- **`kuma_status` says what a down push monitor means
+  ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
+  problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
+  says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
+  tools, which hold the cause. A group is down because a monitor in it is.
 - **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
   outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
   `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,

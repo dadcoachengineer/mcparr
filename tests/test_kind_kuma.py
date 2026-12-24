@@ -756,3 +756,30 @@ def test_a_host_label_is_declared_without_its_port_or_when_it_names_a_machine(
 ) -> None:
     assert {lit.value for lit in host_literals(host)} == declared
     assert all(lit.category is Category.ADDRESS for lit in host_literals(host))
+
+
+# --- a push monitor that is down (#452) -----------------------------------------------------------
+
+
+async def test_a_down_push_monitor_is_said_to_have_two_possible_causes_once() -> None:
+    first = labels("Disk job", "push", monitor_id=5)
+    second = labels("Arr job", "push", monitor_id=6)
+    body = metrics(f"monitor_status{first} 0", f"monitor_status{second} 0")
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert output.text().count(km.PUSH_DOWN_NOTE) == 1
+    assert "reported a problem or when it stopped reporting" in km.PUSH_DOWN_NOTE
+    assert "apps' own tools" in km.PUSH_DOWN_NOTE
+
+
+@pytest.mark.parametrize("body", [FULL, metrics(f"monitor_status{WAIT} 1")])
+async def test_no_note_without_a_down_push_monitor(body: bytes) -> None:
+    # Storage in FULL is down, but it is a ping monitor; Backups is a push monitor that is up.
+    output, _ = await call(KUMA, "kuma_status", {METRICS: body})
+    assert km.PUSH_DOWN_NOTE not in output.text()
+    assert output.model_dump()["note"] is None
+
+
+def test_the_description_says_what_a_down_push_monitor_and_a_group_mean() -> None:
+    description = KUMA.tools[0].description
+    assert "reported a problem or stopped reporting" in description
+    assert "group is down because a monitor in it is" in description
