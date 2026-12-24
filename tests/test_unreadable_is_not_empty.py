@@ -11,17 +11,24 @@ import itertools
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import markers_service as ms
 import pytest
-from kind_harness import FakeContext, call, tool
+import test_kind_npm as npm_tests
+import test_kind_npm_use as use_tests
+import test_kind_tdarr as tdarr
+from deluge_server import session_cookie
+from kind_harness import LOGIN_OK, FakeContext, call, tool
 from pydantic import BaseModel, ValidationError
 
 from mcparr import download_code, left_out
 from mcparr.kinds import KINDS
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.common import records
+from mcparr.kinds.npm import NPM
+from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
@@ -32,39 +39,52 @@ from mcparr.tools.registry import ToolError, ToolOutput, ToolSpec, UnexpectedAns
 pytestmark = pytest.mark.anyio
 
 REFUSAL = "not in the expected shape"
-# A tool of these is stopped before it reads the list: the app's login (a session this test does
-# not make), a container its administrator did not allow, an answer that is no JSON at all.
+# A tool of these is stopped before it reads a list: a container its administrator did not allow,
+# an answer that is no JSON at all (Prometheus text, Threadfin's page).
 NOT_REACHED = (
-    "unexpected login answer",
     "may not be read",
     "is not Prometheus metrics",
     "is not Threadfin's",
 )
+NPM_TOKEN = "fake-header.fake-payload.fake-signature"
 ODD_ROWS = [1, "two", None, {"records": 3}]
+# A page in the form of the arrs' (``records``), none of whose records is an object.
+ODD_PAGE: dict[str, Any] = {"records": [1, "two", None], "totalRecords": 3}
 WRONG_FORM: dict[str, Any] = {"records": "not a list", "data": 5, "items": {"a": 1}}
 
 
-def GOOD_LOGIN(request: httpx.Request) -> httpx.Response:
-    """A login every kind takes: the session as a cookie, and as the token of a JSON answer."""
-    return httpx.Response(
-        200,
-        json={"result": True, "token": "fake-token-0000", "expires": "2099-01-01T00:00:00.000Z"},
-        headers=[
-            ("set-cookie", "SID=fake-session-0000; HttpOnly"),
-            ("set-cookie", "_session_id=fake-session-0000; HttpOnly"),
-        ],
-    )
+def logging_in(request: httpx.Request) -> httpx.Response | None:
+    """The login an app takes, in its own form (Deluge's ``auth.login`` call, NPM's token), or
+    None where the request is not a login."""
+    try:
+        body = json.loads(request.content) if request.content else None
+    except ValueError:
+        body = None
+    if isinstance(body, dict) and body.get("method") == "auth.login":
+        return httpx.Response(
+            200,
+            json={"id": body["id"], "result": True, "error": None},
+            headers={"set-cookie": f"_session_id={session_cookie(1)}; Path=/"},
+        )
+    if request.method == "POST" and request.url.path == "/api/tokens":
+        return httpx.Response(200, json={"token": NPM_TOKEN, "expires": "2099-01-01T00:00:00.000Z"})
+    if request.url.path == "/api/v2/auth/login":  # qBittorrent
+        return LOGIN_OK(request)
+    return None
 
 
 class Everything(dict[str, Any]):
-    """Answers every path of the app with ``body``, but the login with a good answer."""
+    """Answers every path of the app with ``body``, but a login with one the app takes."""
 
-    def __init__(self, body: object, login: str | None) -> None:
+    def __init__(self, body: object) -> None:
         super().__init__()
-        self.body, self.login = body, login
+        self.body = body
 
     def get(self, key: str, default: Any = None) -> Any:
-        return GOOD_LOGIN if key == self.login else self.body
+        def answer(request: httpx.Request) -> httpx.Response:
+            return logging_in(request) or httpx.Response(200, json=self.body)
+
+        return answer
 
 
 def cases() -> Iterator[Any]:
@@ -107,18 +127,12 @@ def arguments_of(spec: ToolSpec) -> list[BaseModel]:
     return found
 
 
-def login_path(kind: ServiceKind) -> str | None:
-    if kind.login is None or kind.request_list is None:
-        return None
-    return next(r for r in kind.request_list.rules if r.name == kind.login.rule).path
-
-
 async def run(
     kind: ServiceKind, spec: ToolSpec, parsed: BaseModel, body: object
 ) -> tuple[Any, int] | str:
     """What the tool gave for ``body`` and how many rows it said it left out; or, as a text, the
     reason it refused."""
-    context = FakeContext(kind, tool(kind, spec.name), Everything(body, login_path(kind)))
+    context = FakeContext(kind, tool(kind, spec.name), Everything(body))
     with download_code.deriving(bytes(range(32))), left_out.counting() as count:
         try:
             return await spec.run(context, parsed), count.rows
@@ -133,7 +147,9 @@ def lists_of(output: Any, spec: ToolSpec) -> list[list[Any]]:
 
 
 @pytest.mark.parametrize(("kind", "spec"), list(cases()))
-@pytest.mark.parametrize("body", [ODD_ROWS, WRONG_FORM], ids=["odd rows", "wrong form"])
+@pytest.mark.parametrize(
+    "body", [ODD_ROWS, WRONG_FORM, ODD_PAGE], ids=["odd rows", "wrong form", "odd page"]
+)
 async def test_a_tool_refuses_an_answer_it_cannot_read_or_shows_no_empty_list(
     kind: ServiceKind, spec: ToolSpec, body: object
 ) -> None:
@@ -238,6 +254,113 @@ async def test_the_result_a_client_gets_says_how_many_rows_were_left_out(tmp_pat
     service = make(tmp_path)
     plain = await ms.call(service, ms.Case(texts=["a"]), http=False)
     assert "Left out" not in ms.text_of(plain)
+    assert plain.structured_content is not None
+    assert "left_out" not in plain.structured_content
     result = await ms.call(service, ms.Case(texts=["a"], left_out=2), http=False)
     assert ms.text_of(result).startswith("Left out: 2 rows of the app's answer could not be read")
     assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["left_out"] == 2
+
+
+# --- each rule that could be taken out unnoticed -----------------------------------------------
+
+
+def test_a_page_of_records_none_of_which_is_an_object_is_refused_and_odd_ones_are_counted() -> None:
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        records(ODD_PAGE, "sonarr", "main")
+    with left_out.counting() as count:
+        rows, total = records({"records": [{"id": 1}, 2, "x"], "totalRecords": 9}, "sonarr", "tv")
+    assert (rows, total, count.rows) == ([{"id": 1}], 9, 2)
+    with left_out.counting() as count:
+        assert records({"records": [], "totalRecords": 0}, "sonarr", "tv") == ([], 0)
+    assert count.rows == 0
+
+
+async def test_storage_rows_need_a_path() -> None:
+    disks = "/api/v3/diskspace"
+    folders = "/api/v3/rootfolder"
+    good = {"path": "/", "totalSpace": 100, "freeSpace": 40}
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        await call(SONARR, "sonarr_storage", {disks: ODD_ROWS, folders: []})
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        await call(SONARR, "sonarr_storage", {disks: [good], folders: [1, {"x": 1}]})
+    output, rows = await counted(SONARR, "sonarr_storage", {disks: [good, 7], folders: []})
+    assert len(output.model_dump()["disks"]) == 1
+    assert rows == 1
+
+
+async def test_prowlarr_indexers_need_an_id() -> None:
+    answers: dict[str, Any] = {"/api/v1/indexerstatus": []}
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        await call(PROWLARR, "prowlarr_indexers", {**answers, "/api/v1/indexer": ODD_ROWS})
+    one = {"id": 3, "name": "Example", "enable": True, "priority": 25}
+    listed = {**answers, "/api/v1/indexer": [one, "x"]}
+    output, rows = await counted(PROWLARR, "prowlarr_indexers", listed)
+    assert len(output.model_dump()["items"]) == 1
+    assert rows == 1
+
+
+async def test_nginx_proxy_manager_lists_need_an_id() -> None:
+    for tool_name, path in (
+        ("npm_proxy_hosts", npm_tests.HOSTS),
+        ("npm_access_lists", npm_tests.LISTS),
+    ):
+        answers = npm_tests.answers(**{path: ODD_ROWS})
+        with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+            await call(NPM, tool_name, answers, credentials=npm_tests.CREDENTIALS)
+    one = npm_tests.PROXY_HOSTS[0]
+    with left_out.counting() as count:
+        output, _ = await call(
+            NPM,
+            "npm_proxy_hosts",
+            npm_tests.answers(**{npm_tests.HOSTS: [one, 5, {"x": 1}]}),
+            credentials=npm_tests.CREDENTIALS,
+        )
+    assert len(output.model_dump()["hosts"]) == 1
+    assert count.rows == 2
+
+
+async def test_nginx_proxy_manager_certificates_count_what_is_not_a_row() -> None:
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        await call(
+            NPM,
+            "npm_certificates",
+            npm_tests.answers(**{npm_tests.CERTS: ODD_ROWS}),
+            credentials=npm_tests.CREDENTIALS,
+        )
+    with left_out.counting() as count:
+        await call(
+            NPM,
+            "npm_certificates",
+            npm_tests.answers(**{npm_tests.CERTS: [use_tests.cert(1), "x", None]}),
+            credentials=npm_tests.CREDENTIALS,
+        )
+    assert count.rows == 2
+
+
+async def test_deluge_torrents_need_members_that_are_torrents() -> None:
+    from mcparr.kinds.deluge import _cut
+
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        _cut({"a" * 40: 1, "b" * 40: {"records": 3}}, "main")
+    with left_out.counting() as count:
+        kept = _cut({"a" * 40: {"name": "n", "time_added": 5}, "b" * 40: 7}, "main")
+    assert len(kept) == 1
+    assert count.rows == 1
+    assert _cut({}, "main") == []
+
+
+async def test_tdarr_report_names_in_no_form_are_refused_and_odd_ones_counted() -> None:
+    tdarr_job = {"footprint_id": "fp-show-2"}
+    with pytest.raises(UnexpectedAnswer, match="not in the expected shape"):
+        await call(TDARR, "tdarr_job", tdarr.failed_answers(**{tdarr.REPORTS: ODD_ROWS}), tdarr_job)
+    names = [*cast("list[Any]", tdarr.REPORT_NAMES["fp-show-2"]), 5, None]
+    with left_out.counting() as count:
+        await call(TDARR, "tdarr_job", tdarr.failed_answers(**{tdarr.REPORTS: names}), tdarr_job)
+    assert count.rows >= 3  # the two odd ones, and the names that are not in Tdarr's form
+    with left_out.counting() as count:
+        output, _ = await call(
+            TDARR, "tdarr_job", tdarr.failed_answers(**{tdarr.REPORTS: []}), tdarr_job
+        )
+    assert (output.model_dump()["jobs"], count.rows) == ([], 0)

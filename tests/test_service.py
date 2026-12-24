@@ -861,7 +861,8 @@ async def test_stack_health_returns_with_a_held_word_of_its_field_names(setup: S
         result = await c.call_tool("stack_health", {})
     assert not result.is_error
     assert isinstance(result.structured_content, dict)
-    assert set(result.structured_content) == set(StackHealth.model_fields)
+    # ``left_out`` is in a result only where rows were left out (#540).
+    assert set(result.structured_content) == set(StackHealth.model_fields) - {"left_out"}
 
 
 class Inner(BaseModel):

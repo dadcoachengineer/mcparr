@@ -14,7 +14,7 @@ heading to the next, as the notes of that version's GitHub Release.
   the result begins with a line saying how many. A list the app sends empty is still empty.
   `qbittorrent_transfer`, `seerr_request_counts` and `tdarr_nodes` refuse an object that lacks what
   the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
-  the same rule, and a test gives every tool of every kind these answers, so a new tool is held to
+  the same rule, and `left_out` in the structured result says how many rows were left out. A test gives every tool of every kind these answers, so a new tool is held to
   it too.
 ||||||| 25b2cd2c
 - **Why a download does not move, in one set of words

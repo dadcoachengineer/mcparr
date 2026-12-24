@@ -167,6 +167,31 @@ SABnzbd's `queued_jobs` in `sabnzbd_transfer` is `noofslots_total`: it does not 
 or jobs being checked (`NzbQueue.queue_info`, read in 3.7.2, 4.5.3 and 5.2.0), so it can be smaller
 than the `total` of `sabnzbd_queue`, which counts every job.
 
+## An answer MCParr can't read is not an empty list (#540)
+
+A tool that reads a list of rows keeps the rows it can read. A row is readable when it is an
+object that holds a key every row of that app has. A row that isn't is left out, and the result
+says how many: a line before the result (`Left out: 2 rows ...`), and `left_out` in the structured
+result, absent when nothing was left out. `total` and `returned` count the readable rows only.
+A list with no readable row is refused as "not in the expected shape", never shown as an empty
+list. A list the app sends empty is an empty list. An object that should hold a count or a status
+(`qbittorrent_transfer`, `seerr_request_counts`, `tdarr_nodes`) is refused when it lacks every key
+the app always sends. The keys, any one of which makes a row readable (read in the apps' public
+source, and in Docker's API document, for facts only):
+
+| App | Rows | Keys |
+|---|---|---|
+| Sonarr, Radarr, Lidarr | calendar, library, queue and history pages, albums | `id`, `title` (Lidarr artists `artistName`); every resource is a `RestResource` with `id`; storage rows `path` |
+| Prowlarr | indexers | `id` (a `ProviderResource`, so a `RestResource`) |
+| qBittorrent | torrents; transfer | `hash`, `name`; `connection_status`, `dl_info_speed`, `up_info_speed` |
+| Seerr | request counts; library entries | `total`, `movie`, `tv`, `pending`, `approved`, and others; `id`, `title` |
+| Nginx Proxy Manager | hosts, access lists, certificates | `id` (required in each of its schema objects) |
+| Docker | containers | `Id`, `Names`, `Image`, `State` (`ContainerSummary`) |
+| autobrr | networks, filters | `id`, `name` |
+| Emby, Jellyfin | items, sessions, libraries, tasks, history | `Id`, `Name`, `ItemId`, `Type`, `Date`, `UserName`, `Client` |
+| Tdarr | nodes, libraries, report names | `_id`, `nodeName`; `_id`; a name in Tdarr's own form (closed source: confirmed on a running app) |
+| Deluge | torrents | the keys MCParr asks Deluge for |
+
 ## Services read from files
 
 qbit_manage, Kometa, Recyclarr, OpenAudible and Calibre-Web's ingest folder are read from a mount, not
