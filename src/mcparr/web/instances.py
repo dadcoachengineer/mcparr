@@ -81,8 +81,8 @@ from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
 from mcparr.safety import markers
-from mcparr.safety.masker import mask_for_log
-from mcparr.safety.redact import HeldSecrets, process_held
+from mcparr.safety.masker import mask_for_log, mask_text_found
+from mcparr.safety.redact import HeldSecrets, holding, process_held
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, run_probe
 
@@ -400,24 +400,36 @@ def is_confirmed(instance: Instance, db: Database) -> bool:
     )
 
 
-def _without_stored_secrets(text: str, typed: Iterable[str] = ()) -> str:
-    """``text`` with each stored password or key hidden, and each value ``typed`` in the form it
-    came with. A held user name is left: it is not secret, and an operator may well name an
-    instance after the account."""
+def holds_a_credential(text: str, typed: Iterable[str] = ()) -> bool:
+    """Whether the masker finds a stored password or key in ``text``, in any form it reads (case,
+    HTML references, a JSON escape, percent encoding), or a value ``typed`` in the form it came
+    with. It is the masker the pages use, asked with the credentials only: a held user name or an
+    address is hidden by the pages as before, but is no reason to refuse a name (#468)."""
     held = process_held()
     values = [*(markers.credentials_of(held) if held is not None else ()), *typed]
-    return HeldSecrets(values).scrub(text) if values else text
+    if not values:
+        return False
+    with holding(HeldSecrets(values)):
+        return mask_text_found(text)[1]
 
 
-NAME_HOLDS_VALUE: Final = "This name holds a stored password or key."
+NAME_HOLDS_VALUE: Final = (
+    "This name contains a stored password or key, so it would be hidden everywhere. "
+    "Choose another name."
+)
+NAME_HIDDEN_NOTE: Final = (
+    "The saved friendly name contains a stored password or key, so pages show it hidden. "
+    "Type another name, or leave this empty to have none."
+)
 
 
 def refuse_secret_name(draft: Draft) -> None:
     """Refuse a friendly name that holds a stored password or key, at its field, without the
-    value in the message (#468): a name is shown on every page and sent in answers."""
+    value in the message and without saying whose it is (#468): a name is shown on every page and
+    sent in answers, and what can be saved is what can be shown."""
     name = draft.entry.get("friendly_name")
     typed = [v for v in draft.new_values.values() if v]
-    if isinstance(name, str) and _without_stored_secrets(name, typed) != name:
+    if isinstance(name, str) and holds_a_credential(name, typed):
         raise InstanceError(400, NAME_HOLDS_VALUE, field="friendly_name")
 
 
@@ -436,17 +448,19 @@ def instance_labels(config: Config) -> dict[str, str]:
 
 def instance_view(instance: Instance, credentials: CredentialFile, db: Database) -> dict[str, Any]:
     stored = credentials.stored.get(instance.name, {})
+    hidden = instance.friendly_name is not None and holds_a_credential(instance.friendly_name)
     return {
         "kind": instance.kind,
         "app": app_name(instance.kind),
         "name": instance.name,
         # The operator's text as written (for the form) and as the pages show it: masked like
         # any text, so a held credential in it is hidden (#468).
+        # A name that holds a stored password (written by hand) is not given back to the form,
+        # which would save its hidden text: the field is empty and says why.
         "friendly_name": (
-            None
-            if instance.friendly_name is None
-            else _without_stored_secrets(instance.friendly_name)
+            None if instance.friendly_name is None or hidden else instance.friendly_name
         ),
+        "friendly_name_hidden": hidden,
         "label": shown_name(instance),
         "url": instance.url,
         "enabled": instance.enabled,

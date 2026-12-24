@@ -25,9 +25,10 @@ heading to the next, as the notes of that version's GitHub Release.
   there), but a tool still takes the id only. Two instances can't share one, nor use another's
   name, and names that look alike (full width letters, another case, extra spaces) count as the
   same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
-  the joiner inside an emoji such as a family. A stored password or key can't be saved in it: the
-  form refuses it at the field, without repeating it, and a `config.yaml` edited by hand shows it
-  hidden. A user name is hidden where it is part of a longer friendly name, and readable where it
+  the joiner inside an emoji such as a family. A stored password or key can't be saved in it, in
+  any case or encoding the pages would hide: the form refuses it at the field, without repeating it
+  or saying whose it is. A `config.yaml` edited by hand shows it hidden, and the form leaves the
+  field empty with a sentence. A user name is hidden where it is part of a longer friendly name, and readable where it
   is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
   (`docs/install.md`).
 - **Instances with the same login no longer hold each other up

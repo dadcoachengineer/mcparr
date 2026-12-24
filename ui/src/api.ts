@@ -348,6 +348,8 @@ export interface Instance {
   name: string;
   // What its operator calls it (#468): as written, for the form; and as a page shows it, masked.
   friendly_name?: string | null;
+  // The saved name holds a stored password or key (written by hand): the form gets none.
+  friendly_name_hidden?: boolean;
   label?: string | null;
   url: string | null;
   enabled: boolean;

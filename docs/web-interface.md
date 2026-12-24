@@ -157,8 +157,11 @@ The Instances page edits `config.yaml` and the credential file for you.
   cannot hold the marks of a fence in an assistant's answer. It has no invisible character either,
   except the joiner inside an emoji such as a family. It is not fenced, since it is the operator's
   text and not an app's.
-  A stored password or key can't be saved in it: the form refuses it at the field and doesn't repeat
-  it. In a `config.yaml` edited by hand, the page shows such a name hidden. A held user name that is
+  A stored password or key can't be saved in it, in any case or encoding the pages would hide (an
+  HTML reference, a JSON escape, `%2d`): the form refuses it at the field, with the words "This name
+  contains a stored password or key, so it would be hidden everywhere", and doesn't repeat it or say
+  whose it is. A stored user name or an address is no reason to refuse. In a `config.yaml` edited
+  by hand, the pages show such a name hidden, and the form leaves the field empty with a sentence. A held user name that is
   the whole friendly name stays readable, as an instance's name does, and one inside a longer
   friendly name is hidden. Changing it changes nothing else: not the credential, the confirmed
   address, a setting or an old Activity entry. An assistant sees it too: `stack_health` gives each
