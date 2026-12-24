@@ -5,12 +5,24 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **autobrr shows a release's file name (#384):** a name is no longer hidden as a host name if it
+  proves to be a release or an episode: it ends in the extension of a media, subtitle, archive or
+  torrent file, has a sign as a label of its own after the first (a resolution such as `1080p`, an
+  episode such as `S01E02`, a known source or codec, or a year), every label before the sign is a
+  word as a title has them (no mix of cases or of letters and digits, as a key has), and every label
+  after it is one a release has: a tag from a fixed list such as `AMZN`, `DTS-HD.MA`, `German.DL`, `REPACK`, `10bit`, an episode as `1x03` (an episode's title may stand after the episode). A two-letter tag that is also a country's domain (`NF`, `iT`) reads only as written. A site's address
+  before a name (`www.example.org.Some.Movie.2023.mkv`) is hidden with the front of the name, up to
+  the last label that is `www` or the end of an address (`com`, `net`, `org`, `to`, `me`, `cc` and
+  a few more), so `Come.to.Me.2015.1080p.WEB.mkv` reads from `.2015` on. Anything else stays hidden
+  as before: `report.mkv`, `irc.torrent`, a key with an extension, a name with no extension, and a
+  host name wherever it stands. A host name glued to a title by a dot, with none of those words,
+  reads with the title.
 - **Docker lists come in one order (#402):** `docker_containers` gives each container's ports by
   container port, protocol, then published port, and `docker_container` gives its mounts by
   destination, type, then access. Docker doesn't keep the order of either list between calls. The
-  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists. A container's name is its own name, not a link's alias
-  (`/web/db`), whichever comes first. Networks, containers and health checks were already in a
-  fixed order, and log lines keep theirs.
+  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists.
+  A container's name is its own name, not a link's alias (`/web/db`), whichever comes first.
+  Networks, containers and health checks were already in a fixed order, and log lines keep theirs.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
