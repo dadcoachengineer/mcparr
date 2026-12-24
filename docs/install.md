@@ -7,15 +7,15 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.4.4`), its minor version (`0.4`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.5.0`), its minor version (`0.5`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.4.4 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.5.0 --owner dadcoachengineer
 ```
 
-**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.3 to 0.4,
+**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.4 to 0.5,
 change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
@@ -31,11 +31,16 @@ sets `library_file` is now searched by `stack_find`, which reads each book's tit
 narrator, series, year, length and audio types from that file; remove the option to keep its
 contents unread. Release 0.4.4 changes nothing in the data directory when it opens it, and adds no
 configuration options. When a user name changes, the old one that it keeps in the credential file is
-marked as a user name, and 0.4.3 reads that entry as before. Upgrade every MCParr process that
-shares a data directory, the server and any `--stdio` process, together: an older one stores
-rejected logins that a newer one's retry can't tell apart from earlier ones, it takes no lease
-before a login, so it can log in at the same instant as a newer one, and it records no transport or
-address.
+marked as a user name, and 0.4.3 reads that entry as before. Release 0.5.0 opens the data directory
+of 0.4.4 and adds two tables for the log of masking changes and a column to the activity table,
+keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
+that has a `masking` section, or an instance of Nginx Proxy Manager or Threadfin, all new in 0.5.0,
+so before going back set the Masking page to its defaults, which takes the section out, and remove
+those instances. A copy of the data directory, made while MCParr is stopped, is the surest way back.
+Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
+together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
+ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
+records no transport or address.
 
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
@@ -49,7 +54,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.4.4 is running, but 0.4.5 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.5.0 is running, but 0.5.1 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
@@ -93,7 +98,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.4
+  ghcr.io/dadcoachengineer/mcparr:0.5
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -135,7 +140,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.4
+    image: ghcr.io/dadcoachengineer/mcparr:0.5
     restart: unless-stopped
     ports:
       - "9797:9797"

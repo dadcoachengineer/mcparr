@@ -3,294 +3,138 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.5.0
 
-- **A password in quotes that JSON wrote with escapes, or that never closes, is hidden in Activity and in errors (#386):** a call's arguments are written as JSON, where `password="x y"` becomes `password=\"x y\"`, and the passes read the backslash as the value and showed the rest. A new reading of the quote (`src/mcparr/safety/quoted_values.py`) counts the backslashes before it, so it follows a quote at any depth of JSON in JSON, a single quote, a value that ends in a backslash (`password="ab\", "token": ...` no longer takes the next key's quote), and a quote that never closes, which ends where its JSON string ends (an apostrophe in a JSON string, as in `the show's token: 'x`, no longer takes the other arguments). An apostrophe before a word of small letters (`'tis`) is no quote. Measured on 5,000 made-up calls of 2 to 5 arguments, one with a quoted secret at depth 0 to 3: the secret shows in 0 Activity texts (3,515 before), 4,543 are valid JSON (2,862 before), none that were valid are not now, and no harmless argument that was kept is lost. A text with no quote is unchanged.
-- **The shared masker is the default for every text (#333, step 8):** `stack_health`'s messages,
-  `stack_find`'s error details and a Test's logged reason no longer go through the redactor alone.
-  A held credential in a value an app reports from a fixed list (`plex_libraries`' `agent` and
-  `scanner`, a state, a codec) is hidden in any case, as in any text; before, only an exact match
-  was, and only by the result's last check, which is unchanged. What MCParr itself names (an
-  instance's name, a kind, a tool) and the ids a client passes back (`imdb_id`, Maintainerr's
-  library and media server ids) stay. A common word held as a password hides
-  that word there too: `state` `playing` with `play` held shows `[REDACTED]ing`. A kind no longer
-  has to be switched onto the masker, and the Masking page lists services by whether their results
-  hold any kind of value. OpenAudible's two checks and autobrr's passes still call the redactor:
-  they test a value or read the masker's answer, and return no text of their own.
-- **Uptime Kuma's hosts and a URL's user name are masked in names (#333, step 4g):** people put a
-  monitor's host into its name, and Kuma's metrics name the host beside it. Each monitor's host
-  label, the host of its URL and the user name of its URL are declared to the masker, so a name
-  that writes one has it masked, in any case, unless the service's `address` or `user_name` setting
-  shows it. qBittorrent does the same for the user name of a tracker URL. A host that is one plain
-  word (`plex`, `nas`, `movies`) is not declared, or every name that holds the word would be hidden,
-  nor is an IP address (the shape passes hide it, as `[REDACTED-IP]`); a user name of fewer than 3
-  characters is not declared either. On the corpora of both services the lines that change are
-  listed with their reasons in the tests.
-- **Switching a tool off or on applies when you save it (#408):** the server read `config.yaml`
-  again every 2 seconds, so for up to that long after the page said it was saved, a tool that was
-  switched off could still be called, and one switched on was not offered. The save now asks the
-  server's own reloader to apply it before the answer returns (a `--stdio` process still finds it
-  within its poll). If it can't be applied (a log of changes that can't be written, a file that
-  can't be read, or more than 8 seconds), the answer says it is saved and not yet applied, the page
-  shows that, and System says why. MCParr keeps the old setting and applies the saved one by itself
-  within a few seconds, unless the file itself is the cause (a file that is refused stays so until
-  it is changed). The answer does not wait for MCP clients.
-- **Activity and an error keep the name of a tool (#409):** a held password that is a word in a
-  tool's name (`plex` in `plex_libraries`) hid it as `[REDACTED]_libraries` in Activity's rows and
-  filter list and at the front of an error. The name of a tool MCParr has is its own constant, and
-  is now recorded and shown as it is, a tool that is switched off included. Rows already in
-  Activity stay as they were. A name that a client sent and that is no tool of MCParr's is masked
-  as before, and so is the application log. The rest of an error is masked with its separator,
-  so a held value that begins at the colon is found.
-- **A release name's codec and group is no longer hidden as a key (#383):** `Show.2160p.WEB.H265-LongExampleGr0up` showed as `Show.2160p.WEB.[REDACTED]`. A run that starts with a known codec, source or audio tag and a dash (`x265-`, `H.264-`, `WEB-`), or is the dash and group after a bracketed tag (`[x264]-Group`), now shows when the group is under 20 characters, the run stands after a dot, a space, `[` or `(`, no `=` follows it, its word has no `?` or `&`, and no credential name (`key`, `token`, `password`) comes before it. A group of 20 or more is hidden as before, so a key of 20 or more characters after a tag is hidden as it is on its own; a key of 16 to 19 shows as it does on its own. Measured on 6,500 made-up names and 480,000 random keys (hex, Base64, Base64url, base62; 16 to 128 characters; after `.`, a space, `[`, `-`, `=`, `:`, `/` and after a tag): of 4,407 names with a group of 2 to 19 characters, 423 were hidden and 4 are (those hold an address-like `3.5.1.10`); 1,820 more keys show a part, all after a tag and a dash and none with 20 or more characters in a row; 110,000 random texts through `redact()`, `text()`, `mask()` and `mask_text()`, with nothing held and with values held, differ from the code before only in release tails. Names joined with underscores (`Show_S01E01_720p_WEB_x265-Group`) stay hidden as before.
-- **autobrr shows a release's file name (#384):** a name is no longer hidden as a host name if it
-  proves to be a release or an episode: it ends in the extension of a media, subtitle, archive or
-  torrent file, has a sign as a label of its own after the first (a resolution such as `1080p`, an
-  episode such as `S01E02`, a known source or codec, or a year), every label before the sign is a
-  word as a title has them (no mix of cases or of letters and digits, as a key has), and every label
-  after it is one a release has: a tag from a fixed list such as `AMZN`, `DTS-HD.MA`, `German.DL`, `REPACK`, `10bit`, an episode as `1x03` (an episode's title may stand after the episode). A two-letter tag that is also a country's domain (`NF`, `iT`) reads only as written. A site's address
-  before a name (`www.example.org.Some.Movie.2023.mkv`) is hidden with the front of the name, up to
-  the last label that is `www` or the end of an address (`com`, `net`, `org`, `to`, `me`, `cc` and
-  a few more), so `Come.to.Me.2015.1080p.WEB.mkv` reads from `.2015` on. Anything else stays hidden
-  as before: `report.mkv`, `irc.torrent`, a key with an extension, a name with no extension, and a
-  host name wherever it stands. A host name glued to a title by a dot, with none of those words,
-  reads with the title.
-- **Docker lists come in one order (#402):** `docker_containers` gives each container's ports by
-  container port, protocol, then published port, and `docker_container` gives its mounts by
-  destination, type, then access. Docker doesn't keep the order of either list between calls. The
-  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists.
-  A container's name is its own name, not a link's alias (`/web/db`), whichever comes first.
-  Networks, containers and health checks were already in a fixed order, and log lines keep theirs.
-- **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
-  nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
-  values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
-  and the answer no longer depends on the order the values come in: for equal-length values that
-  overlap it depended on Python's hash seed. The settings for `irc_nick`, `user_name`, `address`
-  (host names in an error too) and `tracker_name` now reach autobrr. Checked on 450,000 generated
-  networks and errors (772,317 answers) against the code before, with values of one to five
-  characters that overlap: the new answers are the same under three hash seeds and hide the same or
-  more, but for 236 answers. In 198 a value is written as an escape (`\u006e`, `&#110;`, `%21`) and
-  the host name after it (`.example.net`) is shown, as it is where the value is written plainly. In
-  36 a one-character value or a digit stands beside a marker, a character the old answer showed
-  too. In 2 the old answer masked the whole error and the new one masks what it holds.
-- **Tdarr masks its text with the shared masker:** report lines, error lines, file and node names,
-  and the names Tdarr stores are masked as one text before they are cut, folders are dropped or
-  lines are counted, so no cut can leave part of a held value. A held key written as a percent
-  escape, a JSON escape or an HTML reference, and a held short word (`plex`, `movies`) as a whole
-  word in any case, now show as `[REDACTED]`. A line where a masked value runs through a path
-  separator is hidden whole, and where it is the line that holds the error or the last progress
-  record, the error is `[REDACTED]` and no frame count is given, not those of an earlier line.
-  The error line is picked from the masked report, and a line is charged to the byte budget as
-  the most of what it costs shown, without the last step, and before masking, so a report never
-  gives more lines than before. A user name held only in a folder that a returned line drops is
-  now noted (#300), and one in a line MCParr did not read is not. The step, the setting and the
-  numbers of a call are laid over each line. On the 45 corpus lines that differ, 8 hide a key
-  written in an escape, 13 a held short word, and 24 are #357 and #364
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Docker masks on the shared masker:** a held value is hidden in the forms the masker reads
-  (percent-encoded, JSON, HTML references, case, hidden characters, Base64) in container names,
-  images, networks, mounts, health output and log lines, as it is in the moved services. Checked
-  on 60,000 generated logs, health outputs and names against the code before: no held credential
-  shows in any of 24 written forms, and one character (an `&`) shows that the code before hid.
-  With nothing held the answers are the code before's, but for two things: where the cut of 500
-  characters falls in a marker, the code before showed the front of it (`[REDACTED…`) and this
-  cuts before it, and the three dots of a cut health output stay where a `password=` before them
-  hid them. With values held, a line cut at 8 KiB loses the word the cut is in, and a first line
-  of a stream that is also cut shows as one marker. A container, image, Compose or network name
-  that is a held user name shows when the service's setting shows user names (#343).
-- **A page that says what a marker stands for, and numbers for tracker and person names (#333):**
-  the web interface has a Lookup page: paste `[REDACTED-IP-3]`, or a sentence that holds one, to see
-  the value, the services whose results held it, and when and by which tool the number was first
-  given and last seen. Only a signed-in person sees it (the MCP token opens nothing there). The
-  values stay in the server's memory, at most 4,096 of a kind, and are lost at a restart; a number from
-  before it is shown as no longer known.
-  A credential, or a value that has become one, is never kept or shown. A masked tracker name now
-  reads `[REDACTED-TRACKER-1]` and a masked person's name `[REDACTED-NAME-1]` over HTTP, with the
-  same rules as the other numbered markers.
-- **A service's results and errors follow its masking settings (#333):** `address`, `email` and
-  `user_name` can be shown per service, and `file_path`, `tracker_name` (indexer names, tracker
-  hosts) and `display_name` (Plex, Tautulli and Seerr users) masked, in `config.yaml` under
-  `masking:`. A masked name is hidden in its field and wherever else the same result holds it. A
-  result from a service that shows more than its defaults opens with `Kinds shown: ...`, and
-  Activity has a column for it. With the defaults nothing changes. A credential is never shown.
-  Activity, the log and the export always hide credentials, addresses, email addresses and user
-  names, whatever a setting shows (a path in a call's own arguments reads in Activity: the
-  assistant wrote it). A path in free text is found by its shape and masked whole, spaces in its
-  names included (an absolute, drive, UNC or home path, a file URL, a quoted or percent-encoded
-  path); an address in a field an app fills from a fixed list (Plex's agent and guid, Tautulli's
-  quality profile, Bazarr's time and score) is now dropped unless addresses are shown. An entry in
-  `masking` that can't be read masks the kind (or is ignored) and is one line in the application
-  log. An older MCParr refuses a `config.yaml` that has a `masking` section (it does not know the
-  key), so take the section out before going back to an older release.
-- **Masked addresses, host names, emails and user names have numbers over HTTP:** in a service's
-  results, `[REDACTED-IP-1]` in one result and in another is the same address, and
-  `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
-  seeing it. It can also tell in which order values were first seen, and how many there were. The
-  numbers go on where they were after a restart, so a number is not given to a second value by the
-  server that uses the data folder: the database keeps the highest number of each kind, never a
-  value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log,
-  Activity and the log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
-  numbering fails, the call answers without numbers and logs one warning. Text from a service
-  that is written like a numbered marker now reads as text
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Settings, Masking page:** choose, per service, which kinds of value its results show (a change
-  applies at Save, with no password). A setting that shows more than its default says so in its
-  row, before and after saving. The page also shows the log of changes, lists what `config.yaml`
-  holds that it cannot show, and keeps entries for services and kinds this release does not know
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A log of changes to what each service shows:** each change to a service's `masking` settings
-  is one row (service, kind of value, old and new state, `web` or `file`, and when) in the
-  database and one application-log line. A hand edit, found by the server or a `--stdio` process,
-  is logged once, also when it was made while MCParr was off. A row never holds a value or text
-  from the file, and the table refuses `UPDATE` and `DELETE`. It holds at most 50,000 rows: past
-  that, the oldest rows are deleted as the newest are added, so the newest change is always
-  recorded ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Plex and Tautulli say which streams are live TV:** `plex_sessions` and `tautulli_activity`
-  give each stream a `live`, a count of live streams beside the count of all, and, for Tautulli,
-  the channel's name and call sign as outside text. When Plex does not say, `live` is null in
-  `plex_sessions`, and false in Tautulli's tools, as Tautulli writes 0 for that too. A live stream
-  has no progress. `tautulli_history` marks live plays and no longer shows one as 100% watched
-  ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)).
-- **Four rare forms of a credential are masked:** a password named in a sentence (`the password is
-  Tr0ub4dor&3xyz`), an AWS access key ID (`AKIA` and the other documented prefixes, then 16
-  capitals or digits, as a word of its own), a login whose `@` is written `%2540`, and a
-  qBittorrent cookie with an `&` after it (`QBT_SID_8080=abc123def&user=x`) showed their value.
-  Now each is `[REDACTED]` or `[REDACTED-EMAIL]`, in the same last step.
-  - The word after `password`, `passphrase`, `passcode` or `pwd` and `is`, `was`, `are`, `will
-    be`, `set to`, `reset to`, `changed to` or `updated to` (also `has been changed to`) is masked
-    when it has 8 to 128 characters, at least three of lower case, upper case, digit and other,
-    and a word with a letter and a digit or a symbol that is not last. "Password is required",
-    file names, release names, paths, URLs and addresses are as before. English only: other
-    languages have their own words and word order. A technical token of that shape (`Argon2id`,
-    `PostgreSQL16`) after one of those verbs is hidden too.
-  - A `[REDACTED]` inside a password's word counts as one character, and as long as a password has
-    to be. So the rest of the word goes too, if the whole then has the three kinds.
-  - A capital word of 20 characters with an AWS prefix is masked, whatever it is, and so is an
-    address with `%2540` after a colon (`mailto:support%2540example.com`). With the cookie goes
-    all that is glued to it, to a space, a comma or a semicolon. A login with `%2540` is also
-    masked where another pass made its host a marker.
-  ([#366](https://github.com/dadcoachengineer/mcparr/issues/366)).
-- **The end of a key after an IPv6 login is masked:** `user@2001:db8::15%40` and a key (also with
-  `%3A`) showed the end of the key, because the login read it as an interface zone up to its
-  32-character limit, or to the first `/` or `+` of a Base64 key. Now the login takes in the whole
-  word, with a port or a name glued to the key, unless that would show something that was hidden.
-  A real zone (`2001:db8::1%eth0`) is as before
-  ([#380](https://github.com/dadcoachengineer/mcparr/issues/380)).
-- **Errors, labels and Activity use the shared masker:** the error a tool returns, the tool,
-  instance and client names Activity records, and a call's arguments in Activity are masked by the
-  shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
-  credential written as an HTML reference (`&#45;`) or in another case, which showed before, is
-  masked. The place named in an invalid-arguments message no longer shows the front of a held
-  value. An error that is hidden whole keeps the tool's name
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **MCParr's own log uses the shared masker:** the console, the database rows that the Log page
-  and the export read, and records written before the settings are read. A held value a log
-  record carries in any of the forms the masker finds is masked, also in a library's record and in
-  a traceback with its causes, and a held HTML-decimal key, which showed, is hidden. Line breaks
-  stay. Every kind of value is masked, whatever a service shows, and no marker is numbered. A
-  record the masker fails on is written whole as `[REDACTED]`, one that can't be formatted is
-  written with the class of the error, and one logged while another is written waits for it. A
-  record is cut once, at 65,536 characters of its masked text or where the redactor stops reading
-  it (65,536 characters, each held value counted as a short mark), whichever comes first, and ends
-  with one `…[truncated]`; a held value or a login across that limit no longer turns the whole
-  record into `[REDACTED]`.
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A held password, key or token written in Base64 is masked:** a value of 4 or more
-  characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at
-  any byte offset, alone, in a longer run, or encoded twice) was shown. Now the whole run is
-  `[REDACTED]`, also where a length limit cuts the run, and where a cut leaves the run at the
-  edge of a text with part of a value, as docker logs are cut. A value of 4 to 7 characters is
-  found inside a longer decoded word by the masker (as in plain text), and as a whole word by
-  `redact()`. A value held only as a user name is not looked for in Base64. Not read: Base64
-  split by other characters or across lines, UTF-16, Base32, three layers
-  ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
-- **ReadMeABook, Calibre-Web, OpenAudible and qbit_manage mask their text with the shared
-  masker:** a held key written percent-encoded or as HTML character references now shows as
-  `[REDACTED]`, a held short password (`plex`) is masked in any case and inside a longer word
-  (`Plexiglass`), and a cut at the length limit no longer ends inside a marker. Nothing else
-  changes on 984 realistic cases. In every service, a text that has the same
-  header twice, with a held word in the header's name (`X-Plex-Token: a X-Plex-Token: b` with
-  `plex` held), is hidden whole
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Plex, Tautulli, Seerr, Maintainerr and Kometa mask on the shared masker:** their titles, user
-  and display names, library names, product names and Kometa's problem messages are masked as one
-  pass over the values MCParr holds. A held credential in another case, percent-encoded, or (at 4
-  to 7 characters) inside a longer word is now `[REDACTED]`. A held `plex` or `movies` now hides
-  `Plex` and `Movies` too, and one written with JSON escapes or HTML references is hidden as well.
-  A value held only as a user name is matched as before. A cut to length no longer leaves half a
-  marker. The titles `seerr_requests` takes from Sonarr and Radarr are masked under their names
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A held word beside a secret no longer shows a part of the secret:** with `plex` held as a
-  password, `plex=password=ab&cd` gave `[REDACTED]=[REDACTED]&cd`, and `X-Plex-Token: a#b` showed
-  `#b`, as the marker for `plex` had hidden or split the secret's name. The shared masker reads
-  the text with nothing hidden as well, and hides every secret that it finds there
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Sonarr, Radarr, Prowlarr, Bazarr and Recyclarr use the shared masker:** the text they return
-  (release names, queue, health and subtitle messages, indexer and instance names, log records) is
-  masked as before, with two more things hidden: a held key written as a percent escape, a JSON
-  escape or an HTML reference, and a held value in another case, or, at 4 to 7 characters, inside
-  a longer word. A header written with no space after its colon (`X-Plex-Token:abc`) isn't given
-  one any more where a held password is a word of its name. A cut to length no longer leaves half
-  a marker. The titles that `seerr_requests` takes from Sonarr and Radarr change in the same way.
-  In 1,156 cases made of 220 realistic texts, nothing held changed 6 (the cut), and with keys held
-  82
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **Nginx Proxy Manager, read-only:** four tools, `npm_status`, `npm_proxy_hosts` (with a search
-  by domain name), `npm_certificates` (soonest to expire first, with days left) and
-  `npm_access_lists` (counts only). MCParr logs in with an NPM user's email and password and keeps
-  the token in memory for its day; a rejected login is stored and not sent again, as for
-  qBittorrent, and an account with two-factor sign-in is reported as a configuration error. The
-  host name a proxy host forwards to shows, an IP address reads `[REDACTED-IP]`, and no access list
-  login, certificate key or custom nginx config is returned
-  ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)).
-- **Threadfin:** one new tool, `threadfin_status`: its version, global Tuner setting and whether
-  it is rebuilding its channels, and, when its API is on in its settings, how many streams its
-  playlists hold, how many pass its filters, its guide source and, for XEPG, how many channels are
-  enabled, with a finding such as `no_playlist_loaded` or `all_filtered_out` (never "fine" when
-  the counts are unknown). Add it with the address your media server uses for Threadfin: Threadfin
-  writes the host it is asked at into the addresses it builds next. No address is returned and no
-  playlist or guide is fetched. Request rules may now end in one `/`, which Threadfin's `/api/`
-  needs.
-- **Threadfin's API sign-in:** a Threadfin instance may have a user name and a password. When
-  Threadfin's API wants a sign-in, MCParr logs in, sends the status command with the token, and
-  keeps the token in memory only. It sends no other command. A rejected login is stored and not
-  sent again, as for qBittorrent. After a login that fails with an HTTP error that is no
-  rejection, none is sent for a minute. Use a Threadfin user of its own with the API right alone:
-  Threadfin has no read-only right.
-  With a user name set, Test signs in too, says why a sign-in failed, and can retry a rejected one;
-  with none, Test never touches the API. An unreadable answer is `counts_unknown`, and an error or
-  redirect from `/api/` keeps the tuner's data (`api: failed`).
-- **The web interface asks for your password again only to change the username or the password:**
-  saving settings, making a bearer token, adding or changing a log destination, saving or testing an
-  instance's address, and trying a rejected login again no longer ask. A line above the buttons names
-  the address a credential is about to go to. An address changed by hand in `config.yaml` is
-  confirmed by its own **Confirm address** button, not by a Save. What this gives up: a signed-in
-  browser, or anyone who holds its session, can point a stored credential at another server. They can
-  also name an environment variable or a file as a credential's source and send its value to an
-  address of their choice, by Test or by saving an instance, make a new MCP token, add a log
-  destination, and change the allowlists, the trusted proxies and the address the server listens on.
-  A session ends after a day idle or seven days, signing out ends it, and HTTPS and the Origin and
-  CSRF checks guard it. A file source can no longer read one of MCParr's own files
-  (`credentials.json`, the database, `config.yaml`, the setup token, their backups and temporary
-  files), also through a link, `..` or a hard link: it is refused at Save, at Test and at use. If an
-  enabled instance names one already, MCParr doesn't start until its source is changed, as with a
-  file that is missing. Other files in the data directory are read as before. Outside Test, the
-  client still sends a credential only to a confirmed address, a rejected login is still sent again
-  only by its own button, and a `password` sent with any other change is refused
-  ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)).
-- **A header glued to a value is hidden in part, not whole:** in an Uptime Kuma monitor name or a
-  torrent name with a held credential in it, a header with no space after its colon
-  (`X-Plex-Token:abc123`) hid the whole text where the redactor hides only the value. Now only
-  the value and the held credential are `[REDACTED]`. The shared masker also gains a held-only
-  form, one for texts with line breaks and a switch for each service, all off, so no other
-  output changes
-  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
-- **A dialog's buttons wrap on a narrow screen (#385):** on a screen 320 pixels wide, the buttons at
-  the foot of an instance's dialog ran past its edge and Save was cut off (the dialog ended at 304
-  pixels, Save at 344). The footer now wraps, so no button passes the dialog's edge at 320 pixels
-  in the instance and log destination dialogs, with their delete and discard questions. Where the
-  buttons already fit on one line nothing moves (measured at 600, 768 and 1280 pixels); at 390 and
-  414 pixels the footers that did not fit, as the delete and discard questions, now wrap too.
+You decide what your assistant may see. Until now MCParr hid every address, email address and user
+name, whatever you thought of it. The new page **Settings, Masking** has a setting for each app and
+each kind of value: show the addresses that qBittorrent returns, for example, or hide Radarr's
+folder paths and tracker names. Every password, key and token that MCParr stores is always hidden,
+and no setting shows one. Two new apps, Nginx Proxy Manager and Threadfin, make it 24 apps and 67
+tools, and MCParr is still read-only.
+
+**Before you upgrade:**
+
+- Release 0.5.0 opens the data directory of 0.4.4 and adds to its database. The defaults hide what
+  0.4.4 hid, except the file names of films and episodes in autobrr's errors and the codec and group
+  in a release's name. In your compose file, change the image's tag from `0.4` to `0.5`. If you run
+  MCParr more than once on one data directory (the server and a `--stdio` client), upgrade all of
+  them together, and reconnect every client.
+- **Going back:** the database works in 0.4.4 too, but 0.4.4 refuses a `config.yaml` with a
+  `masking` section, or with an instance of one of the two new apps. Set the Masking page back to
+  its defaults and remove those instances first.
+- **A short, common password hides more than before.** One of 4 to 7 characters, such as `plex` or
+  `movies`, is now hidden in every app, in any letter case and inside longer words, so `Plexiglass`
+  reads `[REDACTED]iglass`. A longer password avoids it.
+- **A script that sends your MCParr password with a settings change gets an error 400.** Leave the
+  password out: only a change of the username or the password needs it now.
+- **A credential read from a file can't name one of MCParr's own files** (`credentials.json`, the
+  database, `config.yaml`) any more, which 0.4.4 allowed. If an enabled instance does,
+  MCParr doesn't start until you change it.
+
+**New:**
+
+- **Settings for what your assistant sees**
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)). By default, addresses, email
+  addresses, user names and IRC nicks are hidden, and folder paths, tracker names and display names
+  are shown, as before. A setting that shows more than its default says so on the page and at the
+  top of each result. The page keeps a log of every change, also of one made by hand in
+  `config.yaml`. Activity, the log and the log export always hide addresses, email addresses and
+  user names.
+- **Hidden values can be told apart.** When your assistant connects over HTTP, an address reads
+  `[REDACTED-IP-1]`, and the same address has the same number in every app's results, so your
+  assistant can see that two apps talk to one machine without learning which. Hosts, email
+  addresses, user, tracker and display names have numbers as well. A client that starts
+  `mcparr --stdio` gets the placeholders without numbers.
+- **The Lookup page says what a placeholder stands for.** Paste `[REDACTED-IP-1]`, or the sentence
+  your assistant wrote, and see the value, where it was seen and when. Only a signed-in person can
+  use it. The values are kept in memory alone and are gone after a restart. A password is never
+  kept.
+- **Nginx Proxy Manager** ([#330](https://github.com/dadcoachengineer/mcparr/issues/330)): its
+  proxy hosts, its certificates with the days they have left, and its access lists as counts. Give
+  MCParr an NPM user of its own that can only view. An account with two-factor sign-in doesn't work.
+- **Threadfin:** its version and tuner setting, whether it is rebuilding its channels, and why it
+  has none, such as no playlist loaded or every stream filtered out. Add it with the address that
+  your media server uses for it, because Threadfin writes that address into the links it builds.
+  Where its API needs a sign-in, give MCParr a user with the API right alone. A login that Threadfin
+  or Nginx Proxy Manager rejects isn't sent again until you click **Send one login again** on its
+  instance.
+- **Live TV** ([#373](https://github.com/dadcoachengineer/mcparr/issues/373)): Plex and Tautulli say
+  which streams are live, and Tautulli names the channel. A live stream no longer shows how far it
+  is, or counts as 100% watched.
+- **Fewer password prompts** ([#369](https://github.com/dadcoachengineer/mcparr/issues/369)): in the
+  web interface, a save no longer asks for your password. Before a stored credential goes to an
+  address, a line above the buttons names it, and an address changed by hand in `config.yaml` waits
+  for its own **Confirm address** button. The other side of it: whoever uses your signed-in browser
+  can change any setting but the login, and can send a stored credential to an address of their
+  choice. A session ends after a day without use, or after seven days.
+
+**Hidden more reliably:** every app's text, every error, Activity and MCParr's own log now go
+through one shared filter.
+
+- It finds a stored password, key or token in any letter case, and written as a percent, HTML or
+  JSON escape or in Base64 ([#365](https://github.com/dadcoachengineer/mcparr/issues/365)).
+- It also knows more forms of credentials that MCParr doesn't store: a password named in a sentence
+  (`the password is ...`, which can also hide a harmless word such as `Argon2id`), a password in
+  quotes in the arguments that Activity shows
+  ([#386](https://github.com/dadcoachengineer/mcparr/issues/386)), and a few less common ones, such
+  as AWS key IDs and encoded logins ([#366](https://github.com/dadcoachengineer/mcparr/issues/366),
+  [#380](https://github.com/dadcoachengineer/mcparr/issues/380)). It knows these by their form only,
+  so it can miss one.
+- An Uptime Kuma monitor whose name holds the host it watches, or the user name of its URL, has that
+  part hidden, unless you show it for Uptime Kuma. A host of one plain word, such as `plex`, is not
+  hidden, or too many names would be.
+- An address in a field that an app fills from a fixed list, such as Plex's agent, is left out
+  unless you show addresses for that app.
+- A log record of more than 65,536 characters is cut without showing a piece of a password at the
+  cut, and is no longer lost whole when one lies across it.
+
+**Easier to read:**
+
+- **autobrr's errors show the file name of a film or an episode**
+  ([#384](https://github.com/dadcoachengineer/mcparr/issues/384)), such as
+  `Some.Movie.2023.1080p.WEB-DL.mkv`, and still hide the host around it. Music, books and games, and
+  names with unusual labels, stay hidden, and a release's name without a file extension is still
+  partly hidden ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). An IRC network with
+  a thousand values and an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
+  ([#336](https://github.com/dadcoachengineer/mcparr/issues/336)).
+- **A release's codec and group stay**
+  ([#383](https://github.com/dadcoachengineer/mcparr/issues/383)): `WEB.H265-LongExampleGr0up` read
+  as a key before. A group of 20 or more characters is still hidden.
+- **Activity shows the name of a tool whole**
+  ([#409](https://github.com/dadcoachengineer/mcparr/issues/409)), also when a password is a word in
+  it. Rows from before stay as they were.
+- **Docker's ports and mounts come in the same order each time**
+  ([#402](https://github.com/dadcoachengineer/mcparr/issues/402)), and a container's name is its
+  own, not an alias.
+
+**Fixed:**
+
+- A tool switched off could still be called for up to 2 seconds. A save on the Tools and Masking
+  pages now applies before it answers, and says so if it can't
+  ([#408](https://github.com/dadcoachengineer/mcparr/issues/408)). A `--stdio` process follows
+  within a few seconds.
+- `tdarr_failed` and `tdarr_job` say why a plugin failed a file, where they gave an empty heading
+  before ([#439](https://github.com/dadcoachengineer/mcparr/issues/439)).
+- A `config.yaml` that an editor was still writing while MCParr read it could stay half read, with
+  instances missing, until the next change or a restart. MCParr now reads it again
+  ([#445](https://github.com/dadcoachengineer/mcparr/issues/445)).
+- On a phone, the buttons of an instance's dialog no longer run past its edge
+  ([#385](https://github.com/dadcoachengineer/mcparr/issues/385)).
+- The Status page says what a password of fewer than 5 characters really hides.
+
+Known problems that this release doesn't fix:
+
+- A tracker's passkey in the path of a download link can show in autobrr's errors and in an app's
+  log, as in 0.4.4 ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). MCParr hides one
+  of 32 characters or more that has only the digits 0-9 and the letters a-f, and nearly every long
+  one that mixes capitals, small letters and digits. A shorter one, or one of other small letters
+  and digits, shows.
+- An image tag with a four-part version is hidden as an address
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)).
+- Downloads that Sonarr or Radarr doesn't recognize are missing from their queue
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)).
+- Activity doesn't say why a call failed
+  ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
 
 ## 0.4.4
 

@@ -47,7 +47,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.4
+    image: ghcr.io/dadcoachengineer/mcparr:0.5
     container_name: mcparr
     restart: unless-stopped
     ports:
@@ -75,6 +75,10 @@ Enter it and choose a password. (Or run `docker exec -it mcparr mcparr admin cre
 API key, then click **Test**. Test sends only that app's read-only probe, listed in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). Keys
 are never shown again.
+
+MCParr hides every password, key and token that it stores from your assistant, and no setting shows
+one. At first it hides addresses, email addresses and user names as well. In Settings, Masking, you
+choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 
