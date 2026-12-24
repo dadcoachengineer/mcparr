@@ -12,7 +12,8 @@ heading to the next, as the notes of that version's GitHub Release.
   search now names in `fields`, ReadMeABook's stored requests and OpenAudible's library file. An id
   that doesn't have its form (a number, `tt` and digits, ten capital letters and digits) is left
   out. No request is added and none goes to a metadata provider. `sonarr_item` also gives
-  `tmdb_id`. Matches with an equal id are the same title.
+  `tmdb_id`. An artist in Lidarr gives its `musicbrainz_id`. TMDB and TVDB number movies and shows
+  separately, so an equal number means the same title only among movies or among shows.
 - **NZBGet, read-only:** `nzbget_queue`, `nzbget_history`, `nzbget_transfer`, `nzbget_messages` and
   `nzbget_categories`, through its JSON-RPC API with HTTP Basic authentication. Every request is one
   `POST /jsonrpc` whose whole body is pinned, so none can reach `config`, which gives the news

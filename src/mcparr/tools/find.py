@@ -477,8 +477,10 @@ STACK_FIND: Final = ToolSpec(
         "title, author, narrator, series and its number, year, length and ASIN, and the audio "
         "types its library lists for it, not files checked on disk). Each match also gives its "
         "TMDB, TVDB and IMDB ids where the app stores them (null where it does not; an Emby item "
-        "may have none) and a book its Audible ASIN, so one title can be followed from app to "
-        "app by an equal id. Never an app's "
+        "may have none), an artist its MusicBrainz id and a book its Audible ASIN, so one title "
+        "can be followed from app to app by an equal id. TMDB and TVDB number movies and shows "
+        "separately, so an equal number is the same title only between two movies or between two "
+        "shows (a series is a show). Never an app's "
         "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
         "request, which counts toward its limit of three a minute."
     ),

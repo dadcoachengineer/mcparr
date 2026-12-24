@@ -555,11 +555,17 @@ def asin(value: object) -> str | None:
 
 TmdbId = Annotated[
     int | None,
-    Field(description="The title's TMDB id, null where the app stores none (or none of that form)"),
+    Field(
+        description="The title's TMDB id, null where the app stores none (or none of that form). "
+        "A movie and a show can have the same number"
+    ),
 ]
 TvdbId = Annotated[
     int | None,
-    Field(description="The title's TVDB id, null where the app stores none (or none of that form)"),
+    Field(
+        description="The title's TVDB id, null where the app stores none (or none of that form). "
+        "A movie and a show can have the same number"
+    ),
 ]
 ImdbId = Annotated[
     str | None,

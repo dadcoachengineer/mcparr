@@ -345,8 +345,8 @@ async def test_a_musicbrainz_id_that_is_not_a_uuid_is_left_out() -> None:
 
 
 async def test_a_plex_that_ignores_include_guids_gives_null_ids_and_nothing_breaks() -> None:
-    """Whether Plex gives the ``Guid`` list on ``/all`` is not confirmed: if it does not, every
-    Plex match is still there, with null ids, and the source is ok."""
+    """A Plex 1.43.6 gives the ``Guid`` list on ``/all`` with ``includeGuids=1``. One that does not
+    gives null ids, and every match is still there."""
     answers = _plex_answers({"1": None, "2": None, "3": None})
     output, _ = await run({"title": "example"}, px=(PLEX, answers))
     plex = [m for m in output.matches if m.service == "plex"]
