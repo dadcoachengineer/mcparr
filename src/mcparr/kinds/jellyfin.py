@@ -92,7 +92,7 @@ TOOLS: Final = mb.tools(
 
 async def find_titles(
     context: ToolContext, instance: str, wanted: str, limit: int
-) -> tuple[list[mb.Item], bool]:
+) -> tuple[list[mb.FoundItem], bool]:
     """Movies, shows and albums whose title holds ``wanted``, for ``stack_find``."""
     return await mb.find_titles(DIALECT, context, instance, wanted, limit)
 

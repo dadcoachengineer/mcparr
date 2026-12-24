@@ -54,12 +54,14 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    TitleIds,
     as_dict,
     as_list,
     choose_instance,
     flag,
     fold,
     get_json,
+    ids_from_guids,
     marked,
     number,
     plain_word,
@@ -121,14 +123,14 @@ REQUESTS: Final = RequestList(
             "titles",
             "GET",
             "/library/sections/{section:int}/all",
-            fixed_query=_PAGE,
+            fixed_query={**_PAGE, "includeGuids": "1"},
             free_query=frozenset({"title", "X-Plex-Container-Size"}),
         ),
         RequestRule(
             "albums",
             "GET",
             "/library/sections/{section:int}/all",
-            fixed_query={**_PAGE, "type": "9"},
+            fixed_query={**_PAGE, "type": "9", "includeGuids": "1"},
             free_query=frozenset({"title", "X-Plex-Container-Size"}),
         ),
     ),
@@ -342,16 +344,20 @@ def _holds(meta: Mapping[str, Any], wanted: str) -> bool:
     return any(isinstance(t, str) and wanted in fold(t) for t in titles)
 
 
+class FoundItem(Item, TitleIds):
+    """An item ``stack_find`` found, with the ids in the ``Guid`` list of the section's answer."""
+
+
 async def find_titles(
     context: ToolContext, instance: str, wanted: str, limit: int
-) -> tuple[list[Item], bool]:
+) -> tuple[list[FoundItem], bool]:
     """Movies, shows and albums whose title holds ``wanted``, and whether there were more.
 
     Plex filters each section by title; every item is checked again here, since the media query
     language uses a comma for "or", so a comma in the title may widen what Plex returns.
     """
     folded = fold(wanted)
-    found: list[Item] = []
+    found: list[FoundItem] = []
     more = False
     client = context.client(instance)
     try:
@@ -368,7 +374,10 @@ async def find_titles(
             more = more or (reported is not None and reported > len(metadata))
             library = text(KIND, "item.library", section.get("title"), max_length=100)
             found.extend(
-                _item(m).model_copy(update={"library": library})
+                FoundItem(
+                    **_item(m).model_copy(update={"library": library}).model_dump(),
+                    **ids_from_guids(m.get("Guid")).model_dump(),
+                )
                 for m in metadata[:limit]
                 if _holds(m, folded)
             )
