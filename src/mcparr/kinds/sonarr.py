@@ -8,7 +8,16 @@ Confirmed in Sonarr's source (``src/Sonarr.Api.V3``, branch ``develop``, read 20
 - ``GET /api/v3/queue``: the tracked downloads Sonarr already holds in memory (and, with
   ``includeUnknownSeriesItems=true``, those it has matched to no series: a filter on that list);
 - ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
-  ``GET /api/v3/series`` and ``GET /api/v3/series/{id}``: database reads.
+  ``GET /api/v3/series`` and ``GET /api/v3/series/{id}``: database reads;
+- ``GET /api/v3/episode`` with ``seriesId``, ``seasonNumber`` and ``includeEpisodeFile=true``
+  (``Sonarr.Api.V3/Episodes/EpisodeController.cs``, ``GetEpisodes``, read 2026-12-24): the stored
+  episodes of one season (``IEpisodeService.GetEpisodesBySeason``, a query on the Episodes table),
+  each with its stored file (``EpisodeFileResource``, a mapping of the EpisodeFiles row, its
+  quality and its custom formats scored from rules Sonarr already holds). It asks no indexer and
+  no metadata provider: ``EpisodeControllerWithSignalR.MapToResource`` only joins stored rows. Its
+  other routes (``PUT`` to change monitoring) are not on the list. ``/api/v3/episodefile`` reads
+  stored rows as well (``EpisodeFileController.GetEpisodeFiles``), but is not used: the episode
+  answer already holds each file, and ``episodefile`` by series would read every season.
 
 ``/api/v3/series/{id:int}`` takes a whole number only, so ``/api/v3/series/lookup`` (a TVDB search)
 can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route is on the list.
@@ -16,6 +25,7 @@ can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -45,10 +55,13 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    MAX_OFFSET,
+    Offset,
     OffsetInput,
     SinceInput,
     Status,
     Storage,
+    file_name,
     filtered_window,
     headers,
     history_window,
@@ -75,6 +88,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 KIND: Final = "sonarr"
@@ -82,6 +96,14 @@ MAX_ITEMS: Final = 10
 QUEUE_ROWS: Final = 500
 
 SeriesId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+
+MAX_SEASON: Final = 10_000
+EPISODE_LIMIT: Final = 100
+DEFAULT_EPISODES: Final = 50
+# What one page of episodes may take of the result (the rest is left out, and said to be).
+EPISODE_BUDGET: Final = 160 * 1024
+# The episodes of one season that are read and sorted; a season has no more in practice.
+MAX_SEASON_EPISODES: Final = 20_000
 
 
 SCHEMA: Final = schema(KIND)
@@ -135,6 +157,13 @@ REQUESTS: Final = RequestList(
         RequestRule("rootfolder", "GET", "/api/v3/rootfolder"),
         RequestRule("library", "GET", "/api/v3/series"),
         RequestRule("series", "GET", "/api/v3/series/{id:int}"),
+        RequestRule(
+            "episodes",
+            "GET",
+            "/api/v3/episode",
+            fixed_query={"includeEpisodeFile": "true"},
+            free_query=frozenset({"seriesId", "seasonNumber"}),
+        ),
     ),
 )
 
@@ -563,6 +592,19 @@ class ItemInput(InstanceInput):
         | None
     ) = None
 
+    episodes: bool = Field(
+        default=False,
+        description="Also list the episodes of one season of the series, with each episode's "
+        "file name, size and quality. Needs one series: give id, or a title that matches one",
+    )
+    season: Annotated[int, Field(ge=0, le=MAX_SEASON)] | None = Field(
+        default=None,
+        description="With episodes: the season number (0 is specials). The newest season if "
+        "left out",
+    )
+    offset: Offset = 0
+    limit: Annotated[int, Field(ge=1, le=EPISODE_LIMIT)] = DEFAULT_EPISODES
+
     @model_validator(mode="after")
     def _one(self) -> Self:
         if (self.id is None) == (self.title is None):
@@ -588,6 +630,33 @@ class Series(ToolItem):
     previous_airing: str | None
 
 
+class SeasonEpisode(ToolItem):
+    id: int | None
+    season: int | None
+    number: int | None
+    title: str | None
+    air_date: str | None
+    monitored: bool | None
+    has_file: bool | None
+    file_name: str | None = Field(
+        description="The episode's file name, never its folders: the name tdarr_file takes to "
+        "find the file in Tdarr. Null when Sonarr holds no file for the episode"
+    )
+    file_size_bytes: float | None
+    file_quality: str | None
+    tvdb_id: int | None
+
+
+class SeasonEpisodes(ToolItem):
+    season: int
+    total: int = Field(description="Episodes Sonarr holds for the season")
+    offset: int
+    returned: int
+    truncated: bool
+    next_offset: int | None = Field(description="The offset of the next page, null at the end")
+    items: list[SeasonEpisode]
+
+
 class Items(ToolOutput):
     items_field = "items"
 
@@ -596,13 +665,36 @@ class Items(ToolOutput):
     returned: int
     truncated: bool
     items: list[Series]
+    season_episodes: SeasonEpisodes | None = Field(
+        description="With episodes: one page of the season's episodes, in episode order. Null "
+        "when episodes were not asked for, or no single series matched"
+    )
+    note: str | None
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} series"]
         for s in self.items:
             have = f", {s.episodes_with_files}/{s.episodes} episodes" if s.episodes else ""
             lines.append(f"{s.id}: {s.title} ({s.year}), {s.status}{have}")
+        if self.note:
+            lines.append(self.note)
+        page = self.season_episodes
+        if page is not None:
+            lines.append(
+                f"season {page.season}: {page.returned} of {page.total} episodes"
+                + shown_range(page.returned, page.offset)
+            )
+            for e in page.items:
+                lines.append(_season_episode_line(e))
         return "\n".join(lines)
+
+
+def _season_episode_line(e: SeasonEpisode) -> str:
+    number_text = (
+        f"S{e.season:02d}E{e.number:02d}" if e.season is not None and e.number is not None else "?"
+    )
+    have = f" {e.file_name}" if e.file_name else " (no file)"
+    return f"{e.id}: {number_text} {e.title or ''}{have}"
 
 
 def _series(item: Mapping[str, Any]) -> Series:
@@ -658,12 +750,142 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
 
         await read_each(context, instance, "library", take)
     projected = [_series(s) for s in found]
+    page: SeasonEpisodes | None = None
+    note: str | None = None
+    if arguments.episodes:
+        if matched == 1 and len(found) == 1:
+            page = await _season_page(context, instance, found[0], arguments)
+        elif matched > 1:
+            note = (
+                f"{matched} series match: give the id of one of them, with episodes, to list "
+                "its episodes"
+            )
     return Items(
         instance=instance,
         total=matched,
         returned=len(projected),
         truncated=matched > len(projected),
         items=projected,
+        season_episodes=page,
+        note=note,
+    )
+
+
+def _newest_season(series: Mapping[str, Any]) -> int:
+    seasons = series.get("seasons")
+    numbers = (
+        [
+            n
+            for entry in seasons
+            if isinstance(entry, dict) and (n := whole(entry.get("seasonNumber"))) is not None
+        ]
+        if isinstance(seasons, list)
+        else []
+    )
+    if not numbers:
+        raise BadArguments("season: Sonarr lists no seasons for this series, so give the season")
+    return max(numbers)
+
+
+def _stored_episode(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of an episode record that are kept to sort and page it: the rest is dropped as
+    each one is read, so a season of many episodes costs the memory of its names."""
+    nested = record.get("episodeFile")
+    stored: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
+    kept = {key: record.get(key) for key in _EPISODE_KEYS}
+    kept["episodeFile"] = {
+        key: stored.get(key) for key in ("relativePath", "path", "size", "quality")
+    }
+    return kept
+
+
+_EPISODE_KEYS: Final = (
+    "id",
+    "seriesId",
+    "seasonNumber",
+    "episodeNumber",
+    "title",
+    "airDateUtc",
+    "monitored",
+    "hasFile",
+    "tvdbId",
+)
+
+
+def _season_episode(record: Mapping[str, Any]) -> SeasonEpisode:
+    stored = record["episodeFile"]
+    named = file_name(KIND, stored.get("relativePath"))
+    if named is None:
+        named = file_name(KIND, stored.get("path"))
+    return SeasonEpisode(
+        id=whole(record.get("id")),
+        season=whole(record.get("seasonNumber")),
+        number=whole(record.get("episodeNumber")),
+        title=text(KIND, "episode.title", record.get("title")),
+        air_date=when(record.get("airDateUtc")),
+        monitored=flag(record.get("monitored")),
+        has_file=flag(record.get("hasFile")),
+        file_name=named,
+        file_size_bytes=number(stored.get("size")),
+        file_quality=quality(stored.get("quality")),
+        tvdb_id=whole(record.get("tvdbId")),
+    )
+
+
+async def _season_page(
+    context: ToolContext, instance: str, series: Mapping[str, Any], arguments: ItemInput
+) -> SeasonEpisodes:
+    """One page of one season's episodes, in episode order, from one request (``episodes``)."""
+    series_id = whole(series.get("id"))
+    if series_id is None:
+        raise UnexpectedAnswer(f"{KIND} instance {instance!r}: the series has no id")
+    season = arguments.season if arguments.season is not None else _newest_season(series)
+    kept: list[dict[str, Any]] = []
+    seen = 0
+
+    def take(entry: Any) -> None:
+        nonlocal seen
+        if not isinstance(entry, dict) or whole(entry.get("seasonNumber")) != season:
+            return
+        if whole(entry.get("seriesId")) not in (None, series_id):
+            return
+        seen += 1
+        if len(kept) < MAX_SEASON_EPISODES:
+            kept.append(_stored_episode(entry))
+
+    client = context.client(instance)
+    try:
+        await client.send_each(
+            "episodes", take, query={"seriesId": series_id, "seasonNumber": season}
+        )
+    finally:
+        await client.aclose()
+    kept.sort(
+        key=lambda r: (
+            whole(r.get("episodeNumber")) is None,
+            whole(r.get("episodeNumber")) or 0,
+            whole(r.get("id")) or 0,
+        )
+    )
+    window = kept[arguments.offset : arguments.offset + arguments.limit]
+    shown: list[SeasonEpisode] = []
+    budget = EPISODE_BUDGET
+    for record in window:
+        row = _season_episode(record)
+        cost = len(json.dumps(row.model_dump(mode="json"))) + 2
+        if cost > budget:
+            break
+        budget -= cost
+        shown.append(row)
+    end = arguments.offset + len(shown)
+    return SeasonEpisodes(
+        season=season,
+        total=seen,
+        offset=arguments.offset,
+        returned=len(shown),
+        truncated=end < seen,
+        next_offset=end if end < len(kept) and end <= MAX_OFFSET else None,
+        items=shown,
     )
 
 
@@ -782,13 +1004,17 @@ TOOLS: Final = (
         description=(
             "One series by Sonarr's id, or series whose title holds the given text, matched in "
             "Sonarr's own library (never a TVDB search). A title search reads the whole "
-            "library, so on a very large one (over 128 MiB of JSON) use the id instead."
+            "library, so on a very large one (over 128 MiB of JSON) use the id instead. With "
+            "`episodes` true it also lists one season's episodes (the newest unless `season` is "
+            "given), a page at a time (`offset`, `limit`): each episode's id, number, title, air "
+            "date, monitored flag, whether the file is there, its file name (never folders), size "
+            "and quality, and TVDB id. Pass a file name to tdarr_file to find the file in Tdarr."
         ),
         service=KIND,
         input_model=ItemInput,
         output_model=Items,
         run=item,
-        requests=("library", "series"),
+        requests=("library", "series", "episodes"),
     ),
 )
 

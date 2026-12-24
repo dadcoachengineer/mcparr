@@ -50,6 +50,7 @@ from mcparr.kinds.servarr import (
     SinceInput,
     Status,
     Storage,
+    file_name,
     filtered_window,
     headers,
     history_window,
@@ -583,6 +584,29 @@ class ItemInput(InstanceInput):
         return self
 
 
+class MovieItem(Movie):
+    file_name: str | None = Field(
+        description="The movie's file name, never its folders: the name tdarr_file takes to find "
+        "the file in Tdarr. Null when Radarr holds no file for the movie"
+    )
+    file_size_bytes: float | None
+    file_quality: str | None
+
+
+def _movie_item(item: Mapping[str, Any]) -> MovieItem:
+    nested = item.get("movieFile")
+    stored: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
+    named = file_name(KIND, stored.get("relativePath"))
+    if named is None:
+        named = file_name(KIND, stored.get("path"))
+    return MovieItem(
+        **_movie(item).model_dump(),
+        file_name=named,
+        file_size_bytes=number(stored.get("size")),
+        file_quality=quality(stored.get("quality")),
+    )
+
+
 class Items(ToolOutput):
     items_field = "items"
 
@@ -590,11 +614,13 @@ class Items(ToolOutput):
     total: int
     returned: int
     truncated: bool
-    items: list[Movie]
+    items: list[MovieItem]
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} movies"]
-        lines.extend(_movie_line(m) for m in self.items)
+        lines.extend(
+            _movie_line(m) + (f", file {m.file_name}" if m.file_name else "") for m in self.items
+        )
         return "\n".join(lines)
 
 
@@ -628,7 +654,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                     found.append(entry)
 
         await read_each(context, instance, "library", take)
-    projected = [_movie(m) for m in found]
+    projected = [_movie_item(m) for m in found]
     return Items(
         instance=instance,
         total=matched,
@@ -749,7 +775,9 @@ TOOLS: Final = (
         description=(
             "One movie by Radarr's id, or movies whose title holds the given text, matched in "
             "Radarr's own library (never a TMDB search). A title search reads the whole "
-            "library, so on a very large one (over 128 MiB of JSON) use the id instead."
+            "library, so on a very large one (over 128 MiB of JSON) use the id instead. Also gives "
+            "the movie's file name (never its folders), size and quality; pass that name to "
+            "tdarr_file to find the file in Tdarr."
         ),
         service=KIND,
         input_model=ItemInput,

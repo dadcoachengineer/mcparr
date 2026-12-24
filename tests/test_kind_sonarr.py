@@ -137,6 +137,7 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/rootfolder"),
         ("GET", "/api/v3/series"),
         ("GET", "/api/v3/series/{id:int}"),
+        ("GET", "/api/v3/episode"),
     }
     assert KINDS["sonarr"] is SONARR
 

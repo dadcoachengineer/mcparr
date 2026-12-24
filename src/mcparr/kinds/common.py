@@ -12,7 +12,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any, Final
 
@@ -62,6 +62,8 @@ MAX_LIMIT: Final = 500
 InstanceName = Annotated[
     str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$", max_length=32, description="Instance name")
 ]
+RatingKeyNumber = Annotated[int, Field(ge=1, le=999_999_999)]
+"""The number form of a media server's item id, shared by ``plex_item`` and ``tracearr_history``."""
 Limit = Annotated[
     int, Field(ge=1, le=MAX_LIMIT, description=f"Most items to return (1 to {MAX_LIMIT})")
 ]
@@ -189,12 +191,18 @@ async def read_each(
     *,
     path: Mapping[str, ArgValue] | None = None,
     query: Mapping[str, Scalar] | None = None,
+    within: str | None = None,
+    keep: Collection[str] = (),
+    kept: dict[str, Any] | None = None,
 ) -> None:
-    """Send one request whose answer is a JSON array, and pass each element to ``on_element`` as
-    it arrives, keeping none of them (:meth:`ServiceClient.send_each`)."""
+    """Send one request whose answer is a JSON array (with ``within``, the member of an object
+    that holds it), and pass each element to ``on_element`` as it arrives, keeping none of them
+    (:meth:`ServiceClient.send_each`)."""
     client = context.client(instance)
     try:
-        await client.send_each(rule, on_element, path=path, query=query)
+        await client.send_each(
+            rule, on_element, path=path, query=query, within=within, keep=keep, kept=kept
+        )
     finally:
         await client.aclose()
 
@@ -468,6 +476,20 @@ def word(value: object, *, max_length: int = 40, identifier: bool = False) -> st
     ``identifier`` it is an id that a client passes back, and is kept as it is."""
     plain = plain_word(value, max_length=max_length)
     return plain if plain is None or identifier else mask_held(plain)
+
+
+_ITEM_KEY: Final = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def library_item_key(value: object) -> str | None:
+    """A media server's id for an item (a Plex rating key, a Jellyfin or Emby item id) as another
+    app wrote it: text of letters, digits, ``-`` and ``_``, or a whole number, given as the text
+    an item tool takes. An id is not secret, and a client passes it back as it is."""
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**53:
+        return str(value)
+    if isinstance(value, str) and _ITEM_KEY.fullmatch(value):
+        return value
+    return None
 
 
 def whole(value: object) -> int | None:
