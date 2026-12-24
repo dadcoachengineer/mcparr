@@ -53,7 +53,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, held_in, held_masker, mask_held, masked_whole
+from mcparr.safety.masker import MARKERS, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
@@ -200,18 +200,11 @@ class _Cleaner:
         if plain in fixed:
             return plain
         found = self._label.match(plain) if self._label is not None else None
-        if found is None:
-            cleaned = _scrub(plain, self.held)
-        else:
-            # What the label holds of MCParr's own is left; the rest is cleaned as the masker
-            # finds a value, any case and any form (#333).
-            scrubbed = self.held.scrub_outside(plain, *found.span(1))
-            end = found.end(1)
-            cleaned = (
-                scrubbed[:end] + mask_held(scrubbed[end:], self.held)
-                if scrubbed[:end] == plain[:end]
-                else mask_held(scrubbed, self.held)
-            )
+        cleaned = (
+            self.held.scrub_outside(plain, *found.span(1))
+            if found is not None
+            else self.held.scrub(plain)
+        )
         return value if cleaned == plain else cleaned
 
     def reach(self, text: str) -> tuple[int, ...]:
@@ -222,18 +215,8 @@ class _Cleaner:
         found = self._label.match(text) if self._label is not None else None
         start, end = found.span(1) if found is not None else (0, 0)
         runs, covered = self.held.extent(text, start, end)
-        outside = text[:start] + text[end:]
-        rest = outside.lower()
-        # What the masker finds as a value, which the last check hides too: its runs and the
-        # length they cover (#333).
-        spans = held_masker(self.held).spans(outside)
-        return (
-            runs,
-            covered,
-            len(spans),
-            sum(span.end - span.start for span in spans),
-            *(rest.count(v.lower()) for v in self.held.values if v),
-        )
+        rest = (text[:start] + text[end:]).lower()
+        return runs, covered, *(rest.count(v.lower()) for v in self.held.values if v)
 
     def tree(self, value: object) -> object:
         if isinstance(value, str):
@@ -296,26 +279,6 @@ def _cleaned(node: object, definitions: dict[str, Any], value: object, cleaner: 
         if len(arrays) != 1:
             return cleaner.tree(value)
         return [_cleaned(arrays[0].get("items"), definitions, item, cleaner) for item in value]
-    return value
-
-
-def _scrub(text: str, held: HeldSecrets) -> str:
-    """``text`` with ``held``'s values removed: as the held set removes them, then as the masker
-    finds them (any case, any form), which a field no pass reads needs (#333)."""
-    return mask_held(held.scrub(text), held)
-
-
-def _scrub_json(value: object, held: HeldSecrets) -> object:
-    """:meth:`HeldSecrets.scrub_json` with :func:`_scrub` for each string, keys included."""
-    if isinstance(value, str):
-        return _scrub(value, held)
-    if isinstance(value, list):
-        return [_scrub_json(v, held) for v in value]
-    if isinstance(value, dict):
-        return {
-            _scrub(k, held) if isinstance(k, str) else k: _scrub_json(v, held)
-            for k, v in value.items()
-        }
     return value
 
 
@@ -1494,9 +1457,7 @@ class McpService:
         # Every string looked at as scrub sees it, hidden characters taken out too (#167), when the
         # dump shows one: it escapes them, so a value they split would not be seen there.
         if final and (
-            final.appears_in(looked)
-            or held_in(looked, final)
-            or (may_hide(looked) and final.scrub_json(checked) != checked)
+            final.appears_in(looked) or (may_hide(looked) and final.scrub_json(checked) != checked)
         ):
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.

@@ -1,9 +1,11 @@
 """A kind's text goes out through the shared masker, and a new kind need do nothing for it (#333).
 
-``text()`` and ``message()`` (``kinds/common.py``) are the masker's path for every kind, so a kind
-that returns free text through them is masked with what the call holds, and with what it declares.
-What a kind must not do is give text out some other way. This reads each module under
-``mcparr/kinds`` and fails where one calls the redactor, or the fence, on text it returns.
+``text()`` and ``message()`` (``kinds/common.py``) are the masker's path for every kind. This test
+is a tripwire for the plain case, not a proof: it reads each module under ``mcparr/kinds`` and
+fails where one *calls* ``redact``, ``redact_within``, ``fence``, ``one_line`` or ``bounded_text``
+by name, also when imported under another name. It does not see a helper that returns raw text,
+``fn = redact``, an f-string or a list of raw text, or ``ToolError(str(error))``: review looks for
+those, and the masking checklist in AGENTS.md says to.
 """
 
 from __future__ import annotations
@@ -37,7 +39,11 @@ def _modules() -> list[str]:
 
 def _called(module: str) -> set[str]:
     path = Path(str(importlib.import_module(f"mcparr.kinds.{module}").__file__))
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return _calls(path.read_text(encoding="utf-8"))
+
+
+def _calls(source: str) -> set[str]:
+    tree = ast.parse(source)
     # A name imported under another name (``import fence as _f``) is the same function.
     original: dict[str, str] = {}
     for node in ast.walk(tree):
@@ -71,3 +77,10 @@ def test_what_is_allowed_is_used() -> None:
     # A stale allowance is a hole left open: each is a call the module still makes.
     for module, names in ALLOWED.items():
         assert names <= _called(module), module
+
+
+def test_an_import_under_another_name_is_still_found() -> None:
+    aliased = "from mcparr.safety.fence import fence as _f\n_f('s', 'f', 'x')\n"
+    assert _calls(aliased) == {"fence"}
+    assert _calls("import mcparr.safety.redact as r\nr.redact('x')\n") == {"redact"}
+    assert _calls("text('s', 'f', 'x')\n") == set()

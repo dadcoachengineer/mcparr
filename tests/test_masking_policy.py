@@ -447,11 +447,11 @@ def test_defaults_are_the_descriptive_kinds_a_service_has() -> None:
     policy = resolve(None, caps).policy
     assert policy.shown_for("qbittorrent") == {V.TRACKER_NAME}
     assert policy.shown_for("kuma") == frozenset()
-    assert policy.shown_for("plex") == {V.DISPLAY_NAME}  # moved to the shared masker (step 3)
-    assert policy.shown_for("tdarr") == {V.FILE_PATH}  # moved to the shared masker (step 5)
-    assert policy.shown_for("docker") == {V.FILE_PATH}  # moved to the shared masker (step 6)
-    assert policy.shown_for("autobrr") == {V.TRACKER_NAME}  # moved to the shared masker (step 7)
-    assert policy.shown_for("shelfmark") == frozenset()  # no kinds, not on the shared masker
+    assert policy.shown_for("plex") == {V.DISPLAY_NAME}
+    assert policy.shown_for("tdarr") == {V.FILE_PATH}
+    assert policy.shown_for("docker") == {V.FILE_PATH}
+    assert policy.shown_for("autobrr") == {V.TRACKER_NAME}
+    assert policy.shown_for("shelfmark") == frozenset()  # no kinds of value
     assert {V.FILE_PATH, V.TRACKER_NAME, V.DISPLAY_NAME} == DEFAULT_SHOWN
 
 

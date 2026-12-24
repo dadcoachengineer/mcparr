@@ -106,8 +106,8 @@ class Report:
 class MaskPolicy:
     """What each service shows: the kinds of value its results may show beyond the credential.
 
-    ``shown`` holds a service only if it is on the shared masker. Any other service shows nothing
-    here: its text is masked as it always was.
+    ``shown`` holds each service the policy was resolved for; a service it does not hold shows
+    nothing.
     """
 
     shown: Mapping[str, frozenset[ValueKind]] = field(default_factory=dict)

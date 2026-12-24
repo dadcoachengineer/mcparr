@@ -182,7 +182,7 @@ def _collection(collection: dict[str, Any]) -> Collection:
         collection_id=_id(collection.get("id")),
         title=text(KIND, "collection.title", collection.get("title"), max_length=200),
         type=kind if isinstance(kind, str) and kind in _TYPES else None,
-        library_id=word(collection.get("libraryId"), max_length=64),
+        library_id=word(collection.get("libraryId"), max_length=64, identifier=True),
         active=flag(collection.get("isActive")),
         action=_action(collection.get("arrAction")),
         delete_after_days=whole(collection.get("deleteAfterDays")),
@@ -293,7 +293,7 @@ def _pending(
         type=kind if isinstance(kind, str) and kind in _TYPES else None,
         tmdb_id=_id(item.get("tmdbId")),
         tvdb_id=_id(item.get("tvdbId")),
-        media_server_id=word(item.get("mediaServerId"), max_length=64),
+        media_server_id=word(item.get("mediaServerId"), max_length=64, identifier=True),
         added=added,
         due=due.isoformat().replace("+00:00", "Z") if due is not None else None,
     )

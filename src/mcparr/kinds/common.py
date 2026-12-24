@@ -25,7 +25,7 @@ from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
 from mcparr.safety.fence import FENCE_CLOSE, fence
 from mcparr.safety.markers import mark_runs_within
-from mcparr.safety.masker import EDGE_LEAST, MARKERS, Declared, Edge, mask, mask_text
+from mcparr.safety.masker import EDGE_LEAST, MARKERS, Declared, Edge, mask, mask_held, mask_text
 from mcparr.safety.redact import (
     REDACTED,
     held_bounded,
@@ -172,7 +172,7 @@ def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any
 
 
 def masked_plain(value: str, *, lines: bool = False) -> str:
-    """``value`` as a kind that has moved to the shared masker masks it, with no last step: the
+    """``value`` as a kind masks it on the shared masker, with no last step: the
     values the call holds masked as one text (see :func:`mcparr.safety.masker.mask_text`), the
     whole text hidden where the masker gives none. Every pick a kind makes is made on this, and
     :func:`stepped_text` lays the step over what is picked (#379). With ``lines`` the line breaks
@@ -343,11 +343,15 @@ def message(service: str, field: str, value: object) -> str | None:
     return text(service, field, value, max_length=MESSAGE_LENGTH)
 
 
-def word(value: object, *, max_length: int = 40) -> str | None:
-    """An enumeration value a service reports (a status, a protocol): plain letters only."""
+def word(value: object, *, max_length: int = 40, identifier: bool = False) -> str | None:
+    """An enumeration value a service reports (a status, a protocol): plain letters only. It is
+    text from outside, so a held credential in it is masked as in any text, in any case; with
+    ``identifier`` it is an id that a client passes back, and is kept as it is."""
     if not isinstance(value, str) or not 0 < len(value) <= max_length:
         return None
-    return value if all(c.isascii() and (c.isalnum() or c in "-_ ") for c in value) else None
+    if not all(c.isascii() and (c.isalnum() or c in "-_ ") for c in value):
+        return None
+    return value if identifier else mask_held(value)
 
 
 def whole(value: object) -> int | None:
