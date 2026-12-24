@@ -333,7 +333,7 @@ async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
 async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
     rule = next(r for r in REQUESTS.rules if r.name == "queue")
     assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
-    assert rule.free_query == {"pageSize", "includeUnknownMovieItems"}
+    assert rule.free_query == {"pageSize", "includeUnknownMovieItems", "movieIds"}
     base = BASE + "/api/v3/queue?page=1&includeMovie=true"
     REQUESTS.match(httpx.Request("GET", base + "&includeUnknownMovieItems=true"))
     for refused in (
