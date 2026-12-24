@@ -9,7 +9,10 @@ heading to the next, as the notes of that version's GitHub Release.
   needs attention, each app with its version, answer time and state), how to connect an assistant
   (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
   failures, what the assistant may see, and the version. The bearer token is made there, and
-  General links to it. Status is part of Home, and its old address opens Home.
+  General links to it. Making one opens a dialog that takes you to a connected assistant: the token
+  once, a choice of client (Claude Code, Codex, Open WebUI and others) with its setup and the token,
+  recommended instructions for the assistant's prompt, and a line when the first call comes in.
+  Status is part of Home, and its old address opens Home.
 - **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
   `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
   version, and a search box from 12 instances on. Home and Instances read one kept answer

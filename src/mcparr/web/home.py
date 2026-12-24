@@ -12,6 +12,7 @@ from typing import Any, Final
 
 from mcparr.db import ActivityRecord, Database
 from mcparr.masking_policy import KindMasking
+from mcparr.web.assistant import RECOMMENDED_INSTRUCTIONS
 from mcparr.web.instances import Workspace
 from mcparr.web.masking import masking_view
 from mcparr.web.tools import all_specs
@@ -72,6 +73,7 @@ def home_view(
         "activity": activity_view(db, moment),
         "tools": {"on": on, "total": len(specs)},
         "masking": [m for m in more if m["shown"]],
+        "instructions": RECOMMENDED_INSTRUCTIONS,
         "log_export": {
             "destinations": len(config.log_export),
             "enabled": sum(1 for d in config.log_export if d.enabled),

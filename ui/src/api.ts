@@ -250,6 +250,8 @@ export interface HomeData {
     }[];
   };
   tools?: { on: number; total: number };
+  // The text for an assistant's own prompt: the server's, kept in one place.
+  instructions?: string;
   masking?: { kind: string; title: string; shown: string[] }[];
   log_export?: { destinations: number; enabled: number };
 }

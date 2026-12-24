@@ -1,11 +1,16 @@
-import { Copy, KeyRound } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { KeyRound } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { ApiError, describeError, newBearerToken } from "../api";
+import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
+import { ago } from "../hooks";
+import { ClientPicker } from "./ClientPicker";
+import { CopyButton } from "./CopyButton";
 import { ErrorNote } from "./Layout";
+import { Modal } from "./Modal";
 
-// The HTTP transport's bearer token: made here, shown once, and replaced only after asking, since
-// every client stops working until it has the new one. Only its hash is kept.
+// Making the HTTP transport's bearer token, and getting from it to a connected assistant. The token
+// is shown once, here, and lives only in this dialog's state: never in the address, in the
+// browser's storage or in a log. Only its hash is kept by the server.
 
 function refusal(caught: unknown): string {
   const message = describeError(caught);
@@ -14,61 +19,85 @@ function refusal(caught: unknown): string {
     : message;
 }
 
-export function TokenForm({
+const POLL_MS = 3000;
+const POLL_FOR_MS = 10 * 60 * 1000;
+
+// "It works": the first call that comes in after the token was made, read from the same activity
+// the Activity page shows.
+function useFirstCall(started: boolean): { client: string; last: number } | null {
+  const [seen, setSeen] = useState<{ client: string; last: number } | null>(null);
+  useEffect(() => {
+    if (!started) {
+      return;
+    }
+    let baseline: number | null = null;
+    let stopped = false;
+    const begun = Date.now();
+    const poll = async (): Promise<void> => {
+      try {
+        const latest = (await loadHome()).activity.clients[0];
+        const last = latest?.last ?? 0;
+        if (baseline === null) {
+          baseline = last;
+        } else if (latest !== undefined && last > baseline && !stopped) {
+          stopped = true;
+          setSeen(latest);
+        }
+      } catch {
+        // A poll that fails is tried again; the sentence on how to try it stays.
+      }
+    };
+    void poll();
+    const timer = setInterval(() => {
+      if (stopped || Date.now() - begun > POLL_FOR_MS) {
+        clearInterval(timer);
+        return;
+      }
+      void poll();
+    }, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [started]);
+  return seen;
+}
+
+export function TokenDialog({
   tokenSet,
-  onToken,
+  address,
+  instructions,
+  onMade,
+  onClose,
 }: {
   tokenSet: boolean;
-  // Told the new token once it is made, so the commands beside it can carry it.
-  onToken: (token: string) => void;
+  address: string;
+  instructions: string | undefined;
+  // Told once a token is made, so the page can say a token is set.
+  onMade: () => void;
+  onClose: () => void;
 }): ReactNode {
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const [busy, setBusy] = useState(false);
-  // Replacing a token that is set asks once more, in place: the old one cannot be brought back.
-  const [armed, setArmed] = useState(false);
-  const first = useRef<HTMLButtonElement>(null);
-  const copyButton = useRef<HTMLButtonElement>(null);
-  const shown = useRef<HTMLElement>(null);
-  const heading = useId();
-  const hasToken = token !== null || tokenSet;
+  const [copied, setCopied] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const copyToken = useRef<HTMLButtonElement>(null);
+  const first = useFirstCall(token !== null);
 
-  // The button that was pressed is gone once a token is shown: keep the keyboard on the result.
+  // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
   useEffect(() => {
     if (token !== null) {
-      (copyButton.current ?? shown.current)?.focus();
+      copyToken.current?.focus();
     }
   }, [token]);
 
-  function disarm(): void {
-    setArmed(false);
-    // The button that was pressed is back; keep the keyboard where it was.
-    setTimeout(() => first.current?.focus(), 0);
-  }
-
-  function cancelOnEscape(event: KeyboardEvent): void {
-    if (event.key === "Escape" && armed) {
-      event.preventDefault();
-      event.stopPropagation();
-      disarm();
-    }
-  }
-
-  async function submit(event: FormEvent): Promise<void> {
-    event.preventDefault();
-    if (hasToken && !armed) {
-      setArmed(true);
-      return;
-    }
+  async function make(): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      const made = (await newBearerToken()).token;
-      setToken(made);
-      onToken(made);
-      setArmed(false);
-      setCopied("no");
+      setToken((await newBearerToken()).token);
+      onMade();
     } catch (caught) {
       setError(refusal(caught));
     } finally {
@@ -76,69 +105,138 @@ export function TokenForm({
     }
   }
 
-  const clipboard = typeof navigator.clipboard?.writeText === "function";
+  const unsafe = token !== null && !copied && !saved;
   return (
-    <form
-      className="token-panel form"
-      aria-labelledby={heading}
-      onSubmit={(e) => void submit(e)}
-      onKeyDown={cancelOnEscape}
-    >
-      <h3 id={heading}>Bearer token</h3>
-      <p className="hint">
-        Clients send it to reach /mcp over HTTP. Only its hash is kept, so a new one is shown once.
-      </p>
-      {token !== null && (
-        <div className="token" role="status">
-          <span>Copy it now: it is not shown again.</span>
-          <code ref={shown} tabIndex={-1} aria-label="New bearer token">
-            {token}
-          </code>
-          {clipboard && (
-            <button
-              ref={copyButton}
-              type="button"
-              onClick={() =>
-                void navigator.clipboard.writeText(token).then(
-                  () => setCopied("yes"),
-                  () => setCopied("failed"),
-                )
-              }
-            >
-              <Copy size={16} aria-hidden />
-              {{ no: "Copy", yes: "Copied", failed: "Copy failed" }[copied]}
-            </button>
-          )}
-        </div>
-      )}
-      <ErrorNote message={error} />
-      {armed && (
-        <p className="address-line" role="alert">
-          Replace the token: clients stop working until they have the new one. The old token cannot
-          be brought back.
-        </p>
-      )}
-      <div className="token-row">
-        <p>{token !== null || tokenSet ? "A token is set." : "No token is set."}</p>
-      <div className="form-actions">
-        {armed ? (
+    <Modal
+      title={token === null ? "Make a token" : "Connect an assistant"}
+      onClose={onClose}
+      confirmClose={
+        unsafe
+          ? {
+              question:
+                "The token is not copied or marked as saved, and it cannot be shown again. Close anyway?",
+              leave: "Close",
+              stay: "Go back",
+            }
+          : null
+      }
+      footer={(leave) =>
+        token === null ? (
           <>
-            <button type="submit" className="danger" disabled={busy}>
-              <KeyRound size={16} aria-hidden />
-              Replace the token
-            </button>
-            <button type="button" autoFocus disabled={busy} onClick={disarm}>
+            <button type="button" onClick={onClose}>
               Cancel
+            </button>
+            <button type="submit" form="token-start" disabled={busy}>
+              <KeyRound size={16} aria-hidden />
+              {tokenSet ? "Replace the token" : "Make the token"}
             </button>
           </>
         ) : (
-          <button ref={first} type="submit" disabled={busy}>
-            <KeyRound size={16} aria-hidden />
-            Make a new token
+          <button type="button" onClick={leave}>
+            Done
           </button>
-        )}
-      </div>
-      </div>
-    </form>
+        )
+      }
+    >
+      {token === null ? (
+        <form
+          id="token-start"
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void make();
+          }}
+        >
+          <p>
+            Your assistant sends a bearer token to reach MCParr over HTTP. The token is shown once,
+            and only its hash is kept.
+          </p>
+          {tokenSet && (
+            <p role="note" className="warn-line">
+              A token is set already. Replacing it ends the old one: every client that uses it stops
+              working until it has the new token.
+            </p>
+          )}
+          <ErrorNote message={error} />
+        </form>
+      ) : (
+        <div className="token-steps">
+          <section aria-label="The token">
+            <h3>Your token</h3>
+            <p role="status">Copy it now. It is not shown again.</p>
+            <div className="copy-line">
+              <code tabIndex={0} aria-label="New bearer token">
+                {token}
+              </code>
+              <CopyButtonFocus text={token} buttonRef={copyToken} onCopied={() => setCopied(true)} />
+            </div>
+            <label className="check inline">
+              <input
+                type="checkbox"
+                checked={saved}
+                onChange={(event) => setSaved(event.target.checked)}
+              />
+              I have saved the token somewhere safe
+            </label>
+          </section>
+          <section aria-label="Connect a client">
+            <h3>Connect your assistant</h3>
+            <ClientPicker address={address} token={token} />
+          </section>
+          {instructions !== undefined && <Instructions text={instructions} />}
+          <section aria-label="Does it work" className="works">
+            <h3>Does it work?</h3>
+            {first === null ? (
+              <p role="status">
+                Waiting for the first call. Ask your assistant: <em>Is anything in my media stack
+                unhealthy?</em>
+              </p>
+            ) : (
+              <p role="status" className="state-ok">
+                It works: a call came in from {first.client} {ago(first.last)}.
+              </p>
+            )}
+          </section>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function CopyButtonFocus({
+  text,
+  buttonRef,
+  onCopied,
+}: {
+  text: string;
+  buttonRef: React.RefObject<HTMLButtonElement | null>;
+  onCopied: () => void;
+}): ReactNode {
+  // The wrapper's button is found by its label, so the dialog can put the keyboard on it.
+  const holder = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    buttonRef.current = holder.current?.querySelector("button") ?? null;
+  });
+  return (
+    <span ref={holder}>
+      <CopyButton text={text} label="Copy the token" onCopied={onCopied} />
+    </span>
+  );
+}
+
+// The text for the assistant's own prompt, folded: MCParr already sends the main points itself.
+export function Instructions({ text }: { text: string }): ReactNode {
+  return (
+    <details className="command instructions">
+      <summary>Recommended instructions</summary>
+      <p className="hint">
+        MCParr sends the main points to a client by itself when it connects. This is the longer
+        form, for the client's system or project prompt.
+      </p>
+      <pre tabIndex={0} aria-label="Recommended instructions">
+        {text}
+      </pre>
+      <CopyButton text={text} label="Copy the text for the prompt" />
+    </details>
   );
 }

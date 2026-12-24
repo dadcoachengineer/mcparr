@@ -231,7 +231,8 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 
 The HTTP transport is off by default. Switch it on in Settings, General, or set
 `server.http_transport.enabled: true` in `config.yaml` and run `mcparr token`. Clients then send
-`Authorization: Bearer <token>` to `/mcp`.
+`Authorization: Bearer <token>` to `/mcp`. The Home page makes the token and shows the setup for
+Claude Code, Codex, Open WebUI and other clients; [the web interface](web-interface.md) describes it.
 
 **Behind a reverse proxy.** `server.trusted_proxies` is used in three places, all on MCParr's one
 port: the web interface's failed-login count, its per-client limit on Test (on the Instances and

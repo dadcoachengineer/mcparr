@@ -48,11 +48,33 @@ since and data directory, so Status is gone from the sidebar.
   refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
   its answer is still on the way. A state is a word, an icon and a color, never a color alone.
 - **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
-  whether a token is set, and the button that makes one. A new token is shown once, and replacing
-  one asks first, because every client stops working until it has the new one. It is made here and
-  not on General, which links to it. The commands for Claude Code, Claude Desktop and other clients
-  are those of the README, with `<token>` in place of a token MCParr can't show, and the new token
-  in its place for as long as the page shows it.
+  whether a token is set, and the button that makes one. Making a token opens a dialog that goes
+  all the way to a connected assistant:
+  1. The token is shown once, with a copy button and the sentence that it is not shown again.
+     Closing the dialog (Escape, the close button or Done) asks first if the token was neither
+     copied nor marked as saved. When a token is set, the first step says that replacing it ends
+     the old one.
+  2. "Which client do you use?" offers Claude Code, Codex, Open WebUI, another client and Claude
+     Desktop on the same machine, and shows the setup for the choice with the address filled in
+     and the token in it, to copy in one go. ChatGPT and the connectors of Claude on the web or in
+     Claude Desktop get one sentence instead of a command: they connect from the provider's
+     servers, which cannot reach an address on a home network.
+  3. "Recommended instructions" is a short text for the client's system or project prompt, folded.
+     MCParr sends the main points to a client by itself when it connects. The text is kept in one
+     place (`web/assistant.py`), and a test checks that every tool it names exists.
+  4. "Does it work?" says when a call has come in since the token was made, read from the same
+     activity as the Activity page, or how to try one.
+
+  The token lives only in the dialog: it is never in an address, in the browser's storage or in a
+  log. The same choice of client is on Home without a token, with `<token>` where it goes, because
+  the token can't be shown again. The commands for Claude Code, Claude Desktop and other clients
+  are those of the README. Codex's are from its own documentation, which has the server's address
+  in `config.toml` and the token in an environment variable
+  ([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Open WebUI's
+  are the steps of its documentation: Admin Settings, External Tools, a server of the type MCP
+  (Streamable HTTP) ([Open WebUI MCP documentation](https://docs.openwebui.com/features/extensibility/mcp)).
+  Its documentation names OAuth 2.1 for authentication and does not say that Bearer is offered, so
+  check the Auth choices in your version.
 - **What was it asked lately** counts the calls and failed calls of the last 24 hours, names the
   last clients seen and lists the latest failures with their reason.
 - **What may it see** says how many tools are on and which apps show more than their defaults.

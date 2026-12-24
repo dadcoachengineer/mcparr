@@ -33,6 +33,7 @@ function row(instance: string, kind: string, extra: Row = {}): Row {
 
 const HOME = {
   mcp: { path: "/mcp", enabled: true, token_set: false },
+  instructions: "MCParr gives you read-only access to my media stack.\n- Start with `stack_health`.",
   activity: {
     calls_24h: 12,
     failed_24h: 2,
@@ -163,7 +164,7 @@ test("a new install shows the first steps, and the commands still carry a placeh
   await expect(page.locator("pre").first()).toContainText('--header "Authorization: Bearer <token>"');
 });
 
-test("the commands use the address the browser uses and carry a new token once it is made", async ({
+test("each client gets its setup with the address the browser uses and a placeholder for the token", async ({
   page,
 }) => {
   await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
@@ -171,19 +172,73 @@ test("the commands use the address the browser uses and carry a new token once i
   const address = new URL("mcp", page.url()).href;
   const connect = page.getByRole("region", { name: "Connect an assistant" });
   await expect(connect.getByText(address, { exact: true })).toBeVisible();
-  await expect(connect.locator("pre").first()).toContainText(`claude mcp add --transport http mcparr ${address}`);
-  await expect(connect.locator("pre").nth(1)).toContainText('"args": [');
-  await expect(connect.locator("pre").nth(1)).toContainText('"--stdio"');
+  const pick = async (name: string): Promise<void> => {
+    await connect.getByRole("radio", { name }).check();
+  };
+  await expect(connect.getByLabel("Setup for Claude Code")).toContainText(
+    `claude mcp add --transport http mcparr ${address}`,
+  );
+  await expect(connect.getByLabel("Setup for Claude Code")).toContainText("Bearer <token>");
+  await pick("Codex");
+  await expect(connect.getByLabel("Setup for Codex")).toContainText(`url = "${address}"`);
+  await expect(connect.getByLabel("Setup for Codex")).toContainText("bearer_token_env_var");
+  await pick("Open WebUI");
+  await expect(connect.getByLabel("Setup for Open WebUI")).toContainText(`URL:   ${address}`);
+  await pick("Another client");
+  await expect(connect.getByLabel("Setup for Another client")).toContainText("Authorization: Bearer <token>");
+  await pick("Claude Desktop (this machine)");
+  await expect(connect.getByLabel("Setup for Claude Desktop (this machine)")).toContainText('"--stdio"');
+  // A client that cannot reach a home network gets a sentence, not a command.
+  await pick("ChatGPT or a Claude connector");
+  await expect(connect.getByRole("note")).toContainText("cannot reach an address on your home network");
+  await expect(connect.locator("fieldset pre")).toHaveCount(0);
+  // The documentation links open another tab and send nothing.
+  await pick("Codex");
+  await expect(connect.getByRole("link", { name: "Codex's MCP documentation" })).toHaveAttribute("target", "_blank");
+  // The recommended instructions are folded, from the server's text.
+  await connect.getByText("Recommended instructions").click();
+  await expect(connect.getByLabel("Recommended instructions")).toContainText("stack_health");
+});
 
-  const form = connect.getByRole("form", { name: "Bearer token" });
-  await form.getByRole("button", { name: /Make a new token|Replace the token/ }).first().click();
-  if (await form.getByRole("button", { name: "Replace the token" }).isVisible()) {
-    await form.getByRole("button", { name: "Replace the token" }).click();
-  }
-  const token = (await form.getByLabel("New bearer token").textContent()) ?? "";
+test("making a token leads to a connected assistant, and says when the first call comes in", async ({
+  page,
+}) => {
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  let polls = 0;
+  await page.route(/\/api\/v1\/home$/, async (route) => {
+    polls += 1;
+    const response = await route.fetch();
+    const body = (await response.json()) as { activity: { clients: unknown[] } };
+    body.activity.clients =
+      polls < 3 ? [{ client: "example-cli", last: 1000 }] : [{ client: "example-assistant", last: Date.now() / 1000 }];
+    await route.fulfill({ response, json: body });
+  });
+  await logIn(page);
+  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
+  const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
   expect(token.length).toBeGreaterThan(20);
-  await expect(connect.locator("pre").first()).toContainText(`Bearer ${token}`);
-  await expect(connect.locator("pre").first()).not.toContainText("<token>");
+  await expect(dialog.getByLabel("Setup for Claude Code")).toContainText(`Bearer ${token}`);
+  await expect(dialog.getByLabel("Setup for Claude Code")).not.toContainText("<token>");
+  await dialog.getByRole("radio", { name: "Codex" }).check();
+  await expect(dialog.getByLabel("Setup for Codex")).toContainText(`MCPARR_TOKEN="${token}"`);
+  await expect(dialog.getByText("Waiting for the first call")).toBeVisible();
+  await expect(dialog.getByText(/It works: a call came in from example-assistant/)).toBeVisible({
+    timeout: 15000,
+  });
+});
+
+test("the token dialog holds on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  await logIn(page);
+  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  const wide = await dialog.evaluate((el) => el.scrollWidth > el.clientWidth);
+  expect(wide).toBe(false);
 });
 
 test("the old address of Status opens Home, and nothing is loaded from outside", async ({

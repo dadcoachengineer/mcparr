@@ -1,4 +1,4 @@
-import { ArrowRight, Copy, KeyRound, Plug, Plus, RefreshCw } from "lucide-react";
+import { ArrowRight, KeyRound, Plug, Plus, RefreshCw } from "lucide-react";
 import { type ReactNode, type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
@@ -13,7 +13,9 @@ import { Ago } from "../components/Ago";
 import { AppIcon } from "../components/AppIcon";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { StateLabel, stateWord } from "../components/StateLabel";
-import { TokenForm } from "../components/Token";
+import { ClientPicker } from "../components/ClientPicker";
+import { CopyButton } from "../components/CopyButton";
+import { Instructions, TokenDialog } from "../components/Token";
 import { formatTime, useStates } from "../hooks";
 
 // Home (#460): is it working, what may the assistant see, and how do I connect it. Everything but
@@ -128,7 +130,6 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
   const states = useStates();
   const [data, setData] = useState<HomeData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const attention = useRef<HTMLElement>(null);
 
   async function load(): Promise<void> {
@@ -193,7 +194,7 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
           <Lately data={data} configured={configured} />
         </div>
         <div className="home-side">
-          <Connect data={data} token={token} onToken={setToken} />
+          <Connect data={data} onMade={() => void load()} />
           <Sees data={data} />
           <System status={status} data={data} />
         </div>
@@ -657,24 +658,16 @@ function System({
 
 function Connect({
   data,
-  token,
-  onToken,
+  onMade,
 }: {
   data: HomeData | null;
-  token: string | null;
-  onToken: (token: string) => void;
+  onMade: () => void;
 }): ReactNode {
   const heading = useId();
+  const [making, setMaking] = useState(false);
   // The address the browser uses, so it works under a URL base and from another machine.
   const address = new URL("mcp", document.baseURI).href;
-  const secret = token ?? "<token>";
-  const claudeCode = `claude mcp add --transport http mcparr ${address} \\\n  --header "Authorization: Bearer ${secret}"`;
-  const desktop = JSON.stringify(
-    { mcpServers: { mcparr: { command: "docker", args: ["exec", "-i", "mcparr", "mcparr", "--stdio"] } } },
-    null,
-    2,
-  );
-  const other = `Endpoint: ${address}\nHeader:   Authorization: Bearer ${secret}`;
+  const tokenSet = data?.mcp?.token_set === true;
   return (
     <section className="card side-card" aria-labelledby={heading}>
       <h2 id={heading}>
@@ -691,62 +684,24 @@ function Connect({
           <a href="#/settings/general">General</a>.
         </p>
       )}
-      <TokenForm tokenSet={data?.mcp?.token_set === true} onToken={onToken} />
-      <Command title="Claude Code, over HTTP" text={claudeCode} open />
-      <Command title="Claude Desktop, over standard input and output" text={desktop} note="A local client starts MCParr itself, so no token is needed. With Docker, as here; the README has the form for uvx." />
-      <Command title="Any other client that speaks Streamable HTTP" text={other} />
-      {token === null && (
-        <p className="hint">
-          <KeyRound size={13} aria-hidden /> A token is shown once, when it is made. Until then the
-          commands carry a placeholder, <code>&lt;token&gt;</code>.
-        </p>
+      <div className="token-row">
+        <p>{tokenSet ? "A token is set." : "No token is set."}</p>
+        <button type="button" onClick={() => setMaking(true)}>
+          <KeyRound size={16} aria-hidden />
+          {tokenSet ? "Make a new token" : "Make a token"}
+        </button>
+      </div>
+      <ClientPicker address={address} token={null} />
+      {data?.instructions !== undefined && <Instructions text={data.instructions} />}
+      {making && (
+        <TokenDialog
+          tokenSet={tokenSet}
+          address={address}
+          instructions={data?.instructions}
+          onMade={onMade}
+          onClose={() => setMaking(false)}
+        />
       )}
     </section>
-  );
-}
-
-function Command({
-  title,
-  text,
-  note,
-  open,
-}: {
-  title: string;
-  text: string;
-  note?: string;
-  open?: boolean;
-}): ReactNode {
-  return (
-    <details className="command" open={open}>
-      <summary>{title}</summary>
-      {note !== undefined && <p className="hint">{note}</p>}
-      <pre tabIndex={0} aria-label={title}>
-        {text}
-      </pre>
-      <CopyButton text={text} label={`Copy: ${title}`} />
-    </details>
-  );
-}
-
-function CopyButton({ text, label }: { text: string; label: string }): ReactNode {
-  const [state, setState] = useState<"no" | "yes" | "failed">("no");
-  if (typeof navigator.clipboard?.writeText !== "function") {
-    return null;
-  }
-  return (
-    <button
-      type="button"
-      className="copy"
-      aria-label={label}
-      onClick={() =>
-        void navigator.clipboard.writeText(text).then(
-          () => setState("yes"),
-          () => setState("failed"),
-        )
-      }
-    >
-      <Copy size={14} aria-hidden />
-      {{ no: "Copy", yes: "Copied", failed: "Copy failed" }[state]}
-    </button>
   );
 }
