@@ -66,7 +66,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 
 | Service | Tools |
 |---|---|
-| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
+| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for Sonarr, Radarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
 | Sonarr, Radarr | `<kind>_status`, `<kind>_queue`, `<kind>_history`, `<kind>_missing` (the stored wanted list), `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
@@ -186,7 +186,10 @@ Each must be proven by a test.
   setting shows (the assistant wrote a call's arguments, so a path in them reads in Activity). A masked tracker or indexer name, display name or path is
   hidden in its field and wherever else the same result holds it. A tool that reads several
   services (`stack_find`, `stack_health`) follows no service's setting: it masks as the defaults
-  do. Structured results are projected by allowlist. A log
+  do. The texts `stack_health` shows of an app's own warnings are never more open than the defaults and
+  never more open than that app's setting: a kind is hidden there if either hides it, so an app that
+  shows addresses in its own tools still has them hidden here, and an app whose paths are hidden has
+  them hidden here too. Structured results are projected by allowlist. A log
   read from a known format returns only an allowlist of record types and fields (for OpenAudible, whose
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`

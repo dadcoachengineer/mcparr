@@ -7,16 +7,26 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import anyio
+from pydantic import Field
 
 from mcparr import __version__, reasons
 from mcparr.config import Instance
 from mcparr.files import read_in_thread
 from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import installed_version
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import (
+    AppWarning,
+    Probe,
+    ProbeFunction,
+    ServiceKind,
+    WarningsFunction,
+    clean_version,
+)
+from mcparr.kinds.common import text as masked_text
+from mcparr.kinds.common import word
 from mcparr.outbound.client import (
     LoginConfiguration,
     LoginPaused,
@@ -27,6 +37,7 @@ from mcparr.outbound.client import (
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import REDACTED
+from mcparr.safety.shown import reading_as
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -39,6 +50,12 @@ from mcparr.tools.registry import (
 _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
+# Once the probe has answered, an app's own list has this long more at most (#450).
+WARNINGS_SECONDS: Final = 3.0
+# What stack_health says of an app's own warnings (#450): at most this many per app, each cut to
+# this many characters; the rest is counted, and the app's status tool shows all of them.
+MAX_REPORTED: Final = 5
+REPORTED_LENGTH: Final = 200
 INSTALL_READ_SECONDS = 2.0
 # Held while a read of the installed version runs, an abandoned one included (#315).
 _install_read = threading.Lock()
@@ -57,12 +74,33 @@ BUSY: Final = _Busy.BUSY
 type State = Literal["ok", "unreachable", "error", "not_confirmed", "disabled", "file_source"]
 
 
+class ReportedItem(ToolItem):
+    level: Literal["warning", "error"]
+    source: str | None = None
+    message: str | None = None
+
+
+class Reported(ToolItem):
+    """What an app says about itself in its own health list (#450). ``read`` is False when the list
+    could not be read, and the counts then say nothing. ``more`` is how many of the ``warnings`` and
+    ``errors`` are not in ``items``; ``see`` is the tool that shows the whole list."""
+
+    read: bool
+    warnings: int = 0
+    errors: int = 0
+    items: list[ReportedItem] = Field(default_factory=list)
+    more: int = 0
+    see: str
+
+
 class InstanceHealth(ToolItem):
     instance: str
     kind: str
     state: State
     version: str | None = None
     detail: str | None = None
+    # None for a kind that keeps no such list, or an app that was not reached.
+    reported: Reported | None = None
 
 
 class Message(ToolItem):
@@ -77,15 +115,51 @@ class StackHealth(ToolOutput):
     messages: list[Message]
 
     def text(self) -> str:
-        healthy = sum(1 for i in self.instances if i.state in {"ok", "file_source"})
-        lines = [
-            f"{healthy} of {len(self.instances)} instances healthy; "
-            f"{len(self.messages)} health messages"
-        ]
+        # An app's own list is kept only for an app whose state is ok (see ``_probe``).
+        reporting = sum(
+            1
+            for i in self.instances
+            if i.reported is not None
+            and i.reported.read
+            and i.reported.warnings + i.reported.errors
+        )
+        unread = sum(1 for i in self.instances if i.reported is not None and not i.reported.read)
+        healthy = sum(
+            1
+            for i in self.instances
+            if i.state in {"ok", "file_source"}
+            and (
+                i.reported is None
+                or (i.reported.read and not i.reported.warnings + i.reported.errors)
+            )
+        )
+        head = f"{healthy} of {len(self.instances)} instances healthy; "
+        if reporting:
+            head += f"{reporting} ok but reporting warnings or errors of their own; "
+        if unread:
+            head += f"{unread} not fully checked (their own warnings could not be read); "
+        lines = [head + f"{len(self.messages)} health messages"]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
             lines.append(f"{item.kind} {item.instance}: {item.state}{version}{detail}")
+            reported = item.reported
+            if reported is None:
+                continue
+            if not reported.read:
+                lines.append(f"  its own warnings were not read; {reported.see} shows them")
+                continue
+            if reported.warnings + reported.errors == 0:
+                continue
+            lines.append(
+                f"  reports {reported.warnings} warnings and {reported.errors} errors; "
+                f"{reported.see} shows them"
+            )
+            lines.extend(
+                f"  {r.level} {r.source or 'unnamed'}: {r.message or ''}" for r in reported.items
+            )
+            if reported.more:
+                lines.append(f"  and {reported.more} more")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 
@@ -110,14 +184,21 @@ class ProbeResult:
     state: State
     version: str | None = None
     detail: str | None = None
+    # What the app's own list held, as it wrote it; None if it was not asked for or not read.
     # Why the probe failed, one word of mcparr.reasons.REASONS; None where it did not (#421).
     reason: str | None = None
+    warnings: tuple[AppWarning, ...] | None = None
 
 
-async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> ProbeResult:
+async def run_probe(
+    kind: ServiceKind, client: ServiceClient, name: str, *, warnings: bool = False
+) -> ProbeResult:
     """Send ``kind``'s probe through ``client`` and close it; any failure is a result, not raised.
 
-    Used by ``stack_health`` and the interface's Test button, so both behave the same.
+    Used by ``stack_health`` and the interface's Test button, so both behave the same. With
+    ``warnings``, which only ``stack_health`` asks for, a kind that keeps a list of its own
+    warnings has it read too, at the same time and inside the same deadline (#450). A list that
+    cannot be read leaves the probe's result as it is.
     """
     if kind.probe is None:
         await client.aclose()
@@ -125,10 +206,17 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
     result: Probe | None = None
     detail: str | None = None
     state: State = "ok"
+    read = _Read()
     reason: str | None = None
     try:
         with anyio.move_on_after(PROBE_DEADLINE_SECONDS):
-            result = await kind.probe(client)
+            if warnings and kind.warnings is not None:
+                await _probed_with_warnings(kind.probe, kind.warnings, client, name, read)
+                result = read.probe
+            else:
+                result = await kind.probe(client)
+        # The deadline fell while the list was still being read: the probe had answered.
+        result = result if result is not None else read.probe
         if result is None:
             state, detail, reason = "unreachable", "timed out", reasons.TIMED_OUT
     except ServiceError as error:
@@ -154,11 +242,92 @@ async def run_probe(kind: ServiceKind, client: ServiceClient, name: str) -> Prob
         state, detail, reason = "error", result.problem, result.reason or reasons.INTERNAL
     elif result is not None and result.note is not None:
         detail = result.note
-    return ProbeResult(state, version, detail, reason)
+    return ProbeResult(
+        state,
+        version,
+        detail,
+        reason,
+        None if read.warnings is None else tuple(read.warnings),
+    )
+
+
+@dataclass
+class _Read:
+    """What a probe and a list read beside it have given so far: kept when the deadline falls
+    between them, so an answered probe is not lost to a list that hangs."""
+
+    probe: Probe | None = None
+    error: Exception | None = None
+    warnings: list[AppWarning] | None = None
+
+
+async def _probed_with_warnings(
+    probe_with: ProbeFunction,
+    warnings_with: WarningsFunction,
+    client: ServiceClient,
+    name: str,
+    read: _Read,
+) -> None:
+    """The probe, and the app's own list beside it, into ``read``. The probe's error is raised as
+    if it ran alone; the list's is not raised, and leaves ``read.warnings`` None."""
+
+    listing_scope = anyio.CancelScope()
+
+    async def probe() -> None:
+        try:
+            read.probe = await probe_with(client)
+            listing_scope.deadline = min(
+                listing_scope.deadline, anyio.current_time() + WARNINGS_SECONDS
+            )
+        except Exception as error:  # noqa: BLE001 - raised again below, outside the task group
+            read.error = error
+            group.cancel_scope.cancel()
+
+    async def listing() -> None:
+        try:
+            with listing_scope:
+                read.warnings = list(await warnings_with(client))
+        except Exception as error:  # noqa: BLE001 - an unread list is a result, not a failure
+            _log.warning("the warnings of %s were not read (%s)", name, type(error).__name__)
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(probe)
+        group.start_soon(listing)
+    if read.error is not None:
+        raise read.error
+
+
+def _reported(kind: ServiceKind, found: tuple[AppWarning, ...] | None) -> Reported:
+    """An app's own list as ``stack_health`` says it: counted in full, errors first, at most
+    ``MAX_REPORTED`` of them shown, each text masked as the app's status tool masks it, under the
+    setting of the app's kind, fenced and cut."""
+    assert kind.warnings_tool is not None  # noqa: S101 - narrows the type
+    if found is None:
+        return Reported(read=False, see=kind.warnings_tool)
+    ordered = sorted(found, key=lambda w: w.level != "error")
+    with reading_as(kind.name):
+        shown = [
+            ReportedItem(
+                level=w.level,
+                source=word(w.source, max_length=80),
+                message=masked_text(
+                    kind.name, "health.message", w.text, max_length=REPORTED_LENGTH
+                ),
+            )
+            for w in ordered[:MAX_REPORTED]
+        ]
+    return Reported(
+        read=True,
+        warnings=sum(1 for w in found if w.level == "warning"),
+        errors=sum(1 for w in found if w.level == "error"),
+        items=shown,
+        more=max(0, len(ordered) - MAX_REPORTED),
+        see=kind.warnings_tool,
+    )
 
 
 async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base = {"instance": instance.name, "kind": instance.kind}
+    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
     if not instance.enabled:
         return InstanceHealth(**base, state="disabled")
     if kind.probe is None:
@@ -167,8 +336,23 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
         client = context.client(instance.name)
     except ToolError as error:
         return InstanceHealth(**base, state="not_confirmed", detail=str(error))
-    result = await run_probe(kind, client, instance.name)
-    return InstanceHealth(**base, state=result.state, version=result.version, detail=result.detail)
+    result = await run_probe(kind, client, instance.name, warnings=True)
+    reported = None
+    # An app that is not ok says so, first: a list read beside a failed probe is not shown.
+    if kind.warnings is not None and result.state == "ok":
+        try:
+            reported = _reported(kind, result.warnings)
+        except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
+            _log.exception("the warnings of %s could not be shown", instance.name)
+            assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
+            reported = Reported(read=False, see=kind.warnings_tool)
+    return InstanceHealth(
+        **base,
+        state=result.state,
+        version=result.version,
+        detail=result.detail,
+        reported=reported,
+    )
 
 
 async def _installed(read: Callable[[], str | None]) -> str | _Busy | None:
@@ -270,8 +454,13 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         title="Stack health",
         description=(
             "Every configured instance: reachable or not, its version, MCParr's own health "
-            "messages, and whether the MCParr installed on disk is the one running. Sends each "
-            "instance only its status request. installed_version is null when the install can't "
+            "messages, and whether the MCParr installed on disk is the one running. state says "
+            "whether MCParr can read the app, not that the app is well: Sonarr, Radarr, Prowlarr "
+            "and Bazarr also say how many warnings and errors they report about themselves, with "
+            "the first few shortened (reported), and the tool that shows all of them. An app can "
+            "be ok and report warnings. Sends each instance its status request and, for those "
+            "apps, one request for the results of their last health checks, which starts no "
+            "check. installed_version is null when the install can't "
             "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",

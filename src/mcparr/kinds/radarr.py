@@ -49,6 +49,7 @@ from mcparr.kinds.servarr import (
     probe,
     quality,
     read_status,
+    read_warnings,
     schema,
     status_messages,
 )
@@ -497,7 +498,11 @@ TOOLS: Final = (
     ToolSpec(
         name="radarr_status",
         title="Radarr status",
-        description="Radarr's version and the results of its last health checks.",
+        description=(
+            "Radarr's version and the warnings and errors it reports about itself (an update "
+            "available, an indexer failing, a missing folder): where to look when asked why "
+            "the app is red or whether it is healthy."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
@@ -577,6 +582,9 @@ RADARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("status",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="radarr_status",
     headers=headers,
     tools=TOOLS,
 )

@@ -289,11 +289,14 @@ _FOUR_NUMBERS: Final = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![
 
 def _tag_versions(reference: str) -> list[tuple[int, int]]:
     """Where the tag of ``reference`` holds four numbers joined by dots; none where it has no tag,
-    or where what stands before the last ``:`` is not a registry and a path (``2001:db8::1``)."""
+    or where the reference is not one a registry could hold."""
     colon = reference.rfind(":")
-    if colon <= reference.rfind("/") or not _TAG.fullmatch(reference[colon + 1 :]):
+    slash = reference.rfind("/")
+    if colon <= slash or not _TAG.fullmatch(reference[colon + 1 :]):
         return []
-    if "/" not in reference and ":" in reference[:colon]:
+    # A reference has a name before its tag, and one path part holds no other ``:``: the rest is
+    # not a reference (``x/:192.0.2.10``, ``a/1:2:3:4:5:6:192.0.2.10``, ``2001:db8::1``).
+    if reference[colon - 1 : colon] in ("/", ":", "") or ":" in reference[slash + 1 : colon]:
         return []
     return [
         (colon + 1 + m.start(), colon + 1 + m.end())
