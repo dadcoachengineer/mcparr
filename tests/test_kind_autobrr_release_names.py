@@ -253,26 +253,67 @@ def test_what_is_the_host_of_a_link(line: str, host: str, key: str | None) -> No
     assert markers._link_host(line, start, start + len(host)) == key
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Doctor.Who.2005.S14E01.1080p.WEB-DL.DD+5.1.H.264-GRP",
-        "Movie.2020.1080p.WEB-DL.DD+2.0.x264-GRP",
-        "Show.Name.2020.1080p.WEB&DL.x264-GRP",
-        "Don't.Look.Up.2021.1080p.WEB-DL.x264-GRP",
-        "Wow!.2020.1080p.WEB.x264-GRP",
-        "Show.[2020].1080p.WEB.x264-GRP",
-        "Show.(2020).1080p.WEB.x264-GRP",
-        "Show~Name.2020.1080p.WEB.x264-GRP",
-        "Show,Name.2020.1080p.WEB.x264-GRP",
-        "Show.irc.example.net.1080p",
-    ],
-)
-def test_a_sign_inside_a_name_does_not_make_a_part_of_it_a_host(name: str) -> None:
+WHOLE_NAMES = [
+    "Doctor.Who.2005.S14E01.1080p.WEB-DL.DD+5.1.H.264-GRP",
+    "Movie.2020.1080p.WEB-DL.DD+2.0.x264-GRP",
+    "Show.Name.2020.1080p.WEB&DL.x264-GRP",
+    "Don't.Look.Up.2021.1080p.WEB-DL.x264-GRP",
+    "Wow!.2020.1080p.WEB.x264-GRP",
+    "Show.[2020].1080p.WEB.x264-GRP",
+    "Show.(2020).1080p.WEB.x264-GRP",
+    "Show~Name.2020.1080p.WEB.x264-GRP",
+    "Show,Name.2020.1080p.WEB.x264-GRP",
+    "Show.irc.example.net.1080p",
+    "Some.Show.WEB_GRP",
+    "Some.Show.S01.COMPLETE.[1080p].WEB-DL.x264-GRP",
+    "Mr.Bean.(Live).2007.720p.HDTV.x264-GRP",
+    "Some.Show.[GRP]",
+    "Some.Show.(GRP)",
+    "Schindler\u2019s.List.1993.1080p.BluRay.x264-GRP",
+    "Am\u00e9lie.2001.Criterion.Collection.1080p.BluRay.x264-GRP",
+    "Gew\u00fcrztraminer.und.Riesling.2018.German.1080p.WEB.x264-GRP",
+    "Pink_Floyd_-_The_Dark_Side_of_the_Moon_(1973)_[FLAC]",
+    "Miles_Davis-Kind_of_Blue-1959-FLAC-GRP",
+    "Sigur.Ros.Agaetis.Byrjun.1999.V0_GRP",
+    "Brothers.Karamazov.Dostoevsky.Audiobook.64kbps_GRP",
+    "A.Brief.History.of.Time.Stephen.Hawking.EPUB.1988",
+    "Wuthering.Heights.Emily.Bronte.EPUB.RETAIL.1847",
+    "Beethoven.Symphony.No.9.Karajan.1963.FLAC.24-96",
+    "Lawrence.of.Arabia.1962.Restored.1080p.BluRay.FLAC.2.0.x264-GRP",
+    "Chernobyl.S01E05.Vichnaya.Pamyat.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP",
+    "Schitts.Creek.S06E14.Happy.Ending.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP",
+    "Brooklyn.Nine-Nine.S08E10.The.Last.Day.1080p.WEB.h264-GRP",
+    "Mission.Impossible.Dead.Reckoning.Part.One.2023.1080p.WEB-DL.DDP5.1.Atmos-GRP",
+    "Spirited.Away.2001.JAPANESE.1080p.BluRay.x264-GRP",
+    "Anatomy.of.a.Fall.2023.FRENCH.1080p.WEB.H264-GRP",
+    "Fahrenheit.451.1966.Criterion.1080p.BluRay.FLAC.1.0.x264-GRP",
+    "Crouching.Tiger.Hidden.Dragon.2000.1080p.BluRay.x264-GRP",
+    "The.Hitchhikers.Guide.to.the.Galaxy.S01E01.720p.HDTV.x264-GRP",
+    "Pirates.of.the.Caribbean.The.Curse.of.the.Black.Pearl.2003.2160p-GRP",
+    "Rock.&.Roll.Greatest.Hits.1990.MP3_GRP",
+    "AC_DC-Back_in_Black-1980-FLAC",
+    "Ocean's.Eleven.2001.1080p.BluRay.x264-GRP",
+    "Mad.Max.Fury.Road.2015.1080p.BluRay.x264-GRP.[rarbg]",
+    "Show.S01E01.720p.HDTV.x264{GRP}",
+    "Show.S01E01.720p.HDTV.x264=GRP",
+    "Show.S01E01.720p.HDTV.x264;GRP",
+    "Show.S01E01.720p.HDTV.x264@GRP",
+    "Show.S01E01.720p.HDTV.x264#GRP",
+    "Show.S01E01.720p.HDTV.x264%GRP",
+    "Show.S01E01.720p.HDTV.x264$GRP",
+    "Show.S01E01.720p.HDTV.x264^GRP",
+    "Show.S01E01.720p.HDTV.x264 GRP",
+]
+
+
+@pytest.mark.parametrize("name", WHOLE_NAMES)
+def test_a_real_looking_name_reads_whole(name: str) -> None:
     # What the ``name`` field shows, the error shows. Only a value that MCParr stores is hidden
     # inside a name (see the held-value tests): ``irc.example.net`` is not one here.
+    shown = name.replace("&", "&amp;")
     found = read(not_found(name), name)
-    assert found.count(name.replace("&", "&amp;")) == 2 or found.count(name) == 2
+    assert found.count(shown) == 2
+    assert REDACTED_HOST not in found
 
 
 def test_a_name_that_ends_in_letters_alone_after_a_dot_is_read_as_a_host() -> None:
@@ -329,3 +370,23 @@ def test_what_is_the_same_host(line: str, key: str | None) -> None:
     start = line.index("tracker.example")
     found = markers._same_host(line, start, start + len("tracker.example"), {"tracker.example"})
     assert found == key
+
+
+@pytest.mark.parametrize(
+    ("name", "held"),
+    [
+        ("Show.irc.example.net.1080p.DD+5.1.x264-GRP", "irc.example.net"),
+        ("Show.IRC.Example.NET.1080p.x264-GRP", "irc.example.net"),
+        ("Show.irc.example.net_GRP", "irc.example.net"),
+        ("Show.[irc.example.net].1080p.x264-GRP", "irc.example.net"),
+        ("irc.example.netShow.1080p.x264-GRP", "irc.example.net"),
+        ("Show.alice.1080p.x264-GRP", "alice"),
+        ("Show.Alice.1080p.x264-GRP", "alice"),
+        (f"Show.{KEY}.1080p.x264-GRP", KEY),
+        (f"Show.{KEY.upper()}.1080p.x264-GRP", KEY),
+        (f"Show.1080p.x264-GRP{KEY}", KEY),
+    ],
+)
+def test_a_held_value_in_or_glued_to_a_name_is_hidden(name: str, held: str) -> None:
+    found = read(not_found(name), name, secrets(held))
+    assert held.lower() not in found.lower()
