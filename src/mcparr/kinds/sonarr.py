@@ -309,6 +309,7 @@ class History(Paged):
     total: int | None  # type: ignore[assignment]  # None: more rows may follow, none counted
     items: list[HistoryItem]
     offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+    order_unproven: bool = Field(default=False, exclude_if=lambda value: not value)
 
     def text(self) -> str:
         if self.total is None and self.returned == 0 and self.offset > 0:
@@ -322,6 +323,11 @@ class History(Paged):
             f"{KIND} {self.instance}: {self.returned} of {count} history events"
             f"{shown_range(self.returned, self.offset)}"
         ]
+        if self.order_unproven:
+            lines.append(
+                "(the app did not say how it sorts and the dates do not show the order, so the "
+                "list is read as newest first without proof)"
+            )
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.item)}" for h in self.items)
         return "\n".join(lines)
 
@@ -334,10 +340,14 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     if arguments.series_id is not None:
         extra["seriesIds"] = arguments.series_id
 
+    unproven: list[bool] = []
+
     async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
         query: dict[str, int] = {"page": page, "pageSize": size, **extra}
         answer = await read(context, instance, "history", query=query)
-        return records_sorted(answer, KIND, instance, key="date", direction="descending")
+        return records_sorted(
+            answer, KIND, instance, key="date", direction="descending", unproven=unproven
+        )
 
     wanted = arguments.series_id
     items, total = await history_window(
@@ -363,7 +373,9 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total is None or arguments.offset + len(projected) < total,
+        truncated=(total is None and bool(projected))
+        or (total is not None and arguments.offset + len(projected) < total),
+        order_unproven=bool(unproven),
         offset=arguments.offset,
         items=projected,
     )

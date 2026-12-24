@@ -291,12 +291,27 @@ async def test_the_seam_of_two_pages_never_shows_a_row_twice() -> None:
 
 
 def test_a_list_that_says_nothing_of_its_sort_is_read_by_its_own_dates() -> None:
+    def read(answer: dict[str, Any], flags: list[bool] | None = None) -> int:
+        rows, _ = records_sorted(
+            answer, "radarr", "main", key="date", direction="descending", unproven=flags
+        )
+        return len(rows)
+
+    proof: list[bool] = []
     ordered = [{"date": "2026-12-02"}, {"date": "2026-12-01"}, {"date": None}]
-    for answer in ({"records": ordered}, {"sortKey": 5, "sortDirection": None, "records": ordered}):
-        rows, _ = records_sorted(answer, "radarr", "main", key="date", direction="descending")
-        assert len(rows) == 3
-    rows, _ = records_sorted({"records": []}, "radarr", "main", key="date", direction="descending")
-    assert rows == []
+    assert read({"records": ordered}, proof) == 3
+    assert proof == []  # two dates, one way: proven
+    for weak in (
+        [{"date": "2026-12-01"}],
+        [{"date": "2026-12-01"}, {"date": "2026-12-01"}],
+        [{"date": None}, {"title": "x"}],
+    ):
+        flags: list[bool] = []
+        assert read({"records": weak}, flags) == len(weak)
+        assert flags == [True]
+    empty: list[bool] = []
+    assert read({"records": []}, empty) == 0
+    assert empty == []  # nothing returned, nothing to say
 
 
 @pytest.mark.parametrize(
@@ -306,6 +321,11 @@ def test_a_list_that_says_nothing_of_its_sort_is_read_by_its_own_dates() -> None
         {"sortKey": "date", "sortDirection": "ascending", "records": []},
         {"sortKey": "date", "records": [{"date": "2026-12-01"}, {"date": "2026-12-02"}]},
         {"records": [{"date": "2026-12-01"}, {"date": "2026-12-02"}]},
+        # Half stated: both must be there, and right.
+        {"sortKey": "sourceTitle", "records": [{"date": "2026-12-02"}]},
+        {"sortDirection": "descending", "records": [{"date": "2026-12-02"}]},
+        {"sortKey": "date", "sortDirection": None, "records": [{"date": "2026-12-02"}]},
+        {"sortKey": 5, "records": []},
     ],
 )
 def test_a_list_that_did_not_come_newest_first_is_refused(answer: dict[str, Any]) -> None:
@@ -364,7 +384,7 @@ NOT_KNOWN = "not accessible, or no answer in time"
         (
             [_disk(1)],
             [_folder(1, 1, _OK)],
-            ["50.0% used on disk 1, which holds"],
+            ["on disk 1 (50.0% used of 100 B)"],
             ["not known"],
         ),
         # on an unlisted disk
@@ -405,7 +425,7 @@ NOT_KNOWN = "not accessible, or no answer in time"
         (
             [_disk(1), _disk(2)],
             [_folder(1, 1, _OK), _folder(2, None, _DOWN)],
-            [NOT_KNOWN, "50.0% used on disk 1, which holds"],
+            [NOT_KNOWN, "on disk 1 (50.0% used of 100 B)"],
             [],
         ),
         (
@@ -420,7 +440,12 @@ def test_the_first_line_says_what_is_not_known_of_the_media_before_any_figure(
     disks: list[Disk], folders: list[RootFolder], must_lead: list[str], must_not: list[str]
 ) -> None:
     storage = Storage(
-        instance="main", disks=disks, root_folders=folders, truncated=False, note="elsewhere"
+        instance="main",
+        disks=disks,
+        root_folders=folders,
+        root_folders_total=len(folders),
+        truncated=False,
+        note="elsewhere",
     )
     first = storage.text().splitlines()[0]
     for phrase in must_lead:

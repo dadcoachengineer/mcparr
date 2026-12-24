@@ -664,7 +664,9 @@ async def test_the_media_on_a_share_that_is_90_percent_full_leads_the_answer() -
     }
     output, _ = await call(RADARR, "radarr_storage", answers)
     first = output.text().splitlines()[0]
-    assert first.startswith("main: 90.0% used on disk 2, which holds the media")
+    assert first.startswith(
+        "main: root folder 1 has 931.3 GiB free, on disk 2 (90.0% used of 9.1 TiB)"
+    )
     assert "fixed and network drives" in tool(RADARR, "radarr_storage").description
 
 
@@ -705,3 +707,28 @@ async def test_an_empty_missing_list_says_it_may_be_a_filter_or_nothing_missing(
     assert "(none match, or nothing is missing)" in output.text().splitlines()[0]
     filtered, _ = await call(RADARR, "radarr_missing", answers, {"title": "nothing like it"})
     assert "(none match, or nothing is missing)" in filtered.text().splitlines()[0]
+
+
+async def test_a_history_stated_by_half_is_refused_and_an_unsorted_one_is_read_by_its_dates() -> (
+    None
+):
+    rows = _history_rows(3)
+    half = {"sortKey": "sourceTitle", "totalRecords": 3, "records": rows}
+    with pytest.raises(UnexpectedAnswer):
+        await call(RADARR, "radarr_history", {"/api/v3/history": half}, {})
+    one = {"totalRecords": 1, "records": rows[:1]}
+    output, _ = await call(RADARR, "radarr_history", {"/api/v3/history": one}, {})
+    assert output.model_dump()["order_unproven"] is True
+    assert "without proof" in output.text()
+    many = {"totalRecords": 3, "records": rows}
+    output, _ = await call(RADARR, "radarr_history", {"/api/v3/history": many}, {})
+    assert "order_unproven" not in output.model_dump()
+
+
+async def test_since_past_the_end_is_not_truncated() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    later, _ = await call(
+        RADARR, "radarr_history", answers, {"since": "2026-12-16", "limit": 5, "offset": 10}
+    )
+    data = later.model_dump()
+    assert (data["total"], data["items"], data["truncated"]) == (None, [], False)

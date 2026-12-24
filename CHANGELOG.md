@@ -35,9 +35,10 @@ heading to the next, as the notes of that version's GitHub Release.
   it. Paths follow the file path setting, and each disk has a number so two can be told apart when
   paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
   `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
-  Radarr lists network drives too. When anything about where the media is cannot be told (a root
-  folder not accessible or without a free space, or none set), the first line says so before it
-  names a figure. The tools count goes up by two.
+  Radarr lists network drives too. The first line gives each root folder's own free space, lowest first (three at most, the rest
+  counted), after any folder that is not accessible or reports none; a disk's size and percent are
+  added only when the disk's path and free space both match the folder's, else its size is not
+  known. The tools count goes up by two.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now

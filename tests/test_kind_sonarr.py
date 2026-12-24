@@ -791,24 +791,24 @@ async def test_mounts_of_one_file_system_are_one_disk_and_the_media_disk_leads()
     # system disk is fuller; a size of 0 and free space past the size give no percent.
     assert [(d["disk"], d["mounts"], d["holds_root_folder"]) for d in disks] == [
         (2, 1, True),
-        (3, 1, True),
         (1, 2, False),
         (4, 1, False),
+        (3, 1, False),
     ]
-    assert [d["percent_used"] for d in disks] == [60.0, None, 50.0, 0.0]
+    assert [d["percent_used"] for d in disks] == [60.0, 50.0, 0.0, None]
     assert (disks[0]["size"], disks[0]["used"], disks[0]["free"]) == (
         "9.1 TiB",
         "5.5 TiB",
         "3.6 TiB",
     )
-    assert len(disks[2]["paths"]) == 2
+    assert len(disks[1]["paths"]) == 2
     # Free space past the size reads as nothing used, never a negative figure.
-    assert disks[3]["used_bytes"] == 0.0
-    assert disks[1]["size_bytes"] == 0.0
+    assert disks[2]["used_bytes"] == 0.0
+    assert disks[3]["size_bytes"] == 0.0
     lines = output.text().splitlines()
     assert lines[0].startswith(
         "main: root folder 2: not accessible, or no answer in time; "
-        "60.0% used on disk 2, which holds the media"
+        "root folder 1 has 3.6 TiB free, on disk 2 (60.0% used of 9.1 TiB)"
     )
     assert any("2 folders on one file system" in line for line in lines)
 
@@ -818,10 +818,12 @@ async def test_a_root_folder_is_on_the_longest_mount_at_a_separator_and_never_on
 ):
     answers = {"/api/v3/diskspace": DISKSPACE, "/api/v3/rootfolder": ROOTFOLDERS}
     output, _ = await call(SONARR, "sonarr_storage", answers)
-    first, second = output.model_dump()["root_folders"]
-    # /tv/shows is on /tv (disk 2), and not on "/" ; /tv2/more is on /tv2 (disk 3), not on /tv.
+    by_id = {r["id"]: r for r in output.model_dump()["root_folders"]}
+    first, second = by_id[1], by_id[2]
+    # /tv/shows is on /tv (disk 2), and not on "/". /tv2/more is not on /tv (a near name), and
+    # with no free space to compare it is on no disk.
     assert (first["id"], first["disk"]) == (1, 2)
-    assert (second["id"], second["disk"], second["accessible"]) == (2, 3, False)
+    assert (second["id"], second["disk"], second["accessible"]) == (2, None, False)
     assert "size_bytes" not in first
     assert "not accessible, or no answer in time" in output.text()
 
@@ -973,3 +975,124 @@ async def test_a_root_folder_beside_a_longer_name_is_not_inside_it() -> None:
     answers["/api/v3/diskspace"] = answers["/api/v3/diskspace"][:1]
     output, _ = await call(SONARR, "sonarr_storage", answers)
     assert output.model_dump()["root_folders"][0]["disk"] is None
+
+
+GB = 10**9
+
+
+async def _first_line(disks: list[dict[str, Any]], folders: list[dict[str, Any]]) -> str:
+    answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    return output.text().splitlines()[0]
+
+
+def _root(number: int, path: str, free: int | None, accessible: bool = True) -> dict[str, Any]:
+    return {"id": number, "path": path, "accessible": accessible, "freeSpace": free}
+
+
+@pytest.mark.parametrize(
+    ("mount", "mount_free", "folder", "folder_free", "accessible", "on_disk", "says"),
+    [
+        # path and free space both match: the disk's figures are added
+        ("/data", 80 * GB, "/data/tv", 80 * GB, True, True, "on disk 1 (20.0% used of 93.1 GiB)"),
+        # within 1% of the disk's size: a download between the two reads
+        ("/data", 80 * GB, "/data/tv", 80 * GB - GB // 2, True, True, "on disk 1"),
+        # the path matches and the free space differs: a share the app does not list
+        (
+            "/data",
+            80 * GB,
+            "/data/tv",
+            0,
+            True,
+            False,
+            "root folder 1 has 0 B free, its size is not",
+        ),
+        ("/data", 80 * GB, "/data/tv", 70 * GB, True, False, "its size is not known"),
+        # the same on "/"
+        ("/", 80 * GB, "/tv", 0, True, False, "root folder 1 has 0 B free, its size"),
+        # no free space, or not accessible: nothing to compare
+        ("/data", 80 * GB, "/data/tv", None, True, False, "no free space reported"),
+        ("/data", 80 * GB, "/data/tv", None, False, False, "not accessible, or no answer"),
+        ("/", 80 * GB, "/tv", None, False, False, "not accessible, or no answer"),
+    ],
+)
+async def test_a_disk_is_trusted_only_when_path_and_free_space_both_match(
+    mount: str,
+    mount_free: int,
+    folder: str,
+    folder_free: int | None,
+    accessible: bool,
+    on_disk: bool,
+    says: str,
+) -> None:
+    disks = [{"path": mount, "freeSpace": mount_free, "totalSpace": 100 * GB}]
+    answers = {
+        "/api/v3/diskspace": disks,
+        "/api/v3/rootfolder": [_root(1, folder, folder_free, accessible)],
+    }
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    first = output.text().splitlines()[0]
+    assert (data["root_folders"][0]["disk"] == 1) is on_disk
+    assert data["disks"][0]["holds_root_folder"] is on_disk
+    assert says in first
+    if not on_disk:
+        assert "20.0% used on disk 1, which holds" not in first
+        assert "which holds the media" not in first
+        assert "(20.0% used" not in first
+
+
+async def test_the_first_line_names_three_root_folders_the_fullest_among_them_past_the_limit() -> (
+    None
+):
+    disks = [{"path": "/x", "freeSpace": 1, "totalSpace": 100 * GB}]
+    folders = [_root(n, f"/media/{n}", 50 * GB + n) for n in range(1, 71)]
+    folders.append(_root(99, "/media/last", 0))  # the fullest is the 71st
+    first = await _first_line(disks, folders)
+    assert first.index("root folder 99 has 0 B free") < first.index("root folder 1 has")
+    assert first.count("root folder ") == 3
+    assert "and 68 more root folders" in first
+    answers = {"/api/v3/diskspace": disks, "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    data = output.model_dump()
+    assert (len(data["root_folders"]), data["truncated"]) == (64, True)
+    assert data["root_folders"][0]["id"] == 99
+
+
+async def test_a_folder_without_an_answer_comes_before_the_fullest_one() -> None:
+    folders = [_root(1, "/a", 5 * GB), _root(2, "/b", 0), _root(3, "/c", None, False)]
+    first = await _first_line([], folders)
+    assert first.index("root folder 3: not accessible") < first.index("root folder 2 has 0 B")
+    assert first.index("root folder 2 has 0 B") < first.index("root folder 1 has")
+
+
+async def test_a_history_that_says_how_it_sorts_by_half_is_refused() -> None:
+    rows = _history_rows(3)
+    half = {"sortKey": "sourceTitle", "totalRecords": 3, "records": rows}
+    with pytest.raises(UnexpectedAnswer):
+        await call(SONARR, "sonarr_history", {"/api/v3/history": half}, {})
+
+
+async def test_a_history_with_no_sort_stated_and_dates_that_prove_nothing_says_so() -> None:
+    def bare(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"totalRecords": len(rows), "records": rows}
+
+    one, _ = await call(SONARR, "sonarr_history", {"/api/v3/history": bare(_history_rows(1))}, {})
+    assert one.model_dump()["order_unproven"] is True
+    assert "without proof" in one.text()
+    many, _ = await call(SONARR, "sonarr_history", {"/api/v3/history": bare(_history_rows(3))}, {})
+    assert "order_unproven" not in many.model_dump()
+    assert "without proof" not in many.text()
+
+
+async def test_since_past_the_end_is_not_truncated() -> None:
+    answers = {"/api/v3/history": _paged(_history_rows(15))}
+    later, _ = await call(
+        SONARR, "sonarr_history", answers, {"since": "2026-12-16", "limit": 5, "offset": 10}
+    )
+    data = later.model_dump()
+    assert (data["total"], data["items"], data["truncated"]) == (None, [], False)
+    # A page that kept rows and may be followed by more is still truncated.
+    wide = {"/api/v3/history": _paged(_history_rows(15))}
+    first, _ = await call(SONARR, "sonarr_history", wide, {"since": "2026-01-01", "limit": 5})
+    assert (first.model_dump()["total"], first.model_dump()["truncated"]) == (None, True)

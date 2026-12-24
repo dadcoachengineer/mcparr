@@ -222,30 +222,40 @@ type Page = tuple[list[dict[str, Any]], int]
 
 
 def records_sorted(
-    value: object, kind: str, instance: str, *, key: str, direction: str
+    value: object,
+    kind: str,
+    instance: str,
+    *,
+    key: str,
+    direction: str,
+    unproven: list[bool] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """The records and total of a page (see :func:`records`), after checking the page's own
     ``sortKey`` and ``sortDirection``: Radarr replaces a sort key it does not know with another,
-    saying so only in its answer, and a list read as newest first must be one."""
+    saying so only in its answer, and a list read as newest first must be one. If either is
+    stated, both must be, and right. If neither is, the rows' own dates must not run the wrong
+    way; when they prove nothing (under two dates, or all equal) ``unproven`` gets a ``True``."""
     page = as_dict(value, kind, instance)
     got_key, got_direction = page.get("sortKey"), page.get("sortDirection")
-    stated = isinstance(got_key, str) and isinstance(got_direction, str)
-    if stated:
-        ordered = (
-            got_key.casefold() == key.casefold()  # type: ignore[union-attr]
-            and got_direction.casefold() == direction.casefold()  # type: ignore[union-attr]
-        )
-    else:
-        # An answer that does not say how it is sorted: only a list the rows' own dates show
-        # to be out of order is refused.
-        dates = [d for row in records(page, kind, instance)[0] if (d := moment(row.get(key)))]
+    rows, total = records(page, kind, instance)
+    if got_key is None and got_direction is None:
+        dates = [d for row in rows if (d := moment(row.get(key)))]
         ordered = all(a >= b for a, b in itertools.pairwise(dates))
+        if ordered and rows and unproven is not None and len(set(dates)) < 2:
+            unproven.append(True)
+    else:
+        ordered = (
+            isinstance(got_key, str)
+            and isinstance(got_direction, str)
+            and got_key.casefold() == key.casefold()
+            and got_direction.casefold() == direction.casefold()
+        )
     if not ordered:
         raise UnexpectedAnswer(
             f"{kind} instance {instance!r}: the list did not come sorted by {key}, {direction}, "
             "so it is not read as newest first"
         )
-    return records(page, kind, instance)
+    return rows, total
 
 
 async def read_window(
@@ -423,6 +433,7 @@ class Storage(ToolOutput):
     instance: str
     disks: list[Disk]
     root_folders: list[RootFolder]
+    root_folders_total: int
     truncated: bool
     note: str | None
 
@@ -447,20 +458,31 @@ class Storage(ToolOutput):
         return None
 
     def first_line(self) -> str:
-        """Whatever is not known of where the media is comes first, before any figure."""
-        parts: list[str] = [u for r in self.root_folders if (u := self._unknown(r)) is not None]
+        """What the app reports for the root folders' own free space, which is a fact, lowest
+        first, and a folder without an answer before all of them. A disk's figures are added only
+        to a folder the disk was matched to by path and by free space; else its size is not
+        known. At most three folders are named, and the rest counted."""
+        parts: list[str] = []
         known = [r for r in self.root_folders if self._unknown(r) is None]
-        on_disks = {r.disk for r in known if r.disk is not None}
-        media = [d for d in self.disks if d.disk in on_disks]
-        loose = [r for r in known if r.disk is None]
-        for d in media:
-            parts.append(
-                f"{self._percent(d)} used on disk {d.disk}, which holds the media: "
-                f"{d.used or '?'} used, {d.free or '?'} free of {d.size or '?'}"
-            )
-        for r in loose:
-            parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
-        if not media and not loose:
+        unknown = [u for r in self.root_folders if (u := self._unknown(r)) is not None]
+        shown = 0
+        for u in unknown[:3]:
+            parts.append(u)
+            shown += 1
+        for r in known[: 3 - shown]:
+            disk = next((d for d in self.disks if d.disk == r.disk), None)
+            if disk is None:
+                parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
+            else:
+                parts.append(
+                    f"root folder {r.id} has {r.free} free, on disk {disk.disk} "
+                    f"({self._percent(disk)} used of {disk.size or '?'})"
+                )
+            shown += 1
+        more = max(self.root_folders_total, len(self.root_folders)) - shown
+        if more > 0:
+            parts.append(f"and {more} more root folders, with more free space")
+        if not known:
             none = "no root folder is listed; " if not self.root_folders else ""
             if self.disks:
                 top = self.disks[0]
@@ -538,18 +560,24 @@ async def read_storage(
             where[key] = len(groups)
         groups.append([row])
     roots: list[tuple[dict[str, Any], int | None]] = []
-    for entry in [f for f in folders if isinstance(f, dict)][:MAX_DISKS]:
+    for entry in [f for f in folders if isinstance(f, dict)]:
         path, free = entry.get("path"), number(entry.get("freeSpace"))
-        best: tuple[int, int, str] | None = None
+        best: tuple[int, int] | None = None
         for index, group in enumerate(groups):
             for row in group:
                 mount = row.get("path")
                 if isinstance(path, str) and isinstance(mount, str) and _holds(mount, path):
-                    candidate = (len(_folder(mount)), index, _folder(mount))
-                    best = candidate if best is None or candidate[0] > best[0] else best
-        if best is not None and best[2] == "":
-            held = number(groups[best[1]][0].get("freeSpace"))
-            if free is None or held != free:
+                    length = len(_folder(mount))
+                    best = (length, index) if best is None or length > best[0] else best
+        if best is not None:
+            # A match by path alone is not believed: the disk's free space must be the folder's,
+            # within about 1 percent of the disk's size (a download between the two reads).
+            first = groups[best[1]][0]
+            size, held = number(first.get("totalSpace")), number(first.get("freeSpace"))
+            close = (
+                free is not None and held is not None and abs(held - free) <= 0.01 * (size or 0.0)
+            )
+            if not close:
                 best = None
         roots.append((entry, None if best is None else best[1]))
     holding = {index for _, index in roots if index is not None}
@@ -582,20 +610,31 @@ async def read_storage(
             d.disk,
         )
     )
+    built = [
+        RootFolder(
+            id=whole(entry.get("id")),
+            path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+            accessible=flag(entry.get("accessible")),
+            free_bytes=number(entry.get("freeSpace")),
+            free=readable(number(entry.get("freeSpace"))),
+            disk=None if index is None or index >= MAX_DISKS else index + 1,
+        )
+        for entry, index in roots
+    ]
+    # Those without an answer first, then the least free space, so that the fullest are among the
+    # first few and are never cut off by the limit.
+    built.sort(
+        key=lambda r: (
+            not (r.accessible is False or r.free_bytes is None),
+            0.0 if r.free_bytes is None else r.free_bytes,
+            -1 if r.id is None else r.id,
+        )
+    )
     return Storage(
         instance=instance,
         disks=disks,
-        root_folders=[
-            RootFolder(
-                id=whole(entry.get("id")),
-                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
-                accessible=flag(entry.get("accessible")),
-                free_bytes=number(entry.get("freeSpace")),
-                free=readable(number(entry.get("freeSpace"))),
-                disk=None if index is None or index >= MAX_DISKS else index + 1,
-            )
-            for entry, index in roots
-        ],
-        truncated=len(groups) > MAX_DISKS or len(folders) > MAX_DISKS,
+        root_folders=built[:MAX_DISKS],
+        root_folders_total=len(built),
+        truncated=len(groups) > MAX_DISKS or len(built) > MAX_DISKS,
         note=unlisted,
     )
