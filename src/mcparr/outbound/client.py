@@ -293,6 +293,13 @@ class ServiceClient:
         return self._session_value
 
     @property
+    def origin(self) -> tuple[str, str, int]:
+        """The scheme, lower-case host and port (the scheme's default when absent) this client's
+        instance is asked at. For a kind that compares it with an address an app reports; never
+        to be returned."""
+        return origin_of(httpx.URL(self._base_url))
+
+    @property
     def can_sign_in(self) -> bool:
         """Whether this client holds a login, which its first read of a rule that needs one runs."""
         return self._login is not None
