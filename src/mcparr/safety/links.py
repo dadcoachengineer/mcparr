@@ -75,8 +75,6 @@ _VOWELS: Final = frozenset("aeiou")
 _MOST_CONSONANTS: Final = 3
 _ACRONYM: Final = range(3, 6)
 _MOST_DIGITS: Final = 8
-# The shortest run read as a piece of a key in a part joined by dots (``<10>.<10>``).
-_JOINED_LENGTH: Final = 8
 # The small words of a CamelCase name (``LordOfTheRings``), which have no vowel to spare.
 _SMALL_WORDS: Final = frozenset(
     {"of", "to", "in", "on", "at", "by", "is", "it", "or", "an", "as", "be", "do", "go", "he"}
@@ -115,31 +113,28 @@ def is_plain(run: str) -> bool:
 
 
 def _names_a_download(path: str) -> bool:
-    return any(_NAMES.search(part.lower()) for part in _SEPARATOR.split(path)[::2])
+    """Whether a part of ``path`` names a download, read without its extension (``getrss.php``)."""
+    return any(_NAMES.search(part.lower().split(".", 1)[0]) for part in _SEPARATOR.split(path)[::2])
 
 
 def _hide_key_runs(path: str, mark: str, *, cut: bool) -> str:
-    """``path`` with each run of a key's length that is not plain replaced by ``mark``. A part of
-    16 or more that is joined by dots has its runs of ``_JOINED_LENGTH`` or more read the same way,
-    since a key may be cut in pieces at a dot. With ``cut``, the path was cut where it ends: its
-    last run is hidden whatever it is, since it may be the front of a key."""
+    """``path`` with each run of a key's length that is not plain replaced by ``mark``. With
+    ``cut``, the path was cut where it ends: its last run is hidden whatever it is, since it may be
+    the front of a key."""
     pieces = _SEPARATOR.split(path)
     for index in range(0, len(pieces), 2):
         piece = pieces[index]
         last = cut and index == len(pieces) - 1
         if len(piece) >= KEY_LENGTH or last:
-            least = _JOINED_LENGTH if "." in piece and len(piece) >= KEY_LENGTH else KEY_LENGTH
-            pieces[index] = _RUN.sub(
-                lambda run, last=last, least=least: _hidden(run, mark, last, least), piece
-            )
+            pieces[index] = _RUN.sub(lambda run, last=last: _hidden(run, mark, last), piece)
     return "".join(pieces)
 
 
-def _hidden(run: re.Match[str], mark: str, last: bool, least: int) -> str:
+def _hidden(run: re.Match[str], mark: str, last: bool) -> str:
     found = run.group()
     if last and run.end() == len(run.string):
         return mark
-    return found if len(found) < least or is_plain(found) else mark
+    return found if len(found) < KEY_LENGTH or is_plain(found) else mark
 
 
 def hide_download_links(text: str, mark: str, cut: str = "") -> str:
@@ -157,7 +152,10 @@ def hide_download_links(text: str, mark: str, cut: str = "") -> str:
 def _download(link: re.Match[str], mark: str, at_cut: bool, end: int) -> str:
     path, tail = link.group(1), link.group(2)
     if not _names_a_download(path):
-        return link.group(0)
+        # A link in the query of another (``/go?u=https://host/download/KEY``) is read on its own.
+        if not tail:
+            return link.group(0)
+        return link.group(0)[: link.start(2) - link.start()] + hide_download_links(tail, mark)
     front = link.group(0)[: link.start(1) - link.start()]
     cut = at_cut and link.end() == end
     return (

@@ -144,14 +144,16 @@ it as it is.
 (`https://tracker.example/download/123/<key>`). In autobrr's errors, no link's path is shown. In
 other text, a run of 16 or more letters and digits in the path, query or fragment of a link is
 hidden when a part of its path has `download`, `torrent` or `rss` in its name (`rssdownload.php`,
-`torrent_download`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a
-release's name or a file's name does. The link may have no scheme, and may be percent-encoded or
-JSON-escaped, also in JSON in JSON. Some keys are not recognized: one of fewer than 16 characters;
-one that a `-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug);
-one that reads as words, which small letters alone do in 4 of 100 at 16 characters, and hex and
-mixed keys do too, at about 1 in 200 or less; one in a path with none of those words, in a link's
-host, or in a link inside a link; one in a link broken over two lines; and the front of a key in a
-line that another program cut. A long single word in a path may be hidden when it has few vowels.
+`getrss.php`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a release's
+name or a file's name does. The link may have no scheme, may sit in the query of another, and may be
+percent-encoded or JSON-escaped, also in JSON in JSON. Some keys are not recognized: one of fewer
+than 16 characters; one written in pieces joined by dots (a part with dots is a name, as a release's
+is); one that a `-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a
+slug); one that reads as words, which small letters alone do in 4 of 100 at 16 characters, and hex
+and mixed keys do too, at about 1 in 200 or less; one in a path with none of those words, in a
+link's host, or in a link inside a link's path; one in a link broken over two lines; and the front
+of a key in a line that another program cut. A long single word in a path may be hidden when it has
+few vowels.
 
 ## What your assistant sees
 
