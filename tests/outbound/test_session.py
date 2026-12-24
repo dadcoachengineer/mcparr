@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 import anyio
 import httpx
 import pytest
+from loop_clock import loop_clock
 
 from mcparr.outbound.client import (
     DEFAULT_DEADLINE_SECONDS,
@@ -209,12 +210,14 @@ async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
     async def handle(request: httpx.Request) -> httpx.Response:
         sent.append(request.url.path)
         if failure == "no answer in time":
-            await anyio.sleep_forever()
+            await clock_of_the_loop.forward(DEFAULT_DEADLINE_SECONDS + DEFAULT_TIMEOUT_SECONDS)
+            await anyio.sleep(20)  # with no cap nothing could end it: it ends itself
+            raise AssertionError("the login was not cut")
         if failure == "read timeout":
             raise httpx.ReadTimeout("timed out", request=request)
         return httpx.Response(200, content=b"x" * 2_000)
 
-    def client(timeout: float, deadline: float) -> ServiceClient:
+    def client() -> ServiceClient:
         gate = LoginGate(
             form=FORM,
             credentials=CREDENTIALS,
@@ -228,25 +231,20 @@ async def test_a_login_with_no_answer_to_read_blocks_the_next_for_the_backoff(
             BASE,
             REQUESTS,
             transport=httpx.MockTransport(handle),
-            timeout=timeout,
-            deadline=deadline,
             max_response_bytes=1_000,
             login=gate,
         )
 
-    # Only the first client waits for an answer that never comes, so only it has short limits: a
-    # second for its login to be sent, and a tenth more. The second client must say the login is
-    # paused: it never sends, and its limits are the defaults, so a slow machine cannot end its
-    # call as "timed out" before it gets there.
-    first = client(0.1, 1.0)
-    with pytest.raises(ServiceError) as raised:
-        await first.send("status")
-    assert not isinstance(raised.value, LoginPaused)
-    await first.aclose()
-    second = client(DEFAULT_TIMEOUT_SECONDS, DEFAULT_DEADLINE_SECONDS)
-    with pytest.raises(LoginPaused):
-        await second.send("status")
-    await second.aclose()
+    with loop_clock() as clock_of_the_loop:
+        first = client()
+        with pytest.raises(ServiceError) as raised:
+            await first.send("status")
+        assert not isinstance(raised.value, LoginPaused)
+        await first.aclose()
+        second = client()
+        with pytest.raises(LoginPaused):
+            await second.send("status")
+        await second.aclose()
     assert sent == ["/login"]
 
 

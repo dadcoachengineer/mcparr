@@ -431,33 +431,28 @@ async def test_an_unknown_install_clears_the_health_message_and_never_warns(
 
 
 async def test_a_hung_read_clears_the_message_without_holding_the_event_loop(
-    monkeypatch: pytest.MonkeyPatch,
+    deadline: InstallDeadline,
 ) -> None:
-    monkeypatch.setattr(stack, "INSTALL_READ_SECONDS", 0.1)
     held = Health()
     await check_install(held, lambda: NEWER)
+    assert len(install_messages(held)) == 1
     release = threading.Event()
-    ticks: list[int] = []
+    readers: list[int] = []
 
     def hangs() -> str | None:
+        readers.append(threading.get_ident())
         release.wait(10)
         return NEWER
 
-    async def tick() -> None:
-        while True:
-            ticks.append(1)
-            await anyio.sleep(0.01)
-
     try:
-        with anyio.fail_after(5):
-            async with anyio.create_task_group() as group:
-                group.start_soon(tick)
-                await check_install(held, hangs)
-                group.cancel_scope.cancel()
+        async with anyio.create_task_group() as group:
+            group.start_soon(deadline.expire_once, len(deadline.scopes), lambda: bool(readers))
+            await check_install(held, hangs)
+            assert stack._install_read.locked()  # it came back while the read still hangs
     finally:
         release.set()
         await until_no_read_runs()
-    assert len(ticks) >= 3
+    assert threading.get_ident() not in readers  # the loop's own thread
     assert held.messages() == []
 
 

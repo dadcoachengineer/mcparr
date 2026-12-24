@@ -13,15 +13,24 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import anyio
+import anyio.lowlevel
 import httpx
 import pytest
+from loop_clock import LoopClock, loop_clock
 
 from mcparr import logins
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database, DatabaseError
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.logins import LoginLocks, credential_hmac, is_login_withheld, login_gate
-from mcparr.outbound.client import LoginWithheld, Response, ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    DEFAULT_DEADLINE_SECONDS,
+    DEFAULT_TIMEOUT_SECONDS,
+    LoginWithheld,
+    Response,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.login import LoginForm, LoginGate, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 
@@ -256,8 +265,8 @@ async def test_a_rejection_is_stored_even_when_the_call_is_cancelled_meanwhile()
 
 async def test_the_login_shares_the_deadline_of_the_read() -> None:
     async def never(_: httpx.Request) -> httpx.Response:
-        await anyio.sleep_forever()
-        raise AssertionError
+        await anyio.sleep(20)  # with no cap nothing could end it: it ends itself
+        raise AssertionError("the login was not cut")
 
     c = ServiceClient(
         "main",
@@ -274,18 +283,19 @@ async def test_the_login_shares_the_deadline_of_the_read() -> None:
     assert raised.value.reason == "timed out"
 
 
-class SlowClose(httpx.AsyncByteStream):
-    """An answer whose connection takes ``seconds`` to close, as a real one can: a cancel can land
-    there, after the status has arrived."""
+class LateClose(httpx.AsyncByteStream):
+    """An answer whose connection is still closing when the call's deadline passes, as a real one
+    can be: a cancel lands there, after the status has arrived."""
 
-    def __init__(self, seconds: float) -> None:
-        self.seconds = seconds
+    def __init__(self, clock: LoopClock, seconds: float) -> None:
+        self.clock, self.seconds = clock, seconds
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         yield b""
 
     async def aclose(self) -> None:
-        await anyio.sleep(self.seconds)
+        await self.clock.forward(self.seconds)
+        await anyio.lowlevel.checkpoint()  # a login cut by then ends here, its answer lost
 
 
 async def test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection() -> None:
@@ -327,22 +337,19 @@ async def test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rej
 async def test_a_rejection_that_arrives_as_the_deadline_fires_is_stored() -> None:
     # #286: the 401 has arrived, but the deadline fires while its connection closes. The login
     # gets one more timeout past the call's deadline to finish its answer, so it is stored.
-    async def late(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, stream=SlowClose(1.1))  # past the deadline, inside the grace
-
     store = Store()
-    c = ServiceClient(
-        "main",
-        BASE,
-        REQUESTS,
-        transport=httpx.MockTransport(late),
-        timeout=1.0,
-        deadline=1.0,
-        login=gate(store),
-    )
-    with pytest.raises(ServiceError) as raised:
-        await c.send("status")
-    await c.aclose()
+    with loop_clock() as clock:
+        late = LateClose(clock, DEFAULT_DEADLINE_SECONDS + 1)
+        c = ServiceClient(
+            "main",
+            BASE,
+            REQUESTS,
+            transport=httpx.MockTransport(lambda _: httpx.Response(401, stream=late)),
+            login=gate(store),
+        )
+        with pytest.raises(ServiceError) as raised:
+            await c.send("status")
+        await c.aclose()
     assert raised.value.reason == "login rejected"
     assert store.recorded == 1
 
@@ -352,21 +359,16 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
     # is stored and the next call logs in again. A cancel waits for the login only until the
     # call's deadline and one more timeout have passed.
     sent = anyio.Event()
+    longest = DEFAULT_DEADLINE_SECONDS + DEFAULT_TIMEOUT_SECONDS
 
-    async def late(request: httpx.Request) -> httpx.Response:
+    async def never(_: httpx.Request) -> httpx.Response:
         sent.set()
-        await anyio.sleep(10)
-        raise httpx.ReadTimeout("timed out", request=request)
+        await anyio.sleep(longest + 20)  # with no cap nothing could end it: it ends itself
+        raise AssertionError("the login was not cut")
 
     store = Store()
     c = ServiceClient(
-        "main",
-        BASE,
-        REQUESTS,
-        transport=httpx.MockTransport(late),
-        timeout=0.1,
-        deadline=1.0,
-        login=gate(store),
+        "main", BASE, REQUESTS, transport=httpx.MockTransport(never), login=gate(store)
     )
     scope = anyio.CancelScope()
     raised: list[ServiceError] = []
@@ -378,14 +380,15 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
             except ServiceError as error:
                 raised.append(error)
 
-    start = anyio.current_time()
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(call)
-        with anyio.fail_after(5):
+    with loop_clock() as clock:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(call)
             await sent.wait()
-        scope.cancel()
-    assert anyio.current_time() - start < 5
-    await c.aclose()
+            scope.cancel()
+            await clock.forward(longest - 5)
+            assert raised == []  # it still waits
+            await clock.forward(5)
+        await c.aclose()
     assert [e.reason for e in raised] == ["timed out"]
     assert store.recorded == 0
     net = Net()
@@ -665,23 +668,26 @@ async def test_two_processes_send_one_login_at_a_time_with_one_credential(
     assert leases(tmp_path) == 0
 
 
-async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) -> None:
+async def test_the_lease_outlasts_a_login_answered_in_its_grace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # A login runs up to one timeout past its call's deadline (#286), so its lease must last
     # that long too: else a second process sends the credential the first is about to find
     # rejected.
     sent: list[str] = []
+    first_sent = anyio.Event()
     refused = anyio.Event()  # the second asked for the lease, and the first still had it
 
     async def answer(request: httpx.Request) -> httpx.Response:
         sent.append(request.url.path)
+        first_sent.set()
         if len(sent) == 1:
             await refused.wait()
         return httpx.Response(401)
 
     transport = httpx.MockTransport(answer)
-    # Its deadline and timeout are 1 s: its login may run until 2 s.
-    first = a_process(tmp_path, transport, deadline=1.0)
-    second = a_process(tmp_path, transport, deadline=5.0)
+    first = a_process(tmp_path, transport)
+    second = a_process(tmp_path, transport)
     gate = second._login
     assert gate is not None
 
@@ -697,12 +703,17 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(tmp_path: Path) 
         with contextlib.suppress(ServiceError):
             await c.send("status")
 
-    async with anyio.create_task_group() as tg:
-        tg.start_soon(call, first)
-        await anyio.sleep(1.1)  # past the first's deadline, inside its login's grace
-        tg.start_soon(call, second)
-    await first.aclose()
-    await second.aclose()
+    with loop_clock() as clock:
+        # The lease's end is a time of day, which moves on with the loop's clock.
+        now = types.SimpleNamespace(time=lambda: time.time() + clock.ahead)
+        monkeypatch.setattr(logins, "time", now)
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(call, first)
+            await first_sent.wait()
+            await clock.forward(first._deadline + 1)  # past its deadline, inside its login's grace
+            tg.start_soon(call, second)
+        await first.aclose()
+        await second.aclose()
     assert refused.is_set()
     assert sent == ["/login"]
 
