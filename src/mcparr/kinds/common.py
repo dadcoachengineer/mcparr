@@ -51,6 +51,7 @@ from mcparr.tools.registry import (
     ToolContext,
     ToolError,
     ToolInput,
+    ToolItem,
     ToolOutput,
     UnexpectedAnswer,
     UnknownInstance,
@@ -535,3 +536,125 @@ def when(value: object) -> str | None:
         # OverflowError: a time near year 1 or 9999 whose offset moves it out of range.
         return None
     return moved.isoformat().replace("+00:00", "Z")
+
+
+# --- a title's ids in other apps ------------------------------------------------------------------
+
+# The forms an id has where an app writes it. They are checked, never trusted: an app's text that
+# is not one of these is left out, so no free text comes out as an id. A TMDB or TVDB id is a whole
+# number, an IMDB id is ``tt`` and digits, an Audible ASIN is ten capital letters and digits, and
+# a MusicBrainz id is a lower-case UUID.
+_NUMBER_ID: Final = re.compile(r"[1-9][0-9]{0,9}")
+_IMDB_ID: Final = re.compile(r"tt[0-9]{1,10}")
+_ASIN: Final = re.compile(r"[0-9A-Z]{10}")
+_MBID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+MAX_NUMBER_ID: Final = 2_000_000_000
+
+
+def number_id(value: object) -> int | None:
+    """A TMDB or TVDB id: a whole number from 1 to 2 000 000 000, as a number or as digits."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        found = int(value) if _NUMBER_ID.fullmatch(value) else None
+    elif isinstance(value, int):
+        found = value
+    else:
+        return None
+    return found if found is not None and 1 <= found <= MAX_NUMBER_ID else None
+
+
+def imdb_id(value: object) -> str | None:
+    """An IMDB id: ``tt`` and one to ten digits."""
+    return value if isinstance(value, str) and _IMDB_ID.fullmatch(value) else None
+
+
+def musicbrainz_id(value: object) -> str | None:
+    """A MusicBrainz id: a UUID in lower case, with its dashes."""
+    return value if isinstance(value, str) and _MBID.fullmatch(value) else None
+
+
+def asin(value: object) -> str | None:
+    """An Audible ASIN: ten capital letters and digits."""
+    return value if isinstance(value, str) and _ASIN.fullmatch(value) else None
+
+
+TmdbId = Annotated[
+    int | None,
+    Field(
+        description="The title's TMDB id, null where the app stores none (or none of that form). "
+        "A movie and a show can have the same number"
+    ),
+]
+TvdbId = Annotated[
+    int | None,
+    Field(
+        description="The title's TVDB id, null where the app stores none (or none of that form). "
+        "A movie and a show can have the same number"
+    ),
+]
+ImdbId = Annotated[
+    str | None,
+    Field(
+        description="The title's IMDB id (tt and digits), null where the app stores none "
+        "(or none of that form)"
+    ),
+]
+
+
+MusicBrainzId = Annotated[
+    str | None,
+    Field(
+        description="The MusicBrainz id (a UUID) of an artist, null where the app stores none "
+        "(or none of that form)"
+    ),
+]
+
+
+class TitleIds(ToolItem):
+    """The ids a title has in the databases the apps share, where the app stores them. Each is
+    checked for its form (:func:`number_id`, :func:`imdb_id`) and is null where the app has none
+    or has text that is not one."""
+
+    tmdb_id: TmdbId = None
+    tvdb_id: TvdbId = None
+    imdb_id: ImdbId = None
+    musicbrainz_id: MusicBrainzId = None
+
+
+def title_ids(
+    tmdb: object = None, tvdb: object = None, imdb: object = None, musicbrainz: object = None
+) -> TitleIds:
+    """The ids of a title as an app stores them, each one only if it has its form."""
+    return TitleIds(
+        tmdb_id=number_id(tmdb),
+        tvdb_id=number_id(tvdb),
+        imdb_id=imdb_id(imdb),
+        musicbrainz_id=musicbrainz_id(musicbrainz),
+    )
+
+
+def ids_from_provider(provided: object) -> TitleIds:
+    """The ids in a ``ProviderIds`` object (Jellyfin and Emby), whose names are in any case."""
+    if not isinstance(provided, dict):
+        return TitleIds()
+    lowered = {k.lower(): v for k, v in provided.items() if isinstance(k, str)}
+    return title_ids(lowered.get("tmdb"), lowered.get("tvdb"), lowered.get("imdb"))
+
+
+def ids_from_guids(guids: object) -> TitleIds:
+    """The ids in a Plex ``Guid`` list, each ``{"id": "tmdb://603"}``: for each scheme, the first
+    that has its form."""
+    tmdb: int | None = None
+    tvdb: int | None = None
+    imdb: str | None = None
+    for guid in guids if isinstance(guids, list) else []:
+        value = guid.get("id") if isinstance(guid, dict) else None
+        scheme, _, rest = value.partition("://") if isinstance(value, str) else ("", "", "")
+        if scheme == "tmdb":
+            tmdb = tmdb or number_id(rest)
+        elif scheme == "tvdb":
+            tvdb = tvdb or number_id(rest)
+        elif scheme == "imdb":
+            imdb = imdb or imdb_id(rest)
+    return TitleIds(tmdb_id=tmdb, tvdb_id=tvdb, imdb_id=imdb)

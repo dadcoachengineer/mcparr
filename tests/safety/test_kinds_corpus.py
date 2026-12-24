@@ -139,7 +139,7 @@ def test_the_listed_answers_are_counted_by_their_reasons() -> None:
     found = Counter(c["why"] for k in KINDS for c in CHANGES[k])
     assert found == {
         "#357": 15 + 15 + 15,
-        "#364": 12 + 9 + 12,
+        "#364": 12 + 9 + 12 + 4,  # 4: #476, the user name beside a password in a query
         # Docker's and autobrr's, which share one reason for a short held word
         "a held form main does not read": 10,
         "a short held word, in any case and inside a word": 7 + 8,

@@ -191,19 +191,19 @@ async def test_every_request_is_a_stored_data_read() -> None:
             "px",
             "GET",
             "/library/sections/1/all",
-            "X-Plex-Container-Start=0&title=Expanse&X-Plex-Container-Size=5",
+            "X-Plex-Container-Start=0&includeGuids=1&title=Expanse&X-Plex-Container-Size=5",
         ),
         (
             "px",
             "GET",
             "/library/sections/2/all",
-            "X-Plex-Container-Start=0&title=Expanse&X-Plex-Container-Size=5",
+            "X-Plex-Container-Start=0&includeGuids=1&title=Expanse&X-Plex-Container-Size=5",
         ),
         (
             "px",
             "GET",
             "/library/sections/3/all",
-            "X-Plex-Container-Start=0&type=9&title=Expanse&X-Plex-Container-Size=5",
+            "X-Plex-Container-Start=0&type=9&includeGuids=1&title=Expanse&X-Plex-Container-Size=5",
         ),
         ("rad", "GET", "/api/v3/movie", ""),
         ("rmab", "GET", "/api/requests", "take=100"),
@@ -800,7 +800,7 @@ def test_combining_marks_never_reach_the_decomposition(monkeypatch: pytest.Monke
 
 
 def test_the_description_says_what_is_kept_of_an_audiobook() -> None:
-    assert "series and its number, year and length, and the audio" in STACK_FIND.description
+    assert "series and its number, year, length and ASIN, and the audio" in STACK_FIND.description
     assert "not files checked on disk" in STACK_FIND.description
     assert "downloaded" not in STACK_FIND.description
     assert "converted" not in STACK_FIND.description

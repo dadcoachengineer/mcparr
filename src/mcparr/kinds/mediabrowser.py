@@ -52,6 +52,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    TitleIds,
     as_app_dict,
     as_dict,
     as_list,
@@ -59,6 +60,7 @@ from mcparr.kinds.common import (
     flag,
     fold,
     get_json,
+    ids_from_provider,
     number,
     plain_word,
     text,
@@ -223,7 +225,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
                 **slim,
                 q("recursive"): "true",
                 q("includeItemTypes"): ",".join(FIND_TYPES),
-                **named(),
+                **named("ProviderIds"),
             },
             free_query=frozenset({q("searchTerm"), q("limit")}),
         ),
@@ -551,9 +553,13 @@ def _holds(meta: Mapping[str, Any], wanted: str) -> bool:
     return isinstance(name, str) and wanted in fold(name)
 
 
+class FoundItem(Item, TitleIds):
+    """An item ``stack_find`` found, with the ids in its ``ProviderIds``."""
+
+
 async def find_titles(
     d: Dialect, context: ToolContext, instance: str, wanted: str, limit: int
-) -> tuple[list[Item], bool]:
+) -> tuple[list[FoundItem], bool]:
     """Movies, shows and albums whose title holds ``wanted``, and whether there were more.
 
     The server searches (from Jellyfin 12 through any search plugin the operator installed, and
@@ -570,7 +576,13 @@ async def find_titles(
             await client.aclose()
     rows = _rows(answer, d.kind, instance)
     _checked_types(d, rows, FIND_TYPES, instance)
-    found = [_item(d, m) for m in rows[:limit] if _holds(m, folded)]
+    found = [
+        FoundItem(
+            **_item(d, m).model_dump(), **ids_from_provider(m.get("ProviderIds")).model_dump()
+        )
+        for m in rows[:limit]
+        if _holds(m, folded)
+    ]
     # Titles dropped by the second check are not "more": the server sent them.
     return found, _total(answer, len(rows)) > min(len(rows), limit)
 

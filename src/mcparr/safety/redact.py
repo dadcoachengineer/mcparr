@@ -91,6 +91,7 @@ from mcparr.safety.fence import (
     strip_invisible_map,
 )
 from mcparr.safety.links import hide_download_links
+from mcparr.safety.logins import hide_logins
 from mcparr.safety.quoted_values import quoted_spans
 from mcparr.safety.rare_forms import replaced as _replaced
 from mcparr.safety.release_tail import Tails
@@ -717,6 +718,12 @@ _TRR_KEY: Final = re.compile(
 
 def _prefixed_keys(text: str) -> str:
     return _TRR_KEY.sub(REDACTED, text) if "trr_pub_" in text else text
+
+
+def _link_logins(text: str) -> str:
+    """The user name and the password in the path of a stream link, and a user name beside a
+    password in a query, hidden (#476)."""
+    return hide_logins(text, REDACTED, TRUNCATED)
 
 
 def _download_links(text: str) -> str:
@@ -2255,6 +2262,7 @@ def _redact_marked(text: str, *, keep_marks: bool) -> str:
     text = _LONG_HEX.sub(REDACTED, text)
     text = _token_pass_marked(text)
     text = _download_links(text)
+    text = _link_logins(text)
     text = _IPV6_AT_MARK.sub(_ipv6_at_mark, text)
     if keep_marks:
         return _close_nested(text, mask=False)
@@ -2323,6 +2331,7 @@ _TAIL: Final[tuple[_Pass, ...]] = (
     _sub(_LONG_HEX, REDACTED),
     _token_pass,
     _download_links,
+    _link_logins,
 )
 # Each pair also with the words without which its two passes give the same text, found in the
 # text folded as an IGNORECASE pattern reads it (see _folded): passes only ever take text out and

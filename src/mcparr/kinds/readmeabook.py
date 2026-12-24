@@ -35,6 +35,7 @@ from mcparr.kinds.common import (
     as_app_dict,
     as_dict,
     as_list,
+    asin,
     choose_instance,
     fold,
     get_json,
@@ -213,9 +214,15 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     )
 
 
+class FoundRequest(Request):
+    """A request ``stack_find`` found, with the ASIN of its book as ReadMeABook stores it."""
+
+    asin: str | None
+
+
 async def find_titles(
     context: ToolContext, instance: str, wanted: str, limit: int
-) -> tuple[list[Request], bool]:
+) -> tuple[list[FoundRequest], bool]:
     """Requests among the newest ReadMeABook returns (its cap) whose book's title holds
     ``wanted``, and whether there may be more: there were, or a full page left older requests
     unread."""
@@ -228,8 +235,15 @@ async def find_titles(
     for item in items[:MAX_REQUESTS]:
         book = item.get("audiobook") if isinstance(item, dict) else None
         title = book.get("title") if isinstance(book, dict) else None
-        if isinstance(item, dict) and isinstance(title, str) and folded in fold(title):
-            found.append(_request(item))
+        if (
+            isinstance(item, dict)
+            and isinstance(book, dict)
+            and isinstance(title, str)
+            and folded in fold(title)
+        ):
+            found.append(
+                FoundRequest(**_request(item).model_dump(), asin=asin(book.get("audibleAsin")))
+            )
     return found[:limit], len(found) > limit or len(items) >= MAX_REQUESTS
 
 
