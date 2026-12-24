@@ -53,6 +53,24 @@ export function MaskingSettingsPage(): ReactNode {
   // Set at once, not at the next render: a held Enter repeats faster than a render.
   const running = useRef(false);
 
+  // One load or save at a time, with its list of changes: an answer that comes late never replaces
+  // a newer list, or the older rows that were asked for after it.
+  const alone = useCallback(async (work: () => Promise<void>): Promise<void> => {
+    if (running.current) {
+      return;
+    }
+    running.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } catch (caught) {
+      setError(describeError(caught));
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }, []);
+
   const show = useCallback((loaded: MaskingSettings): void => {
     setSettings(loaded);
     setDraft(draftOf(loaded));
@@ -77,7 +95,7 @@ export function MaskingSettingsPage(): ReactNode {
   }, [show, loadChanges]);
 
   useEffect(() => {
-    void load();
+    void alone(load);
     // Only at the start and at Refresh.
   }, []);
 
@@ -96,11 +114,9 @@ export function MaskingSettingsPage(): ReactNode {
   const settles = problems.some((problem) => problem.fate !== "kept");
 
   async function save(): Promise<void> {
-    if (revision === null || running.current) {
+    if (revision === null) {
       return;
     }
-    running.current = true;
-    setBusy(true);
     setError(null);
     try {
       show(await saveMaskingSettings(revision, draft));
@@ -112,9 +128,6 @@ export function MaskingSettingsPage(): ReactNode {
           ? `${message}. Refresh the page.`
           : message,
       );
-    } finally {
-      running.current = false;
-      setBusy(false);
     }
   }
 
@@ -122,12 +135,8 @@ export function MaskingSettingsPage(): ReactNode {
     if (changes === null || changes.next_before === null) {
       return;
     }
-    try {
-      const page = await maskingChanges(PAGE_OF_CHANGES, changes.next_before);
-      setChanges({ ...page, changes: [...changes.changes, ...page.changes] });
-    } catch (caught) {
-      setError(describeError(caught));
-    }
+    const page = await maskingChanges(PAGE_OF_CHANGES, changes.next_before);
+    setChanges({ ...page, changes: [...changes.changes, ...page.changes] });
   }
 
   const withSettings = services.filter((service) => service.on_masker);
@@ -141,12 +150,12 @@ export function MaskingSettingsPage(): ReactNode {
           type="button"
           className="primary"
           disabled={revision === null || busy || !(edited || settles)}
-          onClick={() => void save()}
+          onClick={() => void alone(save)}
         >
           <Save size={16} aria-hidden />
           Save
         </button>
-        <button type="button" disabled={busy} onClick={() => void load()}>
+        <button type="button" disabled={busy} onClick={() => void alone(load)}>
           <RefreshCw size={16} aria-hidden />
           Refresh
         </button>
@@ -198,7 +207,7 @@ export function MaskingSettingsPage(): ReactNode {
         </details>
       )}
       <NoSettings services={services} />
-      <ChangeLog changes={changes} onOlder={() => void older()} />
+      <ChangeLog changes={changes} busy={busy} onOlder={() => void alone(older)} />
     </>
   );
 }
@@ -391,9 +400,11 @@ function ValueRow(props: {
 
 function ChangeLog({
   changes,
+  busy,
   onOlder,
 }: {
   changes: MaskingChanges | null;
+  busy: boolean;
   onOlder: () => void;
 }): ReactNode {
   const loaded = changes?.changes ?? [];
@@ -427,7 +438,7 @@ function ChangeLog({
           </table>
           {changes.next_before !== null && older > 0 && (
             <div className="form-actions">
-              <button type="button" onClick={onOlder}>
+              <button type="button" disabled={busy} onClick={onOlder}>
                 Show older changes ({older})
               </button>
             </div>
