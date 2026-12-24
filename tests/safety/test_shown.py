@@ -397,6 +397,16 @@ PATHS = (
         "Missing root folder: /tv/\u0e0b\u0e35\u0e23\u0e35\u0e2a\u0e4c \u0e40\u0e01\u0e48\u0e32",
         "Missing root folder: [REDACTED]",
     ),
+    # A bracket of any script begins one: lenticular, corner and full-width.
+    (
+        "Missing root folder: /tv/\u65e5\u672c \u3010\u6620\u753b\u3011",
+        "Missing root folder: [REDACTED]",
+    ),
+    (
+        "Missing root folder: /tv/\u65e5\u672c \u300c\u6620\u753b\u300d \uff08\u65e7\uff09",
+        "Missing root folder: [REDACTED]",
+    ),
+    ("Missing root folder: /tv/Show (2020) {tvdb-1} [x]", "Missing root folder: [REDACTED]"),
     # A digit begins a word of a name, a mark that is no letter or digit does not.
     ("/tv/Show 2020 is gone", "[REDACTED] is gone"),
     ("/tv/Show - more ok", "[REDACTED] - more ok"),
