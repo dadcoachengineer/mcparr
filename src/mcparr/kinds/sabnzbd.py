@@ -1477,7 +1477,9 @@ TOOLS: Final = (
         name="sabnzbd_queue",
         title="SABnzbd queue",
         description=(
-            "SABnzbd's download queue in its own order: job id, a `download` code (the same code as the arrs' queue and a client's list give for this download; `download` as an argument lists that one job, with its total), name, category, state, priority, "
+            "SABnzbd's download queue in its own order: job id, a `download` code (the same code "
+            "as the arrs' queue and a client's list give for this download; `download` as an "
+            "argument lists that one job, with its total), name, category, state, priority, "
             "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
             "added and its labels. " + _PAGE_NOTE + " Never a job's password or script. A job "
             "name is cut before any link or {{password}} in it."
@@ -1493,7 +1495,8 @@ TOOLS: Final = (
         title="SABnzbd history",
         description=(
             "SABnzbd's finished jobs, newest first, with jobs still in post-processing first: "
-            "job id, a `download` code (as in the queue; also an argument), name, category, state (Completed, Failed, Extracting and so on), when it "
+            "job id, a `download` code (as in the queue; also an argument), name, category, state "
+            "(Completed, Failed, Extracting and so on), when it "
             "completed, size, download and post-processing seconds and the failure message. "
             + _PAGE_NOTE
             + " With `failed_only`, SABnzbd 3.x also lists jobs still in "

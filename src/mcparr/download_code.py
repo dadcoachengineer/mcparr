@@ -35,8 +35,8 @@ What an NZBGet kind needs, in three lines (its list answer has each group's ``Pa
 3. With no ``drone`` (a job added by hand) show no code, never one made of the ``NZBID``.
 
 It is ``drone``: in a test installation the arrs' ``downloadId`` was NZBGet's ``drone`` value for
-35 of 35 jobs. Made of the ``NZBID`` (a small number such as ``412``) a code would never equal the one an
-arr shows for the same job, and the two would look like two downloads.
+35 of 35 jobs. Made of the ``NZBID`` (a small number such as ``412``) a code would never equal the
+one an arr shows for the same job, and the two would look like two downloads.
 
 The id itself is never returned, logged or recorded: a kind passes it to :func:`code` and keeps
 nothing of it.
