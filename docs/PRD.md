@@ -176,6 +176,10 @@ Each must be proven by a test.
   scalar at a key the R1 list pins with the collection `FileJSONDB` and the mode `getById`, so Tdarr
   looks up that one record; it must be a full path from a root with no `.` or `..` part and no
   control character (Unicode category Cc), at most 200 characters.
+  For a JSON-RPC API (one path, the method in the body) a rule pins the whole body, every key, array
+  and value, each compared by its JSON type, and only the places it names are free: one whole number in
+  a stated range, or one string that a stated pattern matches as a whole. A credential in a form body
+  is added by the client from the kind's declaration, and no tool gives it.
 - R4. **No secrets out.** No API key, password, cookie, session id, passkey, announce URL or Plex
   token in any result or error, whatever a setting says; and, unless the operator shows that kind of
   value for that service in `config.yaml` (`masking:`, written by the web interface), no user email,

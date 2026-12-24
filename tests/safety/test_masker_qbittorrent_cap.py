@@ -18,6 +18,7 @@ from kind_harness import call
 
 from mcparr.kinds import kuma as km
 from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds import torrents as tq
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.qbittorrent import QBITTORRENT, Torrents
 from mcparr.safety.masker import Category, Literal
@@ -120,7 +121,7 @@ def _keyed(count: int) -> list[dict[str, Any]]:
 async def test_an_answer_at_the_cap_is_masked_and_one_past_it_is_hidden(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 4)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 4)
     at = await _torrents(_keyed(4))
     assert at.note is None
     assert at.items[2].name == f"{_N}Show 2 [REDACTED]<</>>"
@@ -131,7 +132,7 @@ async def test_an_answer_at_the_cap_is_masked_and_one_past_it_is_hidden(
 async def test_past_the_cap_every_name_category_and_host_is_the_marker_and_the_rest_is_shown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 3)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 3)
     listed = _keyed(6)
     listed[0]["name"] = "A name with no passkey in it"
     listed[1]["tracker"] = "not a url"
@@ -158,7 +159,7 @@ async def test_past_the_cap_every_name_category_and_host_is_the_marker_and_the_r
 async def test_the_note_is_in_the_structured_result_and_the_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 2)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 2)
     answers = {INFO: _keyed(3), COUNT: b"3"}
     output, _ = await call(QBITTORRENT, "qbittorrent_torrents", answers)
     assert isinstance(output, Torrents)
@@ -179,7 +180,7 @@ async def test_an_answer_under_the_cap_has_no_note() -> None:
 def test_the_hidden_answer_does_not_depend_on_the_answer_s_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 3)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 3)
     listed = _keyed(6)
     first = qb._project(listed, 6)
     second = qb._project(list(reversed(listed)), 6)
@@ -195,7 +196,7 @@ def test_reading_stops_when_the_cap_is_passed(monkeypatch: pytest.MonkeyPatch) -
         for i in range(10**9):  # never ends, unless the reader stops
             yield Literal(f"value-{len(read)}-{i}", Category.CREDENTIAL)
 
-    monkeypatch.setattr(qb, "url_literals", endless)
+    monkeypatch.setattr(tq, "url_literals", endless)
     listed = [_torrent(f"T{i}", tracker=f"https://t{i}.example.org/a") for i in range(1000)]
     assert qb._declared(listed, 50) is None
     assert len(read) == 1
@@ -212,7 +213,7 @@ def _urls(start: int, count: int) -> str:
 def test_a_far_larger_answer_than_the_cap_is_read_to_the_cap_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 200)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 200)
     listed = [_torrent("Big", magnet_uri="magnet:?xt=urn:btih:8c21" + _urls(0, 20_000))]
     started = time.perf_counter()
     projected, note = qb._project(listed, 50)
@@ -225,7 +226,7 @@ def test_a_far_larger_answer_than_the_cap_is_read_to_the_cap_only(
 def test_a_call_just_under_the_cap_is_masked_within_the_time_a_call_takes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(qb, "MAX_DECLARED", 300)
+    monkeypatch.setattr(tq, "MAX_DECLARED", 300)
     listed = [
         _torrent(
             f"Show {i} key{i * 3:013d}xyz",
@@ -266,15 +267,15 @@ def _library(end: str) -> list[dict[str, Any]]:
 
 @pytest.mark.parametrize("end", ["0", "=", "~", "/"])
 def test_a_large_real_library_is_under_every_limit_with_room(end: str) -> None:
-    declared = qb._declared(_library(end), qb.MAX_DECLARED)
+    declared = qb._declared(_library(end), tq.MAX_DECLARED)
     assert declared is not None
     values = [lit.value for lit in declared.literals]
     assert len(values) == 20_000
     assert {len(v) for v in values} == {64}
     # At least 15% to spare in the values, their characters and the punctuation.
-    assert len(values) * 115 // 100 <= qb.MAX_DECLARED
-    assert sum(map(len, values)) * 115 // 100 <= qb.MAX_CHARS
-    assert sum(not v[-1].isalnum() for v in values) * 115 // 100 <= qb.MAX_ORDINARY
+    assert len(values) * 115 // 100 <= tq.MAX_DECLARED
+    assert sum(map(len, values)) * 115 // 100 <= tq.MAX_CHARS
+    assert sum(not v[-1].isalnum() for v in values) * 115 // 100 <= tq.MAX_ORDINARY
 
 
 # --- the mutations the review of #351 found surviving ---------------------------------------------
@@ -343,7 +344,7 @@ def _named(length: int, count: int, **extra: Any) -> list[dict[str, Any]]:
 def test_a_name_or_category_over_the_longest_hides_everything_before_any_masking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    longest = qb.MAX_NAME
+    longest = tq.MAX_NAME
     for field in ("name", "category"):
         fits = [{**t, field: "n" * longest} for t in _named(10, 3)]
         assert qb._project(fits, 3)[1] is None
@@ -353,7 +354,7 @@ def test_a_name_or_category_over_the_longest_hides_everything_before_any_masking
     def never(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("declaring began")
 
-    monkeypatch.setattr(qb, "_declared", never)
+    monkeypatch.setattr(tq, "declare", never)
     for field in ("name", "category"):
         over = [*_named(10, 2), {**_named(10, 1)[0], field: "n" * (longest + 1)}]
         projected, note = qb._project(over, 3)
@@ -364,7 +365,7 @@ def test_a_name_or_category_over_the_longest_hides_everything_before_any_masking
 def test_the_real_scan_budget_hides_the_names_of_a_crafted_url() -> None:
     # No time is asserted: with the budget raised past this URL's cost, it is read whole (about a
     # second) and no name is hidden.
-    assert qb.MAX_SCAN == 3_000_000_000
+    assert tq.MAX_SCAN == 3_000_000_000
     listed = [_torrent("Other", tracker=f"https://h.example.org/{'a/@' * 6000}"), _torrent("P")]
     projected, note = qb._project(listed, 50)
     assert note is not None
@@ -387,6 +388,6 @@ def test_the_shared_trackers_of_a_large_library_are_declared_and_not_hidden() ->
     listed = [
         _torrent(f"Show {t}", magnet_uri=magnet, tracker=trackers[t % 400]) for t in range(500)
     ]
-    declared = qb._declared(listed, qb.MAX_DECLARED)
+    declared = qb._declared(listed, tq.MAX_DECLARED)
     assert declared is not None
     assert len(declared.literals) == 400

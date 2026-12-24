@@ -377,6 +377,14 @@ def returns_free_text(module: str) -> bool:
         and isinstance(node.func, ast.Name)
         and node.func.id in {"text", "message", "_text"}
         for node in ast.walk(tree)
+    ) or any(
+        # A torrent client's names, categories and hosts are made by the code the clients share.
+        isinstance(node, ast.ImportFrom)
+        and (
+            node.module == "mcparr.kinds.torrents"
+            or (node.module == "mcparr.kinds" and any(a.name == "torrents" for a in node.names))
+        )
+        for node in ast.walk(tree)
     )
 
 

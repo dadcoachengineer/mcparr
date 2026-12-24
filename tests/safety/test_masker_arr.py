@@ -354,6 +354,8 @@ def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
         "seerr": {"title"},
         "servarr": {"queue.message", "health.message"},
         "common": {masking_coverage.NOT_A_CONSTANT},
+        # The torrent clients' shared masking: each kind names itself in the call.
+        "torrents": {masking_coverage.NOT_A_CONSTANT, "category.name"},
     }
 
 
