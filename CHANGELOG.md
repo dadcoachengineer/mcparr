@@ -5,6 +5,19 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Follow a title from the arrs to Tdarr by its file name
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 2):** `sonarr_item` with
+  `episodes` true lists the episodes of one season (the newest unless `season` is given), a page at
+  a time (`offset`, `limit`): each episode's id, number, title, air date, monitored flag, whether
+  the file is there, its file name, size and quality, and TVDB id. `radarr_item` gives the movie's
+  file name, size and quality. Only the name is returned, the last part of the stored path, never a
+  folder, and it is masked as any name. `tdarr_file` takes `file_name` in place of `file_path`: it
+  searches Tdarr's stored files by the name (one `POST /api/v2/search-db`, the size bounds pinned),
+  also finds a file whose ending a transcode changed (`.avi` to `.mkv`) and says so (`matched_by`),
+  and where several files have the name it lists them, with library and footprint id, and picks
+  none. The new request is `GET /api/v3/episode` with `includeEpisodeFile=true`, which reads stored
+  rows only (Sonarr's source is cited in `docs/services.md`). Answers without the new arguments are
+  as before, plus the new fields.
 - **Follow a title from Tracearr or Seerr to the media server
   ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 3):** `tracearr_history`,
   `tracearr_streams` and `seerr_requests` give the media server's own id of the title (a Plex rating
