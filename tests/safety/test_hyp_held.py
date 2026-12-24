@@ -1,0 +1,122 @@
+"""Rule A (#367): a held credential, planted anywhere in a text, never shows through any public
+way out, whole or in a piece of 2 or more characters that the text around it cannot explain.
+
+The ways out: ``redact()``, ``text()``, ``message()``, the numbered call (``text()`` inside
+``markers.numbering``, then the finisher) and the masker (``mask_text``), each with the text cut
+at any place. Strategies and the oracle: ``hyp_gen``. A held value of 8 characters or more is
+found anywhere in a text, one of 4 to 7 only as a whole word, so a short one is planted only where
+it stands as a word.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import nullcontext
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from mcparr.kinds.common import message, text
+from mcparr.safety import markers
+from mcparr.safety.masker import mask_text
+from mcparr.safety.redact import HeldSecrets, holding, redact
+from safety.hyp_gen import (
+    leaked,
+    long_secrets,
+    short_secrets,
+    texts_with,
+    tuned,
+)
+
+Way = Callable[[str, int], str]
+
+
+def _redact(value: str, limit: int) -> str:
+    return redact(value, max_length=limit)
+
+
+def _text(value: str, limit: int) -> str:
+    return text("svc", "f", value, max_length=limit) or ""
+
+
+def _message(value: str, limit: int) -> str:
+    return message("svc", "f", value) or ""
+
+
+def _numbered(value: str, limit: int) -> str:
+    with markers.numbering(markers.Table(), "tool") as call:
+        shown = text("svc", "f", value, max_length=limit) or ""
+        return markers.Finisher(call).rewrite(shown)
+
+
+def _masker(value: str, limit: int) -> str:
+    return mask_text(value) or ""
+
+
+WAYS: dict[str, Way] = {
+    "redact": _redact,
+    "text": _text,
+    "message": _message,
+    "numbered": _numbered,
+    "masker": _masker,
+}
+
+
+def _answers(secrets: list[str], value: str, limit: int) -> dict[str, str]:
+    with holding(HeldSecrets(secrets)) if secrets else nullcontext():
+        return {name: way(value, limit) for name, way in WAYS.items()}
+
+
+@st.composite
+def planted(draw: st.DrawFn, secrets: st.SearchStrategy[str], *, whole: bool, long: bool = False):  # type: ignore[no-untyped-def]
+    chosen = draw(st.lists(secrets, min_size=1, max_size=2, unique=True))
+    value = draw(texts_with(chosen, whole_word_only=whole, longest=480 if long else 0))
+    limit = draw(st.integers(1, len(value) + 8))
+    return chosen, value, limit
+
+
+@tuned(250)
+@given(planted(long_secrets(), whole=False))
+def test_a_long_held_credential_shows_in_no_answer_at_any_cut(
+    case: tuple[list[str], str, int],
+) -> None:
+    secrets, value, limit = case
+    for name, answer in _answers(secrets, value, limit).items():
+        assert leaked(secrets, answer) is None, (name, secrets, value, limit, answer)
+
+
+@tuned(150)
+@given(planted(short_secrets(), whole=True))
+def test_a_short_held_credential_shows_in_no_answer_at_any_cut(
+    case: tuple[list[str], str, int],
+) -> None:
+    secrets, value, limit = case
+    for name, answer in _answers(secrets, value, limit).items():
+        assert leaked(secrets, answer) is None, (name, secrets, value, limit, answer)
+
+
+@tuned(120)
+@given(planted(long_secrets(), whole=False, long=True))
+def test_a_held_credential_shows_in_no_answer_of_a_text_that_message_cuts(
+    case: tuple[list[str], str, int],
+) -> None:
+    secrets, value, _ = case
+    for name, answer in _answers(secrets, value, 500).items():
+        assert leaked(secrets, answer) is None, (name, secrets, value, answer)
+
+
+def test_the_oracle_sees_a_piece_of_a_secret_and_not_a_word_of_the_vocabulary() -> None:
+    assert leaked(["Zq9xK3mV7wP"], "a Zq9xK3 b") == "zq"
+    assert leaked(["Zq9xK3mV7wP"], "a v7wp") == "v7"
+    assert leaked(["Zq9xK3mV7wP"], "login failed [REDACTED]") is None
+    assert leaked(["a%21bcdefgh"], "x a%21bcdefgh") is not None
+    assert leaked(["3q9xk3mv7wp"], "k%339xK3MV7WP")
+
+
+@pytest.mark.parametrize("name", sorted(WAYS))
+def test_each_way_hides_a_secret_in_a_plain_line(name: str) -> None:
+    secrets = ["Zq9xK3mV7wPb"]
+    answer = _answers(secrets, "login failed password=Zq9xK3mV7wPb ok", 300)[name]
+    assert leaked(secrets, answer) is None
+    assert "[REDACTED" in answer
