@@ -83,6 +83,7 @@ where the shorter of the two reaches."""
 from __future__ import annotations
 
 import codecs
+import contextvars
 import html
 import json
 import re
@@ -101,6 +102,7 @@ from mcparr.safety.encoded import edge as encoded_edge
 from mcparr.safety.encoded import encoded_in
 from mcparr.safety.fence import (
     TRUNCATION_MARKER,
+    clean_text,
     one_line,
     removes,
     strip_invisible,
@@ -115,7 +117,13 @@ from mcparr.safety.redact import (
     REDACTED_URL,
     TRUNCATED,
     HeldSecrets,
+    _shows_text,
+    bounded,
     current_held,
+    cut_held,
+    holding_for_log,
+    holds_held,
+    last_step_at,
     last_step_within,
     redact,
     redact_as_before,
@@ -1010,6 +1018,25 @@ type _Runs = list[tuple[int, int]]
 # A run of the text that an output hides, with the markers it writes there.
 type _Hidden = list[tuple[int, int, tuple[str, ...]]]
 _PADDED: Final = re.compile(r"\s*(" + _MARKER.pattern + r")\s*")
+# The redactor's notice of a cut after a marker that took its first words in: ``[REDACTED] before
+# redaction]`` (a pass that hides the rest of a line, a header's value, does not stop at the cut).
+_EATEN_NOTICE: Final = re.compile(r"(?<=\]) before redaction\]\Z")
+
+
+def _without_notice(shown: str) -> tuple[str, bool]:
+    """``shown`` without the redactor's notice of a cut, and whether it had one: the notice, or
+    what a pass left of it, which is nothing that the text can have shown."""
+    body = shown.removesuffix(TRUNCATED)
+    if body != shown:
+        return body, True
+    eaten = _EATEN_NOTICE.search(shown, max(0, len(shown) - 32))
+    return (shown, False) if eaten is None else (shown[: eaten.start()], True)
+
+
+# The start of a marker, at the end of a text that was cut inside one.
+_MARKER_START: Final = re.compile(
+    "(?:" + "|".join(re.escape(m[:n]) for m in MARKERS for n in range(len(m) - 1, 0, -1)) + ")$"
+)
 
 
 def _laid(
@@ -1067,8 +1094,12 @@ def _lay(
     the note of that) is read as far as it goes: what is past the cut, which no fence shows, is
     in no run, and with ``reach`` the place the last piece of a cut text ends, at the earliest, is
     added to it. None where ``shown`` is no such text."""
-    cut = shown.endswith(TRUNCATED)
-    body = shown.removesuffix(TRUNCATED)
+    body, cut = _without_notice(shown)
+    if cut and (split := _MARKER_START.search(body, max(0, len(body) - 16))) is not None:
+        # A cut that falls inside a marker (the redactor cut text whose values were already
+        # replaced by one): what the marker stood for is not known, so the text is read as far
+        # as the marker's start and no further.
+        body = body[: split.start()]
     pieces = _MARKER.split(body)
     marks = _MARKER.findall(body)
     if len(pieces) == 1:
@@ -1243,14 +1274,21 @@ def _written_over(
     """``text`` with the runs of ``found`` written as markers (see :func:`_written`), or None
     where that can be laid over the text so as to show a character of a run of ``must`` (the
     runs of ``found``, unless given): it is the text with runs replaced, which can be laid over
-    it in more than one way too, and stands only if every way hides all that was to be hidden."""
-    written = _written(text, found, limit)
-    bound = len(text) if limit is None else limit
-    union = _union((s, min(e, bound)) for s, e, _ in (found if must is None else must) if s < bound)
-    certain = _laid(text, written, certain=True, padded=padded) or []
-    if _not_in(union, _union((s, e) for s, e, _ in certain)):
-        return None
-    return written
+    it in more than one way too, and stands only if every way hides all that was to be hidden.
+    A text cut at ``limit`` that does not stand (what is left of a run at the cut can be laid in
+    two places) is cut where the last run before it starts instead, and shows less."""
+    ends = [len(text)]
+    if limit is not None:
+        ends = [limit, *sorted({s for s, _, _ in found if s < limit})[-1:]]
+    for reach in ends:
+        written = _written(text, found, None if limit is None else reach)
+        union = _union(
+            (s, min(e, reach)) for s, e, _ in (found if must is None else must) if s < reach
+        )
+        certain = _laid(text, written, certain=True, padded=padded) or []
+        if not _not_in(union, _union((s, e) for s, e, _ in certain)):
+            return written
+    return None
 
 
 _WORD: Final = re.compile(r"\S+")
@@ -1357,7 +1395,8 @@ def _after(masked: str | None, then: Callable[[str], str] | None) -> str | None:
 # (a reload, a Test), so does the masker. The masker holds no reference to the set. It is made
 # whole before it is put here, and nothing in it changes afterwards: threads share it.
 _HELD_ONLY: Final[weakref.WeakKeyDictionary[HeldSecrets, Masker]] = weakref.WeakKeyDictionary()
-_HELD_ONLY_LOCK: Final = threading.Lock()
+# Reentrant: a signal handler that logs while this thread holds it must not wait for itself.
+_HELD_ONLY_LOCK: Final = threading.RLock()
 _NOTHING_HELD: Final = Masker(Declared())
 
 
@@ -1383,6 +1422,7 @@ def mask_text(
     edge: Edge | None = None,
     edge_least: int = EDGE_LEAST,
     then: Callable[[str], str] | None = None,
+    found: list[bool] | None = None,
 ) -> str | None:
     """:func:`mask` for a text with no declared value: what a call holds is masked, with one
     masker for all its texts (see :func:`held_masker`). The whole text is read, whatever its
@@ -1392,9 +1432,9 @@ def mask_text(
     there, and the cut never splits a marker, as a fence's. None where the whole text is to be
     masked."""
     if max_length is None:
-        return with_last_step(lambda: _masked_text(value, lines, edge, edge_least, then))
+        return with_last_step(lambda: _masked_text(value, lines, edge, edge_least, then, found))
     with unstepped():
-        masked = _masked_text(value, lines, edge, edge_least, then)
+        masked = _masked_text(value, lines, edge, edge_least, then, found)
     if masked is None:
         return None
     # The cut falls where it falls on the answer without the last step, and the step is laid over
@@ -1403,18 +1443,24 @@ def mask_text(
     return shown + TRUNCATION_MARKER if cut else shown
 
 
-def mask_text_found(value: str, *, lines: bool = False) -> tuple[str | None, bool]:
+def mask_text_found(
+    value: str, *, lines: bool = False, found: list[bool] | None = None
+) -> tuple[str | None, bool]:
     """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
     in any form the masker reads: for a caller that compares the answer with another where it
-    was."""
-    found = [False]
+    was. The bool returned is True only for a value found. Where ``found`` is given, True is also
+    added to it where the passes fell back to older output with no value found (see
+    :func:`_mask_spans`): the two say different things."""
+    seen = [False]
 
     def run() -> str | None:
         held = current_held()
-        masked, found[0] = _mask_found(value if lines else one_line(value), held_masker(held), held)
+        masked, seen[0] = _mask_found(
+            value if lines else one_line(value), held_masker(held), held, found=found
+        )
         return masked
 
-    return with_last_step(run), found[0]
+    return with_last_step(run), seen[0]
 
 
 def _masked_text(
@@ -1423,11 +1469,12 @@ def _masked_text(
     edge: Edge | None = None,
     least: int = EDGE_LEAST,
     then: Callable[[str], str] | None = None,
+    found: list[bool] | None = None,
 ) -> str | None:
     """:func:`mask_text` without the cut and the last step."""
     held = current_held()
     line = value if lines else one_line(value)
-    return _after(_mask(line, held_masker(held), held, edge, least), then)
+    return _after(_mask(line, held_masker(held), held, edge, least, found), then)
 
 
 def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
@@ -1443,10 +1490,16 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     return held.scrub(line, HELD_MARK, note=False) == marks
 
 
-def _mask_spans(line: str, spans: list[Span], held: HeldSecrets | None) -> str | None:
-    """:func:`_mask` with the values found in ``line``."""
+def _mask_spans(
+    line: str, spans: list[Span], held: HeldSecrets | None, found: list[bool] | None = None
+) -> str | None:
+    """:func:`_mask` with the values found in ``line``. Where ``found`` is given, True is added to
+    it if a value was found or the passes fell back to older output: the only texts the redactor's
+    own answer can differ from this one on."""
     marks = marked(line, spans, HELD_MARK)
     outputs, weaker = redact_strict_outputs(marks)
+    if found is not None and (spans or weaker):
+        found.append(True)
     masked = _by_words(line, outputs) if weaker else outputs[0]
     if masked is not None and spans:
         if not weaker:
@@ -1496,9 +1549,10 @@ def _mask(
     held: HeldSecrets | None,
     edge: Edge | None = None,
     least: int = EDGE_LEAST,
+    found: list[bool] | None = None,
 ) -> str | None:
     """The text alone that :func:`_mask_found` gives."""
-    return _mask_found(line, masker, held, edge, least)[0]
+    return _mask_found(line, masker, held, edge, least, found)[0]
 
 
 def _mask_found(
@@ -1507,11 +1561,12 @@ def _mask_found(
     held: HeldSecrets | None,
     edge: Edge | None = None,
     least: int = EDGE_LEAST,
+    found: list[bool] | None = None,
 ) -> tuple[str | None, bool]:
     """:func:`_mask_once`, or that with a joined key read (see
     :func:`~mcparr.safety.redact.with_joined_keys`)."""
     return with_joined_keys(
-        line, lambda: _mask_once(line, masker, held, edge, least), lambda made: made[0]
+        line, lambda: _mask_once(line, masker, held, edge, least, found), lambda made: made[0]
     )
 
 
@@ -1521,9 +1576,11 @@ def _mask_once(
     held: HeldSecrets | None,
     edge: Edge | None = None,
     least: int = EDGE_LEAST,
+    found: list[bool] | None = None,
 ) -> tuple[str | None, bool]:
     """:func:`mask` for ``line`` as it is to be read, with ``masker``'s values,
-    and whether one was found.
+    and whether one was found (not whether the passes fell back: that is ``found``'s, see
+    :func:`_mask_spans`).
 
     Where a value is found, no secret shows that the redactor hides with nothing held. The marker of
     a held value can stand in for what a pass looks for: with ``plex`` held it splits the name of
@@ -1544,7 +1601,7 @@ def _mask_once(
     secrets (``tests/safety/test_shown_held_words.py`` keeps the yardstick)."""
     spans = masker.spans(line, edge, least)
     if not spans:
-        return _mask_spans(line, spans, held), False
+        return _mask_spans(line, spans, held, found), False
     mapped = strip_invisible_map(line)
     text, places = mapped if mapped is not None else (line, range(len(line)))
     alone, ends, hidden = _alone(text)
@@ -1552,7 +1609,181 @@ def _mask_once(
     def of(runs: _Runs) -> list[Span]:
         return [Span(places[s], places[e - 1] + 1, Category.CREDENTIAL) for s, e in runs if s < e]
 
-    masked = _mask_spans(line, [*spans, *of(ends)], held)
+    masked = _mask_spans(line, [*spans, *of(ends)], held, found)
     if masked is None or not hidden or not shows_other(stepped(masked), alone):
         return masked, True
-    return _mask_spans(line, [*spans, *of(hidden)], held), True
+    return _mask_spans(line, [*spans, *of(hidden)], held, found), True
+
+
+def masked_whole(
+    text: str,
+    lines: bool,
+    found: list[bool] | None = None,
+    redacted_first: bool = False,
+    log: bool = False,
+    max_length: int | None = None,
+) -> tuple[str | None, list[str]]:
+    """:func:`mask_text` without the cut and the last step, and what main gave for the text (also
+    without the step, which the caller puts over it) to compare the result of ours with. Where the
+    text holds a held value, never showing what main gave for it hidden: main removed the held
+    values first and ran the redactor on what was left, and a shape can end where that text ended
+    it and not where the marked one does (``user@[2001:db8::15]%40<hex>``). That is run once more,
+    and the masker never shows what it hides (see :func:`_as_much_as_redact`). None for the answer
+    where the whole text is to be masked: where the masker says so, or where main's bound gave the
+    marker alone. ``found`` is given to :func:`mask_text_found`: it is also filled where the passes
+    fell back to older output with no value found, which the returned answer does not say (the
+    log compares with the redactor there).
+
+    With ``log`` main's answer is what the log gave: the redactor under the held values (see
+    :func:`~mcparr.safety.redact.holding_for_log`), which has a fallback of its own and gives a
+    text, never the marker alone where main's log did not. The marker alone comes only from the
+    masker."""
+    masked, seen = mask_text_found(text, lines=lines, found=found)
+    held = current_held()
+    # Where the masker found no value the text is masked as main masked it: it finds all that the
+    # redactor's search for held values does. The log keeps the redactor's search as well.
+    if masked is None or held is None or not (seen or (log and holds_held(text))):
+        return masked, []
+    if log:
+        # The call's and the process's values are held (see :func:`mask_for_log`): the redactor
+        # removes them itself, as it did for the log.
+        outputs = [_redact_unstepped(text)]
+        return _as_much_as_redact(text, masked, tuple(outputs)), outputs
+    outputs = [_before(held, text, lines, max_length)]
+    if redacted_first:
+        outputs.append(_before(held, text, lines, max_length, redacted_first=True))
+    # :data:`_WHOLE` can't be laid over the text, so the whole goes. Where a client wrote the same
+    # characters, the comparison in the caller finds that more shows.
+    answer = _as_much_as_redact(text if lines else one_line(text), masked, tuple(outputs))
+    return answer, outputs
+
+
+def _redact_unstepped(text: str) -> str:
+    with unstepped():
+        return redact(text)
+
+
+def _label_as_main(text: str) -> str:
+    """The place of an invalid-arguments message as main made its label, before the held values
+    were removed from it: redacted, with the redactor's last step, which was part of the text
+    that main's removal then read."""
+    return contextvars.Context().run(redact, clean_text(text))
+
+
+def _redacted(text: str) -> str:
+    """The redactor's answer for ``text``, made apart from the call: it holds nothing, as main's
+    redactor held nothing, and no bound is open."""
+    return contextvars.Context().run(_redact_unstepped, text)
+
+
+# What :func:`_before` gives where main's bound gave the marker alone: told apart from an answer
+# that is the marker because the text is a held value, which is no fallback.
+_WHOLE: Final = "\x00whole"
+
+
+def _before(
+    held: HeldSecrets,
+    text: str,
+    lines: bool,
+    max_length: int | None = None,
+    *,
+    redacted_first: bool = False,
+) -> str:
+    """What main gave for ``text``: the redactor's answer after ``held``'s values were removed
+    from it, cleaned first unless ``lines``, or :data:`_WHOLE` where :func:`bounded` found that
+    answer to show a character or a piece that the forms f2c9936 held alone hide: in the whole
+    answer, or in what a cut to ``max_length`` left of it, which is what main compared. With
+    ``redacted_first`` the text was redacted before the values were removed. The text is read
+    whole, whatever its length; the pick is made without the last step, as it is one of the two
+    answers :func:`_as_much_as_redact` compares (#379)."""
+
+    def make(using: HeldSecrets) -> str:
+        # The removal runs in the bound, which sees what it finds; the redactor runs outside it.
+        start = _label_as_main(text) if redacted_first else text
+        scrubbed = using.scrub(start)
+        return _redacted(scrubbed if lines else clean_text(scrubbed))
+
+    def shows(made: str, bound: str) -> bool:
+        return _shows_text(made, bound) or (
+            max_length is not None and _shows_text(made[:max_length], bound[:max_length])
+        )
+
+    with unstepped():
+        return bounded(held, make, _WHOLE, shows=shows)
+
+
+# A log line is cut here, as the redactor cut it (``DEFAULT_MAX_LENGTH``).
+LOG_MAX_LENGTH: Final = 65536
+
+
+def mask_for_log(text: str) -> str:
+    """``text``, a part of a log record, masked for every place MCParr writes its log (the
+    console and the database, which the log page and the export read): its line breaks stay,
+    every kind of value is masked, no setting shows one, and no marker is numbered, since a
+    record is read by people who have no call's table (#333). The values are the call's and the
+    process's together, as :func:`~mcparr.safety.redact.holding_for_log` has them: a token a login
+    gives during the call is only in the process's. With no call (the loop, a worker thread, a
+    library's record), the process's own (see :func:`~mcparr.safety.redact.hold_for_process`);
+    with none of either, the shapes alone.
+    Cut at :data:`LOG_MAX_LENGTH`, never through a marker, and without the word the cut is in."""
+    with holding_for_log():
+        return _for_log(text)
+
+
+# The most characters a cut record loses for the word the cut is in.
+_LAST_WORD: Final = 4096
+# How much of a record that cannot be written as it is cut is tried a second time.
+_SHORTER: Final = LOG_MAX_LENGTH - 2 * _LAST_WORD
+
+
+def _without_last_word(shown: str) -> str:
+    """A cut record without the word its cut is in. A secret can be known by what follows it (the
+    quote that closes it, the ``@`` after a password), which the cut takes away, so what is left
+    of it would show. Of a longer word than :data:`_LAST_WORD` that many characters go, and a
+    marker is never split."""
+    first = max(0, len(shown) - _LAST_WORD)
+    at = len(shown)
+    while at > first and not shown[at - 1].isspace():
+        at -= 1
+    if at > first or at == 0:
+        return shown[:at]
+    for marker in MARKERS:
+        size = len(marker)
+        if (start := shown.find(marker, max(0, at - size + 1), at + size - 1)) >= 0:
+            return shown[:start]
+    return shown[:at]
+
+
+def _for_log(text: str) -> str:
+    """:func:`mask_for_log` with the values held, whose are the call's or the process's. Every
+    pick is made without the last step and the step is laid over what is left (#379). A record is
+    cut once and says so once: the redactor's own notice of a cut is taken off, and the log's
+    stands in its place."""
+    found: list[bool] = []
+    with unstepped():
+        masked, _ = masked_whole(text, True, found, log=True)
+    if masked is None:
+        if len(text) <= LOG_MAX_LENGTH:
+            return REDACTED
+        # What stands at the cut of a long record can be what no layout tells: a shorter part of
+        # it is masked by itself, cut where no held value and no word is.
+        shorter = _for_log(_without_last_word(cut_held(text, _SHORTER)))
+        return shorter if shorter == REDACTED else shorter + TRUNCATION_MARKER
+    body, notice = _without_notice(masked)
+    stepped, at, cut = last_step_at(body, LOG_MAX_LENGTH, MARKERS)
+    shown = stepped[:at]
+    # The log shows no character that the redactor, with its last step, hides: it is what the log
+    # used before the masker, and the step can hide a run that the masker's marker does not take
+    # in (``name:pw#[REDACTED]`` where the redactor gives ``name:[REDACTED]``). The redactor is run
+    # only where a value was found or the passes fell back, and the record was read whole: of
+    # 31,099 texts, the answers of the two were the same on each of 22,594 where neither
+    # happened. A record cut by the limit or by the redactor's reach is not compared, as it was
+    # not before: that is a second run of the passes over its 65,536 characters, which doubles
+    # what a long record costs.
+    if found and not cut and not notice and (main := redact(text)) != shown:
+        if (compared := _as_much_as_redact(text, shown, (main,))) is None:
+            return REDACTED
+        shown = compared
+    if not cut and not notice:
+        return shown
+    return _without_last_word(shown) + TRUNCATION_MARKER

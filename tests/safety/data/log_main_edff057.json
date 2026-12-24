@@ -1,0 +1,2561 @@
+{
+"commits": {
+"main": "edff057",
+"before": "1dde8f9"
+},
+"configs": {
+"none": {
+"values": [],
+"user_names": []
+},
+"typical": {
+"values": [
+"fk-apikey-8Qw2LmZp7XtR4vWc",
+"Passw0rd-fake-Long-0001",
+"radarr-api-ABC123def456GHI789",
+"S3cr3t&P@ss/word+=2024!",
+"naïve-pässword-9"
+],
+"user_names": []
+},
+"user_names": {
+"values": [
+"fk-apikey-8Qw2LmZp7XtR4vWc",
+"Passw0rd-fake-Long-0001",
+"radarr-api-ABC123def456GHI789",
+"S3cr3t&P@ss/word+=2024!",
+"naïve-pässword-9",
+"jsmith",
+"admin",
+"kids"
+],
+"user_names": [
+"jsmith",
+"admin",
+"kids"
+]
+}
+},
+"rows": [
+{
+"held": "none",
+"text": "003书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "003书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "003书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "011书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "011书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "011书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "013书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "013书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "013书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "016书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "016书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "016书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "024书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "024书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "024书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "028书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "028书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "028书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "035书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "035书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "035书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "036书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "036书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "036书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "038书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "038书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "038书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "062书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "062书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "062书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "067书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "067书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "067书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "071书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "071书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "071书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "075书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "075书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "075书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "085书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "085书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "085书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "094书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "094书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "094书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "108书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "108书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "108书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "123书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "123书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "123书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "130书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "130书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "130书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "131书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "131书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "131书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "135书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "135书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "135书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "146书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "146书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "146书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "148书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "148书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "148书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "150书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "150书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "150书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "154书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "154书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "154书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "175书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "175书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "175书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "17add4ad77b7078a62a848ee3008d9e830f6(a)[REDACTED-HOST] = (a)%= 3x13movie\n4da58cc8176c828de380c2337fca7d42814[0]",
+"main": "[REDACTED](a)[REDACTED-HOST] = (a)%= 3x13movie\n[REDACTED][0]",
+"before": "[REDACTED](a)[REDACTED-HOST] = (a)%= 3x13movie\n[REDACTED][0]"
+},
+{
+"held": "none",
+"text": "185书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "185书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "185书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "212书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "212书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "212书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "230书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "230书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "230书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "253书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "253书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "253书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "267书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "267书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "267书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "268书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "268书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "268书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "278书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "278书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "278书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "279书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "279书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "279书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "281书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "281书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "281书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "308书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "308书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "308书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "317书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "317书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "317书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "318书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "318书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "318书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "none",
+"text": "401 Unauthorized: invalid credentials (S3cr3t&P@ss/word+=2024!)",
+"main": "401 Unauthorized: invalid credentials (S3cr3t&P@ss/word+=2024!)",
+"before": "401 Unauthorized: invalid credentials (S3cr3t&P@ss/word+=2024!)"
+},
+{
+"held": "none",
+"text": "4k: Reason: key 0123456789abcdef0123456789abcdef refused",
+"main": "4k: Reason: key [REDACTED] refused",
+"before": "4k: Reason: key [REDACTED] refused"
+},
+{
+"held": "none",
+"text": "9Aaa01b976cE\t30C0-6_C7BA9431A11c7f8C_-7c662EcDb9D3-20-B3A[REDACTED-EMAIL]user@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:8080",
+"main": "9Aaa01b976cE\t[REDACTED][REDACTED-EMAIL]user@[REDACTED]:8080",
+"before": "9Aaa01b976cE\t[REDACTED][REDACTED-EMAIL]user@[REDACTED]:8080"
+},
+{
+"held": "none",
+"text": "::103212001:db8:0:0:0:0:0:1-@b.0z.e717b23c3c0034511b0y93zxzy9cxab1031de9213y7-fb0x5dxaa2y--4f8d7xf7.example.org0c7-3340D_1B7bda15https://cbbbc.example.com//c&==",
+"main": "::103212001:db8:0:0:0:0:0:[REDACTED-EMAIL]f7.example.[REDACTED]://cbbbc.example.com//c&==",
+"before": "::103212001:db8:0:0:0:0:0:[REDACTED-EMAIL]f7.example.[REDACTED]://cbbbc.example.com//c&=="
+},
+{
+"held": "none",
+"text": "=[REDACTED-IP]eyJdpfWkgMKn0Je.hLhb4aSmUk63.Pu6Mgqa.b@mail.example.org920e23fc3103aadcca5da9e661c3a0f43c2x3u@example.comacBP0Eg4Mi8a2zz2aax2cb7ca775077f411f2001a95a31725e1b57",
+"main": "=[REDACTED-IP][REDACTED][REDACTED-EMAIL]@example.[REDACTED]",
+"before": "=[REDACTED-IP][REDACTED-EMAIL]@example.[REDACTED]"
+},
+{
+"held": "none",
+"text": "ABCDEFGH",
+"main": "ABCDEFGH",
+"before": "ABCDEFGH"
+},
+{
+"held": "none",
+"text": "Anime",
+"main": "Anime",
+"before": "Anime"
+},
+{
+"held": "none",
+"text": "Authentication failed for user jsmith (192.0.2.30)",
+"main": "Authentication failed for user jsmith ([REDACTED-IP])",
+"before": "Authentication failed for user jsmith ([REDACTED-IP])"
+},
+{
+"held": "none",
+"text": "Bearer plex",
+"main": "Bearer plex",
+"before": "Bearer plex"
+},
+{
+"held": "none",
+"text": "Bearer ~~X=bY~YY+b0+1b~1a+9=- = 198.51.100.299.5eyJ9YaZYb9Z11.1bbYZbcaXc.aaccczz_b%@zbxxza0zb.bz88f523-4by8cax17a60a0612cd4x8c8d679-2-c1a80bcazb200yx4bdz1x79.example[REDACTED] = Authorization: Bearer 1ac9$XZYY$!://0C1Ay",
+"main": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]",
+"before": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]"
+},
+{
+"held": "none",
+"text": "Bob Example",
+"main": "Bob Example",
+"before": "Bob Example"
+},
+{
+"held": "none",
+"text": "By TVDB",
+"main": "By TVDB",
+"before": "By TVDB"
+},
+{
+"held": "none",
+"text": "Café Example",
+"main": "Café Example",
+"before": "Café Example"
+},
+{
+"held": "none",
+"text": "Collection 'Admin Picks' has 12 items",
+"main": "Collection 'Admin Picks' has 12 items",
+"before": "Collection 'Admin Picks' has 12 items"
+},
+{
+"held": "none",
+"text": "Config Error: something critical",
+"main": "Config Error: something critical",
+"before": "Config Error: something critical"
+},
+{
+"held": "none",
+"text": "Downloads (jsmith)",
+"main": "Downloads (jsmith)",
+"before": "Downloads (jsmith)"
+},
+{
+"held": "none",
+"text": "Error: connect ECONNREFUSED 192.0.2.15:8080",
+"main": "Error: connect ECONNREFUSED [REDACTED-IP]:8080",
+"before": "Error: connect ECONNREFUSED [REDACTED-IP]:8080"
+},
+{
+"held": "none",
+"text": "Example 0",
+"main": "Example 0",
+"before": "Example 0"
+},
+{
+"held": "none",
+"text": "Example One",
+"main": "Example One",
+"before": "Example One"
+},
+{
+"held": "none",
+"text": "Example Saga",
+"main": "Example Saga",
+"before": "Example Saga"
+},
+{
+"held": "none",
+"text": "Example Show",
+"main": "Example Show",
+"before": "Example Show"
+},
+{
+"held": "none",
+"text": "Film 9",
+"main": "Film 9",
+"before": "Film 9"
+},
+{
+"held": "none",
+"text": "First",
+"main": "First",
+"before": "First"
+},
+{
+"held": "none",
+"text": "Foo",
+"main": "Foo",
+"before": "Foo"
+},
+{
+"held": "none",
+"text": "Indexers unavailable: see http://192.0.2.50/api?apikey=fake-api-key-1111",
+"main": "Indexers unavailable: see http://[REDACTED-IP]/api?apikey=[REDACTED]",
+"before": "Indexers unavailable: see http://[REDACTED-IP]/api?apikey=[REDACTED]"
+},
+{
+"held": "none",
+"text": "Label 1",
+"main": "Label 1",
+"before": "Label 1"
+},
+{
+"held": "none",
+"text": "Label 11",
+"main": "Label 11",
+"before": "Label 11"
+},
+{
+"held": "none",
+"text": "Label 22",
+"main": "Label 22",
+"before": "Label 22"
+},
+{
+"held": "none",
+"text": "Label 9",
+"main": "Label 9",
+"before": "Label 9"
+},
+{
+"held": "none",
+"text": "Marvelous Mrs. Example",
+"main": "Marvelous Mrs. Example",
+"before": "Marvelous Mrs. Example"
+},
+{
+"held": "none",
+"text": "Metadata Error: No Summary",
+"main": "Metadata Error: No Summary",
+"before": "Metadata Error: No Summary"
+},
+{
+"held": "none",
+"text": "NZBgeek (Prowlarr)",
+"main": "NZBgeek (Prowlarr)",
+"before": "NZBgeek (Prowlarr)"
+},
+{
+"held": "none",
+"text": "Needle",
+"main": "Needle",
+"before": "Needle"
+},
+{
+"held": "none",
+"text": "Paused",
+"main": "Paused",
+"before": "Paused"
+},
+{
+"held": "none",
+"text": "Planning outcome for main: InvalidCustomFormat {} (job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b)",
+"main": "Planning outcome for main: InvalidCustomFormat {} (job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b)",
+"before": "Planning outcome for main: InvalidCustomFormat {} (job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b)"
+},
+{
+"held": "none",
+"text": "Pokémon: Indigo League",
+"main": "Pokémon: Indigo League",
+"before": "Pokémon: Indigo League"
+},
+{
+"held": "none",
+"text": "Radarr: [Info] DownloadClient qBittorrent at 192.0.2.1 = OK, version 4.6.2",
+"main": "Radarr: [Info] DownloadClient qBittorrent at [REDACTED-IP] = OK, version 4.6.2",
+"before": "Radarr: [Info] DownloadClient qBittorrent at [REDACTED-IP] = OK, version 4.6.2"
+},
+{
+"held": "none",
+"text": "Removed Unregistered",
+"main": "Removed Unregistered",
+"before": "Removed Unregistered"
+},
+{
+"held": "none",
+"text": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com",
+"main": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com",
+"before": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com"
+},
+{
+"held": "none",
+"text": "Shows user@example.com 192.0.2.77 http://203.0.113.5/x?X-Plex-Token=fakeplextoken0000",
+"main": "Shows [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?X-Plex-Token=[REDACTED]",
+"before": "Shows [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?X-Plex-Token=[REDACTED]"
+},
+{
+"held": "none",
+"text": "Spider-Example: No Way Out",
+"main": "Spider-Example: No Way Out",
+"before": "Spider-Example: No Way Out"
+},
+{
+"held": "none",
+"text": "T0004",
+"main": "T0004",
+"before": "T0004"
+},
+{
+"held": "none",
+"text": "T2",
+"main": "T2",
+"before": "T2"
+},
+{
+"held": "none",
+"text": "The.Lost.Harbor.2021.1080p.BluRay.x264-GRP",
+"main": "The.Lost.Harbor.2021.1080p.BluRay.x264-GRP",
+"before": "The.Lost.Harbor.2021.1080p.BluRay.x264-GRP"
+},
+{
+"held": "none",
+"text": "[2001:db8::1] = up",
+"main": "[[REDACTED-IP]] = up",
+"before": "[[REDACTED-IP]] = up"
+},
+{
+"held": "none",
+"text": "[REDACTED-IP] =[REDACTED-URL]2c2y1a\"key\"\"[REDACTED-HOST][x];YJY9tMVNa8Ck9fZCy8Qmxz0bbzz\t=",
+"main": "[REDACTED-IP] =[REDACTED-URL]2c2y1a\"key\"\"[REDACTED-HOST][x];[REDACTED]\t=",
+"before": "[REDACTED-IP] =[REDACTED-URL]2c2y1a\"key\"\"[REDACTED-HOST][x];[REDACTED]\t="
+},
+{
+"held": "none",
+"text": "a",
+"main": "a",
+"before": "a"
+},
+{
+"held": "none",
+"text": "a.epub",
+"main": "a.epub",
+"before": "a.epub"
+},
+{
+"held": "none",
+"text": "a@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC= hunter2pass",
+"main": "[REDACTED-EMAIL] =[REDACTED]= [REDACTED]",
+"before": "[REDACTED-EMAIL] =[REDACTED]= [REDACTED]"
+},
+{
+"held": "none",
+"text": "auth=MediaBrowser Token = \"fake-SECRETtok0123\", Client=\"x\"",
+"main": "auth=[REDACTED] = [REDACTED], Client=\"x\"",
+"before": "auth=[REDACTED] = [REDACTED], Client=\"x\""
+},
+{
+"held": "none",
+"text": "baz+z-_@4454ezd28b9xy2-b1fazx-5zz37y353b68957007c70zaec4-a49xfcaxa51.3051zd1z-eec8eacddbxxz9dca4e18b3fbybe8ez0e37792c5369436ba902Nqiuksm0ukfkiS8eJNQ2t",
+"main": "[REDACTED-EMAIL]uksm0ukfkiS8eJNQ2t",
+"before": "[REDACTED-EMAIL]uksm0ukfkiS8eJNQ2t"
+},
+{
+"held": "none",
+"text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbExample",
+"main": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbExample",
+"before": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbExample"
+},
+{
+"held": "none",
+"text": "e",
+"main": "e",
+"before": "e"
+},
+{
+"held": "none",
+"text": "example.org tracker",
+"main": "example.org tracker",
+"before": "example.org tracker"
+},
+{
+"held": "none",
+"text": "eyJ011cZYYca1.0YZ99b00bb.bacba%zz_@aac.com4-5CF-46B-3-fBeC+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186",
+"main": "[REDACTED][REDACTED-EMAIL]+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186",
+"before": "[REDACTED][REDACTED-EMAIL]+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186"
+},
+{
+"held": "none",
+"text": "eyJLTx8WXN0XwzL.BZtMxeKb5jwG.gQdRFzf714749a99120b0e398640805deceffa3731566c20a0%%26'https://abbc.example.com/x/announce?r=acb.example/bbb?0oT1HeL = code",
+"main": "[REDACTED]%%26'[REDACTED-URL] = code",
+"before": "[REDACTED]%%26'[REDACTED-URL] = code"
+},
+{
+"held": "none",
+"text": "from user@example.com = https://t.example/announce?next=https://cdn.example/a&u=jsmith end",
+"main": "from [REDACTED-EMAIL] = [REDACTED-URL] end",
+"before": "from [REDACTED-EMAIL] = [REDACTED-URL] end"
+},
+{
+"held": "none",
+"text": "https://ccba.example.com/x/announce?next=aab.example/cbc%263f6qqw&p=QbKPEV = = avUSa= 301cPc2GFfGQFipc3NSFec9KET[REDACTED-HOST][x]movieb23bz\"",
+"main": "[REDACTED-URL] = = avUSa= [REDACTED][REDACTED-HOST][x]movieb23bz\"",
+"before": "[REDACTED-URL] = = avUSa= [REDACTED][REDACTED-HOST][x]movieb23bz\""
+},
+{
+"held": "none",
+"text": "items[0] = ready",
+"main": "items[0] = ready",
+"before": "items[0] = ready"
+},
+{
+"held": "none",
+"text": "items[0] = ready, [b] =go",
+"main": "items[0] = ready, [b] =go",
+"before": "items[0] = ready, [b] =go"
+},
+{
+"held": "none",
+"text": "m2x",
+"main": "m2x",
+"before": "m2x"
+},
+{
+"held": "none",
+"text": "main: Unexpected sync fault fedcba9876543210fedcba9876543210: nope",
+"main": "main: Unexpected sync fault [REDACTED]: nope",
+"before": "main: Unexpected sync fault [REDACTED]: nope"
+},
+{
+"held": "none",
+"text": "n00003x",
+"main": "n00003x",
+"before": "n00003x"
+},
+{
+"held": "none",
+"text": "password: jsmith (from /config/app.yml)",
+"main": "password: [REDACTED] (from /config/app.yml)",
+"before": "password: [REDACTED] (from /config/app.yml)"
+},
+{
+"held": "none",
+"text": "peers[198.51.100.7]=connected",
+"main": "peers[[REDACTED-IP]]=connected",
+"before": "peers[[REDACTED-IP]]=connected"
+},
+{
+"held": "none",
+"text": "s15",
+"main": "s15",
+"before": "s15"
+},
+{
+"held": "none",
+"text": "s7",
+"main": "s7",
+"before": "s7"
+},
+{
+"held": "none",
+"text": "s8",
+"main": "s8",
+"before": "s8"
+},
+{
+"held": "none",
+"text": "servers=[198.51.100.7]=down",
+"main": "servers=[[REDACTED-IP]]=down",
+"before": "servers=[[REDACTED-IP]]=down"
+},
+{
+"held": "none",
+"text": "token=S3cr3t&P@ss/word+=2024!",
+"main": "token=[REDACTED]&P@ss/word+=2024!",
+"before": "token=[REDACTED]&P@ss/word+=2024!"
+},
+{
+"held": "none",
+"text": "token=radarr-api-ABC123def456GHI789",
+"main": "token=[REDACTED]",
+"before": "token=[REDACTED]"
+},
+{
+"held": "none",
+"text": "user=jsmith&pass=jsmith&movies=1",
+"main": "user=jsmith&pass=jsmith&movies=1",
+"before": "user=jsmith&pass=jsmith&movies=1"
+},
+{
+"held": "none",
+"text": "user=jsmith&pass=movies&movies=1",
+"main": "user=jsmith&pass=movies&movies=1",
+"before": "user=jsmith&pass=movies&movies=1"
+},
+{
+"held": "none",
+"text": "user@example.com 192.0.2.77 http://203.0.113.5/x?apikey=fake-api-key-6666",
+"main": "[REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]",
+"before": "[REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]"
+},
+{
+"held": "none",
+"text": "user@example.com/inbox",
+"main": "[REDACTED-EMAIL]/inbox",
+"before": "[REDACTED-EMAIL]/inbox"
+},
+{
+"held": "none",
+"text": "w two",
+"main": "w two",
+"before": "w two"
+},
+{
+"held": "none",
+"text": "warning 13",
+"main": "warning 13",
+"before": "warning 13"
+},
+{
+"held": "none",
+"text": "warning 14",
+"main": "warning 14",
+"before": "warning 14"
+},
+{
+"held": "none",
+"text": "warning 20",
+"main": "warning 20",
+"before": "warning 20"
+},
+{
+"held": "none",
+"text": "warning 3",
+"main": "warning 3",
+"before": "warning 3"
+},
+{
+"held": "none",
+"text": "warning 8",
+"main": "warning 8",
+"before": "warning 8"
+},
+{
+"held": "none",
+"text": "x-api-key: abcdef0123456789abcdef0123456789 rejected by 198.51.100.4:7878",
+"main": "x-api-key: [REDACTED]",
+"before": "x-api-key: [REDACTED]"
+},
+{
+"held": "none",
+"text": "{\"error\":\"bad key\",\"key\":\"Passw0rd-fake-Long-0001\"}",
+"main": "{\"error\":\"bad key\",\"key\":[REDACTED]}",
+"before": "{\"error\":\"bad key\",\"key\":[REDACTED]}"
+},
+{
+"held": "none",
+"text": "{\"error\":\"bad key\",\"key\":\"S3cr3t&P@ss/word+=2024!\"}",
+"main": "{\"error\":\"bad key\",\"key\":[REDACTED]}",
+"before": "{\"error\":\"bad key\",\"key\":[REDACTED]}"
+},
+{
+"held": "none",
+"text": "{\"error\":\"bad key\",\"key\":\"na\\u00efve-p\\u00e4ssword-9\"}",
+"main": "{\"error\":\"bad key\",\"key\":[REDACTED]}",
+"before": "{\"error\":\"bad key\",\"key\":[REDACTED]}"
+},
+{
+"held": "typical",
+"text": "%3Dapikey=[REDACTED-HOST]Bearer '1x1ac[REDACTED-HOST]=u@example.com%1331za302",
+"main": "%3Dapikey=[REDACTED] '1x1ac[REDACTED-HOST]=[REDACTED-EMAIL]%1331za302",
+"before": "%3Dapikey=[REDACTED] '1x1ac[REDACTED-HOST]=[REDACTED-EMAIL]%1331za302"
+},
+{
+"held": "typical",
+"text": "(a)f3393e86483547460bc6d40cab43acc576a60QNeDTUHMzJQbcLYv0Z2i38pYgQ =192.0.2.1:8989\t=Nmobuaj9Cookie: token=eyJFp0Q1FWb8uuc.aHEdc7XuFuZh.xkZkUspassword = [REDACTED][0]",
+"main": "(a)[REDACTED] =[REDACTED]\t=Nmobuaj9Cookie: [REDACTED] = [REDACTED]",
+"before": "(a)[REDACTED] =[REDACTED]\t=Nmobuaj9Cookie: [REDACTED] = [REDACTED]"
+},
+{
+"held": "typical",
+"text": "008书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "008书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "008书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "021书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "021书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "021书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "030书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "030书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "030书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "032书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "032书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "032书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "034书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "041书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "041书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "041书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "051书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "051书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "051书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "059书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "059书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "059书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "083书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "083书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "083书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "097书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "1 down",
+"main": "1 down",
+"before": "1 down"
+},
+{
+"held": "typical",
+"text": "100 Days of Movies",
+"main": "100 Days of Movies",
+"before": "100 Days of Movies"
+},
+{
+"held": "typical",
+"text": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "122书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "122书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "122书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "144书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "144书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "144书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "151书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "151书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "151书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "153书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "161书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "161书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "161书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "170书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "170书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "170书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "198书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "198书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "198书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "200书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "200书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "200书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "204书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "204书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "204书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "238书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "239书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "239书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "239书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "240书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "240书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "240书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "241书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "257书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "257书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "257书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "272书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "282书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "282书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "282书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "285书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "285书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "285书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "294书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "294书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "294书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "302书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "302书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "302书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "typical",
+"text": "4K Movies",
+"main": "4K Movies",
+"before": "4K Movies"
+},
+{
+"held": "typical",
+"text": "85b8289f8a5d081c519aacbaef16b19be74491-%@4c9.6a288d34dx7c055b9e42d5e6859a98dz-z7y2c28zyzfbz5733cz3x-9720ae8ydy5cy4z21yc7decae.1f8f5f0czy32cd-9b-43f05be-cf1zf53fxa-138b8dc3yy89cd23-11fa5zfex",
+"main": "[REDACTED-EMAIL]dy5cy4z21yc7decae.1f8f5f0czy32cd-9b-43f05be-cf1zf53fxa-138b8dc3yy89cd23-11fa5zfex",
+"before": "[REDACTED-EMAIL]dy5cy4z21yc7decae.1f8f5f0czy32cd-9b-43f05be-cf1zf53fxa-138b8dc3yy89cd23-11fa5zfex"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token &quot;fk-apikey-8Qw2LmZp7XtR4vWc&quot;</p>",
+"main": "<p>Invalid token &quot;[REDACTED]&quot;</p>",
+"before": "<p>Invalid token &quot;[REDACTED]&quot;</p>"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token Passw0rd&#45;fake&#45;Long&#45;0001</p>",
+"main": "<p>Invalid token Passw0rd&#45;fake&#45;Long&#45;0001</p>",
+"before": "<p>Invalid token Passw0rd&#45;fake&#45;Long&#45;0001</p>"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>",
+"main": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>",
+"before": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token movies</p>",
+"main": "<p>Invalid token movies</p>",
+"before": "<p>Invalid token movies</p>"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token plex</p>",
+"main": "<p>Invalid token plex</p>",
+"before": "<p>Invalid token plex</p>"
+},
+{
+"held": "typical",
+"text": "<p>Invalid token radarr&#45;api&#45;ABC123def456GHI789</p>",
+"main": "<p>Invalid token radarr&#45;api&#45;ABC123def456GHI789</p>",
+"before": "<p>Invalid token radarr&#45;api&#45;ABC123def456GHI789</p>"
+},
+{
+"held": "typical",
+"text": "A Very Long Subtitle of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book ",
+"main": "A Very Long Subtitle of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book ",
+"before": "A Very Long Subtitle of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book of the book "
+},
+{
+"held": "typical",
+"text": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv",
+"main": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv",
+"before": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv"
+},
+{
+"held": "typical",
+"text": "Author 0",
+"main": "Author 0",
+"before": "Author 0"
+},
+{
+"held": "typical",
+"text": "Author 1",
+"main": "Author 1",
+"before": "Author 1"
+},
+{
+"held": "typical",
+"text": "Author 2",
+"main": "Author 2",
+"before": "Author 2"
+},
+{
+"held": "typical",
+"text": "Authorization: Bearer &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"main": "Authorization: [REDACTED]",
+"before": "Authorization: [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Authorization: Bearer S3cr3t%26P%40ss%2Fword%2B%3D2024%21",
+"main": "Authorization: [REDACTED]",
+"before": "Authorization: [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Authorization: Bearer S3cr3t&P@ss/word+=2024!",
+"main": "Authorization: [REDACTED]",
+"before": "Authorization: [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Authorization: Bearer n​a​ï​v​e​-​p​ä​s​s​w​o​r​d​-​9",
+"main": "Authorization: [REDACTED]",
+"before": "Authorization: [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Bearer radarr-api-ABC123def456GHI789",
+"main": "Bearer [REDACTED]",
+"before": "Bearer [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Bearer ~~X=bY~YY+b0+1b~1a+9=- = 198.51.100.299.5eyJ9YaZYb9Z11.1bbYZbcaXc.aaccczz_b%@zbxxza0zb.bz88f523-4by8cax17a60a0612cd4x8c8d679-2-c1a80bcazb200yx4bdz1x79.example[REDACTED] = Authorization: Bearer 1ac9$XZYY$!://0C1Ay",
+"main": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]",
+"before": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]"
+},
+{
+"held": "typical",
+"text": "Bob Example",
+"main": "Bob Example",
+"before": "Bob Example"
+},
+{
+"held": "typical",
+"text": "Category: movies",
+"main": "Category: movies",
+"before": "Category: movies"
+},
+{
+"held": "typical",
+"text": "Ej2001:db8::1[REDACTED-URL] =password = cf5a412002b29ff6a8afb206f84728b8=https://ccba.example.com/x/announce?passkey=udp://bcb.example/bba,XkRF",
+"main": "Ej2001:db8::1[REDACTED-URL] =password = [REDACTED],XkRF",
+"before": "Ej2001:db8::1[REDACTED-URL] =password = [REDACTED],XkRF"
+},
+{
+"held": "typical",
+"text": "Episode 12: The One with the Movies",
+"main": "Episode 12: The One with the Movies",
+"before": "Episode 12: The One with the Movies"
+},
+{
+"held": "typical",
+"text": "Error: connect ECONNREFUSED 192.0.2.15:8080",
+"main": "Error: connect ECONNREFUSED [REDACTED-IP]:8080",
+"before": "Error: connect ECONNREFUSED [REDACTED-IP]:8080"
+},
+{
+"held": "typical",
+"text": "Example 6",
+"main": "Example 6",
+"before": "Example 6"
+},
+{
+"held": "typical",
+"text": "Example.Film.2019.1080p",
+"main": "Example.Film.2019.1080p",
+"before": "Example.Film.2019.1080p"
+},
+{
+"held": "typical",
+"text": "Exception: KeyError: [192.0.2.1] = missing",
+"main": "Exception: KeyError: [[REDACTED-IP]] = missing",
+"before": "Exception: KeyError: [[REDACTED-IP]] = missing"
+},
+{
+"held": "typical",
+"text": "Exiting due to fatal error: late",
+"main": "Exiting due to fatal error: late",
+"before": "Exiting due to fatal error: late"
+},
+{
+"held": "typical",
+"text": "Film 5",
+"main": "Film 5",
+"before": "Film 5"
+},
+{
+"held": "typical",
+"text": "Film 6",
+"main": "Film 6",
+"before": "Film 6"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=PLEX -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=Passw0rd&#45;fake&#45;Long&#45;0001 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;fake&#45;Long&#45;0001 -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;fake&#45;Long&#45;0001 -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=Pas​sw0rd-fake-Long-0001 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33; -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#38;P&#64;ss&#47;word&#43;&#61;2024&#33; -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#38;P&#64;ss&#47;word&#43;&#61;2024&#33; -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;apikey&#45;8Qw2LmZp7XtR4vWc -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;apikey&#45;8Qw2LmZp7XtR4vWc -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=fk-​apikey-8Qw2LmZp7XtR4vWc -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=na\\u00efve-p\\u00e4ssword-9 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=naïve&#45;pässword&#45;9 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;pässword&#45;9 -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;pässword&#45;9 -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=n​a​ï​v​e​-​p​ä​s​s​w​o​r​d​-​9 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED] -> 401"
+},
+{
+"held": "typical",
+"text": "GET http://192.0.2.10:7878/api/v3/queue?apikey=radarr&#45;api&#45;ABC123def456GHI789 -> 401",
+"main": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;api&#45;ABC123def456GHI789 -> 401",
+"before": "GET http://[REDACTED-IP]:7878/api/v3/queue?apikey=[REDACTED]&#45;api&#45;ABC123def456GHI789 -> 401"
+},
+{
+"held": "typical",
+"text": "HTTP error",
+"main": "HTTP error",
+"before": "HTTP error"
+},
+{
+"held": "typical",
+"text": "Infuse",
+"main": "Infuse",
+"before": "Infuse"
+},
+{
+"held": "typical",
+"text": "Jane Example",
+"main": "Jane Example",
+"before": "Jane Example"
+},
+{
+"held": "typical",
+"text": "Label 9",
+"main": "Label 9",
+"before": "Label 9"
+},
+{
+"held": "typical",
+"text": "Movies for Everyone",
+"main": "Movies for Everyone",
+"before": "Movies for Everyone"
+},
+{
+"held": "typical",
+"text": "Not an upgrade for existing file",
+"main": "Not an upgrade for existing file",
+"before": "Not an upgrade for existing file"
+},
+{
+"held": "typical",
+"text": "Other",
+"main": "Other",
+"before": "Other"
+},
+{
+"held": "typical",
+"text": "Other Viewer",
+"main": "Other Viewer",
+"before": "Other Viewer"
+},
+{
+"held": "typical",
+"text": "Plex for user@example.com 192.0.2.77 http://203.0.113.5/x?apikey=fake-api-key-6666",
+"main": "Plex for [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]",
+"before": "Plex for [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "Reason: Recyclarr is unauthorized to talk to the service.",
+"main": "Reason: Recyclarr is unauthorized to talk to the service.",
+"before": "Reason: Recyclarr is unauthorized to talk to the service."
+},
+{
+"held": "typical",
+"text": "Root folder is not accessible",
+"main": "Root folder is not accessible",
+"before": "Root folder is not accessible"
+},
+{
+"held": "typical",
+"text": "S3cr3t&P@ss/word+=2024!",
+"main": "[REDACTED]",
+"before": "[REDACTED]"
+},
+{
+"held": "typical",
+"text": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com",
+"main": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com",
+"before": "SSL: CERTIFICATE_VERIFY_FAILED for https://sonarr.example.com"
+},
+{
+"held": "typical",
+"text": "Shows user@example.com 192.0.2.77 http://203.0.113.5/x?X-Plex-Token=fakeplextoken0000",
+"main": "Shows [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?X-Plex-Token=[REDACTED]",
+"before": "Shows [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?X-Plex-Token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "Sonarr failed with HTTP 502 from reverse proxy at 203.0.113.9: Bad Gateway",
+"main": "Sonarr failed with HTTP 502 from reverse proxy at [REDACTED-IP]: Bad Gateway",
+"before": "Sonarr failed with HTTP 502 from reverse proxy at [REDACTED-IP]: Bad Gateway"
+},
+{
+"held": "typical",
+"text": "Spider-Example: No Way Out",
+"main": "Spider-Example: No Way Out",
+"before": "Spider-Example: No Way Out"
+},
+{
+"held": "typical",
+"text": "Sync job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b completed with fault fedcba9876543210fedcba9876543210",
+"main": "Sync job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b completed with fault [REDACTED]",
+"before": "Sync job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b completed with fault [REDACTED]"
+},
+{
+"held": "typical",
+"text": "T0000",
+"main": "T0000",
+"before": "T0000"
+},
+{
+"held": "typical",
+"text": "T7",
+"main": "T7",
+"before": "T7"
+},
+{
+"held": "typical",
+"text": "The Example Book - Jane Example.epub",
+"main": "The Example Book - Jane Example.epub",
+"before": "The Example Book - Jane Example.epub"
+},
+{
+"held": "typical",
+"text": "Total Torrents Tagged",
+"main": "Total Torrents Tagged",
+"before": "Total Torrents Tagged"
+},
+{
+"held": "typical",
+"text": "Unable to resolve host sabnzbd.local",
+"main": "Unable to resolve host sabnzbd.local",
+"before": "Unable to resolve host sabnzbd.local"
+},
+{
+"held": "typical",
+"text": "[REDACTED-EMAIL] = user@example.com",
+"main": "[REDACTED-EMAIL] = [REDACTED-EMAIL]",
+"before": "[REDACTED-EMAIL] = [REDACTED-EMAIL]"
+},
+{
+"held": "typical",
+"text": "auth=MediaBrowser Token = \"fake-SECRETtok0123\", Client=\"x\"",
+"main": "auth=[REDACTED] = [REDACTED], Client=\"x\"",
+"before": "auth=[REDACTED] = [REDACTED], Client=\"x\""
+},
+{
+"held": "typical",
+"text": "calling &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"main": "calling &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"before": "calling &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;"
+},
+{
+"held": "typical",
+"text": "calling &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"main": "calling &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"before": "calling &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;"
+},
+{
+"held": "typical",
+"text": "calling &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"main": "calling &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"before": "calling &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;"
+},
+{
+"held": "typical",
+"text": "calling &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"main": "calling &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"before": "calling &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;"
+},
+{
+"held": "typical",
+"text": "calling &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"main": "calling &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"before": "calling &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;"
+},
+{
+"held": "typical",
+"text": "calling PLEX",
+"main": "calling PLEX",
+"before": "calling PLEX"
+},
+{
+"held": "typical",
+"text": "calling Passw0rd&#45;fake&#45;Long&#45;0001",
+"main": "calling Passw0rd&#45;fake&#45;Long&#45;0001",
+"before": "calling Passw0rd&#45;fake&#45;Long&#45;0001"
+},
+{
+"held": "typical",
+"text": "calling Pas​sw0rd-fake-Long-0001",
+"main": "calling [REDACTED]",
+"before": "calling [REDACTED]"
+},
+{
+"held": "typical",
+"text": "calling S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"main": "calling S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"before": "calling S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;"
+},
+{
+"held": "typical",
+"text": "calling fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"main": "calling fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"before": "calling fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc"
+},
+{
+"held": "typical",
+"text": "calling naïve&#45;pässword&#45;9",
+"main": "calling naïve&#45;pässword&#45;9",
+"before": "calling naïve&#45;pässword&#45;9"
+},
+{
+"held": "typical",
+"text": "calling radarr&#45;api&#45;ABC123def456GHI789",
+"main": "calling radarr&#45;api&#45;ABC123def456GHI789",
+"before": "calling radarr&#45;api&#45;ABC123def456GHI789"
+},
+{
+"held": "typical",
+"text": "error 2",
+"main": "error 2",
+"before": "error 2"
+},
+{
+"held": "typical",
+"text": "eyJbccaYZ0baa.XX0c19ccZa.aaabcx.+xx--@x.0-zyx-z.z3a23xy44452367b937d807yya14dbb4-xb7ec0zyxd5fb1a2e22x20xb8axd0158.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED]198.51.100.105:80802CCB",
+"main": "[REDACTED][REDACTED-EMAIL]58.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED][REDACTED-IP]:80802CCB",
+"before": "[REDACTED][REDACTED-EMAIL]58.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED][REDACTED-IP]:80802CCB"
+},
+{
+"held": "typical",
+"text": "https://babb.example.com/announce?u=aaa.example/acb/NpZ&p=9wtEWRx2za2z2bxzstatus = ][REDACTED-EMAIL]93dfda3d5a7dcb6f7b8ab674f79642e7683924",
+"main": "[REDACTED-URL] = ][REDACTED-EMAIL][REDACTED]",
+"before": "[REDACTED-URL] = ][REDACTED-EMAIL][REDACTED]"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"main": "instance radarr: login failed for &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"before": "instance radarr: login failed for &#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"main": "instance radarr: login failed for &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"before": "instance radarr: login failed for &#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"main": "instance radarr: login failed for &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"before": "instance radarr: login failed for &#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"main": "instance radarr: login failed for &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"before": "instance radarr: login failed for &#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"main": "instance radarr: login failed for &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"before": "instance radarr: login failed for &#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for Passw0rd&#45;fake&#45;Long&#45;0001",
+"main": "instance radarr: login failed for Passw0rd&#45;fake&#45;Long&#45;0001",
+"before": "instance radarr: login failed for Passw0rd&#45;fake&#45;Long&#45;0001"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"main": "instance radarr: login failed for S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"before": "instance radarr: login failed for S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"main": "instance radarr: login failed for fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"before": "instance radarr: login failed for fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for movies",
+"main": "instance radarr: login failed for movies",
+"before": "instance radarr: login failed for movies"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for mov​ies",
+"main": "instance radarr: login failed for movies",
+"before": "instance radarr: login failed for movies"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for naïve&#45;pässword&#45;9",
+"main": "instance radarr: login failed for naïve&#45;pässword&#45;9",
+"before": "instance radarr: login failed for naïve&#45;pässword&#45;9"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for naï​ve-pässword-9",
+"main": "instance radarr: login failed for [REDACTED]",
+"before": "instance radarr: login failed for [REDACTED]"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for radarr&#45;api&#45;ABC123def456GHI789",
+"main": "instance radarr: login failed for radarr&#45;api&#45;ABC123def456GHI789",
+"before": "instance radarr: login failed for radarr&#45;api&#45;ABC123def456GHI789"
+},
+{
+"held": "typical",
+"text": "instance radarr: login failed for radarr-api-ABC123def456GHI789",
+"main": "instance radarr: login failed for [REDACTED]",
+"before": "instance radarr: login failed for [REDACTED]"
+},
+{
+"held": "typical",
+"text": "lost",
+"main": "lost",
+"before": "lost"
+},
+{
+"held": "typical",
+"text": "m15x",
+"main": "m15x",
+"before": "m15x"
+},
+{
+"held": "typical",
+"text": "n00002x",
+"main": "n00002x",
+"before": "n00002x"
+},
+{
+"held": "typical",
+"text": "n00009x",
+"main": "n00009x",
+"before": "n00009x"
+},
+{
+"held": "typical",
+"text": "n00016x",
+"main": "n00016x",
+"before": "n00016x"
+},
+{
+"held": "typical",
+"text": "noHL Torrents Tagged",
+"main": "noHL Torrents Tagged",
+"before": "noHL Torrents Tagged"
+},
+{
+"held": "typical",
+"text": "password: radarr-api-ABC123def456GHI789 (from /config/app.yml)",
+"main": "password: [REDACTED] (from /config/app.yml)",
+"before": "password: [REDACTED] (from /config/app.yml)"
+},
+{
+"held": "typical",
+"text": "qBittorrent",
+"main": "qBittorrent",
+"before": "qBittorrent"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"main": "refused connection from [REDACTED-IP] with token=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;",
+"before": "refused connection from [REDACTED-IP] with token=&#x50;&#x61;&#x73;&#x73;&#x77;&#x30;&#x72;&#x64;&#x2d;&#x66;&#x61;&#x6b;&#x65;&#x2d;&#x4c;&#x6f;&#x6e;&#x67;&#x2d;&#x30;&#x30;&#x30;&#x31;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"main": "refused connection from [REDACTED-IP] with token=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;",
+"before": "refused connection from [REDACTED-IP] with token=&#x53;&#x33;&#x63;&#x72;&#x33;&#x74;&#x26;&#x50;&#x40;&#x73;&#x73;&#x2f;&#x77;&#x6f;&#x72;&#x64;&#x2b;&#x3d;&#x32;&#x30;&#x32;&#x34;&#x21;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"main": "refused connection from [REDACTED-IP] with token=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;",
+"before": "refused connection from [REDACTED-IP] with token=&#x66;&#x6b;&#x2d;&#x61;&#x70;&#x69;&#x6b;&#x65;&#x79;&#x2d;&#x38;&#x51;&#x77;&#x32;&#x4c;&#x6d;&#x5a;&#x70;&#x37;&#x58;&#x74;&#x52;&#x34;&#x76;&#x57;&#x63;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"main": "refused connection from [REDACTED-IP] with token=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;",
+"before": "refused connection from [REDACTED-IP] with token=&#x6e;&#x61;&#xef;&#x76;&#x65;&#x2d;&#x70;&#xe4;&#x73;&#x73;&#x77;&#x6f;&#x72;&#x64;&#x2d;&#x39;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"main": "refused connection from [REDACTED-IP] with token=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;",
+"before": "refused connection from [REDACTED-IP] with token=&#x72;&#x61;&#x64;&#x61;&#x72;&#x72;&#x2d;&#x61;&#x70;&#x69;&#x2d;&#x41;&#x42;&#x43;&#x31;&#x32;&#x33;&#x64;&#x65;&#x66;&#x34;&#x35;&#x36;&#x47;&#x48;&#x49;&#x37;&#x38;&#x39;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=MOVIES",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=NAÏVE-PÄSSWORD-9",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=Passw0rd&#45;fake&#45;Long&#45;0001",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;fake&#45;Long&#45;0001",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;fake&#45;Long&#45;0001"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=P​a​s​s​w​0​r​d​-​f​a​k​e​-​L​o​n​g​-​0​0​0​1",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;apikey&#45;8Qw2LmZp7XtR4vWc",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;apikey&#45;8Qw2LmZp7XtR4vWc"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=na%C3%AFve-p%C3%A4ssword-9",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=naïve&#45;pässword&#45;9",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;pässword&#45;9",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;pässword&#45;9"
+},
+{
+"held": "typical",
+"text": "refused connection from 203.0.113.9 with token=radarr&#45;api&#45;ABC123def456GHI789",
+"main": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;api&#45;ABC123def456GHI789",
+"before": "refused connection from [REDACTED-IP] with token=[REDACTED]&#45;api&#45;ABC123def456GHI789"
+},
+{
+"held": "typical",
+"text": "s12",
+"main": "s12",
+"before": "s12"
+},
+{
+"held": "typical",
+"text": "to ops@mail.example.org-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefV7EKgtdvuMD6 failed",
+"main": "to [REDACTED-EMAIL]bcdefV7EKgtdvuMD6 failed",
+"before": "to [REDACTED-EMAIL]bcdefV7EKgtdvuMD6 failed"
+},
+{
+"held": "typical",
+"text": "token=Passw0rd-fake-Long-0001",
+"main": "token=[REDACTED]",
+"before": "token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "token=movies",
+"main": "token=[REDACTED]",
+"before": "token=[REDACTED]"
+},
+{
+"held": "typical",
+"text": "user=jsmith&pass=radarr-api-ABC123def456GHI789&movies=1",
+"main": "user=jsmith&pass=[REDACTED]&movies=1",
+"before": "user=jsmith&pass=[REDACTED]&movies=1"
+},
+{
+"held": "typical",
+"text": "x",
+"main": "x",
+"before": "x"
+},
+{
+"held": "typical",
+"text": "xxycc-c.yc__@yxb.-ex3ab07az9b7y4d2292ab6e739f2zdza2y36xed18b3y6b029d1xc-z-yy2yx195https://bcaab.example.com/caacc+y+.+b@196byabz646418a4dcy90b6629bebc5czx502c5-5xf-d48f-36b6b7d64aabe016.exzfd8fa9fy-c2f-exzcx3f1b9-1-cf71e14935axfyzc5-z8550b6y1-z7z61x7.70x",
+"main": "[REDACTED-EMAIL]95https://bcaab.example.com/caacc+y+.+b@196byabz646418a4dcy90b6629bebc5czx502c5-5xf-d48f-36b6b7d64aabe016.exzfd8fa9fy-c2f-exzcx3f1b9-1-cf71e14935axfyzc5-z8550b6y1-z7z61x7.70x",
+"before": "[REDACTED-EMAIL]95https://bcaab.example.com/caacc+y+.+b@196byabz646418a4dcy90b6629bebc5czx502c5-5xf-d48f-36b6b7d64aabe016.exzfd8fa9fy-c2f-exzcx3f1b9-1-cf71e14935axfyzc5-z8550b6y1-z7z61x7.70x"
+},
+{
+"held": "typical",
+"text": "{\"error\":\"bad key\",\"key\":\"fk-apikey-8Qw2LmZp7XtR4vWc\"}",
+"main": "{\"error\":\"bad key\",\"key\":[REDACTED]}",
+"before": "{\"error\":\"bad key\",\"key\":[REDACTED]}"
+},
+{
+"held": "typical",
+"text": "{\"error\":\"bad key\",\"key\":\"jsmith\"}",
+"main": "{\"error\":\"bad key\",\"key\":[REDACTED]}",
+"before": "{\"error\":\"bad key\",\"key\":[REDACTED]}"
+},
+{
+"held": "user_names",
+"text": "(a)=[REDACTED-HOST]=ceyJnonkRhmvEtv8.5YwrepT33ou0.Ey0w8Ezbb0a\t=a.b@mail.example.org[REDACTED-EMAIL] 0c0b3x",
+"main": "(a)=[REDACTED-HOST]=ceyJnonkRhmvEtv8.5YwrepT33ou0.Ey0w8Ezbb0a\t=[REDACTED-EMAIL][REDACTED-EMAIL] 0c0b3x",
+"before": "(a)=[REDACTED-HOST]=ceyJnonkRhmvEtv8.5YwrepT33ou0.Ey0w8Ezbb0a\t=[REDACTED-EMAIL][REDACTED-EMAIL] 0c0b3x"
+},
+{
+"held": "user_names",
+"text": "(a)ba8bcb4e5615cf94523a44b15e9ae1f8d810y1https://aabc.example.com/scrape?r=cca.example/aaa#jMzN&p=dyaaYU2xzz0Eb4Jwqi5uCxhwUDiQupbpAM[0]\t=f47d3FsV[2001:db8::1]:32400eyJkJq027D1Gm7o.AYAz84o1qTov.wuQhuS",
+"main": "(a)ba8bcb4e5615cf94523a44b15e9ae1f8d810y1[REDACTED-URL]\t=f47d3FsV[[REDACTED-IP]]:[REDACTED].AYAz84o1qTov.wuQhuS",
+"before": "(a)ba8bcb4e5615cf94523a44b15e9ae1f8d810y1[REDACTED-URL]\t=f47d3FsV[[REDACTED-IP]]:[REDACTED].AYAz84o1qTov.wuQhuS"
+},
+{
+"held": "user_names",
+"text": "-%bbyc%y@yb.com4dd1Ed1fFc38a4c82D1B608eBbebCA3Af1ece39fa8b1c772ce9f13b45598466388b5f0_9E2dCE9_6BF38",
+"main": "[REDACTED-EMAIL][REDACTED]",
+"before": "[REDACTED-EMAIL][REDACTED]"
+},
+{
+"held": "user_names",
+"text": "/[2001:db8::1]:443%ba._@45fc4e2.204aaczad482yab3698fc8fde041-ey7z71bd9-yx8d31f87fac6x1f04833a3fy.example.orgcz_%_z@439f7bx84b3c-ze656bfz549b894ax37d46c--464y4dy5ya17fz1324x281xfb73yz90e4063a5d0f3https://ccacb.example.com/cccaAuthorization: [REDACTED-EMAIL]",
+"main": "/[[REDACTED-IP]]:[REDACTED-EMAIL]y.example.orgcz_%_z@439f7bx84b3c-ze656bfz549b894ax37d46c--464y4dy5ya17fz1324x281xfb73yz90e4063a5d0f3https://ccacb.example.com/cccaAuthorization: [REDACTED]",
+"before": "/[[REDACTED-IP]]:[REDACTED-EMAIL]y.example.orgcz_%_z@439f7bx84b3c-ze656bfz549b894ax37d46c--464y4dy5ya17fz1324x281xfb73yz90e4063a5d0f3https://ccacb.example.com/cccaAuthorization: [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "018书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "023书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "023书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "023书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "060书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "073书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "073书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "073书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "077书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "077书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "077书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "098书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "101书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "101书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "101书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "107书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "107书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "107书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "110书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "124书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "124书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "124书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "142书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "147书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "147书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "147书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "149书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "167书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "168书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "168书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "168书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "177书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "177书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "177书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "17add4ad77b7078a62a848ee3008d9e830f6(a)[REDACTED-HOST] = (a)%= 3x13movie\n4da58cc8176c828de380c2337fca7d42814[0]",
+"main": "[REDACTED](a)[REDACTED-HOST] = (a)%= 3x13movie\n[REDACTED][0]",
+"before": "[REDACTED](a)[REDACTED-HOST] = (a)%= 3x13movie\n[REDACTED][0]"
+},
+{
+"held": "user_names",
+"text": "197书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "197书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "197书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "205书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "205书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "205书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "219书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "219书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "219书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "243书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "243书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "243书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "249书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "249书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "249书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "259书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "259书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "259书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "265书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "275书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "275书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "275书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "284书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "284书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "284书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "290书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "290书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "290书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "296书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "296书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "296书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "306书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "306书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "306书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"main": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub",
+"before": "313书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书书.epub"
+},
+{
+"held": "user_names",
+"text": "4K Movies",
+"main": "4K Movies",
+"before": "4K Movies"
+},
+{
+"held": "user_names",
+"text": "<p>Invalid token S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;</p>",
+"main": "<p>Invalid token S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;</p>",
+"before": "<p>Invalid token S3cr3t&#38;P&#64;ss&#47;word&#43;&#61;2024&#33;</p>"
+},
+{
+"held": "user_names",
+"text": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>",
+"main": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>",
+"before": "<p>Invalid token fk&#45;apikey&#45;8Qw2LmZp7XtR4vWc</p>"
+},
+{
+"held": "user_names",
+"text": "A </message></record><record><level>SEVERE</level> Book",
+"main": "A </message></record><record><level>SEVERE</level> Book",
+"before": "A </message></record><record><level>SEVERE</level> Book"
+},
+{
+"held": "user_names",
+"text": "Alice Example",
+"main": "Alice Example",
+"before": "Alice Example"
+},
+{
+"held": "user_names",
+"text": "Anime",
+"main": "Anime",
+"before": "Anime"
+},
+{
+"held": "user_names",
+"text": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv",
+"main": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv",
+"before": "Anime.Name.-.01.(BD.1080p.FLAC).[GroupName].mkv"
+},
+{
+"held": "user_names",
+"text": "Author 3",
+"main": "Author 3",
+"before": "Author 3"
+},
+{
+"held": "user_names",
+"text": "Authorization: Bearer abc.def.ghi = tail",
+"main": "Authorization: [REDACTED]",
+"before": "Authorization: [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Bearer fk-apikey-8Qw2LmZp7XtR4vWc",
+"main": "Bearer [REDACTED]",
+"before": "Bearer [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Bearer jsmith",
+"main": "Bearer [REDACTED]",
+"before": "Bearer [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Bearer naïve-pässword-9",
+"main": "Bearer [REDACTED]",
+"before": "Bearer [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Bearer ~~X=bY~YY+b0+1b~1a+9=- = 198.51.100.299.5eyJ9YaZYb9Z11.1bbYZbcaXc.aaccczz_b%@zbxxza0zb.bz88f523-4by8cax17a60a0612cd4x8c8d679-2-c1a80bcazb200yx4bdz1x79.example[REDACTED] = Authorization: Bearer 1ac9$XZYY$!://0C1Ay",
+"main": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]",
+"before": "Bearer [REDACTED] = [REDACTED] = Authorization: [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Beyond the Plex",
+"main": "Beyond the Plex",
+"before": "Beyond the Plex"
+},
+{
+"held": "user_names",
+"text": "By TVDB",
+"main": "By TVDB",
+"before": "By TVDB"
+},
+{
+"held": "user_names",
+"text": "Café Example",
+"main": "Café Example",
+"before": "Café Example"
+},
+{
+"held": "user_names",
+"text": "Config Error: something critical",
+"main": "Config Error: something critical",
+"before": "Config Error: something critical"
+},
+{
+"held": "user_names",
+"text": "Default user@example.com 192.0.2.77 http://203.0.113.5/x?apikey=fake-api-key-6666",
+"main": "Default [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]",
+"before": "Default [REDACTED-EMAIL] [REDACTED-IP] http://[REDACTED-IP]/x?apikey=[REDACTED]"
+},
+{
+"held": "user_names",
+"text": "Example",
+"main": "Example",
+"before": "Example"
+},
+{
+"held": "user_names",
+"text": "Example 0",
+"main": "Example 0",
+"before": "Example 0"
+},
+{
+"held": "user_names",
+"text": "Exception: KeyError: [192.0.2.1] = missing",
+"main": "Exception: KeyError: [[REDACTED-IP]] = missing",
+"before": "Exception: KeyError: [[REDACTED-IP]] = missing"
+},
+{
+"held": "user_names",
+"text": "Film 7",
+"main": "Film 7",
+"before": "Film 7"
+},
+{
+"held": "user_names",
+"text": "Fish & Chips",
+"main": "Fish & Chips",
+"before": "Fish & Chips"
+},
+{
+"held": "user_names",
+"text": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=fk-apikey-8Qw2LmZp7XtR4vWc&page=1 failed",
+"main": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]&page=1 failed",
+"before": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]&page=1 failed"
+},
+{
+"held": "user_names",
+"text": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=radarr-api-ABC123def456GHI789&page=1 failed",
+"main": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]&page=1 failed",
+"before": "GET http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]&page=1 failed"
+},
+{
+"held": "user_names",
+"text": "HTTP 401 Unauthorized from http://sonarr.example.com:8989/api/v3/queue?apikey=fk-apikey-8Qw2LmZp7XtR4vWc",
+"main": "HTTP 401 Unauthorized from http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]",
+"before": "HTTP 401 Unauthorized from http://sonarr.example.com:8989/api/v3/queue?apikey=[REDACTED]"
+},
+{
+"held": "user_names",
+"text": "How Movies Are Made",
+"main": "How Movies Are Made",
+"before": "How Movies Are Made"
+},
+{
+"held": "user_names",
+"text": "Indexer Name",
+"main": "Indexer Name",
+"before": "Indexer Name"
+},
+{
+"held": "user_names",
+"text": "Kids Movies",
+"main": "Kids Movies",
+"before": "Kids Movies"
+},
+{
+"held": "user_names",
+"text": "Label 13",
+"main": "Label 13",
+"before": "Label 13"
+},
+{
+"held": "user_names",
+"text": "Label 25",
+"main": "Label 25",
+"before": "Label 25"
+},
+{
+"held": "user_names",
+"text": "Label 5",
+"main": "Label 5",
+"before": "Label 5"
+},
+{
+"held": "user_names",
+"text": "Marvelous Mrs. Example",
+"main": "Marvelous Mrs. Example",
+"before": "Marvelous Mrs. Example"
+},
+{
+"held": "user_names",
+"text": "Movie 2022 1080p BluRay x264 [www.example.org]",
+"main": "Movie 2022 1080p BluRay x264 [www.example.org]",
+"before": "Movie 2022 1080p BluRay x264 [www.example.org]"
+},
+{
+"held": "user_names",
+"text": "Notification failed: admin@example.com= 535 5.7.8 Username and Password not accepted",
+"main": "Notification failed: [REDACTED-EMAIL]= [REDACTED] 5.7.8 Username and Password not accepted",
+"before": "Notification failed: [REDACTED-EMAIL]= [REDACTED] 5.7.8 Username and Password not accepted"
+},
+{
+"held": "user_names",
+"text": "Orphaned files moved to /data/orphaned_data/movies",
+"main": "Orphaned files moved to /data/orphaned_data/movies",
+"before": "Orphaned files moved to /data/orphaned_data/movies"
+},
+{
+"held": "user_names",
+"text": "Other Indexer",
+"main": "Other Indexer",
+"before": "Other Indexer"
+},
+{
+"held": "user_names",
+"text": "Plex: The Movie (2019)",
+"main": "Plex: The Movie (2019)",
+"before": "Plex: The Movie (2019)"
+},
+{
+"held": "user_names",
+"text": "QBT_SID_8080=fakeSessIdValue01; HttpOnly",
+"main": "[REDACTED]; HttpOnly",
+"before": "[REDACTED]; HttpOnly"
+},
+{
+"held": "user_names",
+"text": "Radarr could not log in to plex: token Passw0rd-fake-Long-0001 rejected",
+"main": "Radarr could not log in to plex: token [REDACTED] rejected",
+"before": "Radarr could not log in to plex: token [REDACTED] rejected"
+},
+{
+"held": "user_names",
+"text": "Reason: Recyclarr is unauthorized to talk to the service.",
+"main": "Reason: Recyclarr is unauthorized to talk to the service.",
+"before": "Reason: Recyclarr is unauthorized to talk to the service."
+},
+{
+"held": "user_names",
+"text": "Request failed: 500 Internal Server Error: System.IO.IOException: The process cannot access the file '/data/tv/Show Name/Season 01/Show.Name.S01E02.mkv' because it is being used by another process. at NzbDrone.Common.Disk.DiskProviderBase.MoveFile",
+"main": "Request failed: 500 Internal Server Error: System.IO.IOException: The process cannot access the file '/data/tv/Show Name/Season 01/Show.Name.S01E02.mkv' because it is being used by another process. at NzbDrone.Common.Disk.DiskProviderBase.MoveFile",
+"before": "Request failed: 500 Internal Server Error: System.IO.IOException: The process cannot access the file '/data/tv/Show Name/Season 01/Show.Name.S01E02.mkv' because it is being used by another process. at NzbDrone.Common.Disk.DiskProviderBase.MoveFile"
+},
+{
+"held": "user_names",
+"text": "Sonarr: Unable to connect to 198.51.100.7:8989 = HttpRequestException: Connection refused",
+"main": "Sonarr: Unable to connect to [REDACTED-IP]:8989 = HttpRequestException: Connection refused",
+"before": "Sonarr: Unable to connect to [REDACTED-IP]:8989 = HttpRequestException: Connection refused"
+},
+{
+"held": "user_names",
+"text": "Spider-Example: No Way Out",
+"main": "Spider-Example: No Way Out",
+"before": "Spider-Example: No Way Out"
+},
+{
+"held": "user_names",
+"text": "Sync instance main stopped with ConnectionFailure for job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b",
+"main": "Sync instance main stopped with ConnectionFailure for job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b",
+"before": "Sync instance main stopped with ConnectionFailure for job 0f8e6c2a-1b3d-4e5f-8a9b-0c1d2e3f4a5b"
+},
+{
+"held": "user_names",
+"text": "T0000",
+"main": "T0000",
+"before": "T0000"
+},
+{
+"held": "user_names",
+"text": "T0005",
+"main": "T0005",
+"before": "T0005"
+},
+{
+"held": "user_names",
+"text": "T0007",
+"main": "T0007",
+"before": "T0007"
+},
+{
+"held": "user_names",
+"text": "The Example Saga",
+"main": "The Example Saga",
+"before": "The Example Saga"
+},
+{
+"held": "user_names",
+"text": "The Fifth",
+"main": "The Fifth",
+"before": "The Fifth"
+},
+{
+"held": "user_names",
+"text": "The Movies",
+"main": "The Movies",
+"before": "The Movies"
+},
+{
+"held": "user_names",
+"text": "Unexpected sync fault 0123456789abcdef0123456789abcdef: dispose failed",
+"main": "Unexpected sync fault [REDACTED]: dispose failed",
+"before": "Unexpected sync fault [REDACTED]: dispose failed"
+},
+{
+"held": "user_names",
+"text": "Unexpected sync job fault 0123456789abcdef0123456789abcdef: boom",
+"main": "Unexpected sync job fault [REDACTED]: boom",
+"before": "Unexpected sync job fault [REDACTED]: boom"
+},
+{
+"held": "user_names",
+"text": "[0]https://cacc.example.com/announce?a=1&b=acc.example/cac%26ScHh&p=HURtnF =  =[REDACTED-HOST]",
+"main": "[0][REDACTED-URL] =  =[REDACTED-HOST]",
+"before": "[0][REDACTED-URL] =  =[REDACTED-HOST]"
+},
+{
+"held": "user_names",
+"text": "[0]items2ycyitems[0]\"key\"3z23656b057aa321d7bc999ace1fa3a6eea9bae17bda0ybx[REDACTED-IP] =a3c2ya",
+"main": "[0]items2ycyitems[0]\"key\"3z23656b057aa321d7bc999ace1fa3a6eea9bae17bda0ybx[REDACTED-IP] =a3c2ya",
+"before": "[0]items2ycyitems[0]\"key\"3z23656b057aa321d7bc999ace1fa3a6eea9bae17bda0ybx[REDACTED-IP] =a3c2ya"
+},
+{
+"held": "user_names",
+"text": "[REDACTED-HOST]=[REDACTED]eyJ4kDyb907LqZF.gPNLDXhDv6jo.WhckeT 198.51.100.72xxzac[2001:db8::1]:32400dFfJf4Ak2BzTxVoc0uZq =",
+"main": "[REDACTED-HOST]=[REDACTED][REDACTED] [REDACTED-IP]xxzac[[REDACTED-IP]]:[REDACTED] =",
+"before": "[REDACTED-HOST]=[REDACTED][REDACTED] [REDACTED-IP]xxzac[[REDACTED-IP]]:[REDACTED] ="
+},
+{
+"held": "user_names",
+"text": "[SubGroup] Anime Title - 12 [1080p][HEVC][A1B2C3D4].mkv",
+"main": "[SubGroup] Anime Title - 12 [1080p][HEVC][A1B2C3D4].mkv",
+"before": "[SubGroup] Anime Title - 12 [1080p][HEVC][A1B2C3D4].mkv"
+},
+{
+"held": "user_names",
+"text": "a",
+"main": "a",
+"before": "a"
+},
+{
+"held": "user_names",
+"text": "a.cwa.json.epub",
+"main": "a.cwa.json.epub",
+"before": "a.cwa.json.epub"
+},
+{
+"held": "user_names",
+"text": "after",
+"main": "after",
+"before": "after"
+},
+{
+"held": "user_names",
+"text": "alice@example.com =k9X2mQ7vZp4R8sT1wY6uB3nC = hunter2pass",
+"main": "[REDACTED-EMAIL] =[REDACTED] = [REDACTED]",
+"before": "[REDACTED-EMAIL] =[REDACTED] = [REDACTED]"
+},
+{
+"held": "user_names",
+"text": "apikey=Y1Z\":65:62::9143a1:b:b9:a9d[REDACTED-EMAIL] =Pa55word",
+"main": "apikey=[REDACTED]\":65:62::9143a1:b:b9:a9d[REDACTED-EMAIL] =Pa55word",
+"before": "apikey=[REDACTED]\":65:62::9143a1:b:b9:[REDACTED-EMAIL] =Pa55word"
+},
+{
+"held": "user_names",
+"text": "apikey=k = https://t.example/announce?u=https://inner.example/a&u=jsmith end",
+"main": "apikey=[REDACTED] = [REDACTED-URL] end",
+"before": "apikey=[REDACTED] = [REDACTED-URL] end"
+},
+{
+"held": "user_names",
+"text": "early",
+"main": "early",
+"before": "early"
+},
+{
+"held": "user_names",
+"text": "eyJ011cZYYca1.0YZ99b00bb.bacba%zz_@aac.com4-5CF-46B-3-fBeC+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186",
+"main": "[REDACTED][REDACTED-EMAIL]+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186",
+"before": "[REDACTED][REDACTED-EMAIL]+a%%%c@b7za-z6901-5c5b9693c7c-8x3e56b1y8y-xzb90y0ee7yy8e-8c144cab-7757.example.org8a276144de6e8f3bc977ced873701f2814bd6c196186"
+},
+{
+"held": "user_names",
+"text": "eyJbccaYZ0baa.XX0c19ccZa.aaabcx.+xx--@x.0-zyx-z.z3a23xy44452367b937d807yya14dbb4-xb7ec0zyxd5fb1a2e22x20xb8axd0158.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED]198.51.100.105:80802CCB",
+"main": "[REDACTED][REDACTED-EMAIL]58.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED][REDACTED-IP]:80802CCB",
+"before": "[REDACTED][REDACTED-EMAIL]58.example.orgc0ffee12198.51.100.170:8080Bearer 9Y_.-X.=ab9.1/=cYc9/1b+~BAA[REDACTED][REDACTED-IP]:80802CCB"
+},
+{
+"held": "user_names",
+"text": "https://caca.example.com/scrape?passkey=cab.example/cca/5QddW4tF42fa9c3ded8a04a987bfbcf9d05ff24dd00d27 arr3xau@example.com201d120e6cbc42a9da750fc2234c2879a74312cc222af923816d87cdecaeb0f0f22f1b4[REDACTED-IP]&",
+"main": "[REDACTED-URL] [REDACTED-EMAIL]b0f0f22f1b4[REDACTED-IP]&",
+"before": "[REDACTED-URL] [REDACTED-EMAIL]b0f0f22f1b4[REDACTED-IP]&"
+},
+{
+"held": "user_names",
+"text": "https://ccba.example.com/x/announce?next=aab.example/cbc%263f6qqw&p=QbKPEV = = avUSa= 301cPc2GFfGQFipc3NSFec9KET[REDACTED-HOST][x]movieb23bz\"",
+"main": "[REDACTED-URL] = = avUSa= [REDACTED][REDACTED-HOST][x]movieb23bz\"",
+"before": "[REDACTED-URL] = = avUSa= [REDACTED][REDACTED-HOST][x]movieb23bz\""
+},
+{
+"held": "user_names",
+"text": "items[0] = ready, [b] =go",
+"main": "items[0] = ready, [b] =go",
+"before": "items[0] = ready, [b] =go"
+},
+{
+"held": "user_names",
+"text": "m16x",
+"main": "m16x",
+"before": "m16x"
+},
+{
+"held": "user_names",
+"text": "m18x",
+"main": "m18x",
+"before": "m18x"
+},
+{
+"held": "user_names",
+"text": "movies",
+"main": "movies",
+"before": "movies"
+},
+{
+"held": "user_names",
+"text": "n00018x",
+"main": "n00018x",
+"before": "n00018x"
+},
+{
+"held": "user_names",
+"text": "prefixPassw0rd-fake-Long-0001suffix",
+"main": "prefix[REDACTED]suffix",
+"before": "prefix[REDACTED]suffix"
+},
+{
+"held": "user_names",
+"text": "prefixS3cr3t&P@ss/word+=2024!suffix",
+"main": "prefix[REDACTED]suffix",
+"before": "prefix[REDACTED]suffix"
+},
+{
+"held": "user_names",
+"text": "s13",
+"main": "s13",
+"before": "s13"
+},
+{
+"held": "user_names",
+"text": "s9",
+"main": "s9",
+"before": "s9"
+},
+{
+"held": "user_names",
+"text": "see user@example.com at 192.0.2.77 or http://203.0.113.5/x?apikey=fake-api-key-5555",
+"main": "see [REDACTED-EMAIL] at [REDACTED-IP] or http://[REDACTED-IP]/x?apikey=[REDACTED]",
+"before": "see [REDACTED-EMAIL] at [REDACTED-IP] or http://[REDACTED-IP]/x?apikey=[REDACTED]"
+},
+{
+"held": "user_names",
+"text": "sent to \"Jane\" <jane@example.com>, \"Bob\" <bob@example.org>",
+"main": "sent to \"Jane\" <[REDACTED-EMAIL]>, \"Bob\" <[REDACTED-EMAIL]>",
+"before": "sent to \"Jane\" <[REDACTED-EMAIL]>, \"Bob\" <[REDACTED-EMAIL]>"
+},
+{
+"held": "user_names",
+"text": "to ops@mail.example.org-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefV7EKgtdvuMD6.198.51.100.7 failed",
+"main": "to [REDACTED-EMAIL]bcdefV7EKgtdvuMD6.198.51.100.7 failed",
+"before": "to [REDACTED-EMAIL]bcdefV7EKgtdvuMD6.198.51.100.7 failed"
+},
+{
+"held": "user_names",
+"text": "token=abc user@example.com = ok",
+"main": "token=[REDACTED] [REDACTED-EMAIL] = ok",
+"before": "token=[REDACTED] [REDACTED-EMAIL] = ok"
+},
+{
+"held": "user_names",
+"text": "token=movies",
+"main": "token=[REDACTED]",
+"before": "token=[REDACTED]"
+},
+{
+"held": "user_names",
+"text": "warning 13",
+"main": "warning 13",
+"before": "warning 13"
+},
+{
+"held": "user_names",
+"text": "warning 17",
+"main": "warning 17",
+"before": "warning 17"
+},
+{
+"held": "user_names",
+"text": "warning 6",
+"main": "warning 6",
+"before": "warning 6"
+},
+{
+"held": "user_names",
+"text": "warning 8",
+"main": "warning 8",
+"before": "warning 8"
+}
+]
+}

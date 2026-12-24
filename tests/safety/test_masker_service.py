@@ -312,7 +312,7 @@ def test_a_client_can_not_write_the_sign_for_a_text_that_goes_whole() -> None:
     ]
     assert len(whole) > 20
     for text in whole:
-        marked = f"{text} {service._WHOLE}"
+        marked = f"{text} {masker._WHOLE}"
         if main_service.error_text(held, marked) == REDACTED:
             assert _error_text(held, marked) == REDACTED
 
@@ -604,7 +604,7 @@ def test_each_call_of_the_masker_is_given_the_text_as_it_came(
         given.append(text)
         return real(text, **kwargs)
 
-    monkeypatch.setattr(service, "mask_text_found", spy)
+    monkeypatch.setattr(masker, "mask_text_found", spy)
     name = f"no_such_tool {service_corpus.KEY}"
     service._held_label(held, name)
     service._error_label(held, name)

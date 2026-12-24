@@ -40,7 +40,9 @@ def _logging_restored() -> Iterator[None]:
 
     logger = logging.getLogger(LOGGER_NAME)
     level, handlers, propagate = logger.level, list(logger.handlers), logger.propagate
+    last_resort = logging.lastResort
     yield
+    logging.lastResort = last_resort
     for handler in [h for h in logger.handlers if h not in handlers]:
         logger.removeHandler(handler)
         handler.close()

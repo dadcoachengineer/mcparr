@@ -14,7 +14,6 @@ handshake-era clients as a notification on their session, and to 2026-07-28 clie
 
 from __future__ import annotations
 
-import contextvars
 import functools
 import json
 import logging
@@ -52,20 +51,17 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
-from mcparr.safety.fence import clean_text, one_line
-from mcparr.safety.masker import MARKERS, _as_much_as_redact, mask_text_found
+from mcparr.safety.fence import clean_text
+from mcparr.safety.masker import MARKERS, masked_whole
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
     _noting,
-    _shows_text,
-    bounded,
     current_held,
     hold_for_process,
     holding,
     last_step,
     last_step_at,
-    redact,
     shows_other,
     unstepped,
 )
@@ -426,7 +422,9 @@ def _masked(
         _noting(held) if held is not None else nullcontext(set())
     )
     with unstepped(), gathering as noted:
-        answer, mains = _masked_whole(text, lines, redacted_first, max_length)
+        answer, mains = masked_whole(
+            text, lines, redacted_first=redacted_first, max_length=max_length
+        )
         if answer is not None and clean:
             answer = clean_text(answer)
     if answer is None:
@@ -448,82 +446,6 @@ def _masked(
     line = clean_text(text) if clean else text
     read, at = shown.read_over(None, line, None, answer, stepped, at, max_length, lines=lines)
     return read[:at]
-
-
-def _masked_whole(
-    text: str, lines: bool, redacted_first: bool = False, max_length: int | None = None
-) -> tuple[str | None, list[str]]:
-    """:func:`_masked` without the cut and the last step, and what main gave for the text (also
-    without the step, which the caller puts over it) to compare the result of ours with. None for
-    the answer where the whole text is to be masked: where the masker says so, or where main's
-    bound gave the marker alone."""
-    masked, found = mask_text_found(text, lines=lines)
-    held = current_held()
-    # Where the masker found no value the text is masked as main masked it: it finds all that the
-    # redactor's search for held values does.
-    if masked is None or held is None or not found:
-        return masked, []
-    outputs = [_before(held, text, lines, max_length)]
-    if redacted_first:
-        outputs.append(_before(held, text, lines, max_length, redacted_first=True))
-    # :data:`_WHOLE` can't be laid over the text, so the whole goes. Where a client wrote the same
-    # characters, the comparison in :func:`_masked` finds that more shows.
-    answer = _as_much_as_redact(text if lines else one_line(text), masked, tuple(outputs))
-    return answer, outputs
-
-
-def _redact_unstepped(text: str) -> str:
-    with unstepped():
-        return redact(text)
-
-
-def _label_as_main(text: str) -> str:
-    """The place of an invalid-arguments message as main made its label, before the held values
-    were removed from it: redacted, with the redactor's last step, which was part of the text
-    that main's removal then read."""
-    return contextvars.Context().run(redact, clean_text(text))
-
-
-def _redacted(text: str) -> str:
-    """The redactor's answer for ``text``, made apart from the call: it holds nothing, as main's
-    redactor held nothing, and no bound is open."""
-    return contextvars.Context().run(_redact_unstepped, text)
-
-
-# What :func:`_before` gives where main's bound gave the marker alone: told apart from an answer
-# that is the marker because the text is a held value, which is no fallback.
-_WHOLE: Final = "\x00whole"
-
-
-def _before(
-    held: HeldSecrets,
-    text: str,
-    lines: bool,
-    max_length: int | None = None,
-    *,
-    redacted_first: bool = False,
-) -> str:
-    """What main gave for ``text``: the redactor's answer after ``held``'s values were removed
-    from it, cleaned first unless ``lines``, or :data:`_WHOLE` where :func:`bounded` found that
-    answer to show a character or a piece that the forms f2c9936 held alone hide: in the whole
-    answer, or in what a cut to ``max_length`` left of it, which is what main compared. With
-    ``redacted_first`` the text was redacted before the values were removed. The text is read
-    whole, whatever its length; the pick is made without the last step, as it is one of the two
-    answers :func:`_as_much_as_redact` compares (#379)."""
-
-    def make(using: HeldSecrets) -> str:
-        # The removal runs in the bound, which sees what it finds; the redactor runs outside it.
-        start = _label_as_main(text) if redacted_first else text
-        scrubbed = using.scrub(start)
-        return _redacted(scrubbed if lines else clean_text(scrubbed))
-
-    def shows(made: str, bound: str) -> bool:
-        return _shows_text(made, bound) or (
-            max_length is not None and _shows_text(made[:max_length], bound[:max_length])
-        )
-
-    with unstepped():
-        return bounded(held, make, _WHOLE, shows=shows)
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the

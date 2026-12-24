@@ -65,7 +65,9 @@ import itertools
 import json
 import re
 import string
+import threading
 import unicodedata
+import weakref
 from array import array
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -1353,7 +1355,8 @@ _PROCESS_HELD: HeldSecrets | None = None
 
 
 def hold_for_process(held: HeldSecrets) -> None:
-    """Make ``held`` the values :func:`redact_for_log` removes outside a tool call."""
+    """Make ``held`` the values MCParr's own log removes outside a tool call (see
+    :func:`holding_for_log`)."""
     global _PROCESS_HELD
     _PROCESS_HELD = held
 
@@ -1367,13 +1370,69 @@ def holding_also(values: Iterable[str]) -> Iterator[None]:
         yield
 
 
-def redact_for_log(text: str) -> str:
-    """:func:`redact` for a line of MCParr's own log: held values are removed in or out of a tool
-    call, so one that reaches a log line through an error's text is not written down (#134)."""
-    if _HELD.get() is None and _PROCESS_HELD is not None:
-        with holding(_PROCESS_HELD):
-            return redact(text)
-    return redact(text)
+def process_held() -> HeldSecrets | None:
+    """The values this process's own log removes outside a tool call (see
+    :func:`hold_for_process`); None before the first is set."""
+    return _PROCESS_HELD
+
+
+# What ``holding_for_log`` worked out for a call's set: the process's set it was worked out for
+# (held weakly) and the union, or None where the call's set holds every value of the process's.
+# The entry goes with the call's set, and neither set is kept alive by it: a record is masked
+# with no work beyond one lookup, and a value that is no longer held is not kept here.
+_BOTH: Final[weakref.WeakKeyDictionary[HeldSecrets, tuple[weakref.ref[HeldSecrets], object]]] = (
+    weakref.WeakKeyDictionary()
+)
+_BOTH_LOCK: Final = threading.Lock()
+_NONE: Final = object()
+
+
+def _both(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets:
+    """``current``'s and ``process``'s values together. A value is kept apart as a user name only
+    where every set that holds it holds it so (see :class:`HeldSecrets`)."""
+    values = dict.fromkeys([*current.values, *process.values])
+    names = {
+        v
+        for v in values
+        if (v not in current.values or v in current.user_names)
+        and (v not in process.values or v in process.user_names)
+    }
+    return HeldSecrets(values, watch=current.watch | process.watch, user_names=names)
+
+
+def _held_together(current: HeldSecrets, process: HeldSecrets) -> HeldSecrets | None:
+    """The set for a log line written in a call that holds ``current`` while the process holds
+    ``process``, or None where ``current`` has every value of the process's (the same one as
+    ``current`` hides). Worked out once for the pair."""
+    kept = _BOTH.get(current)
+    if kept is not None and kept[0]() is process:
+        return None if kept[1] is _NONE else kept[1]  # type: ignore[return-value]
+    both = None if set(process.values) <= set(current.values) else _both(current, process)
+    with _BOTH_LOCK:
+        _BOTH[current] = (weakref.ref(process), _NONE if both is None else both)
+    return both
+
+
+@contextmanager
+def holding_for_log() -> Iterator[None]:
+    """Within this block, what MCParr's own log writes has the values of the call or Test that is
+    running and those of the process together (#134). A call holds the values it had at its
+    start: a token a login gives during it is in the process's set at once and not in the call's,
+    so a library's record of the call's failure could show it. With no call, the process's own."""
+    current, process = _HELD.get(), _PROCESS_HELD
+    if process is None or current is process:
+        yield
+    elif current is None:
+        with holding(process):
+            yield
+    elif (both := _held_together(current, process)) is None:
+        yield
+    else:
+        with holding(both):
+            try:
+                yield
+            finally:
+                current.seen |= both.seen
 
 
 def held_margin() -> int:
@@ -1688,6 +1747,9 @@ def _redact_once(text: str, *, max_length: int, keep_marks: bool) -> str:
     with _noting(held) as noted:
         shown = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     with holding(held.as_before):
+        # One reading, with no joined key read: a joined reading is given only where it shows
+        # nothing that this one hides (see with_joined_keys), so what is found against this bound
+        # for the joined answer would be found for the first, and the other way only hides more.
         bound = _redacted(text, max_length=max_length, keep_marks=keep_marks)
     if shows_other(shown, bound):
         return REDACTED

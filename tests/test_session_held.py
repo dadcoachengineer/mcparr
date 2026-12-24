@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from held_log import redact_for_log
 from test_held_user_names import serve
 
 from mcparr.outbound.login import Session
-from mcparr.safety.redact import redact_for_log
 
 pytestmark = pytest.mark.anyio
 

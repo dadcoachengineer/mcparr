@@ -100,9 +100,10 @@ realistic lines). The move's PR adds a corpus of the adapter's realistic text wi
 main's output for it, compared under several hash seeds, as `tests/masking_corpus.py` does for
 Kuma, and lists each difference from main with its reason.
 
-The errors a tool returns, the labels, and Activity's arguments (`src/mcparr/service.py`) use it
-too. What the assistant reads (an error) and what MCParr writes down (a label, an Activity
-entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
+The errors a tool returns, the labels, and Activity's arguments (`src/mcparr/service.py`) use
+it too, and so does the application log (`mask_for_log`: no setting reaches it, and it
+numbers nothing). What the assistant reads (an error) and what MCParr writes down (a label, an
+Activity entry) are masked by two functions, `_for_assistant` and `_for_record`, each from the text as it
 came and never from the other's output, so that a service's settings can reach the first and not
 the second. Every kind is on the masker. A validation message's place has the held values removed
 before it is cut. An error that the masker hides whole keeps the tool's masked name, and the cause
