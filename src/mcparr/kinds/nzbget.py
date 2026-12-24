@@ -76,6 +76,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
+from mcparr.safety.links import KEY_LENGTH, is_plain
 from mcparr.safety.masker import mask_held
 from mcparr.safety.redact import REDACTED
 from mcparr.safety.urls import host_literals
@@ -1047,36 +1048,12 @@ _FILE_ENDING: Final = re.compile(
 _SEPARATORS: Final = re.compile(r"(/|\\|;|%2[Ff]|%5[Cc])")
 _PATH_START: Final = re.compile(r"^(?:[/\\~.]|[A-Za-z]:[/\\])")
 _QUERY: Final = re.compile(r"\?(?=[^\s.,;:!?)\]}'\"])")
-_RUN: Final = re.compile(r"[A-Za-z0-9]{16,}")
-_WORD_PARTS: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
-_VOWELS: Final = frozenset("aeiou")
-KEY_LENGTH: Final = 16
 
 
 def _is_key(part: str) -> bool:
-    """Whether ``part`` has the form of a key: letters and digits alone, 16 or more, that are
-    neither a number nor words. A small stand-in for the check of the links module of #444 (use
-    that one once it is merged): each piece of letters of it must read as a word (vowels in one of
-    four letters, no run of more than three consonants), a piece of digits has up to 8, and a
-    capitals-only piece is an acronym of 3 to 5."""
-    if len(part) < KEY_LENGTH or not part.isalnum() or not part.isascii() or part.isdigit():
-        return False
-    for piece in _WORD_PARTS.findall(part):
-        if piece.isdigit():
-            if len(piece) > 8:
-                return True
-            continue
-        if piece.isupper() and 3 <= len(piece) <= 5:
-            continue
-        lower = piece.lower()
-        if len(lower) < 3 or sum(c in _VOWELS for c in lower) * 4 < len(lower):
-            return True
-        consonants = 0
-        for char in lower:
-            consonants = 0 if char in _VOWELS else consonants + 1
-            if consonants > 3:
-                return True
-    return False
+    """Whether ``part`` has the form of a key: letters and digits alone, ``KEY_LENGTH`` or more,
+    that are neither a number nor words (:func:`~mcparr.safety.links.is_plain`)."""
+    return len(part) >= KEY_LENGTH and part.isalnum() and part.isascii() and not is_plain(part)
 
 
 def _is_link_word(found: re.Match[str], core: str) -> bool:

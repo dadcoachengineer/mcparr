@@ -437,7 +437,7 @@ class ServiceClient:
         keep: Collection[str] = (),
         kept: dict[str, Any] | None = None,
         max_element_chars: int | None = None,
-    ) -> None:
+    ) -> httpx.Headers:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
         With ``within``, the answer is an object and the array is its member of that name (a
@@ -450,7 +450,8 @@ class ServiceClient:
         (a whole library, read to match a title). An answer that is not one array is a
         :class:`ServiceError`. ``max_element_chars`` raises the longest element read, for an answer
         whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
-        has the default).
+        has the default). Returns the answer's headers, which a caller may read (a time server's
+        ``Date``); every other caller ignores them.
         """
         request = self._build(rule_name, path=path, query=query)
         reader = (
@@ -474,7 +475,7 @@ class ServiceClient:
             request.headers.update(self._headers)
             malformed = False
             try:
-                await self._read(request, reader=reader)
+                answer = await self._read(request, reader=reader)
                 reader.close()
             except NotAnArray:
                 malformed = True
@@ -486,7 +487,7 @@ class ServiceClient:
                     "answer is not a JSON list",
                     code=reasons.UNEXPECTED_ANSWER,
                 )
-            return
+            return answer.headers
         raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
 
     async def _log_in(self, gate: LoginGate) -> None:

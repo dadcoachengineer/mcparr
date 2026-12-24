@@ -1137,7 +1137,7 @@ async def test_a_key_in_a_link_is_hidden_in_a_line_with_no_link_in_any_case() ->
     ]
     output = await run("nzbget_messages", results={"log": log})
     assert quiet not in dumped(output).lower()
-    assert "Later" in dumped(output)
+    assert "[REDACTED" in dumped(output)
 
 
 @pytest.mark.parametrize(

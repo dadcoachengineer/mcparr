@@ -408,12 +408,12 @@ def test_the_kinds_only_some_services_have() -> None:
     assert having[V.IRC_NICK] == {"autobrr"}
     assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "emby", "tautulli", "tracearr", "seerr"}
     assert having[V.FILE_PATH] == {
-        "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
-        "recyclarr", "openaudible", "transmission", "nzbget",
+        "sonarr", "radarr", "lidarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker",
+        "kometa", "recyclarr", "openaudible", "sabnzbd", "transmission", "nzbget",
     }  # fmt: skip
     assert having[V.TRACKER_NAME] == {
-        "sonarr", "radarr", "prowlarr", "qbittorrent", "deluge", "autobrr", "transmission",
-        "nzbget",
+        "sonarr", "radarr", "lidarr", "prowlarr", "qbittorrent", "deluge", "autobrr",
+        "transmission", "nzbget",
     }  # fmt: skip
 
 
@@ -426,6 +426,8 @@ DOC_NAMES = {
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",
     "ReadMeABook": "readmeabook", "FlareSolverr": "flaresolverr", "MouseHole": "mousehole",
     "Shelfmark": "shelfmark", "Nginx Proxy Manager": "npm", "Threadfin": "threadfin",
+    "SABnzbd": "sabnzbd",
+    "Lidarr": "lidarr",
     "NZBGet": "nzbget",
     "Transmission": "transmission",
     "Tracearr": "tracearr",

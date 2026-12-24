@@ -16,7 +16,7 @@ import time
 import pytest
 from masking_autobrr import read_errors
 
-from mcparr.kinds import autobrr as ab
+from mcparr.safety import release_names
 from mcparr.safety.redact import REDACTED_HOST, HeldSecrets, holding
 
 TAIL = "1999.1080p.BluRay.x264-GRP"
@@ -60,8 +60,6 @@ def shown(text: str, values: tuple[str, ...] = ()) -> str:
         "failed: {}!",
         "failed: `{}`",
         "failed: C:\\Users\\x\\{}",
-        "push rejected: https://example.org/download/12/{}",
-        "push rejected: https://example.org/download/12/{}?x=1",
         "x=y&file={}&z=1",
     ],
 )
@@ -106,11 +104,10 @@ def test_a_sites_address_before_a_name_is_hidden_with_the_front_of_it(name: str,
     assert found.endswith(f"failed: /data/{HIDDEN_HEAD[:-1]}{kept}<</>>")
 
 
-def test_the_example_of_the_issue() -> None:
+def test_the_path_of_a_link_is_hidden_with_the_name_in_it() -> None:
+    # #444: a path may hold a key, and says little the release's name does not, so none of it shows.
     found = shown("push rejected: https://example.org/download/12/Some.Release.Name.2023.mkv")
-    assert found.endswith(
-        f"push rejected: https://{REDACTED_HOST}/download/12/Some.Release.Name.2023.mkv<</>>"
-    )
+    assert found.endswith(f"push rejected: https://{REDACTED_HOST}/[REDACTED]<</>>")
 
 
 @pytest.mark.parametrize(
@@ -283,13 +280,13 @@ def test_a_value_inside_a_name_hides_the_name() -> None:
 
 
 def test_the_signs_of_a_release() -> None:
-    assert ab.release("Matrix.1999.1080p.mkv") == "Matrix.1999.1080p.mkv"
-    assert ab.release("a.b.c.1999.1080p.mkv") == "a.b.c.1999.1080p.mkv"
-    assert ab.release("www.a.b.1999.1080p.mkv") == f"{REDACTED_HOST}.a.b.1999.1080p.mkv"
-    assert ab.release("Matrix.1999.mkv") == "Matrix.1999.mkv"
-    assert ab.release("Matrix.1999.irc.mkv") is None
-    assert ab.release("Matrix.1999.1080p.mkv.rar") is None
-    assert ab.release("Matrix.1999.1080p.mkv.zip") is None
+    assert release_names.release("Matrix.1999.1080p.mkv") == "Matrix.1999.1080p.mkv"
+    assert release_names.release("a.b.c.1999.1080p.mkv") == "a.b.c.1999.1080p.mkv"
+    assert release_names.release("www.a.b.1999.1080p.mkv") == f"{REDACTED_HOST}.a.b.1999.1080p.mkv"
+    assert release_names.release("Matrix.1999.mkv") == "Matrix.1999.mkv"
+    assert release_names.release("Matrix.1999.irc.mkv") is None
+    assert release_names.release("Matrix.1999.1080p.mkv.rar") is None
+    assert release_names.release("Matrix.1999.1080p.mkv.zip") is None
 
 
 @pytest.mark.timing
@@ -327,7 +324,7 @@ def test_a_megabyte_of_names_and_hosts_costs_about_what_it_did(text: str) -> Non
 def test_the_host_name_pass_itself_reads_a_megabyte_in_a_few_seconds_at_most(text: str) -> None:
     # The kind cuts a text before it reads it, so the tests above hardly reach this pass.
     started = time.perf_counter()
-    ab._host_names(ab._HOST, text)
+    release_names.keep_known_names(release_names.HOST_NAME, text)
     assert time.perf_counter() - started < 3.0
 
 
@@ -356,12 +353,12 @@ def test_the_host_name_pass_itself_reads_a_megabyte_in_a_few_seconds_at_most(tex
     ],
 )
 def test_the_tags_real_releases_carry_read(name: str) -> None:
-    assert ab.release(name) == name
+    assert release_names.release(name) == name
     assert name in shown(f"failed: {name}")
 
 
 def test_a_two_letter_tag_that_is_also_a_country_needs_its_own_writing() -> None:
     for tag in ("nf", "it", "Nf", "IT", "cr", "ma", "MA"):
-        assert ab.release(f"Some.Movie.2023.1080p.{tag}.mkv") is None, tag
-    assert ab.release("Some.Movie.2023.1080p.MA.5.1.mkv") is None
-    assert ab.release("Some.Movie.2023.1080p.DTS-HD.MA.mkv") is not None
+        assert release_names.release(f"Some.Movie.2023.1080p.{tag}.mkv") is None, tag
+    assert release_names.release("Some.Movie.2023.1080p.MA.5.1.mkv") is None
+    assert release_names.release("Some.Movie.2023.1080p.DTS-HD.MA.mkv") is not None

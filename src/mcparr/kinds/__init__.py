@@ -15,6 +15,7 @@ from mcparr.kinds.flaresolverr import FLARESOLVERR
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.mousehole import MOUSEHOLE
 from mcparr.kinds.npm import NPM
@@ -27,6 +28,7 @@ from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.recyclarr import RECYCLARR
+from mcparr.kinds.sabnzbd import SABNZBD
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.shelfmark import SHELFMARK
 from mcparr.kinds.sonarr import SONARR
@@ -42,6 +44,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
         for kind in (
             SONARR,
             RADARR,
+            LIDARR,
             BAZARR,
             PROWLARR,
             AUTOBRR,
@@ -70,6 +73,7 @@ KINDS: Final[Mapping[str, ServiceKind]] = MappingProxyType(
             NZBGET,
             TRANSMISSION,
             TRACEARR,
+            SABNZBD,
         )
     }
 )

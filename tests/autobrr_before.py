@@ -28,6 +28,7 @@ from mcparr.safety.redact import (
     scrub_held,
     value_forms,
 )
+from mcparr.safety.release_names import HOST_NAME
 
 _NICK_SUFFIX: Final = r"[0-9]*+"
 _LOCAL_PART_AS_BEFORE: Final = re.compile(
@@ -52,7 +53,7 @@ def error_as_before(field: str, value: str, values: Iterable[str]) -> str | None
     text = redact_as_before(
         _scrub_as_before(clean_text(scrub_held(value)), ordered), keep_marks=True
     )
-    text = ab._HOST.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(ab._LOCAL_PART_MASK, text))
+    text = HOST_NAME.sub(REDACTED_HOST, _LOCAL_PART_AS_BEFORE.sub(ab._LOCAL_PART_MASK, text))
     if text == "":
         return None
     shown, cut = last_step_within(redact_as_before(one_line(text)), MESSAGE_LENGTH)
