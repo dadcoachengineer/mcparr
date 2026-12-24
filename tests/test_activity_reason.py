@@ -462,7 +462,7 @@ async def test_a_probe_gives_the_word_of_what_failed() -> None:
     result = await probing(UnexpectedAnswerForTest("the answer is not Uptime Kuma's metrics"))
     assert (result.state, result.detail, result.reason) == (
         "error",
-        "unexpected response",
+        "the answer is not in the expected shape",
         "unexpected answer",
     )
     assert (await probing(RuntimeError("boom"))).reason == "internal"

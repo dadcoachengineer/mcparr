@@ -249,6 +249,9 @@ async def run_probe(
         _log.exception("probe of %s failed", name)
         # A ToolError of the kind (an answer not its own) has its word; any other is internal.
         state, detail, reason = "error", "unexpected response", reasons.of(error)
+        if reason == reasons.UNEXPECTED_ANSWER:
+            # An answer that is not the app's (#506): in the words its own tools use.
+            detail = "the answer is not in the expected shape"
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()

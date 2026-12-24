@@ -13,7 +13,15 @@ from typing import Final
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind
-from mcparr.kinds.common import InstanceInput, as_dict, choose_instance, get_json, read, word
+from mcparr.kinds.common import (
+    InstanceInput,
+    as_app_dict,
+    as_dict,
+    choose_instance,
+    get_json,
+    read,
+    word,
+)
 from mcparr.kinds.servarr import NoOptions
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -29,7 +37,7 @@ REQUESTS: Final = RequestList(kind=KIND, rules=(RequestRule("health", "GET", "/h
 
 
 async def probe(client: ServiceClient) -> Probe:
-    as_dict(await get_json(client, "health"), KIND, client.instance)
+    as_app_dict(await get_json(client, "health"), KIND, client.instance, "status")
     return Probe(version=None)
 
 

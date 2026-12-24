@@ -527,7 +527,20 @@ async def test_a_rejected_key_fails_the_probe() -> None:
         await client.aclose()
 
 
-@pytest.mark.parametrize("status", [{"version": "not a version!"}, {"version": 3}, {}])
+async def test_a_status_without_a_version_key_is_not_tdarrs() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={})
+
+    client = make_client(handler)
+    try:
+        assert TDARR.probe is not None
+        with pytest.raises(ToolError, match="not in the expected shape"):
+            await TDARR.probe(client)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("status", [{"version": "not a version!"}, {"version": 3}])
 async def test_a_version_out_of_shape_is_unknown(status: object) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=status if request.url.path == STATUS else {})

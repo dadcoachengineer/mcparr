@@ -34,6 +34,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -105,7 +106,7 @@ _COUNTS: Final = (
 
 
 async def probe(client: ServiceClient) -> Probe:
-    as_dict(await get_json(client, "counts"), KIND, client.instance)
+    as_app_dict(await get_json(client, "counts"), KIND, client.instance, *_COUNTS)
     return Probe(version=None)
 
 

@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **`stack_health` no longer calls an answer that isn't the app's `ok`
+  ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)):** Sonarr, Radarr, Prowlarr and
+  Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
+  service at the address passed. The status check of every kind now needs a key the app always
+  sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
+  with a digit. Anything else is `error`, "the answer is not in the expected shape", as the app's
+  own tools say. An entry of the health list that is not one of the app's checks is no warning
+  any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
+  Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
 - **A name from one answer works in the next tool
   ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
   `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
