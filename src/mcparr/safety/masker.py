@@ -864,6 +864,33 @@ def _cut_variants(text: str, edge: Edge) -> list[tuple[int, str]]:
     return [(found.start(), text[: found.start()])] if found and found.start() > 0 else []
 
 
+_HELD_GROUPS: Final[
+    weakref.WeakKeyDictionary[HeldSecrets, dict[frozenset[Category], list[_Group]]]
+] = weakref.WeakKeyDictionary()
+_HELD_GROUPS_LOCK: Final = threading.RLock()
+
+
+def _held_groups(held: HeldSecrets, shown: frozenset[Category]) -> list[_Group]:
+    """The searches for ``held``'s values under a policy that shows ``shown``, made once for the
+    held set: it is whole before it is put here, and nothing in a group changes afterwards."""
+    if (found := _HELD_GROUPS.get(held, {}).get(shown)) is not None:
+        return found
+    with _HELD_GROUPS_LOCK:
+        by_shown = _HELD_GROUPS.setdefault(held, {})
+        if (found := by_shown.get(shown)) is None:
+            groups: dict[tuple[Category, str, bool], _Group] = {}
+            for v in held.values:
+                exact = v in held.user_names
+                category = Category.USER_NAME if exact else Category.CREDENTIAL
+                if v and category not in shown:
+                    key = (category, v if v in held.watch else "", exact)
+                    groups.setdefault(key, _Group(*key)).add(v)
+            for group in groups.values():
+                group.done()
+            found = by_shown[shown] = [groups[key] for key in sorted(groups)]
+        return found
+
+
 class Masker:
     """The search for a call's declared values, and ``held``'s, under a policy that shows
     ``shown``."""
@@ -880,23 +907,19 @@ class Masker:
         # A weak reference: a masker kept with its held set (see ``held_masker``) must not keep it.
         self._held = None if held is None else weakref.ref(held)
         groups: dict[tuple[Category, str, bool], _Group] = {}
-        literals = [
-            (lit.value, lit.category, "", False, lit.anywhere, lit.digits_after)
-            for lit in declared.literals
-        ]
-        if held is not None:
-            for v in held.values:
-                exact = v in held.user_names
-                category = Category.USER_NAME if exact else Category.CREDENTIAL
-                literals.append((v, category, v if v in held.watch else "", exact, False, False))
-        for value, category, watched, exact, anywhere, digits in literals:
-            if value and category not in shown:
-                key = (category, watched, exact)
-                group = groups.setdefault(key, _Group(category, watched, exact))
-                group.add(value, anywhere=anywhere, digits_after=digits)
+        for lit in declared.literals:
+            if lit.value and lit.category not in shown:
+                key = (lit.category, "", False)
+                group = groups.setdefault(key, _Group(*key))
+                group.add(lit.value, anywhere=lit.anywhere, digits_after=lit.digits_after)
         for group in groups.values():
             group.done()
-        self._groups = [groups[key] for key in sorted(groups)]
+        # The held values' searches are the same for every masker of the call, whatever it
+        # declares, so they are built once for the held set. A search finds each form at each
+        # place it stands, so two searches for one category find what one for both would (the
+        # spans are merged), and no answer changes.
+        held_groups = _held_groups(held, frozenset(shown)) if held is not None else []
+        self._groups = [groups[key] for key in sorted(groups)] + held_groups
 
     def spans(self, text: str, edge: Edge | None = None, least: int = EDGE_LEAST) -> list[Span]:
         """Every value in ``text``, found as the module's docstring says, each as a span of

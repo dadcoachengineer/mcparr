@@ -10,6 +10,7 @@ import pytest
 from kind_harness import FAKE_PASSWORD, FAKE_SESSION, FAKE_USER, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import download_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds.common import InstanceInput
@@ -357,6 +358,29 @@ async def test_a_rejected_login_is_stored_and_nothing_is_read(answer: httpx.Resp
     assert FAKE_PASSWORD not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html><body>Sign in to continue</body></html>"),
+        httpx.Response(200, text='{"ok": true}'),
+    ],
+    ids=["a proxy's page", "json"],
+)
+async def test_an_answer_with_no_session_and_not_qbittorrents_is_no_acceptance(
+    answer: httpx.Response,
+) -> None:
+    context = FakeContext(
+        QBITTORRENT,
+        tool(QBITTORRENT, "qbittorrent_transfer"),
+        {LOGIN: lambda _: answer, "/api/v2/transfer/info": TRANSFER},
+    )
+    with pytest.raises(ServiceError, match="unexpected login answer"):
+        await transfer(context, InstanceInput())
+    # Nothing is stored as a rejection, and the read is never sent.
+    assert not context.rejected
+    assert paths(context.sent) == [LOGIN]
+
+
 async def test_a_rejected_login_is_recorded_and_the_read_is_never_sent() -> None:
     context = FakeContext(
         QBITTORRENT,
@@ -462,6 +486,7 @@ async def test_torrents_project_each_field() -> None:
         "last_activity": "2025-12-07T06:46:40Z",
         "tracker": "<<untrusted:qbittorrent.torrent.tracker>>tracker.example.org<</>>",
         "private": True,
+        "download": download_code.code("8c212779b4abde7c6bc608063a0d008b7e40ce32"),
     }
     # An empty category, a time of -1 (never), no tracker yet, and private unknown (4.6, or no
     # metadata yet).
@@ -695,9 +720,7 @@ async def test_the_probe_logs_in_and_reads_the_version() -> None:
     assert sent[1].headers["cookie"] == "SID=abc"
 
 
-@pytest.mark.parametrize(
-    ("body", "version"), [(b"v4.6.7\n", "v4.6.7"), (b"<html>", None), (b"", None)]
-)
+@pytest.mark.parametrize(("body", "version"), [(b"v4.6.7\n", "v4.6.7"), (b"5.0.2", "5.0.2")])
 async def test_the_probe_reports_only_a_version_shaped_answer(
     body: bytes, version: str | None
 ) -> None:
@@ -712,6 +735,19 @@ async def test_the_probe_reports_only_a_version_shaped_answer(
     assert result.version == version
 
 
+@pytest.mark.parametrize("body", [b"<html>", b"", b"OK", b'"text"', b"[1]"])
+async def test_the_probe_refuses_an_answer_that_is_not_a_version(body: bytes) -> None:
+    client, _ = probe_client(
+        {
+            LOGIN: httpx.Response(200, text="Ok."),
+            "/api/v2/app/version": httpx.Response(200, content=body),
+        }
+    )
+    with pytest.raises(ToolError, match="not in the expected shape"):
+        await probe(client)
+    await client.aclose()
+
+
 async def test_the_probe_refuses_a_version_that_is_not_ascii() -> None:
     client, _ = probe_client(
         {
@@ -719,7 +755,7 @@ async def test_the_probe_refuses_a_version_that_is_not_ascii() -> None:
             "/api/v2/app/version": httpx.Response(200, content=b"v5.\xff"),
         }
     )
-    with pytest.raises(ValueError, match="not a version"):
+    with pytest.raises(ToolError, match="not in the expected shape"):
         await probe(client)
     await client.aclose()
 

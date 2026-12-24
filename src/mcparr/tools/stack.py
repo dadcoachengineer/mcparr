@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Literal
@@ -36,7 +37,8 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
-from mcparr.safety.redact import REDACTED
+from mcparr.safety.own import without_own_user_names
+from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
 from mcparr.tools.registry import (
@@ -51,6 +53,12 @@ from mcparr.tools.registry import (
 _log = logging.getLogger("mcparr.tools.stack")
 
 PROBE_DEADLINE_SECONDS = 15.0
+# What an instance's state says when the answer is not the app's: the tools' words, and where the
+# fault usually is (#506).
+NOT_THE_APPS: Final = (
+    "the answer is not in the expected shape: is the address right, or is a login page or a "
+    "proxy in front of the app?"
+)
 # Once the probe has answered, an app's own list has this long more at most (#450).
 WARNINGS_SECONDS: Final = 3.0
 # What stack_health says of an app's own warnings (#450): at most this many per app, each cut to
@@ -234,6 +242,10 @@ async def run_probe(
         result = result if result is not None else read.probe
         if result is None:
             state, detail, reason = "unreachable", "timed out", reasons.TIMED_OUT
+            # Its own end comes before the client's: ask whether it was still waiting for another
+            # instance's login, in which case this app was never asked (#515).
+            if (waited := client.waiting_error()) is not None:
+                state, detail, reason = "error", waited.reason, reasons.WAITED
     except ServiceError as error:
         # A withheld or paused login, or an account that cannot log in as it is, is a known state
         # of the instance, not a failure to reach it.
@@ -249,6 +261,9 @@ async def run_probe(
         _log.exception("probe of %s failed", name)
         # A ToolError of the kind (an answer not its own) has its word; any other is internal.
         state, detail, reason = "error", "unexpected response", reasons.of(error)
+        if reason == reasons.UNEXPECTED_ANSWER:
+            # An answer that is not the app's (#506): in the words its own tools use.
+            detail = NOT_THE_APPS
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()
@@ -341,32 +356,48 @@ def _reported(kind: ServiceKind, found: tuple[AppWarning, ...] | None) -> Report
     )
 
 
-async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+async def probe_instance(
+    context: ToolContext, instance: Instance, kind: ServiceKind, *, warnings: bool = False
+) -> ProbeResult:
+    """One instance's state, as ``stack_health`` reports it, with the reason a probe failed.
+
+    A switched-off instance and one read from files send nothing, and an instance whose address is
+    not confirmed, or whose login was rejected before, sends no credential (R1). With ``warnings``,
+    an app that keeps a list of its own has it read too (see :func:`run_probe`)."""
     if not instance.enabled:
-        return InstanceHealth(**base, state="disabled")
+        return ProbeResult("disabled")
     if kind.probe is None:
-        return InstanceHealth(**base, state="file_source")
+        return ProbeResult("file_source")
     try:
         client = context.client(instance.name)
     except ToolError as error:
-        return InstanceHealth(**base, state="not_confirmed", detail=str(error))
-    result = await run_probe(kind, client, instance.name, warnings=True)
-    reported = None
-    # An app that is not ok says so, first: a list read beside a failed probe is not shown.
-    if kind.warnings is not None and result.state == "ok":
-        try:
-            reported = _reported(kind, result.warnings)
-        except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
-            _log.exception("the warnings of %s could not be shown", instance.name)
-            assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
-            reported = Reported(read=False, see=kind.warnings_tool)
+        return ProbeResult("not_confirmed", detail=str(error), reason=reasons.NOT_CONFIRMED)
+    return await run_probe(kind, client, instance.name, warnings=warnings)
+
+
+def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Reported | None:
+    """What the app says about itself, as ``stack_health`` and Home both show it: None for a kind
+    that keeps no such list and for an app that is not ``ok`` (a list read beside a failed probe is
+    not shown). A list that cannot be read, or shown, is ``read=False``: not fully checked."""
+    if kind.warnings is None or result.state != "ok":
+        return None
+    assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
+    try:
+        return _reported(kind, result.warnings)
+    except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
+        _log.exception("the warnings of %s could not be shown", instance)
+        return Reported(read=False, see=kind.warnings_tool)
+
+
+async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
+    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+    result = await probe_instance(context, instance, kind, warnings=True)
     return InstanceHealth(
         **base,
         state=result.state,
         version=result.version,
         detail=result.detail,
-        reported=reported,
+        reported=reported_by(instance.name, kind, result),
     )
 
 
@@ -463,13 +494,20 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             first = [HealthMessage(INSTALL_HEALTH_KEY, Severity.WARNING, stale)]
         else:
             first = []
-        messages = [
-            Message(
-                severity="error" if m.severity == "error" else "warning",
-                message=mask_text(m.message, lines=True) or REDACTED,
-            )
-            for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
-        ]
+        # MCParr writes these messages whole: a held user name that is an instance's name or a
+        # kind's hides nothing in them, and every other held value still does (#517).
+        own = {*sources.kinds, *(i.name for i in instances)}
+        current = current_held()
+        with (
+            holding(without_own_user_names(current, own)) if current is not None else nullcontext()
+        ):
+            messages = [
+                Message(
+                    severity="error" if m.severity == "error" else "warning",
+                    message=mask_text(m.message, lines=True) or REDACTED,
+                )
+                for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
+            ]
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,

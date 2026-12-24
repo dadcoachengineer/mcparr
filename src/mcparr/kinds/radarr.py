@@ -24,8 +24,10 @@ from typing import Annotated, Any, Final, Self
 
 from pydantic import Field, model_validator
 
+from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
+    NO_PLAYS_CLAUSE,
     InstanceInput,
     Paged,
     PagedInput,
@@ -167,6 +169,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
+    movie_id: int | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     movie: MovieRef
     status: str | None
     tracked_status: str | None
@@ -224,8 +228,12 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
-            release=text(KIND, "queue.title", item.get("title")),
+            release=text(
+                KIND, "queue.title", download_code.hide(item.get("title"), item.get("downloadId"))
+            ),
             unknown=_unknown(item),
+            movie_id=whole(item.get("movieId")),
+            download=download_code.code(item.get("downloadId")),
             movie=_movie_ref(item.get("movie")),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -294,6 +302,8 @@ class HistoryItem(ToolItem):
     date: str | None
     event: str | None
     release: str | None
+    movie_id: int | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     movie: MovieRef
     quality: str | None
 
@@ -358,7 +368,13 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         HistoryItem(
             date=when(item.get("date")),
             event=word(item.get("eventType")),
-            release=text(KIND, "history.source_title", item.get("sourceTitle")),
+            release=text(
+                KIND,
+                "history.source_title",
+                download_code.hide(item.get("sourceTitle"), item.get("downloadId")),
+            ),
+            movie_id=whole(item.get("movieId")),
+            download=download_code.code(item.get("downloadId")),
             movie=_movie_ref(item.get("movie")),
             quality=quality(item.get("quality")),
         )
@@ -704,7 +720,9 @@ TOOLS: Final = (
             "Radarr last saw them. Downloads it does not recognize (added to the client by hand, "
             "or a release it could not match to a movie) are listed too, with `unknown` true "
             "and Radarr's messages. `known_total` and `unknown_total` say how many rows "
-            "are which (null when more than 500 are queued)."
+            "are which (null when more than 500 are queued). `movie_id` is Radarr's id. "
+            "`download` is a code for the download: the same code means the same download in every"
+            " app that lists it, such as the torrent in a client's list."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -718,6 +736,8 @@ TOOLS: Final = (
         description=(
             "Radarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
             "ISO date or time) and `movie_id` narrow it, and `offset` reads the next page. "
+            "Each event has `movie_id` and `download` (a code for the download, the same in "
+            "every app that lists it). "
             "With `since`, `total` is null while the page ends before any older row, "
             "since more may follow."
         ),
@@ -758,7 +778,7 @@ TOOLS: Final = (
             "Radarr's own library (never a TMDB search). A title search reads the whole "
             "library, so on a very large one (over 128 MiB of JSON) use the id instead. Also gives "
             "the movie's file name (never its folders), size and quality; pass that name to "
-            "tdarr_file to find the file in Tdarr."
+            "tdarr_file to find the file in Tdarr. " + NO_PLAYS_CLAUSE
         ),
         service=KIND,
         input_model=ItemInput,

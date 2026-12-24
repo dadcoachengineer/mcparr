@@ -62,12 +62,14 @@ import anyio
 import httpx
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
+    DownloadInput,
     InstanceInput,
-    PagedInput,
+    app_version,
     as_dict,
     as_list,
     choose_instance,
@@ -84,7 +86,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient
-from mcparr.outbound.login import LoginForm, LoginRejected
+from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import Budget
@@ -139,6 +141,11 @@ def _session(response: Response) -> str | None:
         value = rest.split(";", 1)[0]
         if _COOKIE_NAME.fullmatch(name.strip()) and _COOKIE_VALUE.fullmatch(value):
             return f"{name.strip()}={value}"
+    # No session cookie: qBittorrent's own word ("Ok.") or its empty answer, when it asks for no
+    # login from this address. Any other answer (a proxy's page, with HTTP 200) is not qBittorrent's
+    # and is no acceptance (#515).
+    if response.content.strip() not in (b"Ok.", b""):
+        raise LoginAnswerUnexpected
     return None
 
 
@@ -184,8 +191,8 @@ async def probe(client: ServiceClient) -> Probe:
     try:
         version = response.content.decode("ascii").strip()
     except UnicodeDecodeError:
-        raise ValueError("not a version") from None
-    return Probe(version=clean_version(version))
+        raise unexpected(KIND, client.instance) from None
+    return Probe(version=app_version(version, KIND, client.instance))
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------
@@ -250,7 +257,7 @@ class TorrentFilter(StrEnum):
     ERRORED = "errored"
 
 
-class TorrentsInput(PagedInput):
+class TorrentsInput(DownloadInput):
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -467,6 +474,7 @@ def _goal(item: Mapping[str, Any], clock: float | None) -> tq.Goal:
 _KEEP: Final = frozenset(
     {
         "name",
+        "hash",
         "category",
         "state",
         "progress",
@@ -514,7 +522,10 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
     """One torrent; with no ``declared`` (the answer was over the cap), its name, category and
     tracker host are the redaction marker."""
     return Torrent(
-        name=_text("torrent.name", item.get("name"), declared),
+        name=_text(
+            "torrent.name", download_code.hide(item.get("name"), item.get("hash")), declared
+        ),
+        download=download_code.code(item.get("hash")),
         category=_text("torrent.category", item.get("category"), declared),
         state=word(item.get("state")),
         progress=number(item.get("progress")),
@@ -528,6 +539,10 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         private=flag(item.get("private")),
         goal=_goal(item, _CLOCK.get()),
     )
+
+
+def _hash(item: object) -> object:
+    return item.get("hash") if isinstance(item, dict) else None
 
 
 def _text(field: str, value: object, declared: masker.Declared | None) -> str | None:
@@ -562,20 +577,20 @@ def _project_past_goal(listed: list[Any], limit: int) -> tuple[list[Torrent], st
 async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     instance = choose_instance(context, KIND, arguments.instance)
     # One more than asked for tells whether some were left, without reading every torrent. To pick
-    # those past their goal every torrent is read, so no limit is sent.
+    # those past their goal, or the one that has a download code, every torrent is read, so no
+    # limit is sent.
     query: dict[str, str | int] = {"filter": arguments.filter.value}
-    if not arguments.past_goal:
+    read_all = arguments.past_goal or arguments.download is not None
+    if not read_all:
         query["limit"] = arguments.limit + 1
     if arguments.category is not None:
         query["category"] = arguments.category
     unfiltered = (
-        arguments.filter is TorrentFilter.ALL
-        and arguments.category is None
-        and not arguments.past_goal
+        arguments.filter is TorrentFilter.ALL and arguments.category is None and not read_all
     )
     client = context.client(instance)  # one client, so one login, for both reads
     try:
-        if arguments.past_goal:
+        if read_all:
             listed, _, headers = await _read_all(client, query)
         else:
             answer, headers = await get_response_json(client, "torrents", query=query)
@@ -583,6 +598,10 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
+    if arguments.download is not None:
+        # A code can't be turned back into a hash, so the torrents are read and each one's code is
+        # compared: the one that has it is the answer.
+        listed = [t for t in listed if download_code.is_for(arguments.download, _hash(t))]
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300); the clock goes the same way.
     matched: int | None = None
@@ -598,7 +617,10 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         _CLOCK.reset(reset)
     return Torrents(
         instance=instance,
-        total=whole(counted),
+        # With a download code every torrent was read, so the number that has it is exact.
+        total=len(listed)
+        if arguments.download is not None and not arguments.past_goal
+        else whole(counted),
         returned=len(projected),
         truncated=(matched if matched is not None else len(listed)) > arguments.limit,
         items=projected,
@@ -716,7 +738,10 @@ TOOLS: Final = (
             "torrent. A limit that cannot be measured says why, and the goal is not called "
             'reached then. A torrent that qbit_manage holds at "no limit" until its own rules '
             "are met has no goal in qBittorrent. `past_goal` shows only torrents "
-            "past their goal. The total is given only without a filter, category or past_goal. "
+            "past their goal. The total is given only without a filter, category, past_goal or "
+            "download. `download` is a code for the torrent (not its hash): the same code in a "
+            "queue or history of Sonarr or Radarr means the same download, and the `download` "
+            "argument lists that one, with its total. "
             "Never a tracker URL, magnet link, hash or path. An answer that is more than one call "
             "can mask (many or long tracker values, a name or URL that is too long, or over 10 "
             "seconds of work) hides every name, category and host, and says so in `note`."

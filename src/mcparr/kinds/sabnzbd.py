@@ -61,9 +61,11 @@ from typing import Any, Final, Literal
 import anyio
 from pydantic import Field
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    DownloadInput,
     InstanceInput,
     PagedInput,
     as_list,
@@ -74,6 +76,7 @@ from mcparr.kinds.common import (
     masking,
     redacted,
     text,
+    unexpected,
     whole,
     word,
 )
@@ -98,6 +101,7 @@ from mcparr.safety.urls import Budget, OverBudget, host_literals, url_literals
 from mcparr.tools.registry import (
     AppError,
     Refused,
+    TooLarge,
     ToolContext,
     ToolError,
     ToolItem,
@@ -555,6 +559,65 @@ def unlink(value: object) -> tuple[object, list[str]]:
     return _LINK.sub("[link]", value), _LINK.findall(value)
 
 
+# An id SABnzbd made is "SABnzbd_nzo_" and eight characters of a-z, 0-9 and "_" (``mkstemp`` in
+# ``get_new_id``, read in 3.7.2, 4.5.3 and 5.2.0). Eight and no more: an "_word" right behind an id
+# is not a part of it. A shorter run that nothing of the alphabet follows is read too.
+_JOB_ID: Final = re.compile(
+    r"SABnzbd_nzo_(?:[a-z0-9_]{8}|[a-z0-9_]{1,7}(?![a-z0-9_]))", re.IGNORECASE
+)
+
+
+# A GUID (``8-4-4-4-12`` hexadecimal digits): what a running SABnzbd 5 gives as a job's id, found in
+# a message of its own that names a job this call did not read (a warning).
+_GUID: Final = re.compile(
+    r"(?<![0-9a-f-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])",
+    re.IGNORECASE,
+)
+
+
+class JobIds:
+    """The ids (``nzo_id``) of the jobs a call read, to be hidden in everything it returns: in
+    any case, wherever they stand in a text, whatever they look like (SABnzbd 5 gives a GUID,
+    older ones ``SABnzbd_nzo_`` and eight characters)."""
+
+    def __init__(self, items: Iterable[object]) -> None:
+        found = {
+            i.strip()
+            for item in items
+            if isinstance(item, dict) and isinstance(i := item.get("nzo_id"), str)
+            if download_code.code(i) is not None
+        }
+        # The longest first, so that an id that holds another is read whole.
+        ordered = sorted(found, key=lambda i: (-len(i), i))
+        self._pattern = (
+            re.compile("|".join(re.escape(i) for i in ordered), re.IGNORECASE) if ordered else None
+        )
+
+    def hide(self, text: str) -> str:
+        if self._pattern is None:
+            return text
+        return self._pattern.sub(lambda m: download_code.code(m.group()) or "[id]", text)
+
+
+def without_ids(value: object, ids: JobIds | None = None) -> object:
+    """``value`` with a job's id (SABnzbd's ``nzo_id``) replaced by its download code, wherever it
+    stands in a name or a message: the id is not returned, only the code. ``ids`` are those of the
+    jobs the call read, which are found whatever they look like; any other is found by its shape
+    (``SABnzbd_nzo_`` and the characters after it), which is read from the source and not seen on
+    a running app. An id that has no code (shorter than 16 characters) is replaced by ``[id]``."""
+    if not isinstance(value, str):
+        return value
+    hidden = ids.hide(value) if ids is not None else value
+    return _JOB_ID.sub(lambda m: download_code.code(m.group()) or "[id]", hidden)
+
+
+def _guids_hidden(value: str) -> str:
+    """``value`` with each GUID in it as ``[id]``: no GUID in a message is of use to a person, and
+    one is a job's id. The id of a job this call read is already its code (see :class:`JobIds`):
+    any GUID left is of a job it did not read, and a code made of it would lead nowhere."""
+    return _GUID.sub("[id]", value)
+
+
 def _message(
     field: str,
     value: object,
@@ -562,6 +625,7 @@ def _message(
     *,
     about_a_server: bool = False,
     known: frozenset[str] = frozenset(),
+    ids: JobIds | None = None,
 ) -> str | None:
     """A message of the app (a failure, a warning, a server's complaint): no link in it, then
     masked with what the call declared, and every word in the form of a host name, whatever the
@@ -569,7 +633,7 @@ def _message(
     about one news server only, and all but a release's name where it may name releases."""
     return _field(
         field,
-        unlink(value)[0],
+        _guids_hidden(str(without_ids(unlink(value)[0], ids))) if isinstance(value, str) else value,
         declared,
         max_length=500,
         then=_hide_hosts(keep_releases=not about_a_server, known=known),
@@ -583,7 +647,7 @@ def _too_long(*values: object) -> bool:
 # --- sabnzbd_queue ------------------------------------------------------------------------------
 
 
-class OffsetInput(PagedInput):
+class OffsetInput(DownloadInput):
     offset: int = Field(default=0, ge=0, le=1_000_000, description="Jobs to skip")
 
 
@@ -598,7 +662,7 @@ class QueueInput(OffsetInput):
 
 
 class QueueJob(ToolItem):
-    id: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
     state: str | None
@@ -672,16 +736,17 @@ def _queue_values(items: list[dict[str, Any]]) -> _Values:
     return values
 
 
-def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
+def _job(item: dict[str, Any], declared: masker.Declared | None, ids: JobIds) -> QueueJob:
     raw = item.get("filename")
     name = split_name(raw)[0] if isinstance(raw, str) and len(raw) <= MAX_NAME else raw
+    name = without_ids(name, ids)
     size = _scaled(item.get("mb"), _MIB)
     left = _scaled(item.get("mbleft"), _MIB)
     percent = _count(item.get("percentage"))
     eta = _clock(item.get("timeleft"))
     labels = item.get("labels")
     return QueueJob(
-        id=word(item.get("nzo_id"), identifier=True),
+        download=download_code.code(item.get("nzo_id")),
         name=_field("job.name", name, declared) if name else None,
         category=_field("job.category", item.get("cat"), declared),
         state=word(item.get("status")),
@@ -699,6 +764,7 @@ def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
 def _queue_project(items: list[dict[str, Any]], limit: int) -> tuple[list[QueueJob], str | None]:
     deadline = time.monotonic() + DEADLINE
     shown = items[:limit]
+    ids = JobIds(items)
     declared: masker.Declared | None = None
     if not _too_long(*(i.get("filename") for i in shown), *(i.get("cat") for i in shown)):
         declared = _queue_values(items).declared()
@@ -708,17 +774,52 @@ def _queue_project(items: list[dict[str, Any]], limit: int) -> tuple[list[QueueJ
             declared.masker(frozenset(), current_held())
             for item in shown:
                 _check(deadline)
-                projected.append(_job(item, declared))
+                projected.append(_job(item, declared, ids))
             _check(deadline)
         except _Late:
             declared = None
     if declared is None:
-        projected = [_job(item, None) for item in shown]
+        projected = [_job(item, None, ids) for item in shown]
     return projected, None if declared is not None else _note()
 
 
 def _note() -> str:
     return _OVER.format(cap=f"{MAX_DECLARED:,}", seconds=f"{DEADLINE:g}")
+
+
+SCAN_PAGE: Final = 500
+MAX_SCAN_JOBS: Final = 10_000
+
+
+async def _with_download(
+    client: ServiceClient,
+    rule: str,
+    instance: str,
+    key: str,
+    body: Mapping[str, str | int],
+    wanted: str,
+) -> list[dict[str, Any]]:
+    """The jobs of a list that have the download code ``wanted``. A code can't be turned back into
+    a job id, so the list is read in its own order (a history is newest first), :data:`SCAN_PAGE`
+    jobs at a time, and the search ends with the page that holds the job. A job not found within
+    :data:`MAX_SCAN_JOBS` jobs is refused as too far back to look for, and not found."""
+    start = 0
+    while True:
+        section = await _section(
+            client, rule, instance, key, {**body, "start": start, "limit": SCAN_PAGE}
+        )
+        page = _slots(section)
+        if found := [j for j in page if download_code.is_for(wanted, j.get("nzo_id"))]:
+            return found
+        total = _count(section.get("noofslots"))
+        start += SCAN_PAGE
+        if len(page) < SCAN_PAGE or (total is not None and start >= total):
+            return []
+        if start >= MAX_SCAN_JOBS:
+            raise TooLarge(
+                f"{KIND} instance {instance!r}: the download was not among the first "
+                f"{MAX_SCAN_JOBS} jobs, which is as far as a search by a download code looks"
+            )
 
 
 async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
@@ -728,16 +829,27 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     if arguments.category is not None:
         body["cat"] = arguments.category
     client = context.client(instance)
+    matched: list[dict[str, Any]] | None = None
     try:
-        section = await _section(client, "queue", instance, "queue", body)
+        if arguments.download is None:
+            section = await _section(client, "queue", instance, "queue", body)
+        else:
+            matched = await _with_download(
+                client, "queue", instance, "queue", body, arguments.download
+            )
     finally:
         await client.aclose()
-    items = _slots(section)
+    if matched is None:
+        items = _slots(section)
+        total = _count(section.get("noofslots"))
+    else:
+        items = matched[arguments.offset : arguments.offset + arguments.limit + 1]
+        total = len(matched)
     _category_asked(items, "cat", arguments.category, instance)
     projected, note = await masking(POOL, _queue_project, items, arguments.limit)
     return Queue(
         instance=instance,
-        total=_count(section.get("noofslots")),
+        total=total,
         returned=len(projected),
         truncated=len(items) > arguments.limit,
         items=projected,
@@ -753,7 +865,7 @@ class HistoryInput(QueueInput):
 
 
 class HistoryJob(ToolItem):
-    id: str | None
+    download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
     state: str | None
@@ -823,7 +935,10 @@ def _history_name(item: dict[str, Any]) -> object:
 
 
 def _history_job(
-    item: dict[str, Any], declared: masker.Declared | None, known: frozenset[str] = frozenset()
+    item: dict[str, Any],
+    declared: masker.Declared | None,
+    ids: JobIds,
+    known: frozenset[str] = frozenset(),
 ) -> HistoryJob:
     size = _scaled(item.get("bytes"), 1)
     # A job still in post-processing comes with ``completed`` set to now and ``postproc_time``
@@ -831,15 +946,21 @@ def _history_job(
     status = item.get("status")
     done = isinstance(status, str) and status.casefold() in {"completed", "failed"}
     return HistoryJob(
-        id=word(item.get("nzo_id"), identifier=True),
-        name=_field("job.name", _history_name(item), declared),
+        download=download_code.code(item.get("nzo_id")),
+        name=_field("job.name", without_ids(_history_name(item), ids), declared),
         category=_field("job.category", item.get("category"), declared),
         state=word(item.get("status")),
         completed=_time(item.get("completed")) if done else None,
         size_bytes=size if size is not None else _size(item.get("size")),
         download_seconds=_seconds(item.get("download_time")),
         postprocess_seconds=_seconds(item.get("postproc_time")) if done else None,
-        error=_message("job.error", item.get("fail_message"), declared, known=known),
+        error=_message(
+            "job.error",
+            item.get("fail_message"),
+            declared,
+            known=known,
+            ids=ids,
+        ),
     )
 
 
@@ -848,6 +969,7 @@ def _history_project(
 ) -> tuple[list[HistoryJob], str | None]:
     deadline = time.monotonic() + DEADLINE
     shown = items[:limit]
+    ids = JobIds(items)
     # The names of the jobs on this page: a word of a failure message that is one of them is a
     # release's name and not a host, whatever tags it has.
     known = frozenset(n for n in (_history_name(i) for i in items) if isinstance(n, str) and n)
@@ -864,12 +986,12 @@ def _history_project(
             declared.masker(frozenset(), current_held())
             for item in shown:
                 _check(deadline)
-                projected.append(_history_job(item, declared, known))
+                projected.append(_history_job(item, declared, ids, known))
             _check(deadline)
         except _Late:
             declared = None
     if declared is None:
-        projected = [_history_job(item, None, known) for item in shown]
+        projected = [_history_job(item, None, ids, known) for item in shown]
     return projected, None if declared is not None else _note()
 
 
@@ -881,14 +1003,24 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     if arguments.failed_only:
         body["failed_only"] = 1
     client = context.client(instance)
+    matched: list[dict[str, Any]] | None = None
     try:
-        section = await _section(client, "history", instance, "history", body)
+        if arguments.download is None:
+            section = await _section(client, "history", instance, "history", body)
+        else:
+            matched = await _with_download(
+                client, "history", instance, "history", body, arguments.download
+            )
     finally:
         await client.aclose()
-    items = _slots(section)
+    if matched is None:
+        items = _slots(section)
+        total = _count(section.get("noofslots"))
+    else:
+        items = matched[arguments.offset : arguments.offset + arguments.limit + 1]
+        total = len(matched)
     _category_asked(items, "category", arguments.category, instance)
     projected, note = await masking(POOL, _history_project, items, arguments.limit)
-    total = _count(section.get("noofslots"))
     return History(
         instance=instance,
         total=total,
@@ -1383,12 +1515,16 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
 
 async def probe(client: ServiceClient) -> Probe:
     """The version, then a read that needs the key: ``version`` answers without one."""
-    version = (await _post(client, "version", client.instance)).get("version")
+    # ``__version__`` is a number, or the branch name in a build from a branch (version.py): any
+    # version-shaped text, but the key must be there.
+    version = clean_version((await _post(client, "version", client.instance)).get("version"))
+    if version is None:
+        raise unexpected(KIND, client.instance)
     try:
         await _post(client, "queue", client.instance, {"limit": 1})
     except ToolError as error:
-        return Probe(version=clean_version(version), problem=str(error))
-    return Probe(version=clean_version(version))
+        return Probe(version=version, problem=str(error))
+    return Probe(version=version)
 
 
 _STILL_HISTORY: Final = (
@@ -1415,9 +1551,14 @@ TOOLS: Final = (
         name="sabnzbd_queue",
         title="SABnzbd queue",
         description=(
-            "SABnzbd's download queue in its own order: job id, name, category, state, priority, "
+            "SABnzbd's download queue in its own order: a `download` code (the same code "
+            "as the arrs' queue and a client's list give for this download; `download` as an "
+            "argument lists that one job, with its total), name, category, state, priority, "
             "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
-            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script. A job "
+            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script, or its id: "
+            "the code stands for it, in a name or a message too. A job whose id is shorter than "
+            "16 characters has no code (SABnzbd's own are longer), and two such jobs of one name "
+            "can be told apart only by their place in the list. A job "
             "name is cut before any link or {{password}} in it."
         ),
         service=KIND,
@@ -1431,14 +1572,17 @@ TOOLS: Final = (
         title="SABnzbd history",
         description=(
             "SABnzbd's finished jobs, newest first, with jobs still in post-processing first: "
-            "job id, name, category, state (Completed, Failed, Extracting and so on), when it "
+            "a `download` code (as in the queue; also an argument), name, category, state "
+            "(Completed, Failed, Extracting and so on), when it "
             "completed, size, download and post-processing seconds and the failure message. "
             + _PAGE_NOTE
             + " With `failed_only`, SABnzbd 3.x also lists jobs still in "
             "post-processing: read `state`. A failed job fetched from a link has the link in "
             "its name: it is cut, and nothing of it is shown. No field is a url, path, password, "
             "script output or archive; a path inside a failure message follows the owner's "
-            "masking setting." + _STILL_HISTORY
+            "masking setting. A job has no id field: its `download` code stands for it, in a "
+            "name or a message too, and a job with no code (an id under 16 characters) can be "
+            "told from another of its name only by its place in the list." + _STILL_HISTORY
         ),
         service=KIND,
         input_model=HistoryInput,

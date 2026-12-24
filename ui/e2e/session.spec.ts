@@ -10,7 +10,7 @@ test("a failed status poll keeps the page and shows the error until the next pol
 }) => {
   await page.clock.install();
   await logIn(page);
-  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
 
   // During a restart, the status and the session check both fail without a 401.
   await page.route("**/api/v1/system/status", (route) =>
@@ -19,19 +19,19 @@ test("a failed status poll keeps the page and shows the error until the next pol
   await page.route("**/api/v1/session", (route) => route.abort());
   await page.clock.runFor(31_000);
   await expect(page.getByText("the status could not be loaded")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await expect(page.getByText("MCParr cannot be reached")).toHaveCount(0);
 
   await page.unroute("**/api/v1/system/status");
   await page.unroute("**/api/v1/session");
   await page.clock.runFor(31_000);
   await expect(page.getByText("the status could not be loaded")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "About" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
 });
 
 test("a 401 while the page is in use goes back to the login", async ({ page }) => {
   await logIn(page);
-  await page.getByRole("link", { name: "Logs" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logs" }).click();
   await expect(page.getByRole("heading", { name: "Logs" })).toBeVisible();
 
   // The session ended elsewhere: the next request is refused for want of a login.
@@ -76,7 +76,7 @@ test("a slower answer for the level shown before is not added to the new level's
     }
     await route.continue();
   });
-  await page.getByRole("link", { name: "Logs" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logs" }).click();
   await expect(page.getByRole("heading", { name: "Logs" })).toBeVisible();
   await page.getByLabel("Level").selectOption("CRITICAL");
   await expect(page.getByText("No log records at this level.")).toBeVisible();
@@ -103,7 +103,7 @@ test("a level the page does not know is shown plainly, with no class of its own"
     }
     await route.fulfill({ response, json: body });
   });
-  await page.getByRole("link", { name: "Logs" }).click();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Logs" }).click();
   const shown = page.locator(".level").first();
   await expect(shown).toHaveText("bogus error");
   await expect(shown).toHaveAttribute("class", "level ");
@@ -135,7 +135,7 @@ test("a status poll refused for want of a login leaves no error for the next log
     await page.getByLabel("Username").fill("admin");
     await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByRole("button", { name: "Log in" }).click();
-    await expect(page.getByRole("heading", { name: "Status" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
     await expect(page.getByText("the status could not be loaded")).toHaveCount(0);
   } finally {
     release();

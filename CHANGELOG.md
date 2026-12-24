@@ -5,6 +5,110 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Instances with the same login no longer hold each other up
+  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
+  login, a later call to that app does not wait for a login to another app that shares the
+  credential, since a ban belongs to one app. The acceptance is kept in memory for the credential
+  and the app's address, and ends with a rejection, a changed credential or a restart. Until it is
+  known, calls still wait their turn, so a wrong login is sent once. A call whose time runs out
+  while it waits now ends as `waited` (`waited for another instance with the same login (<name>),
+  which hasn't answered`), a new reason, and not as `timed out`. `stack_health` says the same
+  for an app it did not get to ask. An accepted app keeps its login pause and a lease for itself.
+  qBittorrent's login counts as accepted only with a session or its own word, not a proxy's page.
+- **A held user name no longer hides MCParr's own words
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
+  `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
+  `instance` field and in the error for an unknown instance; they now read as they are, also over
+  HTTP, while a user name in an app's own text is hidden as before. A password, key or cookie with
+  the text of an instance's name still hides it, and the instance gets a health warning.
+- **Whether anyone has played an item, on Jellyfin and Emby
+  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)):** `jellyfin_item` and
+  `emby_item` give `played_by_anyone` (yes, no, or null), `users_played`, `users_read`,
+  `users_total` and a `played_note`. The mark belongs to a user, so the tool reads the item once
+  for each user the server lists, at most 25, and names no one. It says no only if every user
+  was read and none has the mark; a user whose read was refused, who cannot see the item, or
+  whose answer has no mark counts as not read, never as not played. Emby can mark an item played
+  with a count of 0, so the mark counts, not the number. A show, season, collection or album
+  answers null with a note. The answer for a user list that cannot be read is null, and the item
+  is still returned. `jellyfin_history` and `emby_history` take `offset` and give `next_offset`,
+  to read further back in the log (a play can come twice if the log grew between two calls). `false` is about that item only: another copy of a film in another folder has its own mark. The users are read four at a time. Every tool that lists plays (`jellyfin_history`,
+  `emby_history`, `tracearr_history`, `tracearr_watched`, `tautulli_history`)
+  says in one sentence that a title missing there may still have been played. `plex_item`, `plex_recent`, `jellyfin_recent`, `emby_recent` and `stack_find` say they have no play data, the two Maintainerr lists say what they do not prove, and `radarr_item` and `sonarr_item` say they know nothing about plays. A list of the items nobody has played is not added: it would need every item's id and
+  every user's played ids, which is far more than one bounded request.
+- **Over HTTP, one held user name has one numbered marker in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
+  read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
+  whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
+  be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
+- **A Home page (#460):** the page after signing in says whether it is working (figures, what
+  needs attention, each app with its version, answer time and state), how to connect an assistant
+  (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
+  failures, what the assistant may see, and the version. The bearer token is made there, and
+  General links to it. Making one opens a dialog that takes you to a connected assistant: the token
+  once, a choice of client (Claude Code, Codex, Open WebUI and others) with its setup and the token,
+  recommended instructions for the assistant's prompt, and a line when the first call comes in.
+  Status is part of Home, and its old address opens Home. The token dialog asks before Back, a
+  link, a reload or closing the tab ends it while the token is neither copied nor marked as saved,
+  and says so if another session makes a newer token. The setup texts quote the address for a
+  shell and for TOML, and Codex's has two blocks (the `export` line, the config file). Open WebUI's
+  steps follow its current documentation.
+  Home never says "fine" for what it does not know: an app that has not answered this run is
+  shown as checking (with its old result marked as old), and after the last try as not having
+  answered in time; the Warnings figure says "Checking" until every app and MCParr's own status
+  are in.
+- **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
+  `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
+  version, and a search box from 12 instances on. Home and Instances read one kept answer
+  (`GET /api/v1/states`, 60 seconds, sent only when someone asks), and a login an app rejected is
+  not sent again. What the apps say about themselves (#467) is in the same answer, read by the
+  function `stack_health` uses, and listed on Home under Needs attention, three for each app and
+  then one line for the rest. The Warnings figure counts what the apps report, errors and warnings apart, and an app that works but reports problems says how many beside Working.
+- **Polish (#463):** every page names an app as the picker does, from one list; running text is
+  limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
+  what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
+  explained in words, with the nearest allowed name offered.
+- **`stack_health` no longer calls an answer that isn't the app's `ok`
+  ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)):** Sonarr, Radarr, Prowlarr and
+  Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
+  service at the address passed. The status check of every kind now needs a key the app always
+  sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
+  that starts with a digit. Anything else is `error`, "the answer is not in the expected shape"
+  as the app's own tools say, and asks whether the address is right or a login page or proxy is in
+  front of the app. An entry of the health list that is not one of the app's checks is no warning
+  any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
+  Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
+- **A name from one answer works in the next tool
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
+  `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
+  handed to them. For every tool, in each argument that is free text, whole fence marks are now
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, where the arguments are validated. An argument
+  with a fixed set of values is left as it came, one with a pattern only if the pattern takes both
+  forms, and lengths are checked on the result. Activity still shows the argument as the client
+  sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
+  line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
+  you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
+  A fence is read only up to the first `<`, which the fence escapes, so a text of unclosed marks costs
+  time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
+  removed even where the argument's pattern refuses its marks, such as a container's name, and the
+  result is then checked as if typed.
+- **A code for each download, the same in every app
+  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
+  history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
+  the queue and history of SABnzbd and NZBGet have a `download` field: `dl-` and nine letters and
+  digits, made from the download's id (a torrent's hash in either case, SABnzbd's job id, NZBGet's
+  `drone` parameter) with a key derived from the installation's secret. The same download has the
+  same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
+  the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
+  A torrent's hash is never returned, nor is SABnzbd's job id (`sabnzbd_queue` and `sabnzbd_history` have no `id`; a job without a code is told from another of its name by its place in the list), and a title that holds an id shows the code in its place. An
+  id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
+  with only its number) gets `null` and is not hidden in a title, since a short id could match
+  another download. Without the secret, nobody can check a hash against a code, and another
+  installation gives other codes. The queue and the history also give `series_id` and `episode_id`
+  (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more field, `hashString`. NZBGet
+  reads only the `drone` parameter. A search of a client's list by `download` reads the whole list
+  as a stream, so qBittorrent's `total` is the number of torrents that have the code; SABnzbd's
+  search reads 500 jobs at a time, newest first, ends with the page that holds the job, and refuses
+  one not among the first 10,000. Answers have the new fields and no other change.
 - **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
   `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
   They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
@@ -187,8 +291,10 @@ heading to the next, as the notes of that version's GitHub Release.
     an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
     `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
     tool that is switched off is not listed. `setup_gaps` gives the same list from the
-    configuration alone, with no request; no web page shows it yet, and the first line of
-    `stack_health` does not count it.
+    configuration alone, with no request. Home lists each such tool last in "Needs attention", with
+    the label "Setup" and a link to the instance, and the Instances page shows it on the app's card;
+    it is no error and no warning of the app, so the Warnings figure does not count it, the app
+    stays "Working", and the first line of `stack_health` does not count it either.
   - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
     only after a restart.
 - **MCParr stops within Docker's 10 seconds

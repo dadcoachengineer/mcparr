@@ -67,17 +67,17 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Service | Tools |
 |---|---|
 | Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for an instance that works but has a tool that needs an option set (Calibre-Web's ingest folder, Docker's `log_containers`) which tool and option, with its state unchanged (#479); for Sonarr, Radarr, Lidarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only, with each match's TMDB, TVDB and IMDB ids, an artist's MusicBrainz id and a book's ASIN where the app stores them: the Sonarr, Radarr, Lidarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
-| Sonarr, Radarr | `<kind>_status`, `<kind>_storage` (size, free space and percent used of each disk the app sees, and its root folders, led by the free space of each root folder, lowest first; Sonarr lists fixed drives only, Radarr network drives too), `<kind>_queue` (the tracked downloads, those the app does not recognize included and marked `unknown`), `<kind>_history` (newest first; `since` and a series or movie id narrow it), `<kind>_missing` (the stored wanted list; by series or movie id or title), both paged with `offset`, `<kind>_calendar`, `<kind>_item` (one library item by id or local title, with its file's name, size and quality; Sonarr's lists one season's episodes on request, a page at a time, each with its id, number, air date, file name and TVDB id; the file name, never a folder, is what `tdarr_file` takes to find the file in Tdarr, #498) |
-| Lidarr | `lidarr_status`, `lidarr_storage` (as Sonarr's and Radarr's: each disk the app sees, fixed and network drives, and its root folders, led by their free space), `lidarr_queue` (the tracked downloads, those Lidarr does not recognize included and marked `unknown`), `lidarr_history` (newest first; `since`, an event and an artist id narrow it), `lidarr_missing` (the stored wanted list; by artist id or name), both paged with `offset`, `lidarr_calendar`, `lidarr_item` (one artist by id or local name, with its albums on request) |
+| Sonarr, Radarr | `<kind>_status`, `<kind>_storage` (size, free space and percent used of each disk the app sees, and its root folders, led by the free space of each root folder, lowest first; Sonarr lists fixed drives only, Radarr network drives too), `<kind>_queue` (the tracked downloads, those the app does not recognize included and marked `unknown`; each with its series, episode or movie id and a download code made from its `downloadId`), `<kind>_history` (newest first; `since` and a series or movie id narrow it; the same ids and code), `<kind>_missing` (the stored wanted list; by series or movie id or title), both paged with `offset`, `<kind>_calendar`, `<kind>_item` (one library item by id or local title, with its file's name, size and quality; Sonarr's lists one season's episodes on request, a page at a time, each with its id, number, air date, file name and TVDB id; the file name, never a folder, is what `tdarr_file` takes to find the file in Tdarr, #498) |
+| Lidarr | `lidarr_status`, `lidarr_storage` (as Sonarr's and Radarr's: each disk the app sees, fixed and network drives, and its root folders, led by their free space), `lidarr_queue` (the tracked downloads, those Lidarr does not recognize included and marked `unknown`, each with a `download` code, the same in every app), `lidarr_history` (newest first, each event with its `download` code; `since`, an event and an artist id narrow it), `lidarr_missing` (the stored wanted list; by artist id or name), both paged with `offset`, `lidarr_calendar`, `lidarr_item` (one artist by id or local name, with its albums on request) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
-| qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
-| NZBGet | `nzbget_queue`, `nzbget_history` (not paged by NZBGet, read as it arrives and paged by MCParr; never a URL, folder or parameter), `nzbget_transfer` (downloading, post-processing and scan paused apart, speed, quota, disk, per news server counts and no name), `nzbget_messages` (warnings and errors of its log), `nzbget_categories` (those in use) |
-| Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only; the whole library is read), `deluge_categories` (the Label plugin's names) |
-| SABnzbd | `sabnzbd_queue` (job id, name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
+| qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, a download code made from the hash (never the hash; one download can be asked for by its code), and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
+| NZBGet | `nzbget_queue`, `nzbget_history` (each job with a `download` code made from its `drone` parameter, the one an arr sets, and null for a job no arr added; `download` as an argument lists that one; not paged by NZBGet, read as it arrives and paged by MCParr; never a URL, folder or parameter), `nzbget_transfer` (downloading, post-processing and scan paused apart, speed, quota, disk, per news server counts and no name), `nzbget_messages` (warnings and errors of its log), `nzbget_categories` (those in use) |
+| Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only, and a download code made from the hash, never the hash; the whole library is read), `deluge_categories` (the Label plugin's names) |
+| SABnzbd | `sabnzbd_queue` (a `download` code made from the job's id, which is not returned, the same one the arrs and the torrent clients give for the same download, and as an argument that lists one job; name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
-| Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
+| Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with the same download code, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
 | MouseHole | `mousehole_status` (its stored last update result and time; never its update trigger) |
 | Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's or Radarr's stored library holds that id (Plex is not used: it has no read by an external id short of listing a whole library with its GUIDs); requester display name only; no email; the media server's own id of the title (Plex rating key, Jellyfin or Emby item id) where Seerr has it; one title by `tmdb_id`, searched among the newest requests only) |
@@ -132,7 +132,19 @@ Each must be proven by a test.
   rename nor another way of writing the address frees it (#166). Every process reads it before
   logging in, until the credential changes, because qBittorrent bans an address after repeated
   failed logins. It errs towards not logging in: another instance given the same credential is not
-  logged in with it either. Logins with one credential are sent one at a time by every process
+  logged in with it either. Only an acceptance is kept per app: once an app has accepted a
+  credential, later calls to that app wait for no login to another app with the same credential,
+  since a password that is right for one app says nothing of another and a ban belongs to one app.
+  The acceptance is held in memory for the pair of credential and address, and ends with any
+  rejection of the credential, a changed credential or a restart (#515). Everything else of a login
+  still holds for an accepted app: its pause after a failed login, the stored rejection, one login at
+  a time to it in this process, and a lease for it in the database, so the server and a `--stdio`
+  process send one try, not two, after a password changed, whichever of them has accepted the
+  credential: a login to an app that has not takes the credential's lease and then the app's, one
+  that has takes the app's alone, so a holder of the app's never waits for the credential's, and
+  both are given back whichever way a login ends. A call that waits for
+  another instance's login and runs out of time ends as `waited`, naming that instance, not as
+  `timed out`. Logins with one credential are sent one at a time by every process
   that shares the database, the server and any `--stdio` process alike (#286): a process takes a
   lease on the credential in the database before it sends one and gives it back once the login's
   outcome is stored. Another process waits for it, or is withheld at once if the credential is
@@ -142,7 +154,7 @@ Each must be proven by a test.
   is left of a lease (an NTP step, a resumed virtual machine, `docker pause`) ends it early, and
   another process can then log in before the first has stored its answer. A waiting process polls
   the lease every 0.1 seconds and holds no place in a queue: behind a steady run of logins by
-  another process it can wait out its own time limit and fail with a timeout, sending no login.
+  another process it can wait out its own time limit and fail as `waited`, sending no login.
   Once sent, a login is not cut off by a cancel or by the call's time limit: it runs until
   it is answered, or until one request timeout past that limit, so a rejection that arrives is
   stored (`test_a_login_cancelled_before_its_answer_waits_for_it_and_stores_a_rejection`,
@@ -251,6 +263,14 @@ Each must be proven by a test.
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
   the stack (an app's or a container's name) masks that word wherever it stands alone.
+  What MCParr names itself (an app's kind, an instance's name, a tool's name) stays readable where
+  MCParr writes it, outside every fence, as a word of its own, also when a held user name has the
+  same text (NZBGet's default login is `nzbget`): in a result's fields and lines, in
+  `stack_health` and in the error for an unknown instance (#517). A service's text is fenced, and
+  there the user name is hidden as before. A held password, key or cookie is hidden everywhere,
+  also when it has the text of an instance's name or its kind: that instance gets a health warning
+  that names it, never the value or which word it matches, and the way out is another password or
+  key for that login.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).
@@ -324,6 +344,13 @@ Each must be proven by a test.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.
+  A name the assistant takes from an answer and hands to the next tool (#505) has its whole fences
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, in every argument that is free text, where the
+  arguments are validated; an argument with a fixed set of values or a pattern is never loosened by
+  it, and lengths are checked on the result. What the fence cannot give back stays as it is: a cut
+  text keeps its truncation marker, removed characters and line breaks are not restored, and a
+  masked word such as `[REDACTED-HOST-1]` is never unmasked. Someone who types `&amp;` meaning those
+  five characters searches for `&` (type `&amp;amp;` for them); the tools only read.
 - R6. **Fail closed.** An unknown tool name in the allowlist, an unknown config key or an unreadable
   credential file stops startup with a clear message.
 - R7. **The assistant cannot reconfigure MCParr.** No MCP tool reads or changes the configuration, a
@@ -347,13 +374,14 @@ Pages:
 
 | Page | What it shows or does |
 |---|---|
+| Home | The page after signing in. A row of figures (apps that answer, warnings, calls in 24 hours with the failed ones, tools that are on), what needs attention, the apps in a table with their version, answer time and state, how to connect an assistant (the address of `/mcp`, the bearer token, the commands to copy), the latest calls and failures, what the assistant may see, and the system's version and log export. On an install with no app it shows the first steps. The states come from one kept answer shared with Instances (`GET /api/v1/states`: the probes of `stack_health`, kept for 60 seconds, sent only when someone asks). |
 | Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size, and the transport (stdio or HTTP) with, over HTTP, the client address after `server.trusted_proxies` (#324). Filters by tool, instance and outcome. Results themselves are not kept. |
-| Instances | One card per configured instance, grouped as in section 4, with its health. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
+| Instances | One card per configured instance, sorted by name, with its icon, its state in words and its version. Add and edit in a modal: kind, name, URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
 | Tools and Masking | One page, with a drawer for each app (#461). Closed, a drawer is one row: the app's name, how many of its tools are on, and what it shows beyond the defaults. Open, it has the app's tools (description, the requests it may send as a read-only view of the R1 list, or "reads a file", and a switch each, which is the allowlist, with a switch for all of the app's tools that changes switches only) and the kinds of value it may show the assistant, as Masked or Shown, one setting per kind (a credential has none: it is said once for every app), with a warning where a setting shows more than its default. The tools that belong to no app (`stack_find`, `stack_health`) have their own place, and show of an app nothing that the defaults or that app's setting hide. A search, filters, Open all and Close all, a count of unsaved changes and a question before leaving. One Save writes the `tools` and `masking` sections together, in one request, or neither (`PUT /api/v1/apps`; the older `PUT`s to `/api/v1/tools` and `/api/v1/settings/masking` still work); a change applies at Save with no password, and the log of masking changes is on the page. The old addresses of the two pages lead here. |
-| Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off) and its bearer token, log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
+| Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off; its bearer token is made on Home), log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
-| System, Status | Version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
+| System, Status | Folded into Home (its address still opens Home): version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
 | System, Logs | MCParr's own log in a table with a level filter, and its rotated log files to view or download. |
 
 Rules for the interface (each proven by a test):
@@ -474,7 +502,7 @@ MCParr can send its logs to one or more syslog collectors, so they land wherever
   sent, so a restart neither loses nor repeats entries. Export never slows a tool call. A destination
   that fails reconnects with backoff and catches up; if it falls so far behind that retention removes
   records before they are sent, the gap is counted. A failing or lagging destination shows as a health
-  message on System, Status.
+  message on Home, under Needs attention.
 - Export runs only while the server process runs: an install that only ever runs `mcparr --stdio`
   exports nothing.
 
