@@ -44,6 +44,11 @@ since and data directory, so Status is gone from the sidebar.
   gives of itself, three for each app and then one line for the rest, inside a list that scrolls so a noisy
   app cannot push the others away. Each row has the severity, the app, a short name for the check, the sentence, and
   a link to the page where it is fixed. The section is gone when there is nothing.
+  A tool that is switched on and cannot be used until an option of its instance is filled in
+  (#479) is listed last, labeled *Setup*, with the sentence `stack_health` gives (`incomplete`)
+  and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
+  does not count it, the app stays *Working*, and when it is all there is, the page reads as fine
+  and the section is called *Setup notes*.
 - **Apps** is a table grouped as the app picker groups them, by name inside a group, with each
   app's version, how long it took to answer and its state: *Working*, *Can't be reached*, *Login
   refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
@@ -95,7 +100,8 @@ sent unless someone asks. A request waits at most 3 seconds, then answers with `
 apps that haven't answered, and the page asks again; the run goes on without the request that began
 it. The answer holds `complete`, `checked_at`, one row for each instance (`state`, `version`, `ms`,
 `detail`, the app's name, icon and group) and `warnings`, a list that may be empty, of what the
-apps say about themselves (#450, #467). It is read by the function `stack_health` uses, beside each
+apps say about themselves (#450, #467), and `setup`, a list that may be empty, of the tools that
+cannot be used yet for want of an option (#479, from the configuration alone, no request). It is read by the function `stack_health` uses, beside each
 app's status request and in the same run, so an app that keeps such a list is asked twice per run
 and no more often than before (Test sends no more). Each entry has the instance, the check's name,
 `error` or `warning`, the text and the tool that shows the whole list. The text is masked as
@@ -243,7 +249,10 @@ can't be written, it can't be read, or it takes over 8 seconds), the page says i
 yet applied, for both parts, and the System page says why. MCParr keeps the old setting meanwhile,
 and applies the saved one by itself within a few seconds unless the file itself is the cause: a file
 that is refused stays so until it is changed. The answer to a save does not wait for MCP clients to
-be told. A `--stdio` process finds a change within its poll of 2 seconds.
+be told. A `--stdio` process finds a change within its poll of 2 seconds. MCParr tells its clients
+that the tool list changed, over stdio too, but a client decides whether to ask for it again: Claude
+Desktop took a newly switched-on tool up only after a restart (observed on 2026-12-24), so restart
+the client if a tool you switched on is not offered.
 
 A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
 (R6). When that's `config.yaml`'s only problem, the Tools and Masking page names those tools and

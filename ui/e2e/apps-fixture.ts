@@ -109,6 +109,8 @@ function tool(kind: string, name: string, override: string | null, withRequest: 
             free_body: [],
             empty_arrays: [],
             fixed_arrays: {},
+            json_body: null,
+            auth_body: [],
           },
         ]
       : [],

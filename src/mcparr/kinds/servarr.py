@@ -8,27 +8,46 @@ reports build information and ``/health`` the results of the app's last health c
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Final, Literal
+import itertools
+import re
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import datetime
+from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
+    PagedInput,
     as_dict,
     as_list,
     choose_instance,
+    flag,
     get_json,
     message,
+    number,
+    read,
+    records,
+    text,
     when,
+    whole,
     word,
 )
 from mcparr.outbound.client import ServiceClient
-from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput
+from mcparr.tools.registry import (
+    TooLarge,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    UnexpectedAnswer,
+)
 
 MAX_STATUS_MESSAGES: Final = 5
+MAX_OFFSET: Final = 10_000
+MAX_SCAN: Final = 10_000
+SCAN_PAGE: Final = 500
 
 
 class NoOptions(BaseModel):
@@ -141,3 +160,482 @@ def quality(value: object) -> str | None:
     if isinstance(value, dict) and isinstance(value.get("quality"), dict):
         return word(value["quality"].get("name"), max_length=60)
     return None
+
+
+# --- paging by offset, and reads that answer a whole list -----------------------------------------
+
+# A date, or a date and a time with seconds, a fraction and a zone as options.
+_ISO: Final = r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}:\d{2})?$"
+
+Offset = Annotated[
+    int,
+    Field(
+        ge=0,
+        le=MAX_OFFSET,
+        description=(
+            "Items to skip before the first one returned. To read the next page, pass the number "
+            "already read; stop when it reaches the total"
+        ),
+    ),
+]
+
+
+class OffsetInput(PagedInput):
+    offset: Offset = 0
+
+
+class SinceInput(OffsetInput):
+    """A list that can also start at a time: ``since`` is an ISO 8601 date or time."""
+
+    since: str | None = Field(
+        default=None,
+        max_length=40,
+        pattern=_ISO,
+        description="Only events at or after this ISO 8601 date or time (UTC when it has no zone)",
+    )
+
+    @field_validator("since")
+    @classmethod
+    def _iso(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normal = when(value)
+        if normal is None:
+            raise ValueError("since: give an ISO 8601 date or time, such as 2026-12-01")
+        return normal
+
+
+def moment(value: object) -> datetime | None:
+    """A time a service reports, as a datetime in UTC, or None if it is not one."""
+    normal = when(value)
+    return None if normal is None else datetime.fromisoformat(normal)
+
+
+def shown_range(returned: int, offset: int) -> str:
+    """``""`` for a first page, else the place of the items in the list: `` (items 51 to 100)``."""
+    if offset == 0 or returned == 0:
+        return ""
+    return f" (items {offset + 1} to {offset + returned})"
+
+
+type Page = tuple[list[dict[str, Any]], int]
+
+
+def records_sorted(
+    value: object,
+    kind: str,
+    instance: str,
+    *,
+    key: str,
+    direction: str,
+    unproven: list[bool] | None = None,
+) -> tuple[list[dict[str, Any]], int]:
+    """The records and total of a page (see :func:`records`), after checking the page's own
+    ``sortKey`` and ``sortDirection``: Radarr replaces a sort key it does not know with another,
+    saying so only in its answer, and a list read as newest first must be one. If either is
+    stated, both must be, and right. If neither is, the rows' own dates must not run the wrong
+    way; when they prove nothing (under two dates, or all equal) ``unproven`` gets a ``True``."""
+    page = as_dict(value, kind, instance)
+    got_key, got_direction = page.get("sortKey"), page.get("sortDirection")
+    rows, total = records(page, kind, instance)
+    if got_key is None and got_direction is None:
+        dates = [d for row in rows if (d := moment(row.get(key)))]
+        ordered = all(a >= b for a, b in itertools.pairwise(dates))
+        if ordered and rows and unproven is not None and len(set(dates)) < 2:
+            unproven.append(True)
+    else:
+        ordered = (
+            isinstance(got_key, str)
+            and isinstance(got_direction, str)
+            and got_key.casefold() == key.casefold()
+            and got_direction.casefold() == direction.casefold()
+        )
+    if not ordered:
+        raise UnexpectedAnswer(
+            f"{kind} instance {instance!r}: the list did not come sorted by {key}, {direction}, "
+            "so it is not read as newest first"
+        )
+    return rows, total
+
+
+async def read_window(
+    fetch: Callable[[int, int], Awaitable[Page]], offset: int, limit: int
+) -> Page:
+    """``limit`` records from ``offset`` of a list the app pages by page number and size, and its
+    total. ``fetch(page, size)`` returns one page (pages start at 1). An offset that is not a
+    multiple of ``limit`` takes the page it falls in and the next, so no request is larger than
+    ``limit`` and the pages read stay those the app itself cuts."""
+    index, skip = divmod(offset, limit)
+    items, total = await fetch(index + 1, limit)
+    if skip and len(items) >= limit and total > (index + 1) * limit:
+        more, total = await fetch(index + 2, limit)
+        items = _dedupe([*items, *more])
+    return items[skip : skip + limit], total
+
+
+async def filtered_window(
+    fetch: Callable[[int, int], Awaitable[Page]],
+    keep: Callable[[dict[str, Any]], bool],
+    offset: int,
+    limit: int,
+) -> Page:
+    """``limit`` records from ``offset`` among those of a paged list that ``keep`` accepts, and how
+    many it accepts, for a list the app can not filter itself. The whole list is read, in pages of
+    :data:`SCAN_PAGE`, so one of more than :data:`MAX_SCAN` records is refused. A record seen on
+    two pages (a list whose order moved between two requests) counts once, by its ``id``."""
+    items, total = await fetch(1, SCAN_PAGE)
+    if total > MAX_SCAN:
+        raise TooLarge(
+            f"{total} records are too many to filter (at most {MAX_SCAN}): "
+            "read it by offset, with no filter"
+        )
+    matched: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    page = 1
+    while True:
+        for record in items:
+            identifier = record.get("id")
+            if isinstance(identifier, int) and not isinstance(identifier, bool):
+                if identifier in seen:
+                    continue
+                seen.add(identifier)
+            if keep(record):
+                matched.append(record)
+        if len(items) < SCAN_PAGE or page * SCAN_PAGE >= total:
+            break
+        page += 1
+        items, _ = await fetch(page, SCAN_PAGE)
+    return matched[offset : offset + limit], len(matched)
+
+
+def _dedupe(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``rows`` with a second sight of one ``id`` left out (a list that moved between two pages)."""
+    seen: set[int] = set()
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        identifier = row.get("id")
+        if isinstance(identifier, int) and not isinstance(identifier, bool):
+            if identifier in seen:
+                continue
+            seen.add(identifier)
+        kept.append(row)
+    return kept
+
+
+async def history_window(
+    fetch: Callable[[int, int], Awaitable[Page]],
+    offset: int,
+    limit: int,
+    *,
+    since: datetime | None,
+    holds: Callable[[dict[str, Any]], bool] | None,
+    cannot_filter: str,
+) -> tuple[list[dict[str, Any]], int | None]:
+    """One page of a history the app lists newest first, with the rows older than ``since``
+    dropped, and the total where it is known. The total is the app's own when there is no
+    ``since``; with one it is exact (``offset`` plus the rows kept) when the page reached a row
+    older than ``since`` or the end of the list, and None otherwise: more rows may follow.
+    ``holds`` says whether a row is of the title asked for: an app that does not know the
+    parameter that filters by it answers for every title, and then ``cannot_filter`` is the
+    error's message."""
+    rows, total = await read_window(fetch, offset, limit)
+    if holds is not None and not all(holds(row) for row in rows):
+        raise UnexpectedAnswer(cannot_filter)
+    if since is None:
+        return rows, total
+    kept: list[dict[str, Any]] = []
+    older = False
+    for row in rows:
+        date = moment(row.get("date"))
+        if date is not None and date < since:
+            older = True
+            break
+        kept.append(row)
+    if not kept and offset > 0:
+        # Nothing to count from: rows before this offset are not read, and the list may end
+        # before it or hold fewer matches than it.
+        return kept, None
+    if older or offset + len(rows) >= total:
+        return kept, offset + len(kept)
+    return kept, None
+
+
+# --- storage: the disks an app sees and its root folders ----------------------------------------
+
+MAX_DISKS: Final = 64
+MAX_PATHS: Final = 8
+_UNITS: Final = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+
+
+def readable(size: float | None) -> str | None:
+    """``size`` bytes in binary units with one decimal: ``3.2 TiB``."""
+    if size is None:
+        return None
+    value = float(size)
+    for unit in _UNITS[:-1]:
+        if abs(value) < 1024:
+            return f"{value:.0f} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} {_UNITS[-1]}"
+
+
+class Space(ToolItem):
+    """What a disk holds, by the plain numbers and in readable units."""
+
+    size_bytes: float | None
+    used_bytes: float | None
+    free_bytes: float | None
+    percent_used: float | None
+    size: str | None
+    used: str | None
+    free: str | None
+
+
+def _space(size: object, free: object) -> dict[str, Any]:
+    total, available = number(size), number(free)
+    used = max(total - available, 0.0) if total is not None and available is not None else None
+    percent = min(round(used / total * 100, 1), 100.0) if used is not None and total else None
+    return {
+        "size_bytes": total,
+        "used_bytes": used,
+        "free_bytes": available,
+        "percent_used": percent,
+        "size": readable(total),
+        "used": readable(used),
+        "free": readable(available),
+    }
+
+
+class Disk(Space):
+    """One file system. The app lists a mount point for each folder it sees, and several of them
+    can be one file system: those rows have the same size and free space and are one disk here."""
+
+    disk: int
+    mounts: int
+    paths: list[str]
+    label: str | None
+    holds_root_folder: bool
+
+
+class RootFolder(ToolItem):
+    """A root folder has a free space and no size in either app, so its disk, where it is on a
+    disk the app lists, gives the size."""
+
+    id: int | None
+    path: str | None
+    accessible: bool | None
+    free_bytes: float | None
+    free: str | None
+    disk: int | None
+
+
+class Storage(ToolOutput):
+    instance: str
+    disks: list[Disk]
+    root_folders: list[RootFolder]
+    root_folders_total: int
+    truncated: bool
+    note: str | None
+
+    def _percent(self, disk: Disk) -> str:
+        return "?" if disk.percent_used is None else f"{disk.percent_used}%"
+
+    def _disk_line(self, d: Disk) -> str:
+        where = ", ".join(d.paths)
+        if d.mounts > 1:
+            where = f"{d.mounts} folders on one file system: {where}"
+        return (
+            f"{self._percent(d)} used: disk {d.disk} ({where}), {d.used or '?'} used, "
+            f"{d.free or '?'} free of {d.size or '?'}"
+        )
+
+    def _unknown(self, r: RootFolder) -> str | None:
+        """What is not known of a root folder's place, or None when its free space is read."""
+        if r.accessible is False:
+            return f"root folder {r.id}: not accessible, or no answer in time"
+        if r.free is None:
+            return f"root folder {r.id}: no free space reported"
+        return None
+
+    def first_line(self) -> str:
+        """What the app reports for the root folders' own free space, which is a fact, lowest
+        first, and a folder without an answer before all of them. A disk's figures are added only
+        to a folder the disk was matched to by path and by free space; else its size is not
+        known. At most three folders are named, and the rest counted."""
+        parts: list[str] = []
+        known = [r for r in self.root_folders if self._unknown(r) is None]
+        unknown = [u for r in self.root_folders if (u := self._unknown(r)) is not None]
+        named_unknown = unknown[:3]
+        parts.extend(named_unknown)
+        named_known = known[: 3 - len(named_unknown)]
+        for r in named_known:
+            disk = next((d for d in self.disks if d.disk == r.disk), None)
+            if disk is None:
+                parts.append(f"root folder {r.id} has {r.free} free, its size is not known")
+            else:
+                parts.append(
+                    f"root folder {r.id} has {r.free} free, on disk {disk.disk} "
+                    f"({self._percent(disk)} used of {disk.size or '?'})"
+                )
+        if more := len(unknown) - len(named_unknown):
+            parts.append(f"and {more} more with no answer")
+        if more := len(known) - len(named_known):
+            parts.append(f"and {more} more root folders, with more free space")
+        if more := self.root_folders_total - len(self.root_folders):
+            parts.append(f"and {more} more root folders not shown")
+        if not known:
+            none = "no root folder is listed; " if not self.root_folders else ""
+            if self.disks:
+                top = self.disks[0]
+                parts.append(
+                    f"{none}the disk that holds the media is not known; the fullest disk is "
+                    f"{self._percent(top)} used (disk {top.disk})"
+                )
+            else:
+                parts.append(f"{none}no disks listed")
+        return f"{self.instance}: " + "; ".join(parts)
+
+    def text(self) -> str:
+        loose = [r for r in self.root_folders if r.disk is None and r.free is not None]
+        lines = [self.first_line()]
+        if loose and self.note:
+            lines.append(self.note)
+        lines.append(
+            "Figures are what the app sees for the disk its folders are on, also over a network "
+            "share where it lists one, and say nothing of snapshots or a recycle bin behind it. "
+            "Another app on the same disk shows the same figures: do not add them up."
+        )
+        lines.extend(self._disk_line(d) for d in self.disks)
+        for r in self.root_folders:
+            state = (
+                "not accessible, or no answer in time"
+                if r.accessible is False
+                else f"{r.free or '?'} free"
+            )
+            where = f" on disk {r.disk}" if r.disk is not None else ""
+            lines.append(f"root folder {r.id} {r.path or ''}{where}: {state}".replace("  ", " "))
+        if self.truncated:
+            lines.append(f"Only the first {MAX_DISKS} of each list are shown.")
+        return "\n".join(lines)
+
+
+_WINDOWS: Final = re.compile(r"^(?:[A-Za-z]:[\\/]|[A-Za-z]:$|\\\\)")
+
+
+def _folder(path: str) -> str:
+    """``path`` with one kind of separator and none at its end, its case as it is."""
+    return path.replace("\\", "/").rstrip("/")
+
+
+def _holds(mount: str, path: str) -> bool:
+    """Whether ``path`` is the mount point or inside it, at a separator. A Windows path (a drive
+    letter or a share) is compared without regard to case; any other, with it."""
+    root, folder = _folder(mount), _folder(path)
+    if _WINDOWS.match(mount) or _WINDOWS.match(path):
+        root, folder = root.casefold(), folder.casefold()
+    return folder == root or folder.startswith(root + "/")
+
+
+async def read_storage(
+    context: ToolContext, kind: str, arguments: InstanceInput, *, unlisted: str
+) -> Storage:
+    """The ``diskspace`` and ``rootfolder`` requests, projected. A root folder's unmapped folders,
+    which the app lists beside it, are never read. Rows of one size and free space are one disk,
+    numbered in the order the app lists them, so two disks can be told apart when their paths are
+    hidden. The disks that hold a root folder come first, each group fullest first; a root folder
+    is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
+    differs). ``unlisted`` is what the answer says when a root folder is on no listed disk."""
+    instance = choose_instance(context, kind, arguments.instance)
+    spaces = as_list(await read(context, instance, "diskspace"), kind, instance)
+    folders = as_list(await read(context, instance, "rootfolder"), kind, instance)
+    rows = [d for d in spaces if isinstance(d, dict)]
+    groups: list[list[dict[str, Any]]] = []
+    where: dict[tuple[float, float], int] = {}
+    for row in rows:
+        size, free = number(row.get("totalSpace")), number(row.get("freeSpace"))
+        key = (size, free) if size is not None and free is not None else None
+        if key is not None and key in where:
+            groups[where[key]].append(row)
+            continue
+        if key is not None:
+            where[key] = len(groups)
+        groups.append([row])
+    roots: list[tuple[dict[str, Any], int | None]] = []
+    for entry in [f for f in folders if isinstance(f, dict)]:
+        path, free = entry.get("path"), number(entry.get("freeSpace"))
+        best: tuple[int, int] | None = None
+        for index, group in enumerate(groups):
+            for row in group:
+                mount = row.get("path")
+                if isinstance(path, str) and isinstance(mount, str) and _holds(mount, path):
+                    length = len(_folder(mount))
+                    best = (length, index) if best is None or length > best[0] else best
+        if best is not None:
+            # A match by path alone is not believed: the disk's free space must be the folder's,
+            # within 0.1 percent of the disk's size (a download between the two reads).
+            first = groups[best[1]][0]
+            size, held = number(first.get("totalSpace")), number(first.get("freeSpace"))
+            close = (
+                free is not None and held is not None and abs(held - free) <= 0.001 * (size or 0.0)
+            )
+            if not close:
+                best = None
+        roots.append((entry, None if best is None else best[1]))
+    holding = {index for _, index in roots if index is not None}
+    disks = [
+        Disk(
+            disk=index + 1,
+            mounts=len(group),
+            paths=[
+                shown
+                for row in group[:MAX_PATHS]
+                if (shown := text(kind, "disk.path", row.get("path"), max_length=200)) is not None
+            ],
+            label=next(
+                (
+                    shown
+                    for row in group
+                    if (shown := text(kind, "disk.label", row.get("label"), max_length=80))
+                ),
+                None,
+            ),
+            holds_root_folder=index in holding,
+            **_space(group[0].get("totalSpace"), group[0].get("freeSpace")),
+        )
+        for index, group in enumerate(groups[:MAX_DISKS])
+    ]
+    disks.sort(
+        key=lambda d: (
+            not d.holds_root_folder,
+            -(-1.0 if d.percent_used is None else d.percent_used),
+            d.disk,
+        )
+    )
+    built = [
+        RootFolder(
+            id=whole(entry.get("id")),
+            path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+            accessible=flag(entry.get("accessible")),
+            free_bytes=number(entry.get("freeSpace")),
+            free=readable(number(entry.get("freeSpace"))),
+            disk=None if index is None or index >= MAX_DISKS else index + 1,
+        )
+        for entry, index in roots
+    ]
+    # Those without an answer first, then the least free space, so that the fullest are among the
+    # first few and are never cut off by the limit.
+    built.sort(
+        key=lambda r: (
+            not (r.accessible is False or r.free_bytes is None),
+            0.0 if r.free_bytes is None else r.free_bytes,
+            -1 if r.id is None else r.id,
+        )
+    )
+    return Storage(
+        instance=instance,
+        disks=disks,
+        root_folders=built[:MAX_DISKS],
+        root_folders_total=len(built),
+        truncated=len(groups) > MAX_DISKS or len(built) > MAX_DISKS,
+        note=unlisted,
+    )

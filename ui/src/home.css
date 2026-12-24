@@ -679,3 +679,18 @@ button.copy {
 .concerns tr.more-row td.message {
   font-style: italic;
 }
+
+/* A setup note: not an error or a warning of the app, so a label of its own in a calm color. */
+.level-setup {
+  background: var(--surface-alt);
+  border: 1px solid var(--input-border);
+  color: var(--muted);
+}
+
+.instance-setup {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: left;
+}

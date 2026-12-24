@@ -241,6 +241,8 @@ async def test_radarr_masks_a_held_key_in_its_queue_and_history() -> None:
         ],
     }
     history = {
+        "sortKey": "date",
+        "sortDirection": "descending",
         "totalRecords": 1,
         "records": [
             {"sourceTitle": f"Movie.{REF}", "eventType": "grabbed", "movie": {"title": "Movie"}}
@@ -323,11 +325,16 @@ MODULES = (sonarr, radarr, prowlarr, bazarr, recyclarr)
 CASES = [(row[0], row[1], row[3]) for row in ROWS]
 
 
+# Fields of calls added after the snapshot of main: they take the same ``text()`` path, and their
+# leaks are tried in tests/test_kind_sonarr.py and tests/test_kind_radarr.py (the storage tools).
+NEW_SINCE_SNAPSHOT = {"disk.label", "disk.path", "rootfolder.path"}
+
+
 def _called() -> set[str]:
     """Each ``kind.field`` a module calls ``text()`` or ``message()`` for, with the calls of
     ``servarr``'s shared helpers counted for the kinds that use them."""
     found = {f"{m.KIND}.{f}" for m in MODULES for f in masking_coverage.called_fields(m)}
-    shared = masking_coverage.called_fields(servarr)
+    shared = masking_coverage.called_fields(servarr) - NEW_SINCE_SNAPSHOT
     for module in (sonarr, radarr):
         found |= {f"{module.KIND}.{f}" for f in shared}
     found.add("prowlarr.health.message")  # read_status
@@ -353,8 +360,10 @@ def test_only_seerr_masks_a_text_under_a_name_that_is_not_its_own() -> None:
                 found[module.name] = fields
     assert found == {
         "seerr": {"title"},
-        "servarr": {"queue.message", "health.message"},
+        "servarr": {"queue.message", "health.message", *NEW_SINCE_SNAPSHOT},
         "common": {masking_coverage.NOT_A_CONSTANT},
+        # The torrent clients' shared masking: each kind names itself in the call.
+        "torrents": {masking_coverage.NOT_A_CONSTANT, "category.name"},
         "stack": {"health.message"},
     }
 

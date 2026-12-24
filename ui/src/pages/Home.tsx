@@ -6,6 +6,7 @@ import {
   describeError,
   home as loadHome,
   type HomeData,
+  type SetupNote,
   type StateRow,
   type SystemStatus,
 } from "../api";
@@ -39,6 +40,8 @@ interface Concern {
   fix: { href: string; label: string };
   // The line for the rest of an app's reports: no severity of its own, muted, last of its app.
   more?: boolean;
+  // A setup note (#479): no severity, a label of its own, after every error and warning.
+  setup?: boolean;
 }
 
 const INSTANCES = { href: "#/instances", label: "Instances" };
@@ -146,6 +149,20 @@ function arranged(found: Concern[]): Concern[] {
   );
 }
 
+// The setup notes, in the words the server gives them, each with a link to its instance. They are
+// no errors and no warnings, so they come after both and are not counted with them.
+function setupNotes(setup: SetupNote[]): Concern[] {
+  return setup.map((note) => ({
+    key: `setup:${note.instance}:${note.tool}`,
+    severity: "warning",
+    setup: true,
+    app: note.instance,
+    check: note.tool,
+    message: note.message,
+    fix: { href: `#/instances?edit=${encodeURIComponent(note.instance)}`, label: "Instance" },
+  }));
+}
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -154,6 +171,7 @@ function concerns(
   status: SystemStatus | null,
   rows: StateRow[],
   warnings: AppWarning[],
+  setup: SetupNote[],
 ): Concern[] {
   const found: Concern[] = [];
   for (const message of status?.health ?? []) {
@@ -180,7 +198,7 @@ function concerns(
     }
   }
   found.push(...appWarnings(warnings));
-  return arranged(found);
+  return [...arranged(found), ...setupNotes(setup)];
 }
 
 export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): ReactNode {
@@ -204,7 +222,8 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
 
   const rows = useMemo(() => states.answer?.instances ?? [], [states.answer]);
   const warnings = states.answer?.warnings ?? [];
-  const list = concerns(status, rows, warnings);
+  const setup = states.answer?.setup ?? [];
+  const list = concerns(status, rows, warnings, setup);
   const asked = states.answer !== null;
   const configured = asked ? rows.length : null;
   const first = asked && rows.length === 0;
@@ -337,7 +356,7 @@ function Figures({
       value: asked ? String(reported) : "…",
       line: warningParts.length === 0 ? "Nothing to look at" : warningParts.join(", "),
       attention: reported > 0 || unread > 0,
-      onClick: list.length > 0 ? onAttention : undefined,
+      onClick: list.some((c) => c.setup !== true) ? onAttention : undefined,
     },
     {
       id: "calls",
@@ -404,7 +423,7 @@ function Attention({
   const heading = useId();
   return (
     <section className="card attention" aria-labelledby={heading} ref={ref} tabIndex={-1}>
-      <h2 id={heading}>Needs attention</h2>
+      <h2 id={heading}>{list.some((c) => c.setup !== true) ? "Needs attention" : "Setup notes"}</h2>
       <div className="attention-scroll" tabIndex={0} role="group" aria-label="The list of what needs attention">
       <table className="table concerns">
         <thead>
@@ -420,9 +439,13 @@ function Attention({
         </thead>
         <tbody>
           {list.map((c) => (
-            <tr key={c.key} className={c.more === true ? "more-row" : undefined}>
+            <tr key={c.key} className={c.more === true ? "more-row" : c.setup === true ? "setup-row" : undefined}>
               <td data-label="Severity">
-                {c.more !== true && <span className={`level level-${c.severity}`}>{c.severity}</span>}
+                {c.setup === true ? (
+                  <span className="level level-setup">Setup</span>
+                ) : (
+                  c.more !== true && <span className={`level level-${c.severity}`}>{c.severity}</span>
+                )}
               </td>
               <td data-label="App">{c.app}</td>
               <td data-label="Check">

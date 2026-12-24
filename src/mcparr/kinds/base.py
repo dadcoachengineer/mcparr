@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from mcparr.config import KindSchema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import DEFAULT_MAX_RESPONSE_BYTES, ServiceClient
-from mcparr.outbound.login import LoginForm
+from mcparr.outbound.login import LoginForm, SessionHandshake
 from mcparr.outbound.rules import RequestList
 from mcparr.tools.registry import ToolSpec
 
@@ -53,6 +53,17 @@ class AppWarning:
     level: Literal["warning", "error"]
     source: str | None
     text: str | None
+
+
+@dataclass(frozen=True)
+class ToolNeed:
+    """An option of an instance that one of its kind's tools cannot work without, though the
+    instance itself does (#479). ``given`` says whether the instance's validated options have it.
+    A tool that is switched off needs none, so ``setup_gaps`` leaves it out."""
+
+    tool: str
+    option: str
+    given: Callable[[BaseModel], bool]
 
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
@@ -91,6 +102,13 @@ class ServiceKind:
     # For a kind that logs in before it reads (qBittorrent): its login, on its request list. Every
     # client of an instance of the kind holds the login rule as well as its own (R1).
     login: LoginForm | None = None
+    # For a kind whose API refuses a request until it carries a session id that the refusal offers
+    # (Transmission's 409): the client takes the id and repeats the request once.
+    handshake: SessionHandshake | None = None
+    # For a kind whose credential goes in a form body (SABnzbd's ``apikey``), as ``headers`` gives
+    # a header: the field values from the credential parts. A field must be on the request list's
+    # ``auth_body``, and only a rule that says so carries it; no tool code sees the key.
+    body_credentials: HeaderFunction = no_headers
     # The largest answer a client of the kind reads whole: lower for a kind whose answers cost
     # many times their size to parse.
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
@@ -103,6 +121,9 @@ class ServiceKind:
     warnings: WarningsFunction | None = None
     warning_requests: tuple[str, ...] = ()
     warnings_tool: str | None = None
+    # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
+    # are missing, beside a state that stays what it was.
+    needs: tuple[ToolNeed, ...] = ()
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -131,13 +152,39 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: {self.warnings_tool} is not one of its tools")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
+        if self.request_list is None and (
+            self.handshake or self.body_credentials is not no_headers
+        ):
+            raise ValueError(f"{self.schema.name}: a kind read from files has no request to sign")
+        if (
+            self.handshake is not None
+            and self.handshake.header.lower() in self._credential_headers()
+        ):
+            raise ValueError(
+                f"{self.schema.name}: the handshake header is one of the credential headers"
+            )
         if ValueKind.CREDENTIAL in self.values:
             raise ValueError(
                 f"{self.schema.name}: a credential can never be shown, so it is no setting"
             )
+        for need in self.needs:
+            if need.tool not in {tool.name for tool in self.tools}:
+                raise ValueError(f"{self.schema.name}: {need.tool} is not one of its tools")
+            if need.option not in self.schema.options.model_fields:
+                raise ValueError(f"{self.schema.name}: {need.option} is not one of its options")
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")
+
+    def _credential_headers(self) -> set[str]:
+        """The names, in lower case, of the headers the kind sends for its credential when an
+        instance gives every part of it. A session id sent in one would replace the credential
+        or be replaced by it."""
+        parts = {part: "x" for part in self.schema.credential_parts}
+        try:
+            return {name.lower() for name in self.headers(parts)}
+        except (KeyError, ValueError, TypeError):
+            return set()
 
     @property
     def name(self) -> str:

@@ -56,6 +56,11 @@ configuration it read then, and without any newer tools. Then call `stack_health
 over each stdio client, and check that its `mcparr_version` is the release you installed: that is
 the check for both transports.
 
+**After switching a tool on.** MCParr tells its clients that the tool list changed, over stdio as
+well as HTTP. Whether a client then asks for the list again is up to the client: Claude Desktop
+took the new tools up only after it was restarted (observed on 2026-12-24, one install). If a tool
+you switched on is not offered, restart the client.
+
 Where MCParr is installed from PyPI and upgraded in place, as `pip install --upgrade` or `uv tool
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
@@ -177,6 +182,20 @@ address.
 An `MCPARR_BIND` that isn't an IP address stops startup. A port already in use ends it with one line
 and exit code 2. The log removes IP addresses, so its startup line says in words which addresses the
 server listens on, and where that setting came from (#12).
+
+## Stopping
+
+MCParr ends by itself within about 7 seconds of SIGTERM, which is before the 10 seconds that
+`docker stop` waits. A request still open after 3 seconds is cut off, and a stop that is not done
+after 7 seconds ends the process. When something had to be cut off, the log has one line that
+starts `stop cut something off` and says what kind of thing it was. It never holds what a client
+sent. When the process is ended after 7 seconds, the line is written on a best-effort basis and
+may be missing, if the log itself is what was stuck (#449).
+
+A POST to `/mcp` has 30 seconds, counted from when it began, to send its whole body, however
+slowly the client sends it; after that it gets a 408. An MCP request is one small JSON message, so a
+client that works needs a fraction of a second, and one that takes 30 seconds is stalled. The limit
+is also what lets a stop end when a client has stopped sending.
 
 ## Default port
 

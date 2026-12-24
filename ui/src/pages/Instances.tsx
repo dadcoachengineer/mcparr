@@ -23,6 +23,7 @@ import {
   kinds as loadKinds,
   nameRule,
   instances as loadInstances,
+  type SetupNote,
   type SourceDraft,
   type StateName,
   type StateRow,
@@ -164,6 +165,34 @@ export function InstancesPage(): ReactNode {
     () => new Map((states.answer?.instances ?? []).map((row) => [row.instance, row])),
     [states.answer],
   );
+  const notes = useMemo(() => {
+    const by = new Map<string, SetupNote[]>();
+    for (const note of states.answer?.setup ?? []) {
+      by.set(note.instance, [...(by.get(note.instance) ?? []), note]);
+    }
+    return by;
+  }, [states.answer]);
+  const setupOf = (name: string): SetupNote[] => notes.get(name) ?? [];
+
+  // A link with `?edit=name` (a setup note on Home) opens that instance once, then the address is
+  // the page's own again.
+  useEffect(() => {
+    if (list === null || kindList.length === 0 || editing !== null) {
+      return;
+    }
+    const query = window.location.hash.split("?")[1] ?? "";
+    const wanted = new URLSearchParams(query).get("edit");
+    if (wanted === null) {
+      return;
+    }
+    window.history.replaceState(window.history.state, "", "#/instances");
+    const instance = list.instances.find((item) => item.name === wanted);
+    const kind = instance !== undefined ? kindList.find((k) => k.name === instance.kind) : undefined;
+    if (instance !== undefined && kind !== undefined) {
+      setEditing({ kind, instance });
+    }
+  }, [list, kindList, editing]);
+
   // By name without regard to case, and with numbers in their natural order (radarr2 before
   // radarr10). This is the page's order only, never config.yaml's.
   const shown = useMemo(
@@ -261,6 +290,11 @@ export function InstancesPage(): ReactNode {
                   </span>
                 </span>
               </span>
+              {setupOf(instance.name).map((note) => (
+                <span key={note.tool} className="instance-setup" title={note.message}>
+                  Setup: {note.tool} needs {note.option}
+                </span>
+              ))}
               <span className="instance-foot">
                 {state !== null && (
                   <span title={state === "not_confirmed" ? UNCONFIRMED : undefined}>

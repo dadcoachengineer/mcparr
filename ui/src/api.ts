@@ -225,12 +225,22 @@ export interface AppWarning {
   more?: string;
 }
 
+// A note that an instance works but one of its tools cannot yet, for want of an option (#479). It
+// is no state of the app and no warning of it.
+export interface SetupNote {
+  instance: string;
+  tool: string;
+  option: string;
+  message: string;
+}
+
 export interface States {
   // False while some apps have not answered yet: ask again in a moment.
   complete: boolean;
   checked_at: number | null;
   instances: StateRow[];
   warnings: AppWarning[];
+  setup: SetupNote[];
 }
 
 export function states(refresh: boolean): Promise<States> {
@@ -433,6 +443,10 @@ export interface RequestView {
   free_body: string[];
   empty_arrays: string[];
   fixed_arrays: Record<string, Record<string, unknown>[]>;
+  // A pinned JSON body (a JSON-RPC API): a free place shows as {free, type, ...}. Null if none.
+  json_body: Record<string, unknown> | null;
+  // Form fields that carry the credential, on a rule that takes it.
+  auth_body: string[];
 }
 
 export type Switch = "enabled" | "disabled";

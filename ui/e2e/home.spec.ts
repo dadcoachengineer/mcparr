@@ -75,11 +75,19 @@ async function fakeHome(
   return fakes;
 }
 
-const SETTLED = (instances: Row[], warnings: Row[] = []): Row => ({
+const SETTLED = (instances: Row[], warnings: Row[] = [], setup: Row[] = []): Row => ({
   complete: true,
   checked_at: Date.now() / 1000 - 5,
   instances,
   warnings,
+  setup,
+});
+
+const NOTE = (instance: string, tool: string, option: string): Row => ({
+  instance,
+  tool,
+  option,
+  message: `${tool} cannot be used until the ${option} option of this instance is filled in (or switch the tool off to end this note); the instance itself is not affected`,
 });
 
 test("Home sums it up, puts what needs attention first, and leads to where it is fixed", async ({
@@ -525,4 +533,56 @@ test("an app with reports says so on its Instances card, and counts read right f
   await expect(figures.getByText("40 warnings")).toBeVisible();
   await page.goto("./#/instances");
   await expect(page.locator(".instance-card", { hasText: "tv" }).getByText("Working, 40 reports")).toBeVisible();
+});
+
+test("a setup note is last, labeled Setup, counted nowhere, leads to its instance, and alone it reads as fine", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = ["socket", "books"].map((name) => ({
+    kind: "fakearr",
+    name,
+    url: "http://192.0.2.10:8989",
+    enabled: true,
+    credential: {},
+    options: {},
+    confirmed: true,
+  }));
+  await fake.install(page);
+  const note = NOTE("socket", "docker_logs", "log_containers");
+  await fakeHome(page, [
+    SETTLED(
+      [row("socket", "fakearr"), row("books", "fakearr", { reports: REPORTS(0, 1) })],
+      [{ instance: "books", check: "C", severity: "warning", message: "x", see: "sonarr_status" }],
+      [note],
+    ),
+  ]);
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("All of them")).toBeVisible();
+  await expect(figures.getByText("1 warning", { exact: true })).toBeVisible();
+  const rows = page.getByRole("region", { name: "Needs attention" }).getByRole("row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toContainText("books");
+  await expect(rows.nth(2)).toContainText("Setup");
+  await expect(rows.nth(2)).toContainText(note["message"] as string);
+  await expect(page.locator("table.apps").getByText("Working", { exact: false }).first()).toBeVisible();
+  // The card says it too, and the link opens the instance.
+  await rows.nth(2).getByRole("link", { name: /Instance/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("socket");
+  await expect(page).toHaveURL(/#\/instances$/);
+});
+
+test("with nothing else wrong, a setup note leaves the figures fine", async ({ page }) => {
+  await fakeHome(page, [
+    SETTLED([row("socket", "fakearr")], [], [NOTE("socket", "docker_logs", "log_containers")]),
+  ]);
+  await logIn(page);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("Nothing to look at")).toBeVisible();
+  // The tile for apps and the one for warnings stay plain (the calls tile has its own failures).
+  await expect(figures.locator(".figure-attention")).toHaveCount(1);
+  await expect(figures.locator(".figure-attention")).toContainText("Calls in 24 hours");
+  await expect(page.getByRole("region", { name: "Setup notes" })).toContainText("Setup");
+  await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(0);
 });

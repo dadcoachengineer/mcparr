@@ -828,6 +828,8 @@ test.describe("a tool's setting against the defaults", () => {
         free_body: ["data.start"],
         empty_arrays: ["data.filters"],
         fixed_arrays: { "data.sorts": [{ id: "date", desc: true }] },
+        json_body: null,
+        auth_body: [],
       },
     ];
     await fakeWith(page, model);
@@ -841,6 +843,61 @@ test.describe("a tool's setting against the defaults", () => {
     await expect(row).toContainText("data.start=…");
     await expect(row).toContainText('data.sorts=[{"id":"date","desc":true}]');
     await expect(row).toContainText("data.filters=[]");
+  });
+
+  test("a pinned JSON-RPC body and a credential in a form body are listed as they are held", async ({
+    page,
+  }) => {
+    const model = makeFake(3);
+    const first = sonarrTools(model)[0]!;
+    const base = {
+      kind: "sonarr",
+      method: "POST",
+      free_query: [],
+      auth_query: [],
+      fixed_query: {},
+      fixed_body: {},
+      free_body: [],
+      empty_arrays: [],
+      fixed_arrays: {},
+      json_body: null,
+      auth_body: [],
+    };
+    first["requests"] = [
+      {
+        ...base,
+        name: "log",
+        path: "/jsonrpc",
+        body: "json",
+        json_body: {
+          method: "log",
+          params: [
+            0,
+            { free: "count", type: "integer", minimum: 1, maximum: 500 },
+            { free: "path", type: "string", pattern: "[a-z/]+", max_length: 64 },
+          ],
+        },
+      },
+      {
+        ...base,
+        name: "history",
+        path: "/api",
+        body: "form",
+        fixed_body: { mode: "history" },
+        free_body: ["limit"],
+        auth_body: ["apikey"],
+      },
+    ];
+    await fakeWith(page, model);
+    const sonarr = await openDrawer(page, "Sonarr");
+    await sonarr.getByRole("button", { name: "2 requests" }).first().click();
+    const pinned = sonarr.locator("table.requests").getByRole("row", { name: /\/jsonrpc/ });
+    await expect(pinned).toContainText(
+      'JSON: {"method":"log","params":[0,{"free":"count","type":"integer","minimum":1,"maximum":500},' +
+        '{"free":"path","type":"string","pattern":"[a-z/]+","max_length":64}]}',
+    );
+    const keyed = sonarr.locator("table.requests").getByRole("row", { name: /form: mode/ });
+    await expect(keyed).toContainText('form: mode="history", limit=…, apikey=(credential)');
   });
 });
 

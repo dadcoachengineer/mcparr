@@ -12,7 +12,7 @@ import pytest
 from kind_harness import BASE_URL
 from test_stack_health_warnings import STATUS, Context, check, health_of
 
-from mcparr.config import EnvReference, Instance
+from mcparr.config import EnvReference, Instance, ToolDefault, Tools
 from mcparr.kinds import KINDS
 from mcparr.tools import stack
 from mcparr.web.states import StateBoard, unfenced
@@ -129,3 +129,20 @@ async def test_a_row_counts_every_report_of_the_app_not_only_the_ones_listed() -
     # An unread list says so, and an app that is down has none.
     assert rows["movies"]["reports"] == {"read": False, "errors": 0, "warnings": 0}
     assert rows["down"]["reports"] is None
+
+
+async def read_setup(tools: Tools) -> dict[str, Any]:
+    context = Context({"socket": KINDS["docker"]}, {"socket": lambda _request: httpx.Response(200)})
+    instances = [Instance(kind="docker", name="socket", url=BASE_URL)]
+    return await StateBoard(lambda: instances, KINDS, lambda: context, tools=lambda: tools).read()
+
+
+async def test_a_setup_note_comes_from_the_configuration_and_changes_no_state_or_warning() -> None:
+    answer = await read_setup(Tools())
+    assert answer["warnings"] == []
+    [note] = answer["setup"]
+    assert note["instance"] == "socket"
+    assert (note["tool"], note["option"]) == ("docker_logs", "log_containers")
+    assert "cannot be used until" in note["message"]
+    off = await read_setup(Tools(overrides={"docker_logs": ToolDefault.DISABLED}))
+    assert off["setup"] == []

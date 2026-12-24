@@ -24,6 +24,96 @@ heading to the next, as the notes of that version's GitHub Release.
   limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
   what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
   explained in words, with the nearest allowed name offered.
+- **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
+  by hand, or a release the app could not match to a series or movie, used to be left out, and the
+  tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
+  result has `known_total` and `unknown_total`, so a count says how many rows are which (a season pack
+  is a row for each episode). The tools ask the app with `includeUnknownSeriesItems=true` (Sonarr) or
+  `includeUnknownMovieItems=true` (Radarr), which only stop the app dropping those entries from its
+  in-memory queue, and read up to 500 rows in one request: the counts are of those rows, and are null
+  when more are queued.
+- **Paging and filters for the arrs' history and missing lists
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
+  `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
+  to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
+  have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
+  `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
+  `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
+  dropped. With `since`, `total` is exact when the page held a row on or after it and reached an
+  older row or the end, and null otherwise (also for a page past every match). An app too old to filter by id (Radarr before 5.2) is named. A call without the new
+  arguments gives the answer it gave.
+- **`sonarr_storage` and `radarr_storage`: how full is the disk
+  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
+  and size of each disk the app sees (mounts of one file system are one disk), and each root folder's state, from the app's
+  `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
+  tools of their own, and not a part of the status tools, so a status call stays a health check and
+  the root folders' listing is read only when asked for. The figures are what the app sees for its
+  folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
+  it. Paths follow the file path setting, and each disk has a number so two can be told apart when
+  paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
+  `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
+  Radarr lists network drives too. The first line gives each root folder's own free space,
+  lowest first (three at most, the rest counted), after any folder that is not accessible or
+  reports none; a disk's size and percent are added only when the disk's path and free space
+  (within 0.1 percent) both match the folder's, else its size is not known.
+  The tools count goes up by two.
+- **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
+  `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
+  at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
+  `2h` or a time with its zone, and `contains`, a plain-text search of the lines read in the text
+  as it is shown, so a hidden value can't be found, whole or in pieces. It says how many lines were
+  searched. With `since` the first line says how far back the answer looked where older lines
+  were left out. `docker_containers` shows each published port once (IPv4 and IPv6 were two
+  entries), with `scope` (`all`, `specific` or `loopback`) and no address, and adds `health`
+  (`none`, `starting`, `healthy`, `unhealthy`). The restart count stays in `docker_container`.
+- **`npm_certificates` says whether a certificate is still used
+  ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
+  proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
+  (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
+  Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
+  streams from v2.13.0), so a certificate is never called unused for want of an answer.
+  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It
+  can't see a custom config that names a certificate's files. The tool asks for the host lists
+  with the certificates (one request, or up to three against an older NPM, which answers HTTP 500
+  to a list it doesn't know), reads each certificate as it arrives and keeps only the counts. The
+  account needs nothing beyond View on certificates.
+- **`npm_proxy_hosts` says whether a host's custom config holds access rules:**
+  `config_access_rules` and `location_access_rules` (custom locations have a config of their own)
+  are `rules`, `no_rules` or `unknown`. It looks for `allow`, `deny`, `auth_basic`, `auth_request`
+  and `satisfy` as nginx reads them (comments, quotes, blocks and line breaks; `allow all` and
+  `auth_basic off` are no rules) and says `unknown` for an `include`, Lua, a `return` of a 4xx or
+  of a variable, or text it can't read. A hint that rules exist, never who can reach the host. No
+  part of the config is returned.
+- **Apps that work but are not set up completely say so
+  ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
+  - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
+    into its stream, guide and image addresses at its next rebuild, unless its own domain setting
+    is set. `differs` means the address in its answer is not the one MCParr asked at, so the
+    setting is set or a proxy sends its own `Host` (MCParr cannot tell which). `same` means MCParr
+    cannot tell whether the setting is set, and recommends it. The address is never returned, and
+    no request is added.
+  - `threadfin_status` has `plex_channels_left`, how many more channels Plex can be given up to
+    the 480 Threadfin warns above, from the count that fits the guide source, and two findings,
+    `plex_limit_passed` and `plex_limit_close` (under 5 percent left). Both come after every
+    earlier finding, and matter only if the media server is Plex.
+  - `stack_health` has `incomplete` for an instance that works but whose tool cannot be used until
+    an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
+    `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
+    tool that is switched off is not listed. `setup_gaps` gives the same list from the
+    configuration alone, with no request. Home lists each such tool last in "Needs attention", with
+    the label "Setup" and a link to the instance, and the Instances page shows it on the app's card;
+    it is no error and no warning of the app, so the Warnings figure does not count it, the app
+    stays "Working", and the first line of `stack_health` does not count it either.
+  - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
+    only after a restart.
+- **MCParr stops within Docker's 10 seconds
+  ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
+  a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
+  killed it. Now an open request is cut off 3 seconds after the signal, a request to `/mcp` whose
+  body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
+  done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
+  line. The log export saves its place also for a batch a stop cut short.
 - **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
   Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
   are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
@@ -41,7 +131,7 @@ heading to the next, as the notes of that version's GitHub Release.
   between them.
 - **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
   is closed, so `docs/services.md` lists what was read in its public documentation and what could
-  not be confirmed. With Jellyfin that makes 27 apps and 88 tools.
+  not be confirmed. With Jellyfin that makes 27 apps and 90 tools.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now

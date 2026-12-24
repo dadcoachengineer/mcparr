@@ -61,7 +61,7 @@ from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import KindMasking, Resolved, capabilities, resolve
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
-from mcparr.safety.redact import holding_also
+from mcparr.safety.redact import holding_also, without_held
 from mcparr.web import apps as apps_page
 from mcparr.web import auth
 from mcparr.web import home as home_page
@@ -1182,6 +1182,13 @@ async def _test_instance(request: Request, state: WebState) -> Response:
                 ws.credentials,
                 state.login_locks,
                 retry_login=retry_mark,
+            )
+            # What the app answered is hidden of the values held now, as of the Test's own: a
+            # session id the app gave in this very answer is held from the moment it is kept.
+            result = dataclasses.replace(
+                result,
+                version=None if result.version is None else without_held(result.version),
+                detail=None if result.detail is None else without_held(result.detail),
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.

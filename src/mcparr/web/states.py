@@ -24,9 +24,10 @@ from typing import Any, Final
 import anyio
 
 from mcparr import reasons
-from mcparr.config import Instance
+from mcparr.config import Instance, Tools
 from mcparr.kinds.base import ServiceKind
 from mcparr.safety.masker import mask_for_log
+from mcparr.setup_gaps import setup_gaps
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, Reported, probe_instance, reported_by
 from mcparr.web.instances import KIND_GROUPS, KIND_LABELS, KindLabel, app_name
@@ -163,6 +164,7 @@ class StateBoard:
         clock: Callable[[], float] = time.monotonic,
         cache_seconds: float = CACHE_SECONDS,
         wait_seconds: float = WAIT_SECONDS,
+        tools: Callable[[], Tools] = Tools,
     ) -> None:
         self._instances = instances
         self._kinds = kinds
@@ -172,6 +174,8 @@ class StateBoard:
         self._clock = clock
         self._cache = cache_seconds
         self._wait = wait_seconds
+        # The tool allowlist, for the setup notes (#479).
+        self._tools = tools
         self._run: _Run | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
@@ -253,4 +257,10 @@ class StateBoard:
             "checked_at": run.finished_at,
             "instances": [row.view() for row in rows],
             "warnings": [w for row in rows for w in row.warnings()],
+            # Where an instance works but a tool cannot yet, for want of an option (#479): from the
+            # configuration alone, no request, and no state or warning of the app.
+            "setup": [
+                {"instance": g.instance, "tool": g.tool, "option": g.option, "message": g.message}
+                for g in setup_gaps(run.order, self._kinds, self._tools())
+            ],
         }

@@ -66,6 +66,7 @@ from mcparr.runtime import (
 )
 from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
+from mcparr.stop import GRACE_SECONDS, Server, StopGuard, watch_uvicorn
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
@@ -480,6 +481,7 @@ def web_state(
             kinds,
             service.state_context,
             masking=service.state_masking,
+            tools=lambda: service.runtime.config.tools,
         ),
     )
 
@@ -490,8 +492,11 @@ async def serve_http(
     kinds: Mapping[str, ServiceKind],
     env: Mapping[str, str],
     stop: anyio.Event | None = None,
+    guard: StopGuard | None = None,
 ) -> None:
-    """Run the server process until it is stopped by a signal or, in tests, by ``stop``."""
+    """Run the server process until it is stopped by a signal or, in tests, by ``stop``. ``guard``
+    limits the whole stop (#449): ``main`` gives the one that ends the process."""
+    guard = guard or StopGuard()
     before = fingerprint(data_dir / CONFIG_FILE)
     mask_early_records()
     runtime = _load(data_dir, kinds, env, first_start=True)
@@ -541,7 +546,7 @@ async def serve_http(
         warning = unreachable_warning(runtime)
         if warning is not None:
             log.warning(warning)
-        server = uvicorn.Server(
+        server = Server(
             uvicorn.Config(
                 app,
                 host=bind,
@@ -551,11 +556,14 @@ async def serve_http(
                 access_log=False,
                 proxy_headers=False,
                 server_header=False,
-            )
+                timeout_graceful_shutdown=int(GRACE_SECONDS),
+            ),
+            guard,
         )
 
         async def stop_on(event: anyio.Event) -> None:
             await event.wait()
+            guard.begin()
             server.should_exit = True
 
         log.info(
@@ -573,8 +581,13 @@ async def serve_http(
                 group.start_soon(_wait_for_admin, db, data_dir, health)
             if stop is not None:
                 group.start_soon(stop_on, stop)
-            await server.serve(sockets=[sock])
+            unwatch = watch_uvicorn(guard)
+            try:
+                await server.serve(sockets=[sock])
+            finally:
+                unwatch()
             group.cancel_scope.cancel()
+        guard.finish()
 
 
 def create_admin_command(
@@ -646,8 +659,15 @@ def main(
             return 0
         if args.command == "admin":
             return create_admin_command(data_dir, kinds, environment, args.username, prompt)
-        serve = serve_stdio if args.stdio else serve_http
-        anyio.run(functools.partial(serve, data_dir, kinds=kinds, env=environment))
+        if args.stdio:
+            anyio.run(functools.partial(serve_stdio, data_dir, kinds=kinds, env=environment))
+        else:
+            # The guard ends the process if its stop takes longer than Docker waits (#449).
+            guard = StopGuard(enforce=True)
+            guard.arm()
+            anyio.run(
+                functools.partial(serve_http, data_dir, kinds=kinds, env=environment, guard=guard)
+            )
     except (ConfigError, CredentialError, DatabaseError, ListenError) as error:
         sys.stderr.write(f"mcparr: {error}\n")
         return EXIT_CONFIG
