@@ -447,6 +447,8 @@ async def test_torrents_return_no_passkey_hash_path_or_comment() -> None:
 async def test_torrents_project_each_field() -> None:
     output, _ = await call(QBITTORRENT, "qbittorrent_torrents", listing(TORRENTS))
     first, second, third = output.model_dump()["items"]
+    # The goal is the new field (#453); every field there was is as it was.
+    assert first.pop("goal")["status"] == "not_checked"  # the fixture holds no limits
     assert first == {
         "name": "<<untrusted:qbittorrent.torrent.name>>Show.S01E02.1080p<</>>",
         "category": "<<untrusted:qbittorrent.torrent.category>>tv<</>>",
@@ -621,17 +623,20 @@ async def test_a_torrent_list_of_the_wrong_shape_is_an_error(answer: object) -> 
 # --- qbittorrent_categories ---------------------------------------------------------------------
 
 
-async def test_categories_are_names_only() -> None:
+async def test_categories_are_names_and_what_their_torrents_hold() -> None:
     output, _ = await call(
-        QBITTORRENT, "qbittorrent_categories", {"/api/v2/torrents/categories": CATEGORIES}
+        QBITTORRENT,
+        "qbittorrent_categories",
+        {"/api/v2/torrents/categories": CATEGORIES, INFO: TORRENTS},
     )
-    assert output.model_dump() == {
-        "instance": "main",
-        "categories": [
-            "<<untrusted:qbittorrent.category.name>>movies<</>>",
-            "<<untrusted:qbittorrent.category.name>>tv<</>>",
-        ],
-    }
+    dump = output.model_dump()
+    # The names are as they were; the usage is beside them (#453).
+    assert dump["categories"] == [
+        "<<untrusted:qbittorrent.category.name>>movies<</>>",
+        "<<untrusted:qbittorrent.category.name>>tv<</>>",
+    ]
+    assert dump["instance"] == "main"
+    assert dump["overall"]["total"]["torrents"] == 3
     assert "/data/" not in dumped(output)
     assert "savePath" not in dumped(output)
     assert output.text().startswith("qbittorrent main: 2 categories")
@@ -640,7 +645,11 @@ async def test_categories_are_names_only() -> None:
 @pytest.mark.parametrize("answer", [[], "tv", 3])
 async def test_categories_of_the_wrong_shape_are_an_error(answer: object) -> None:
     with pytest.raises(ToolError, match="expected shape"):
-        await call(QBITTORRENT, "qbittorrent_categories", {"/api/v2/torrents/categories": answer})
+        await call(
+            QBITTORRENT,
+            "qbittorrent_categories",
+            {"/api/v2/torrents/categories": answer, INFO: []},
+        )
 
 
 # --- the probe ----------------------------------------------------------------------------------
