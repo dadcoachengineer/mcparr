@@ -121,17 +121,21 @@ class ToolOutput(BaseModel):
         )
 
 
-def result_text(output: ToolOutput, structured: Mapping[str, Any]) -> str:
+def result_text(output: ToolOutput, structured: Mapping[str, Any], note: str | None = None) -> str:
     """The text block of a tool's result: the short text form, then ``structured`` as JSON.
 
-    ``structured`` is ``output`` as the server sends it as structured content. MCP (2025-06-18 and
-    later) says a tool that returns structured content should also return it serialized in a text
-    block, for clients that give the model only the text: with the short form alone, such a client
-    loses every field the form leaves out. Every value in it is already projected, redacted and
-    fenced, so the text block shows nothing the structured content does not.
+    ``structured`` is ``output`` as the server sends it as structured content. ``note`` is a line
+    after the short form: what was left out to keep the answer short, and how to ask for it.
+
+    MCP (2025-06-18 and later) says a tool that returns structured content should also return it
+    serialized in a text block, for clients that give the model only the text: with the short form
+    alone, such a client loses every field the form leaves out. Every value in it is already
+    projected, redacted and fenced, so the text block shows nothing the structured content does
+    not.
     """
     serialized = json.dumps(structured, ensure_ascii=False, separators=(",", ":"))
-    return f"{output.text()}\n\n{STRUCTURED_HEADING}\n{serialized}"
+    shown = output.text() if note is None else f"{output.text()}\n{note}"
+    return f"{shown}\n\n{STRUCTURED_HEADING}\n{serialized}"
 
 
 class ToolError(Exception):

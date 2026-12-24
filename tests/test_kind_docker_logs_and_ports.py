@@ -730,3 +730,14 @@ async def test_a_numbered_user_marker_is_found_as_redacted_and_never_by_its_hex(
         for needle in ("0123abcd", "^", "~"):
             none, _ = await logs(texts, {"contains": needle})
             assert none.lines == []
+
+
+async def test_at_the_most_lines_of_the_longest_text_the_answer_fits_a_client() -> None:
+    from mcparr.service import MAX_RESULT_BYTES, _answer_size
+
+    # 500 lines, each a long run of characters that JSON writes as six: the worst case for size.
+    texts = [("\u2603" * 400 + f" {i}") for i in range(600)]
+    output, _ = await logs(texts, {"lines": dk.MAX_LINES})
+    assert output.truncated
+    assert 0 < len(output.lines) < dk.MAX_LINES
+    assert _answer_size(output, output.model_dump(mode="json"), None) <= MAX_RESULT_BYTES

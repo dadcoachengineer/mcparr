@@ -1188,6 +1188,7 @@ class Play(ToolItem):
     user: str | None = Field(description="The user's name on the server")
     media_type: str | None = Field(description="video or audio, where the log says")
     item: Item | None = Field(description="What was played; null if the log does not name it")
+    index: int | None = Field(default=None, exclude=True)
 
 
 class History(MediaPage):
@@ -1208,6 +1209,19 @@ class History(MediaPage):
         "users by name (a user the server no longer has is not counted)"
     )
     items: list[Play]
+
+    def first(self, count: int) -> Self:
+        """Cut to ``count`` plays: the log is read on from the oldest entry left out, which is
+        the oldest of those cut and of those left out before (a play read twice is better than
+        one never read). A play that does not know its place gives no place to read on from."""
+        places = [p.index for p in self.items[count:]]
+        shorter = super().first(count)
+        if any(place is None for place in places):
+            return shorter.model_copy(update={"next_offset": None})
+        known = [place for place in places if place is not None]
+        if self.next_offset is not None:
+            known.append(self.next_offset)
+        return shorter.model_copy(update={"next_offset": min(known)})
 
     def text(self) -> str:
         lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} stops"]
@@ -1391,6 +1405,7 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
             user=text(d.kind, "play.user", names.get(s.user or ""), max_length=100),
             media_type=word(s.media_type, max_length=10),
             item=_item(d, items[s.item]) if s.item in items else None,
+            index=s.index,
         )
         for s in shown
     ]

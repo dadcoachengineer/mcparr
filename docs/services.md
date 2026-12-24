@@ -285,9 +285,18 @@ short summary (a count line and one line per item), then the line `The structure
 and the same structured content. Some clients give the model only the text block, so it carries
 every field (as the MCP specification recommends: 2025-06-18, Tools, Structured Content).
 
-A result's structured content is limited to 256 KiB of JSON. A list that would pass that is cut
-from the end to the most items that fit, with `returned` and `truncated` set, as when it reaches
-`limit`. Anything else over the limit is refused.
+An answer is limited to 40,000 characters, for the structured content and for the text block alike
+(#532). Claude Code saves a text result of more than 50,000 characters to a file that the assistant
+cannot open, and one of more than 25,000 tokens too (its documentation, "MCP output limits and
+warnings"); the other clients' limits are not documented, and the text block holds the content
+once more, so the limit leaves room. A list is cut from the end to the most items that fit, in one
+place for every tool, and the answer says so: `returned` and `truncated` are right, totals are the
+app's, and the text adds a line with how many were left out and how to ask for them: with
+`offset=N` where the tool pages by offset or gives `next_offset`, with a smaller `limit` where
+the app's cursor would lead past what was cut (Tracearr: the cursor of a page that was cut is not
+given, as it would skip rows), and else with the arguments that narrow it. A tool that does not name
+its list is cut at its largest list. The lines of a log, a report or a feed that a tool puts in one
+answer share 24 KiB. Anything else over the limit is refused.
 
 ## The rules behind it
 

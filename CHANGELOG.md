@@ -5,6 +5,18 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Every answer fits a client
+  ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
+  more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
+  large for a client, which put it in a file that the assistant could not open. An answer is now
+  at most 40,000 characters, measured on its text block and on its structured content (Claude Code
+  takes 50,000 characters of text and 25,000 tokens; its documentation names no limit for the
+  other clients). A list is cut from the end, for every tool in one place; `returned`, `truncated`
+  and the totals stay right, and the text says how many were left out and how to ask for them: with
+  `offset`, `next_offset`, a smaller `limit` (a Tracearr cursor of a cut page is not given, as it
+  would skip rows) or the arguments that narrow it. A tool that names no list is cut at its
+  largest. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB or more.
+  Nothing changes for an answer that fits.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the

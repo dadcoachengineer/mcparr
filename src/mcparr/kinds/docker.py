@@ -77,6 +77,7 @@ from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     BadArguments,
@@ -94,7 +95,7 @@ NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
 # What one page of log lines may take of the result (the rest is left out, and said to be).
-LOG_BUDGET: Final = 192 * 1024
+LOG_BUDGET: Final = fit.LINES_BUDGET
 # What of one log line is read; a line is shown to 500 characters.
 MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3

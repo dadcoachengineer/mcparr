@@ -81,6 +81,7 @@ from mcparr.kinds.servarr import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -102,7 +103,7 @@ MAX_SEASON: Final = 10_000
 EPISODE_LIMIT: Final = 100
 DEFAULT_EPISODES: Final = 50
 # What one page of episodes may take of the result (the rest is left out, and said to be).
-EPISODE_BUDGET: Final = 160 * 1024
+EPISODE_BUDGET: Final = fit.LINES_BUDGET
 # The episodes of one season that are read and sorted; a season has no more in practice.
 MAX_SEASON_EPISODES: Final = 20_000
 
