@@ -39,6 +39,31 @@ heading to the next, as the notes of that version's GitHub Release.
   reports none; a disk's size and percent are added only when the disk's path and free space
   (within 0.1 percent) both match the folder's, else its size is not known.
   The tools count goes up by two.
+- **MCParr stops within Docker's 10 seconds
+  ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
+  a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
+  killed it. Now an open request is cut off 3 seconds after the signal, a request to `/mcp` whose
+  body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
+  done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
+  line. The log export saves its place also for a batch a stop cut short.
+- **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
+  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
+  are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
+  a search, filters, Open all and Close all, a count of unsaved changes and a question before you
+  leave.
+  One Save writes both the `tools` and `masking` sections of `config.yaml`, or neither
+  (`PUT /api/v1/apps`; the two older routes still work). Masked and Shown are two buttons, a tool
+  that reads a file says so instead of "0 requests", and the label "own setting" is gone. `#/tools`
+  and `#/settings/masking` lead to the new page.
+- **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
+  `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
+  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
+  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
+  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
+  between them.
+- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
+  is closed, so `docs/services.md` lists what was read in its public documentation and what could
+  not be confirmed. With Jellyfin that makes 27 apps and 90 tools.
 - **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
   encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
   and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now

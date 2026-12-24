@@ -6,7 +6,7 @@
 
 MCParr connects your AI assistant to your self-hosted media stack. Ask why a show never showed up in
 Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, and tells you where
-things stalled. It's an open-source MCP server for 25 apps, from the arrs to Tdarr and Calibre-Web.
+things stalled. It's an open-source MCP server for 27 apps, from the arrs to Tdarr and Calibre-Web.
 
 **Read-only, for now.** MCParr only reads what your apps have already stored. It never makes an app
 search an indexer, contact a tracker, rescan a library or touch a download, so it's safe if you're
@@ -78,8 +78,8 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 are never shown again.
 
 MCParr hides every password, key and token that it stores from your assistant, and no setting shows
-one. At first it hides addresses, email addresses and user names as well. In Settings, Masking, you
-choose what each app may show.
+one. At first it hides addresses, email addresses and user names as well. On the Tools and Masking
+page, you choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 
@@ -147,7 +147,7 @@ and check every call your assistant made. These show example data.
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Tautulli, Tracearr, Kometa, Threadfin |
+| Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible |
 | Platform (optional) | Docker (through a read-only socket proxy), Uptime Kuma, Nginx Proxy Manager |
@@ -155,9 +155,9 @@ and check every call your assistant made. These show example data.
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
-Tools page shows each tool's requests.
+Tools and Masking page shows each tool's requests.
 
-MCParr has 74 tools across these 25 apps, and your assistant only sees the tools that are switched
+MCParr has 90 tools across these 27 apps, and your assistant only sees the tools that are switched
 on and have an enabled instance of their app. A fresh server with no apps connected offers just
 `stack_health` and `stack_find`, and each app's tools appear when you add and enable an instance
 of it. So an MCP directory that scans an unconfigured server, like Glama, lists 2 tools. The full
