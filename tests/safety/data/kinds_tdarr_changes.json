@@ -81,6 +81,36 @@
  },
  {
   "scenario": "keys",
+  "row": 75,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "keys",
+  "row": 76,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "keys",
+  "row": 77,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "keys",
   "row": 82,
   "now": [
    "<<untrusted:tdarr.report.error>>dsn: user:[REDACTED-EMAIL] failed<</>>",
@@ -158,6 +188,153 @@
    "<<untrusted:tdarr.report.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 96,
+  "now": [
+   "<<untrusted:tdarr.report.error>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>",
+   "<<untrusted:tdarr.report.error>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>Tdarr_Plugin_MC93_Migz1FFMPEG: File is not in the right container, will transcode<</>>",
+   "<<untrusted:tdarr.report.line>>Job Id: AbCdEfGh1  Worker[] started on Node[]<</>>",
+   "<<untrusted:tdarr.report.line>>Starting health check for {file}<</>>",
+   "<<untrusted:tdarr.report.line>>Transcode of \"{file}\" failed with code 1<</>>",
+   "<<untrusted:tdarr.report.line>>Running ffmpeg: ffmpeg -i \"{file}\" -map 0 -c copy \"out.mkv\"<</>>",
+   "<<untrusted:tdarr.report.line>>ffmpeg -y -i '{file}' -c:v libx265 -crf 22 out.mkv<</>>",
+   "<<untrusted:tdarr.report.line>>frame= 8206 fps=593 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A speed=94.3x<</>>",
+   "<<untrusted:tdarr.report.line>>[h264 @ 0x5581c4d2a100] error while decoding MB 12 34, bytestream -5<</>>",
+   "<<untrusted:tdarr.report.line>>[mov,mp4,m4a,3gp,3g2,mj2 @ 0x56304c8d0] moov atom not found<</>>",
+   "<<untrusted:tdarr.report.line>>{file}: Invalid data found when processing input<</>>",
+   "<<untrusted:tdarr.report.line>>Cli error: Conversion failed!<</>>",
+   "<<untrusted:tdarr.report.line>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "short",
+  "row": 4,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>Starting health check for [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 23,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>[REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv: Invalid data found when processing input<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 39,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>Copied output to [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 44,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>File [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv has been transcoded successfully<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 59,
+  "now": [
+   "<<untrusted:tdarr.report.error>>ERROR: failed to open [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>",
+   "<<untrusted:tdarr.report.error>>ERROR: failed to open [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>",
+   "<<untrusted:tdarr.report.line>>ERROR: failed to open [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 63,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>Worker quiet-bird (transcodegpu) stalled for 600 s; cancelling job for [REDACTED] Show/S02/[REDACTED].show.s02e05.1080p.web.h264-kogi.mkv<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 65,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>[REDACTED] scan requested for http://[REDACTED-IP]:32400/library/sections/1/refresh?X-[REDACTED]-Token=[REDACTED]<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 69,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>Library '[REDACTED]' schedule: slot Thur:23-00 is off; skipping<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 70,
+  "now": [
+   "",
+   "",
+   "<<untrusted:tdarr.report.line>>[REDACTED] Show S02E05 is already in the wanted codec<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 75,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "short",
+  "row": 76,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "short",
+  "row": 77,
+  "now": [
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.error>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
  },
  {
   "scenario": "short",
@@ -238,5 +415,62 @@
    "<<untrusted:tdarr.report.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 94,
+  "now": [
+   "<<untrusted:tdarr.report.error>>ffprobe: error reading header<</>>",
+   "<<untrusted:tdarr.report.error>>ffprobe: error reading header<</>>",
+   "<<untrusted:tdarr.report.line>>Health check<</>>",
+   "<<untrusted:tdarr.report.line>>ffprobe: error reading header<</>>",
+   "<<untrusted:tdarr.report.line>>user [REDACTED] on Library '[REDACTED]' ([REDACTED])<</>>"
+  ],
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 96,
+  "now": [
+   "<<untrusted:tdarr.report.error>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>",
+   "<<untrusted:tdarr.report.error>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>error: key [REDACTED]<</>>",
+   "<<untrusted:tdarr.report.line>>Tdarr_Plugin_MC93_Migz1FFMPEG: File is not in the right container, will transcode<</>>",
+   "<<untrusted:tdarr.report.line>>Job Id: AbCdEfGh1  Worker[] started on Node[]<</>>",
+   "<<untrusted:tdarr.report.line>>Starting health check for {file}<</>>",
+   "<<untrusted:tdarr.report.line>>Transcode of \"{file}\" failed with code 1<</>>",
+   "<<untrusted:tdarr.report.line>>Running ffmpeg: ffmpeg -i \"{file}\" -map 0 -c copy \"out.mkv\"<</>>",
+   "<<untrusted:tdarr.report.line>>ffmpeg -y -i '{file}' -c:v libx265 -crf 22 out.mkv<</>>",
+   "<<untrusted:tdarr.report.line>>frame= 8206 fps=593 q=-0.0 Lsize=N/A time=00:21:46.05 bitrate=N/A speed=94.3x<</>>",
+   "<<untrusted:tdarr.report.line>>[h264 @ 0x5581c4d2a100] error while decoding MB 12 34, bytestream -5<</>>",
+   "<<untrusted:tdarr.report.line>>[mov,mp4,m4a,3gp,3g2,mj2 @ 0x56304c8d0] moov atom not found<</>>",
+   "<<untrusted:tdarr.report.line>>{file}: Invalid data found when processing input<</>>",
+   "<<untrusted:tdarr.report.line>>Cli error: Conversion failed!<</>>",
+   "<<untrusted:tdarr.report.line>>Health check failed: ffmpeg exited with code 69 (Too many packets buffered for output stream 0:1)<</>>"
+  ],
+  "why": "a held key written as a percent, JSON or HTML escape, which main did not look for"
+ },
+ {
+  "scenario": "short",
+  "row": 117,
+  "now": "<<untrusted:tdarr.node.name>>[REDACTED] Transcoder<</>>",
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 119,
+  "now": "<<untrusted:tdarr.library.name>>[REDACTED]<</>>",
+  "why": "a held short password or user name, masked as a whole word in any case"
+ },
+ {
+  "scenario": "short",
+  "row": 121,
+  "now": "<<untrusted:tdarr.library.name>>[REDACTED] [REDACTED]<</>>",
+  "why": "a held short password or user name, masked as a whole word in any case"
  }
 ]

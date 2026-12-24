@@ -5,6 +5,20 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Tdarr masks its text with the shared masker:** report lines, error lines, file and node names,
+  and the names Tdarr stores are masked as one text before they are cut, folders are dropped or
+  lines are counted, so no cut can leave part of a held value. A held key written as a percent
+  escape, a JSON escape or an HTML reference, and a held short word (`plex`, `movies`) as a whole
+  word in any case, now show as `[REDACTED]`. A line where a masked value runs through a path
+  separator is hidden whole, and where it is the line that holds the error or the last progress
+  record, the error is `[REDACTED]` and no frame count is given, not those of an earlier line.
+  The error line is picked from the masked report, and a line is charged to the byte budget as
+  the most of what it costs shown, without the last step, and before masking, so a report never
+  gives more lines than before. A user name held only in a folder that a returned line drops is
+  now noted (#300), and one in a line MCParr did not read is not. The step, the setting and the
+  numbers of a call are laid over each line. On the 45 corpus lines that differ, 8 hide a key
+  written in an escape, 13 a held short word, and 24 are #357 and #364
+  ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **Docker masks on the shared masker:** a held value is hidden in the forms the masker reads
   (percent-encoded, JSON, HTML references, case, hidden characters, Base64) in container names,
   images, networks, mounts, health output and log lines, as it is in the moved services. Checked
@@ -87,9 +101,9 @@ heading to the next, as the notes of that version's GitHub Release.
   instance and client names Activity records, and a call's arguments in Activity are masked by the
   shared masker. A cut to 64 or 2,000 characters no longer splits a `[REDACTED]`. A held
   credential written as an HTML reference (`&#45;`) or in another case, which showed before, is
-  masked. The errors of Tdarr, Docker and autobrr stay as they were until those services move, but
-  for the place named in an invalid-arguments message, which no longer shows the front of a held
-  value. An error that is hidden whole keeps the tool's name
+  masked. The errors of autobrr stay as they were until it moves, but for the place named in an
+  invalid-arguments message, which no longer shows the front of a held value. An error that is
+  hidden whole keeps the tool's name
   ([#333](https://github.com/dadcoachengineer/mcparr/issues/333)).
 - **A held password, key or token written in Base64 is masked:** a value of 4 or more
   characters that a text holds as Base64 (standard or URL alphabet, with or without padding, at

@@ -44,7 +44,7 @@ CAPS = capabilities(KINDS)
 # Two kinds that follow the settings in this build, and one that does not.
 MOVED = sorted(name for name, caps in CAPS.items() if caps.on_masker)
 assert "qbittorrent" in MOVED
-UNMOVED = "tdarr"
+UNMOVED = "autobrr"
 assert not CAPS[UNMOVED].on_masker
 
 

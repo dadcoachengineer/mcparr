@@ -7,7 +7,7 @@
    each encoding of bar 2 never shows, in an error, a label, a client name or an Activity entry.
 3. Line breaks stay in an error. A cut (a label's 64 characters, Activity's 2,000) never splits a
    marker.
-4. Tdarr and autobrr keep their errors as they were (Docker moved: step 6).
+4. autobrr keeps its errors as they were (Tdarr and Docker moved: steps 5 and 6).
 5. What the assistant reads and what MCParr writes down are masked apart, each from the text as
    it came, so that a setting can reach the first and not the second (step 4).
 6. The cost: 1,500 calls with 5 held values take at most 1.5 times what main's take.
@@ -502,10 +502,10 @@ def test_main_split_a_marker_where_the_new_cut_does_not() -> None:
     assert main_service.held_label(held, text) == "w" * 60 + "[RED"
 
 
-# --- 4. Tdarr and autobrr keep their errors ---
+# --- 4. autobrr keeps its errors; Tdarr and Docker have moved ---
 
 
-@pytest.mark.parametrize("kind", ["tdarr", "autobrr"])
+@pytest.mark.parametrize("kind", ["autobrr"])
 @pytest.mark.parametrize("mode", MODES)
 def test_the_errors_of_the_kinds_not_yet_moved_are_main_s_byte_for_byte(
     kind: str, mode: str
@@ -521,10 +521,18 @@ def test_the_errors_of_the_kinds_not_yet_moved_are_main_s_byte_for_byte(
 def test_the_error_of_a_kind_that_has_moved_is_the_masker_s() -> None:
     held = service_corpus.held_for("none")
     text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
-    old = service._error_result(text, held, "tdarr").content[0]
+    old = service._error_result(text, held, "autobrr").content[0]
     new = service._error_result(text, held, "radarr").content[0]
     assert getattr(old, "text", None) == main_service.error_text(held, text)
     assert getattr(new, "text", None) != getattr(old, "text", None)
+
+
+def test_the_errors_and_validation_labels_of_tdarr_are_the_masker_s() -> None:
+    held = service_corpus.held_for("held")
+    text = "radarr_queue: radarr instance 'Bearer abcdef123!2001:db8::1': unreachable"
+    assert service._error_result(text, held, "tdarr") == service._error_result(text, held, "radarr")
+    error = _invalid("Bearer abcdef123!2001:db8::1")
+    assert service._validation_message(error, held).startswith("invalid arguments: ")
 
 
 class _Arguments(BaseModel):
@@ -568,7 +576,7 @@ def test_an_error_hidden_whole_keeps_the_masked_name_of_its_tool_and_a_cause_mcp
     assert shown("radarr", "timed out") == f"{REDACTED}_queue: timed out"
     # No tool given, or a kind not yet moved: main's answer, the marker alone.
     assert shown("radarr", None, tool=None) == REDACTED
-    assert shown("tdarr", "timed out") == REDACTED
+    assert shown("autobrr", "timed out") == REDACTED
     assert shown(None, None, tool=None) == REDACTED
 
 

@@ -55,12 +55,13 @@ part of a container's, an image's, a service's or a network's name in your stack
 there too, which makes `docker_container` results and log lines hard to read. Give each service
 account MCParr signs in with (Calibre-Web, qBittorrent, Nginx Proxy Manager) a user name used for nothing else, such as
 `mcparr-reader`. When MCParr finds an instance's user name in text it returns or logs, the
-instance gets a health warning that names it, never the value, until the next reload (#300). In a
-Tdarr report line or path, a user name, or a held value beside it, holding `/`, `\`, a quote, a
-bracket, a space or a JSON escape can be missed, or noted from a part left out, and so can one
-beside a held value that changes the line's structure. A name in a report line MCParr read and did
-not return (`tdarr_failed` returns a report's last error line, `tdarr_job` its last lines) gives
-the warning too.
+instance gets a health warning that names it, never the value, until the next reload (#300).
+A Tdarr report line or path is masked before it is cut or its folders are left out, so a name or a
+held value beside any character is found as in any other text. A name in any report line MCParr
+masks gives the warning: the lines it returns, and the lines it reads to find the error line and
+the progress record. That includes a name only in a folder that a returned line drops. A line it
+does not read gives none, as it reads from the end of a report and no further than it needs. A
+worker's file name gives it for a name in the part it shows, not for one in a folder it drops.
 
 ## Kinds of value a setting can show
 
@@ -149,10 +150,10 @@ A setting reaches the results and errors of the service's own tools. `stack_find
 whatever a service shows or hides in its own tools. The page says so.
 
 Only the services on the shared masker take a setting: Uptime Kuma, qBittorrent, Nginx Proxy
-Manager, Docker and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr, Recyclarr,
-Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit Manage).
-The others (Tdarr, autobrr) mask every kind as they always did, and an entry for them in
-`config.yaml` is ignored (a line in the application log says so) until they move.
+Manager, Docker, Tdarr and the 14 that moved in step 3 (Sonarr, Radarr, Prowlarr, Bazarr,
+Recyclarr, Plex, Tautulli, Seerr, Maintainerr, Kometa, ReadMeABook, Calibre-Web, OpenAudible, qBit
+Manage). The other (autobrr) masks every kind as it always did, and an entry for it in
+`config.yaml` is ignored (a line in the application log says so) until it moves.
 
 **What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
 ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks

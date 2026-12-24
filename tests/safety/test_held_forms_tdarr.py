@@ -1,7 +1,9 @@
 """Held values in Tdarr's names, report lines and job budgets (#134, #300).
 
 Split from ``test_held_forms.py``, so that the kind's move to the shared masker (#333) edits
-its own file. The cases are as they were."""
+its own file. Step 5 moved Tdarr: where a case pinned the old bound (a job compared with 0.4.1's
+forms, a line given whole to a fallback) it now pins what the masker shows, which hides the value
+and no more of the report than the line that holds it."""
 
 from __future__ import annotations
 
@@ -18,7 +20,6 @@ from mcparr.safety.redact import (
     holding,
     redact,
     scrub_held,
-    shows_other,
 )
 
 NFD_HELD = unicodedata.normalize("NFD", "\u00c5ngstr\u00f6m7")
@@ -46,18 +47,19 @@ def test_a_tdarr_report_line_never_grows_into_its_folders() -> None:
     budget = [10_000]
     with holding(HeldSecrets(["&knwP"])):
         error = tdarr._report_error(report)
-        job = tdarr._bounded_job_report(name, report, 5, budget)
+        job = tdarr._job_report(name, report, 5, budget)
     masked = f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"
+    # The line that holds the value is hidden whole, and so is the error it was: nothing of the
+    # path is left, and no earlier line stands in. The line after it holds nothing, and is shown
+    # with the frames it counts.
     assert error == f"<<untrusted:tdarr.report.error>>{REDACTED}<</>>"
-    assert job.lines == [masked]
-    assert job.error is None
-    assert job.frames is None
-    # Charged as the job with 0.4.1's forms alone would be, which is more than the line given.
-    before = [10_000]
-    with holding(HeldSecrets(["&knwP"]).as_before):
-        tdarr._bounded_job_report(name, report, 5, before)
-    assert budget == before
-    assert before[0] < 10_000 - len(json.dumps(masked)) - 2
+    assert job.lines == [masked, "<<untrusted:tdarr.report.line>>frame= 10 fps=5<</>>"]
+    assert job.error == f"<<untrusted:tdarr.report.error>>{REDACTED}<</>>"
+    assert job.frames == 10
+    for shown in (error, *job.lines):
+        assert not shown or not any(part in shown for part in ("jsmith", "Users", "knwP", "0026"))
+    # Charged what the line costs before it is masked, which is more than the line given.
+    assert budget[0] < 10_000 - sum(len(json.dumps(line)) + 2 for line in job.lines)
 
 
 def test_a_tdarr_job_error_alone_is_bounded_and_the_fallback_keeps_within_the_budget() -> None:
@@ -67,8 +69,8 @@ def test_a_tdarr_job_error_alone_is_bounded_and_the_fallback_keeps_within_the_bu
     name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
     budget = [5]
     with holding(HeldSecrets(["&knwP"])):
-        job = tdarr._bounded_job_report(name, report, 5, budget)
-    assert job.error is None
+        job = tdarr._job_report(name, report, 5, budget)
+    assert job.error == f"<<untrusted:tdarr.report.error>>{REDACTED}<</>>"
     assert job.lines == []
     assert budget == [5]
 
@@ -81,7 +83,7 @@ def test_a_succeeded_tdarr_job_s_lines_are_bounded() -> None:
     }
     name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
     with holding(HeldSecrets(["&knwP"])):
-        job = tdarr._bounded_job_report(name, report, 5, [10_000])
+        job = tdarr._job_report(name, report, 5, [10_000])
     assert job.error is None
     assert job.lines == [f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"]
 
@@ -94,9 +96,9 @@ def test_a_tdarr_job_given_leaves_no_more_budget_than_with_0_4_1_forms() -> None
     held = HeldSecrets(["&knwP"])
     budget, before = [10_000], [10_000]
     with holding(held):
-        tdarr._bounded_job_report(name, report, 5, budget)
+        tdarr._job_report(name, report, 5, budget)
     with holding(held.as_before):
-        tdarr._bounded_job_report(name, report, 5, before)
+        tdarr._job_report(name, report, 5, before)
     assert budget == before
 
 
@@ -105,7 +107,7 @@ def test_a_tdarr_job_report_with_nothing_more_shown_is_kept() -> None:
     name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
     budget = [10_000]
     with holding(HeldSecrets(["&knwP"])):
-        job = tdarr._bounded_job_report(name, report, 5, budget)
+        job = tdarr._job_report(name, report, 5, budget)
     assert job.frames == 10
     assert job.lines[0] == (
         f"<<untrusted:tdarr.report.line>>error: transcode of 'clip{REDACTED}.mkv' failed<</>>"
@@ -114,26 +116,26 @@ def test_a_tdarr_job_report_with_nothing_more_shown_is_kept() -> None:
 
 
 def test_tdarr_s_frame_count_is_not_taken_from_an_earlier_record_a_mark_left() -> None:
-    # 0.4.1 read 4 frames from the last record; the mark glued to the 4 ends that record, so
-    # the earlier one would be read instead (#134).
+    # The mark glued to the 4 ends that record, so the count is not read, nor the earlier one
+    # (#134).
     report = _report("frame= 77 fps=1\nframe= 4\\u0026abcdefgh2 fps=1\n")
     with holding(HeldSecrets(["&abcdefgh"])):
         assert tdarr._report_decoded(report) is None
-    with holding(HeldSecrets(["&abcdefgh"]).as_before):
-        decoded = tdarr._report_decoded(report)
-    assert decoded is not None
-    assert decoded.frames == 4
 
 
-def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_words() -> None:
-    # The whole text is masked, so the user name in it is not shown, and not noted (#300).
+def test_a_user_name_in_text_masked_whole_is_noted_as_the_masker_notes_one_it_hides() -> None:
+    # The redactor gives the whole text up, and the masker marks it whole too: the user name in
+    # it is not shown, and is noted where it is found, as in any text the masker reads (#300).
     text = "fakeuser01 x&" + "deadbeef" * 5 + NFD_HELD
     held = HeldSecrets(["\u00c5ngstr\u00f6m7", "fakeuser01"], watch=["fakeuser01"])
     with holding(held):
         assert redact(text) == REDACTED
         assert scrub_held(text) == HELD_MARK
-        assert tdarr._file_name("/x/" + text) == f"<<untrusted:tdarr.worker.file>>{REDACTED}<</>>"
-    assert held.seen == set()
+        # Each held value in it is taken out first, the rest is masked: no value is left.
+        assert tdarr._file_name("/x/" + text) == (
+            f"<<untrusted:tdarr.worker.file>>{REDACTED} {REDACTED}<</>>"
+        )
+    assert held.seen == {"fakeuser01"}
     held = HeldSecrets(["Fake&Key<1>", "fakeuser01"], watch=["fakeuser01"])
     # Main's bound hid this whole, so does the masker, and the name in it is not noted (#300).
     whole = {"q": "fakeuser01 Fake%2526Key%253C1%253E@example.com"}
@@ -150,28 +152,33 @@ def test_a_user_name_is_not_noted_in_text_masked_whole_and_is_in_text_masked_in_
     assert held.seen == {"fakeuser01"}
 
 
-def test_a_tdarr_kept_name_is_bounded_as_its_text_shows_it() -> None:
-    # The name is longer than a file's text: the cut after a short marker for a long form would
-    # reach a word 0.4.1's cut did not.
+def test_a_tdarr_kept_name_is_cut_after_it_is_masked() -> None:
+    # The name is longer than a file's text: the cut comes after the masking, so a short marker
+    # for a long form lets the cut reach further than the form's length, never into the form.
     form = quote(quote("&" * 20, safe=""), safe="")
     name = form + "".join(f" a{i % 10}@b.io" for i in range(14)) + " NEIGHBOR.mkv"
     held = HeldSecrets(["&" * 20])
     with holding(held):
-        shown = common.text("tdarr", "file", tdarr._stored_name("/m/" + name))
-    with holding(held.as_before):
-        before = common.text("tdarr", "file", tdarr._stored_name("/m/" + name))
-    assert before is not None
-    assert "NEIGHBOR" not in before
-    assert not shows_other(common.unfenced(shown), common.unfenced(before))
+        kept = tdarr._stored_name("/m/" + name)
+        shown = common.text("tdarr", "file", kept)
+    assert kept is not None
+    assert kept.startswith(HELD_MARK)
+    assert shown is not None
+    assert form[:9] not in shown
+    assert HELD_MARK not in shown
+    assert shown.startswith("<<untrusted:tdarr.file>>[REDACTED] ")
 
 
-def test_a_tdarr_job_fallback_line_is_charged_when_no_line_0_4_1_gave_fits() -> None:
+def test_a_tdarr_line_that_fits_the_budget_only_masked_is_not_given() -> None:
+    # The line is charged what it costs before it is masked: it does not fit a budget that its
+    # masked text would, so no job after it is given what masking frees.
     masked = f"<<untrusted:tdarr.report.line>>{REDACTED}<</>>"
     cost = len(json.dumps(masked)) + 2
     report = _report(f"error: transcode of '{KNWP_PATH}' failed\n")
     name = tdarr.ReportName(name="r", kind="transcode", job_id="j1", started=None)
     budget = [cost + 1]
     with holding(HeldSecrets(["&knwP"])):
-        job = tdarr._bounded_job_report(name, report, 5, budget)
-    assert job.lines == [masked]
-    assert budget == [1]
+        job = tdarr._job_report(name, report, 5, budget)
+    assert job.lines == []
+    assert job.lines_truncated
+    assert budget == [cost + 1]

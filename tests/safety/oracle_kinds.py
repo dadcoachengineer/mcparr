@@ -216,13 +216,21 @@ def functions(value: str, held: HeldSecrets | None) -> dict[str, Callable[[], st
         "docker.line": lambda: _docker(raw),
         "docker.health": lambda: str(docker._health_message(f"{value} {'y' * 4096}...")),
         "tdarr.decoded": lambda: repr(tdarr._report_decoded({"text": "\n".join(lines)})),
-        "tdarr.error": lambda: str(tdarr._error([f"error: {value}"])),
+        "tdarr.error": lambda: _tdarr_error(value),
         "tdarr.stored_name": lambda: str(tdarr._stored_name(value)),
         "tdarr.job": lambda: _job(value),
         "service.label": lambda: _held_label(guard, value),
         "service.activity": lambda: _activity_arguments(guard, {"a": value}),
         "service.error": lambda: _error_text(value, held),
     }
+
+
+def _tdarr_error(value: str) -> str:
+    """Tdarr's error line of a report, as main (which read a list of lines) or this checkout."""
+    old = getattr(tdarr, "_error", None)
+    if old is not None:
+        return str(old([f"error: {value}"]))
+    return str(tdarr._report_error({"text": f"error: {value}"}))
 
 
 def _docker(raw: bytes) -> str:
@@ -232,7 +240,9 @@ def _docker(raw: bytes) -> str:
 
 def _job(value: str) -> str:
     name = tdarr.ReportName(name="n", kind="transcode", job_id="1", started=None)
-    job = tdarr._bounded_job_report(name, {"text": value + "\nline two"}, 5, [100_000])
+    # Main's Tdarr bound its job; this one masks as it reads: the same call, two names.
+    make = getattr(tdarr, "_bounded_job_report", None) or tdarr._job_report
+    job = make(name, {"text": value + "\nline two"}, 5, [100_000])
     return json.dumps(job.lines)
 
 

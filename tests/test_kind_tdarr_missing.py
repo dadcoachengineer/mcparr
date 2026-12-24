@@ -1744,6 +1744,6 @@ async def test_tdarr_file_says_when_the_judged_check_was_held_up() -> None:
 def test_the_held_up_warning_is_found_anywhere_in_the_report(
     lines: list[str], expected: bool
 ) -> None:
-    decoded = td._decoded(lines)
+    decoded = td._report_decoded({"text": "\n".join(lines)})
     assert decoded is not None
     assert decoded.held_up is expected

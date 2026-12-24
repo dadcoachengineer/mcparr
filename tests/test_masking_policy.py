@@ -377,6 +377,7 @@ def test_every_shipped_kind_declares_values_and_no_credential() -> None:
         "plex", "tautulli", "seerr", "maintainerr", "kometa",
         "readmeabook", "calibreweb", "openaudible", "qbitmanage",
         "docker",  # moved: step 6
+        "tdarr",  # moved: step 5
     }  # fmt: skip
     assert {name for name, kind in KINDS.items() if not kind.values} == {
         "flaresolverr",
@@ -466,7 +467,9 @@ def test_defaults_are_the_descriptive_kinds_a_service_has() -> None:
     assert policy.shown_for("qbittorrent") == {V.TRACKER_NAME}
     assert policy.shown_for("kuma") == frozenset()
     assert policy.shown_for("plex") == {V.DISPLAY_NAME}  # moved to the shared masker (step 3)
-    assert policy.shown_for("tdarr") == frozenset()  # not on the shared masker yet
+    assert policy.shown_for("tdarr") == {V.FILE_PATH}  # moved to the shared masker (step 5)
+    assert policy.shown_for("docker") == {V.FILE_PATH}  # moved to the shared masker (step 6)
+    assert policy.shown_for("autobrr") == frozenset()  # not on the shared masker yet
     assert {V.FILE_PATH, V.TRACKER_NAME, V.DISPLAY_NAME} == DEFAULT_SHOWN
 
 

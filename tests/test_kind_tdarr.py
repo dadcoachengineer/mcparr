@@ -1336,6 +1336,11 @@ def names_answer(by_footprint: dict[str, object] = REPORT_NAMES) -> Any:
     return answer
 
 
+def reduced(line: str) -> str:
+    """What the tool shows of ``line`` as a report line."""
+    return "\n".join(td._lines({"text": line}))
+
+
 def failed_answers(**overrides: object) -> dict[str, object]:
     return {
         CRUD: LIBRARIES,
@@ -1841,7 +1846,7 @@ def test_a_held_value_split_by_a_hidden_character_is_not_kept_in_part_of_a_path(
         shown = td._file_name(path)
         stored = td._stored_name(path)
         kept = td._stored_path(path)
-        line = redact(td._reduced(f'copy "{path}" done'))
+        line = reduced(f'copy "{path}" done')
     assert shown is not None
     assert "Key0000wxyz" not in shown
     assert stored is not None
@@ -1850,18 +1855,30 @@ def test_a_held_value_split_by_a_hidden_character_is_not_kept_in_part_of_a_path(
     assert "Key0000wxyz" not in line
 
 
-def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
-    # #300: a watched user name is noted from what is kept, not from a folder, a kept path or
-    # a node's configuration left out.
+def test_a_user_name_only_in_a_left_out_part_of_a_kept_name_is_not_noted() -> None:
+    # #300: a name kept for a later call is noted from the part kept, not from a folder or a
+    # path that is never returned.
     held = HeldSecrets(["mediafake"], watch=["mediafake"])
     with holding(held):
-        assert td._file_name("/mnt/mediafake/Movies/x.mkv") is not None
         assert td._stored_name("/mnt/mediafake/Movies/x.mkv") == "x.mkv"
         assert td._stored_path("/mnt/mediafake/x.mkv") is None
-        assert "mediafake" not in td._reduced('copy "/mnt/mediafake/Movies/x.mkv" done')
     assert held.seen == set()
     with holding(held):
         assert td._stored_name("/mnt/Movies/mediafake.mkv") == HELD_MARK + ".mkv"
+    assert held.seen == {"mediafake"}
+
+
+def test_a_user_name_in_a_folder_of_a_shown_line_is_noted_and_in_one_of_a_name_is_not() -> None:
+    # Step 5 (#333): a line is masked whole before its folders are dropped, so a user name only in
+    # a folder is noted, as it is in any text the masker reads. A worker's file name takes its
+    # last part first, as before, and notes a name from that part alone (#300).
+    held = HeldSecrets(["mediafake"], watch=["mediafake"])
+    with holding(held):
+        assert td._file_name("/mnt/mediafake/Movies/x.mkv") == fenced("worker.file", "x.mkv")
+    assert held.seen == set()
+    held.seen.clear()
+    with holding(held):
+        assert "mediafake" not in reduced('copy "/mnt/mediafake/Movies/x.mkv" done')
     assert held.seen == {"mediafake"}
     held.seen.clear()
     with holding(held):
@@ -1871,7 +1888,7 @@ def test_a_user_name_only_in_a_left_out_part_is_not_noted() -> None:
     assert held.seen == {"mediafake"}
     held.seen.clear()
     with holding(held):
-        assert "mediafake" not in redact(td._reduced("user mediafake signed in"))
+        assert "mediafake" not in reduced("user mediafake signed in")
     assert held.seen == {"mediafake"}
 
 
@@ -1926,23 +1943,23 @@ def test_a_reduced_line_holding_a_user_name_with_a_separator_notes_it() -> None:
     # The reduction leaves the user name whole, so the line as written is what is noted.
     held = HeldSecrets(["fakedomain\\fakeuser"], watch=["fakedomain\\fakeuser"])
     with holding(held):
-        line = within(3, lambda: td._reduced("file /mnt/x/fakedomain\\fakeuser.mkv done"))
+        line = within(3, lambda: reduced("file /mnt/x/fakedomain\\fakeuser.mkv done"))
     assert "fakeuser" not in line
     assert held.seen == {"fakedomain\\fakeuser"}
 
 
 def test_a_user_name_past_a_line_s_cut_is_not_noted() -> None:
     held = HeldSecrets(["mediafake"], watch=["mediafake"])
-    # It starts at the cut, where the cut looks for a value that crosses it.
-    line = "x" * td.MAX_LINE_CHARS + "mediafake signed in"
+    # It starts past where the line is read, which is a held value's longest form past the cut.
+    line = "x" * (td.MAX_LINE_CHARS + 1000) + "mediafake signed in"
     with holding(held):
-        assert "mediafake" not in td._reduced(line)
+        assert "mediafake" not in reduced(line)
     assert held.seen == set()
 
 
-def test_a_user_name_in_a_folder_of_a_line_cut_across_a_held_value_is_not_noted() -> None:
-    # #331: the held value, split by a hidden character, crosses the line's cut, so the cut is
-    # checked against 0.4.1's; that check reads the whole line, folders too, and notes nothing.
+def test_a_user_name_in_a_folder_of_a_line_cut_across_a_held_value_is_noted() -> None:
+    # #331: the held value, split by a hidden character, crosses the line's cut. The line is masked
+    # whole, folders too, so the name in the folder is noted (step 5, #333).
     held = HeldSecrets(["mediafake", "fake-secret-0000"], watch=["mediafake"])
     line = ("Error in /mnt/mediafake/Movies/x.mkv failed " + "a " * 1100)[: td.MAX_LINE_CHARS - 4]
     report = {"text": "ok line\n" + line + "fake-sec\u180eret-0000 tail\n"}
@@ -1950,7 +1967,7 @@ def test_a_user_name_in_a_folder_of_a_line_cut_across_a_held_value_is_not_noted(
         error = td._report_error(report)
     assert error is not None
     assert "mediafake" not in error
-    assert held.seen == set()
+    assert held.seen == {"mediafake"}
 
 
 @pytest.mark.timing
@@ -2037,10 +2054,23 @@ async def test_a_hostile_report_is_reduced_in_linear_time(unit: str) -> None:
     # patterns took seconds for one such line.
     line = unit * (3_000 // len(unit))
     started = time.perf_counter()
-    lines = td._lines({"text": "\n".join([line] * td.MAX_SCANNED_LINES)})
+    reduced_lines = [td._left(line[: td.MAX_LINE_CHARS]) for _ in range(td.MAX_SCANNED_LINES)]
     assert time.perf_counter() - started < 10
-    assert len(lines) == td.MAX_SCANNED_LINES
-    assert all(len(x) <= td.MAX_LINE_CHARS for x in lines)
+    assert all(len(x) <= td.MAX_LINE_CHARS for x in reduced_lines)
+    # All 5,000 lines are read, and each tool masks only the lines it needs, in time that grows
+    # with them: the error, the frames and the last 500 lines.
+    report = {"text": "\n".join([line] * td.MAX_SCANNED_LINES)}
+    started = time.perf_counter()
+    assert len(td._Report(report)._raw) == td.MAX_SCANNED_LINES
+    td._report_error(report)
+    td._report_decoded(report)
+    done = td._job_report(
+        td.ReportName(name="r", kind="transcode", job_id="j", started=None), report, 500, [10**9]
+    )
+    assert time.perf_counter() - started < 10
+    assert all(
+        len(unfenced(x) or "") <= td.REPORT_LINE_LENGTH + len("…[truncated]") for x in done.lines
+    )
 
 
 # --- tdarr_job: decode totals (#118) -------------------------------------------------------------
@@ -2167,7 +2197,7 @@ async def test_the_decode_totals_are_in_the_text() -> None:
 def test_the_bounds_of_a_progress_record(
     line: str, frames: int | None, seconds: float | None
 ) -> None:
-    found = td._decoded([line])
+    found = td._report_decoded({"text": line})
     assert (found.frames if found else None, found.seconds if found else None) == (frames, seconds)
 
 
@@ -2183,9 +2213,9 @@ def test_the_bounds_of_a_progress_record(
     ],
 )
 def test_reading_the_totals_is_linear_in_a_hostile_report(line: str) -> None:
-    lines = td._lines({"text": "\n".join([line] * td.MAX_SCANNED_LINES)})
+    report = {"text": "\n".join([line] * td.MAX_SCANNED_LINES)}
     started = time.monotonic()
-    td._decoded(lines)
+    td._report_decoded(report)
     assert time.monotonic() - started < 2
 
 
@@ -2209,11 +2239,13 @@ def test_a_held_value_across_the_line_cut_leaves_no_part_of_it(split: int) -> No
     said = " x-api-key "
     path = "/media/" + "d/" * td.MAX_LINE_CHARS + "Ep.mkv"
     head = path[: td.MAX_LINE_CHARS - len(said) - split] + said
-    assert FAKE_KEY[:split] in td._reduced(head + FAKE_KEY)
+    # With nothing held the cut splits the key: the front of it is what the cut leaves.
+    assert FAKE_KEY[:split] in reduced(head + FAKE_KEY)
     with holding(HeldSecrets([FAKE_KEY])):
-        reduced = redact(td._reduced(head + FAKE_KEY))
-    assert reduced.endswith(f"x-api-key {REDACTED}")
-    assert FAKE_KEY[:3] not in reduced
+        shown = reduced(head + FAKE_KEY)
+    # The cut, made after the masking, may take the marker too.
+    assert shown.endswith(("x-api-key", f"x-api-key {REDACTED}"))
+    assert FAKE_KEY[:3] not in shown
 
 
 @pytest.mark.parametrize(

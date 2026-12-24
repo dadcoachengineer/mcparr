@@ -129,7 +129,7 @@ def answer(row: Row) -> Answer:
     if how in ("report", "job"):
         name = td.ReportName(name="r", kind="transcode", job_id="j1", started=None)
         report = {"text": value, "jobRecord": {"status": "Transcode error"}}
-        job = td._bounded_job_report(name, report, 50, [td.LINES_BUDGET])
+        job = td._job_report(name, report, 50, [td.LINES_BUDGET])
         return [str(td._report_error(report) or ""), str(job.error or ""), *job.lines]
     if how == "file":
         return td._file_name(value)
