@@ -8,15 +8,18 @@ reports build information and ``/health`` the results of the app's last health c
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Final
+import heapq
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
+from typing import Annotated, Any, Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
+    PagedInput,
     as_dict,
     as_list,
     choose_instance,
@@ -26,9 +29,11 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.rules import Scalar
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput
 
 MAX_STATUS_MESSAGES: Final = 5
+MAX_OFFSET: Final = 10_000
 
 
 class NoOptions(BaseModel):
@@ -120,3 +125,117 @@ def quality(value: object) -> str | None:
     if isinstance(value, dict) and isinstance(value.get("quality"), dict):
         return word(value["quality"].get("name"), max_length=60)
     return None
+
+
+# --- paging by offset, and reads that answer a whole list -----------------------------------------
+
+Offset = Annotated[
+    int,
+    Field(
+        ge=0,
+        le=MAX_OFFSET,
+        description=(
+            "Items to skip before the first one returned. To read the next page, pass the number "
+            "already read; stop when it reaches the total"
+        ),
+    ),
+]
+
+
+class OffsetInput(PagedInput):
+    offset: Offset = 0
+
+
+class SinceInput(OffsetInput):
+    """A list that can also start at a time: ``since`` is an ISO 8601 date or time."""
+
+    since: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Only events at or after this ISO 8601 date or time (UTC when it has no zone)",
+    )
+
+    @field_validator("since")
+    @classmethod
+    def _iso(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normal = when(value)
+        if normal is None:
+            raise ValueError("since: give an ISO 8601 date or time, such as 2026-12-01")
+        return normal
+
+
+def moment(value: object) -> datetime | None:
+    """A time a service reports, as a datetime in UTC, or None if it is not one."""
+    normal = when(value)
+    return None if normal is None else datetime.fromisoformat(normal)
+
+
+def shown_range(returned: int, offset: int) -> str:
+    """``""`` for a first page, else the place of the items in the list: `` (items 51 to 100)``."""
+    if offset == 0 or returned == 0:
+        return ""
+    return f" (items {offset + 1} to {offset + returned})"
+
+
+type Page = tuple[list[dict[str, Any]], int]
+
+
+async def read_window(
+    fetch: Callable[[int, int], Awaitable[Page]], offset: int, limit: int
+) -> Page:
+    """``limit`` records from ``offset`` of a list the app pages by page number and size, and its
+    total. ``fetch(page, size)`` returns one page (pages start at 1). An offset that is not a
+    multiple of ``limit`` takes the page it falls in and the next, so no request is larger than
+    ``limit`` and the pages read stay those the app itself cuts."""
+    index, skip = divmod(offset, limit)
+    items, total = await fetch(index + 1, limit)
+    if skip and len(items) >= limit and total > (index + 1) * limit:
+        more, total = await fetch(index + 2, limit)
+        items = [*items, *more]
+    return items[skip : skip + limit], total
+
+
+async def stream_list(
+    context: ToolContext,
+    instance: str,
+    rule: str,
+    on_element: Callable[[Any], None],
+    query: Mapping[str, Scalar],
+) -> None:
+    """Send ``rule`` with ``query``, whose answer is a JSON array, and pass each element to
+    ``on_element`` as it arrives, keeping none of them."""
+    client = context.client(instance)
+    try:
+        await client.send_each(rule, on_element, query=query)
+    finally:
+        await client.aclose()
+
+
+class Newest:
+    """The newest records of a list read in any order, by date and then id (the order the apps'
+    own history lists use: newest first), with a count of every record offered. It keeps at most
+    ``offset + limit`` records."""
+
+    def __init__(self, offset: int, limit: int) -> None:
+        self._size = offset + limit
+        self._offset = offset
+        self._limit = limit
+        self._heap: list[tuple[datetime, int, int, dict[str, Any]]] = []
+        self.count = 0
+
+    def add(self, date: datetime | None, identifier: object, record: dict[str, Any]) -> None:
+        self.count += 1
+        number = (
+            identifier if isinstance(identifier, int) and not isinstance(identifier, bool) else 0
+        )
+        entry = (date or datetime.min.replace(tzinfo=UTC), number, self.count, record)
+        if len(self._heap) < self._size:
+            heapq.heappush(self._heap, entry)
+        else:
+            heapq.heappushpop(self._heap, entry)
+
+    def window(self) -> list[dict[str, Any]]:
+        ordered = sorted(self._heap, reverse=True)
+        return [entry[3] for entry in ordered[self._offset : self._offset + self._limit]]
