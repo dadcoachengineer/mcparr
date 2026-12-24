@@ -205,7 +205,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 # --- lidarr_queue ---------------------------------------------------------------------------------
 
 
-class QueueInput(PagedInput):
+class QueueInput(OffsetInput):
+    narrows = ("artist_id", "album_id")
     artist_id: ArtistId | None = Field(
         default=None, description="Only downloads of this artist, by Lidarr's artist id"
     )
@@ -242,6 +243,7 @@ class Queue(Paged):
     known_total: int | None
     unknown_total: int | None
     items: list[QueueItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     note: str | None = Field(default=None, exclude_if=lambda value: value is None)
     unmatched: Unmatched | None = Field(
         default=None,
@@ -251,7 +253,10 @@ class Queue(Paged):
     )
 
     def text(self) -> str:
-        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        head = (
+            f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+            f"{shown_range(self.returned, self.offset)}"
+        )
         if self.unmatched is None and self.unknown_total is None:
             head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
         elif self.unmatched is None and self.unknown_total:
@@ -332,7 +337,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
             error=message(KIND, "queue.error", item.get("errorMessage")),
             messages=status_messages(KIND, item.get("statusMessages")),
         )
-        for item in items[: arguments.limit]
+        for item in items[arguments.offset : arguments.offset + arguments.limit]
     ]
     counted = total <= len(items) and not partial and keep is None
     unknown_total = sum(1 for item in items if _is_unknown(item)) if counted else None
@@ -340,7 +345,8 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected) or partial,
+        truncated=total > arguments.offset + len(projected) or partial,
+        offset=arguments.offset,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,

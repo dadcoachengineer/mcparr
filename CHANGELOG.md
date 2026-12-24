@@ -24,7 +24,9 @@ heading to the next, as the notes of that version's GitHub Release.
   tracker names, also one a text says without the " (Prowlarr)" that Prowlarr adds, and every
   read of queue or history rows declares them in one place. `sonarr_item`, `radarr_item` and
   `lidarr_item` say they have no play data. A health text that names an indexer shows it as the
-  app wrote it.
+  app wrote it. The queues are read on with `offset` and declare the arguments that narrow
+  them, so a long one leads to every row once. An episode list that is cut to fit names the
+  episodes not shown that have a queued download with a problem.
   Old answers are as they were, plus these fields.
 - **Every answer fits a client
   ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and

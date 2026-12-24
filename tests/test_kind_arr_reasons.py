@@ -743,3 +743,165 @@ def test_the_worst_queue_row_counts_a_failed_status_and_an_unavailable_client() 
     assert _trouble({"trackedDownloadState": "downloadClientUnavailable"}) == 0
     assert _trouble({"trackedDownloadStatus": "warning"}) == 1
     assert _trouble({"status": "downloading", "trackedDownloadState": "downloading"}) == 2
+
+
+# --- a long queue: the cut, the unreadable rows and the filter ---
+
+
+def serve_sonarr_queue(tmp_path: Any, mine: int, other: int, unreadable: int) -> Any:
+    """A Sonarr (4.x: it filters by series) with ``mine`` long queue rows of series 7 and ``other``
+    of series 8, and ``unreadable`` entries that are not rows in the answer for series 7."""
+    import httpx
+    import yaml
+
+    from mcparr.cli import tool_names
+    from mcparr.db import Database
+    from mcparr.health import Health
+    from mcparr.kinds import KINDS
+    from mcparr.runtime import load_runtime
+    from mcparr.service import McpService
+
+    def long_row(series: int, n: int) -> dict[str, Any]:
+        row = sonarr_row(series, 1000 * series + n)
+        row["title"] = f"{n:03d}" + "t" * 100
+        row["errorMessage"] = "e" * 400
+        row["statusMessages"] = [{"title": "x", "messages": ["m" * 400, "n" * 400]}]
+        return row
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v3/queue/status":
+            return httpx.Response(200, json={"unknownCount": 4})
+        if request.url.path != "/api/v3/queue":
+            return httpx.Response(404)
+        wanted = request.url.params.get("seriesIds")
+        series = [(7, mine), (8, other)] if wanted is None else [(7, mine)]
+        rows: list[Any] = [long_row(s, n) for s, count in series for n in range(count)]
+        total = len(rows)
+        rows.extend(["not a row"] * unreadable)
+        return httpx.Response(200, json={"totalRecords": total, "records": rows})
+
+    config = {
+        "instances": [
+            {
+                "kind": "sonarr",
+                "name": "shows",
+                "url": "http://192.0.2.10:8989",
+                "credential": {"api_key": {"env": "ARR_KEY"}},
+            }
+        ]
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": "fake-api-key-0000"},
+        create_credentials=True,
+    )
+    db = Database(tmp_path / "mcparr.db")
+    db.confirm_binding("env:ARR_KEY", "http://192.0.2.10:8989")
+    return McpService(
+        runtime=runtime,
+        kinds=KINDS,
+        db=db,
+        health=Health(),
+        transport=httpx.MockTransport(handler),
+    )
+
+
+async def ask_queue(service: Any, arguments: dict[str, Any]) -> Any:
+    import mcp_types as types
+    from mcp import Client
+
+    async with Client(
+        service.server, mode="legacy", client_info=types.Implementation(name="t", version="1")
+    ) as client:
+        return await client.call_tool("sonarr_queue", arguments)
+
+
+async def test_a_filter_unreadable_rows_and_a_cut_are_each_said_and_each_right(
+    tmp_path: Any,
+) -> None:
+    service = serve_sonarr_queue(tmp_path, mine=100, other=30, unreadable=3)
+    got = await ask_queue(service, {"series_id": 7, "limit": 100})
+    assert not got.is_error
+    data = got.structured_content
+    shown = len(data["items"])
+    assert 0 < shown < 100  # cut to fit a client
+    # The filter: the count is of series 7 only, not the 130 queued (or the 133 sent).
+    assert data["total"] == 100
+    # The cut: more than is shown, and said so.
+    assert (data["returned"], data["truncated"]) == (shown, True)
+    # The unreadable rows: counted once, and not part of the total.
+    assert data["left_out"] == 3
+    # What the filter takes away: told as the app counted it, with no counts of rows not read.
+    assert data["unmatched"]["count"] == 4
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
+    text = got.content[0].text
+    assert text.startswith("Left out: 3 rows of the app's answer could not be read")
+    assert f"{100 - shown} more items not shown" in text
+    assert f"Ask with offset={shown} to read on." in text
+    # Following the sentence reads every row of the series once, in order.
+    seen = [int(i["release"].split(">>")[1][:3]) for i in data["items"]]
+    while len(seen) < 100:
+        page = await ask_queue(service, {"series_id": 7, "limit": 100, "offset": len(seen)})
+        assert not page.is_error
+        more = [int(i["release"].split(">>")[1][:3]) for i in page.structured_content["items"]]
+        assert more[0] == len(seen)
+        seen.extend(more)
+    assert seen == list(range(100))
+
+
+async def test_a_queue_is_read_on_with_offset_and_its_limits_are_declared(tmp_path: Any) -> None:
+    for kind, name, narrows in (
+        (SONARR, "sonarr_queue", ("series_id", "episode_id", "season")),
+        (RADARR, "radarr_queue", ("movie_id",)),
+        (LIDARR, "lidarr_queue", ("artist_id", "album_id")),
+    ):
+        model = tool(kind, name).input_model
+        assert model.narrows == narrows
+        assert model.pages_by == "offset"
+        assert set(narrows) <= set(model.model_fields)
+    rows = [radarr_row(n) for n in range(1, 6)]
+    answers = {"/api/v3/queue": queue(rows)}
+    page, _ = await call(RADARR, "radarr_queue", answers, {"limit": 2, "offset": 2})
+    data = page.model_dump()
+    assert [i["movie_id"] for i in data["items"]] == [3, 4]
+    assert (data["total"], data["offset"], data["truncated"]) == (5, 2, True)
+    assert "(items 3 to 4)" in page.text()
+    last, _ = await call(RADARR, "radarr_queue", answers, {"limit": 2, "offset": 4})
+    assert (last.model_dump()["truncated"], last.model_dump()["returned"]) == (False, 1)
+    first, _ = await call(RADARR, "radarr_queue", answers, {"limit": 2})
+    assert "offset" not in first.model_dump()
+
+
+async def test_an_episode_with_a_problem_is_not_the_one_cut_without_a_word() -> None:
+    many = []
+    for n in range(1, 101):
+        one = episode(n, False)
+        one["title"] = "\u2603" * 250
+        many.append(one)
+    last = sonarr_row(7, 700 + 100, trackedDownloadStatus="warning")
+    fine = sonarr_row(7, 700 + 1, trackedDownloadStatus="ok", errorMessage=None)
+    answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": many,
+        "/api/v3/queue": queue([fine, last]),
+    }
+    output, _ = await call(
+        SONARR, "sonarr_item", answers, {"id": 7, "episodes": True, "limit": 100}
+    )
+    page = output.model_dump()["season_episodes"]
+    assert 0 < page["returned"] < 100
+    # The one that needs a look is among those not shown, and is named, with where to read on.
+    assert page["problems_not_shown"] == [800]
+    assert "episode ids 800" in page["queue_note"]
+    assert f"offset={page['returned']}" in page["queue_note"]
+    # The one that is fine and not shown is not named; and nothing is said when nothing is cut.
+    few, _ = await call(
+        SONARR,
+        "sonarr_item",
+        {**answers, "/api/v3/episode": many[:3]},
+        {"id": 7, "episodes": True},
+    )
+    assert "problems_not_shown" not in few.model_dump()["season_episodes"]

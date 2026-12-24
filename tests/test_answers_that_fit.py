@@ -237,7 +237,7 @@ def test_a_tool_with_filters_names_them_and_one_without_says_it_cannot() -> None
     assert got.note.endswith(
         "To get at them, narrow the question with `download`, `filter`, `category`, `past_goal`."
     )
-    spec = specs()["sonarr_queue"]
+    spec = specs()["prowlarr_indexers"]
     got = fit(
         too_big(spec.output_model, "items"),
         spec.input_model.model_construct(),

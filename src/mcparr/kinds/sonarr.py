@@ -222,7 +222,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 # --- sonarr_queue ---------------------------------------------------------------------------------
 
 
-class QueueInput(PagedInput):
+class QueueInput(OffsetInput):
+    narrows = ("series_id", "episode_id", "season")
     series_id: SeriesId | None = Field(
         default=None, description="Only downloads of this series, by Sonarr's series id"
     )
@@ -268,6 +269,7 @@ class Queue(Paged):
     known_total: int | None
     unknown_total: int | None
     items: list[QueueItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     note: str | None = Field(default=None, exclude_if=lambda value: value is None)
     unmatched: Unmatched | None = Field(
         default=None,
@@ -277,7 +279,10 @@ class Queue(Paged):
     )
 
     def text(self) -> str:
-        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        head = (
+            f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+            f"{shown_range(self.returned, self.offset)}"
+        )
         if self.unmatched is None and self.unknown_total is None:
             head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
         elif self.unmatched is None and self.unknown_total:
@@ -370,7 +375,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
             error=message(KIND, "queue.error", item.get("errorMessage")),
             messages=status_messages(KIND, item.get("statusMessages")),
         )
-        for item in items[: arguments.limit]
+        for item in items[arguments.offset : arguments.offset + arguments.limit]
     ]
     counted = total <= len(items) and not partial and keep is None
     unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
@@ -378,7 +383,8 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected) or partial,
+        truncated=total > arguments.offset + len(projected) or partial,
+        offset=arguments.offset,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
@@ -773,7 +779,14 @@ class SeasonEpisodes(ToolItem):
         default=None,
         exclude_if=lambda value: value is None,
         description="Why the queue fields of the episodes may be empty or incomplete, when the "
-        "queue could not be read or holds more rows than were read",
+        "queue could not be read or holds more rows than were read, or that episodes not shown "
+        "have a queued download with a problem",
+    )
+    problems_not_shown: list[int] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Episode ids (at most 20) of episodes not shown, to keep the answer short, "
+        "that have a queued download with an error or a warning: ask with `offset` for them",
     )
 
 
@@ -988,6 +1001,25 @@ async def _read_queue(
     return rows, total, None
 
 
+def _problems_not_shown(
+    rows: list[dict[str, Any]] | None, series_id: int, hidden: list[dict[str, Any]]
+) -> list[int]:
+    """The ids (at most 20) of the episodes cut from a page whose queued download has a problem:
+    an episode that needs a look is never the one that is dropped without a word."""
+    if rows is None or not hidden:
+        return []
+    cut = {whole(r.get("id")) for r in hidden}
+    found = {
+        episode
+        for row in rows
+        if whole(row.get("seriesId")) == series_id
+        and (episode := whole(row.get("episodeId"))) is not None
+        and episode in cut
+        and _trouble(row) < 2
+    }
+    return sorted(found)[:20]
+
+
 def _queued(
     series_id: int, shown: list[SeasonEpisode], rows: list[dict[str, Any]], total: int
 ) -> tuple[list[SeasonEpisode], str | None]:
@@ -1073,6 +1105,14 @@ async def _season_page(
         else (shown, queue_unread)
     )
     end = arguments.offset + len(shown)
+    problems = _problems_not_shown(queue_read, series_id, window[len(shown) :])
+    if problems:
+        said = (
+            f"{len(problems)} episodes not shown to keep the answer short have a queued download "
+            f"with an error or a warning (episode ids {', '.join(map(str, problems))}); "
+            f"ask with offset={end} to read on"
+        )
+        queue_note = f"{queue_note}. {said}" if queue_note else said
     return SeasonEpisodes(
         season=season,
         total=seen,
@@ -1082,6 +1122,7 @@ async def _season_page(
         next_offset=end if end < len(kept) and end <= MAX_OFFSET else None,
         items=shown,
         queue_note=queue_note,
+        problems_not_shown=problems,
     )
 
 
