@@ -120,6 +120,7 @@ from mcparr.safety.redact import (
     _shows_text,
     bounded,
     current_held,
+    cut_held,
     holding_for_log,
     holds_held,
     last_step_at,
@@ -1724,9 +1725,33 @@ def mask_for_log(text: str) -> str:
     gives during the call is only in the process's. With no call (the loop, a worker thread, a
     library's record), the process's own (see :func:`~mcparr.safety.redact.hold_for_process`);
     with none of either, the shapes alone.
-    Cut at :data:`LOG_MAX_LENGTH`, never through a marker."""
+    Cut at :data:`LOG_MAX_LENGTH`, never through a marker, and without the word the cut is in."""
     with holding_for_log():
         return _for_log(text)
+
+
+# The most characters a cut record loses for the word the cut is in.
+_LAST_WORD: Final = 4096
+# How much of a record that cannot be written as it is cut is tried a second time.
+_SHORTER: Final = LOG_MAX_LENGTH - 2 * _LAST_WORD
+
+
+def _without_last_word(shown: str) -> str:
+    """A cut record without the word its cut is in. A secret can be known by what follows it (the
+    quote that closes it, the ``@`` after a password), which the cut takes away, so what is left
+    of it would show. Of a longer word than :data:`_LAST_WORD` that many characters go, and a
+    marker is never split."""
+    first = max(0, len(shown) - _LAST_WORD)
+    at = len(shown)
+    while at > first and not shown[at - 1].isspace():
+        at -= 1
+    if at > first or at == 0:
+        return shown[:at]
+    for marker in MARKERS:
+        size = len(marker)
+        if (start := shown.find(marker, max(0, at - size + 1), at + size - 1)) >= 0:
+            return shown[:start]
+    return shown[:at]
 
 
 def _for_log(text: str) -> str:
@@ -1738,7 +1763,12 @@ def _for_log(text: str) -> str:
     with unstepped():
         masked, _ = masked_whole(text, True, found, log=True)
     if masked is None:
-        return REDACTED
+        if len(text) <= LOG_MAX_LENGTH:
+            return REDACTED
+        # What stands at the cut of a long record can be what no layout tells: a shorter part of
+        # it is masked by itself, cut where no held value and no word is.
+        shorter = _for_log(_without_last_word(cut_held(text, _SHORTER)))
+        return shorter if shorter == REDACTED else shorter + TRUNCATION_MARKER
     body, notice = _without_notice(masked)
     stepped, at, cut = last_step_at(body, LOG_MAX_LENGTH, MARKERS)
     shown = stepped[:at]
@@ -1754,4 +1784,6 @@ def _for_log(text: str) -> str:
         if (compared := _as_much_as_redact(text, shown, (main,))) is None:
             return REDACTED
         shown = compared
-    return shown + (TRUNCATION_MARKER if cut or notice else "")
+    if not cut and not notice:
+        return shown
+    return _without_last_word(shown) + TRUNCATION_MARKER
