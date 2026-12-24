@@ -154,3 +154,140 @@ def test_a_long_element_in_small_pieces_costs_time_in_proportion_to_its_length()
         len(read([document[at : at + 1] for at in range(0, 200_000)] + [document[200_000:]])) == 1
     )
     assert time.perf_counter() - started < 5
+
+
+# --- an array inside an object (``within``), as a JSON-RPC answer holds it
+
+ENVELOPE = (
+    b'{\n"version" : "1.1",\n"id" : 7,\n"meta" : {"a": [1, {"result": [9]}], "b": "]}"},\n'
+    b'"result" : [ {"a": "x]},[\\"y"} , 12, "s\\u00e9", [ ], { } ],\n"after" : [1, 2]\n}\n'
+)
+
+
+def test_the_array_of_a_member_is_read_at_every_split_and_the_rest_is_skipped() -> None:
+    expected = [{"a": 'x]},["y'}, 12, "sé", [], {}]
+    assert read([ENVELOPE], within="result") == expected
+    for at in range(len(ENVELOPE) + 1):
+        assert read([ENVELOPE[:at], ENVELOPE[at:]], within="result") == expected, at
+    assert read([ENVELOPE[i : i + 1] for i in range(len(ENVELOPE))], within="result") == expected
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        b"[1]",  # an array where an object stands
+        b"{}",  # no member of that name
+        b'{"version": "1.1"}',
+        b'{"error": {"code": 1, "message": "no"}}',
+        b'{"result": null}',  # not an array
+        b'{"result": {"a": 1}}',
+        b'{"result": [1], "result": [2]}',  # twice
+        b'{"result": [1]',  # ends early
+        b'{"result": [1,',
+        b'{"result": [1]} x',
+        b'{"result": [1]} {}',
+        b'{"result" [1]}',
+        b"{result: [1]}",
+        b'{"version": "1.1" "result": [1]}',
+        b'{"version": "1.1", }',
+    ],
+)
+def test_an_answer_that_is_not_an_object_with_one_array_of_that_name_is_refused(
+    document: bytes,
+) -> None:
+    with pytest.raises(NotAnArray):
+        read([document], within="result")
+
+
+def test_a_member_before_the_array_is_no_longer_than_an_element_may_be() -> None:
+    document = b'{"note": "' + b"x" * 200 + b'", "result": [1]}'
+    reader = ArrayReader(lambda _: None, max_element_chars=100, within="result")
+    with pytest.raises(NotAnArray):
+        reader.feed(document)
+
+
+def test_a_reader_without_within_still_refuses_an_object() -> None:
+    with pytest.raises(NotAnArray):
+        read([b'{"result": [1]}'])
+
+
+# What each wrong shape of an answer ends in: rows only where the array is the one member, else an
+# error at the end, and never a silent empty list. A string that holds `"result":[` is not a member.
+THE_RIGHT_ROWS = [
+    (b'{"note":"\\"result\\":[9,9]","result":[1]}', [1]),
+    (b'{"x":{"result":[9]},"result":[1]}', [1]),
+    (b'{"result":[]}', []),
+]
+NEVER_AN_EMPTY_LIST = [
+    b'{"version":"1.1","results":[1,2]}',
+    b'{"result":null,"result":[2]}',
+    b'{"result":null}',
+    b'{"result":{"a":1}}',
+    b'{"result":"x"}',
+    b'{"version":"1.1","error":{"code":1}}',
+    b'{"version":"1.1","result":[{"ID":1},{"ID"',
+    b'{"result":[',
+    b'{"version":"1.1","res',
+    b'{"note":"\\"result\\":[9,9]"}',
+    b'{"x":{"result":[9]}}',
+]
+
+
+def _read_in_pieces(document: bytes, size: int) -> list[Any]:
+    got: list[Any] = []
+    reader = ArrayReader(got.append, max_element_chars=1000, within="result")
+    for start in range(0, len(document), size):
+        reader.feed(document[start : start + size])
+    reader.close()
+    return got
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize(("document", "rows"), THE_RIGHT_ROWS)
+def test_a_string_or_a_nested_object_that_says_result_is_not_the_member(
+    document: bytes, rows: list[Any], size: int
+) -> None:
+    assert _read_in_pieces(document, size) == rows
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize("document", NEVER_AN_EMPTY_LIST)
+def test_a_wrong_member_a_null_an_error_or_a_cut_answer_is_an_error_not_an_empty_list(
+    document: bytes, size: int
+) -> None:
+    with pytest.raises(NotAnArray):
+        _read_in_pieces(document, size)
+
+
+def test_a_member_that_comes_twice_is_an_error_after_the_first_rows() -> None:
+    got: list[Any] = []
+    reader = ArrayReader(got.append, max_element_chars=1000, within="result")
+    with pytest.raises(NotAnArray):
+        reader.feed(b'{"result":[1],"result":[2]}')
+    assert got == [1]
+
+
+@pytest.mark.parametrize("size", [1, 5, 1000])
+def test_a_member_asked_to_be_kept_is_given_by_name_and_the_others_are_not(size: int) -> None:
+    document = b'{"version":"1.1","error":{"code":401,"name":"x"},"other":[7],"result":[1,2]}'
+    got: list[Any] = []
+    kept: dict[str, Any] = {}
+    reader = ArrayReader(
+        got.append, max_element_chars=1000, within="result", keep=("error",), kept=kept
+    )
+    for start in range(0, len(document), size):
+        reader.feed(document[start : start + size])
+    reader.close()
+    assert got == [1, 2]
+    assert kept == {"error": {"code": 401, "name": "x"}}
+
+
+def test_an_error_in_place_of_the_array_is_kept_and_the_answer_still_fails() -> None:
+    kept: dict[str, Any] = {}
+    reader = ArrayReader(
+        lambda element: None, max_element_chars=1000, within="result", keep=("error",), kept=kept
+    )
+    reader.feed(b'{"version":"1.1","error":{"code":7}}')
+    with pytest.raises(NotAnArray):
+        reader.close()
+    assert kept == {"error": {"code": 7}}

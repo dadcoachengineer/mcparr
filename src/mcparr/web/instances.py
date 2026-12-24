@@ -249,6 +249,7 @@ KIND_LABELS: Final[Mapping[str, KindLabel]] = {
     "autobrr": KindLabel("autobrr", "Downloads"),
     "flaresolverr": KindLabel("FlareSolverr", "Downloads"),
     "mousehole": KindLabel("MouseHole", "Downloads"),
+    "nzbget": KindLabel("NZBGet", "Downloads"),
     "threadfin": KindLabel("Threadfin", "Media", url_note=THREADFIN_URL_NOTE),
     "plex": KindLabel("Plex", "Media"),
     "jellyfin": KindLabel("Jellyfin", "Media"),
