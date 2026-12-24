@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import call
@@ -361,7 +363,10 @@ async def test_a_huge_reason_is_masked_in_time_that_grows_with_its_size() -> Non
         reason = "Node[" * (size // 5) + f"{KEY} /a/b/c "
         started = time.perf_counter()
         with holding(HeldSecrets([KEY])):
-            assert td._row_reason("transcode", {"transcodeErrorReason": reason}) is not None
+            assert (
+                td._row_reason("transcode", {"transcodeErrorReason": reason}, "Transcode error")[0]
+                is not None
+            )
         return time.perf_counter() - started
 
     assert timed(2_000_000) < 10
@@ -425,11 +430,12 @@ def test_the_scan_text_says_what_judged_and_this_call_count() -> None:
     first = found.text().splitlines()[0]
     assert first == (
         "main: 0 suspects of 0 files judged in all, 1 not judged; "
-        "this call read 1 report, scan complete"
+        "this call looked at 1 file, scan complete"
     )
     assert "(1 now)" not in first
     description = td.MissingVideo.model_fields["judged_now"].description or ""
     assert "not_judged" in description
+    assert "report" not in description.split("(")[0]
 
 
 async def test_a_reason_whose_path_a_held_value_splits_is_hidden_whole() -> None:
@@ -457,9 +463,15 @@ def test_a_held_value_across_the_cut_of_a_reduced_reason_leaves_no_part_of_it(sp
     said = " x-api-key "
     path = "/media/" + "d/" * td.MAX_LINE_CHARS + "Ep.mkv"
     head = path[: td.MAX_LINE_CHARS - len(said) - split] + said
-    assert KEY[:split] in (td._row_reason("transcode", {"transcodeErrorReason": head + KEY}) or "")
+    assert KEY[:split] in (
+        td._row_reason("transcode", {"transcodeErrorReason": head + KEY}, "Transcode error")[0]
+        or ""
+    )
     with holding(HeldSecrets([KEY])):
-        shown = td._row_reason("transcode", {"transcodeErrorReason": head + KEY}) or ""
+        shown = (
+            td._row_reason("transcode", {"transcodeErrorReason": head + KEY}, "Transcode error")[0]
+            or ""
+        )
     assert KEY[:3] not in shown
 
 
@@ -508,3 +520,208 @@ async def test_a_held_value_in_a_codec_line_is_hidden_in_the_detail() -> None:
     assert KEY not in detail
     assert "0x55d0" not in detail
     assert REDACTED in detail
+
+
+# --- a closing line says nothing (#442)
+
+FAILURES = [
+    "Conversion failed!",
+    "Unknown encoder 'x'",
+    "[h264 @ 0x55d1] error while decoding MB 1 2",
+]
+# The closing lines of ffmpeg 4.4 to 8.0 and HandBrake, from their sources (see _STATISTICS), the
+# counts of nothing, and a count that is an error as a closing line.
+CLOSING = [
+    "Input file #0: 0 frames decoded; 0 decode errors",
+    "  Input stream #0:0 (video): 9 packets read (5 bytes); 9 frames decoded; 0 decode errors",
+    "  Total: 100 packets (5000 bytes) demuxed",
+    "  Output stream #0:0 (video): 100 frames encoded (from 100 frames decoded); 100 packets muxed",
+    "video:1kB audio:2kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: 5.2%",
+    "video:1KiB audio:2KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: 5",
+    "frame=86907 fps=1039 q=-0.0 Lsize=N/A time=01:00:50.72 bitrate=N/A speed=43.7x",
+    "Exiting normally, received signal 2.",
+    "Encode done!",
+    "HandBrake has exited.",
+    "libhb: work result = 0",
+    "Finished work at: Thu Dec 24 10:00:00 2026",
+    "0 errors",
+    "0 decode errors",
+    "errors=0",
+    "Errors: 0",
+    "no errors",
+    "No decode errors",
+    "finished without errors",
+    "finished without any errors",
+    "0 fatal decode errors",
+    # A count above zero is still a closing line: a line above that says what failed beats it.
+    "Input file #0: 0 frames decoded; 3 decode errors",
+    "Input stream #0:0 (video): 5 packets read (1 bytes); 4 frames decoded; 10 decode errors",
+]
+
+
+@pytest.mark.parametrize("closing", CLOSING)
+@pytest.mark.parametrize("failure", FAILURES)
+async def test_a_closing_line_does_not_beat_the_line_that_says_what_failed(
+    failure: str, closing: str
+) -> None:
+    text = f"{failure}\n{closing}\n"
+    answers = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", failure)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "0 decode errors",
+        "0 errors",
+        "errors=0",
+        "no errors",
+        "without errors",
+        "0 frames decoded; 0 decode errors",
+        "0 fatal decode errors",
+    ],
+)
+async def test_a_count_of_nothing_is_no_error_even_when_it_is_all_there_is(line: str) -> None:
+    text = f"fine\n{line}\nfine"
+    answers = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "10 errors",
+        "errors=10",
+        "errors: 3",
+        "0 frames decoded; 3 decode errors",
+        "100 errors",
+        "20 failed",
+        "errors=0.5",
+        "no errors but 2 errors",
+    ],
+)
+async def test_a_count_above_zero_is_an_error_where_nothing_better_stands_above(line: str) -> None:
+    text = f"fine\n{line}\nfine"
+    answers = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "FFmpeg [-error-] detected when processing file",
+        '[2/3] tdarr-ffmpeg -stats -v error -i "x.mkv" -f null -',
+        "Check sections above",
+        'pluginCycleLogJSONString:{"outcome":"error"}',
+    ],
+)
+async def test_each_pointer_loses_to_a_reason_above_it(line: str) -> None:
+    text = f"Unknown encoder 'e'\n{line}"
+    answers = failed_answers(**{report_path("job-new"): report("job-new", text=text)})
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode", "limit": 1})
+    assert isinstance(output, td.Failed)
+    assert output.files[0].error == fenced("report.error", "Unknown encoder 'e'")
+
+
+@pytest.mark.timing
+def test_a_report_of_closing_lines_and_counts_is_searched_in_linear_time() -> None:
+    lines = ["0 0 0 0 0 0 0 0 no no no no errors " * 50] * td.MAX_SCANNED_LINES
+    started = time.perf_counter()
+    td._report_error({"text": "\n".join(lines)})
+    assert time.perf_counter() - started < 10
+
+
+# --- a codec line is a detail only where it names a reason
+
+
+async def test_a_codec_line_that_names_no_reason_is_no_detail() -> None:
+    text = "[h264 @ 0x55d1] a plain note\n[h264 @ 0x55d1] mmco: unref short failure\nError: boom"
+    answers = failed_answers(**{report_path("job-hc"): report("job-hc", text=text)})
+    jobs, _ = await call(TDARR, "tdarr_job", answers, {"footprint_id": "fp-broken"})
+    assert isinstance(jobs, td.Jobs)
+    assert jobs.jobs[0].error == fenced("report.error", "Error: boom")
+    assert jobs.jobs[0].detail is None
+
+
+# --- the row's reason and the report
+
+
+async def _failed_rows(transcode: list[dict[str, Any]], **overrides: object) -> td.Failed:
+    answers = failed_answers(
+        **{TABLES: tables_answer(transcode={"array": transcode}, health={"array": []})},
+        **overrides,
+    )
+    output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode"})
+    assert isinstance(output, td.Failed)
+    return output
+
+
+async def test_a_row_reason_that_only_points_elsewhere_loses_to_a_better_report_line() -> None:
+    output = await _failed_rows(
+        [row(transcodeErrorReason="Transcoding error encountered. Check sections above.")],
+        **{report_path("job-new"): report("job-new", text="Unknown encoder 'e'\n[-error-]")},
+    )
+    assert output.files[0].error == fenced("report.error", "Unknown encoder 'e'")
+
+
+async def test_a_row_reason_that_points_elsewhere_stays_when_the_report_has_nothing_better() -> (
+    None
+):
+    pointer = "Transcoding error encountered. Check sections above."
+    output = await _failed_rows(
+        [row(transcodeErrorReason=pointer)],
+        **{report_path("job-new"): report("job-new", text="[-error-]\n" + pointer)},
+    )
+    assert output.files[0].error == fenced("report.error", pointer)
+    assert output.reports_unavailable == 0
+
+
+async def test_a_row_reason_that_points_elsewhere_stays_when_its_report_cannot_be_read() -> None:
+    pointer = "Transcoding error encountered. Check sections above."
+    output = await _failed_rows(
+        [row(transcodeErrorReason=pointer)],
+        **{report_path("job-new"): lambda _: httpx.Response(500)},
+    )
+    assert output.files[0].error == fenced("report.error", pointer)
+    assert output.reports_unavailable == 0
+
+
+@pytest.mark.parametrize("status", ["Transcode cancelled", "Cancelled", "Success", "Not required"])
+async def test_a_row_reason_of_a_job_that_did_not_fail_is_not_the_error(status: str) -> None:
+    output = await _failed_rows(
+        [row(TranscodeDecisionMaker=status, transcodeErrorReason="Transcode command failed")],
+        **{report_path("job-new"): report("job-new", text="fine", status="Success")},
+    )
+    assert "Transcode command failed" not in (output.files[0].error or "")
+
+
+async def test_a_row_reason_of_an_errored_job_is_the_error() -> None:
+    output = await _failed_rows([row(transcodeErrorReason="Transcode command failed")])
+    assert output.files[0].error == fenced("report.error", "Transcode command failed")
+
+
+async def test_files_late_for_the_deadline_count_as_unread_only_without_a_row_reason() -> None:
+    rows = [
+        row(transcodeErrorReason="Transcode command failed (Encoder not available)"),
+        row(footprintId="fp-film-1", file="/media/films/Film.mkv", lastTranscodeDate=1765000100000),
+    ]
+    answers = failed_answers(
+        **{TABLES: tables_answer(transcode={"array": rows, "totalCount": 2}, health={"array": []})}
+    )
+    # Less time left than the margin: no report is read, and every file is late.
+    with anyio.move_on_after(td.REPORTS_MARGIN_SECONDS / 2) as deadline:
+        output, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode"})
+    assert not deadline.cancelled_caught
+    assert isinstance(output, td.Failed)
+    with_reason, without = output.files
+    assert with_reason.error == fenced(
+        "report.error", "Transcode command failed (Encoder not available)"
+    )
+    assert without.error is None
+    assert output.reports_unavailable == 1
