@@ -62,8 +62,8 @@ from mcparr.kinds.common import (
     get_json,
     marked,
     number,
+    plain_word,
     text,
-    use_masker,
     whole,
     word,
 )
@@ -74,7 +74,6 @@ from mcparr.safety.shown import declare, fixed
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "plex"
-use_masker(KIND)
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
 MAX_EXTERNAL_IDS: Final = 10
@@ -201,7 +200,8 @@ def _agent(value: object) -> str | None:
 
 
 def _guid(value: object) -> str | None:
-    return fixed(value if isinstance(value, str) and _GUID.fullmatch(value) else None)
+    """As Plex wrote it, to read the match from: what is shown is ``fixed()`` of it."""
+    return value if isinstance(value, str) and _GUID.fullmatch(value) else None
 
 
 type Match = Literal["matched", "unmatched"]
@@ -235,14 +235,14 @@ class Item(ToolItem):
 
 
 def _item(meta: Mapping[str, Any]) -> Item:
-    kind = word(meta.get("type"), max_length=20)
+    kind = plain_word(meta.get("type"), max_length=20)
     numbered = kind in ("episode", "track")
     show = meta.get("grandparentTitle") if numbered else None
     if kind in ("season", "album"):
         show = meta.get("parentTitle")
     return Item(
         rating_key=_id(meta.get("ratingKey")),
-        type=kind,
+        type=word(kind, max_length=20),
         title=text(KIND, "item.title", meta.get("title")),
         show=text(KIND, "item.show", show),
         season=_id(meta.get("parentIndex")) if numbered else _season(kind, meta),
@@ -539,7 +539,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
     return ItemDetail(
         instance=instance,
         item=_item(meta),
-        guid=guid,
+        guid=fixed(guid),
         match=_match(guid),
         agent=agent,
         external_ids=external[:MAX_EXTERNAL_IDS],

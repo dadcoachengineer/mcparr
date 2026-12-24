@@ -28,7 +28,6 @@ import re
 import sys
 from pathlib import Path
 
-from mcparr.kinds import common
 from mcparr.kinds.common import text
 from mcparr.safety.redact import HeldSecrets, holding
 
@@ -536,8 +535,6 @@ def changes(
 
 
 def main(arguments: list[str]) -> None:
-    if "--off" in arguments:
-        common._MASKER_KINDS.difference_update(KINDS)
     if "--write" in arguments:
         corpus = rows()
         snapshot = {

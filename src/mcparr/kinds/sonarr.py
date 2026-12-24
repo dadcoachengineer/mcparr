@@ -38,7 +38,6 @@ from mcparr.kinds.common import (
     read_each,
     records,
     text,
-    use_masker,
     when,
     whole,
     word,
@@ -66,7 +65,6 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "sonarr"
-use_masker(KIND)
 MAX_ITEMS: Final = 10
 
 
@@ -466,7 +464,7 @@ def _series(item: Mapping[str, Any]) -> Series:
         monitored=flag(item.get("monitored")),
         network=text(KIND, "series.network", item.get("network")),
         tvdb_id=whole(item.get("tvdbId")),
-        imdb_id=word(item.get("imdbId")),
+        imdb_id=word(item.get("imdbId"), identifier=True),
         seasons=whole(stats.get("seasonCount")),
         episodes=whole(stats.get("episodeCount")),
         episodes_with_files=whole(stats.get("episodeFileCount")),

@@ -85,9 +85,9 @@ from mcparr.kinds.common import (
     get_json,
     masked_plain,
     number,
+    plain_word,
     stepped_text,
     text,
-    use_masker,
     word,
 )
 from mcparr.masking_policy import ValueKind
@@ -109,7 +109,6 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tdarr"
-use_masker(KIND)
 
 
 @cache
@@ -1744,7 +1743,7 @@ async def _error_of(client: ServiceClient, footprint: str, check: Check) -> str 
     if not names:
         return None
     report = await _report(client, names[0].job_id)
-    outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
+    outcome = plain_word(_obj(report.get("jobRecord")).get("status"), max_length=60)
     if _no_error(outcome):
         return None
     return await anyio.to_thread.run_sync(_report_error, report)
@@ -1889,7 +1888,7 @@ def _job_report(
     before it is masked, or what it costs masked if that is more, so a job never leaves a later
     job more room than the text before masking would."""
     record = _obj(report.get("jobRecord"))
-    outcome = word(record.get("status"), max_length=60)
+    outcome = plain_word(record.get("status"), max_length=60)
     lines = _Report(report)
     lines.prepare(wanted)
     decoded = lines.decoded()
@@ -1907,7 +1906,7 @@ def _job_report(
     return JobReport(
         job_id=name.job_id,
         kind=word(name.kind),
-        outcome=outcome,
+        outcome=word(outcome, max_length=60),
         running=flag(report.get("isJobRunning")),
         started=_epoch(record.get("start")) or _iso(name.started),
         ended=_epoch(record.get("end")),
@@ -2293,7 +2292,7 @@ async def _judged(
             return name.job_id, None, Unjudged.UNREADABLE
         except ToolError:
             return name.job_id, None, Unjudged.UNREADABLE
-        outcome = word(_obj(report.get("jobRecord")).get("status"), max_length=60)
+        outcome = plain_word(_obj(report.get("jobRecord")).get("status"), max_length=60)
         if outcome is None or not _succeeded(outcome):
             continue
         decoded = await anyio.to_thread.run_sync(_report_decoded, report)

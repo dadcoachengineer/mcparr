@@ -39,7 +39,6 @@ from mcparr.kinds.common import (
     read_each,
     records,
     text,
-    use_masker,
     when,
     whole,
     word,
@@ -67,7 +66,6 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "radarr"
-use_masker(KIND)
 MAX_ITEMS: Final = 10
 
 SCHEMA: Final = schema(KIND)
@@ -322,7 +320,7 @@ def _movie(item: Mapping[str, Any]) -> Movie:
         available=flag(item.get("isAvailable")),
         studio=text(KIND, "movie.studio", item.get("studio")),
         tmdb_id=whole(item.get("tmdbId")),
-        imdb_id=word(item.get("imdbId")),
+        imdb_id=word(item.get("imdbId"), identifier=True),
         in_cinemas=when(item.get("inCinemas")),
         digital_release=when(item.get("digitalRelease")),
         physical_release=when(item.get("physicalRelease")),

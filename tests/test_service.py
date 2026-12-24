@@ -1187,7 +1187,7 @@ async def test_an_unknown_tool_name_is_masked_apart_for_the_error_and_for_the_re
     assert text == "no tool named 'tool-[REDACTED]-x' is offered"
 
 
-# --- the kinds not yet moved keep their errors, through a real call (#333) ---
+# --- the errors of a real call are the masker's (#333) ---
 
 SHAPE = "Bearer abcdef123!2001:db8::1"  # main shows ``[REDACTED]![REDACTED-IP]``, the masker less
 

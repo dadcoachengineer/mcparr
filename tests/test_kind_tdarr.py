@@ -2441,6 +2441,25 @@ async def test_a_job_that_succeeded_has_no_error(status: str | None, has_error: 
     assert (job.error is not None) is has_error
 
 
+async def test_a_job_is_judged_by_its_status_where_a_held_value_is_the_same_word() -> None:
+    text = '[2/3] tdarr-ffmpeg -stats -v error -i "x.mkv"\nDone'
+    answers = failed_answers()
+    answers[report_path("job-new")] = report("job-new", text=text, status="Transcode success")
+    arguments = {"footprint_id": "fp-show-2", "jobs": 1}
+    with holding(HeldSecrets(["success"])):
+        output, _ = await call(TDARR, "tdarr_job", answers, arguments)
+        failed, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode"})
+    assert isinstance(output, td.Jobs)
+    assert isinstance(failed, td.Failed)
+    [job] = output.jobs
+    assert (job.outcome, job.error) == ("Transcode [REDACTED]", None)
+    without, _ = await call(TDARR, "tdarr_failed", answers, {"check": "transcode"})
+    assert isinstance(without, td.Failed)
+    errors = [f.error for f in failed.files]
+    assert [e is None for e in errors] == [f.error is None for f in without.files]
+    assert None in errors
+
+
 def test_the_error_field_says_a_successful_job_has_none() -> None:
     description = td.JobReport.model_fields["error"].description or ""
     assert "null for a job whose outcome says it succeeded or is Not required" in description

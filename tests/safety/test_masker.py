@@ -32,8 +32,8 @@ import masking_corpus
 import pytest
 from time_limit import within
 
-from mcparr.kinds.common import text, unfenced
-from mcparr.safety.fence import TRUNCATION_MARKER, fence
+from mcparr.kinds.common import bounded_text, text, unfenced
+from mcparr.safety.fence import TRUNCATION_MARKER, fence, one_line
 from mcparr.safety.masker import (
     _JSON,
     _PERCENT,
@@ -64,6 +64,7 @@ from mcparr.safety.redact import (
     is_credential_name,
     redact,
     redact_strict,
+    redact_within,
     shows_other,
     written_forms,
 )
@@ -76,6 +77,16 @@ SNAPSHOT = json.loads(masking_corpus.SNAPSHOT.read_text(encoding="utf-8"))
 
 def name(value: str, declared: Declared | None) -> str | None:
     return text("kuma", "monitor.name", value, max_length=LIMIT, declared=declared)
+
+
+def main_name(value: str) -> str | None:
+    """The text as main gave it: the redactor alone, as one line, cut to the limit, and fenced."""
+
+    def make() -> str:
+        shown, cut = redact_within(one_line(value), LIMIT)
+        return fence("kuma", "monitor.name", shown, max_length=LIMIT, cut=cut)
+
+    return bounded_text("kuma", "monitor.name", make, LIMIT)
 
 
 def bare(fenced: str | None) -> str:
@@ -300,7 +311,7 @@ def test_a_watched_held_value_is_noted_unless_the_whole_text_is_masked(held: Hel
 def test_strict_mode_masks_the_words_where_redact_gives_older_output(
     value: str, older: str, masked: str
 ) -> None:
-    assert name(value, None) == fence("kuma", "monitor.name", older)
+    assert main_name(value) == fence("kuma", "monitor.name", older)
     assert redact_strict(value) is None
     assert name(value, Declared()) == fence("kuma", "monitor.name", masked)
 
@@ -854,7 +865,7 @@ def test_a_value_that_is_part_of_a_marker_never_matches_inside_one() -> None:
     declared = Declared(tuple(Literal(p, C) for p in parts))
     assert (
         name(plain, declared)
-        == name(plain, None)
+        == main_name(plain)
         == fence(
             "kuma",
             "monitor.name",
@@ -944,7 +955,7 @@ def test_differences_from_main_show_nothing_main_hid(held: HeldSecrets) -> None:
     declared = _declared_for_the_corpus()
     shown_other: dict[str, tuple[str | None, str | None]] = {}
     for value in _bar_4_texts():
-        main, now = name(value, None), name(value, declared)
+        main, now = main_name(value), name(value, declared)
         if now != main and shows_other(unfenced(now), unfenced(main)):
             shown_other[value] = (main, now)
     assert shown_other == {}
@@ -957,7 +968,7 @@ def test_a_listed_difference_shows_what_main_hid_but_no_held_value(
     value: str, values: tuple[str, ...]
 ) -> None:
     with holding(HeldSecrets(values)):
-        main, now = name(value, None), name(value, Declared())
+        main, now = main_name(value), name(value, Declared())
     assert main == fence("kuma", "monitor.name", REDACTED)
     assert shows_other(unfenced(now), unfenced(main))
     assert [f for v in values for f in written_forms(v) if f in unfenced(now)] == []

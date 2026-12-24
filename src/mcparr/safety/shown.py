@@ -63,6 +63,7 @@ from mcparr.safety.masker import (
     Span,
     _laid,
     held_masker,
+    mask_held,
 )
 from mcparr.safety.rare_forms import replaced
 from mcparr.safety.redact import (
@@ -274,9 +275,13 @@ def checked_for(held: HeldSecrets) -> HeldSecrets:
 def fixed(value: str | None, *, service: str | None = None) -> str | None:
     """``value``, a field an app fills from a fixed list (an agent, a guid, a quality profile, a
     time), or None where it has the shape of an address and the setting for the service does not
-    show addresses: such a field is not text, so no pass reads it, and it must not carry one."""
+    show addresses: such a field is not text, so no pass reads it, and it must not carry one.
+    It is text from outside all the same: a held credential in it is masked, in any case."""
     try:
-        if value is None or current_setting(service).address:
+        if value is None:
+            return value
+        value = mask_held(value)
+        if current_setting(service).address:
             return value
         if _IPV4.sub(_ipv4, value) != value or _IPV6.sub(_ipv6, value) != value:
             return None

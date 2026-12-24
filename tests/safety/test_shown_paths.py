@@ -10,14 +10,12 @@ from __future__ import annotations
 
 import pytest
 
-from mcparr.kinds.common import use_masker
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
 from mcparr.safety import shown
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import HeldSecrets, holding
 
-use_masker("plex")
 OFFERED = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK, V.FILE_PATH, V.TRACKER_NAME})
 # Every kind but file paths is shown, so the setting masks them.
 MASKS_PATHS = MaskPolicy({"plex": OFFERED - {V.FILE_PATH}}, {"plex": OFFERED})

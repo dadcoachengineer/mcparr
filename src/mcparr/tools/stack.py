@@ -25,7 +25,8 @@ from mcparr.outbound.client import (
     ServiceError,
 )
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.safety.redact import redact
+from mcparr.safety.masker import mask_text
+from mcparr.safety.redact import REDACTED
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -248,7 +249,7 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         messages = [
             Message(
                 severity="error" if m.severity == "error" else "warning",
-                message=redact(m.message),
+                message=mask_text(m.message, lines=True) or REDACTED,
             )
             for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
         ]

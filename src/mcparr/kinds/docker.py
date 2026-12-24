@@ -59,7 +59,6 @@ from mcparr.kinds.common import (
     redacted,
     text,
     unfenced,
-    use_masker,
     when,
     whole,
     word,
@@ -73,7 +72,6 @@ from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "docker"
-use_masker(KIND)
 # A container name as Docker accepts it (``[a-zA-Z0-9][a-zA-Z0-9_.-]+``), or a hexadecimal id.
 NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200

@@ -34,7 +34,6 @@ from mcparr.credentials import new_mcp_token, open_credential_file, save_credent
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
-from mcparr.kinds import common
 from mcparr.masking_policy import capabilities
 from mcparr.runtime import load_runtime
 from mcparr.safety import markers
@@ -126,11 +125,6 @@ class Lab:
         """What the assistant reads: the result's text and structured content, joined."""
         result = await ms.call(self.service, case)
         return json.dumps(result.structured_content) + "\n" + ms.text_of(result)
-
-
-@pytest.fixture(autouse=True)
-def _fake_kind_on_the_masker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", {*common._MASKER_KINDS, ms.KIND})
 
 
 @pytest.fixture

@@ -21,7 +21,6 @@ import importlib
 import json
 import os
 import pkgutil
-import re
 import subprocess
 import sys
 from collections import Counter
@@ -34,7 +33,7 @@ import pytest
 from kind_harness import call, dumped
 
 from mcparr import kinds, tools
-from mcparr.kinds import bazarr, common, prowlarr, radarr, recyclarr, servarr, sonarr
+from mcparr.kinds import bazarr, prowlarr, radarr, recyclarr, servarr, sonarr
 from mcparr.kinds.bazarr import BAZARR
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.radarr import RADARR
@@ -178,17 +177,6 @@ def test_a_short_password_is_hidden_in_any_case_and_inside_a_word() -> None:
 # --- 2. with the switch off, the group is main --------------------------------------------------
 
 
-def test_with_the_switch_off_the_group_returns_main_s_lines(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(common, "_MASKER_KINDS", set())
-    assert masking_arr.everything(ROWS) == MAIN
-
-
-def test_the_switch_is_on_for_each_service_of_the_group() -> None:
-    assert set(masking_arr.KINDS) <= common._MASKER_KINDS
-
-
 # --- 3. the switch reaches each tool ------------------------------------------------------------
 
 # A held key written as HTML references: main shows it, the masker hides it (bar 2).
@@ -327,15 +315,6 @@ async def test_recyclarr_masks_a_held_key_in_its_instance_names_and_problems(
 
 
 # --- 4. the group's modules do not mask on their own --------------------------------------------
-
-
-@pytest.mark.parametrize("kind", masking_arr.KINDS)
-def test_a_module_of_the_group_has_no_masking_or_fencing_of_its_own(kind: str) -> None:
-    source = (Path(masking_arr.HERE).parent / "src" / "mcparr" / "kinds" / f"{kind}.py").read_text(
-        encoding="utf-8"
-    )
-    assert re.search(r"\b(redact|fence|one_line|mask|mask_text|redacted)\(", source) is None
-    assert f"use_masker({kind.upper()})" in source or "use_masker(KIND)" in source
 
 
 # --- 5. every text call is in the corpus, and what is left alone is left alone on purpose --------

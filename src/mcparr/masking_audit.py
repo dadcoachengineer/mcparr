@@ -6,9 +6,9 @@ a value or any text from ``config.yaml``: service and kind names are MCParr's ow
 one of the fixed codes below.
 
 What the log compares is the *effective* policy, the one the masker uses, with the policy last
-logged (``masking_snapshot``). So an entry that has no effect (a service not yet on the masker, a
-kind it lacks) is not a change. It is logged when a later release moves the service and the entry
-starts to have an effect (note ``moved``).
+logged (``masking_snapshot``). So an entry that has no effect (a kind the service lacks, an
+unknown service) is not a change. It is logged when a later release gives the service that kind
+and the entry starts to have an effect (note ``moved``).
 
 A hand edit has no author MCParr can know. The row says ``file``, with no name, and the time MCParr
 noticed it. A change found when a process starts, made while MCParr was off, has the note

@@ -1,8 +1,9 @@
 """autobrr's code as it was before it moved to the shared masker (#333, step 7): kept to compare
 with, as ``main_service`` is. This is ``src/mcparr/kinds/autobrr.py`` at 0d394f6 (0.4.1's passes and
 the 0.4.1 bound), but for the kind's name, so that its text does not take the shared masker's path
-(``use_masker`` names a kind). The tests call its ``_networks``, ``_releases`` and ``_filter``, and
-its error code is the yardstick for what the moved kind must still hide, and for what it costs.
+(its ``text()`` and ``message()`` below are the redactor's path, as common.py had it). The
+tests call its ``_networks``, ``_releases`` and ``_filter``, and its error code is the
+yardstick for what the moved kind must still hide, and for what it costs.
 
 autobrr (PRD sections 4 and 5): IRC health, filters, and what happened to each release.
 
@@ -52,13 +53,12 @@ from mcparr.kinds.common import (
     PagedInput,
     as_dict,
     as_list,
+    bounded_text,
     choose_instance,
     flag,
     get_json,
-    message,
     number,
     read,
-    text,
     when,
     whole,
     word,
@@ -82,6 +82,7 @@ from mcparr.safety.redact import (
     marked,
     redact,
     redact_as_before,
+    redact_within,
     scrub_held,
     shows_more,
     shows_other,
@@ -89,6 +90,25 @@ from mcparr.safety.redact import (
     value_forms,
 )
 from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
+
+
+def text(
+    service: str, field: str, value: object, *, max_length: int = 300, **_: object
+) -> str | None:
+    """``common.text()`` as it was before the masker was the default: the redactor alone."""
+    if not isinstance(value, str) or value == "":
+        return None
+
+    def make() -> str:
+        shown, cut = redact_within(one_line(value), max_length)
+        return fence(service, field, shown, max_length=max_length, cut=cut)
+
+    return bounded_text(service, field, make, max_length)
+
+
+def message(service: str, field: str, value: object) -> str | None:
+    return text(service, field, value, max_length=MESSAGE_LENGTH)
+
 
 KIND: Final = "autobrr_main"
 MAX_ERRORS: Final = 5

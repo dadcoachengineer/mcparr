@@ -265,7 +265,7 @@ Each must be proven by a test.
   a part of one (#167), at a cut too (#134). A result that is no longer valid once cleaned is not
   returned.
   Errors carry the service, instance and HTTP status, never the URL.
-  **Numbered markers (#333).** In a result or an error sent over HTTP by a kind on the shared masker,
+  **Numbered markers (#333).** In a result or an error sent over HTTP,
   an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
   `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
   `[REDACTED-NAME-1]`: one number for each value, the same in the structured

@@ -11,14 +11,12 @@ from typing import Any
 
 import pytest
 
-from mcparr.kinds.common import use_masker
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
 from mcparr.safety import shown
 from mcparr.safety.masker import mask_text
 from mcparr.safety.redact import HeldSecrets, holding
 
-use_masker("plex")
 OFFERED = frozenset({V.ADDRESS, V.EMAIL, V.USER_NAME, V.IRC_NICK, V.FILE_PATH, V.TRACKER_NAME})
 GOOD = MaskPolicy({"plex": OFFERED - {V.FILE_PATH}}, {"plex": OFFERED})
 TEXT = "read /mnt/My Movies/Film (2021)/Film.mkv for 192.0.2.7 and me@example.com"

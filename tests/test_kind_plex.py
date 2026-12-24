@@ -15,6 +15,7 @@ from mcparr.kinds import plex as px
 from mcparr.kinds.plex import PLEX, REQUESTS
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -385,6 +386,29 @@ async def test_libraries_are_projected_without_paths() -> None:
     assert output.more_libraries is False
 
 
+@pytest.mark.parametrize(
+    ("held", "scanner", "agent"),
+    [
+        # A value the app reports from a fixed list is text from outside: a held word in it is
+        # masked, in any case, as in any text (#333).
+        ("plex", "[REDACTED] Movie", "tv.[REDACTED].agents.movie"),
+        ("PLEX", "[REDACTED] Movie", "tv.[REDACTED].agents.movie"),
+        ("movie", "Plex [REDACTED]", "tv.plex.agents.[REDACTED]"),
+        ("zzzz", "Plex Movie", "tv.plex.agents.movie"),
+    ],
+)
+async def test_a_held_word_in_a_value_from_a_fixed_list_is_masked(
+    held: str, scanner: str, agent: str
+) -> None:
+    with holding(HeldSecrets([held])):
+        output, _ = await call(PLEX, "plex_libraries", answers(), instances=("Plex",))
+    assert isinstance(output, px.Libraries)
+    movies = output.libraries[0]
+    assert (movies.scanner, movies.agent) == (scanner, agent)
+    # The instance's name is MCParr's own, from its configuration: it is kept.
+    assert output.instance == "Plex"
+
+
 async def test_libraries_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(px, "MAX_LIBRARIES", 1)
     output, _ = await call(PLEX, "plex_libraries", answers())
@@ -461,6 +485,20 @@ async def test_recent_arguments_are_closed(arguments: dict[str, Any]) -> None:
 
 
 # --- plex_item -----------------------------------------------------------------------------------
+
+
+async def test_a_match_is_read_from_the_guid_as_plex_wrote_it() -> None:
+    with holding(HeldSecrets(["plex"])):
+        output, _ = await call(PLEX, "plex_item", answers(), {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert output.guid == "[REDACTED]://episode/5d9c0874ffd9ef001e99607a"
+    assert output.match == "matched"
+    # With an address in it, the guid is not shown.
+    meta = {**EPISODE, "guid": "plex://192.0.2.5/x", "librarySectionID": None}
+    given = answers(**{"/library/metadata/4348": container(Metadata=[meta])})
+    output, _ = await call(PLEX, "plex_item", given, {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert (output.guid, output.match) == (None, "matched")
 
 
 async def test_an_item_with_its_guids_and_its_sections_agent() -> None:

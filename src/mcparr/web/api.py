@@ -60,7 +60,8 @@ from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import KindMasking, capabilities, resolve
 from mcparr.safety.markers import Table
-from mcparr.safety.redact import holding_also, redact
+from mcparr.safety.masker import mask_for_log
+from mcparr.safety.redact import holding_also
 from mcparr.web import auth
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -1092,7 +1093,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             )
             # The same short reason the interface shows (a status or a cause), never a URL or
             # credential.
-            reason = f" ({redact(result.detail)})" if result.detail else ""
+            reason = f" ({mask_for_log(result.detail)})" if result.detail else ""
             _log.info("instance %s tested: %s%s", plan.instance.name, result.state, reason)
     finally:
         state.test_slots.release()
