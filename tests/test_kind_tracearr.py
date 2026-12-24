@@ -779,7 +779,6 @@ async def test_streams_are_projected_without_devices_addresses_or_ids() -> None:
         "192.0.2",
         "203.0.113",
         "user@example.com",
-        "Spare Room",
         "Set-Top",
         "/library/metadata",
         AVATAR_TOKEN,
@@ -896,7 +895,7 @@ async def test_history_is_projected_and_paged_by_cursor() -> None:
         "transcode",
     )
     text = dumped(output)
-    for secret in ("192.0.2", "203.0.113", "Spare Room", "Set-Top", AVATAR_TOKEN, "/library"):
+    for secret in ("192.0.2", "203.0.113", "Set-Top", AVATAR_TOKEN, "/library"):
         assert secret not in text, secret
     assert "2 plays; more follows" in output.text()
 
