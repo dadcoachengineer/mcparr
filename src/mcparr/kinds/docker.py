@@ -76,6 +76,7 @@ from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import (
+    FREE_TEXT,
     BadArguments,
     NotFound,
     ToolContext,
@@ -631,11 +632,13 @@ TAIL_LIMIT: Final = 2000
 # The longest time ``since`` may reach back, and the units a duration is written in.
 MAX_SINCE_SECONDS: Final = 366 * 86400
 _UNITS: Final = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
-_DURATION: Final = re.compile(r"(?:[0-9]{1,6}[smhdw]){1,6}")
-_TIME: Final = re.compile(
+_DURATION_PATTERN: Final = r"(?:[0-9]{1,6}[smhdw]){1,6}"
+_TIME_PATTERN: Final = (
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?"
     r"(?:[Zz]|[+-][0-9]{2}:[0-9]{2})"
 )
+_DURATION: Final = re.compile(_DURATION_PATTERN)
+_TIME: Final = re.compile(_TIME_PATTERN)
 
 
 def since_seconds(value: str, now: datetime) -> int:
@@ -681,6 +684,7 @@ class LogsInput(InstanceInput):
     since: str | None = Field(
         default=None,
         max_length=40,
+        pattern=f"^(?:{_DURATION_PATTERN}|{_TIME_PATTERN})$",
         description="Only lines from this time on: a duration back from now (90s, 30m, 2h, 1d, "
         "1h30m; at most 366 days) or a time with its zone (2026-12-24T06:00:00Z)",
     )
@@ -688,6 +692,7 @@ class LogsInput(InstanceInput):
         default=None,
         min_length=1,
         max_length=100,
+        json_schema_extra={FREE_TEXT: True},
         description="Only the lines of those read whose text, as it is shown here, holds this "
         "text, in any letter case. A plain text, no pattern. A value that is hidden can't be "
         "found by it: [REDACTED] can. lines_searched says how many lines were searched",

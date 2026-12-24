@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import pytest
 from kind_harness import call
+from pydantic import ValidationError
 from test_kind_docker import ALLOWED, LIST, LOGS, frame, inspection, summary
 
 from mcparr.kinds import docker as dk
@@ -396,7 +397,9 @@ async def test_since_with_blank_lines_asks_again_with_since_too() -> None:
     assert len(output.lines) == 50
 
 
-@pytest.mark.parametrize("bad", ["until", "yesterday", "5", "1h&follow=true"])
+@pytest.mark.parametrize(
+    "bad", ["until", "yesterday", "5", "1h&follow=true", "2999-01-01T00:00:00Z", "367d"]
+)
 async def test_a_bad_since_fails_before_any_request(bad: str) -> None:
     engine = Engine(["one"])
     seen: list[str] = []
@@ -405,7 +408,7 @@ async def test_a_bad_since_fails_before_any_request(bad: str) -> None:
         seen.append(request.url.path)
         return httpx.Response(200, json=inspection())
 
-    with pytest.raises(BadArguments):
+    with pytest.raises((BadArguments, ValidationError)):
         await call(
             DOCKER,
             "docker_logs",
@@ -574,3 +577,18 @@ async def test_a_hidden_value_searched_for_whole_finds_nothing_in_a_log_that_hol
         )
     assert hidden.lines == []
     assert hidden.lines_searched == 1
+
+
+@pytest.mark.parametrize("bad", ["2999-01-01T00:00:00Z", "367d", "0s"])
+async def test_a_since_the_pattern_lets_through_is_refused_by_the_check(bad: str) -> None:
+    engine = Engine(["one"])
+    with pytest.raises(BadArguments):
+        await logs(["one"], {"since": bad}, engine=engine)
+    assert engine.queries == []
+
+
+def test_the_schema_gives_since_a_pattern_and_contains_the_free_text_mark() -> None:
+    schema = dk.LogsInput.model_json_schema()["properties"]
+    assert "pattern" in str(schema["since"])
+    assert schema["contains"]["x-mcparr-free-text"] is True
+    assert schema["contains"]["anyOf"][0]["maxLength"] == 100
