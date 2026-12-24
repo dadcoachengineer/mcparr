@@ -38,7 +38,8 @@ that has a `masking` section, an instance of Nginx Proxy Manager or Threadfin, o
 of their tools, all new in 0.5.0. So before going back, set the Masking page to its defaults, which
 takes the section out, and remove those instances. Then take every line that begins with `npm_` or
 `threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
-the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr is stopped, is the surest way back.
+the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
+is stopped, is the surest way back.
 Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
 together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
 ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
