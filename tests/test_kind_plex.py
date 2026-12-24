@@ -487,6 +487,14 @@ async def test_recent_arguments_are_closed(arguments: dict[str, Any]) -> None:
 # --- plex_item -----------------------------------------------------------------------------------
 
 
+async def test_a_match_is_read_from_the_guid_as_plex_wrote_it() -> None:
+    with holding(HeldSecrets(["plex"])):
+        output, _ = await call(PLEX, "plex_item", answers(), {"rating_key": 4348})
+    assert isinstance(output, px.ItemDetail)
+    assert output.guid == "[REDACTED]://episode/5d9c0874ffd9ef001e99607a"
+    assert output.match == "matched"
+
+
 async def test_an_item_with_its_guids_and_its_sections_agent() -> None:
     output, context = await call(PLEX, "plex_item", answers(), {"rating_key": 4348})
     assert isinstance(output, px.ItemDetail)
