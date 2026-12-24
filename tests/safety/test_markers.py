@@ -26,7 +26,7 @@ from mcparr.safety.masker import Category, Declared, Literal, mask
 from mcparr.safety.redact import HeldSecrets, holding
 
 ANY = re.compile(
-    r"\[REDACTED(?:-(?:IP|EMAIL|HOST|USER|TRACKER|NAME)-[1-9][0-9]*|-IP|-EMAIL|-URL)?\]"
+    r"\[REDACTED(?:-(?:IP|EMAIL|HOST|USER|TRACKER|NAME|DEVICE)-[1-9][0-9]*|-IP|-EMAIL|-URL)?\]"
 )
 
 
@@ -522,7 +522,7 @@ def test_a_cut_never_splits_a_marker_at_any_position_before_or_after_the_numbers
 def _whole_sentinels(out: str) -> bool:
     return all(
         markers.SENTINEL.match(out, m.start())
-        for m in re.finditer(r"\[REDACTED-(?:IP|EMAIL|HOST|USER|TRACKER|NAME)~", out)
+        for m in re.finditer(r"\[REDACTED-(?:IP|EMAIL|HOST|USER|TRACKER|NAME|DEVICE)~", out)
     )
 
 
@@ -781,6 +781,21 @@ def test_a_tracker_name_and_a_person_name_are_numbered_by_value() -> None:
         ("NAME", 1),
     ]
     assert outs[0] == "[REDACTED-TRACKER-1] up"
+
+
+def test_a_device_name_has_a_number_of_its_own_so_two_devices_can_be_told_apart() -> None:
+    declared = Declared(
+        (
+            Literal("Living Room TV", Category.DEVICE_NAME),
+            Literal("Pat's Phone", Category.DEVICE_NAME),
+            Literal("Pat Example", Category.DISPLAY_NAME),
+        )
+    )
+    outs = run(
+        ["living room tv", "Pat's Phone", "Living Room TV", "Pat Example"], declared=declared
+    )
+    assert numbers(outs) == [("DEVICE", 1), ("DEVICE", 2), ("DEVICE", 1), ("NAME", 1)]
+    assert outs[0] == "[REDACTED-DEVICE-1]"
 
 
 def test_the_kinds_of_names_keep_their_own_counters_and_a_credential_is_not_one() -> None:

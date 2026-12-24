@@ -90,6 +90,7 @@ from mcparr.safety.fence import (
     strip_invisible,
     strip_invisible_map,
 )
+from mcparr.safety.links import HELD_MARK as HELD_MARK
 from mcparr.safety.links import hide_download_links
 from mcparr.safety.logins import hide_logins
 from mcparr.safety.quoted_values import quoted_spans
@@ -109,7 +110,7 @@ DEFAULT_MAX_LENGTH: Final = 65536
 # the value supplied something the shape depends on (such as an "@", digits, mixed case, hex, the
 # start of a JWT, a boundary, or length; some limits have room for one mark, see mark_room). Then
 # the rest of the shape may be left, never the value. :func:`redact` turns it into the marker last.
-HELD_MARK: Final = "zqmcparrheldzq"
+# Defined in :mod:`mcparr.safety.links`, which the rules for links read it from too.
 
 
 def mark_room(chars: str, least: int, most: int) -> str:

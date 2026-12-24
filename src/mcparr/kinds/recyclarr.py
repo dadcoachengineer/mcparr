@@ -927,7 +927,9 @@ TOOLS: Final = (
             "sync is reported unknown, not an older log's (unknown_reason says why it is "
             "unknown); when a server log's is unknown, no run log's sync is reported either, "
             "since the server's could be later. Recyclarr's logs do not say whether a run was "
-            "a preview: one is reported as a sync."
+            "a preview: one is reported as a sync. MCParr knows when it last ran and not when it "
+            "should run (the schedule is not in its logs), so a run that is late cannot be told "
+            "from one that is not due."
         ),
         service=KIND,
         input_model=InstanceInput,

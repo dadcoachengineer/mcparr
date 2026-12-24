@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
+import { MARKER_KIND_WORDS } from "../markers";
 import { Ago } from "../components/Ago";
 
 // Lookup (#333, 4h): what a marker such as [REDACTED-IP-3] stands for. MCParr never gives the
@@ -218,7 +219,7 @@ function Nothing({ answer }: { answer: LookupAnswer }): ReactNode {
   return (
     <p className="warn">
       No marker with a number was found in that text. A marker looks like{" "}
-      <code>[REDACTED-IP-3]</code>: a kind (IP, HOST, EMAIL, USER, TRACKER or NAME) and a number.
+      <code>[REDACTED-IP-3]</code>: a kind ({MARKER_KIND_WORDS}) and a number.
     </p>
   );
 }
