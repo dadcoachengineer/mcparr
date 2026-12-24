@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Docker lists come in one order (#402):** `docker_containers` gives each container's ports by
+  container port, protocol, then published port, and `docker_container` gives its mounts by
+  destination, type, then access. Docker doesn't keep the order of either list between calls. The
+  sort comes before the cut to 50, so the same 50 are shown each time, however many Docker lists. A container's name is its own name, not a link's alias
+  (`/web/db`), whichever comes first. Networks, containers and health checks were already in a
+  fixed order, and log lines keep theirs.
 - **autobrr masks on the shared masker (#333, #311, #336):** the values of an IRC network (server,
   nick, NickServ account, proxy, passwords, invite words) are declared to it. A network of 1,000
   values and an error of 1 MB took 12 s to read and takes under 0.8 s (measured on one machine),
