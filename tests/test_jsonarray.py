@@ -209,3 +209,59 @@ def test_a_member_before_the_array_is_no_longer_than_an_element_may_be() -> None
 def test_a_reader_without_within_still_refuses_an_object() -> None:
     with pytest.raises(NotAnArray):
         read([b'{"result": [1]}'])
+
+
+# What each wrong shape of an answer ends in: rows only where the array is the one member, else an
+# error at the end, and never a silent empty list. A string that holds `"result":[` is not a member.
+THE_RIGHT_ROWS = [
+    (b'{"note":"\\"result\\":[9,9]","result":[1]}', [1]),
+    (b'{"x":{"result":[9]},"result":[1]}', [1]),
+    (b'{"result":[]}', []),
+]
+NEVER_AN_EMPTY_LIST = [
+    b'{"version":"1.1","results":[1,2]}',
+    b'{"result":null,"result":[2]}',
+    b'{"result":null}',
+    b'{"result":{"a":1}}',
+    b'{"result":"x"}',
+    b'{"version":"1.1","error":{"code":1}}',
+    b'{"version":"1.1","result":[{"ID":1},{"ID"',
+    b'{"result":[',
+    b'{"version":"1.1","res',
+    b'{"note":"\\"result\\":[9,9]"}',
+    b'{"x":{"result":[9]}}',
+]
+
+
+def _read_in_pieces(document: bytes, size: int) -> list[Any]:
+    got: list[Any] = []
+    reader = ArrayReader(got.append, max_element_chars=1000, within="result")
+    for start in range(0, len(document), size):
+        reader.feed(document[start : start + size])
+    reader.close()
+    return got
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize(("document", "rows"), THE_RIGHT_ROWS)
+def test_a_string_or_a_nested_object_that_says_result_is_not_the_member(
+    document: bytes, rows: list[Any], size: int
+) -> None:
+    assert _read_in_pieces(document, size) == rows
+
+
+@pytest.mark.parametrize("size", [1, 3, 1000])
+@pytest.mark.parametrize("document", NEVER_AN_EMPTY_LIST)
+def test_a_wrong_member_a_null_an_error_or_a_cut_answer_is_an_error_not_an_empty_list(
+    document: bytes, size: int
+) -> None:
+    with pytest.raises(NotAnArray):
+        _read_in_pieces(document, size)
+
+
+def test_a_member_that_comes_twice_is_an_error_after_the_first_rows() -> None:
+    got: list[Any] = []
+    reader = ArrayReader(got.append, max_element_chars=1000, within="result")
+    with pytest.raises(NotAnArray):
+        reader.feed(b'{"result":[1],"result":[2]}')
+    assert got == [1]

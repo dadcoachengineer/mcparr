@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import base64
 import heapq
+import ipaddress
 import math
 import re
 import time
@@ -76,6 +77,7 @@ from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.masker import mask_held
+from mcparr.safety.redact import REDACTED
 from mcparr.safety.urls import host_literals
 from mcparr.tools.registry import AppError, Refused, ToolContext, ToolItem, ToolOutput, ToolSpec
 
@@ -283,10 +285,27 @@ def _priority(value: object) -> str | None:
 _BRACES: Final = re.compile(r"\{\{([^{}]{1,200})\}\}")
 _SECRET_PARAM: Final = re.compile(r"pass|secret|token|key|auth|cred|pw", re.IGNORECASE)
 _USER_PARAM: Final = re.compile(r"user|login|account", re.IGNORECASE)
-_LOGIN_ATTEMPT: Final = re.compile(r"username \(([^()\r\n]{3,128})\)")
+# A refused sign-in is one line of daemon/remote/WebServer.cpp (``CheckCredentials``, which the
+# web interface, the form login, JSON-RPC, XML-RPC and a login in the path all reach): "Request
+# received on port N from ADDRESS, but username (NAME) or password invalid", NAME as typed. A
+# password is often typed there by mistake, so what stands between the parentheses is always
+# hidden, whatever it holds.
+_ATTEMPT_OPENS: Final = "username ("
+_ATTEMPT_CLOSES: Final = ") or password invalid"
+# Daemon start: "nzbget runs on HOST:PORT" (daemon/main/nzbget.cpp).
+_RUNS_ON: Final = re.compile(r"(nzbget runs on )([^\s:]{1,255})(:\d{1,5})")
 # NZBGet writes a news server as its name and its host in parentheses ("Blocking Server1
 # (news.example.com) for 10 sec", daemon/nntp/ServerPool.cpp): the host is declared as an address.
 _HOST_IN_PARENS: Final = re.compile(r"\(([A-Za-z0-9][A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24})\)")
+# And as a bare host in the connection errors of daemon/connect/Connection.cpp ("Could not resolve
+# hostname H", "Connection to H failed", "Socket creation failed for H", "Could not receive data on
+# socket from H"). A news server's own name (the label in its settings) is not a host: it is not
+# declared, since no answer MCParr may read gives the label, and it shows.
+_HOST_AFTER_WORDS: Final = re.compile(
+    r"(?:hostname|[Cc]onnection to|(?:creation|initialization) failed for|"
+    r"[Bb]inding socket failed for|socket from|accept connection for) "
+    r"([A-Za-z0-9][A-Za-z0-9.-]{1,200}\.[A-Za-z]{2,24})\b"
+)
 _JOB_PATHS: Final = ("DestDir", "FinalDir", "NZBFilename")
 
 
@@ -510,7 +529,7 @@ def _names_too_long(page: Sequence[Mapping[str, Any]]) -> bool:
 
 
 class QueueInput(PagedInput):
-    offset: int = Field(default=0, ge=0, le=MAX_OFFSET, description="Jobs to skip, from the top")
+    offset: int = Field(default=0, ge=0, le=MAX_OFFSET, description="Jobs to skip")
 
 
 class Job(ToolItem):
@@ -758,7 +777,7 @@ class Transfer(ToolOutput):
     )
     resume_at: str | None = Field(description="When a scheduled resume will start downloading")
     standby: bool | None = Field(description="Nothing is being downloaded")
-    download_speed: int | None = Field(description="Bytes per second now")
+    download_speed: int | None = Field(description="Bytes per second")
     average_download_speed: int | None = Field(description="Bytes per second since NZBGet started")
     download_limit: int | None = Field(description="Bytes per second; 0 is no limit")
     left_bytes: int | None = Field(description="Still to download, the whole queue")
@@ -769,8 +788,8 @@ class Transfer(ToolOutput):
     downloaded_today: int | None
     downloaded_month: int | None
     quota_reached: bool | None = Field(description="Downloading waits: the day's or month's quota")
-    free_bytes: int | None = Field(description="Free on the download folder's disk")
-    total_bytes: int | None = Field(description="Size of the download folder's disk")
+    free_bytes: int | None = Field(description="Free space in the download folder")
+    total_bytes: int | None = Field(description="Size of the disk of the download folder")
     uptime_seconds: int | None
     post_processing_jobs: int | None
     url_jobs: int | None = Field(description="NZB files still being fetched from a URL")
@@ -917,6 +936,31 @@ class Messages(ToolOutput):
         return "\n".join(lines)
 
 
+def _scrub(value: str) -> str:
+    """A log line without what a refused sign-in typed and without the host NZBGet says it runs
+    on, unless that is an address (which the masker's shapes and settings handle)."""
+    out = value
+    start = out.find(_ATTEMPT_OPENS)
+    while start != -1:
+        begin = start + len(_ATTEMPT_OPENS)
+        # The last closing of the sentence, so a name that holds the closing words is all inside;
+        # a line cut off before it hides everything after the opening.
+        end = out.rfind(_ATTEMPT_CLOSES, begin)
+        end = len(out) if end == -1 else end
+        out = f"{out[:begin]}{REDACTED}{out[end:]}"
+        start = out.find(_ATTEMPT_OPENS, begin + len(REDACTED))
+    return _RUNS_ON.sub(_hide_host, out)
+
+
+def _hide_host(found: re.Match[str]) -> str:
+    host = found.group(2)
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return f"{found.group(1)}{REDACTED}{found.group(3)}"
+    return found.group(0)
+
+
 def _project_messages(
     wanted: Sequence[Mapping[str, Any]],
 ) -> list[Message]:
@@ -928,16 +972,15 @@ def _project_messages(
         value = entry.get("Text")
         if not isinstance(value, str):
             continue
-        for tried in _LOGIN_ATTEMPT.findall(value):
-            if (lit := _literal(tried, masker.Category.USER_NAME)) is not None:
-                names.append(lit)
-        for host in _HOST_IN_PARENS.findall(value):
+        value = _scrub(value)
+        for host in (*_HOST_IN_PARENS.findall(value), *_HOST_AFTER_WORDS.findall(value)):
             names.extend(host_literals(host))
     declared = _declared((), names, deadline)
     messages: list[Message] = []
     for entry in wanted:
         _check(deadline)
         value = entry.get("Text")
+        value = _scrub(value) if isinstance(value, str) else value
         shown = (
             redacted(KIND, "message.text", value)
             if declared is None
@@ -1054,7 +1097,8 @@ TOOLS: Final = (
         description=(
             "Whether NZBGet is downloading, speed and limit, what is left, quota, free disk, and "
             "per news server the articles fetched and failed. Downloading, post-processing and "
-            "the scan are paused separately, and each is said. A server's name is never given."
+            "the scan are paused separately, and each is said. Free space of the download folder. "
+            "News servers are numbered, and NZBGet gives no names in this answer."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -1067,7 +1111,10 @@ TOOLS: Final = (
         title="NZBGet messages",
         description=(
             "The warnings and errors in NZBGet's screen log, newest first, from its last 1000 "
-            "entries. Free text: hosts, addresses, login names and paths in it are masked."
+            "entries. Free text: addresses, links, paths, the host NZBGet runs on and the host of "
+            "a news server in the sentences of NZBGet that give one are masked, and what a "
+            "refused sign-in typed as its user name is always hidden. A news server's own name "
+            "(its label) and a host in a sentence MCParr does not know show."
         ),
         service=KIND,
         input_model=MessagesInput,

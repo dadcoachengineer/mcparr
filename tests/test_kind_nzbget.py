@@ -145,6 +145,9 @@ STATUS = {
     "UrlCount": 0, "UpTimeSec": 86400, "DownloadTimeSec": 40000, "DownloadPaused": False,
     "ServerStandBy": False, "PostPaused": False, "ScanPaused": True, "QuotaReached": False,
     **sized("FreeDiskSpace", 3_000_000_000_000), **sized("TotalDiskSpace", 8_000_000_000_000),
+    # As a running NZBGet answers: the folder for intermediate files has its own pair, and no key is
+    # a plain FreeDiskSpace. The download folder's is the one MCParr reads.
+    **sized("FreeInterDiskSpace", 111_000_000_000), **sized("TotalInterDiskSpace", 222_000_000_000),
     "ServerTime": NOW, "ResumeTime": 0, "FeedActive": False, "QueueScriptCount": 0,
     "NewsServers": [{"ID": 1, "Active": True}, {"ID": 2, "Active": False}],
 }  # fmt: skip
@@ -770,6 +773,110 @@ async def test_a_log_line_gives_away_no_login_name_address_host_email_or_link() 
     assert USER not in held_text
     assert PASSWORD not in held_text
     assert "port 6789" in next(m.text or "" for m in output.items if m.id == 2)  # the rest stays
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Could not resolve hostname {}: Error 2 - not found",
+        "Connection to {} failed: Error 111 - refused",
+        "Socket creation failed for {}: Error 24 - too many open files",
+        "Could not receive data on socket from {}: Error 104 - reset",
+        "Socket initialization failed for {}",
+        "Connection to Server2 ({}) failed: Connection closed by remote host",
+    ],
+)
+async def test_a_host_the_connection_errors_name_is_masked_in_every_sentence_that_holds_it(
+    sentence: str,
+) -> None:
+    host = "usenet.newshost.example.net"
+    log = [line(1, "ERROR", sentence.format(host)), line(2, "WARNING", f"later {host} again")]
+    output = await run("nzbget_messages", results={"log": log})
+    assert host not in dumped(output)
+    assert len(output.items) == 2
+
+
+async def test_a_server_label_not_in_parentheses_is_shown_because_nothing_gives_it() -> None:
+    log = [line(1, "ERROR", "Could not connect to Server2: server requested authorization")]
+    output = await run("nzbget_messages", results={"log": log})
+    assert "Server2" in dumped(output)
+
+
+REFUSED_LOGIN = (
+    "Request received on port 6789 from 192.0.2.77{forwarded}, "
+    "but username ({name}) or password invalid"
+)
+ATTEMPTS = [
+    "hunter2-typed-by-mistake",
+    "x",
+    "pa(ss) wo rd",
+    "tab\there and\nnew line",
+    "a) or password invalid) b",
+    "))((",
+    "mallory@example.org",
+    "https://u:p@example.org/x",
+    "9" * 400,
+]
+
+
+def after_the_opening(output: Any) -> str:
+    """What stands in the one message after ``username (``, fence and all cut away."""
+    (message,) = output.items
+    body = (message.text or "").removesuffix("<</>>")
+    return body.partition("username (")[2]
+
+
+@pytest.mark.parametrize("name", ATTEMPTS)
+@pytest.mark.parametrize("forwarded", ["", " (forwarded for: 198.51.100.4)"])
+async def test_what_a_refused_sign_in_typed_is_always_hidden_whatever_it_holds(
+    name: str, forwarded: str
+) -> None:
+    log = [line(1, "WARNING", REFUSED_LOGIN.format(name=name, forwarded=forwarded))]
+    output = await run("nzbget_messages", results={"log": log})
+    assert after_the_opening(output) == "[REDACTED]) or password invalid"
+    shown = dumped(output)
+    assert "192.0.2.77" not in shown
+    assert "198.51.100.4" not in shown
+    assert "port 6789" in shown
+
+
+@pytest.mark.parametrize("name", ["hunter2-typed", "pa(ss) wo", "x", "a) or password invalid) b"])
+async def test_a_refused_sign_in_line_cut_off_hides_all_after_its_opening(name: str) -> None:
+    whole_line = REFUSED_LOGIN.format(name=name, forwarded="")
+    for cut in range(whole_line.index("username (") + len("username ("), len(whole_line) + 1):
+        output = await run(
+            "nzbget_messages", results={"log": [line(1, "WARNING", whole_line[:cut])]}
+        )
+        rest = after_the_opening(output)
+        # Where the cut leaves what looks like the closing words, a name's own are told from them
+        # by nothing: what shows is only that and what follows, never the name.
+        assert rest == "" or rest.startswith("[REDACTED]"), (cut, rest)
+        assert name.strip(" )") not in rest or name.strip(" )") in "[REDACTED]) or password invalid"
+
+
+async def test_a_name_with_the_closing_words_inside_is_hidden_to_the_last_of_them() -> None:
+    typed = "p1) or password invalid) tail-of-the-password"
+    log = [line(1, "WARNING", REFUSED_LOGIN.format(name=typed, forwarded=""))]
+    output = await run("nzbget_messages", results={"log": log})
+    assert "tail-of-the-password" not in dumped(output)
+    assert "p1" not in dumped(output)
+
+
+@pytest.mark.parametrize("host", ["nas", "media.home.example.net", "mediabox"])
+async def test_the_host_nzbget_says_it_runs_on_is_hidden_unless_it_is_an_address(
+    host: str,
+) -> None:
+    log = [line(1, "INFO", f"nzbget runs on {host}:6789"), line(2, "ERROR", "boom")]
+    output = await run("nzbget_messages", {"kind": "any"}, results={"log": log})
+    shown = dumped(output)
+    assert host not in shown
+    assert ":6789" in shown or "runs on" not in shown
+
+
+async def test_an_address_nzbget_runs_on_is_left_to_the_settings_for_addresses() -> None:
+    log = [line(1, "ERROR", "nzbget runs on 192.0.2.5:6789")]
+    output = await run("nzbget_messages", results={"log": log})
+    assert "192.0.2.5" not in dumped(output)  # masked by shape, not by this rule
 
 
 async def test_a_message_that_gives_orders_stays_inside_its_fence() -> None:
