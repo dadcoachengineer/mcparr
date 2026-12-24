@@ -1516,7 +1516,9 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     instance = choose_instance(context, KIND, arguments.instance)
     names = _Names()
     for rule in ("queue", "history"):
-        await read_each(context, instance, rule, names.add, within="result")
+        await read_each(
+            context, instance, rule, names.add, within="result", rows=("NZBID", "NZBName")
+        )
     shown = await masking(POOL, _category_names, list(names.found))
     return Categories(instance=instance, categories=shown, truncated=names.over)
 

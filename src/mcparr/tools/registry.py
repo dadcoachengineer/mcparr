@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol, Self, get_origin
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr import reasons
 from mcparr.config import Tools
@@ -103,6 +103,14 @@ class ToolOutput(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+    left_out: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Rows of the app's answer that MCParr could not read and left out, when it "
+        "left any out; absent otherwise. A total or returned count in this result counts only "
+        "the rows that could be read, so this result is not the whole answer.",
+    )
 
     items_field: ClassVar[str | None] = None
     """For a list result, the field that holds its items, in order of interest. Beside it, the
