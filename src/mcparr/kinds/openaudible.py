@@ -63,7 +63,7 @@ from mcparr.files import (
     read_tail,
 )
 from mcparr.kinds.base import ServiceKind, clean_version
-from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, text, word
+from mcparr.kinds.common import InstanceInput, choose_instance, fold, number, plain_word, text, word
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
@@ -360,12 +360,12 @@ def _utc(seconds: float) -> str | None:
 
 def _state(value: object) -> str | None:
     """A state OpenAudible reports ("Yes", "Valid"): letters and spaces only, never a key."""
-    state = word(value)
+    state = plain_word(value)
     if state is None or not all(c.isalpha() or c == " " for c in state):
         return None
     # Defence in depth: the redactor reshapes a word of 32 or more letters from a to f (the
     # long-hex shape), and this drops it.
-    return state if redact(state) == state else None
+    return word(state) if redact(state) == state else None
 
 
 def status(content: bytes, changed: float) -> Status:

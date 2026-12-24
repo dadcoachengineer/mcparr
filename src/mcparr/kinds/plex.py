@@ -62,6 +62,7 @@ from mcparr.kinds.common import (
     get_json,
     marked,
     number,
+    plain_word,
     text,
     whole,
     word,
@@ -233,14 +234,14 @@ class Item(ToolItem):
 
 
 def _item(meta: Mapping[str, Any]) -> Item:
-    kind = word(meta.get("type"), max_length=20)
+    kind = plain_word(meta.get("type"), max_length=20)
     numbered = kind in ("episode", "track")
     show = meta.get("grandparentTitle") if numbered else None
     if kind in ("season", "album"):
         show = meta.get("parentTitle")
     return Item(
         rating_key=_id(meta.get("ratingKey")),
-        type=kind,
+        type=word(kind, max_length=20),
         title=text(KIND, "item.title", meta.get("title")),
         show=text(KIND, "item.show", show),
         season=_id(meta.get("parentIndex")) if numbered else _season(kind, meta),
