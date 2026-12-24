@@ -156,6 +156,45 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
                 json_body: null,
                 auth_body: [],
               },
+              {
+                kind: "fakearr",
+                name: "log",
+                method: "POST",
+                path: "/jsonrpc",
+                fixed_query: {},
+                free_query: [],
+                auth_query: [],
+                body: "json",
+                fixed_body: {},
+                free_body: [],
+                empty_arrays: [],
+                fixed_arrays: {},
+                json_body: {
+                  method: "log",
+                  params: [
+                    0,
+                    { free: "count", type: "integer", minimum: 1, maximum: 500 },
+                    { free: "path", type: "string", pattern: "[a-z/]+", max_length: 64 },
+                  ],
+                },
+                auth_body: [],
+              },
+              {
+                kind: "fakearr",
+                name: "history",
+                method: "POST",
+                path: "/api",
+                fixed_query: {},
+                free_query: [],
+                auth_query: [],
+                body: "form",
+                fixed_body: { mode: "history" },
+                free_body: ["limit"],
+                empty_arrays: [],
+                fixed_arrays: {},
+                json_body: null,
+                auth_body: ["apikey"],
+              },
             ],
           },
         ],
@@ -164,7 +203,7 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   });
   await toolsPage(page);
   await expect(page.getByText("no enabled instance")).toBeVisible();
-  await page.getByRole("button", { name: "2 requests" }).click();
+  await page.getByRole("button", { name: "4 requests" }).click();
   const row = page.locator("table.requests").getByRole("row", { name: /\/api\/v3\/queue/ });
   await expect(row).toContainText("GET");
   await expect(row).toContainText('includeUnknown="false", page=…');
@@ -174,6 +213,15 @@ test("each tool's requests are listed as the R1 list holds them", async ({ page 
   await expect(table).toContainText(
     'JSON: data.mode="getAll", data.start=…, data.sorts=[{"id":"date","desc":true}], data.filters=[]',
   );
+  // A JSON-RPC rule pins its whole body: each free place shows what it takes.
+  const pinned = page.locator("table.requests").getByRole("row", { name: /\/jsonrpc/ });
+  await expect(pinned).toContainText(
+    'JSON: {"method":"log","params":[0,{"free":"count","type":"integer","minimum":1,"maximum":500},' +
+      '{"free":"path","type":"string","pattern":"[a-z/]+","max_length":64}]}',
+  );
+  // A credential in a form body is shown as one, never by value.
+  const keyed = page.locator("table.requests").getByRole("row", { name: /form: mode/ });
+  await expect(keyed).toContainText('form: mode="history", limit=…, apikey=(credential)');
   // The service table's column widths stay on its own columns, not the nested request table's.
   const method = page.locator("table.requests th").nth(1);
   expect((await method.boundingBox())?.width ?? 0).toBeLessThan(200);
