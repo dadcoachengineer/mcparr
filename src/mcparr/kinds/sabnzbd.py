@@ -62,7 +62,6 @@ import anyio
 from pydantic import Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds import autobrr as _names
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
@@ -93,6 +92,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.redact import REDACTED_HOST, current_held
+from mcparr.safety.release_names import HOST_NAME, NAME_RUN, is_release_name
 from mcparr.safety.shown import current_setting
 from mcparr.safety.urls import Budget, OverBudget, host_literals, url_literals
 from mcparr.tools.registry import (
@@ -463,43 +463,6 @@ def _field(
     return text(KIND, field, value, max_length=max_length, declared=declared, then=then)
 
 
-def _release_name(run: str) -> bool:
-    """Whether a dotted run of name characters is a release's name (``Some.Show.S01E02.1080p.
-    WEB-GRP``): a label after the first is a season or episode, a year, a resolution, a source or
-    a codec, every label before it is a word as a title has them, and every label after it is a
-    tag, a number, a year or a group after a hyphen. Judged by autobrr's labels. Nothing else is:
-    a name with no such mark, or with a label that is no tag (``news.example.net``), is a host."""
-    labels = run.split(".")
-    if len(labels) > 2 and labels[-1].lower() in _names._FILE_EXTENSIONS:
-        labels.pop()
-    if len(labels) < 2:
-        return False
-    first = next(
-        (
-            i
-            for i, label in enumerate(labels)
-            if i and (_names._strong(label) or _names._YEAR.fullmatch(label))
-        ),
-        None,
-    )
-    if first is None:
-        return False
-    before = labels[:first]
-    if any(label.lower() in _names._ADDRESS_ENDS for label in before):
-        return False
-    if not all(_names._TITLE_WORD.fullmatch(label) for label in before):
-        return False
-    titled = _names._EPISODE.fullmatch(_names._tag(labels[first])) is not None
-    for index in range(first + 1, len(labels)):
-        label = labels[index]
-        if titled and _names._TITLE_WORD.fullmatch(label):
-            continue
-        if not _names._tail(label, labels[index - 1], False, ""):
-            return False
-        titled = _names._EPISODE.fullmatch(_names._tag(label)) is not None
-    return True
-
-
 _PORT_AFTER: Final = re.compile(r":[0-9]{1,5}(?![0-9A-Za-z])")
 
 
@@ -509,21 +472,21 @@ def _hide_hosts(
     """The pass of a text that may hold a news server's host in a sentence in any language: each
     word in the form of a host name (labels joined by dots, the last of letters), with or without
     a port, in brackets, quotes or parentheses, is masked. With ``keep_releases``, a word that is a
-    release's name (:func:`_release_name`) or one of ``known`` (the names of the jobs the call has
-    read) is not: warnings and failures name releases too. Where
-    the operator shows addresses, nothing is."""
+    release's name (``is_release_name`` of ``mcparr.safety.release_names``) or one of ``known``
+    (the names of the jobs the call has read) is not: warnings and failures name releases too.
+    Where the operator shows addresses, nothing is."""
 
     def then(masked: str) -> str:
         if current_setting().address:
             return masked
         pieces: list[str] = []
         done = 0
-        for found in _names._HOST.finditer(masked):
-            run = _names._RUN.match(masked, found.start())
+        for found in HOST_NAME.finditer(masked):
+            run = NAME_RUN.match(masked, found.start())
             if (
                 keep_releases
                 and run is not None
-                and (run.group() in known or _release_name(run.group()))
+                and (run.group() in known or is_release_name(run.group()))
             ):
                 pieces.append(masked[done : run.end()])
                 done = run.end()
