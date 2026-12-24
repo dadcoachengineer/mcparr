@@ -14,7 +14,13 @@ from mcparr.kinds.base import Folder, Probe, ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import fence
-from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    ToolContext,
+    ToolInput,
+    ToolOutput,
+    ToolSpec,
+    UnknownInstance,
+)
 
 
 class FakeArrOptions(BaseModel):
@@ -91,7 +97,7 @@ class Status(ToolOutput):
 
 async def status(context: ToolContext, arguments: StatusInput) -> Status:
     if arguments.instance not in context.instances("fakearr"):
-        raise ToolError(f"no enabled fakearr instance named {arguments.instance!r}")
+        raise UnknownInstance(f"no enabled fakearr instance named {arguments.instance!r}")
     client = context.client(arguments.instance)
     try:
         response = await client.send("status")

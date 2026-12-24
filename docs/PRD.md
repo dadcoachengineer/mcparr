@@ -251,6 +251,13 @@ Each must be proven by a test.
   a form shorter than 8 characters, of a value shorter than 8, only where it stands as a whole
   word, `_` and `-` counting as boundaries, so a short user name that is also an ordinary word in
   the stack (an app's or a container's name) masks that word wherever it stands alone.
+  What MCParr names itself (an app's kind, an instance's name, a tool's name) stays readable where
+  MCParr writes it, outside every fence, as a word of its own, also when a held user name has the
+  same text (NZBGet's default login is `nzbget`): in a result's fields and lines, in
+  `stack_health` and in the error for an unknown instance (#517). A service's text is fenced, and
+  there the user name is hidden as before. A held password, key or cookie is hidden everywhere,
+  also when it has the text of an instance's name: that instance gets a health warning that names
+  it, never the value, and the way out is another name for the instance.
   An instance that holds a value shorter than 5 characters (a 4-digit PIN, say), now or as an old
   value still held, gets a health warning that names it, never the value (#134); so does an
   instance, saved or not, that a Test used such a value for, until that value's hold ends (#281).

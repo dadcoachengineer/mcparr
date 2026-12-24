@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A held user name no longer hides MCParr's own words
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
+  `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
+  `instance` field and in the error for an unknown instance; they now read as they are, also over
+  HTTP, while a user name in an app's own text is hidden as before. A password, key or cookie with
+  the text of an instance's name still hides it, and the instance gets a health warning.
 - **Over HTTP, one held user name has one numbered marker in every app
   ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
   read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
