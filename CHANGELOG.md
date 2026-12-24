@@ -12,7 +12,9 @@ heading to the next, as the notes of that version's GitHub Release.
   and the app's address, and ends with a rejection, a changed credential or a restart. Until it is
   known, calls still wait their turn, so a wrong login is sent once. A call whose time runs out
   while it waits now ends as `waited` (`waited for another instance with the same login (<name>),
-  which hasn't answered`), a new reason, and not as `timed out`.
+  which hasn't answered`), a new reason, and not as `timed out`. `stack_health` says the same
+  for an app it did not get to ask. An accepted app keeps its login pause and a lease for itself.
+  qBittorrent's login counts as accepted only with a session or its own word, not a proxy's page.
 - **Over HTTP, one held user name has one numbered marker in every app
   ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
   read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app

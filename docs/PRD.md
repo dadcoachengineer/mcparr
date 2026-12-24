@@ -136,7 +136,10 @@ Each must be proven by a test.
   credential, later calls to that app wait for no login to another app with the same credential,
   since a password that is right for one app says nothing of another and a ban belongs to one app.
   The acceptance is held in memory for the pair of credential and address, and ends with any
-  rejection of the credential, a changed credential or a restart (#515). A call that waits for
+  rejection of the credential, a changed credential or a restart (#515). Everything else of a login
+  still holds for an accepted app: its pause after a failed login, the stored rejection, one login at
+  a time to it in this process, and a lease for it in the database, so the server and a `--stdio`
+  process send one try, not two, after a password changed. A call that waits for
   another instance's login and runs out of time ends as `waited`, naming that instance, not as
   `timed out`. Logins with one credential are sent one at a time by every process
   that shares the database, the server and any `--stdio` process alike (#286): a process takes a

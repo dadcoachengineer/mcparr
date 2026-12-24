@@ -55,7 +55,11 @@ call at a time, so a wrong one is tried once and not once for each instance.
   waits for no login to another app that shares it: a password that is right for one app says
   nothing of another, and a ban belongs to one app. The acceptance is kept in memory for the pair
   of the credential and the app's address. It ends with any rejection of the credential (by any
-  instance), a changed credential, or a restart. Calls to one accepted app log in one at a time.
+  instance), a changed credential, or a restart. It frees a call from waiting for another app, and
+  from nothing else: the pause after a failed login, the stored rejection, one login at a time to
+  that app (in this process by a lock, across processes by a lease for the app) all still hold.
+  A login answer that is neither a session nor qBittorrent's own word (a proxy's page with HTTP
+  200) is not an acceptance.
 - **A call that waits says so.** While the credential is not yet accepted, a call to a second app
   waits for the first login's answer, at most the time of one login (10 seconds) when the first
   app hangs, and all the waiting calls wait together. If its own time runs out first, it ends as
