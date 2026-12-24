@@ -854,6 +854,22 @@ async def test_a_refusal_after_a_sign_in_says_so_and_does_not_ask_for_a_user() -
     assert "add a Threadfin user" not in output.text()
 
 
+@pytest.mark.parametrize("body", [[], "ok", 3])
+async def test_an_answer_that_is_not_an_object_after_a_sign_in_says_so(body: object) -> None:
+    # The ToolError path to "refused": the sign-in was accepted, so the user is not asked for one.
+    context = context_for(sign_in_answers(login={"status": True}, status=body))
+    output = await run(context)
+    assert output.model_dump()["api"] == "refused_signed_in"
+    assert "add a Threadfin user" not in output.text()
+
+
+@pytest.mark.parametrize("source", [["PMS"], {"a": 1}, 7, "pms"])
+async def test_an_odd_guide_source_is_unknown_not_a_crash(source: object) -> None:
+    output = await status_of(status=api(**{"epg.source": source}))
+    data = output.model_dump()
+    assert (data["guide_source"], data["finding"]) == (None, "counts_unknown")
+
+
 def test_no_text_calls_the_xepg_count_mapped() -> None:
     texts = [*SENTENCES.values(), type(Status).__name__]
     texts.append(Status.model_fields["xepg_channels"].description or "")

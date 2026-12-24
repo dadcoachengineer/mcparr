@@ -23,8 +23,10 @@ from mcparr.service import McpService
 URL = "http://192.0.2.10:8989"
 NOW = 1_800_000_000.0
 MASKED = (
-    "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
-    "MCParr returns"
+    "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
+    "characters where it stands as a word of its own, one of 4 characters inside longer words "
+    "too. That goes for titles and the names of instances as well. A longer credential "
+    "rarely hides anything else"
 )
 
 
@@ -253,3 +255,26 @@ def test_a_long_value_a_test_sent_is_not_named(tmp_path: Path) -> None:
     service, health = serve(tmp_path, load(tmp_path, [arr("long", "LONG_KEY")], ENV))
     service.hold_tested("draft", ["fake-api-key-0001"])
     assert unsaved_warnings(health) == {}
+
+
+@pytest.mark.parametrize(
+    ("value", "inside_a_word"), [("k9x", False), ("2024", True), ("k9x45", True)]
+)
+def test_the_warning_s_words_are_true_for_each_length(value: str, inside_a_word: bool) -> None:
+    # The masker's own behavior, which the warning describes: 1 to 3 characters as a word of
+    # its own, 4 or more anywhere (a 5 character value is not warned about).
+    from mcparr.safety.masker import mask_text
+    from mcparr.safety.redact import HeldSecrets, holding
+
+    with holding(HeldSecrets([value])):
+        assert mask_text(f"a {value.upper()} b") == "a [REDACTED] b"
+        assert (mask_text(f"x{value}y") != f"x{value}y") is inside_a_word
+
+
+def test_the_warning_does_not_say_which_name_holds_the_value(tmp_path: Path) -> None:
+    # The assistant reads it too: "the name of pin-2024 holds it" would give the value away.
+    instances = [arr("pin-2024", "PIN_KEY"), arr("other", "LONG_KEY")]
+    _, health = serve(tmp_path, load(tmp_path, instances, ENV))
+    assert short_warnings(health) == {
+        "short-credential:pin-2024": f"instance pin-2024: a credential value is short, {MASKED}"
+    }

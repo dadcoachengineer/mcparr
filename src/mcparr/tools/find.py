@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 import anyio
 from pydantic import Field
@@ -75,8 +75,13 @@ class FindInput(ToolInput):
     ] = 5
 
 
+# The kinds stack_find reads: fixed values, so a held value equal to one is not cleaned out of
+# them, as an instance's name is not.
+type Service = Literal["sonarr", "radarr", "plex", "calibreweb", "readmeabook", "openaudible"]
+
+
 class Match(ToolItem):
-    service: str
+    service: Service
     instance: str
     type: str | None = Field(description="series, movie, show, album, book, audiobook or request")
     id: str | None = Field(description="The service's own id, as its item tool takes it")
@@ -93,7 +98,7 @@ class Match(ToolItem):
 
 
 class Source(ToolItem):
-    service: str
+    service: Service
     instance: str
     state: Literal["ok", "error", "timed_out"]
     matches: int
@@ -259,7 +264,7 @@ async def _openaudible(context: ToolContext, instance: str, wanted: str, limit: 
     return matches, more
 
 
-FINDERS: Final[Sequence[tuple[str, Finder]]] = (
+FINDERS: Final[Sequence[tuple[Service, Finder]]] = (
     ("sonarr", _sonarr),
     ("radarr", _radarr),
     ("plex", _plex),
@@ -275,9 +280,9 @@ SEARCHED: Final[Mapping[str, Callable[[ToolContext, str], bool]]] = {
 
 
 async def _one(
-    context: ToolContext, service: str, finder: Finder, instance: str, wanted: str, limit: int
+    context: ToolContext, service: Service, finder: Finder, instance: str, wanted: str, limit: int
 ) -> tuple[list[Match], Source]:
-    base = {"service": service, "instance": instance}
+    base: dict[str, Any] = {"service": service, "instance": instance}
     try:
         with anyio.fail_after(DEADLINE_SECONDS):
             matches, more = await finder(context, instance, wanted, limit)
@@ -322,7 +327,7 @@ async def find(context: ToolContext, arguments: FindInput) -> StackFind:
     ]
     results: list[tuple[list[Match], Source] | None] = [None] * len(jobs)
 
-    async def run(index: int, service: str, finder: Finder, instance: str) -> None:
+    async def run(index: int, service: Service, finder: Finder, instance: str) -> None:
         results[index] = await _one(context, service, finder, instance, wanted, arguments.limit)
 
     async with anyio.create_task_group() as group:

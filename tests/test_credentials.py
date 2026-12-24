@@ -876,6 +876,22 @@ def test_a_hard_link_to_an_own_file_is_refused(tmp_path: Path) -> None:
         resolve(file_ref(outside, FileFormat.RAW), data_dir=data)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists every directory")
+def test_an_own_file_is_refused_where_the_data_directory_cannot_be_listed(tmp_path: Path) -> None:
+    data = _data_dir(tmp_path)
+    os.link(data / "credentials.json", tmp_path / "linked")
+    (tmp_path / "key").write_text("fake-api-key-0000")
+    data.chmod(0o300)
+    try:
+        with pytest.raises(OSError):  # noqa: PT011 - the directory really cannot be listed
+            os.listdir(data)
+        assert is_own_file(tmp_path / "linked", data)
+        # A file elsewhere is still read: a directory that cannot be listed costs no credential.
+        assert not is_own_file(tmp_path / "key", data)
+    finally:
+        data.chmod(0o700)
+
+
 @pytest.mark.parametrize("name", ["credentials.json", "config.yaml", "mcparr.db", "setup-token"])
 def test_an_own_file_that_is_itself_a_link_is_refused_by_either_path(
     tmp_path: Path, name: str
