@@ -1343,6 +1343,17 @@ _BLOCK_CHARS: Final = 60_000
 # A report line that can hold what a tool looks for in it, as written: the masker only takes text
 # out of a line, so a line without it is not looked at.
 _AN_ERROR: Final = re.compile("error|fail", re.IGNORECASE)
+# A line with the word that says nothing: the heading ``Worker config [-error-]:`` with nothing
+# after it, which Tdarr writes last for a job that a plugin failed, and a plugin's setting
+# (``"error": true``) (#439).
+_SAYS_NOTHING: Final = re.compile(
+    r"\bWorker config \[-error-\]:?\s*\Z|\A\s*(?:\S+Z\s+)?\"error\":\s*(?:true|false),?\s*\Z",
+    re.IGNORECASE,
+)
+
+
+def _may_name_an_error(raw: str) -> bool:
+    return _AN_ERROR.search(raw) is not None and _SAYS_NOTHING.search(raw) is None
 
 
 def _a_record(raw: str) -> bool:
@@ -1497,7 +1508,7 @@ class _Report:
         more, and the last few that may name an error or hold a progress record. Fewer texts are
         masked than when each is asked for in turn."""
         found: set[int] = set()
-        for test, count in ((None, wanted + 1), (_AN_ERROR.search, 4), (_a_record, 4)):
+        for test, count in ((None, wanted + 1), (_may_name_an_error, 4), (_a_record, 4)):
             taken = 0
             for at in range(len(self._raw) - 1, -1, -1):
                 if taken == count:
@@ -1576,8 +1587,9 @@ class _Report:
         return [line for line in self._shown if line]
 
     def error(self) -> str | None:
-        """The last line that names an error or a failure: Tdarr stores no error message."""
-        for i in self.indexes(_AN_ERROR.search):
+        """The last line that names an error or a failure, and says more than that there was one:
+        Tdarr stores no error message."""
+        for i in self.indexes(_may_name_an_error):
             answer = self._answer[i] or ""
             if i in self._hidden and _ERROR.search(self._raw[i]):
                 # The line that holds the error is hidden: that is the answer, not an earlier one.
