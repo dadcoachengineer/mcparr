@@ -663,7 +663,10 @@ TOOLS: Final = (
     ToolSpec(
         name="radarr_status",
         title="Radarr status",
-        description="Radarr's version and the results of its last health checks.",
+        description=(
+            "Radarr's version and its own health warnings, such as an update, a failing indexer "
+            "or a missing folder."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,

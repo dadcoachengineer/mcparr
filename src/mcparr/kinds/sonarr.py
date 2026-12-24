@@ -691,7 +691,10 @@ TOOLS: Final = (
     ToolSpec(
         name="sonarr_status",
         title="Sonarr status",
-        description="Sonarr's version and the results of its last health checks.",
+        description=(
+            "Sonarr's version and its own health warnings, such as an update, a failing indexer "
+            "or a missing folder."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
