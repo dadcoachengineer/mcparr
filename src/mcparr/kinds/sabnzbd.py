@@ -558,6 +558,21 @@ def unlink(value: object) -> tuple[object, list[str]]:
     return _LINK.sub("[link]", value), _LINK.findall(value)
 
 
+_JOB_ID: Final = re.compile(r"SABnzbd_nzo_[A-Za-z0-9_]{1,40}", re.IGNORECASE)
+
+
+def without_ids(value: object, job_id: object = None) -> object:
+    """``value`` with a job's id (SABnzbd's ``nzo_id``) replaced by its download code, wherever it
+    stands in a name or a message: the id is not returned, only the code. ``job_id`` is the id of
+    the job the text is about; any other id in it is found by its shape (``SABnzbd_nzo_`` and the
+    characters after it), which is read from the source and not seen on a running app. An id
+    that has no code (shorter than 16 characters) is replaced by ``[id]``."""
+    hidden = download_code.hide(value, job_id)
+    if not isinstance(hidden, str):
+        return hidden
+    return _JOB_ID.sub(lambda m: download_code.code(m.group()) or "[id]", hidden)
+
+
 def _message(
     field: str,
     value: object,
@@ -565,6 +580,7 @@ def _message(
     *,
     about_a_server: bool = False,
     known: frozenset[str] = frozenset(),
+    job_id: object = None,
 ) -> str | None:
     """A message of the app (a failure, a warning, a server's complaint): no link in it, then
     masked with what the call declared, and every word in the form of a host name, whatever the
@@ -572,7 +588,7 @@ def _message(
     about one news server only, and all but a release's name where it may name releases."""
     return _field(
         field,
-        unlink(value)[0],
+        without_ids(unlink(value)[0], job_id),
         declared,
         max_length=500,
         then=_hide_hosts(keep_releases=not about_a_server, known=known),
@@ -601,7 +617,6 @@ class QueueInput(OffsetInput):
 
 
 class QueueJob(ToolItem):
-    id: str | None
     download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
@@ -679,13 +694,13 @@ def _queue_values(items: list[dict[str, Any]]) -> _Values:
 def _job(item: dict[str, Any], declared: masker.Declared | None) -> QueueJob:
     raw = item.get("filename")
     name = split_name(raw)[0] if isinstance(raw, str) and len(raw) <= MAX_NAME else raw
+    name = without_ids(name, item.get("nzo_id"))
     size = _scaled(item.get("mb"), _MIB)
     left = _scaled(item.get("mbleft"), _MIB)
     percent = _count(item.get("percentage"))
     eta = _clock(item.get("timeleft"))
     labels = item.get("labels")
     return QueueJob(
-        id=word(item.get("nzo_id"), identifier=True),
         download=download_code.code(item.get("nzo_id")),
         name=_field("job.name", name, declared) if name else None,
         category=_field("job.category", item.get("cat"), declared),
@@ -804,7 +819,6 @@ class HistoryInput(QueueInput):
 
 
 class HistoryJob(ToolItem):
-    id: str | None
     download: str | None = Field(description=download_code.DESCRIPTION)
     name: str | None
     category: str | None
@@ -883,16 +897,21 @@ def _history_job(
     status = item.get("status")
     done = isinstance(status, str) and status.casefold() in {"completed", "failed"}
     return HistoryJob(
-        id=word(item.get("nzo_id"), identifier=True),
         download=download_code.code(item.get("nzo_id")),
-        name=_field("job.name", _history_name(item), declared),
+        name=_field("job.name", without_ids(_history_name(item), item.get("nzo_id")), declared),
         category=_field("job.category", item.get("category"), declared),
         state=word(item.get("status")),
         completed=_time(item.get("completed")) if done else None,
         size_bytes=size if size is not None else _size(item.get("size")),
         download_seconds=_seconds(item.get("download_time")),
         postprocess_seconds=_seconds(item.get("postproc_time")) if done else None,
-        error=_message("job.error", item.get("fail_message"), declared, known=known),
+        error=_message(
+            "job.error",
+            item.get("fail_message"),
+            declared,
+            known=known,
+            job_id=item.get("nzo_id"),
+        ),
     )
 
 
@@ -1478,11 +1497,14 @@ TOOLS: Final = (
         name="sabnzbd_queue",
         title="SABnzbd queue",
         description=(
-            "SABnzbd's download queue in its own order: job id, a `download` code (the same code "
+            "SABnzbd's download queue in its own order: a `download` code (the same code "
             "as the arrs' queue and a client's list give for this download; `download` as an "
             "argument lists that one job, with its total), name, category, state, priority, "
             "size, bytes left, progress, time left (only where SABnzbd knows it), when it was "
-            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script. A job "
+            "added and its labels. " + _PAGE_NOTE + " Never a job's password or script, or its id: "
+            "the code stands for it, in a name or a message too. A job whose id is shorter than "
+            "16 characters has no code (SABnzbd's own are longer), and two such jobs of one name "
+            "can be told apart only by their place in the list. A job "
             "name is cut before any link or {{password}} in it."
         ),
         service=KIND,
@@ -1496,7 +1518,7 @@ TOOLS: Final = (
         title="SABnzbd history",
         description=(
             "SABnzbd's finished jobs, newest first, with jobs still in post-processing first: "
-            "job id, a `download` code (as in the queue; also an argument), name, category, state "
+            "a `download` code (as in the queue; also an argument), name, category, state "
             "(Completed, Failed, Extracting and so on), when it "
             "completed, size, download and post-processing seconds and the failure message. "
             + _PAGE_NOTE
@@ -1504,7 +1526,9 @@ TOOLS: Final = (
             "post-processing: read `state`. A failed job fetched from a link has the link in "
             "its name: it is cut, and nothing of it is shown. No field is a url, path, password, "
             "script output or archive; a path inside a failure message follows the owner's "
-            "masking setting." + _STILL_HISTORY
+            "masking setting. A job has no id field: its `download` code stands for it, in a "
+            "name or a message too, and a job with no code (an id under 16 characters) can be "
+            "told from another of its name only by its place in the list." + _STILL_HISTORY
         ),
         service=KIND,
         input_model=HistoryInput,

@@ -24,7 +24,7 @@ from sabnzbd_fixtures import (
     slot,
 )
 
-from mcparr import reasons
+from mcparr import download_code, reasons
 from mcparr.kinds import sabnzbd as sab
 from mcparr.kinds.sabnzbd import REQUESTS, SABNZBD, probe, split_name
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -328,7 +328,7 @@ async def test_the_queue_is_a_page_of_jobs_with_their_numbers_read() -> None:
     assert output.returned == 6
     assert output.truncated is False
     first = output.items[0]
-    assert first.id == "SABnzbd_nzo_q0001"
+    assert first.download == download_code.code("SABnzbd_nzo_q0001")
     assert first.name.endswith("Show.S01E01.1080p.WEB-DL<</>>")
     assert (first.category.endswith("tv<</>>"), first.state, first.priority) == (
         True,
@@ -385,7 +385,10 @@ async def test_a_job_name_that_gives_instructions_is_fenced_text() -> None:
 
 async def test_the_queue_pages_with_limit_and_offset_and_says_when_more_are_left() -> None:
     output, fake = await run("sabnzbd_queue", arguments={"limit": 2, "offset": 1})
-    assert [i.id for i in output.items] == ["SABnzbd_nzo_q0002", "SABnzbd_nzo_q0003"]
+    assert [i.download for i in output.items] == [
+        download_code.code("SABnzbd_nzo_q0002"),
+        download_code.code("SABnzbd_nzo_q0003"),
+    ]
     assert output.total == 6
     assert output.truncated is True
     assert fake.seen[0]["start"] == "1"
@@ -433,7 +436,8 @@ async def test_an_old_queue_with_missing_fields_has_none_for_them() -> None:
     bare = {"nzo_id": "SABnzbd_nzo_x", "filename": "Old.Job", "status": "Queued"}
     output, _ = await run("sabnzbd_queue", FakeSab(queue=[bare], old=True))
     job = output.items[0]
-    assert job.id == "SABnzbd_nzo_x"
+    assert job.download is None  # an id under 16 characters has no code
+    assert not hasattr(job, "id")
     assert job.state == "Queued"
     assert (job.size_bytes, job.left_bytes, job.progress_percent, job.eta_seconds) == (
         None,
@@ -510,7 +514,7 @@ async def test_the_history_reads_each_jobs_numbers_and_leaves_the_rest() -> None
     assert output.total == 5
     assert output.returned == 5
     done = output.items[0]
-    assert done.id == "SABnzbd_nzo_h0001"
+    assert done.download == download_code.code("SABnzbd_nzo_h0001")
     assert done.state == "Completed"
     assert done.size_bytes == 4_294_967_296
     assert (done.download_seconds, done.postprocess_seconds) == (410, 35)
