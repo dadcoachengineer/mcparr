@@ -389,7 +389,10 @@ test("an instance called constructor shows its own name, with no function as its
   page.on("pageerror", (error) => errors.push(error.message));
   await new FakeInstances().install(page);
   await logIn(page);
-  await expect(page.getByText("constructor").first()).toBeVisible();
+  // The attention row's whole text: the id alone in the App cell, and the fix link names the id.
+  const row = page.locator("tr", { has: page.locator('td[data-label="App"]') }).filter({ hasText: "constructor" });
+  await expect(row.locator('td[data-label="App"]')).toHaveText("constructor");
+  await expect(row.getByRole("link")).toContainText("to fix constructor");
   await expect(page.getByText("function Object()")).toHaveCount(0);
   expect(errors).toEqual([]);
 });

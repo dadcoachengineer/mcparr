@@ -227,7 +227,7 @@ async def test_a_friendly_name_with_a_stored_password_or_key_is_refused_without_
         typed = await create(c, arr(friendly_name=f"Sonarr {SECRET}"))
         assert typed.status_code == 400
         assert typed.json()["field"] == "friendly_name"
-        assert typed.json()["error"] == "This name holds a stored password or key."
+        assert "contains a stored password or key" in typed.json()["error"]
         assert SECRET not in typed.text
         # A value held already (the running process holds the stored ones).
         redact.hold_for_process(redact.HeldSecrets([SECRET]))
@@ -242,6 +242,63 @@ async def test_a_friendly_name_with_a_stored_password_or_key_is_refused_without_
     assert fine.json()["instance"]["friendly_name"] == "Anna"
 
 
+WORD = "sonarr"  # a password that is an ordinary word
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Sonarr 4K",
+        "SONARR",
+        "my sonarr",
+        "Son&#97;rr 4K",
+        "Son&#x61;rr",
+        "\\u0073onarr",
+        "%73onarr",
+        "son%61rr",
+    ],
+)
+async def test_a_name_the_pages_would_hide_is_refused_in_any_form_and_case(
+    site: Site, name: str
+) -> None:
+    async with site.client() as c:
+        redact.hold_for_process(redact.HeldSecrets([WORD]))
+        refused = await create(c, arr(value=None, friendly_name=name))
+    assert refused.status_code == 400
+    assert refused.json()["field"] == "friendly_name"
+    assert refused.json()["error"] == (
+        "This name contains a stored password or key, so it would be hidden everywhere. "
+        "Choose another name."
+    )
+    assert WORD not in refused.text.casefold().replace("stored password", "")
+    assert not (site.data_dir / "config.yaml").exists() or not site.config().get("instances")
+
+
+async def test_a_stored_user_name_or_an_address_in_a_name_is_still_saved(site: Site) -> None:
+    async with site.client() as c:
+        redact.hold_for_process(redact.HeldSecrets(["jason", WORD], user_names=["jason"]))
+        saved = await create(c, arr(friendly_name="Jason's Plex"))
+        address = await create(c, arr("two", friendly_name="Box at 192.0.2.10"))
+    assert saved.status_code == 201
+    assert address.status_code == 201
+
+
+async def test_a_hand_written_name_with_a_password_leaves_the_form_empty_with_a_note(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        await create(c, arr())
+        document = site.config()
+        document["instances"][0]["friendly_name"] = "Sonarr 4K"
+        (site.data_dir / "config.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+        redact.hold_for_process(redact.HeldSecrets([WORD]))
+        listed = (await c.get("/api/v1/instances")).json()["instances"][0]
+    assert listed["friendly_name"] is None
+    assert listed["friendly_name_hidden"] is True
+    assert "sonarr" not in listed["label"].casefold()
+    assert "REDACTED" in listed["label"]
+
+
 async def test_a_held_credential_in_a_hand_written_friendly_name_is_hidden_on_every_page(
     site: Site,
 ) -> None:
@@ -254,7 +311,7 @@ async def test_a_held_credential_in_a_hand_written_friendly_name_is_hidden_on_ev
         listed = (await c.get("/api/v1/instances")).json()["instances"][0]
         home = (await c.get("/api/v1/home")).json()
         activity = (await c.get("/api/v1/activity")).json()
-    assert SECRET not in listed["friendly_name"]
+    assert listed["friendly_name"] is None
     assert SECRET not in listed["label"]
     assert SECRET not in str(home["labels"])
     assert SECRET not in str(activity["labels"])

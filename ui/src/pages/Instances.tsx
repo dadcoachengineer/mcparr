@@ -509,6 +509,7 @@ function InstanceEditor({
   const [nameProblem, setNameProblem] = useState<{ message: string; suggestion: string | null } | null>(null);
   const nameHint = useId();
   const friendlyHint = useId();
+  const [friendlyTouched, setFriendlyTouched] = useState(false);
   const friendlyError = useId();
   const [friendlyProblem, setFriendlyProblem] = useState<string | null>(null);
   const nameError = useId();
@@ -687,6 +688,7 @@ function InstanceEditor({
             value={friendly}
             onChange={(event) => {
               setFriendly(event.target.value);
+              setFriendlyTouched(true);
               setFriendlyProblem(null);
               if (!nameTyped) {
                 setName(idFrom(event.target.value));
@@ -703,6 +705,12 @@ function InstanceEditor({
           Optional. Shown first, with the id below small beside it. Any letters, spaces and common
           signs, up to 60 characters.
         </p>
+        {instance?.friendly_name_hidden === true && !friendlyTouched && (
+          <p className="warn-line" role="status">
+            The saved friendly name contains a stored password or key, so pages show it hidden.
+            Type another name, or leave this empty to have none.
+          </p>
+        )}
         {friendlyProblem !== null && (
           <p className="field-error" id={friendlyError} role="alert">
             {friendlyProblem}

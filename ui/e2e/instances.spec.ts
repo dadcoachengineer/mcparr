@@ -716,3 +716,30 @@ test("a kind's note about its address shows under the URL field", async ({ page 
   await expect(page.getByRole("dialog", { name: "Add Fake Books" })).toBeVisible();
   await expect(page.getByText(note)).toHaveCount(0);
 });
+
+test("a saved name that holds a stored password leaves the field empty and says why", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [
+    {
+      kind: "fakearr",
+      name: "main",
+      friendly_name: null,
+      friendly_name_hidden: true,
+      label: "Sonarr [REDACTED]",
+      url: "http://192.0.2.10:1",
+      enabled: true,
+      credential: {},
+      options: {},
+      confirmed: true,
+    },
+  ];
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.getByRole("button", { name: /main/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Friendly name")).toHaveValue("");
+  await expect(dialog.getByText(/contains a stored password or key, so pages show it hidden/)).toBeVisible();
+  await dialog.getByLabel("Friendly name").fill("Main");
+  await expect(dialog.getByText(/contains a stored password or key/)).toHaveCount(0);
+});
