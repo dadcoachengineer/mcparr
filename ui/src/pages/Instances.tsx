@@ -251,11 +251,15 @@ export function InstancesPage(): ReactNode {
               disabled={kind === undefined || revision === null}
               onClick={() => kind !== undefined && setEditing({ kind, instance })}
             >
-              <AppIcon name={kind?.icon} />
-              <span className="instance-name">{instance.name}</span>
-              {says(instance) && <span className="instance-kind">{instance.app}</span>}
-              <span className="instance-url">
-                {instance.url !== null ? instance.url : "Reads files, no address"}
+              <span className="instance-head">
+                <AppIcon name={kind?.icon} />
+                <span className="instance-text">
+                  <span className="instance-name">{instance.name}</span>
+                  {says(instance) && <span className="instance-kind">{instance.app}</span>}
+                  <span className="instance-url">
+                    {instance.url !== null ? instance.url : "Reads files, no address"}
+                  </span>
+                </span>
               </span>
               <span className="instance-foot">
                 {state !== null && (
