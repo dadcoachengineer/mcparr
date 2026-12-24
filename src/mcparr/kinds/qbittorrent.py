@@ -50,6 +50,7 @@ import logging
 import math
 import re
 import secrets
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
@@ -345,6 +346,8 @@ _MINUTE: Final = 60
 
 
 def _phase(state: object) -> tq.Phase:
+    if not isinstance(state, str):
+        return "unchecked"
     if state == "forcedUP":
         return "forced"
     if state in _SEEDING_STATES:
@@ -374,13 +377,21 @@ def _action(item: Mapping[str, Any]) -> tq.GoalAction | None:
 # that a skew between this machine and qBittorrent's does not move it. Set by the tool for the
 # worker thread that builds the answer (it runs in a copy of the call's context).
 _CLOCK: Final[ContextVar[float | None]] = ContextVar("qbittorrent_clock", default=None)
+_SKEW: Final = 120  # seconds the answer's Date may differ from this machine's clock
 _YEAR_MINUTES: Final = 525_600  # 4.6.7 does not act on a time limit once the time is past this
+
+
+def _now() -> float:
+    return time.time()
 
 
 def clock_of(headers: httpx.Headers) -> float | None:
     """qBittorrent's time, from the ``Date`` header of its answer (``responseserialization.cpp``
-    writes it on every answer, read at 5.3.1): None where it is missing, not a date, has no zone
-    or is no real time, so that nothing is measured from a clock that is not known."""
+    writes it on every answer, read at 5.3.1). A proxy in front (nginx, so Nginx Proxy Manager)
+    writes a ``Date`` of its own, so it is trusted only within :data:`_SKEW` seconds of this
+    machine's clock: then both clocks agree, and a third would have to be wrong the same way. None
+    where it is missing, not a date, has no zone, or is further off, so that nothing is measured
+    from a clock that is not known."""
     value = headers.get("date")
     if value is None or len(value) > 100:
         return None
@@ -390,7 +401,8 @@ def clock_of(headers: httpx.Headers) -> float | None:
         return None
     if moment.tzinfo is None:
         return None
-    return moment.timestamp() if tq.real_seconds(int(moment.timestamp())) is not None else None
+    seen = moment.timestamp()
+    return seen if abs(seen - _now()) <= _SKEW else None
 
 
 def _goal(item: Mapping[str, Any], clock: float | None) -> tq.Goal:
@@ -407,7 +419,7 @@ def _goal(item: Mapping[str, Any], clock: float | None) -> tq.Goal:
       was added as ``last_activity`` and its own check never meets the limit;
     - a time past 525,600 minutes where the list has no ``share_limit_action`` (4.6.7, whose
       check ignores such a time; 5.3.1 does not);
-    - an inactive time with no clock.
+    - an inactive time with no clock, or a last activity after it.
     """
     four = "share_limit_action" not in item
     ratio = number(item.get("ratio"))
@@ -426,10 +438,12 @@ def _goal(item: Mapping[str, Any], clock: float | None) -> tq.Goal:
             inactive_now = None
         elif last <= added:
             inactive_now = "never_active"
-        elif clock is None:
+        elif clock is None or last > clock:
             inactive_now = "no_clock"
         else:
-            idle = max(int(clock) - last, 0)
+            # Less the most the two clocks may differ, so that a difference never makes a goal
+            # reached too early.
+            idle = max(int(clock) - last - _SKEW, 0)
             inactive_now = "over_a_year" if four and idle // _MINUTE >= _YEAR_MINUTES else idle
     return tq.assess(
         _phase(item.get("state")),

@@ -35,6 +35,15 @@ GIB = 1024**3
 CAUTION_START = "Sizes are an upper bound"
 
 
+SKEW = 120  # seconds: the most the Date may differ, and what is taken off the inactive time
+
+
+@pytest.fixture(autouse=True)
+def _local_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This machine's clock, for the check of qBittorrent's Date against it."""
+    monkeypatch.setattr(qb, "_now", lambda: float(NOW))
+
+
 def http_date(moment: float) -> str:
     return formatdate(moment, usegmt=True)
 
@@ -116,10 +125,13 @@ LIMITS: dict[str, tuple[dict[str, Any], str]] = {
         "not_reached",
     ),
     "inactive, short": (
-        {"max_inactive_seeding_time": 10, "last_activity": NOW - 599},
+        {"max_inactive_seeding_time": 10, "last_activity": NOW - 599 - SKEW},
         "not_reached",
     ),
-    "inactive, met": ({"max_inactive_seeding_time": 10, "last_activity": NOW - 600}, "reached"),
+    "inactive, met": (
+        {"max_inactive_seeding_time": 10, "last_activity": NOW - 600 - SKEW},
+        "reached",
+    ),
     "ratio 0": ({"max_ratio": 0, "ratio": 0.0}, "reached"),
     "seeding time 0": ({"max_seeding_time": 0, "seeding_time": 0}, "reached"),
     "inactive 0": ({"max_inactive_seeding_time": 0, "last_activity": NOW}, "reached"),
@@ -283,10 +295,11 @@ async def test_a_ratio_below_minus_one_is_not_a_ratio() -> None:
 
 
 async def test_inactive_time_runs_from_the_last_activity_by_the_tool_s_clock() -> None:
-    result = await goal(max_inactive_seeding_time=1, last_activity=NOW - 30)
+    # The 2 minutes the two clocks may differ are taken off, so a skew never makes it early.
+    result = await goal(max_inactive_seeding_time=10, last_activity=NOW - SKEW - 300)
     assert result["inactive_time"]["share"] == 0.5
-    future = await goal(max_inactive_seeding_time=1, last_activity=NOW + 500)
-    assert future["inactive_time"]["share"] == 0.0
+    within = await goal(max_inactive_seeding_time=10, last_activity=NOW - 30)
+    assert within["inactive_time"]["share"] == 0.0
 
 
 # --- the mode and the action (5.x says them; 4.6 does not) ------------------------------------
@@ -313,10 +326,60 @@ async def test_match_all_with_a_limit_not_known_waits_unless_one_is_short() -> N
     assert (await goal(**base, ratio=1.0))["status"] == "not_reached"
 
 
-@pytest.mark.parametrize("mode", ["Default", "", "matchall", 1, None])
-async def test_a_mode_that_is_not_one_of_the_two_is_not_judged(mode: object) -> None:
-    result = await goal(share_limits_mode=mode, max_ratio=0.0)
-    assert (result["status"], result["mode"]) == ("not_checked", None)
+UNKNOWN_MODES = ["Default", "", "matchall", 1, None, [], {}]
+
+
+@pytest.mark.parametrize("mode", UNKNOWN_MODES)
+async def test_a_mode_that_is_not_known_still_answers_where_it_does_not_matter(
+    mode: object,
+) -> None:
+    both: dict[str, Any] = {
+        "share_limits_mode": mode,
+        "max_ratio": 2.0,
+        "max_seeding_time": 100,
+    }
+    one = await goal(share_limits_mode=mode, max_ratio=0.0)
+    assert (one["status"], one["mode"]) == ("reached", None)  # one limit: any and all agree
+    met = await goal(**both, ratio=3.0, seeding_time=6000)
+    assert (met["status"], met["progress"]) == ("reached", 1.0)  # every limit met
+    short = await goal(**both, ratio=1.0, seeding_time=3000)
+    assert (short["status"], short["mode"]) == ("not_reached", None)  # none met
+    between = await goal(**both, ratio=3.0, seeding_time=3000)
+    assert (between["status"], between["why"], between["progress"]) == (
+        "not_checked",
+        "mode",
+        None,
+    )
+    assert (await goal(share_limits_mode=mode))["status"] == "none"
+
+
+async def test_a_library_of_default_modes_is_mostly_answered() -> None:
+    # 5.x gives a torrent's own mode, usually "Default": only a torrent that one limit has met and
+    # another has not depends on it.
+    library = [
+        seed(f"t{i}", share_limits_mode="Default", share_limit_action="Default", **fields)
+        for i, fields in enumerate(
+            [{"max_ratio": 2.0, "ratio": 3.0}] * 40
+            + [{"max_ratio": 2.0, "ratio": 1.0, "max_seeding_time": 100, "seeding_time": 60}] * 30
+            + [{}] * 20
+            + [{"max_ratio": 2.0, "ratio": 3.0, "max_seeding_time": 100, "seeding_time": 60}] * 10
+        )
+    ]
+    overall = (await usage(library))["overall"]
+    assert overall["total"]["torrents"] == 100
+    assert overall["not_checked"]["torrents"] == 10
+    assert overall["goal_reached"]["torrents"] == 40
+    assert overall["goal_not_reached"]["torrents"] == 30
+    assert overall["no_goal"]["torrents"] == 20
+    assert overall["goal_reached_by_action"]["unknown"]["torrents"] == 40
+
+
+@pytest.mark.parametrize("state", [[], {}, ["stalledUP"], {"a": 1}, 1.5, True])
+async def test_a_state_that_is_not_text_is_one_odd_row_not_a_failed_answer(state: object) -> None:
+    result = await goal(state=state)
+    assert (result["status"], result["why"]) == ("not_checked", "state")
+    answer = await usage([seed("a"), seed("b", state=state)])
+    assert answer["overall"]["total"]["torrents"] == 2
 
 
 async def test_without_a_mode_field_the_first_limit_met_is_the_goal() -> None:
@@ -384,6 +447,21 @@ async def test_a_torrent_shows_its_goal_in_the_text_with_units_a_reader_knows() 
     assert "ratio 2 (50%)" in text
     assert "seeding time 2d 0h (50%)" in text
     assert "inactive time no limit" in text
+
+
+async def test_the_text_of_a_torrent_past_its_goal_says_it_may_only_stop() -> None:
+    past, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_torrents",
+        {INFO: [seed(max_ratio=1.0, ratio=2.0)], COUNT: b"1"},
+    )
+    assert "goal reached (may only stop it)" in past.text()
+    short, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_torrents",
+        {INFO: [seed(max_ratio=5.0, ratio=2.0)], COUNT: b"1"},
+    )
+    assert "may only stop" not in short.text()
 
 
 async def test_only_the_torrents_past_their_goal_are_shown_on_request() -> None:
@@ -771,23 +849,53 @@ async def test_an_inactive_time_past_a_year_is_not_acted_on_by_4x_either() -> No
     old: dict[str, Any] = {
         "max_inactive_seeding_time": 1,
         "added_on": NOW - YEAR * 120,
-        "last_activity": NOW - YEAR * 60,
+        "last_activity": NOW - YEAR * 60 - 300,
     }
     four = await goal(**old)
     assert (four["status"], four["inactive_time"]["why"]) == ("not_checked", "over_a_year")
     assert (await goal(**old, share_limit_action="Remove"))["status"] == "reached"
 
 
-async def test_the_clock_is_the_date_of_qbittorrent_s_answer_not_this_machine_s() -> None:
-    fields: dict[str, Any] = {"max_inactive_seeding_time": 10, "last_activity": NOW - 300}
-    for date, share in ((http_date(NOW), 0.5), (http_date(NOW + 300), 1.0)):
-        output, _ = await call(
-            QBITTORRENT,
-            "qbittorrent_torrents",
-            {INFO: dated([seed(**fields)], date), COUNT: b"1"},
-        )
-        assert isinstance(output, qb.Torrents)
-        assert output.items[0].goal.inactive_time.share == share
+async def inactive_with(date: str | None, **fields: Any) -> dict[str, Any]:
+    output, _ = await call(
+        QBITTORRENT,
+        "qbittorrent_torrents",
+        {INFO: dated([seed(max_inactive_seeding_time=10, **fields)], date), COUNT: b"1"},
+    )
+    assert isinstance(output, qb.Torrents)
+    result: dict[str, Any] = output.items[0].goal.inactive_time.model_dump()
+    return result
+
+
+async def test_the_clock_is_the_date_of_qbittorrent_s_answer_when_it_agrees_with_this_machine() -> (
+    None
+):
+    first = await inactive_with(http_date(NOW), last_activity=NOW - 420)
+    assert first["share"] == 0.5
+    second = await inactive_with(http_date(NOW + 100), last_activity=NOW - 420)
+    assert second["share"] == pytest.approx(400 / 600)
+
+
+@pytest.mark.parametrize("off", [-3 * 86400, -86400, -SKEW - 1, SKEW + 1, 86400, 3 * 86400])
+async def test_a_date_that_differs_from_this_machine_s_by_more_than_the_skew_is_not_trusted(
+    off: int,
+) -> None:
+    # A proxy writes a Date of its own: one far ahead would make a goal reached too early, one far
+    # behind too late, and neither is used.
+    result = await inactive_with(http_date(NOW + off), last_activity=NOW - 100000)
+    assert result["why"] == "no_clock"
+    assert result["reached"] is None
+
+
+@pytest.mark.parametrize("off", [-SKEW, SKEW])
+async def test_a_date_at_the_edge_of_the_skew_is_trusted(off: int) -> None:
+    result = await inactive_with(http_date(NOW + off), last_activity=NOW - 100000)
+    assert result["reached"] is True
+
+
+async def test_a_last_activity_after_the_clock_is_not_measured() -> None:
+    result = await inactive_with(http_date(NOW), last_activity=NOW + 50)
+    assert result["why"] == "no_clock"
 
 
 @pytest.mark.parametrize(
@@ -816,8 +924,45 @@ async def test_without_a_date_that_is_one_the_inactive_time_is_not_measured(
 
 
 async def test_a_date_with_no_zone_is_not_a_clock() -> None:
-    assert qb.clock_of(httpx.Headers({"date": "Tue, 15 Nov 2030 08:12:31 -0000"})) is None
-    assert qb.clock_of(httpx.Headers({"date": "Tue, 15 Nov 2030 08:12:31 GMT"})) is not None
+    moment = http_date(NOW)
+    assert qb.clock_of(httpx.Headers({"date": moment})) == NOW
+    assert qb.clock_of(httpx.Headers({"date": moment.replace("GMT", "-0000")})) is None
+
+
+async def test_a_date_of_over_100_characters_is_not_read() -> None:
+    from email.utils import parsedate_to_datetime
+
+    moment = http_date(NOW)
+    padded = f"{moment} (" + "x" * 90 + ")"
+    assert len(padded) > 100
+    assert parsedate_to_datetime(padded).timestamp() == NOW  # it would be read, were it short
+    assert qb.clock_of(httpx.Headers({"date": padded})) is None
+    assert qb.clock_of(httpx.Headers({"date": moment})) == NOW
+
+
+async def test_the_categories_tool_measures_the_inactive_time_by_the_answer_s_date() -> None:
+    torrent = seed(max_inactive_seeding_time=10, last_activity=NOW - 100000)
+    for date, reached, unchecked in (
+        (http_date(NOW), 1, 0),
+        (None, 0, 1),
+        (http_date(NOW + 9 * 86400), 0, 1),
+    ):
+        output, _ = await call(
+            QBITTORRENT,
+            "qbittorrent_categories",
+            {CATEGORIES: CATS, INFO: dated([torrent], date)}
+            if date
+            else {
+                CATEGORIES: CATS,
+                INFO: lambda _: httpx.Response(200, json=[torrent]),
+            },
+        )
+        assert isinstance(output, qb.Categories)
+        assert output.overall is not None
+        assert (output.overall.goal_reached.torrents, output.overall.not_checked.torrents) == (
+            reached,
+            unchecked,
+        )
 
 
 async def test_the_other_limits_do_not_need_a_clock() -> None:
@@ -831,7 +976,15 @@ async def test_the_other_limits_do_not_need_a_clock() -> None:
 
 async def test_a_goal_that_is_not_checked_says_why() -> None:
     assert (await goal(state="moving", max_ratio=0.0))["why"] == "state"
-    assert (await goal(share_limits_mode="Odd", max_ratio=0.0))["why"] == "mode"
+    assert (
+        await goal(
+            share_limits_mode="Odd",
+            max_ratio=1.0,
+            ratio=2.0,
+            max_seeding_time=100,
+            seeding_time=60,
+        )
+    )["why"] == "mode"
     assert (await goal(max_ratio=None))["why"] == "limit_unknown"
     assert (await goal(max_ratio=1.0, ratio=-1))["why"] == "limit_unmeasured"
     assert (await goal(max_ratio=1.0, ratio=2.0))["why"] is None

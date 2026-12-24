@@ -22,7 +22,7 @@ heading to the next, as the notes of that version's GitHub Release.
   time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
   only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
   torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
-  with no size is counted and flagged. `qbittorrent_categories` reads the list as it arrives, so
+  with no size is counted and flagged. The `Date` is trusted only within 2 minutes of MCParr's clock (a proxy writes its own), and a mode of `Default` still gives an answer where it cannot matter. `qbittorrent_categories` reads the list as it arrives, so
   a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
   says the sizes were not read.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize

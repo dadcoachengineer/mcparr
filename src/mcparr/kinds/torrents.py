@@ -413,12 +413,13 @@ class Goal(ToolItem):
     "none" until its own rules are met has no goal in the client and is this), ``forced`` (the
     client ignores its limits while a torrent is forced), ``downloading`` (not finished, so limits
     do not apply yet) or ``not_checked`` (no answer is given: ``why`` says whether it is the state
-    (checking, moving, in error), the mode, a limit not known, or a limit that could not be
-    measured, which the limit's own ``why`` says). ``progress`` is the share of the goal reached,
-    from 0 to 1: with ``mode`` any (the first limit met is the goal) the largest share of any
-    limit, with ``all`` the smallest. ``nearest`` is the limit with the largest share. ``action``
-    is what the client does at the goal, null where its list does not say. Reaching it may only
-    stop the torrent."""
+    (checking, moving, in error), the mode (not known, and the answer depends on it), a limit not
+    known, or a limit that could not be measured, which the limit's own ``why`` says).
+    ``progress`` is the share of the goal reached, from 0 to 1: with ``mode`` any (the first limit
+    met is the goal) the largest share of any limit, with ``all`` the smallest, null where the mode
+    is not known. ``nearest`` is the limit with the largest share. ``action`` is what the client
+    does at the goal, null where its list does not say or the torrent follows the client's options.
+    Reaching it may only stop the torrent."""
 
     status: GoalStatus
     progress: float | None
@@ -521,30 +522,41 @@ def assess(
         return goal("downloading")
     if phase == "unchecked":
         return goal("not_checked", why="state")
-    if mode is None:
-        return goal("not_checked", why="mode")
     if phase == "forced":
         return goal("forced")
     active = [limit for limit in limits.values() if limit.state == "set"]
     unknown = any(limit.state == "unknown" for limit in limits.values())
     if not active:
         return goal("not_checked", why="limit_unknown") if unknown else goal("none")
-    unmeasured = any(limit.reached is None for limit in active)
     unsure: GoalWhy = "limit_unknown" if unknown else "limit_unmeasured"
+    unmeasured = unknown or any(limit.reached is None for limit in active)
     met = [limit.reached for limit in active if limit.reached is not None]
     shares = [limit.share for limit in active if limit.share is not None]
-    if mode == "any":
-        if any(met):
-            return goal("reached", 1.0, near=True)
-        if unknown or unmeasured:
-            return goal("not_checked", why=unsure)
-        return goal("not_reached", max(shares), near=True)
-    if not all(met):
-        # A limit known to be short decides it, whatever the others are.
-        return goal("not_reached", min(shares), near=True)
-    if unknown or unmeasured:
+
+    def decide(how: GoalMode) -> tuple[GoalStatus, float | None]:
+        if how == "any":
+            if any(met):
+                return "reached", 1.0
+            return ("not_checked", None) if unmeasured else ("not_reached", max(shares))
+        if not all(met):
+            # A limit known to be short decides it, whatever the others are.
+            return "not_reached", min(shares)
+        return ("not_checked", None) if unmeasured else ("reached", 1.0)
+
+    if mode is not None:
+        status, progress = decide(mode)
+        if status == "not_checked":
+            return goal(status, why=unsure)
+        return goal(status, progress, near=True)
+    # The mode is not known (the list gives a torrent's own value, often "Default", and what that
+    # comes to is set in qBittorrent's options). Where the answer is the same either way it is
+    # given; where it depends on the mode, it is not.
+    any_status, all_status = decide("any")[0], decide("all")[0]
+    if any_status != all_status:
+        return goal("not_checked", why="mode")
+    if any_status == "not_checked":
         return goal("not_checked", why=unsure)
-    return goal("reached", 1.0, near=True)
+    return goal(any_status, 1.0 if any_status == "reached" else None, near=True)
 
 
 def _nearest(limits: Mapping[LimitName, Limit]) -> LimitName | None:
@@ -598,7 +610,8 @@ class Actions(ToolItem):
     """Torrents past their goal, by what the client does there: it ``stop``s the torrent (the
     default in qBittorrent 5.x, and it frees no space), ``remove``s it (the files stay),
     ``remove_with_content`` removes its files too, enables ``super_seeding``, or the list does not
-    say (``unknown``: qBittorrent up to 4.6 keeps the action in a setting this tool cannot read)."""
+    say (``unknown``: the torrent follows qBittorrent's options, its own value being "Default",
+    where the owner can look; up to 4.6 the action is a setting this tool cannot read)."""
 
     stop: Tally
     remove: Tally
@@ -831,6 +844,8 @@ def _limit_text(name: str, limit: Limit) -> str:
 def goal_line(goal: Goal) -> str:
     """A goal in a line: its status and, for each limit, what it is and how far the torrent is."""
     head = goal.status.replace("_", " ")
+    if goal.status == "reached":
+        head += " (may only stop it)"
     if goal.progress is not None:
         head += f" {goal.progress * 100:.0f}%"
     if goal.nearest is not None:
