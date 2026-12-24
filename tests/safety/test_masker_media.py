@@ -34,6 +34,7 @@ from mcparr.kinds.common import text, unfenced, word
 from mcparr.safety.fence import TRUNCATION_MARKER
 from mcparr.safety.masker import MARKERS
 from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.safety.shown import fixed
 from mcparr.service import clean_result
 from safety.test_masker import encoded
 
@@ -556,7 +557,8 @@ def test_a_path_left_alone_holds_an_address_only_where_the_setting_shows_one() -
     dashes, which has no shape to find."""
     assert tautulli._profile("192.0.2.5") is None
     assert plex._agent("192.0.2.5") is None
-    assert plex._guid("plex://192.0.2.5/x") is None
+    # The match is read from the guid as Plex wrote it, and what is shown is ``fixed()`` of it.
+    assert fixed(plex._guid("plex://192.0.2.5/x")) is None
     assert tautulli._profile("1.5 Mbps 480p") == "1.5 Mbps 480p"
     assert word("nas-example-net") == "nas-example-net"
 
