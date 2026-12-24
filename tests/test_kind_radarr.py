@@ -77,6 +77,8 @@ QUEUE: dict[str, Any] = {
     ],
 }
 HISTORY: dict[str, Any] = {
+    "sortKey": "date",
+    "sortDirection": "descending",
     "totalRecords": 1,
     "records": [
         {
@@ -348,7 +350,15 @@ def _paged(records: list[dict[str, Any]]) -> Any:
     def answer(request: httpx.Request) -> httpx.Response:
         page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
         chunk = records[(page - 1) * size : page * size]
-        return httpx.Response(200, json={"totalRecords": len(records), "records": chunk})
+        return httpx.Response(
+            200,
+            json={
+                "sortKey": "date",
+                "sortDirection": "descending",
+                "totalRecords": len(records),
+                "records": chunk,
+            },
+        )
 
     return answer
 
@@ -674,3 +684,9 @@ async def test_a_near_name_is_not_the_same_mount() -> None:
     }
     output, _ = await call(RADARR, "radarr_storage", answers)
     assert output.model_dump()["root_folders"][0]["disk"] == 2
+
+
+async def test_a_history_that_came_sorted_by_something_else_is_refused() -> None:
+    swapped = {**HISTORY, "sortKey": "movieMetadata.sortTitle"}
+    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+        await call(RADARR, "radarr_history", {"/api/v3/history": swapped}, {"since": "2026-12-01"})

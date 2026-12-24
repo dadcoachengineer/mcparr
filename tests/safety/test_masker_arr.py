@@ -241,6 +241,8 @@ async def test_radarr_masks_a_held_key_in_its_queue_and_history() -> None:
         ],
     }
     history = {
+        "sortKey": "date",
+        "sortDirection": "descending",
         "totalRecords": 1,
         "records": [
             {"sourceTitle": f"Movie.{REF}", "eventType": "grabbed", "movie": {"title": "Movie"}}

@@ -57,6 +57,7 @@ from mcparr.kinds.servarr import (
     read_status,
     read_storage,
     read_window,
+    records_sorted,
     schema,
     shown_range,
     status_messages,
@@ -329,7 +330,8 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
 
     async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
         query: dict[str, int] = {"page": page, "pageSize": size, **extra}
-        return records(await read(context, instance, "history", query=query), KIND, instance)
+        answer = await read(context, instance, "history", query=query)
+        return records_sorted(answer, KIND, instance, key="date", direction="descending")
 
     wanted = arguments.series_id
     items, total = await history_window(

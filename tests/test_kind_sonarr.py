@@ -101,6 +101,8 @@ QUEUE: dict[str, Any] = {
     ],
 }
 HISTORY: dict[str, Any] = {
+    "sortKey": "date",
+    "sortDirection": "descending",
     "totalRecords": 1,
     "records": [
         {
@@ -368,7 +370,7 @@ async def test_every_text_field_is_redacted_before_it_is_fenced() -> None:
         "series": series,
         "episode": {**EPISODE, "title": leaky},
     }
-    history = {"totalRecords": 1, "records": [{**HISTORY["records"][0], "sourceTitle": leaky}]}
+    history = {**HISTORY, "records": [{**HISTORY["records"][0], "sourceTitle": leaky}]}
     outputs = [
         (await call(SONARR, "sonarr_queue", {"/api/v3/queue": {"records": [record]}}))[0],
         (await call(SONARR, "sonarr_history", {"/api/v3/history": history}))[0],
@@ -453,7 +455,15 @@ def _paged(records: list[dict[str, Any]]) -> Any:
     def answer(request: httpx.Request) -> httpx.Response:
         page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
         chunk = records[(page - 1) * size : page * size]
-        return httpx.Response(200, json={"totalRecords": len(records), "records": chunk})
+        return httpx.Response(
+            200,
+            json={
+                "sortKey": "date",
+                "sortDirection": "descending",
+                "totalRecords": len(records),
+                "records": chunk,
+            },
+        )
 
     return answer
 
@@ -883,3 +893,9 @@ async def test_percent_used_is_rounded_to_a_tenth(size: int, free: int, percent:
     }
     output, _ = await call(SONARR, "sonarr_storage", answers)
     assert output.model_dump()["disks"][0]["percent_used"] == percent
+
+
+async def test_a_history_that_came_sorted_by_something_else_is_refused() -> None:
+    swapped = {**HISTORY, "sortKey": "movieMetadata.sortTitle"}
+    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+        await call(SONARR, "sonarr_history", {"/api/v3/history": swapped}, {"since": "2026-12-01"})

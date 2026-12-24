@@ -18,8 +18,8 @@ from mcparr.kinds.servarr import (
     history_window,
     moment,
     read_window,
-    records_sorted,
     readable,
+    records_sorted,
     shown_range,
 )
 from mcparr.tools.registry import ToolError
