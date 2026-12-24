@@ -13,7 +13,8 @@ from mcparr.tools.registry import (
     MAX_MEMORY_KEY,
     MAX_MEMORY_ROWS,
     MAX_MEMORY_VALUE,
-    ToolError,
+    Internal,
+    TooLarge,
     ToolMemory,
 )
 
@@ -31,7 +32,7 @@ class DatabaseMemory(ToolMemory):
             # Read and decoded off the event loop: an instance may keep many values.
             return await anyio.to_thread.run_sync(self._decoded, prefix)
         except DatabaseError as error:
-            raise ToolError(f"MCParr's database could not be read: {error}") from None
+            raise Internal(f"MCParr's database could not be read: {error}") from None
 
     def _decoded(self, prefix: str) -> dict[str, object]:
         values: dict[str, object] = {}
@@ -48,9 +49,9 @@ class DatabaseMemory(ToolMemory):
             try:
                 text = json.dumps(value, separators=(",", ":"), allow_nan=False)
             except (TypeError, ValueError, RecursionError) as error:
-                raise ToolError("a value to keep is not JSON") from error
+                raise Internal("a value to keep is not JSON") from error
             if not 0 < len(key) <= MAX_MEMORY_KEY or len(text.encode()) > MAX_MEMORY_VALUE:
-                raise ToolError("a value to keep is too large")
+                raise TooLarge("a value to keep is too large")
             encoded[key] = text
         if not encoded:
             return
@@ -60,9 +61,9 @@ class DatabaseMemory(ToolMemory):
         try:
             kept = await anyio.to_thread.run_sync(write)
         except DatabaseError as error:
-            raise ToolError(f"MCParr's database could not be written: {error}") from None
+            raise Internal(f"MCParr's database could not be written: {error}") from None
         if not kept:
-            raise ToolError(f"{self._instance}: MCParr keeps no more for this instance")
+            raise TooLarge(f"{self._instance}: MCParr keeps no more for this instance")
 
     async def forget(self, keys: Collection[str]) -> None:
         if not keys:
@@ -71,4 +72,4 @@ class DatabaseMemory(ToolMemory):
         try:
             await anyio.to_thread.run_sync(forget)
         except DatabaseError as error:
-            raise ToolError(f"MCParr's database could not be written: {error}") from None
+            raise Internal(f"MCParr's database could not be written: {error}") from None
