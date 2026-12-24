@@ -45,13 +45,13 @@ The Instances page edits `config.yaml` and the credential file for you.
   folder option names a folder. Since Test
   sends a request to whatever address the form names, it's rate-limited: 60 per client address in
   ten minutes, and 4 at a time.
-- **A credential only goes to an address you've confirmed.** Saving a new instance, URL, name or
-  credential confirms the address you save, and asks for no password. A line above the buttons
-  names the address first: Test sends the credential there, and Save confirms it. An address you
+- **A credential only goes to an address you've confirmed.** Saving a new instance, URL or name, or
+  a credential from another source, confirms the address you save, and asks for no password. A line
+  above the buttons names the address first: Test sends the credential there, and Save confirms it. An address you
   changed by hand in `config.yaml` shows **not confirmed**, and MCParr sends it no credential until
   you open the instance and click **Confirm address**. That button does nothing else, and Save
-  doesn't do it for you. Test still sends the credential to an unconfirmed address, and confirms
-  nothing.
+  doesn't do it for you, not even when you type a new value for a stored credential. Test still sends
+  the credential to an unconfirmed address, and confirms nothing.
   What this gives up: someone at a browser that's signed in, or who has taken its session, can
   point a stored credential at another server. They can also name an environment variable or a file
   as a credential's source and send its value to an address of their choice, by Test or by saving an
