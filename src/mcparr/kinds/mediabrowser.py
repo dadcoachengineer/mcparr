@@ -69,7 +69,15 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestRule
 from mcparr.safety.shown import declare
-from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    BadArguments,
+    NotFound,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+)
 
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
@@ -461,7 +469,7 @@ def _checked_types(
     wanted = {t.lower() for t in allowed}
     for meta in items:
         if _kind_of(meta.get("Type")) not in wanted:
-            raise ToolError(
+            raise UnexpectedAnswer(
                 f"{d.kind} instance {instance!r}: the answer holds an item of a type that was "
                 "not asked for, so the server did not apply the filter"
             )
@@ -493,7 +501,7 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
             # Only an id the server's own list of libraries names is sent as a parent.
             named = _folders(d, await get_json(client, "libraries"), instance)
             if wanted not in {_id(d, f.get("ItemId")) for f in named}:
-                raise ToolError(
+                raise NotFound(
                     f"{d.kind} instance {instance!r}: no library with that id; "
                     f"{d.kind}_libraries lists them"
                 )
@@ -519,7 +527,7 @@ def _scoped(d: Dialect, value: str) -> str:
     """An id from a tool's argument, in the form the dialect writes ids in, or an error."""
     found = _id(d, value)
     if found is None:
-        raise ToolError(f"an id is {d.item_id_text}")
+        raise BadArguments(f"an id is {d.item_id_text}")
     return found
 
 
@@ -647,7 +655,7 @@ async def item(d: Dialect, context: ToolContext, arguments: ItemInput) -> ItemDe
         await client.aclose()
     found = [m for m in _rows(answer, d.kind, instance) if _id(d, m.get("Id")) == wanted]
     if not found:
-        raise ToolError(f"{d.kind} instance {instance!r}: no item with that id")
+        raise NotFound(f"{d.kind} instance {instance!r}: no item with that id")
     meta = found[0]
     sources = meta.get("MediaSources")
     versions = [s for s in sources if isinstance(s, dict)] if isinstance(sources, list) else []
@@ -744,9 +752,9 @@ async def collection(
         parent = await get_json(client, "collection", query={d.param("ids"): wanted})
         found = [m for m in _rows(parent, d.kind, instance) if _id(d, m.get("Id")) == wanted]
         if not found:
-            raise ToolError(f"{d.kind} instance {instance!r}: no collection with that id")
+            raise NotFound(f"{d.kind} instance {instance!r}: no collection with that id")
         if _kind_of(found[0].get("Type")) != "boxset":
-            raise ToolError(f"{d.kind} instance {instance!r}: that id is not a collection")
+            raise BadArguments(f"{d.kind} instance {instance!r}: that id is not a collection")
         promised = _positive_or_zero(found[0].get("ChildCount"))
         answer = await get_json(
             client,
@@ -757,7 +765,7 @@ async def collection(
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
     if promised and not rows:
-        raise ToolError(
+        raise UnexpectedAnswer(
             f"{d.kind} instance {instance!r}: the collection says it holds {promised} items "
             "and the server listed none"
         )
