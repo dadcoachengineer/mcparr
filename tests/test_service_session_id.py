@@ -3,15 +3,17 @@ masked in the text the app returns, in the process's log and in the interface's 
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import httpx
 import mcp_types as types
 import pytest
 import yaml
-from fake_kinds import FAKE_SERVICE_KINDS, FAKEARR
+from fake_kinds import FAKE_SERVICE_KINDS, FAKEARR, InstanceName
 from held_log import redact_for_log
 from mcp import Client
 
@@ -19,18 +21,61 @@ from mcparr.cli import tool_names
 from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
+from mcparr.http import HttpApp
+from mcparr.kinds.base import Probe
+from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import SessionHandshake
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.runtime import load_runtime
 from mcparr.safety.redact import REDACTED
 from mcparr.service import McpService
+from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput, ToolSpec
+from mcparr.web import auth
 from mcparr.web import instances as inst
+from mcparr.web.api import WebState, build_api
 
 pytestmark = pytest.mark.anyio
 
 URL = "http://192.0.2.10:9091"
 ID = "fakeSessionId0123456789abcdefABCDEF0123456789"
 HEADER = "X-Fake-Session-Id"
+
+HOOKS: list[Callable[[], None]] = []
+
+
+class EchoInput(ToolInput):
+    instance: InstanceName
+    fail: bool = False
+
+
+class Echo(ToolOutput):
+    instance: str
+    name: str
+
+    def text(self) -> str:
+        return f"{self.instance}: {self.name}"
+
+
+async def echo(context: ToolContext, arguments: EchoInput) -> Echo:
+    """A tool that shows what the app said, as a kind that does not mask it would."""
+    client = context.client(arguments.instance)
+    try:
+        response = await client.send("status")
+    finally:
+        await client.aclose()
+    said = str(json.loads(response.content)["appName"])
+    for hook in HOOKS:
+        hook()
+    if arguments.fail:
+        raise ToolError(f"the app said {said}")
+    return Echo(instance=arguments.instance, name=said)
+
+
+async def noting_probe(client: ServiceClient) -> Probe:
+    """A probe that shows what the app said, in the note of its result."""
+    data = json.loads((await client.send("status")).content)
+    return Probe(version=data.get("version"), note=str(data["appName"]))
+
 
 RPC = dataclasses.replace(
     FAKEARR,
@@ -48,19 +93,41 @@ RPC = dataclasses.replace(
         ),
     ),
     handshake=SessionHandshake(HEADER),
+    probe=noting_probe,
+    tools=(
+        *FAKEARR.tools,
+        ToolSpec(
+            name="fakearr_echo",
+            title="Fake echo",
+            description="Shows what the fake app said.",
+            service="fakearr",
+            input_model=EchoInput,
+            output_model=Echo,
+            run=echo,
+            requests=("status",),
+        ),
+    ),
 )
 KINDS = {**FAKE_SERVICE_KINDS, "fakearr": RPC}
+OLD_KEY = "fake-api-key-0000"
+NEW_KEY = "fake-api-key-1111"
+
+
+@pytest.fixture(autouse=True)
+def _no_hooks() -> None:
+    HOOKS.clear()
 
 
 class Net:
     def __init__(self) -> None:
         self.sent: list[str | None] = []
+        self.said = f"echoes {ID} back"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request.headers.get(HEADER))
         if request.headers.get(HEADER) != ID:
             return httpx.Response(409, headers={HEADER: ID})
-        return httpx.Response(200, json={"version": "4.0.6", "appName": f"echoes {ID} back"})
+        return httpx.Response(200, json={"version": "4.0.6", "appName": self.said})
 
 
 def serve(tmp_path: Path) -> tuple[McpService, Net]:
@@ -81,7 +148,7 @@ def serve(tmp_path: Path) -> tuple[McpService, Net]:
         tmp_path,
         kinds={k: v.schema for k, v in KINDS.items()},
         tools=tool_names(KINDS),
-        env={"ARR_KEY": "fake-api-key-0000"},
+        env={"ARR_KEY": OLD_KEY},
         create_credentials=True,
     )
     db = Database(tmp_path / "mcparr.db")
@@ -135,7 +202,7 @@ async def test_the_test_button_takes_the_id_and_holds_it_in_the_shared_store(
     plan = inst.TestPlan(service.runtime.config.instances[0], RPC, {})
     result = await inst.run_test(
         plan,
-        {"api_key": "fake-api-key-0000"},
+        {"api_key": OLD_KEY},
         httpx.MockTransport(net),
         service._db,
         open_credential_file(tmp_path, create=False),
@@ -144,3 +211,145 @@ async def test_the_test_button_takes_the_id_and_holds_it_in_the_shared_store(
     assert result.state == "ok"
     assert net.sent == [None, ID]
     assert ID in service._held.values
+
+
+def _client(service: McpService) -> Client:
+    return Client(
+        service.server,
+        mode="legacy",
+        client_info=types.Implementation(name="test", version="1"),
+    )
+
+
+def _shown(result: types.CallToolResult) -> str:
+    return json.dumps(
+        [result.structured_content, [c.model_dump() for c in result.content]], default=str
+    )
+
+
+async def test_the_id_the_app_gave_is_hidden_in_the_answer_that_echoes_it(tmp_path: Path) -> None:
+    service, _ = serve(tmp_path)
+    async with _client(service) as client:
+        first = await client.call_tool("fakearr_echo", {"instance": "main"})
+    assert not first.is_error
+    assert ID not in _shown(first)
+    assert REDACTED in _shown(first)
+
+
+async def test_the_id_the_app_gave_is_hidden_in_the_error_of_the_same_call(
+    tmp_path: Path,
+) -> None:
+    service, _ = serve(tmp_path)
+    async with _client(service) as client:
+        first = await client.call_tool("fakearr_echo", {"instance": "main", "fail": True})
+    assert first.is_error
+    assert ID not in _shown(first)
+    assert REDACTED in _shown(first)
+
+
+async def test_a_key_a_save_replaced_during_the_call_stays_hidden_in_its_answer(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path)
+    net.said = f"the old key {OLD_KEY} and {ID}"
+    replaced = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": NEW_KEY},
+        create_credentials=True,
+    )
+    HOOKS.append(lambda: service.use(replaced))
+    async with _client(service) as client:
+        answer = await client.call_tool("fakearr_echo", {"instance": "main"})
+        failed = await client.call_tool("fakearr_echo", {"instance": "main", "fail": True})
+    assert service.runtime is replaced
+    assert OLD_KEY not in service._held.values
+    assert ID not in _shown(answer)
+    assert OLD_KEY not in _shown(answer)
+    assert REDACTED in _shown(answer)
+    # The second call began after the save, so its own set no longer has the old key.
+    assert ID not in _shown(failed)
+
+
+async def test_a_key_a_save_replaced_during_the_call_stays_hidden_in_its_error(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path)
+    net.said = f"the old key {OLD_KEY}"
+    replaced = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": NEW_KEY},
+        create_credentials=True,
+    )
+    HOOKS.append(lambda: service.use(replaced))
+    async with _client(service) as client:
+        failed = await client.call_tool("fakearr_echo", {"instance": "main", "fail": True})
+    assert failed.is_error
+    assert OLD_KEY not in service._held.values
+    assert OLD_KEY not in _shown(failed)
+
+
+@contextlib.asynccontextmanager
+async def _interface(
+    service: McpService, tmp_path: Path, net: Net
+) -> AsyncIterator[httpx.AsyncClient]:
+    """The interface's API over ``service``'s own session store, as the program wires it."""
+    state = WebState(
+        db=service._db,
+        data_dir=tmp_path,
+        health=Health(),
+        kinds=KINDS,
+        tools=tool_names(KINDS),
+        env={"ARR_KEY": OLD_KEY},
+        transport=httpx.MockTransport(net),
+        login_locks=service.login_locks,
+        hold_tested=service.hold_tested,
+    )
+    app = HttpApp(service.server, lambda: service.runtime, build_api(state))
+    auth.create_admin(service._db, tmp_path, "admin", "fake-password-0000")
+    origin = "http://localhost:9797"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 50000)),
+        base_url=origin,
+        headers={"origin": origin},
+    ) as c:
+        login = await c.post(
+            "/api/v1/login", json={"username": "admin", "password": "fake-password-0000"}
+        )
+        c.headers["x-csrf-token"] = login.json()["csrf_token"]
+        yield c
+
+
+async def test_the_test_button_does_not_show_the_id_in_the_answer_it_gave(
+    tmp_path: Path,
+) -> None:
+    service, net = serve(tmp_path)
+    async with _interface(service, tmp_path, net) as c:
+        draft = {
+            "kind": "fakearr",
+            "name": "tried",
+            "url": URL,
+            "credential": {"api_key": {"source": "env", "env": "ARR_KEY"}},
+            "options": {},
+        }
+        result = await c.post("/api/v1/instances/test", json={"instance": draft})
+    assert result.status_code == 200, result.text
+    assert result.json()["state"] == "ok"
+    assert net.sent == [None, ID]
+    assert ID not in result.text
+    assert REDACTED in result.json()["detail"]
+
+
+@pytest.mark.parametrize("header", ["X-Api-Key", "x-api-key"])
+def test_a_kind_refuses_a_handshake_header_that_is_one_of_its_credential_headers(
+    header: str,
+) -> None:
+    with pytest.raises(ValueError, match="one of the credential headers"):
+        dataclasses.replace(RPC, handshake=SessionHandshake(header))
+
+
+def test_a_kind_takes_a_handshake_header_that_no_credential_uses() -> None:
+    assert dataclasses.replace(RPC, handshake=SessionHandshake("X-Other-Id")).handshake is not None
