@@ -309,7 +309,10 @@ def text_keeping(
     every form, as it is in :func:`text`, and so is a run that one touches. The text goes through
     :func:`text` as it is, and nothing is kept, wherever the masker's values would not be found
     just as before: in a text with a character that a fence changes (so that places differ), or
-    that holds the stand-in, or where a value found changes or overlaps a kept run."""
+    that holds the stand-in; where a value found touches a kept run; where runs overlap; or where
+    a kept run is not in the answer as it was written (a cut, or a value found over its stand-in).
+    Only a field whose form tells a version from an address may use it (``tests/
+    test_kinds_use_the_masker.py`` allows Docker's image alone)."""
     shown = text(service, field, value, max_length=max_length)
     if not isinstance(value, str) or not kept or shown is None:
         return shown
@@ -326,10 +329,7 @@ def text_keeping(
     declared = declared_names()
     held = current_held()
     masker = held_masker(held) if declared is None else declared.masker(frozenset(), held)
-    spans = masker.spans(value)
-    if spans != masker.spans(stand) or any(
-        s.start < b and a < s.end for s in spans for a, b in runs
-    ):
+    if any(s.start < b and a < s.end for s in masker.spans(value) for a, b in runs):
         return shown
     shapes = text(service, field, stand, max_length=max_length)
     if shapes is None:
