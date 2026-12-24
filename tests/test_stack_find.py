@@ -806,3 +806,22 @@ async def test_the_server_lets_stack_find_read_openaudibles_library_only(tmp_pat
     assert [(s.instance, s.state) for s in output.sources] == [("oa", "ok")]
     with pytest.raises(ToolError, match="read from files"):
         context.client("oa")
+
+
+async def test_the_service_of_a_match_stays_where_a_held_value_is_the_same_word() -> None:
+    from mcparr.service import clean_result
+
+    found = await run({"title": "Expanse"})
+    held = HeldSecrets(["plex"])
+    cleaned = StackFind.model_validate(
+        clean_result(StackFind, found[0].model_dump(mode="json"), held, None, ["plex"])
+    )
+    assert [m.service for m in cleaned.matches] == [m.service for m in found[0].matches]
+    assert [s.service for s in cleaned.sources] == [s.service for s in found[0].sources]
+    assert "\nplex px: " in cleaned.text()
+
+
+def test_the_service_of_a_match_and_of_a_source_is_one_of_the_kinds_it_reads() -> None:
+    for model in (fd.Match, fd.Source):
+        schema = model.model_json_schema(mode="serialization")
+        assert set(schema["$defs"]["Service"]["enum"]) == set(dict(STACK_FIND.reads))

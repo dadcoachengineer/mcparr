@@ -203,7 +203,7 @@ def _count(value: object) -> int | None:
 
 def _source(value: object) -> str | None:
     """The guide source, if it is one of the two Threadfin has (``EpgSource``: PMS or XEPG)."""
-    return value if value in SOURCES else None
+    return value if isinstance(value, str) and value in SOURCES else None
 
 
 def _tuner(data: dict[str, object], instance: str) -> tuple[str | None, int | None]:
@@ -428,10 +428,15 @@ async def _api(client: ServiceClient) -> tuple[Api, dict[str, object], int | Non
             return Api.failed, {}, error.status
         raise
     except ToolError:
-        return Api.refused, {}, None
+        return _refused(client), {}, None
     if flag(data.get("status")) is not True or "version.threadfin" not in data:
-        return (Api.refused_signed_in if client.signed_in else Api.refused), {}, None
+        return _refused(client), {}, None
     return Api.read, data, None
+
+
+def _refused(client: ServiceClient) -> Api:
+    """Refused, and whether the instance's sign-in had been accepted by then."""
+    return Api.refused_signed_in if client.signed_in else Api.refused
 
 
 async def probe(client: ServiceClient) -> Probe:

@@ -551,20 +551,20 @@ def is_own_file(path: Path, data_dir: Path) -> bool:
 
 
 def _own_file_ids(data_dir: Path) -> set[tuple[int, int]]:
-    """The (device, inode) of each of MCParr's own files, of its target where one is a link."""
-    ids: set[tuple[int, int]] = set()
+    """The (device, inode) of each of MCParr's own files, of its target where one is a link. In a
+    directory that cannot be listed, the files with a fixed name are looked up by it."""
     try:
         with os.scandir(data_dir) as entries:
-            for entry in entries:
-                if not _own_name(entry.name):
-                    continue
-                try:
-                    info = entry.stat()
-                except OSError:
-                    continue
-                ids.add((info.st_dev, info.st_ino))
+            names = {entry.name for entry in entries if _own_name(entry.name)}
     except OSError:
-        pass
+        names = set(_OWN_NAMES)
+    ids: set[tuple[int, int]] = set()
+    for name in names:
+        try:
+            info = os.stat(data_dir / name)
+        except OSError:
+            continue
+        ids.add((info.st_dev, info.st_ino))
     return ids
 
 

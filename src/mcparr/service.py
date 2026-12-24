@@ -98,9 +98,13 @@ SHORT_CREDENTIAL_BELOW: Final = 5
 USER_NAME_HEALTH_PREFIX: Final = "user-name-found:"
 # The credential parts that hold a user name, not a secret.
 _USER_NAME_PARTS: Final = USER_NAME_PARTS
+# What the shared masker does by length (``safety/masker.py``). It names no instance and no text:
+# the assistant reads the warning too, and "the name of plex holds it" would tell it the value.
 _MASKED_ON_ITS_OWN: Final = (
-    "so wherever it stands on its own (upper or lower case, or encoded) it is masked in what "
-    "MCParr returns"
+    "so it is masked in what MCParr returns, in any letter case or encoded: a value of 1 to 3 "
+    "characters where it stands as a word of its own, one of 4 characters inside longer words "
+    "too. That goes for titles and the names of instances as well. A longer credential "
+    "rarely hides anything else"
 )
 
 _log = logging.getLogger("mcparr.service")
