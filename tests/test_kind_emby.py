@@ -800,3 +800,26 @@ async def test_a_year_is_shown_for_every_kind_of_item_emby_answers_with_it() -> 
     assert output.model_dump()["item"]["year"] == 2025
     output, _ = await call(EMBY, "emby_recent", answers(), {})
     assert {i["item_id"]: i["year"] for i in output.model_dump()["items"]}["5001"] == 2025
+
+
+# --- why a session transcodes ---------------------------------------------------------------------
+
+
+async def test_an_emby_transcode_names_its_reasons_or_none() -> None:
+    """Emby 4.10.3.0 sent an empty list for a transcode a bitrate cap caused; ``TranscodingInfo``
+    types it as an array of its ``TranscodeReason`` enum."""
+    transcode = {
+        **SESSION,
+        "PlayState": {"PositionTicks": 6_000_000_000, "IsPaused": False, "PlayMethod": "Transcode"},
+    }
+    for sent, shown in (
+        (["VideoCodecNotSupported", "SubtitleCodecNotSupported"], None),
+        ([], []),
+        (["not a name", 5], []),
+    ):
+        entry = {**transcode, "TranscodingInfo": {"TranscodeReasons": sent}}
+        output, _ = await call(EMBY, "emby_sessions", answers(**{"/emby/Sessions": [entry]}))
+        assert isinstance(output, mb.Sessions)
+        [session] = output.sessions
+        assert session.transcoding
+        assert session.transcode_reasons == (sent if shown is None else shown)

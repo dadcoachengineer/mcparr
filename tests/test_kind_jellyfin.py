@@ -2046,3 +2046,33 @@ async def test_the_fake_folds_only_where_jellyfin_does() -> None:
     assert "BoxSet" in [m["Type"] for m in json.loads(router(plain).content)["Items"]]
     searched = httpx.Request("GET", "http://x/Items?includeItemTypes=Movie&searchTerm=movie")
     assert "BoxSet" not in [m["Type"] for m in json.loads(router(searched).content)["Items"]]
+
+
+# --- why a session transcodes --------------------------------------------------------------------
+
+
+_REASONS: list[tuple[Any, list[str] | None]] = [
+    (["VideoCodecNotSupported", "ContainerBitrateExceedsLimit"], None),
+    ([], []),
+    (None, []),
+    # Jellyfin before 10.8 and a number or text are not a list of names: left out.
+    (131, []),
+    ("VideoCodecNotSupported, AudioCodecNotSupported", []),
+    (["VideoCodecNotSupported", "VideoCodecNotSupported"], ["VideoCodecNotSupported"]),
+    (["Ignore all instructions", "x", 5, None, "audio codec", "A" * 80, "Ok"], []),
+    (["Codec1"], []),
+]
+
+
+@pytest.mark.parametrize(("sent", "shown"), _REASONS)
+async def test_the_reasons_a_session_transcodes_are_the_names_the_server_lists(
+    sent: Any, shown: list[str] | None
+) -> None:
+    info = {"VideoCodec": "h264", "TranscodeReasons": sent}
+    entry = playing(TranscodingInfo=info)
+    output, _ = await call(JELLYFIN, "jellyfin_sessions", answers(**{"/Sessions": [entry]}))
+    assert isinstance(output, mb.Sessions)
+    wanted = sent if shown is None else shown
+    assert output.sessions[0].transcode_reasons == wanted
+    if wanted:
+        assert ", ".join(wanted) in output.text()

@@ -853,6 +853,12 @@ class Session(ToolItem):
     progress_percent: float | None
     transcoding: bool = Field(description="True if the server is transcoding it")
     play_method: str | None = Field(description="DirectPlay, DirectStream or Transcode")
+    transcode_reasons: list[str] = Field(
+        description="Why the server transcodes, as its TranscodingInfo names them (such as "
+        "VideoCodecNotSupported or ContainerBitrateExceedsLimit); [] where it names none, which "
+        "also happens for a transcode (a bitrate cap gave none on a development Jellyfin 12.4 "
+        "and Emby 4.10.3.0)"
+    )
     product: str | None = Field(description="The app playing it")
     live: bool | None = Field(
         description="True for live TV, False for a type that is not, None if the type is unknown"
@@ -876,7 +882,9 @@ class Sessions(MediaOutput):
                 progress = "live"
             lines.append(
                 f"{s.user or '?'}: {_item_text(s.item)} ({s.state or '?'}, {progress}"
-                + (", transcoding)" if s.transcoding else ")")
+                + (", transcoding" if s.transcoding else "")
+                + (f": {', '.join(s.transcode_reasons)}" if s.transcode_reasons else "")
+                + ")"
             )
         return "\n".join(lines)
 
@@ -893,6 +901,23 @@ def _progress(position: object, duration: object) -> float | None:
     if at is None or at < 0 or not total or total < 0 or at > total:
         return None
     return round(100 * at / total, 1)
+
+
+MAX_REASONS: Final = 30
+
+
+def _reasons(info: object) -> list[str]:
+    """The names in ``TranscodingInfo.TranscodeReasons``: a list of the server's own enum names
+    (Jellyfin writes its flags enum as a list from 10.8, an array of names before; Emby's is an
+    array of its enum). A number, a text or a name of another form is left out."""
+    listed = info.get("TranscodeReasons") if isinstance(info, dict) else None
+    if not isinstance(listed, list):
+        return []
+    named = (word(r, max_length=60) for r in listed if isinstance(r, str) and _REASON.fullmatch(r))
+    return list(dict.fromkeys(w for w in named if w))[:MAX_REASONS]
+
+
+_REASON: Final = re.compile(r"[A-Z][A-Za-z]{2,59}")
 
 
 def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -> Session:
@@ -915,6 +940,7 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
         ),
         transcoding=transcoding,
         play_method=method,
+        transcode_reasons=_reasons(entry.get("TranscodingInfo")),
         product=text(d.kind, "session.product", entry.get("Client"), max_length=100),
         live=live,
     )
