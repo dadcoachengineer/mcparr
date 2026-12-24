@@ -60,6 +60,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     flag,
     fold,
     get_json,
@@ -1146,7 +1147,7 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
         play_method=method,
         transcode_reasons=_reasons(entry.get("TranscodingInfo")),
         product=text(d.kind, "session.product", entry.get("Client"), max_length=100),
-        device=text(d.kind, "session.device", entry.get("DeviceName"), max_length=100),
+        device=device_text(d.kind, "session.device", entry.get("DeviceName"), max_length=100),
         live=live,
     )
 
@@ -1163,7 +1164,6 @@ async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -
     ]
     marks = [_live(p) for _, p in playing]
     declare(ValueKind.DISPLAY_NAME, (e.get("UserName") for e, _ in playing))
-    declare(ValueKind.DEVICE_NAME, (e.get("DeviceName") for e, _ in playing))
     return Sessions(
         instance=instance,
         count=len(playing),
@@ -1232,6 +1232,11 @@ class History(MediaPage):
         )
         if self.names_unread:
             lines.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
+        if self.next_offset is not None:
+            lines.append(
+                f"The log was not read to its end: continue at offset {self.next_offset} "
+                "for older entries."
+            )
         return "\n".join(lines)
 
 

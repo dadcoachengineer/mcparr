@@ -52,6 +52,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     get_json,
     marked,
     number,
@@ -244,7 +245,7 @@ def _session(item: Mapping[str, Any]) -> Session:
         quality_profile=_profile(item.get("quality_profile")),
         video_resolution=word(item.get("stream_video_resolution"), max_length=20),
         product=text(KIND, "session.product", item.get("product"), max_length=100),
-        device=text(KIND, "session.device", item.get("player"), max_length=100),
+        device=device_text(KIND, "session.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         bandwidth_kbps=_int(item.get("bandwidth")),
         live=live,
@@ -264,7 +265,6 @@ async def activity(context: ToolContext, arguments: InstanceInput) -> Activity:
     count = _int(found.get("stream_count"))
     marks = [marked(i.get("live")) for i in items]
     declare(ValueKind.DISPLAY_NAME, (i.get("friendly_name") for i in items))
-    declare(ValueKind.DEVICE_NAME, (i.get("player") for i in items))
     return Activity(
         instance=instance,
         stream_count=count if count is not None else len(items),
@@ -359,7 +359,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         watched=None if live or watched is None else watched >= 1,
         transcode_decision=word(item.get("transcode_decision"), max_length=20),
         product=text(KIND, "play.product", item.get("product"), max_length=100),
-        device=text(KIND, "play.device", item.get("player"), max_length=100),
+        device=device_text(KIND, "play.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         live=live,
     )
@@ -382,7 +382,6 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         _data(await read(context, instance, "history", query=query), instance), instance
     )
     declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in rows[: arguments.limit]))
-    declare(ValueKind.DEVICE_NAME, (r.get("player") for r in rows[: arguments.limit]))
     plays = [_play(r) for r in rows[: arguments.limit]]
     return History(
         instance=instance,

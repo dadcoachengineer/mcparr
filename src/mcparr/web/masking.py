@@ -105,7 +105,8 @@ VALUES: Final[Mapping[ValueKind, ValueInfo]] = {
     ),
     ValueKind.DEVICE_NAME: ValueInfo(
         "Device names",
-        "The names a person gave a phone, a TV or a player, which often hold a person's name",
+        "The name a player reports for its device: what a person called it, or its model or "
+        "browser. A name a person gave often holds their own name",
         "device names",
         "Hidden unless you show it. Two plays on one device keep one marker, so they can be "
         "told from plays on two devices.",

@@ -194,7 +194,7 @@ cut to 200 characters. The app's `wikiUrl` and every other field of its list are
 |---|---|---|
 | Sonarr, Radarr, Lidarr, Prowlarr | `file_path`, `tracker_name` | `file_path`: health and queue messages (a missing root folder), by shape. `tracker_name`: the queue item's `indexer` field (Sonarr, Radarr), an indexer's `name` field (Prowlarr, in its indexer list and in its history by indexer). `file.name` (Sonarr, Radarr): a movie or episode file's name, the last part of its stored path, taken after the whole path is masked so that a held value a separator splits is hidden whole; a name has no folder, so the file-paths setting, which finds a path by its shape, leaves it, as in the Tdarr row |
 | Bazarr | `file_path` | a health issue's `object` field, which for a root folder Bazarr cannot reach is that folder's path |
-| Plex, Jellyfin, Emby, Tautulli, Tracearr | `display_name`, `device_name` | `display_name`: the session user's `title` field (Plex), the session's `UserName` field and the play's user name (Jellyfin and Emby), the `friendly_name` field of a session or a play (Tautulli), the `username` field of a stream, a play or a violation's user (Tracearr). `device_name` (#535, **hidden by default**, shown by a setting for all apps or one): the name a person gave the device, in the field `device` of a session or a play: the `title` of a session's `Player` (Plex), `DeviceName` of a session (Jellyfin and Emby; their activity log has no device field, so a history has none), `player` of a session or a play (Tautulli and Tracearr). Never a model (`device` in Tracearr, `Player.device` in Plex), an id or an address. |
+| Plex, Jellyfin, Emby, Tautulli, Tracearr | `display_name`, `device_name` | `display_name`: the session user's `title` field (Plex), the session's `UserName` field and the play's user name (Jellyfin and Emby), the `friendly_name` field of a session or a play (Tautulli), the `username` field of a stream, a play or a violation's user (Tracearr). `device_name` (#535, **hidden by default**, shown by a setting for all apps or one): the name the player reports for its device (what a person called it or, if nobody did, its model, host name or browser), in the field `device` of a session or a play: the `title` of a session's `Player` (Plex), `DeviceName` of a session (Jellyfin and Emby; their activity log has no device field, so a history has none), `player` of a session or a play (Tautulli and Tracearr). Not the separate model fields (`device` in Tracearr, `Player.device` in Plex), an id or an address. |
 | Seerr | `display_name` | the request's `requestedBy.displayName` field |
 | qBittorrent | `tracker_name` | a torrent's tracker host field, and the host of each `tr=` of its magnet link |
 | Deluge | `tracker_name` | a torrent's `tracker_host` field, and the host of each URL of its `trackers` |
@@ -210,7 +210,7 @@ cut to 200 characters. The app's `wikiUrl` and every other field of its list are
 | qBit Manage, Maintainerr, Uptime Kuma, ReadMeABook, Nginx Proxy Manager | none | titles and names only; no field is a path, a name or a tracker |
 | FlareSolverr, MouseHole, Shelfmark, Threadfin | no kinds at all | no free text |
 
-A name kind (`tracker_name`, `display_name`, `device_name`, `irc_nick`) is found by value: the tool reads its
+A name kind (`tracker_name`, `display_name`, `irc_nick`) is found by value: the tool reads its
 answer, declares the values of the fields above (`shown.declare`), and then projects it. Where the
 setting masks the kind, the masker hides each declared value in its field and wherever else the
 same result's text holds it (a torrent name that holds its tracker's host, a title that holds a
@@ -219,7 +219,12 @@ requester's name), in any case or written form. Where it shows the kind (the def
 answer holds in no such field (an indexer named only in a health message) is not found, and is
 shown as any text is. A masked tracker name reads `[REDACTED-TRACKER-1]` and a masked person's name
 `[REDACTED-NAME-1]` over HTTP, so two of them in one result can be told apart (stdio keeps
-`[REDACTED]`; the tools that list indexers also give each one's `id`).
+`[REDACTED]`; the tools that list indexers also give each one's `id`). A device's name
+(`device_name`) is not declared by value: a player reports "Chrome", "TV" or "Roku" as its name,
+and hiding that word everywhere in the result would take it out of the platform, the app and the
+titles. It is hidden in the `device` field alone (`device_text`), with its number, and a device name
+that another field quotes is not found there (no field does today: the activity log's sentences are
+not read).
 
 autobrr is on the masker. Each call declares the nicks (`irc_nick`) of the networks it reads and the
 indexer names (`tracker_name`) of the filters or releases, before it projects them. Each error is

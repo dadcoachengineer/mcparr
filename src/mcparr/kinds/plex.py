@@ -62,6 +62,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     flag,
     fold,
     get_json,
@@ -771,7 +772,7 @@ def _session(meta: Mapping[str, Any]) -> Session:
         transcoding=bool(_one(meta.get("TranscodeSession"))),
         product=text(KIND, "session.product", player.get("product"), max_length=100),
         platform=text(KIND, "session.platform", player.get("platform"), max_length=100),
-        device=text(KIND, "session.device", player.get("title"), max_length=100),
+        device=device_text(KIND, "session.device", player.get("title"), max_length=100),
         location=word(session.get("location"), max_length=10),
         bandwidth_kbps=_id(session.get("bandwidth")),
         live=live,
@@ -788,7 +789,6 @@ async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:
     metadata = _items(container, "Metadata", instance)
     marks = [marked(m.get("live")) for m in metadata]
     declare(ValueKind.DISPLAY_NAME, (_one(m.get("User")).get("title") for m in metadata))
-    declare(ValueKind.DEVICE_NAME, (_one(m.get("Player")).get("title") for m in metadata))
     return Sessions(
         instance=instance,
         count=len(metadata),

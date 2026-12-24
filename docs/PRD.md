@@ -313,8 +313,8 @@ Each must be proven by a test.
   **Numbered markers (#333).** In a result or an error sent over HTTP,
   an address, host name, email, user name, tracker name, person's name or device name reads
   `[REDACTED-IP-1]`, `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`,
-  `[REDACTED-TRACKER-1]`, `[REDACTED-NAME-1]` or `[REDACTED-DEVICE-1]` (#535: the name a person gave a
-  device, in the sessions and histories of Plex, Jellyfin, Emby, Tautulli and Tracearr, hidden
+  `[REDACTED-TRACKER-1]`, `[REDACTED-NAME-1]` or `[REDACTED-DEVICE-1]` (#535: the name a player reports
+  for its device, which is what a person called it or, if nobody did, its model or browser, in the sessions and histories of Plex, Jellyfin, Emby, Tautulli and Tracearr, hidden
   unless a setting shows it, so two plays on one device can be told from two devices): one number for each value, the same in the structured
   data, the text and every call until MCParr restarts. In autobrr's errors, only the host of a
   link (right after `http://` or `https://`) has a number: any other run that autobrr hides as a

@@ -337,7 +337,7 @@ def _plex_device(value: str) -> Mapping[str, Answer]:
     meta = {
         "ratingKey": "1",
         "type": "movie",
-        "title": f"{BESIDE} for {value.upper()}",
+        "title": f"{BESIDE} for the evening",
         "User": {"id": "1", "title": BESIDE},
         "Player": {"state": "playing", "product": BESIDE, "title": value},
     }
@@ -352,7 +352,7 @@ def _jellyfin_device(value: str) -> Mapping[str, Answer]:
         "NowPlayingItem": {
             "Id": "a" * 32,
             "Type": "Movie",
-            "Name": f"{BESIDE} for {value.upper()}",
+            "Name": f"{BESIDE} for the evening",
         },
         "PlayState": {"IsPaused": False},
     }
@@ -366,7 +366,7 @@ def _emby_device(value: str) -> Mapping[str, Answer]:
 def _tautulli_device(value: str) -> Mapping[str, Answer]:
     session = {
         "media_type": "movie",
-        "title": f"{BESIDE} for {value.upper()}",
+        "title": f"{BESIDE} for the evening",
         "friendly_name": BESIDE,
         "player": value,
         "state": "playing",
@@ -388,7 +388,7 @@ def _tautulli_history_device(value: str) -> Mapping[str, Answer]:
         "stopped": 1700003600,
         "friendly_name": BESIDE,
         "player": value,
-        "full_title": f"{BESIDE} for {value.upper()}",
+        "full_title": f"{BESIDE} for the evening",
         "media_type": "movie",
         "watched_status": 1,
     }
@@ -410,7 +410,7 @@ def _tracearr_streams_device(value: str) -> Mapping[str, Answer]:
     stream = {
         "username": BESIDE,
         "player": value,
-        "media_title": f"{BESIDE} for {value.upper()}",
+        "media_title": f"{BESIDE} for the evening",
         "media_type": "movie",
         "state": "playing",
         "progress_ms": 40,
@@ -423,7 +423,7 @@ def _tracearr_history_device(value: str) -> Mapping[str, Answer]:
     play = {
         "user": {"id": "3a7c91d4-62b8-4f05-9e1a-d84b0c7f2e56", "username": BESIDE},
         "player": value,
-        "media_title": f"{BESIDE} for {value.upper()}",
+        "media_title": f"{BESIDE} for the evening",
         "media_type": "movie",
         "started_at": "2026-12-16T16:00:00.000Z",
     }
@@ -470,11 +470,17 @@ CASES: tuple[NameCase, ...] = (
     NameCase(TRACEARR, DISPLAY, "tracearr_history", VIEWER, _tracearr_history),
     NameCase(TRACEARR, DISPLAY, "tracearr_violations", VIEWER, _tracearr_violations),
     NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),
-    NameCase(PLEX, DEVICE, "plex_sessions", TELEVISION, _plex_device),
-    NameCase(JELLYFIN, DEVICE, "jellyfin_sessions", TELEVISION, _jellyfin_device),
-    NameCase(EMBY, DEVICE, "emby_sessions", TELEVISION, _emby_device),
-    NameCase(TAUTULLI, DEVICE, "tautulli_activity", TELEVISION, _tautulli_device),
-    NameCase(TAUTULLI, DEVICE, "tautulli_history", TELEVISION, _tautulli_history_device),
-    NameCase(TRACEARR, DEVICE, "tracearr_streams", TELEVISION, _tracearr_streams_device),
-    NameCase(TRACEARR, DEVICE, "tracearr_history", TELEVISION, _tracearr_history_device),
+    NameCase(PLEX, DEVICE, "plex_sessions", TELEVISION, _plex_device, twice=False),
+    NameCase(JELLYFIN, DEVICE, "jellyfin_sessions", TELEVISION, _jellyfin_device, twice=False),
+    NameCase(EMBY, DEVICE, "emby_sessions", TELEVISION, _emby_device, twice=False),
+    NameCase(TAUTULLI, DEVICE, "tautulli_activity", TELEVISION, _tautulli_device, twice=False),
+    NameCase(
+        TAUTULLI, DEVICE, "tautulli_history", TELEVISION, _tautulli_history_device, twice=False
+    ),
+    NameCase(
+        TRACEARR, DEVICE, "tracearr_streams", TELEVISION, _tracearr_streams_device, twice=False
+    ),
+    NameCase(
+        TRACEARR, DEVICE, "tracearr_history", TELEVISION, _tracearr_history_device, twice=False
+    ),
 )

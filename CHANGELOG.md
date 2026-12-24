@@ -10,11 +10,13 @@ heading to the next, as the notes of that version's GitHub Release.
   TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
   Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
   (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
-  Jellyfin and Emby activity log has no device field, so their histories have none. Only the name a
-  person gave is returned, never a model, an id or an address. It is hidden unless you show it, for
+  Jellyfin and Emby activity log has no device field, so their histories have none. It is the name the player
+  reports: what a person called the device or, if nobody did, its model or browser. The separate
+  model, id and address fields are not returned. It is hidden unless you show it, for
   all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
   over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
-  `[REDACTED]` over stdio. It is hidden in other text of the same answer, too. An existing
+  `[REDACTED]` over stdio. Only the `device` field is hidden: the same word in another field (a browser the app calls
+  "Chrome", a title) stays readable. An existing
   `config.yaml` needs no change: without an entry, the name is hidden.
 - **`item_id` for the history of Jellyfin and Emby
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and

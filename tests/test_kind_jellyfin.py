@@ -2566,3 +2566,25 @@ async def test_a_history_without_an_item_still_reads_three_pages() -> None:
 async def test_the_item_of_a_history_is_an_id_as_the_server_writes_it(item_id: str) -> None:
     with pytest.raises(ValidationError):
         await call(JELLYFIN, "jellyfin_history", answers(), {"item_id": item_id})
+
+
+async def test_a_log_not_read_to_its_end_says_where_to_continue_in_the_text_too() -> None:
+    entries = _mixed(5000, 1000, EPISODE_ID)
+    output, _ = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries)}),
+        {"item_id": hexid(0x999), "limit": 10},
+    )
+    assert isinstance(output, mb.History)
+    assert output.returned == 0
+    assert output.next_offset == 2000
+    assert "0 of 0 stops" in output.text()
+    assert "continue at offset 2000" in output.text()
+    finished, _ = await call(
+        JELLYFIN,
+        "jellyfin_history",
+        answers(**{"/System/ActivityLog/Entries": _served(entries[:30])}),
+        {"item_id": hexid(0x999)},
+    )
+    assert "continue at offset" not in finished.text()

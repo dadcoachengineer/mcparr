@@ -4,12 +4,20 @@ fixtures; the hiding itself is run for each tool in ``test_masking_names.py``.""
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable, Mapping
+
 import pytest
-from kind_harness import call
+from kind_harness import Answer, call
 from masking_names_cases import CASES, NameCase
 
 from mcparr.kinds import KINDS
-from mcparr.masking_policy import DEFAULT_SHOWN, ValueKind, capabilities, resolve
+from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.jellyfin import JELLYFIN
+from mcparr.kinds.plex import PLEX
+from mcparr.kinds.tracearr import TRACEARR
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind, capabilities, resolve
+from mcparr.safety import shown
 
 pytestmark = pytest.mark.anyio
 
@@ -48,3 +56,98 @@ async def test_the_tool_returns_the_name_in_a_field_called_device(case: NameCase
     rows = [*getattr(output, "sessions", []), *getattr(output, "items", [])]
     assert rows
     assert case.value in (rows[0].device or "")
+
+
+# --- hidden in its own field only: a player reports "Chrome" or "TV" as its name ---------------
+
+
+def _plex(word: str) -> Mapping[str, Answer]:
+    meta = {
+        "ratingKey": "1",
+        "type": "movie",
+        "title": f"A {word} story",
+        "User": {"id": "1", "title": "viewer"},
+        "Player": {"state": "playing", "product": word, "platform": word, "title": word},
+    }
+    return {"/status/sessions": {"MediaContainer": {"size": 1, "Metadata": [meta]}}}
+
+
+def _jellyfin(word: str) -> Mapping[str, Answer]:
+    playing = {
+        "UserName": "viewer",
+        "Client": word,
+        "DeviceName": word,
+        "NowPlayingItem": {"Id": "a" * 32, "Type": "Movie", "Name": f"A {word} story"},
+        "PlayState": {"IsPaused": False},
+    }
+    return {"/Sessions": [playing]}
+
+
+def _tracearr(word: str) -> Mapping[str, Answer]:
+    stream = {
+        "username": "viewer",
+        "player": word,
+        "product": word,
+        "platform": word,
+        "media_title": f"A {word} story",
+        "media_type": "movie",
+        "state": "playing",
+        "progress_ms": 40,
+        "duration_ms": 100,
+    }
+    return {"/api/v2/public/streams": {"data": [stream], "summary": {"total": 1}}}
+
+
+ORDINARY = [
+    (PLEX, "plex_sessions", _plex),
+    (JELLYFIN, "jellyfin_sessions", _jellyfin),
+    (TRACEARR, "tracearr_streams", _tracearr),
+]
+
+
+@pytest.mark.parametrize("word", ["Chrome", "TV", "Roku", "a"])
+@pytest.mark.parametrize(
+    ("kind", "tool", "answers"), ORDINARY, ids=["plex", "jellyfin", "tracearr"]
+)
+async def test_a_device_named_like_an_ordinary_word_is_hidden_there_and_nowhere_else(
+    kind: ServiceKind, tool: str, answers: Callable[[str], Mapping[str, Answer]], word: str
+) -> None:
+    offered = kind.values
+    hiding = MaskPolicy({kind.name: DEFAULT_SHOWN & offered}, {kind.name: offered})
+    with shown.calling(hiding, kind.name):
+        output, _ = await call(kind, tool, answers(word), {})
+    row = output.model_dump(mode="json")["sessions"][0]
+    assert row["device"].endswith(">>[REDACTED]<</>>")
+    assert f"A {word} story" in json.dumps(row) or f"A {word} story" in output.text()
+    for field in ("product", "platform"):
+        if field in row and row[field] is not None:
+            assert word in row[field]
+    revealing = MaskPolicy(
+        {kind.name: (DEFAULT_SHOWN | {ValueKind.DEVICE_NAME}) & offered}, {kind.name: offered}
+    )
+    with shown.calling(revealing, kind.name):
+        output, _ = await call(kind, tool, answers(word), {})
+    assert word in output.model_dump(mode="json")["sessions"][0]["device"]
+
+
+def test_the_page_names_the_kind_in_its_own_words() -> None:
+    from mcparr.web.masking import VALUES, default_state
+
+    info = VALUES[ValueKind.DEVICE_NAME]
+    assert info.title == "Device names"
+    assert info.what == "device names"
+    assert "reports" in info.covers
+    assert default_state(ValueKind.DEVICE_NAME) == "mask"
+    assert set(VALUES) == set(ValueKind) - {ValueKind.CREDENTIAL}
+
+
+def test_a_device_name_is_normalized_as_a_name_is() -> None:
+    from mcparr.safety import markers
+
+    assert "DEVICE" in markers.KINDS
+    assert markers.normalize("DEVICE", "  Living ROOM tv ") == markers.normalize_name(
+        "  Living ROOM tv "
+    )
+    assert markers.normalize("DEVICE", "Living Room TV") == "living room tv"
+    assert markers.normalize("DEVICE", "a\nb") is None
+    assert markers.normalize("DEVICE", "x" * 400) is None
