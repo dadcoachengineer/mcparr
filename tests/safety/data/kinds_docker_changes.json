@@ -391,5 +391,21 @@
    "<<untrusted:docker.mount.destination>>/media/[REDACTED]<</>>"
   ],
   "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "none",
+  "row": 55,
+  "now": [
+   "<<untrusted:docker.log.line>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 55,
+  "now": [
+   "<<untrusted:docker.log.line>>GET /login?user=[REDACTED]&amp;password=[REDACTED]&amp;next=/home HTTP/1.1\" 401<</>>"
+  ],
+  "why": "#364"
  }
 ]

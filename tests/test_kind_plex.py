@@ -226,11 +226,11 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/status/sessions", (), ()),
         ("GET", "/library/sections/{section:int}/collections", page, size),
         ("GET", "/library/collections/{collection:int}/items", page, size),
-        ("GET", "/library/sections/{section:int}/all", page, both),
+        ("GET", "/library/sections/{section:int}/all", (*page, ("includeGuids", "1")), both),
         (
             "GET",
             "/library/sections/{section:int}/all",
-            (("X-Plex-Container-Start", "0"), ("type", "9")),
+            (("X-Plex-Container-Start", "0"), ("includeGuids", "1"), ("type", "9")),
             both,
         ),
     }

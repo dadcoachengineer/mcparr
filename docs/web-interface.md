@@ -222,14 +222,21 @@ links: a cut is safe at 1 to 5 levels of nesting, each encoded 0 to 4 times, and
 query is read as key runs only. Some keys are not recognized: one of fewer than 16 characters; one
 written in pieces joined by dots (a part with dots is a name, as a release's is); one that a `-`,
 `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one that reads as
-words (at 16 characters: small letters alone 3.7 in 100, small letters and digits 1.1, hex 0.6,
-mixed letters 0.4, capitals and digits, Base32 and capitals alone none); one made of short
-capitalized chunks, which cannot be told from a title (more than half show); one in a path with none
-of those words, in a link's host, or in a link inside a link's path; one in a link broken over two
-lines; and the front of a key in a line that another program cut. A title written as words, each
-with one capital and two small letters or more and at most 15 letters, is read as a name (5 of
+words (share still shown, in percent, at 16, 20, 24, 32 and 40 characters, of 5,000 made-up keys
+each: small letters alone 3.68, 1.44, 0.66, 0.16, 0; small letters and digits 1.10, 0.36, 0.14, 0,
+0; hex 0.58, 0.06, 0.02, 0, 0; mixed letters and digits 0.02, 0, 0, 0, 0; mixed letters alone 0.38,
+0.10, 0.02, 0.02, 0; capitals and digits, Base32 and capitals alone 0 at every length); one made of
+short capitalized chunks, which cannot be told from a title (more than half show); one in a path
+with none of those words, in a link's host, or in a link inside a link's path; one in a link broken
+over two lines; and the front of a key in a line that another program cut. A title written as words,
+each with one capital and two small letters or more and at most 15 letters, is read as a name (5 of
 20,000 random mixed-letter keys read as one). A run of 16 or more capitals is never read as a word.
-A lower-case word with few vowels may be hidden.
+A lower-case word with few vowels may be hidden. Of 3,997 names of 3 to 5 random dictionary words,
+14 (0.35%) were hidden, and a lower-case word of 4 or more consonants in a row does not read as a
+word. A last part ending in `.torrent` or `.nzb` names a download whatever comes before it. 540
+realistic lines (names of films, series, books and music below `/downloads/`, `/data/torrents/`,
+`/media/`, `/rss/`, release assets and docs links) did not change. Measured times: 3,000 nested
+links 0.06 s, a text of 20,000 links 0.09 s.
 
 **A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
 `autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
@@ -237,6 +244,28 @@ field shows it, where it stands as written. A value that MCParr stores (a key, a
 name) in the name is hidden, and so is a host or key that stands beside it. A host name written
 inside a longer name that MCParr does not store is shown, as the field shows it. A name that is a
 host name from end to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
+
+**A login in a link's path.** IPTV providers put the user name and the password in the path of a
+stream link: `http://tv.example.net:8080/live/USER/PASSWORD/12345.ts`, with `live`, `movie` or
+`series`, and `/timeshift/USER/PASSWORD/60/START/12345.ts`. Both parts are hidden when the word is
+followed by two parts and then a part that starts with a number, with or without an extension. Only
+the parts up to that one count: what follows it never matters, whatever it holds (`1.ts.`,
+`1.ts&quot;`, Kodi's `1.m3u8|Referer=http://a.example/x/y`). The number must not run on into letters
+(`1abc`). The link must have a host (with or without a scheme) or be the path of a request after an
+HTTP method (`GET /live/USER/PASSWORD/1.ts`). A path in a file system has neither, so it is left
+alone. In a query, a user name parameter is hidden when the same query has a password, key, token or
+secret parameter, in any order and also encoded, or a `p` right beside it (`?u=U&p=P`), unless both
+values are digits alone (`?user=5&p=2`); a `p` anywhere else is a page and stays readable, and also
+in a path with no host (`/get.php?username=U&password=P`). A text cut in a link has the user name of
+its query hidden, and the parts after the word in its path, also when the cut falls on a backslash
+or on a begun escape (`\\`, `\\u00`). Not recognized: a link with no word in front
+(`/USER/PASSWORD/12345` looks like `/user/repo/123`); a user name in a query with no secret beside
+it (`player_api.php?username=U`); a bare path with no method and no host; words other than the four;
+a stream number that is a held value. A link with a host that has the shape is hidden whatever its
+parts are: `https://host/live/1/2/3.ts` of a camera and `https://host/hls/live/123/segment/45.ts`
+change although they hold no login. **What to do:** leave a container that works with such links,
+such as an M3U proxy, out of the list of containers `docker_logs` may read, since a form not listed
+here is not hidden.
 
 ## What your assistant sees
 
