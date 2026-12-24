@@ -890,6 +890,46 @@ def test_a_whole_number_placeholder_is_built_only_from_an_integer(value: object)
         build_request(SERIES, "series", BASE, path={"id": value})  # type: ignore[dict-item]
 
 
+VIOLATION = RequestList(
+    kind="tracearr",
+    rules=(RequestRule("violation", "GET", "/api/v2/public/violations/{id:uuid}"),),
+)
+UUID = "c7e1f9a3-5d2b-4c8e-a1f6-3b9d7e2c5a84"
+
+
+def test_a_uuid_placeholder_takes_only_a_uuid() -> None:
+    request = build_request(VIOLATION, "violation", BASE, path={"id": UUID})
+    assert request.url.path == f"/api/v2/public/violations/{UUID}"
+    assert VIOLATION.match(request).name == "violation"
+    assert VIOLATION.match(httpx.Request("GET", f"{BASE}/api/v2/public/violations/{UUID.upper()}"))
+
+
+@pytest.mark.parametrize(
+    "segment",
+    [
+        "stats",
+        "1",
+        UUID[:-1],
+        UUID + "0",
+        UUID.replace("-", ""),
+        f"{UUID}%2F..",
+        f"..%2F{UUID}",
+        UUID.replace("c7", "g7", 1),
+        f"%20{UUID}",
+        f"{UUID}%0A",
+    ],
+)
+def test_a_word_or_a_crafted_id_cannot_take_a_uuid_placeholder(segment: str) -> None:
+    with pytest.raises(RequestNotAllowed):
+        VIOLATION.match(httpx.Request("GET", f"{BASE}/api/v2/public/violations/{segment}"))
+
+
+@pytest.mark.parametrize("value", [1, True, "stats", UUID + "/x", f"{UUID}\n", None])
+def test_a_uuid_placeholder_is_built_only_from_a_uuid(value: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        build_request(VIOLATION, "violation", BASE, path={"id": value})  # type: ignore[dict-item]
+
+
 def test_a_json_body_nested_past_the_recursion_limit_is_refused() -> None:
     # Refused as any other body that does not match, not raised as RecursionError (#163).
     deep = b'{"data": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"

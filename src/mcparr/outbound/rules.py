@@ -29,8 +29,9 @@ type Scalar = str | int | float | bool | None
 type ArgValue = str | int
 type PinnedArray = tuple[Mapping[str, Scalar], ...]
 
-_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)(:int)?\}")
+_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*)(:int|:uuid)?\}")
 _ID: Final = re.compile(r"[1-9][0-9]{0,9}")
+_UUID: Final = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 _LITERAL_SEGMENT: Final = re.compile(r"[A-Za-z0-9._~-]+")
 _DOTTED: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 _NAME: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
@@ -56,13 +57,14 @@ class RequestRule:
     ``path`` is a template relative to the instance's base URL, such as ``/api/v3/series/{id:int}``;
     a ``{name}`` placeholder stands for exactly one path segment, and ``{name:int}`` for a positive
     whole number only, so that a word such as ``lookup`` (a route that searches a metadata provider)
-    cannot take its place. ``fixed_query`` and ``fixed_body``
-    pin parameters to exact values; ``free_query`` and ``free_body`` name the parameters MCParr may
-    set to any single scalar. A body key is a dotted path into a JSON object (``data.mode``) or a
-    form field name. ``empty_arrays`` names JSON keys that must hold an empty array (Tdarr's
-    status tables take ``filters: []``). ``fixed_arrays`` pins a JSON key to one exact array of
-    flat objects (Tdarr's ``sorts: [{"id": "lastHealthCheckDate", "desc": true}]``), compared with
-    each value's JSON type, so ``1`` is not ``true``. No other array is allowed.
+    cannot take its place; ``{name:uuid}`` takes a UUID in its 8-4-4-4-12 form only.
+    ``fixed_query`` and ``fixed_body`` pin parameters to exact values; ``free_query`` and
+    ``free_body`` name the parameters MCParr may set to any single scalar. A body key is a dotted
+    path into a JSON object (``data.mode``) or a form field name. ``empty_arrays`` names JSON keys
+    that must hold an empty array (Tdarr's status tables take ``filters: []``). ``fixed_arrays``
+    pins a JSON key to one exact array of flat objects (Tdarr's
+    ``sorts: [{"id": "lastHealthCheckDate", "desc": true}]``), compared with each value's JSON
+    type, so ``1`` is not ``true``. No other array is allowed.
     """
 
     name: str
@@ -195,7 +197,9 @@ def _path_matches(rule: RequestRule, segments: list[str]) -> bool:
         return False
     for template, actual in zip(rule.segments, segments, strict=True):
         if placeholder := _PLACEHOLDER.fullmatch(template):
-            if placeholder.group(2) and not _ID.fullmatch(actual):
+            if placeholder.group(2) == ":int" and not _ID.fullmatch(actual):
+                return False
+            if placeholder.group(2) == ":uuid" and not _UUID.fullmatch(actual):
                 return False
             decoded = unquote(actual)
             if actual == "" or decoded in {".", ".."} or "/" in decoded or "\\" in decoded:
@@ -426,8 +430,10 @@ def build_request(
             segments.append(template)
             continue
         arg = path_args[placeholder.group(1)]
-        if placeholder.group(2) and (isinstance(arg, bool) or not isinstance(arg, int)):
+        if placeholder.group(2) == ":int" and (isinstance(arg, bool) or not isinstance(arg, int)):
             raise TypeError(f"{request_list.kind}: {rule_name} takes a whole number id")
+        if placeholder.group(2) == ":uuid" and not (isinstance(arg, str) and _UUID.fullmatch(arg)):
+            raise TypeError(f"{request_list.kind}: {rule_name} takes a UUID id")
         segments.append(encode_segment(arg))
 
     query_args = dict(query or {})

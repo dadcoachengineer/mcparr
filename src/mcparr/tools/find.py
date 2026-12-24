@@ -7,6 +7,8 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 - Lidarr: its own library (``GET /api/v1/artist``), matched here as ``lidarr_item`` matches it
   (an artist's name and sort name), never its lookup, which asks a metadata provider.
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
+- Jellyfin and Emby: their own title search (``GET /Items`` with ``searchTerm``) over movies, shows
+  and albums, each title checked again here.
 - Calibre-Web: its OPDS search of Calibre's own database, as ``calibreweb_find`` reads it.
 - ReadMeABook: the newest requests it returns (at most 100), matched here by book title.
 - OpenAudible: its ``books.json`` (at most 32 MiB), from the read-only mount its administrator
@@ -25,7 +27,18 @@ from typing import Annotated, Any, Final, Literal
 import anyio
 from pydantic import Field
 
-from mcparr.kinds import calibreweb, lidarr, openaudible, plex, radarr, readmeabook, sonarr
+from mcparr.kinds import (
+    calibreweb,
+    emby,
+    jellyfin,
+    lidarr,
+    openaudible,
+    plex,
+    radarr,
+    readmeabook,
+    sonarr,
+)
+from mcparr.kinds import mediabrowser as mb
 from mcparr.kinds.common import fold
 from mcparr.outbound.client import ServiceError
 from mcparr.safety.masker import mask_text
@@ -33,6 +46,7 @@ from mcparr.safety.redact import REDACTED
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
+    BadArguments,
     ToolContext,
     ToolError,
     ToolInput,
@@ -51,6 +65,8 @@ READS: Final = (
     ("radarr", ("library",)),
     ("lidarr", ("library",)),
     ("plex", ("sections", "titles", "albums")),
+    ("jellyfin", ("titles",)),
+    ("emby", ("titles",)),
     ("calibreweb", ("search",)),
     ("readmeabook", ("requests",)),
     # Its library file only: it has no request list.
@@ -81,7 +97,15 @@ class FindInput(ToolInput):
 # The kinds stack_find reads: fixed values, so a held value equal to one is not cleaned out of
 # them, as an instance's name is not.
 type Service = Literal[
-    "sonarr", "radarr", "lidarr", "plex", "calibreweb", "readmeabook", "openaudible"
+    "sonarr",
+    "radarr",
+    "lidarr",
+    "plex",
+    "jellyfin",
+    "emby",
+    "calibreweb",
+    "readmeabook",
+    "openaudible",
 ]
 
 
@@ -229,6 +253,31 @@ async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) ->
     return matches, more
 
 
+def _media_server(
+    service: Service,
+    find_titles: Callable[[ToolContext, str, str, int], Awaitable[tuple[list[mb.Item], bool]]],
+) -> Finder:
+    """The finder of Jellyfin or Emby: each one's own title search, as its kind reads it."""
+
+    async def finder(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
+        items, more = await find_titles(context, instance, wanted, limit)
+        matches = [
+            Match(
+                service=service,
+                instance=instance,
+                type=i.type,
+                id=i.item_id,
+                title=i.title,
+                year=i.year,
+                detail=None,
+            )
+            for i in items
+        ]
+        return matches, more
+
+    return finder
+
+
 async def _calibreweb(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
     arguments = calibreweb.FindInput(instance=instance, words=wanted, limit=limit)
     found = await calibreweb.find(context, arguments)
@@ -299,6 +348,8 @@ FINDERS: Final[Sequence[tuple[Service, Finder]]] = (
     ("radarr", _radarr),
     ("lidarr", _lidarr),
     ("plex", _plex),
+    ("jellyfin", _media_server("jellyfin", jellyfin.find_titles)),
+    ("emby", _media_server("emby", emby.find_titles)),
     ("calibreweb", _calibreweb),
     ("readmeabook", _readmeabook),
     ("openaudible", _openaudible),
@@ -349,7 +400,9 @@ async def find(context: ToolContext, arguments: FindInput) -> StackFind:
     wanted = arguments.title.strip()
     # A title of combining marks alone folds to nothing, and nothing is in every title.
     if not fold(wanted).strip():
-        raise ToolError("title: give at least one letter, digit or other mark that is not a space")
+        raise BadArguments(
+            "title: give at least one letter, digit or other mark that is not a space"
+        )
     jobs = [
         (service, finder, instance)
         for service, finder in FINDERS
@@ -377,7 +430,9 @@ STACK_FIND: Final = ToolSpec(
     description=(
         "A title across the stack's stored data: Sonarr's, Radarr's and Lidarr's libraries (an "
         "artist by name), Plex's movie, "
-        "show and music libraries (a music library's albums), Calibre-Web's own catalogue "
+        "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
+        "title search, "
+        "Calibre-Web's own catalogue "
         "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
         "title, author, narrator, series and its number, year and length, and the audio "

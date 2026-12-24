@@ -11,7 +11,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel
 
@@ -41,9 +41,35 @@ class Probe:
     # an error. ``note`` is a remark on an instance that is fine.
     problem: str | None = None
     note: str | None = None
+    # The word for ``problem`` from mcparr.reasons.REASONS, set where the kind judges it (#421).
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class AppWarning:
+    """One warning or error an app reports about itself, as the app wrote it: raw text, which
+    ``stack_health`` masks, fences and cuts. ``level`` is ``"warning"`` or ``"error"``."""
+
+    level: Literal["warning", "error"]
+    source: str | None
+    text: str | None
+
+
+@dataclass(frozen=True)
+class ToolNeed:
+    """An option of an instance that one of its kind's tools cannot work without, though the
+    instance itself does (#479). ``given`` says whether the instance's validated options have it.
+    A tool that is switched off needs none, so ``setup_gaps`` leaves it out."""
+
+    tool: str
+    option: str
+    given: Callable[[BaseModel], bool]
 
 
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
+# Reads the app's stored list of its own warnings (never starts a check). It may send only the
+# requests in ``warning_requests``.
+type WarningsFunction = Callable[[ServiceClient], Awaitable[Sequence[AppWarning]]]
 type HeaderFunction = Callable[[Mapping[str, str]], Mapping[str, str]]
 type PathFunction = Callable[[BaseModel], Sequence[Path]]
 
@@ -82,6 +108,15 @@ class ServiceKind:
     # The kinds of value a setting can show or mask in this kind's results (#333), rated from its
     # fields and docs/services.md. Never the credential, which no setting can show.
     values: frozenset[ValueKind] = frozenset()
+    # For an app that keeps a list of its own health warnings: how ``stack_health`` reads it (#450),
+    # the rules it sends (on the request list, and sent by ``stack_health`` only, never by Test),
+    # and the tool that shows the whole list.
+    warnings: WarningsFunction | None = None
+    warning_requests: tuple[str, ...] = ()
+    warnings_tool: str | None = None
+    # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
+    # are missing, beside a state that stays what it was.
+    needs: tuple[ToolNeed, ...] = ()
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -94,12 +129,31 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: a probe names its requests, and only a probe")
         if not set(self.probe_requests) <= self.rule_names:
             raise ValueError(f"{self.schema.name}: probe requests are not on the request list")
+        if (self.warnings is None) != (not self.warning_requests) or (self.warnings is None) != (
+            self.warnings_tool is None
+        ):
+            raise ValueError(
+                f"{self.schema.name}: warnings, their requests and their tool come together"
+            )
+        if self.warnings is not None and self.probe is None:
+            raise ValueError(f"{self.schema.name}: warnings are read beside a probe")
+        if not set(self.warning_requests) <= self.rule_names:
+            raise ValueError(f"{self.schema.name}: warning requests are not on the request list")
+        if self.warnings_tool is not None and self.warnings_tool not in {
+            tool.name for tool in self.tools
+        }:
+            raise ValueError(f"{self.schema.name}: {self.warnings_tool} is not one of its tools")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
         if ValueKind.CREDENTIAL in self.values:
             raise ValueError(
                 f"{self.schema.name}: a credential can never be shown, so it is no setting"
             )
+        for need in self.needs:
+            if need.tool not in {tool.name for tool in self.tools}:
+                raise ValueError(f"{self.schema.name}: {need.tool} is not one of its tools")
+            if need.option not in self.schema.options.model_fields:
+                raise ValueError(f"{self.schema.name}: {need.option} is not one of its options")
         for tool in self.tools:
             if tool.service != self.schema.name:
                 raise ValueError(f"{tool.name}: belongs to {tool.service}, not {self.schema.name}")

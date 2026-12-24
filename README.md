@@ -6,7 +6,7 @@
 
 MCParr connects your AI assistant to your self-hosted media stack. Ask why a show never showed up in
 Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, and tells you where
-things stalled. It's an open-source MCP server for 25 apps, from the arrs to Tdarr and Calibre-Web.
+things stalled. It's an open-source MCP server for 28 apps, from the arrs to Tdarr and Calibre-Web.
 
 **Read-only, for now.** MCParr only reads what your apps have already stored. It never makes an app
 search an indexer, contact a tracker, rescan a library or touch a download, so it's safe if you're
@@ -28,6 +28,7 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 | *Why isn't this in Plex yet?* | The title in Sonarr, Radarr and Plex at once, then the queue and the torrent. | `stack_find`, `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
 | *What's broken across the stack right now?* | Whether every app answers, each app's own health warnings, and Uptime Kuma monitors that are down. | `stack_health`, `sonarr_status`, `radarr_status`, `prowlarr_status`, `bazarr_status`, `kuma_status` |
 | *Why is this download stuck?* | What Sonarr or Radarr thinks is happening next to what qBittorrent is actually doing. | `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
+| *How full is the disk? Is there room?* | Percent used, used and free space of each disk Sonarr and Radarr see, and whether their root folders are reachable. | `sonarr_storage`, `radarr_storage` |
 | *Why did this transcode fail?* | The files Tdarr failed, with the error line from each job report. | `tdarr_failed`, `tdarr_job`, `tdarr_file` |
 | *Who's watching, and is it transcoding?* | Every stream: who, what, and whether it's transcoded. No IP addresses. | `plex_sessions`, `tautulli_activity` |
 | *Is an indexer down?* | Which indexers Prowlarr has disabled, until when, and when each last failed. Nothing is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
@@ -77,8 +78,8 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 are never shown again.
 
 MCParr hides every password, key and token that it stores from your assistant, and no setting shows
-one. At first it hides addresses, email addresses and user names as well. In Settings, Masking, you
-choose what each app may show.
+one. At first it hides addresses, email addresses and user names as well. On the Tools and Masking
+page, you choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 
@@ -146,7 +147,7 @@ and check every call your assistant made. These show example data.
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Tautulli, Kometa, Threadfin |
+| Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible |
 | Platform (optional) | Docker (through a read-only socket proxy), Uptime Kuma, Nginx Proxy Manager |
@@ -154,9 +155,9 @@ and check every call your assistant made. These show example data.
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
-Tools page shows each tool's requests.
+Tools and Masking page shows each tool's requests.
 
-MCParr has 73 tools across these 25 apps, and your assistant only sees the tools that are switched
+MCParr has 97 tools across these 28 apps, and your assistant only sees the tools that are switched
 on and have an enabled instance of their app. A fresh server with no apps connected offers just
 `stack_health` and `stack_find`, and each app's tools appear when you add and enable an instance
 of it. So an MCP directory that scans an unconfigured server, like Glama, lists 2 tools. The full

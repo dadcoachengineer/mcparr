@@ -12,6 +12,7 @@ const FILTERS: readonly [ActivityFilter, string][] = [
   ["tool", "Tool"],
   ["instance", "Instance"],
   ["outcome", "Outcome"],
+  ["reason", "Reason"],
 ];
 
 function size(bytes: number): string {
@@ -39,6 +40,7 @@ export function ActivityPage(): ReactNode {
     tool: [],
     instance: [],
     outcome: [],
+    reason: [],
   });
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export function ActivityPage(): ReactNode {
               }}
             >
               <option value="">all</option>
-              {values[name].map((value) => (
+              {(values[name] ?? []).map((value) => (
                 <option key={value} value={value}>
                   {value}
                 </option>
@@ -129,28 +131,38 @@ export function ActivityPage(): ReactNode {
             <tbody>
               {entries.map((entry) => (
                 <tr key={entry.id}>
-                  <td className="nowrap">{formatTime(entry.time)}</td>
-                  <td>
+                  <td className="nowrap" data-label="Time">{formatTime(entry.time)}</td>
+                  <td data-label="Tool">
                     <code>{entry.tool}</code>
                   </td>
-                  <td>{entry.instance ?? ""}</td>
-                  <td>
+                  <td data-label="Instance">{entry.instance ?? ""}</td>
+                  <td data-label="Client">
                     {entry.client}
                     <Via entry={entry} />
                   </td>
-                  <td className="message">
+                  <td className="message" data-label="Arguments">
                     <code>
                       <Linked text={entry.arguments} />
                     </code>
                   </td>
-                  <td>
+                  <td data-label="Outcome">
                     <span className={`outcome outcome-${entry.outcome === "ok" ? "ok" : "bad"}`}>
                       {entry.outcome}
                     </span>
+                    {entry.reason !== null && (
+                      <span className="reason hint">
+                        <span className="visually-hidden">, reason: </span>
+                        {entry.reason}
+                      </span>
+                    )}
                   </td>
-                  <td className="nowrap">{entry.duration_ms} ms</td>
-                  <td className="nowrap">{size(entry.result_bytes)}</td>
-                  <td>
+                  <td className="nowrap" data-label="Duration">
+                    {entry.duration_ms} ms
+                  </td>
+                  <td className="nowrap" data-label="Result">
+                    {size(entry.result_bytes)}
+                  </td>
+                  <td data-label="Shown">
                     {entry.masking_shown
                       ? entry.masking_shown.split(",").map((kind) => (
                           <span

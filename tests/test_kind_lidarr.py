@@ -186,6 +186,8 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/history"),
         ("GET", "/api/v1/wanted/missing"),
         ("GET", "/api/v1/calendar"),
+        ("GET", "/api/v1/diskspace"),
+        ("GET", "/api/v1/rootfolder"),
         ("GET", "/api/v1/artist"),
         ("GET", "/api/v1/artist/{id:int}"),
         ("GET", "/api/v1/album"),
@@ -272,7 +274,7 @@ async def test_queue_projects_each_download_without_ids_or_paths() -> None:
     [sent] = context.sent
     assert dict(sent.url.params) == {
         "page": "1",
-        "pageSize": "3",
+        "pageSize": "500",
         "includeArtist": "true",
         "includeAlbum": "true",
         "includeUnknownArtistItems": "true",
@@ -310,7 +312,7 @@ async def test_a_download_lidarr_does_not_know_is_marked_unknown_with_its_messag
         "<<untrusted:lidarr.queue.message>>Artist name mismatch, automatic import is not "
         "possible<</>>"
     ]
-    assert "unknown to Lidarr: " in output.text()
+    assert "not recognized by Lidarr: " in output.text()
     # A row whose artist is known but has no album is not unknown.
     assert data["items"][2]["unknown"] is False
 
@@ -441,7 +443,7 @@ async def test_history_since_counts_exactly_when_the_page_reaches_an_older_event
     since = history_row(1400)["date"]
     data, context = await history_since(since, limit=50, offset=100)
     assert releases(data) == ["Release 1400"]
-    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+    assert (data["total"], data["returned"], data["truncated"], data.get("offset", 0)) == (
         101,
         1,
         False,
@@ -456,7 +458,7 @@ async def test_history_since_with_more_to_come_has_no_total_and_says_truncated()
     data, _ = await history_since(history_row(1400)["date"], limit=50)
     assert releases(data)[0] == "Release 1500"
     assert (data["total"], data["returned"], data["truncated"]) == (None, 50, True)
-    assert "an unknown number" in LIDARR_TEXT(data)
+    assert "of more than 50 history events" in LIDARR_TEXT(data)
 
 
 def LIDARR_TEXT(data: dict[str, Any]) -> str:
@@ -554,7 +556,7 @@ async def test_missing_reports_the_total_beyond_the_page() -> None:
         "sortDirection": "descending",
     }
     data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+    assert (data["total"], data["returned"], data["truncated"], data.get("offset", 0)) == (
         120,
         1,
         True,
@@ -586,7 +588,7 @@ async def test_missing_reads_on_from_an_offset_that_is_a_page() -> None:
     assert context.sent[0].url.params["pageSize"] == "50"
     data = output.model_dump()
     assert [i["item"]["album_id"] for i in data["items"]] == list(range(100, 120))
-    assert (data["total"], data["returned"], data["truncated"], data["offset"]) == (
+    assert (data["total"], data["returned"], data["truncated"], data.get("offset", 0)) == (
         120,
         20,
         False,
