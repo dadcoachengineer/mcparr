@@ -130,3 +130,108 @@ def test_the_saved_list_is_what_the_tool_reads() -> None:
 
     assert Options.model_validate({"log_containers": ["Radarr"]}).log_containers == ["Radarr"]
     assert json.dumps(["a"]) == '["a"]'
+
+
+# --- the limit, the slot, the masked error and the closed client ----------------------------------
+
+
+def _free_slots(site: Site) -> int:
+    """How many Test slots are free now: those that can be taken (and given back)."""
+    slots = site.state.test_slots
+    taken = 0
+    while slots.take():
+        taken += 1
+    for _ in range(taken):
+        slots.release()
+    return taken
+
+
+async def test_reading_the_names_counts_with_the_tests_and_is_refused_when_none_is_free(
+    tmp_path: Path,
+) -> None:
+    site = made(tmp_path, DOCKER)
+    answer(site, LISTED)
+    free = _free_slots(site)
+    for _ in range(free):
+        assert site.state.test_slots.take()
+    async with site.client() as c:
+        busy = await c.get("/api/v1/instances/box/choices/log_containers")
+    assert busy.status_code == 429
+    assert site.net.requests == []
+    for _ in range(free):
+        site.state.test_slots.release()
+
+
+async def test_a_client_over_its_limit_is_refused_and_gives_its_slot_back(tmp_path: Path) -> None:
+    site = made(tmp_path, DOCKER)
+    answer(site, LISTED)
+    free = _free_slots(site)
+    site.state.tests.reserve = lambda client, now=None: 30  # type: ignore[method-assign]
+    async with site.client() as c:
+        refused = await c.get("/api/v1/instances/box/choices/log_containers")
+    assert refused.status_code == 429
+    assert site.net.requests == []
+    assert _free_slots(site) == free
+
+
+async def test_the_slot_is_given_back_after_success_and_after_an_error(tmp_path: Path) -> None:
+    site = made(tmp_path, DOCKER)
+    free = _free_slots(site)
+    answer(site, LISTED)
+    async with site.client() as c:
+        assert (await c.get("/api/v1/instances/box/choices/log_containers")).status_code == 200
+        assert _free_slots(site) == free
+        answer(site, {}, status=502)
+        failed = await c.get("/api/v1/instances/box/choices/log_containers")
+        assert failed.json()["names"] is None
+    assert _free_slots(site) == free
+    assert len(site.net.requests) == 2
+
+
+async def test_the_text_of_an_error_is_masked_of_what_is_held(tmp_path: Path) -> None:
+    from mcparr.safety import redact
+
+    held = "held-box-value"
+    site = made(tmp_path, {**DOCKER, "name": held, "enabled": False})
+    redact.hold_for_process(redact.HeldSecrets([held]))
+    async with site.client() as c:
+        body = (await c.get(f"/api/v1/instances/{held}/choices/log_containers")).json()
+    assert body["names"] is None
+    assert body["error"]
+    assert held not in json.dumps(body)
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class _Context:
+    def __init__(self, client: _Client) -> None:
+        self._client = client
+
+    def client(self, instance: str) -> _Client:
+        return self._client
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_client_is_closed_after_a_read_and_after_a_failed_one(
+    monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    async def get_json(client: object, request: str) -> object:
+        if fails:
+            raise RuntimeError("no answer")
+        return LISTED
+
+    monkeypatch.setattr(inst, "get_json", get_json)
+    client = _Client()
+    run = inst.read_choices(_Context(client), KINDS["docker"], "box", "log_containers")  # type: ignore[arg-type]
+    if fails:
+        with pytest.raises(RuntimeError):
+            await run
+    else:
+        assert [c.name for c in await run] == ["Radarr", "sonarr", "web"]
+    assert client.closed

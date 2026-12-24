@@ -327,3 +327,90 @@ test("a host of only media services lists them under one heading", async ({ page
     await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   ).toBeLessThanOrEqual(0);
 });
+
+test("an answer that comes late, after a newer one, is not shown", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  await open(page, fake);
+  const held: (() => Promise<void>)[] = [];
+  let reads = 0;
+  const item = (name: string): { name: string; media: boolean; stopped: boolean } => ({
+    name,
+    media: false,
+    stopped: false,
+  });
+  await page.route(/\/instances\/box\/choices\/log_containers$/, (route) => {
+    reads += 1;
+    if (reads === 1) {
+      // The first read hangs, and is answered after the second.
+      held.push(() => route.fulfill({ json: { names: ["old-name"], items: [item("old-name")] } }));
+      return Promise.resolve();
+    }
+    return route.fulfill({ json: { names: ["new-name"], items: [item("new-name")] } });
+  });
+  await edit(page);
+  const choices = group(page);
+  await expect(choices.getByText("Reading the containers from the app.")).toBeVisible();
+  await choices.getByRole("button", { name: "Read the containers again" }).click();
+  await expect(choices.getByRole("checkbox", { name: "new-name" })).toBeVisible();
+  for (const answer of held) {
+    await answer();
+  }
+  await page.waitForTimeout(300);
+  await expect(choices.getByRole("checkbox", { name: "old-name" })).toHaveCount(0);
+  await expect(choices.getByRole("checkbox", { name: "new-name" })).toBeVisible();
+});
+
+test("Read the containers again reads again, and keeps what was checked and not saved", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: ["one", "two"] };
+  await open(page, fake);
+  await edit(page);
+  const choices = group(page);
+  await choices.getByRole("checkbox", { name: "one" }).check();
+  const before = fake.calls.filter((call) => call.path.includes("choices")).length;
+  fake.choices["box"] = { names: ["one", "two", "three"] };
+  await choices.getByRole("button", { name: "Read the containers again" }).click();
+  await expect(choices.getByRole("checkbox", { name: "three" })).toBeVisible();
+  expect(fake.calls.filter((call) => call.path.includes("choices")).length).toBe(before + 1);
+  await expect(choices.getByRole("checkbox", { name: "one" })).toBeChecked();
+  await expect(choices.getByText("1 checked.")).toBeAttached();
+  // A name that is gone on the second read stays, marked, until it is unchecked.
+  fake.choices["box"] = { names: ["two", "three"] };
+  await choices.getByRole("button", { name: "Read the containers again" }).click();
+  await expect(choices.locator("li", { hasText: "one" }).getByText("not found")).toBeVisible();
+});
+
+test("an address edited and not saved says the names are from the saved one", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: NAMES };
+  await open(page, fake);
+  const dialog = await edit(page);
+  const note = "These are the containers at the saved address. Save first to see the new host's.";
+  await expect(dialog.getByText(note)).toHaveCount(0);
+  await dialog.getByLabel("URL").fill("http://192.0.2.99:2375");
+  await expect(dialog.getByText(note)).toBeVisible();
+  await dialog.getByLabel("URL").fill("http://192.0.2.20:2375");
+  await expect(dialog.getByText(note)).toHaveCount(0);
+});
+
+test("the count is for a screen reader only, and the search field lines up with the fields above", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved({ options: { log_containers: ["sonarr"] } })];
+  fake.choices["box"] = { names: NAMES };
+  await open(page, fake);
+  const dialog = await edit(page);
+  const choices = group(page);
+  const count = choices.getByRole("status").filter({ hasText: "1 checked." });
+  await expect(count).toHaveClass(/visually-hidden/);
+  await expect(choices.getByRole("heading", { name: "Checked (1)" })).toBeVisible();
+  const search = await choices.getByLabel("Search the containers").boundingBox();
+  const url = await dialog.getByLabel("URL").boundingBox();
+  expect(search !== null && url !== null && Math.abs(search.x - url.x) <= 1).toBe(true);
+});

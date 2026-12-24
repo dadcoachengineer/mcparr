@@ -24,6 +24,8 @@ interface Props {
   value: string;
   onChange: (value: string) => void;
   advanced: boolean;
+  // The address in the form is not the saved one: the names still come from the saved one.
+  addressChanged: boolean;
 }
 
 type Names =
@@ -63,6 +65,7 @@ export function NameChoices({
   value,
   onChange,
   advanced,
+  addressChanged,
 }: Props): ReactNode {
   const [found, setFound] = useState<Names>(
     instance === null ? { state: "unreadable", why: "" } : { state: "loading" },
@@ -73,8 +76,6 @@ export function NameChoices({
   const [round, setRound] = useState(0);
   const root = useRef<HTMLFieldSetElement>(null);
   const refocus = useRef<string | null>(null);
-  const searchId = useId();
-  const typedId = useId();
   const problemId = useId();
 
   useEffect(() => {
@@ -211,20 +212,29 @@ export function NameChoices({
             : `The ${nouns} can't be read${found.why === "" ? "" : `: ${found.why}`}. Type a name instead.`}
         </p>
       )}
-      <p className="hint name-choices-count" role="status" aria-live="polite">
+      {/* Said to a screen reader as it changes; the group headings show the count to the eye. */}
+      <p
+        className={found.state === "loading" ? "hint name-choices-count" : "visually-hidden"}
+        role="status"
+        aria-live="polite"
+      >
         {status}
       </p>
+      {addressChanged && instance !== null && (
+        <p className="hint" role="note">
+          These are the containers at the saved address. Save first to see the new host&apos;s.
+        </p>
+      )}
       {found.state === "ready" && (
-        <div className="name-choices-search">
-          <label htmlFor={searchId}>Search the {nouns}</label>
+        <label className="name-choices-search">
+          Search the {nouns}
           <input
-            id={searchId}
             type="search"
             value={search}
             autoComplete="off"
             onChange={(event) => setSearch(event.target.value)}
           />
-        </div>
+        </label>
       )}
       {chosen.length > 0 && (
         <section className="name-choices-group" aria-label="Checked">
@@ -268,10 +278,9 @@ export function NameChoices({
         <p className="hint">{`No other ${noun} matches.`}</p>
       )}
       {found.state !== "ready" && (
-        <div className="name-choices-add">
-          <label htmlFor={typedId}>{`${noun[0]?.toUpperCase() ?? ""}${noun.slice(1)} name`}</label>
+        <label className="name-choices-typed">
+          {`${noun[0]?.toUpperCase() ?? ""}${noun.slice(1)} name`}
           <input
-            id={typedId}
             value={typed}
             autoComplete="off"
             spellCheck={false}
@@ -289,6 +298,10 @@ export function NameChoices({
               }
             }}
           />
+        </label>
+      )}
+      {found.state !== "ready" && (
+        <div className="name-choices-add">
           <button type="button" onClick={add} disabled={!readable}>
             Add
           </button>
@@ -296,7 +309,7 @@ export function NameChoices({
       )}
       {instance !== null && (
         <div className="name-choices-add">
-          <button type="button" onClick={() => setRound((n) => n + 1)} disabled={found.state === "loading"}>
+          <button type="button" onClick={() => setRound((n) => n + 1)}>
             <RefreshCw size={14} aria-hidden />
             Read the {nouns} again
           </button>

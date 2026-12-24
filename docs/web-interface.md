@@ -179,12 +179,15 @@ The Instances page edits `config.yaml` and the credential file for you.
   group with no entries doesn't show. A media service is a container that runs an app MCParr knows.
   The server decides from the container's image first, then its Compose service, then its name,
   using the names of MCParr's own apps (and the image names a few of them declare, such as Plex's
-  `pms-docker`), so a new app joins by itself. Only whole names count, so `sonarr-exporter` or
+  `pms-docker`, or the `arch-` and `vpn` of builds named `arch-radarr` or `radarrvpn`), so a new
+  app joins by itself. Only whole names count, so `sonarr-exporter` or
   `my-plexiglass` is an other container: where it's in doubt, it's an other container, and nothing
   is lost, since it's listed all the same. The image is used and not shown. More than ten other
   containers are folded, with their count, and open when a search finds some in them. The search
   goes over every group, and the checked ones always show. A container that isn't running has a
-  small gray *stopped*. A checked container that Docker doesn't list any more stays, marked *not
+  small gray *stopped*. The names are read from the saved address: where the address in the form
+  has been edited and not saved, a sentence says so. The count of the checked is read out to a
+  screen reader, and shown to the eye by the heading. A checked container that Docker doesn't list any more stays, marked *not
   found*, until it is unchecked, and a save never drops a name unseen. Where the names can't be read
   (the instance is new and not saved, or the proxy doesn't answer) the page says so and a name can
   be typed, one at a time. With **Show advanced** the JSON field stays, and follows the boxes.

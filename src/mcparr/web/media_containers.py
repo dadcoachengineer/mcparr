@@ -4,7 +4,8 @@ first, since they are the logs an operator usually wants an assistant to read.
 The rule runs here, on the server, and only on what ``GET /containers/json`` already gives: the
 image, the container's name and its Compose service. The image decides first. Then the Compose
 service, then the container's own name, which may carry a Compose project and a number
-(``stack-sonarr-1``). A name counts only as whole words and only as the whole of the image's name
+(``stack-sonarr-1``). The popular builds ``arch-radarr`` and ``radarrvpn`` count.
+A name counts only as whole words and only as the whole of the image's name
 (the last part of its path, with no tag), of the service, or of the container's name: so
 ``sonarr-exporter`` and ``my-plexiglass`` are not media services. Where it is in doubt, a container
 is an other container: nothing is lost there, since it is listed all the same and nothing is
@@ -55,9 +56,25 @@ def _image_name(image: str) -> tuple[str, ...]:
     return _words(reference.split(":", 1)[0])
 
 
+def _forms(words: tuple[str, ...]) -> list[tuple[str, ...]]:
+    """``words`` and the forms a popular build of an app is named in: with the prefix ``arch-``
+    (``binhex/arch-radarr``) and with an ending ``vpn``, glued on or apart, when what is
+    left is a name. The rest must still be a whole name of an app: ``arch-vpn`` alone is nothing."""
+    found = [words]
+    if len(words) > 1 and words[0] == "arch":
+        found.append(words[1:])
+    for form in list(found):
+        last = form[-1]
+        if len(form) > 1 and last == "vpn":
+            found.append(form[:-1])
+        elif len(last) > 3 and last.endswith("vpn"):
+            found.append((*form[:-1], last[:-3]))
+    return found
+
+
 def _named(words: tuple[str, ...], terms: frozenset[tuple[str, ...]]) -> bool:
     """Whether ``words`` are one app's name, or a Compose container's (project, app, number)."""
-    if words in terms:
+    if any(form in terms for form in _forms(words)):
         return True
     return (
         len(words) >= 2
@@ -69,9 +86,9 @@ def _named(words: tuple[str, ...], terms: frozenset[tuple[str, ...]]) -> bool:
 def is_media_service(choice: Choice, terms: frozenset[tuple[str, ...]] | None = None) -> bool:
     """Whether ``choice`` is a container of an app MCParr knows."""
     known = _terms() if terms is None else terms
-    if choice.image is not None and _image_name(choice.image) in known:
+    if choice.image is not None and any(f in known for f in _forms(_image_name(choice.image))):
         return True
-    if choice.service is not None and _words(choice.service) in known:
+    if choice.service is not None and any(f in known for f in _forms(_words(choice.service))):
         return True
     return _named(_words(choice.name), known)
 

@@ -882,7 +882,11 @@ function InstanceEditor({
                 value={values[field.name] ?? ""}
                 names={
                   kind.choices?.includes(field.name) === true
-                    ? { instance: original, advanced }
+                    ? {
+                        instance: original,
+                        advanced,
+                        addressChanged: original !== null && url.trim() !== (instance?.url ?? ""),
+                      }
                     : undefined
                 }
                 onChange={(value) => {
@@ -944,7 +948,7 @@ interface OptionProps {
   onChange: (value: FieldValue) => void;
   // Set where the option is a list of names the app can list (#503): the saved instance to read
   // them from (null for a new one), and whether the advanced setting is on.
-  names?: { instance: string | null; advanced: boolean } | undefined;
+  names?: { instance: string | null; advanced: boolean; addressChanged: boolean } | undefined;
 }
 
 // A credential part in Basic mode: one field for a value MCParr stores. A part that comes from an
@@ -1013,6 +1017,7 @@ function OptionField({ field, value, onChange, names }: OptionProps): ReactNode 
         value={value}
         onChange={onChange}
         advanced={names.advanced}
+        addressChanged={names.addressChanged}
       />
     );
   }

@@ -742,7 +742,6 @@ button.copy {
   margin: 4px 0;
 }
 
-.name-choices-search,
 .name-choices-add {
   display: flex;
   flex-wrap: wrap;
@@ -751,10 +750,9 @@ button.copy {
   margin: 8px 0;
 }
 
-.name-choices-search input,
-.name-choices-add input {
-  flex: 1 1 12em;
-  min-width: 0;
+.form label.name-choices-search,
+.form label.name-choices-typed {
+  margin: 8px 0;
 }
 
 .name-choices-list {
