@@ -251,3 +251,81 @@ def test_without_numbering_the_marker_is_as_it_was() -> None:
 def test_what_is_the_host_of_a_link(line: str, host: str, key: str | None) -> None:
     start = line.index(host)
     assert markers._link_host(line, start, start + len(host)) == key
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Doctor.Who.2005.S14E01.1080p.WEB-DL.DD+5.1.H.264-GRP",
+        "Movie.2020.1080p.WEB-DL.DD+2.0.x264-GRP",
+        "Show.Name.2020.1080p.WEB&DL.x264-GRP",
+        "Don't.Look.Up.2021.1080p.WEB-DL.x264-GRP",
+        "Wow!.2020.1080p.WEB.x264-GRP",
+        "Show.[2020].1080p.WEB.x264-GRP",
+        "Show.(2020).1080p.WEB.x264-GRP",
+        "Show~Name.2020.1080p.WEB.x264-GRP",
+        "Show,Name.2020.1080p.WEB.x264-GRP",
+        "Show.irc.example.net.1080p",
+    ],
+)
+def test_a_sign_inside_a_name_does_not_make_a_part_of_it_a_host(name: str) -> None:
+    # What the ``name`` field shows, the error shows. Only a value that MCParr stores is hidden
+    # inside a name (see the held-value tests): ``irc.example.net`` is not one here.
+    found = read(not_found(name), name)
+    assert found.count(name.replace("&", "&amp;")) == 2 or found.count(name) == 2
+
+
+def test_a_name_that_ends_in_letters_alone_after_a_dot_is_read_as_a_host() -> None:
+    name = "J.R.R.Tolkien.The.Hobbit.EPUB.2012.RETAIL"
+    assert name not in read(not_found(name), name)
+
+
+def test_a_stored_value_inside_a_name_with_a_sign_is_hidden() -> None:
+    name = "Show.irc.example.net.1080p.DD+5.1.x264-GRP"
+    found = read(not_found(name), name, secrets("irc.example.net"))
+    assert "irc.example.net" not in found
+
+
+def test_a_bare_host_has_the_number_of_the_same_host_in_a_link_of_the_text() -> None:
+    line = "lookup tracker.example failed; Get https://Tracker.Example/x: no; other.example"
+    found = numbered(line)
+    assert found.count("[REDACTED-HOST-1]") == 2
+    assert "other.example" not in found
+    assert "[REDACTED-HOST]" in found
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Get https://tracker.example/x: x.tracker.example",
+        "Get https://tracker.example/x: tracker.example.net",
+        "Get https://tracker.example/x: user@tracker.example",
+        "Get https://tracker.example/x: other-tracker.example",
+        "lookup tracker.example failed",
+    ],
+)
+def test_a_bare_host_that_is_not_the_same_name_keeps_its_plain_marker(line: str) -> None:
+    found = numbered(line)
+    tail = found.split("/[REDACTED]", 1)[-1] if "https://" in line else found
+    assert "[REDACTED-HOST-" not in tail
+
+
+@pytest.mark.parametrize(
+    ("line", "key"),
+    [
+        ("a tracker.example b", "tracker.example"),
+        ("(tracker.example)", "tracker.example"),
+        ("x.tracker.example", None),
+        ("tracker.example.net", None),
+        ("a@tracker.example", None),
+        ("tracker.example-x", None),
+        ("-tracker.example", None),
+        ("_tracker.example", None),
+        ("xtracker.example", None),
+        ("tracker.example9", None),
+    ],
+)
+def test_what_is_the_same_host(line: str, key: str | None) -> None:
+    start = line.index("tracker.example")
+    found = markers._same_host(line, start, start + len("tracker.example"), {"tracker.example"})
+    assert found == key

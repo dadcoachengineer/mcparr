@@ -28,16 +28,19 @@ heading to the next, as the notes of that version's GitHub Release.
   reads as a slug); a path with none of those four parts, a key in the host or the query, and a
   link inside a link; the front of a key in a line another program cut.
 
-- **autobrr's push errors show the release's name**
+- **autobrr's errors show the release's name**
   ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push
   repeats the release's name, and the first part of a name with no file extension read
   `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
-  `[REDACTED-HOST].WEB-DL.DDP2.0.H.265-TESTGRP`). The name that the same answer shows in its `name`
-  field is now readable in its errors, wherever it stands as written, in both error forms of the
-  issue. A host name, a key or one of your own values beside it or in it stays hidden. A name of
-  words and dots that ends in letters alone (`Some.Show.WEB`) still reads as a host name. Over
-  HTTP, the host of a link in these errors reads `[REDACTED-HOST-1]` with a number, as the PRD says,
-  and a host elsewhere in them reads `[REDACTED-HOST]`.
+  `[REDACTED-HOST].WEB-DL.DDP2.0.H.265-TESTGRP`). The name is now shown in the error as the
+  answer's `name` field shows it, wherever it stands as written, in both error forms of the issue.
+  A value that MCParr stores, a host or a key that stands beside the name, and a host name that
+  is the whole name, stay hidden. A host name written inside a name that MCParr does not store
+  (`Show.irc.example.net.1080p`) is shown, as the `name` field shows it. A name that ends in
+  letters alone after a dot (`Some.Show.WEB`) still reads as a host name. Over HTTP, the host of a
+  link in autobrr's errors (push, network and channel) reads `[REDACTED-HOST-1]` with a number, as
+  the PRD says, and so does the same host written bare in the same text. Any other host name
+  reads `[REDACTED-HOST]`.
 
 ## 0.5.0
 

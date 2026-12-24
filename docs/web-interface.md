@@ -151,11 +151,11 @@ in a path with none of those four parts, in a link's host or query, or in a link
 and the front of a key in a line that another program cut.
 
 **A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
-`autobrr_releases` returns that name in its `name` field. The name is read whole in the error as
-well, where it stands as written. A host name, a key or one of your own values beside it or in it
-is hidden. Not recognized: a name that is one host name from end to end (`Some.Show.WEB`, with only
-letters after the dots) reads `[REDACTED-HOST]`, and a host that a name carries on from with more
-labels is read as part of the name.
+`autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
+field shows it, where it stands as written. A value that MCParr stores (a key, an IRC nick, a user
+name) in the name is hidden, and so is a host or key that stands beside it. A host name written
+inside a name that MCParr does not store is shown, as the field shows it. A name that is one host
+name from end to end (`Some.Show.WEB`, with only letters after the dots) reads `[REDACTED-HOST]`.
 
 ## What your assistant sees
 

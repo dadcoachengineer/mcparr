@@ -472,19 +472,30 @@ def _name_spans(text_: str, names: tuple[str, ...]) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
-def _in_a_name(spans: list[tuple[int, int]], starts: list[int], start: int, end: int) -> bool:
-    """Whether ``start:end`` lies inside one of the ``spans``, which are sorted by ``starts``."""
+# The signs a release's name has inside it, where a dotted run ends (``DD+5.1``, ``Show&Tell``):
+# the run goes on as the name does, so it is not a host name from end to end.
+_NAME_SIGNS: Final = frozenset("+&'!~,[(")
+
+
+def _in_a_name(
+    spans: list[tuple[int, int]], starts: list[int], text_: str, start: int, end: int
+) -> tuple[bool, bool]:
+    """Whether ``start:end`` lies inside one of the ``spans``, which are sorted by ``starts``, and
+    if so whether it may be a host name from end to end: not where the name goes on after it with
+    one of ``_NAME_SIGNS``."""
     at = bisect.bisect_right(starts, start) - 1
-    return at >= 0 and spans[at][1] >= end
+    if at < 0 or spans[at][1] < end:
+        return False, False
+    return True, not (spans[at][1] > end and text_[end] in _NAME_SIGNS)
 
 
-def _known_name(pattern: re.Pattern[str], run: str) -> str | None:
+def _known_name(pattern: re.Pattern[str], run: str, judged: bool) -> str | None:
     """What of ``run``, a dotted run inside the release's own name, shows, or None to read it as
     any other run: all of it, but where it is a host name from end to end (``bnc.example.net``
     in a name of words) or starts with ``www.``, which are hidden as they are elsewhere. A run
     that goes on after what looks like a host (``Some.Movie.2023.1080p.x264-GRP``, where the
     pass matched ``Some.Movie``) is the name's own."""
-    if pattern.fullmatch(run) is not None:
+    if judged and pattern.fullmatch(run) is not None:
         return None
     shown = release(run)
     if shown is not None:
@@ -511,8 +522,13 @@ def _host_names(pattern: re.Pattern[str], text_: str, names: tuple[str, ...] = (
         run = _RUN.match(text_, found.start())
         shown: str | None = None
         if run is not None:
-            if spans and _in_a_name(spans, starts, run.start(), run.end()):
-                shown = _known_name(pattern, run.group())
+            inside, judged = (
+                _in_a_name(spans, starts, text_, run.start(), run.end())
+                if spans
+                else (False, False)
+            )
+            if inside:
+                shown = _known_name(pattern, run.group(), judged)
             if shown is None:
                 shown = release(run.group())
         if run is not None and shown is not None:
