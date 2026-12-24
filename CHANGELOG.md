@@ -15,18 +15,25 @@ heading to the next, as the notes of that version's GitHub Release.
   every link is now `[REDACTED]`, so a key in it can't show. The link's host was hidden already.
   That also hides a path that holds no key, such as `/api/v2/torrents/add` in a failed push to
   qBittorrent. A query stays as before (`?apikey=` and the like are hidden by name). In any other
-  text, such as an app's log, a run of 16 or more letters and digits in the path of a link that has
-  a `download`, `rss`, `torrent` or `dl` part is hidden, unless it is digits alone or reads as
-  words (a release's name, a slug, a file's name). Measured on 200 made-up keys of each kind, in
-  that text, the keys that still showed were, at 16, 20, 24, 32 and 40 characters: hex 1, 0, 0, 0,
-  0; small letters and digits 1, 1, 1, 0, 0; capitals, small letters and digits 0 at every length;
-  small letters alone 5, 2, 1, 0, 0 (a key that reads as words is shown). Before, they were hex
-  200, 200, 200, 0, 0; small letters and digits 200 at every length; capitals, small letters and
-  digits 200, 2, 0, 0, 0; small letters alone 200 at every length. The link may be plain,
-  percent-encoded or JSON-escaped, and in quotes or brackets. Still not recognized: a key of fewer
-  than 16 characters; a key split by `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000`
-  reads as a slug); a path with none of those four parts, a key in the host or the query, and a
-  link inside a link; the front of a key in a line another program cut.
+  text, such as an app's log, a run of 16 or more letters and digits in the path, query or
+  fragment of a link is hidden when a part of its path has `download`, `torrent` or `rss` in its
+  name (`rssdownload.php`, `torrent_download`, `getrss`), or is `dl` or `d` or has `rss` or `dl`
+  beside no letter (`cross` and `address` do not), unless it is digits alone or reads as words (a
+  release's name, a slug, a file's name). A link may have no scheme (`t.example/download/KEY`), only
+  `//`, or be a path alone, and may be plain, percent-encoded (twice too) or JSON-escaped (in JSON
+  in JSON too). A part joined by dots, as `<10>.<10>`, is read in runs of 8. A CamelCase name may
+  have two-letter words (`LordOfTheFlies`). Measured on 2,000 made-up keys of each kind, the share
+  that still showed in that text, at 16, 20, 24, 32 and 40 characters: hex 0.5%, 0.1%, 0, 0, 0;
+  small letters and digits 1.3%, 0.4%, 0.2%, 0, 0; capitals, small letters and digits 0.05%, 0, 0,
+  0, 0; small letters alone 3.8%, 2.1%, 0.8%, 0, 0 (a key that reads as words is shown, in hex and
+  mixed keys too, at a lower rate). A key of `<10>.<10>` showed in 0.4% of 2,000. The keys of real
+  words that are hidden are those with few vowels, as a long single word may be (`Strengths`); of
+  2,000 CamelCase names of 3 to 5 random dictionary words, 34% were hidden. A text of 20,000 links
+  took 0.09 s. Before, they were hex 200 of 200 at 16 characters, small letters and digits 200 of
+  200 and small letters alone 200 of 200. Still not recognized: a key of fewer than 16 characters;
+  a key split by `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000` reads as a slug); a
+  path with none of those words, a key in the host, and a link inside a link; a link broken over
+  two lines; the front of a key in a line another program cut.
 
 ## 0.5.0
 

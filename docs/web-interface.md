@@ -142,13 +142,16 @@ it as it is.
 
 **A passkey in a download link.** A tracker's download link often has the passkey in its path
 (`https://tracker.example/download/123/<key>`). In autobrr's errors, no link's path is shown. In
-other text, a run of 16 or more letters and digits in the path of a link with a `download`, `rss`,
-`torrent` or `dl` part is hidden, unless it is digits alone or reads as words, as a release's name
-or a file's name does. Some keys are not recognized: one of fewer than 16 characters; one that a
-`-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one of small
-letters alone that reads as words (5 of 200 made-up keys at 16 characters, 1 of 200 at 24); one
-in a path with none of those four parts, in a link's host or query, or in a link inside a link;
-and the front of a key in a line that another program cut.
+other text, a run of 16 or more letters and digits in the path, query or fragment of a link is
+hidden when a part of its path has `download`, `torrent` or `rss` in its name (`rssdownload.php`,
+`torrent_download`), or is `dl` or `d`, unless the run is digits alone or reads as words, as a
+release's name or a file's name does. The link may have no scheme, and may be percent-encoded or
+JSON-escaped, also in JSON in JSON. Some keys are not recognized: one of fewer than 16 characters;
+one that a `-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug);
+one that reads as words, which small letters alone do in 4 of 100 at 16 characters, and hex and
+mixed keys do too, at about 1 in 200 or less; one in a path with none of those words, in a link's
+host, or in a link inside a link; one in a link broken over two lines; and the front of a key in a
+line that another program cut. A long single word in a path may be hidden when it has few vowels.
 
 ## What your assistant sees
 
