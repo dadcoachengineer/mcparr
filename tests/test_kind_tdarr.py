@@ -228,6 +228,18 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (),
             (),
         ),
+        # A search of the stored files by the text of a path (#498): the text free, the size
+        # bounds pinned.
+        (
+            "POST",
+            "/api/v2/search-db",
+            "json",
+            (("data.greaterThanGB", 0), ("data.lessThanGB", 10000)),
+            ("data.string",),
+            (),
+            (),
+            (),
+        ),
         ("POST", "/api/v2/stats/get-pies", "json", (), ("data.libraryId",), (), (), ()),
         *(
             (
@@ -445,7 +457,7 @@ def test_each_tool_holds_only_its_own_requests() -> None:
         "tdarr": frozenset({"libraries", "healthy", "reports", "report", "file"})
     }
     assert allowed_for(tool(TDARR, "tdarr_file"), KINDS) == {
-        "tdarr": frozenset({"libraries", "file"})
+        "tdarr": frozenset({"libraries", "file", "search"})
     }
 
 
@@ -2703,10 +2715,11 @@ async def test_a_failed_files_report_that_succeeded_reads_a_status_of_up_to_60_c
 
 
 def test_a_suspect_says_how_it_leads_to_tdarr_job_and_tdarr_file() -> None:
-    # #214: a suspect's job_id is not tdarr_job's argument, and it holds no path for tdarr_file.
+    # #214: a suspect's job_id is not tdarr_job's argument, and it holds a name, not a path, for
+    # tdarr_file (#498).
     spec = next(t for t in TDARR.tools if t.name == "tdarr_missing_video")
     assert "pass its footprint_id to tdarr_job" in spec.description
-    assert "tdarr_file needs the full path" in spec.description
+    assert "tdarr_file takes as file_name" in spec.description
     job_id = td.Suspect.model_json_schema()["properties"]["job_id"]["description"]
     assert "tdarr_job takes the footprint id, not this" in job_id
 
