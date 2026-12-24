@@ -42,7 +42,7 @@ _METHOD: Final = (
 _NO_SCHEME: Final = rf"(?<![A-Za-z0-9:.]){_SEP}{{2}}{_HOST}"
 # A path alone (``/get.php?username=U&password=P``) has only its query read: a path in a file
 # system looks the same, so its parts are not.
-_BARE_PATH: Final = rf"(?P<bare>)(?<![A-Za-z0-9.@_:/\\%-])(?={_SEP})"
+_BARE_PATH: Final = rf"(?P<bare>)(?<![A-Za-z0-9._:/\\%-])(?<!(?<!\])@)(?={_SEP})"
 _LINK: Final = re.compile(
     rf"(?:{_SCHEME}{_HOST}|{_NO_SCHEME}|{_BARE_HOST}|{_METHOD}|{_BARE_PATH})" + _PATH + _TAIL
 )
@@ -100,6 +100,8 @@ def hide_logins(text: str, mark: str, cut: str = "") -> str:
 _MOST_NESTED: Final = 6
 # The most times a name in a query is read as percent-encoded.
 _MOST_DECODED: Final = 6
+# The name of an item that is still encoded after that many readings.
+_TOO_DEEP: Final = "\x00"
 
 
 def _without_begun_escape(body: str) -> str:
@@ -170,7 +172,10 @@ def _hide_in_query(tail: str, mark: str, *, cut: bool) -> str:
         return tail
     items = _QUERY_SEPARATOR.split(tail[start.end() :])
     names = [_name(item) for item in items[::2]]
-    secret = {at for at, name in enumerate(names) if _PASSWORD_NAME.search(name)}
+    # A name that is still encoded where the reading ends is no readable text: its value is hidden.
+    secret = {
+        at for at, name in enumerate(names) if name == _TOO_DEEP or _PASSWORD_NAME.search(name)
+    }
     # A ``p`` stands for a password only right beside a user name, and not when both are digits
     # alone (``?user=5&p=2``).
     for at, name in enumerate(names):
@@ -200,9 +205,9 @@ def _name(item: str) -> str:
     for _ in range(_MOST_DECODED):
         decoded = unquote(name)
         if decoded == name:
-            break
+            return name.lower()
         name = decoded
-    return name.lower()
+    return name.lower() if unquote(name) == name else _TOO_DEEP
 
 
 def _with_value(item: str, mark: str) -> str:

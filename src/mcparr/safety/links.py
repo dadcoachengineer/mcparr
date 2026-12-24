@@ -72,11 +72,15 @@ _SCHEME: Final = rf"(?<![A-Za-z0-9])(?i:https?){_COLON}{_SEP}{{2}}"
 # A link with a scheme: autobrr hides the path of such a link whole.
 _LINK: Final = re.compile(_SCHEME + _HOST + _PATH)
 # A host with no scheme (``tv.example.net:8080/...``), where a slash follows.
+# A label of a host name: plain characters and markers, in any order (``192.0.2.1.nip.io`` hidden
+# by an earlier pass reads ``[REDACTED-IP].nip.io``, and two markers may sit side by side).
+# A plain character of a host that does not start a held value.
+_PLAIN: Final = rf"(?:(?!{HELD_MARK})[A-Za-z0-9-])"
+_LABEL: Final = rf"(?:{_HIDDEN}|{HELD_MARK}|[A-Za-z0-9-])++"
 _BARE_HOST: Final = (
-    rf"(?:(?<![A-Za-z0-9.@_/\\%-])[A-Za-z0-9-]++(?:\.[A-Za-z0-9-]++)++(?:{_COLON}[0-9]{{1,5}})?+"
-    rf"(?={_SEP})"
-    # A host a pass hid, or a held one, which has no dot to be read by: the marker is the host.
-    rf"|(?<![A-Za-z0-9.@_/\\%\]-])(?:{_HIDDEN}|{HELD_MARK})(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP})"
+    # A name of labels joined by dots, with a dot or a marker in it.
+    rf"(?:(?<![A-Za-z0-9.@_/\\%-])(?:{_LABEL}(?:\.{_LABEL})++|{_PLAIN}*+(?:(?:{_HIDDEN}|{HELD_MARK})"
+    rf"{_PLAIN}*+)++(?:[.@]{_LABEL})*+)(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP})"
     # An IPv6 address in brackets that is percent-encoded (``%5B2001%3Adb8%3A%3A1%5D``).
     rf"|(?<![A-Za-z0-9.@_/\\%-])%(?:25)*+5B(?:[A-Za-z0-9.-]|%(?:25)*+[0-9A-Fa-f]{{2}})*?"
     rf"%(?:25)*+5D(?:{_COLON}[0-9]{{1,5}})?+(?={_SEP}))"
@@ -86,7 +90,7 @@ _BARE_HOST: Final = (
 _ANY_LINK: Final = re.compile(
     rf"(?:{_SCHEME}{_HOST}"
     rf"|{_BARE_HOST}"
-    rf"|(?<![A-Za-z0-9.@_:/\\%-])(?={_SEP}))" + _PATH + _TAIL
+    rf"|(?<![A-Za-z0-9._:/\\%-])(?<!(?<!\])@)(?={_SEP}))" + _PATH + _TAIL
 )
 _RUN: Final = re.compile(r"[A-Za-z0-9]+")
 _PARTS: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")

@@ -14,6 +14,7 @@ The planted values are never held: only the shape of the text finds them. The or
 
 from __future__ import annotations
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -160,3 +161,70 @@ def test_a_key_in_a_percent_encoded_link_with_no_scheme_or_a_double_encoded_d_is
         f"https%253A%252F%252Fhost.example%252Fd%252F1%252F{key}",
     ):
         assert key not in redact(line), line
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "192.0.2.1.nip.io:8080",
+        "192.0.2.1.sslip.io",
+        "tv.192.0.2.5",
+        "2001-db8--1.sslip.io",
+        "[2001:db8::1].example.net",
+        "[REDACTED-IP][REDACTED-IP]",
+        "[REDACTED-USER-1]@[REDACTED-IP]",
+        "[REDACTED-IP]\\u003a8080",
+    ],
+)
+def test_a_host_that_has_a_marker_in_its_name_is_still_a_host(host: str) -> None:
+    found = redact(f"{host}/live/bgbgq/qzq3z/1.ts")
+    assert "bgbgq" not in found, found
+    assert "qzq3z" not in found, found
+    query = redact(f"{host}/get.php?username=bgbgq&password=qzq3z")
+    assert "bgbgq" not in query, query
+    assert "qzq3z" not in query, query
+
+
+def test_a_name_in_a_query_that_is_encoded_deeper_than_it_is_read_has_its_value_hidden() -> None:
+    def name(word: str, times: int) -> str:
+        # The first letter, percent-encoded ``times`` times (``%75``, ``%2575``, ``%252575``).
+        return "%" + "25" * (times - 1) + f"{ord(word[0]):02x}" + word[1:]
+
+    for times in range(1, 11):
+        user, password = name("username", times), name("password", times)
+        for line in (
+            f"http://tv.example/get.php?{user}=bgbgq&{password}=qzq3z",
+            f"http%3A%2F%2Ftv.example%2Fget.php%3F{user}%3Dbgbgq%26{password}%3Dqzq3z",
+        ):
+            found = redact(line)
+            assert "bgbgq" not in found, (times, found)
+            assert "qzq3z" not in found, (times, found)
+
+
+def test_the_depth_of_a_name_is_read_to_the_end_and_not_one_level() -> None:
+    found = redact("http://tv.example/get.php?%2575sername=bgbgq&%2570assword=qzq3z")
+    assert "bgbgq" not in found, found
+    assert "qzq3z" not in found, found
+
+
+@pytest.mark.parametrize("glue", ["%3B", ";", "&amp%3B", "&amp;", "%26amp%3B", "\\u0026"])
+def test_the_separators_of_a_query_in_every_form_split_its_items(glue: str) -> None:
+    for encoded in (False, True) if "\\" not in glue else (False,):
+        eq = "%3D" if encoded else "="
+        mark = "%3F" if encoded else "?"
+        line = f"http://tv.example/get.php{mark}username{eq}bgbgq{glue}password{eq}qzq3z"
+        found = redact(line)
+        assert "bgbgq" not in found, found
+        assert "qzq3z" not in found, found
+
+
+def test_a_query_start_written_as_a_json_escape_is_looked_for() -> None:
+    found = redact("http://tv.example/get.php%5Cu003fusername=bgbgq&password=qzq3z")
+    assert "bgbgq" not in found, found
+
+
+def test_a_name_encoded_a_few_times_is_read_and_a_name_that_is_no_secret_stays() -> None:
+    # Read three times it is ``page``: no login, so nothing changes. Past the depth that is read,
+    # the value is hidden (see the test above).
+    line = "http://tv.example/get.php?username=5&%252570age=2&sort=asc"
+    assert redact(line) == line

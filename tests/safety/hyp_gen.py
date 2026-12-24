@@ -521,9 +521,26 @@ def names(draw: st.DrawFn, least: int = 3, most: int = 12) -> str:
 
 
 _SCHEMES = ("https://", "http://", "HTTP://", "//", "")
-_LINK_HOSTS = (*HOSTS, "tv.example.net:8080", "192.0.2.19:9091", "[2001:db8::1]:9091")
+# Hosts with an address in their name hide it as a label (``[REDACTED-IP].nip.io``): the rules for
+# links read the name that is left.
+_NAMED_ADDRESSES = (
+    "192.0.2.19.nip.io:8080",
+    "tv.192.0.2.5.example.net",
+    "2001-db8--1.sslip.io",
+    "198-51-100-9.example.org:9091",
+)
+_LINK_HOSTS = (
+    *HOSTS,
+    "tv.example.net:8080",
+    "192.0.2.19:9091",
+    "[2001:db8::1]:9091",
+    *_NAMED_ADDRESSES,
+)
 _DOWNLOADS = ("download", "torrent", "rss", "dl", "d", "rssdownload.php", "getrss", "torrents")
-_BEFORE = ("", "", "GET ", "url=", "Location: ", '"', "'", "(", "<", "[", 'href="', "x ")
+_BEFORE = (
+    *("", "", "GET ", "url=", "Location: ", '"', "'", "(", "<", "[", 'href="', "x "),
+    *("[REDACTED] ", "[REDACTED-USER-1]@", "[REDACTED-IP] "),
+)
 _AFTER = ("", "", " HTTP/1.1", '"', "'", ")", ">", "]", " tail", ", ok", ".", ",", "&amp;x=1")
 BENIGN += " " + " ".join((*_BEFORE, *_AFTER)).casefold()
 
@@ -600,7 +617,7 @@ def login_links(draw: st.DrawFn) -> tuple[str, list[str]]:
         )
         if draw(st.booleans()):
             first, second = second, first
-        glue = draw(st.sampled_from(["&", "&amp;", "%26", "\\u0026"]))
+        glue = draw(st.sampled_from(["&", "&amp;", "%26", "\\u0026", ";", "%3B", "&amp%3B"]))
         link = (
             draw(st.sampled_from(schemes))
             + host
