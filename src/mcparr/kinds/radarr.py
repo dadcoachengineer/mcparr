@@ -5,7 +5,8 @@ Confirmed in Radarr's source (``src/Radarr.Api.V3``, branch ``develop``, commit 
 2026-12-16):
 
 - ``GET /api/v3/system/status`` and ``GET /api/v3/health`` (cached results, no new check);
-- ``GET /api/v3/queue``: the tracked downloads Radarr holds in memory, never a download client call;
+- ``GET /api/v3/queue``: the tracked downloads Radarr holds in memory, never a download client call
+  (and, with ``includeUnknownMovieItems=true``, those it has matched to no movie: a filter on it);
 - ``GET /api/v3/history``, ``GET /api/v3/wanted/missing``, ``GET /api/v3/calendar``,
   ``GET /api/v3/movie`` and ``GET /api/v3/movie/{id}``: database reads.
 
@@ -44,12 +45,23 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    OffsetInput,
+    SinceInput,
     Status,
+    Storage,
+    filtered_window,
     headers,
+    history_window,
+    moment,
     probe,
     quality,
     read_status,
+    read_storage,
+    read_warnings,
+    read_window,
+    records_sorted,
     schema,
+    shown_range,
     status_messages,
 )
 from mcparr.masking_policy import ValueKind
@@ -67,6 +79,9 @@ from mcparr.tools.registry import (
 
 KIND: Final = "radarr"
 MAX_ITEMS: Final = 10
+QUEUE_ROWS: Final = 500
+
+MovieId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 SCHEMA: Final = schema(KIND)
 
@@ -81,31 +96,29 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeMovie": "true"},
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"pageSize", "includeUnknownMovieItems"}),
         ),
         RequestRule(
             "history",
             "GET",
             "/api/v3/history",
             fixed_query={
-                **_PAGE,
                 "includeMovie": "true",
                 "sortKey": "date",
                 "sortDirection": "descending",
             },
-            free_query=frozenset({"pageSize", "eventType"}),
+            free_query=frozenset({"page", "pageSize", "eventType", "movieIds"}),
         ),
         RequestRule(
             "missing",
             "GET",
             "/api/v3/wanted/missing",
             fixed_query={
-                **_PAGE,
                 "monitored": "true",
                 "sortKey": "movieMetadata.sortTitle",
                 "sortDirection": "ascending",
             },
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"page", "pageSize"}),
         ),
         RequestRule(
             "calendar",
@@ -114,6 +127,8 @@ REQUESTS: Final = RequestList(
             fixed_query={"unmonitored": "false"},
             free_query=frozenset({"start", "end"}),
         ),
+        RequestRule("diskspace", "GET", "/api/v3/diskspace"),
+        RequestRule("rootfolder", "GET", "/api/v3/rootfolder"),
         RequestRule("library", "GET", "/api/v3/movie"),
         RequestRule("movie", "GET", "/api/v3/movie/{id:int}"),
     ),
@@ -150,6 +165,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class QueueItem(ToolItem):
     release: str | None
+    unknown: bool
     movie: MovieRef
     status: str | None
     tracked_status: str | None
@@ -169,23 +185,46 @@ class QueueItem(ToolItem):
 class Queue(Paged):
     items_field = "items"
 
+    known_total: int | None
+    unknown_total: int | None
     items: list[QueueItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} queued"]
+        head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
+        if self.unknown_total is None:
+            head += f" (not counted: more than {QUEUE_ROWS} rows are queued)"
+        elif self.unknown_total:
+            head += (
+                f" ({self.known_total} known to Radarr, {self.unknown_total} not recognized by it)"
+            )
+        lines = [head]
         for q in self.items:
-            lines.append(f"{q.tracked_state or q.status or '?'}: {_ref_text(q.movie)}")
+            state = q.tracked_state or q.status or "?"
+            what = (
+                f"not recognized by Radarr: {q.release or '(no title)'}"
+                if q.unknown
+                else _ref_text(q.movie)
+            )
+            lines.append(f"{state}: {what}")
         return "\n".join(lines)
+
+
+def _unknown(item: Mapping[str, Any]) -> bool:
+    """A download the app tracks but has matched to nothing in its library: no movie id, and
+    no movie (``QueueResourceMapper``: ``movieId`` is the matched movie's id, or null)."""
+    return item.get("movieId") is None and not isinstance(item.get("movie"), dict)
 
 
 async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "queue", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+    # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
+    query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "includeUnknownMovieItems": "true"}
+    items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
             release=text(KIND, "queue.title", item.get("title")),
+            unknown=_unknown(item),
             movie=_movie_ref(item.get("movie")),
             status=word(item.get("status")),
             tracked_status=word(item.get("trackedDownloadStatus")),
@@ -203,11 +242,15 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
+    counted = total <= len(items)
+    unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
         truncated=total > len(projected),
+        known_total=total - unknown_total if unknown_total is not None else None,
+        unknown_total=unknown_total,
         items=projected,
     )
 
@@ -239,8 +282,11 @@ _EVENT_IDS: Final = {
 }
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(SinceInput):
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
+    movie_id: MovieId | None = Field(
+        default=None, description="Only events of this movie, by Radarr's movie id"
+    )
 
 
 class HistoryItem(ToolItem):
@@ -254,20 +300,59 @@ class HistoryItem(ToolItem):
 class History(Paged):
     items_field = "items"
 
+    total: int | None  # type: ignore[assignment]  # None: more rows may follow, none counted
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+    order_unproven: bool = Field(default=False, exclude_if=lambda value: not value)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        if self.total is None and self.returned == 0 and self.offset > 0:
+            return (
+                f"{KIND} {self.instance}: nothing at offset {self.offset} (the list ends before "
+                "it, or no more events are newer than since)"
+            )
+        seen = self.offset + self.returned
+        count = f"more than {seen}" if self.total is None else str(self.total)
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {count} history events"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
+        if self.order_unproven:
+            lines.append(
+                "(the app did not say how it sorts and the dates do not show the order, so the "
+                "list is read as newest first without proof)"
+            )
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.movie)}" for h in self.items)
         return "\n".join(lines)
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int] = {"pageSize": arguments.limit}
+    extra: dict[str, int] = {}
     if arguments.event is not None:
-        query["eventType"] = _EVENT_IDS[arguments.event]
-    items, total = records(await read(context, instance, "history", query=query), KIND, instance)
+        extra["eventType"] = _EVENT_IDS[arguments.event]
+    if arguments.movie_id is not None:
+        extra["movieIds"] = arguments.movie_id
+
+    unproven: list[bool] = []
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size, **extra}
+        answer = await read(context, instance, "history", query=query)
+        return records_sorted(
+            answer, KIND, instance, key="date", direction="descending", unproven=unproven
+        )
+
+    wanted = arguments.movie_id
+    items, total = await history_window(
+        fetch,
+        arguments.offset,
+        arguments.limit,
+        since=moment(arguments.since),
+        holds=None if wanted is None else lambda row: row.get("movieId") == wanted,
+        cannot_filter="Radarr 5.2 and later can filter its history by movie; this one answered "
+        "for other movies too",
+    )
     projected = [
         HistoryItem(
             date=when(item.get("date")),
@@ -282,7 +367,10 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=(total is None and bool(projected))
+        or (total is not None and arguments.offset + len(projected) < total),
+        order_unproven=bool(unproven),
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -338,27 +426,69 @@ def _movie_line(m: Movie) -> str:
 # --- radarr_missing -------------------------------------------------------------------------------
 
 
+class MissingInput(OffsetInput):
+    movie_id: MovieId | None = Field(
+        default=None, description="Only this movie, by Radarr's movie id"
+    )
+    title: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Only movies whose title holds this text",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
+
+
 class Missing(Paged):
     items_field = "items"
 
     items: list[Movie]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} missing movies"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} missing movies"
+            f"{shown_range(self.returned, self.offset)}"
+            f"{' (none match, or nothing is missing)' if self.total == 0 else ''}"
+        ]
         lines.extend(_movie_line(m) for m in self.items)
         return "\n".join(lines)
 
 
-async def missing(context: ToolContext, arguments: PagedInput) -> Missing:
+async def missing(context: ToolContext, arguments: MissingInput) -> Missing:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = await read(context, instance, "missing", query={"pageSize": arguments.limit})
-    items, total = records(data, KIND, instance)
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size}
+        return records(await read(context, instance, "missing", query=query), KIND, instance)
+
+    if arguments.movie_id is None and arguments.title is None:
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
+    else:
+        wanted = fold(arguments.title or "x")
+        if not wanted.strip():
+            raise BadArguments(
+                "title: give at least one letter, digit or other mark that is not a space"
+            )
+
+        def keep(record: dict[str, Any]) -> bool:
+            if arguments.movie_id is not None and record.get("id") != arguments.movie_id:
+                return False
+            return arguments.title is None or _matches(record, wanted)
+
+        items, total = await filtered_window(fetch, keep, arguments.offset, arguments.limit)
     projected = [_movie(item) for item in items[: arguments.limit]]
     return Missing(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -493,11 +623,28 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     )
 
 
+UNLISTED: Final = (
+    "The folder is on none of the disks Radarr lists, so its size is not known here; "
+    "another arr's storage tool may have it."
+)
+
+
+# --- radarr_storage --------------------------------------------------------------------------
+
+
+async def storage(context: ToolContext, arguments: InstanceInput) -> Storage:
+    return await read_storage(context, KIND, arguments, unlisted=UNLISTED)
+
+
 TOOLS: Final = (
     ToolSpec(
         name="radarr_status",
         title="Radarr status",
-        description="Radarr's version and the results of its last health checks.",
+        description=(
+            "Radarr's version and the warnings and errors it reports about itself (an update "
+            "available, an indexer failing, a missing folder): where to look when asked why "
+            "the app is red or whether it is healthy."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Status,
@@ -505,11 +652,33 @@ TOOLS: Final = (
         requests=("status", "health"),
     ),
     ToolSpec(
+        name="radarr_storage",
+        title="Radarr storage",
+        description=(
+            "How full is the disk, is there room, why is storage red? Percent used, used, "
+            "free and size of each disk Radarr sees, and its root folders, led by the free "
+            "space of each root folder, lowest first (a folder that is 'not accessible, or no "
+            "answer in time' may only have been slow). Mounts of one file system are one disk. The "
+            "figures are what Radarr sees for the disk its movie folders are on, and say "
+            "nothing of snapshots or a recycle bin on the storage behind it. Radarr lists "
+            "fixed and network drives, so a share its folders are on has its size here. "
+            "Another app on the same disk shows the same figures: do not add them up."
+        ),
+        service=KIND,
+        input_model=InstanceInput,
+        output_model=Storage,
+        run=storage,
+        requests=("diskspace", "rootfolder"),
+    ),
+    ToolSpec(
         name="radarr_queue",
         title="Radarr queue",
         description=(
-            "Downloads Radarr is tracking for movies in its library: release, movie, state, "
-            "progress and errors, as Radarr last saw them."
+            "Downloads Radarr is tracking: release, movie, state, progress and errors, as "
+            "Radarr last saw them. Downloads it does not recognize (added to the client by hand, "
+            "or a release it could not match to a movie) are listed too, with `unknown` true "
+            "and Radarr's messages. `known_total` and `unknown_total` say how many rows "
+            "are which (null when more than 500 are queued)."
         ),
         service=KIND,
         input_model=PagedInput,
@@ -520,7 +689,12 @@ TOOLS: Final = (
     ToolSpec(
         name="radarr_history",
         title="Radarr history",
-        description="Radarr's history, newest first: grabs, imports, failures, deletions.",
+        description=(
+            "Radarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
+            "ISO date or time) and `movie_id` narrow it, and `offset` reads the next page. "
+            "With `since`, `total` is null while the page ends before any older row, "
+            "since more may follow."
+        ),
         service=KIND,
         input_model=HistoryInput,
         output_model=History,
@@ -530,9 +704,12 @@ TOOLS: Final = (
     ToolSpec(
         name="radarr_missing",
         title="Radarr missing movies",
-        description="Monitored movies without a file, by title.",
+        description=(
+            "Monitored movies without a file, by title. `offset` reads the next page; `movie_id` "
+            "or `title` (part of a title) keeps the movies that match."
+        ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=MissingInput,
         output_model=Missing,
         run=missing,
         requests=("missing",),
@@ -577,6 +754,9 @@ RADARR: Final = ServiceKind(
     request_list=REQUESTS,
     probe=probe,
     probe_requests=("status",),
+    warnings=read_warnings,
+    warning_requests=("health",),
+    warnings_tool="radarr_status",
     headers=headers,
     tools=TOOLS,
 )

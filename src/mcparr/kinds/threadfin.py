@@ -33,14 +33,37 @@ domain setting (``HttpThreadfinDomain``) is set. That is in memory, but a rebuil
 afterwards writes that host into its streaming URLs, its playlist file's guide address and its
 image addresses (``createStreamingURL``, ``buildM3U`` in ``m3u.go``, ``buildXEPG`` in
 ``xepg.go``). So an instance must use the address the media server uses for Threadfin, or
-Threadfin's domain setting must be set. An answer cannot show the problem: ``BaseURL`` always
-names the host the request named, unless the domain setting is set, and MCParr cannot tell which
-host the media server uses.
+Threadfin's domain setting must be set. An answer cannot show the problem, but it does show one
+thing: ``BaseURL`` of ``/discover.json`` is ``http://`` and ``System.Domain``, and ``Index`` has
+just set that to the setting (``getBaseUrl``: the domain, and Threadfin's own port unless the
+domain holds a colon) or to ``r.Host``, the Host header as the client sent it. So when its host and
+port differ from the ones MCParr asked at, they did not come from MCParr's request: the setting is
+set, or something in front of Threadfin changed the Host header (a proxy that sends its upstream's
+address). The two cannot be told apart from one answer, and the field says so. When they are the
+same, nothing is known: the setting may be set to that very address. Compared as a client's Host
+header is written: host case folded, a trailing dot and the brackets of an IPv6 address dropped
+(and its forms made one), the port of the asked URL or its scheme's default (a Host header leaves
+a default port out, so none given means that of the asked scheme), and the path and scheme
+ignored (a Host header has neither, and ``BaseURL`` always says ``http``: ``ServerProtocol.WEB``
+is set once, in ``config.go``). A domain setting holding an IPv6 address without brackets comes
+back from ``getBaseUrl`` as it is, which no client's Host header looks like, so it counts as
+differing. ``ForceHttps`` and ``HttpsThreadfinDomain`` do not show here: ``createStreamingURL``
+writes that domain into ``System.Domain`` while it builds a streaming URL, but the next ``Index``
+sets it again, so a ``/discover.json`` answer shows it only if a lineup is built between those two
+lines (the mutex covers the first only), and then the answer says "differs" for a reason that is
+not a setting of the address MCParr compared. Nothing here says what the media server uses.
 When Threadfin's source is not XEPG it also logs a line (``setGlobalDomain``) on each request.
 
 ``streams.xepg`` is counted only by ``cleanupXEPG``, which runs only when the guide source is
 ``XEPG``; the default source is ``PMS`` (``defaults["epgSource"]``), where the media server's
 lineup is the filtered streams (``getLineup``). So the count is returned only for XEPG.
+
+Plex's limit: ``data.go`` warns (``showWarning(2000)``, "Plex can not handle more than 480 streams.
+If you do not use Plex, you can ignore this warning.") when ``len(Data.Streams.Active)`` is above
+``System.PlexChannelLimit``, which ``config.go`` sets to 480 and nothing else changes. What the
+media server is given depends on the source (``getLineup``): with PMS the active streams, with
+XEPG the XEPG channels that are active and not hidden. The tool counts what fits the source, so
+under XEPG it can differ from what Threadfin's own warning counts.
 
 Not on the list: ``GET /lineup.json`` (it writes Threadfin's streaming-URL cache file), ``/m3u/``
 and ``/xmltv/`` (the generated playlist and guide, with every channel and its address),
@@ -60,6 +83,7 @@ reported by a fixed word, never by its ``err`` text.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from enum import StrEnum
@@ -227,6 +251,86 @@ class Api(StrEnum):
     failed = "failed"
 
 
+class AddressCheck(StrEnum):
+    differs = "differs"
+    same = "same"
+
+
+# Plex cannot handle more channels than this (``System.PlexChannelLimit``, config.go). Threadfin
+# warns above it, so a count of exactly this many is not passed.
+PLEX_LIMIT: Final = 480
+# "Close" is fewer than 5 percent of the limit left: under 24 of 480.
+PLEX_CLOSE_BELOW: Final = PLEX_LIMIT * 5 // 100
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
+_BASE_URL: Final = re.compile(r"(?i)https?://([^/?#\s]{1,255})(?:[/?#].*)?", re.DOTALL)
+
+
+def _normal_host(host: str) -> str | None:
+    """A host as one form: lower case, no trailing dot, an IPv6 address in its compressed form,
+    a name in its ASCII form. None if it is empty."""
+    host = host.lower().rstrip(".")
+    if not host:
+        return None
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    try:
+        return host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return host
+
+
+def _host_and_port(netloc: str) -> tuple[str, int | None] | None:
+    """The host and port of a Host header's value, or None if it is none. A bare IPv6 address
+    (two colons or more, no brackets) is not one: it is None here and handled by the caller."""
+    if netloc.startswith("["):
+        end = netloc.find("]")
+        if end < 0:
+            return None
+        host, rest = netloc[1:end], netloc[end + 1 :]
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return None
+    else:
+        host, _, rest = netloc.partition(":")
+        rest = f":{rest}" if rest else ""
+    if rest == "":
+        return host, None
+    if not rest.startswith(":") or not rest[1:].isascii() or not rest[1:].isdigit():
+        return None
+    port = int(rest[1:])
+    return (host, port) if 0 < port < 65536 else None
+
+
+def _address_check(base_url: object, asked: tuple[str, str, int]) -> AddressCheck | None:
+    """Whether the host and port of ``/discover.json``'s ``BaseURL`` are those MCParr asked at.
+    None if the answer holds no ``BaseURL`` that reads as one Threadfin writes."""
+    if not isinstance(base_url, str) or len(base_url) > 512:
+        return None
+    matched = _BASE_URL.fullmatch(base_url)
+    if matched is None or "@" in matched.group(1):
+        return None
+    netloc = matched.group(1)
+    if not netloc.startswith("[") and netloc.count(":") > 1:
+        # ``getBaseUrl`` returns a domain that holds a colon as it is: an IPv6 address with no
+        # brackets, which no client sends as a Host. It came from the setting.
+        return AddressCheck.differs
+    parsed = _host_and_port(netloc)
+    if parsed is None:
+        return None
+    host = _normal_host(parsed[0])
+    scheme, asked_host, asked_port = asked
+    wanted = _normal_host(asked_host)
+    if host is None or wanted is None:
+        return None
+    # A Host header leaves out its scheme's default port: no port means the asked scheme's.
+    port = parsed[1] if parsed[1] is not None else _DEFAULT_PORTS.get(scheme)
+    same = host == wanted and port == asked_port
+    return AddressCheck.same if same else AddressCheck.differs
+
+
 class Finding(StrEnum):
     """What the numbers show, from the first condition that holds, in this order."""
 
@@ -235,6 +339,10 @@ class Finding(StrEnum):
     no_playlist_loaded = "no_playlist_loaded"  # streams.all is 0
     all_filtered_out = "all_filtered_out"  # streams in playlists, none passes the filters
     no_xepg_channel = "no_xepg_channel"  # source XEPG, streams pass, no channel enabled
+    # Last, so neither hides a finding that was there before: they are the least urgent, and
+    # only matter to a media server that is Plex.
+    plex_limit_passed = "plex_limit_passed"  # more channels than Plex can handle
+    plex_limit_close = "plex_limit_close"  # under 5 percent of Plex's limit left
     nothing_seen = "nothing_seen"
 
 
@@ -250,10 +358,27 @@ SENTENCES: Final[dict[Finding, str]] = {
     "wants a filter for more than 480 streams).",
     Finding.no_xepg_channel: "Its guide source is XEPG and streams pass its filters, but no "
     "channel is enabled, so the media server is given none.",
+    Finding.plex_limit_passed: "The media server is given more channels than Plex can handle "
+    "(480). That only matters if the media server is Plex: if so, filter the playlists or enable "
+    "fewer channels.",
+    Finding.plex_limit_close: "Fewer than 5 percent of Plex's 480 channels are left. That only "
+    "matters if the media server is Plex.",
     Finding.nothing_seen: "Nothing wrong is seen in these counts. They do not show a playlist's "
     "age, the guide, a stream that fails to open, or who is watching.",
 }
 
+
+ADDRESS_SENTENCES: Final[dict[AddressCheck, str]] = {
+    AddressCheck.differs: "The address Threadfin names for itself is not the one MCParr asked "
+    "at: its own domain setting is set, or a proxy in front of it sends a Host of its own "
+    "(MCParr cannot tell which). If only a proxy caused it, a request straight to Threadfin can "
+    "still change the address. With Force HTTPS and its own HTTPS domain, stream addresses use "
+    "that domain. Check that it is the address the media server uses.",
+    AddressCheck.same: "Threadfin names the address MCParr asked at, so MCParr cannot tell "
+    "whether its own domain setting is set. Without it, Threadfin keeps the host of the last "
+    "request and writes it into its stream, guide and image addresses at its next rebuild: set "
+    "its HTTP Threadfin Domain to the address the media server uses.",
+}
 
 NOTES: Final[dict[Api, str]] = {
     Api.off: "its API is off: turn it on in Threadfin's settings to show the counts",
@@ -351,10 +476,32 @@ class Status(ToolOutput):
         "what the media server is given. None for any other source, where "
         "Threadfin does not keep this count current"
     )
+    plex_channels_left: int | None = Field(
+        default=None,
+        description="Only if the media server is Plex: how many more channels it can be given, up "
+        "to the 480 Threadfin warns above, from the count that fits the guide source (the "
+        "filtered streams for PMS, the enabled XEPG channels for XEPG). 0 when none are left or "
+        "the limit is passed (the finding says which). None when the count is unknown. It means "
+        "nothing for Emby, Jellyfin or another media server",
+    )
+    address_check: AddressCheck | None = Field(
+        default=None,
+        description="Whether Threadfin's own address follows the request. differs: the address "
+        "Threadfin names for itself (host and port) is not the one MCParr asked at, so it did "
+        "not come from this request: Threadfin's own domain setting is set (HTTP Threadfin "
+        "Domain), or something in front of it sent a Host of its own (a proxy that sends its "
+        "upstream's address), and MCParr cannot tell which. same: it is the address MCParr asked "
+        "at, so MCParr cannot tell whether that setting is set (Threadfin keeps the host of the "
+        "last request otherwise, and writes it into its stream, guide and image addresses at its "
+        "next rebuild); setting it to the address the media server uses is recommended. None if "
+        "its answer held no address to compare. The address itself is never returned, and "
+        "neither value says what the media server uses",
+    )
     finding: Finding = Field(
         description="What the numbers show: rebuilding, counts_unknown (the API was not read, or "
         "an answer could not be read: never read it as nothing wrong), no_playlist_loaded, "
-        "all_filtered_out, no_xepg_channel or nothing_seen"
+        "all_filtered_out, no_xepg_channel, plex_limit_passed or plex_limit_close (only if the "
+        "media server is Plex) or nothing_seen"
     )
 
     def text(self) -> str:
@@ -379,7 +526,15 @@ class Status(ToolOutput):
             if self.api is Api.failed and self.api_http_status is not None:
                 note = f"{note[:-1]}, HTTP {self.api_http_status})"
             line += f"; stream counts unavailable: {note}"
-        return f"{line}. {SENTENCES[self.finding]}"
+        line = f"{line}. {SENTENCES[self.finding]}"
+        if self.plex_channels_left is not None:
+            line += (
+                f" If the media server is Plex: {self.plex_channels_left} of its {PLEX_LIMIT} "
+                "channels are left."
+            )
+        if self.address_check is not None:
+            line += f" {ADDRESS_SENTENCES[self.address_check]}"
+        return line
 
 
 def _shown(count: int | None) -> str:
@@ -393,6 +548,8 @@ def _finding(
     filtered: int | None,
     source: str | None,
     xepg: int | None,
+    plex_left: int | None,
+    plex_passed: bool,
 ) -> Finding:
     if rebuilding:
         return Finding.rebuilding
@@ -412,7 +569,21 @@ def _finding(
         return Finding.all_filtered_out
     if source == "XEPG" and xepg == 0:
         return Finding.no_xepg_channel
+    if plex_passed:
+        return Finding.plex_limit_passed
+    if plex_left is not None and plex_left < PLEX_CLOSE_BELOW:
+        return Finding.plex_limit_close
     return Finding.nothing_seen
+
+
+def _plex(source: str | None, filtered: int | None, xepg: int | None) -> tuple[int | None, bool]:
+    """How many channels are left up to Plex's limit, and whether it is passed, from the count the
+    media server is given under ``source``; (None, False) if that count is unknown."""
+    count = filtered if source == "PMS" else xepg if source == "XEPG" else None
+    # A filtered count that was not believed (see ``status``) throws the whole answer in doubt.
+    if count is None or filtered is None:
+        return None, False
+    return max(0, PLEX_LIMIT - count), count > PLEX_LIMIT
 
 
 async def _api(client: ServiceClient) -> tuple[Api, dict[str, object], int | None]:
@@ -486,6 +657,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
         filtered = None  # more pass the filters than there are: the answer is not to be trusted
     source = _source(counts.get("epg.source")) if read else None
     xepg = _count(counts.get("streams.xepg", 0)) if read and source == "XEPG" else None
+    left, passed = _plex(source, filtered, xepg)
     return Status(
         instance=instance,
         version=version,
@@ -497,7 +669,9 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
         filtered_streams=filtered,
         guide_source=source,
         xepg_channels=xepg,
-        finding=_finding(rebuilding, api, streams, filtered, source, xepg),
+        plex_channels_left=left,
+        address_check=_address_check(tuner.get("BaseURL"), client.origin),
+        finding=_finding(rebuilding, api, streams, filtered, source, xepg, left, passed),
     )
 
 
@@ -510,14 +684,20 @@ TOOLS: Final = (
             "version, its global Tuner setting (a playlist with its own buffer has its own limit), "
             "whether it is rebuilding its channels now, and, if its API is on in its settings, "
             "how many streams its playlists hold, how many pass its filters, its guide source and, "
-            "for XEPG, how many channels are enabled. A finding says what the numbers show: no "
-            "playlist loaded, all filtered out, no XEPG channel, a rebuild running, or nothing "
+            "for XEPG, how many channels are enabled, and, only if the media server is Plex, how "
+            "many more channels it can be given up to the 480 Threadfin warns above. A finding "
+            "says what the numbers show: no "
+            "playlist loaded, all filtered out, no XEPG channel, a rebuild running, Plex's limit "
+            "passed or close, or nothing "
             "wrong seen; with its API off or refused the counts are unknown, not fine (if its API "
             "wants a sign-in, the instance needs a Threadfin user name and password). It does "
             "not show who is watching, how many tuners are in use, a playlist's or the guide's "
             "age, or a stream that fails to open. Each request makes Threadfin keep the Host it "
             "was sent, and a rebuild it starts later writes that into its stream, guide and image "
-            "addresses. When live TV fails, pair it with plex_sessions or tautulli_activity (what "
+            "addresses, unless its own domain setting is set: address_check says whether its "
+            "address followed this request (same: MCParr cannot tell whether the setting is set; "
+            "differs: it is set, or a proxy sends its own Host). When live TV fails, pair it with "
+            "plex_sessions or tautulli_activity (what "
             "the media server is streaming now), docker_containers (whether Threadfin's container "
             "is up or restarting) and docker_logs (its log, if "
             "its container is listed in the Docker instance). No playlist or guide is fetched and "
