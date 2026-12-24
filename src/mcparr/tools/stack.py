@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Literal
@@ -36,7 +37,8 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
-from mcparr.safety.redact import REDACTED
+from mcparr.safety.own import without_own_user_names
+from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
 from mcparr.tools.registry import (
@@ -495,17 +497,37 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             first = [HealthMessage(INSTALL_HEALTH_KEY, Severity.WARNING, stale)]
         else:
             first = []
-        messages = [
-            Message(
-                severity="error" if m.severity == "error" else "warning",
-                message=mask_text(m.message, lines=True) or REDACTED,
-            )
-            for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
-        ]
+        # MCParr writes these messages whole: a held user name that is an instance's name or a
+        # kind's hides nothing in them, and every other held value still does (#517).
+        own = {
+            *sources.kinds,
+            *(i.name for i in instances),
+            *(i.friendly_name for i in instances if i.friendly_name),
+        }
+        current = current_held()
+        with (
+            holding(without_own_user_names(current, own)) if current is not None else nullcontext()
+        ):
+            messages = [
+                Message(
+                    severity="error" if m.severity == "error" else "warning",
+                    message=mask_text(m.message, lines=True) or REDACTED,
+                )
+                for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
+            ]
+            # A friendly name is the operator's own text, not an app's, so it is not fenced. A
+            # held user name that is the whole of it stays readable, as an instance's name does; one
+            # inside a longer name, and any held password or key, is hidden (#468).
+            named = [
+                r.model_copy(update={"friendly_name": mask_text(r.friendly_name) or REDACTED})
+                if r is not None and r.friendly_name is not None
+                else r
+                for r in results
+            ]
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,
-            instances=[r for r in results if r is not None],
+            instances=[r for r in named if r is not None],
             messages=messages,
         )
 

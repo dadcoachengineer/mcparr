@@ -12,8 +12,28 @@ heading to the next, as the notes of that version's GitHub Release.
   app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give it with the id in
   brackets. The form calls the name the Id. `stack_health` gives both, and the answer that asks which instance to read
   lists both, but a tool still takes the id only. Two instances can't share one, nor use another's
-  name. Changing it changes nothing else. A stored password or key in it is hidden as anywhere. An
+  name. Changing it changes nothing else. It has no `<` or `>`. A stored password or key in it is hidden as anywhere, and a user name only where it is part of a longer friendly name (as a whole friendly name it is readable, like an instance's name). An
   older MCParr refuses a `config.yaml` that has one (`docs/install.md`).
+- **A held user name no longer hides MCParr's own words
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
+  `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
+  `instance` field and in the error for an unknown instance; they now read as they are, also over
+  HTTP, while a user name in an app's own text is hidden as before. A password, key or cookie with
+  the text of an instance's name still hides it, and the instance gets a health warning.
+- **Whether anyone has played an item, on Jellyfin and Emby
+  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)):** `jellyfin_item` and
+  `emby_item` give `played_by_anyone` (yes, no, or null), `users_played`, `users_read`,
+  `users_total` and a `played_note`. The mark belongs to a user, so the tool reads the item once
+  for each user the server lists, at most 25, and names no one. It says no only if every user
+  was read and none has the mark; a user whose read was refused, who cannot see the item, or
+  whose answer has no mark counts as not read, never as not played. Emby can mark an item played
+  with a count of 0, so the mark counts, not the number. A show, season, collection or album
+  answers null with a note. The answer for a user list that cannot be read is null, and the item
+  is still returned. `jellyfin_history` and `emby_history` take `offset` and give `next_offset`,
+  to read further back in the log (a play can come twice if the log grew between two calls). `false` is about that item only: another copy of a film in another folder has its own mark. The users are read four at a time. Every tool that lists plays (`jellyfin_history`,
+  `emby_history`, `tracearr_history`, `tracearr_watched`, `tautulli_history`)
+  says in one sentence that a title missing there may still have been played. `plex_item`, `plex_recent`, `jellyfin_recent`, `emby_recent` and `stack_find` say they have no play data, the two Maintainerr lists say what they do not prove, and `radarr_item` and `sonarr_item` say they know nothing about plays. A list of the items nobody has played is not added: it would need every item's id and
+  every user's played ids, which is far more than one bounded request.
 - **Over HTTP, one held user name has one numbered marker in every app
   ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
   read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app

@@ -48,7 +48,7 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.shown import declared_names, read_over
 from mcparr.tools.registry import (
-    BadArguments,
+    NameAnInstance,
     ToolContext,
     ToolError,
     ToolInput,
@@ -75,6 +75,28 @@ class InstanceInput(ToolInput):
     instance: InstanceName | None = Field(
         default=None, description="The instance to read; may be left out when there is one"
     )
+
+
+# The one sentence every tool that an assistant may use to tell what was played carries (#520): a
+# title missing from a history is not shown to be unplayed.
+NOT_SHOWN_AS_PLAYED = (
+    "A title not shown as played here may still have been played: a history reaches back only so "
+    "far, a short play may be left out, and a mark set by hand is not a play, so never call "
+    "something unwatched on this alone."
+)
+
+
+# For a tool that carries no play data at all, and for one whose list a person may delete from.
+NO_PLAY_DATA = (
+    "This has no play data: it does not show whether anyone has played a title, so never call "
+    "something unwatched, or safe to delete, from it alone."
+)
+NO_PLAYS_CLAUSE = "It knows nothing about plays."
+SCHEDULED_NOT_UNWATCHED = (
+    "A title being scheduled here does not show that nobody has played it, and a title missing "
+    "does not show that it was played: this tool does not read Maintainerr's rules or any play "
+    "data, so never call something unwatched, or safe to delete, from it alone."
+)
 
 
 class PagedInput(InstanceInput):
@@ -137,8 +159,18 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
     friendly = context.friendly_names(kind)
-    listed = ", ".join(f'{n} ("{friendly[n]}")' if n in friendly else n for n in names)
-    raise BadArguments(f"name the {kind} instance to read: one of {listed}")
+    text = f"name the {kind} instance to read: one of "
+    spans = [(len("name the "), len("name the ") + len(kind))]
+    for index, name in enumerate(names):
+        if index:
+            text += ", "
+        spans.append((len(text), len(text) + len(name)))
+        text += name
+        if name in friendly:
+            text += ' ("'
+            spans.append((len(text), len(text) + len(friendly[name])))
+            text += friendly[name] + '")'
+    raise NameAnInstance(text, tuple(spans))
 
 
 async def get_response_json(

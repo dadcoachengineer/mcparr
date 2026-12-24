@@ -45,6 +45,7 @@ from pydantic import Field
 
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    NOT_SHOWN_AS_PLAYED,
     InstanceInput,
     Paged,
     PagedInput,
@@ -476,7 +477,7 @@ TOOLS: Final = (
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
             "what, for how long and how far, and whether it was live TV, optionally of one media "
-            "type (live included)."
+            "type (live included). " + NOT_SHOWN_AS_PLAYED
         ),
         service=KIND,
         input_model=HistoryInput,

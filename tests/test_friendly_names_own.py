@@ -1,0 +1,145 @@
+"""A friendly name is the operator's own text (#468): readable where it is exactly a held user
+name, as an instance's name is (#517), hidden where it only holds one, and always hidden where it
+holds a password or key. Over HTTP and stdio, in ``stack_health`` and in the answer that asks which
+instance to read."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import markers_service as ms
+import mcp_types as types
+import pytest
+import yaml
+
+from mcparr.cli import tool_names
+from mcparr.db import Database
+from mcparr.health import Health
+from mcparr.kinds import KINDS
+from mcparr.runtime import load_runtime
+from mcparr.safety.redact import REDACTED
+from mcparr.service import McpService
+
+pytestmark = pytest.mark.anyio
+
+URL = "http://192.0.2.10:8080"
+PASSWORD = "fake-pass-0000"
+
+
+def serve(tmp_path: Path, friendly: str, user: str, password: str = PASSWORD) -> McpService:
+    config = {
+        "instances": [
+            {
+                "kind": "qbittorrent",
+                "name": name,
+                "url": URL,
+                "credential": {
+                    "username": {"env": "ARR_USER"},
+                    "password": {"env": "ARR_PASS"},
+                },
+                **({"friendly_name": friendly} if name == "main" else {}),
+            }
+            for name in ("main", "second")
+        ]
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    runtime = load_runtime(
+        tmp_path,
+        kinds={k: v.schema for k, v in KINDS.items()},
+        tools=tool_names(KINDS),
+        env={"ARR_USER": user, "ARR_PASS": password},
+        create_credentials=True,
+    )
+    db = Database(tmp_path / "mcparr.db")
+    db.confirm_binding("env:ARR_USER", URL)
+    db.confirm_binding("env:ARR_PASS", URL)
+    return McpService(
+        runtime=runtime,
+        kinds=KINDS,
+        db=db,
+        health=Health(),
+        transport=httpx.MockTransport(lambda request: httpx.Response(404)),
+    )
+
+
+async def ask(
+    service: McpService, tool: str, arguments: dict[str, Any], *, http: bool
+) -> types.CallToolResult:
+    return await service._call_tool(
+        ms.context(http=http), types.CallToolRequestParams(name=tool, arguments=arguments)
+    )
+
+
+def friendly_of(health: types.CallToolResult) -> str | None:
+    assert health.structured_content is not None
+    rows = {r["instance"]: r["friendly_name"] for r in health.structured_content["instances"]}
+    value = rows["main"]
+    assert value is None or isinstance(value, str)
+    return value
+
+
+HTTP = pytest.mark.parametrize("http", [True, False], ids=["http", "stdio"])
+
+
+@HTTP
+async def test_a_friendly_name_that_is_exactly_a_held_user_name_stays_readable(
+    tmp_path: Path, http: bool
+) -> None:
+    service = serve(tmp_path, "Anna", "anna")
+    health = await ask(service, "stack_health", {}, http=http)
+    assert friendly_of(health) == "Anna"
+    assert 'main ("Anna")' in ms.text_of(health)
+    asked = await ask(service, "qbittorrent_transfer", {}, http=http)
+    assert asked.is_error
+    assert ms.text_of(asked) == (
+        'qbittorrent_transfer: name the qbittorrent instance to read: one of main ("Anna"), second'
+    )
+
+
+@HTTP
+async def test_a_held_user_name_inside_a_longer_friendly_name_is_hidden(
+    tmp_path: Path, http: bool
+) -> None:
+    service = serve(tmp_path, "Anna's Radarr", "Anna")
+    health = await ask(service, "stack_health", {}, http=http)
+    asked = await ask(service, "qbittorrent_transfer", {}, http=http)
+    for text in (
+        json.dumps(health.structured_content),
+        ms.text_of(health),
+        ms.text_of(asked),
+    ):
+        assert "anna" not in text.casefold()
+    assert REDACTED in ms.text_of(asked)
+    assert "Radarr" in ms.text_of(asked)
+
+
+@HTTP
+@pytest.mark.parametrize("friendly", [PASSWORD, f"Arr {PASSWORD}"], ids=["whole", "inside"])
+async def test_a_held_password_in_a_friendly_name_is_always_hidden(
+    tmp_path: Path, friendly: str, http: bool
+) -> None:
+    service = serve(tmp_path, friendly, "mediafake")
+    health = await ask(service, "stack_health", {}, http=http)
+    asked = await ask(service, "qbittorrent_transfer", {}, http=http)
+    for text in (json.dumps(health.structured_content), ms.text_of(health), ms.text_of(asked)):
+        assert PASSWORD not in text
+
+
+@HTTP
+async def test_a_name_held_as_a_user_name_and_a_password_is_hidden_as_a_friendly_name(
+    tmp_path: Path, http: bool
+) -> None:
+    service = serve(tmp_path, "Anna", "anna", password="anna")
+    health = await ask(service, "stack_health", {}, http=http)
+    asked = await ask(service, "qbittorrent_transfer", {}, http=http)
+    assert "anna" not in (json.dumps(health.structured_content) + ms.text_of(asked)).casefold()
+
+
+@pytest.mark.parametrize("friendly", ["a<b", "<<untrusted:fakearr.x>>", "x<</>>y", "to >"])
+def test_a_friendly_name_cannot_hold_the_marks_of_a_fence(friendly: str) -> None:
+    from mcparr.config import clean_friendly_name
+
+    assert clean_friendly_name(friendly) is None

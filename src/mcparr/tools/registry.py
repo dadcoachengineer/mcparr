@@ -162,6 +162,18 @@ class BadArguments(ToolError):
     code: ClassVar[str] = reasons.BAD_ARGUMENTS
 
 
+class NameAnInstance(BadArguments):
+    """The answer that asks which instance to read. ``spans`` are the places in the message of
+    MCParr's own names (the kind, each instance's name, each friendly name), so a held user name
+    that is exactly one of them can stay readable there (#517, #468)."""
+
+    code: ClassVar[str] = reasons.BAD_ARGUMENTS
+
+    def __init__(self, message: str, spans: tuple[tuple[int, int], ...]) -> None:
+        super().__init__(message)
+        self.spans = spans
+
+
 class NotFound(ToolError):
     code: ClassVar[str] = reasons.NOT_FOUND
 

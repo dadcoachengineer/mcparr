@@ -151,7 +151,10 @@ The Instances page edits `config.yaml` and the credential file for you.
   and the health messages MCParr writes, which give it with the id in brackets); where there is none, the id alone, as before. Typing it in a new instance offers a name from it
   (`Radarr UHD` gives `radarr-uhd`) until you type an id yourself. Two instances can't share a
   friendly name (case aside), and one can't be another instance's name. It is shown as text, never
-  as markup, and a stored password or key typed into it is hidden as anywhere else. Changing it
+  as markup, and has no `<` or `>`, so it cannot hold the marks of a fence in an assistant's answer.
+  It is not fenced, since it is the operator's text and not an app's. A stored password or key typed
+  into it is hidden as anywhere else. A held user name that is the whole friendly name stays
+  readable, as an instance's name does, and one inside a longer friendly name is hidden. Changing it
   changes nothing else: not the credential, the confirmed address, a setting or an old Activity
   entry. An assistant sees it too: `stack_health` gives each instance's name and friendly name, and
   the answer that asks which instance to read lists both, but a tool takes the id only. In

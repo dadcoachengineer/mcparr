@@ -51,6 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
+    NO_PLAY_DATA,
     InstanceInput,
     Paged,
     PagedInput,
@@ -812,7 +813,8 @@ TOOLS: Final = (
         title="Plex recently added",
         description=(
             "What Plex added most recently, newest first, from all libraries or one: each item's "
-            "rating key (for plex_item), title, show, season and episode, and when it was added."
+            "rating key (for plex_item), title, show, season and episode, and when it was added. "
+            + NO_PLAY_DATA
         ),
         service=KIND,
         input_model=RecentInput,
@@ -828,7 +830,7 @@ TOOLS: Final = (
             "agent, whether it is matched (read from the GUID's scheme, a heuristic), and when it "
             "was added. Read from Plex's database without a refresh; no file paths. An id belongs "
             "to its own server: another Plex server's rating key, or a Jellyfin or Emby id, can be "
-            "another title or none."
+            "another title or none. " + NO_PLAY_DATA
         ),
         service=KIND,
         input_model=ItemInput,

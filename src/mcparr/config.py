@@ -321,20 +321,21 @@ type CredentialSource = Annotated[
 
 FRIENDLY_NAME_RULE: Final = (
     "A friendly name has 1 to 60 characters on one line: letters of any language, digits, spaces "
-    "and common signs, no control characters."
+    "and common signs, no control characters and no < or >."
 )
 MAX_FRIENDLY_NAME: Final = 60
 
 
 def clean_friendly_name(value: str) -> str | None:
     """``value`` as a friendly name (spaces at the ends dropped), or
-    None where it is empty, too long, or has a character that is not text on one line (a control,
-    format, line or paragraph separator, private or unassigned character)."""
+    None where it is empty, too long, has a < or > (a fence's marks, #468), or has a character
+    that is not text on one line (a control, format, line or paragraph separator, private or
+    unassigned character)."""
     text = value.strip(" ")
     if not text or len(text) > MAX_FRIENDLY_NAME:
         return None
     for char in text:
-        if char != " " and unicodedata.category(char)[0] in {"C", "Z"}:
+        if char in "<>" or (char != " " and unicodedata.category(char)[0] in {"C", "Z"}):
             return None
     return text
 
