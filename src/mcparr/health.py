@@ -1,4 +1,4 @@
-"""Health messages: what System, Status and ``stack_health`` report about MCParr itself (PRD section
+"""Health messages: what Home and ``stack_health`` report about MCParr itself (PRD section
 7).
 
 A message is set under a key (for example ``config`` or ``binding:sonarr-main``) and cleared under

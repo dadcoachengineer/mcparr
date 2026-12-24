@@ -76,6 +76,7 @@ from mcparr.kinds.common import (
     masking,
     redacted,
     text,
+    unexpected,
     whole,
     word,
 )
@@ -1446,12 +1447,16 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
 
 async def probe(client: ServiceClient) -> Probe:
     """The version, then a read that needs the key: ``version`` answers without one."""
-    version = (await _post(client, "version", client.instance)).get("version")
+    # ``__version__`` is a number, or the branch name in a build from a branch (version.py): any
+    # version-shaped text, but the key must be there.
+    version = clean_version((await _post(client, "version", client.instance)).get("version"))
+    if version is None:
+        raise unexpected(KIND, client.instance)
     try:
         await _post(client, "queue", client.instance, {"limit": 1})
     except ToolError as error:
-        return Probe(version=clean_version(version), problem=str(error))
-    return Probe(version=clean_version(version))
+        return Probe(version=version, problem=str(error))
+    return Probe(version=version)
 
 
 _STILL_HISTORY: Final = (

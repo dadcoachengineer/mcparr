@@ -22,6 +22,7 @@ from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -70,8 +71,8 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    data = await get_json(client, "status")
-    return Probe(version=data.get("version") if isinstance(data, dict) else None)
+    data = as_app_dict(await get_json(client, "status"), client.kind, client.instance, "version")
+    return Probe(version=clean_version(data.get("version")))
 
 
 async def read_warnings(client: ServiceClient) -> list[AppWarning]:
@@ -81,7 +82,14 @@ async def read_warnings(client: ServiceClient) -> list[AppWarning]:
     checks = as_list(await get_json(client, "health"), client.kind, client.instance)
     found: list[AppWarning] = []
     for check in checks:
-        if not isinstance(check, dict) or check.get("type") == "ok":
+        # An entry of the app's own has a type and a message (Sonarr, Radarr, Prowlarr and Lidarr's
+        # ``HealthResource``): anything else is not one of its checks, and no warning (#506).
+        if (
+            not isinstance(check, dict)
+            or not isinstance(check.get("type"), str)
+            or not isinstance(check.get("message"), str)
+            or check["type"] == "ok"
+        ):
             continue
         level: Literal["warning", "error"] = "error" if check.get("type") == "error" else "warning"
         source, text = check.get("source"), check.get("message")

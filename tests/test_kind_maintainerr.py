@@ -218,7 +218,7 @@ async def test_the_probe_reads_the_plain_text_version(body: bytes, version: str 
     ],
 )
 async def test_an_answer_that_is_not_a_version_fails_the_probe(body: bytes) -> None:
-    with pytest.raises(ToolError, match="not a version"):
+    with pytest.raises(ToolError, match="not in the expected shape"):
         await run_probe(body)
 
 

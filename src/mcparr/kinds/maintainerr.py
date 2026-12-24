@@ -34,11 +34,13 @@ from typing import Any, Final
 from pydantic import Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
+    SCHEDULED_NOT_UNWATCHED,
     InstanceInput,
     Paged,
     PagedInput,
+    app_version,
     as_dict,
     as_list,
     choose_instance,
@@ -53,7 +55,7 @@ from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec, UnexpectedAnswer
+from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec
 
 KIND: Final = "maintainerr"
 
@@ -93,9 +95,7 @@ async def probe(client: ServiceClient) -> Probe:
         found = response.content.decode("ascii").strip()
     except UnicodeDecodeError:
         found = None
-    version = clean_version(found)
-    if version is None:
-        raise UnexpectedAnswer(f"{KIND} instance {client.instance!r}: the answer is not a version")
+    version = app_version(found, KIND, client.instance)
     return Probe(version=None if version == "0.0.0" else version)
 
 
@@ -304,7 +304,8 @@ TOOLS: Final = (
         name="maintainerr_collections",
         title="Maintainerr collections",
         description="Maintainerr's collections: each one's type, library, action, window and item "
-        "count, and whether its worker acts on it. Read from Maintainerr's database alone.",
+        "count, and whether its worker acts on it. Read from Maintainerr's database alone. "
+        + SCHEDULED_NOT_UNWATCHED,
         service=KIND,
         input_model=InstanceInput,
         output_model=Collections,
@@ -319,7 +320,7 @@ TOOLS: Final = (
         "Maintainerr stores no titles: an item is named by its TMDB, TVDB and media server ids. "
         "Times are to the day. The worker also skips an excluded item and defers one that is "
         "playing or, on Plex, in the trash, which its database does not show. On a Radarr "
-        "collection, unmonitor_delete_existing deletes the movie.",
+        "collection, unmonitor_delete_existing deletes the movie. " + SCHEDULED_NOT_UNWATCHED,
         service=KIND,
         input_model=PendingInput,
         output_model=Pending,

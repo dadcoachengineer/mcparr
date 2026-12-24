@@ -54,6 +54,7 @@ from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
 from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.own import own_split, scrub_keeping_own
 from mcparr.safety.redact import (
     REDACTED,
     HeldSecrets,
@@ -67,12 +68,14 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
+from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
     NotConfirmed,
     Registry,
+    ToolContext,
     ToolError,
     ToolMemory,
     ToolOutput,
@@ -89,6 +92,7 @@ MAX_RESULT_BYTES: Final = 256 * 1024
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
 SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
+OWN_NAME_HEALTH_PREFIX: Final = "credential-is-a-name:"
 # Kept apart from the instance's own, as a Test may name an instance that is not saved (#281).
 SHORT_UNSAVED_HEALTH_PREFIX: Final = "short-unsaved-credential:"
 # The health message that numbered markers have stopped (#333).
@@ -197,10 +201,15 @@ class _Cleaner:
     MCParr's own constant, and is not a held value to hide."""
 
     def __init__(
-        self, held: HeldSecrets, call: markers.Call | None, kinds: Collection[str]
+        self,
+        held: HeldSecrets,
+        call: markers.Call | None,
+        kinds: Collection[str],
+        own: Collection[str] = (),
     ) -> None:
         self.held = held
         self.call = call
+        self._own = own_split(held, {*kinds, *own})
         self._label = (
             re.compile(r"<<untrusted:(" + "|".join(map(re.escape, sorted(kinds))) + r")\.")
             if kinds
@@ -214,11 +223,14 @@ class _Cleaner:
         if plain in fixed:
             return plain
         found = self._label.match(plain) if self._label is not None else None
-        cleaned = (
-            self.held.scrub_outside(plain, *found.span(1))
-            if found is not None
-            else self.held.scrub(plain)
-        )
+        if self._own is not None:
+            cleaned = scrub_keeping_own(self._own, plain, found)
+        else:
+            cleaned = (
+                self.held.scrub_outside(plain, *found.span(1))
+                if found is not None
+                else self.held.scrub(plain)
+            )
         return value if cleaned == plain else cleaned
 
     def reach(self, text: str) -> tuple[int, ...]:
@@ -250,6 +262,7 @@ def clean_result(
     held: HeldSecrets,
     call: markers.Call | None = None,
     kinds: Collection[str] = (),
+    own: Collection[str] = (),
 ) -> object:
     """``value``, a dumped result of ``model``, with ``held``'s values removed from every string,
     keys included, except MCParr's own text where ``model``'s schema puts it: a key the object at
@@ -264,7 +277,7 @@ def clean_result(
     With ``call``, ``value`` may hold the call's sentinels: each string is cleaned as the markers
     it stands for, and one that is left as it was keeps its sentinels (see :class:`_Cleaner`)."""
     schema = _serialization_schema(model)
-    return _cleaned(schema, schema.get("$defs", {}), value, _Cleaner(held, call, kinds))
+    return _cleaned(schema, schema.get("$defs", {}), value, _Cleaner(held, call, kinds, own))
 
 
 def _cleaned(node: object, definitions: dict[str, Any], value: object, cleaner: _Cleaner) -> object:
@@ -721,6 +734,30 @@ def _assistant_around(
     return "".join(parts)
 
 
+_NO_INSTANCE: Final = re.compile(r"no enabled (\S+) instance")
+
+
+def _own_words(
+    message: str,
+    tool: str,
+    held: HeldSecrets,
+    kinds: Collection[str],
+    written: bool,
+) -> dict[str, Any]:
+    """Where, in an error that MCParr wrote itself (``written``: no enabled instance of a kind),
+    stands the name of a kind, which is public: kept where a held user name has the same text, and
+    no held value of any other kind does (a password, a key: that one stays hidden, #517)."""
+    if not written or not held.user_names:
+        return {}
+    found = _NO_INSTANCE.search(message, len(tool))
+    if found is None or found.group(1) not in kinds:
+        return {}
+    word = found.group(1).casefold()
+    if any(v.casefold() == word for v in held.values if v not in held.user_names):
+        return {}
+    return {"own": [found.span(1)]}
+
+
 def _error_result(
     message: str,
     held: HeldSecrets | None = None,
@@ -729,6 +766,7 @@ def _error_result(
     tool: str | None = None,
     cause: str | None = None,
     named: str | None = None,
+    own: Sequence[tuple[int, int]] = (),
 ) -> types.CallToolResult:
     """An error result of ``message``, as the assistant reads it, masked with line breaks kept;
     with ``held``, its values too (#134, #333). Where the call is numbered, an
@@ -746,6 +784,10 @@ def _error_result(
             kept.append((0, len(tool)))
         if named is not None and (at := message.find(repr(named))) >= 0:
             kept.append((at + 1, at + 1 + len(named)))
+        # Words that MCParr wrote and that are its own names (a kind), where a held user name has
+        # the same text and no held password, key or cookie does (#517).
+        kept.extend(own)
+        kept.sort()
         answer = _assistant_around(message, kept, lines=True) if kept else None
         # The rest is masked with its separator, so a held value that begins at the colon is
         # found: ": boom" held, "boom" in the error.
@@ -795,6 +837,7 @@ def _cleaned_output(
     final: HeldSecrets,
     call: markers.Call | None,
     kinds: Collection[str],
+    own: Collection[str] = (),
 ) -> ToolOutput:
     """``structured`` cleaned of ``final``'s values, as an output of ``spec``. Where the call wrote
     sentinels, a string the clean leaves as it was keeps its own, so its numbers (#407), and the
@@ -812,10 +855,11 @@ def _cleaned_output(
             final,
             call,
             kinds,
+            own,
         )
         if output is not None:
             return output
-    cleaned = clean_result(spec.output_model, checked, final, None, kinds)
+    cleaned = clean_result(spec.output_model, checked, final, None, kinds, own)
     return spec.output_model.model_validate_json(json.dumps(cleaned))
 
 
@@ -825,16 +869,17 @@ def _clean_with_numbers(
     final: HeldSecrets,
     call: markers.Call,
     kinds: Collection[str],
+    own: Collection[str] = (),
 ) -> ToolOutput | None:
     """The cleaning that keeps the numbers of a string it leaves as it was, or None if the output
     model refuses it. The call is told to look at the numbered result again."""
     try:
-        cleaned = clean_result(spec.output_model, structured, final, call, kinds)
+        cleaned = clean_result(spec.output_model, structured, final, call, kinds, own)
         output = spec.output_model.model_validate_json(json.dumps(cleaned))
     except ValidationError:
         _log.warning("%s: a cleaned result with numbers was refused", spec.name)
         return None
-    call.guard = _Cleaner(final, None, kinds).reach
+    call.guard = _Cleaner(final, None, kinds, own).reach
     return output
 
 
@@ -1046,9 +1091,37 @@ class McpService:
     def initialization_options(self) -> InitializationOptions:
         return self.server.create_initialization_options()
 
+    def state_context(self) -> ToolContext:
+        """What the interface's probes of each instance run with: ``stack_health``'s own rules, the
+        same clients, login gate and confirmed addresses as a tool call (R1)."""
+        return _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(self.registry.tools["stack_health"]),
+            self.login_locks,
+        )
+
+    def state_masking(self) -> AbstractContextManager[object]:
+        """What an app's text is read under for the interface: the settings of a ``stack_health``
+        call, so a text is masked there as it is for an assistant (#450)."""
+        return shown.calling(self.runtime.policy, "stack")
+
     def offered(self) -> list[ToolSpec]:
         enabled_kinds = {i.kind for i in self.runtime.config.instances if i.enabled}
         return self.registry.offered(self.runtime.config.tools, enabled_kinds.__contains__)
+
+    def _own_names(self) -> frozenset[str]:
+        """What MCParr names itself in a result, beyond the kinds: the instances' names, which the
+        operator wrote, and the tools' names. A held user name that is one of them hides nothing
+        where MCParr writes it (#517)."""
+        return frozenset(
+            (
+                *(i.name for i in self.runtime.config.instances),
+                *self.registry.names,
+            )
+        )
 
     def _update_health(self) -> None:
         self._health.clear_prefix(BINDING_HEALTH_PREFIX)
@@ -1061,7 +1134,17 @@ class McpService:
             )
         self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
+        self._health.clear_prefix(OWN_NAME_HEALTH_PREFIX)
         for instance in self.runtime.config.instances:
+            if self._credential_is_a_name(instance.name, instance.kind):
+                self._health.set(
+                    f"{OWN_NAME_HEALTH_PREFIX}{instance.name}",
+                    Severity.WARNING,
+                    f"instance {instance.name}: one of its credentials, which is not a user name, "
+                    "reads as a word that MCParr also writes itself, so that word is hidden in "
+                    "what MCParr returns and a call may not be able to name the instance; choose "
+                    "another password or key for this login",
+                )
             warning = self._short_credential_warning(instance.name)
             if warning is not None:
                 self._health.set(
@@ -1077,6 +1160,18 @@ class McpService:
                     Severity.WARNING,
                     f"tool {tool} is switched on but no enabled instance serves it",
                 )
+
+    def _credential_is_a_name(self, name: str, kind: str) -> bool:
+        """Whether a password, key or cookie of the instance, which is never a user name, reads as
+        the instance's name or its kind (#517): a held user name is left alone there, but these
+        hide the word everywhere."""
+        words = {name.casefold(), kind.casefold()}
+        names = self.runtime.held_user_names()
+        return any(
+            v.casefold() in words
+            for v in self.runtime.held_by_instance.get(name, ())
+            if v not in names
+        )
 
     def _short_credential_warning(self, name: str) -> str | None:
         """The warning for an instance that holds a short value, now or as an old one, or None."""
@@ -1467,7 +1562,11 @@ class McpService:
         try:
             # Arguments arrive as JSON, so they are validated as JSON: strict types, and
             # enumerations from their values.
-            parsed = spec.input_model.model_validate_json(json.dumps(arguments))
+            # A name from an earlier answer is unfenced first, for every tool and only in a
+            # free-text argument (#505); the checks of lengths and patterns see the result.
+            parsed = spec.input_model.model_validate_json(
+                json.dumps(unfence_arguments(spec.input_model, arguments))
+            )
         except ValidationError as error:
             invalid = f"{spec.name}: {_validation_message(error, self._held)}"
             result = _error_result(invalid, self._held, spec.service, tool=spec.name)
@@ -1484,6 +1583,7 @@ class McpService:
         began, runtime = self._held, self.runtime
         output: ToolOutput | None = None
         message: str | None = None
+        own_error = False
         cause: str | None = None
         reason = reasons.INTERNAL
         try:
@@ -1505,6 +1605,7 @@ class McpService:
         except (ToolError, ServiceError) as error:
             message = f"{spec.name}: {error}"
             reason = reasons.of(error)
+            own_error = isinstance(error, UnknownInstance)
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
             cause = "a request was refused by MCParr's request list"
@@ -1522,7 +1623,14 @@ class McpService:
                 cause = cause or "failed"
                 message = f"{spec.name}: {cause}"
             # Where the whole error is hidden, only a cause that MCParr wrote is kept.
-            result = _error_result(message, held, spec.service, tool=spec.name, cause=cause)
+            result = _error_result(
+                message,
+                held,
+                spec.service,
+                tool=spec.name,
+                cause=cause,
+                **_own_words(message, spec.name, held, self._kinds, own_error),
+            )
             return result, "error", 0, reason
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
@@ -1544,7 +1652,9 @@ class McpService:
             # A value that reached the result without passing the redactor: removed from the
             # whole result, which must still be a valid result of its tool, or none is returned.
             try:
-                output = _cleaned_output(spec, structured, checked, final, call, self._kinds)
+                output = _cleaned_output(
+                    spec, structured, checked, final, call, self._kinds, self._own_names()
+                )
             except ValidationError:
                 _log.warning("%s: a result that held a credential could not be cleaned", spec.name)
                 return (

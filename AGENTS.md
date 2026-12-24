@@ -126,6 +126,10 @@ list by an app (`word()`, `shown.fixed()`) is text from outside: it is masked as
 held credential in it in any case. What MCParr names itself (an instance's name, a kind, a tool,
 a schema's fixed values), numbers, and an id a client passes back (`word(..., identifier=True)`)
 stay as they are, and the result's last check still looks for a held credential as it is written.
+A held user name that is one of those names (NZBGet's login `nzbget`, or an instance called
+`admin`) hides nothing outside the fences of a text, where MCParr writes (`safety/own.py`): what
+stands outside a fence is MCParr's own, since a service's text is fenced and the fence escapes `<`.
+A held password, key or cookie never gets this, and a user name inside a fence is hidden as before.
 
 ### Before you change how text is masked
 

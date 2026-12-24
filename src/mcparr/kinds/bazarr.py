@@ -29,6 +29,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -97,7 +98,7 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 async def probe(client: ServiceClient) -> Probe:
     """Bazarr's health answers only with a valid key; its version is not read (see above)."""
-    as_dict(await get_json(client, "health"), KIND, client.instance)
+    as_app_dict(await get_json(client, "health"), KIND, client.instance, "data")
     return Probe(version=None)
 
 
@@ -112,7 +113,8 @@ async def read_warnings(client: ServiceClient) -> list[AppWarning]:
             issue["issue"] if isinstance(issue.get("issue"), str) else None,
         )
         for issue in as_list(data.get("data"), KIND, client.instance)
-        if isinstance(issue, dict)
+        # One of Bazarr's own has an issue text (#506): another entry is no warning.
+        if isinstance(issue, dict) and isinstance(issue.get("issue"), str)
     ]
 
 

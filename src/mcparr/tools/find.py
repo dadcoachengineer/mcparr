@@ -40,6 +40,7 @@ from mcparr.kinds import (
 )
 from mcparr.kinds import mediabrowser as mb
 from mcparr.kinds.common import (
+    NO_PLAY_DATA,
     ImdbId,
     MusicBrainzId,
     TitleIds,
@@ -482,7 +483,7 @@ STACK_FIND: Final = ToolSpec(
         "separately, so an equal number is the same title only between two movies or between two "
         "shows (a series is a show). Never an app's "
         "search that asks an external provider. Each Calibre-Web instance gets one OPDS "
-        "request, which counts toward its limit of three a minute."
+        "request, which counts toward its limit of three a minute. " + NO_PLAY_DATA
     ),
     service="stack",
     input_model=FindInput,

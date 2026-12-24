@@ -89,6 +89,7 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -346,7 +347,7 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    status = as_dict(await get_json(client, "status"), KIND, client.instance)
+    status = as_app_dict(await get_json(client, "status"), KIND, client.instance, "version")
     as_dict(await get_json(client, "nodes"), KIND, client.instance)
     return Probe(version=clean_version(status.get("version")))
 
@@ -2884,7 +2885,9 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
 # Printable ASCII that JSON writes as it is: all but the double quote and the backslash, which a
 # record's JSON holds escaped, and every character past ASCII, which Tdarr may hold in either
 # Unicode form (``Caf\u00e9`` as one character or as two).
-_PLAIN_RUN: Final = re.compile(r"[ !#-\[\]-~]+")
+# Left out as well: the apostrophe, the hyphen and the backtick, which a phone or a tool writes as a
+# curly or another sign (see :func:`_same`), so a run never holds a sign that may differ.
+_PLAIN_RUN: Final = re.compile(r"[ !#-&(-,.-\[\]-_a-~]+")
 MIN_NEEDLE: Final = 4
 MIN_NEEDLE_CHARACTERS: Final = 3
 MAX_MATCHES: Final = 10
@@ -2919,9 +2922,20 @@ VIDEO_ENDINGS: Final = frozenset(
 )
 
 
+_SIGNS: Final = str.maketrans(
+    {
+        **dict.fromkeys("\u2018\u2019\u201a\u201b\u2032\u00b4`", "'"),
+        **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033", '"'),
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"),
+    }
+)
+
+
 def _same(value: str) -> str:
-    """``value`` as two names are compared: in one Unicode form, ignoring case."""
-    return unicodedata.normalize("NFC", value).casefold()
+    """``value`` as two names are compared: in one Unicode form, ignoring case, and with the
+    curly apostrophes and quotes and the long dashes as the straight sign and the hyphen (a phone
+    types the curly ones). Only the comparison reads this: no name is shown by it."""
+    return unicodedata.normalize("NFC", value).translate(_SIGNS).casefold()
 
 
 def _stem(name: str, container: object = None) -> str:
@@ -2938,8 +2952,17 @@ def _needle(name: str) -> str | None:
     JSON does not escape, with at least :data:`MIN_NEEDLE` characters, of which at least
     :data:`MIN_NEEDLE_CHARACTERS` are letters or digits. Tdarr matches the text, as a whole and
     ignoring case, anywhere in a record's JSON, so every file with the name has this run in its
-    record, whichever form its name is stored in. None when no run is long enough."""
-    best = max(_PLAIN_RUN.findall(_stem(name)), key=len, default="")
+    record, whichever form its name is stored in, so the run is cut from the name in its composed
+    form, and ends before a letter that carries a mark and before an apostrophe, a quote or a
+    hyphen. None when no run is long enough."""
+    composed = unicodedata.normalize("NFC", _stem(name))
+    # A letter that carries a mark that has no composed form, or whose mark follows it, ends the
+    # run before it: stored composed or decomposed, the run is in both.
+    marked = "".join(
+        "\n" if i + 1 < len(composed) and unicodedata.combining(composed[i + 1]) else c
+        for i, c in enumerate(composed)
+    )
+    best = max(_PLAIN_RUN.findall(marked), key=len, default="")
     letters = sum(1 for c in best if c.isalnum())
     return best if len(best) >= MIN_NEEDLE and letters >= MIN_NEEDLE_CHARACTERS else None
 
@@ -3072,7 +3095,13 @@ class TdarrFile(ToolOutput):
             return "\n".join(lines)
         if not self.found:
             what = "name" if self.match_total is not None else "path"
-            return f"{self.instance}: Tdarr has no file with that {what}"
+            hint = (
+                "; if this is a part of a name, give the whole name as sonarr_item or "
+                "radarr_item gives it"
+                if what == "name"
+                else ""
+            )
+            return f"{self.instance}: Tdarr has no file with that {what}{hint}"
         parts = [
             f"{self.instance}: {self.file or 'file'}",
             f"health check {self.health_check or 'unknown'}",
