@@ -66,3 +66,12 @@ def _logging_restored() -> Iterator[None]:
     for handler in [h for h in root.handlers if type(h).__module__.startswith("mcparr.")]:
         root.removeHandler(handler)
         handler.close()
+
+
+@pytest.fixture
+def still_clocks() -> Iterator[float]:
+    """Every kind's clock stands still: for a test that asks twice and compares the answers."""
+    from still_clocks import still
+
+    with still() as stamp:
+        yield stamp
