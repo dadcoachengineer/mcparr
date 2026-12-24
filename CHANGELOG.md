@@ -5,6 +5,88 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
+  and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
+  sends only these reads with the API key in the request body, and no link, key or password of a
+  job or server is shown.
+- **A stop tells the client what it cut off
+  ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#492](https://github.com/dadcoachengineer/mcparr/issues/492),
+  [#493](https://github.com/dadcoachengineer/mcparr/issues/493)):** a tool call still running when
+  MCParr stops is ended with an error result, which Activity records with the new reason `stopped`,
+  and the log line names the tool. A request cut off before it was answered gets HTTP 503 with
+  `Connection: close`, not 500. A `mcparr --stdio` process now answers every request it read before
+  its input closed, for up to 3 seconds, where it used to drop all but the first few; what is still
+  open then is cut off, with one log line that says how many.
+- **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
+  (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
+  category ("no category" its own entry), how many torrents there are and their size in bytes,
+  split into goal reached, not reached yet, no goal and still downloading (plus not checked, for a
+  torrent that is checking, moving or in error), and how many share files. Sizes are an upper
+  bound, and the answer says so: hard-linked and cross-seeded files count each time, and
+  snapshots or a recycle bin keep space. `qbittorrent_torrents` gives each torrent a `goal`: its
+  ratio, seeding time and inactive time limits (no limit told from not known), the share of the
+  goal reached, and the nearest limit. `past_goal` shows only torrents past their goal. A torrent
+  that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
+  comes from `torrents/info`, which was already read: no request was added, and nothing changes,
+  stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
+  A goal is called reached only where qBittorrent itself would act: a torrent never active (its
+  `last_activity` is its added time), a time past a year on 4.x, a ratio of -1 and an inactive
+  time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
+  only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
+  torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
+  with no size is counted and flagged. The `Date` is trusted only within 2 minutes of MCParr's clock (a proxy writes its own), and a mode of `Default` still gives an answer where it cannot matter. `qbittorrent_categories` reads the list as it arrives, so
+  a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
+  says the sizes were not read.
+- **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
+  cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
+  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
+  250 events a page, and none of a deleted artist or album),
+  `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
+  `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
+  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30
+  apps and 103 tools.
+- **A Tracearr API key is hidden by its prefix.** A key that starts `trr_pub_` and has 20 or more
+  letters, digits, `_` or `-` after it is hidden, as is the front of one a cut text ends in. Of
+  20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
+  is read this way: other apps' keys are hidden only by the shapes above.
+- **A tracker's passkey in the path of a download link is hidden**
+  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of every link is now `[REDACTED]`, so a key in it can't show. The
+  link's host was hidden already. That also hides a path that holds no key, such as
+  `/api/v2/torrents/add` in a failed push to qBittorrent. A query stays as before (`?apikey=` and
+  the like are hidden by name). In any other text, such as an app's log, a run of 16 or more
+  letters and digits in the path, query or fragment of a link is hidden when a part of its path
+  has `download`, `torrent` or `rss` in its name (`rssdownload.php`, `torrent_download`,
+  `getrss.php`, read without the extension), or is `dl` or `d` or has `rss` or `dl` beside no
+  letter (`cross` and `address` do not), unless it is digits alone or reads as words (a release's
+  name, a slug, a file's name). A link may have no scheme (`t.example/download/KEY`) or be a path
+  alone, may sit in the query of another link, and may be plain, percent-encoded (any number of
+  times) or JSON-escaped (in JSON in JSON too). A title written as words, each with one capital
+  and two or more small letters (two-letter words such as `Of` and Roman numerals such as `II`
+  allowed), is read as a name whatever its vowels (`TheHitchhikersGuideToTheGalaxy`). Measured on
+  5,000 made-up keys of each kind, the share that still showed in that text, in percent, at 16,
+  20, 24, 32 and 40 characters: hex 0.58, 0.06, 0.02, 0, 0; small letters and digits 1.10, 0.36,
+  0.14, 0, 0; small letters alone 3.68, 1.44, 0.66, 0.16, 0; capitals and digits 0 at every
+  length; mixed letters and digits 0.02, 0, 0, 0, 0; Base32 (`A-Z2-7`) and capitals alone 0 at
+  every length. A run of 16 or more made of capitals, with or without digits, is never read as a
+  word, and a title word is at most 15 letters. Mixed letters alone: 0.38, 0.10, 0.02, 0.02, 0. A
+  key made of short capitalized chunks (`Abc` `Defgh`) cannot be told from a title and shows in
+  more than half of cases (56% measured, a reviewer measured 62 to 71%): the 0.025% below holds
+  for random mixed letters. Before, they were 200 of 200 at 16 characters for hex, small letters
+  and digits, and small letters alone. Of 20,000 random keys of mixed letters alone, 16 to 40
+  characters, 5 (0.025%) read as a title and show. Of 3,997 names of 3 to 5 random dictionary
+  words, 14 (0.35%) were hidden, and a lower-case word of 4 or more consonants in a row does not
+  read as a word. A link in the query of a link nested more than 6 deep has its query read as a
+  key's runs, so the time stays linear (3,000 nested links took 0.06 s). A cut inside a nested
+  link hides the front of its key at every length, for 1 to 5 levels of nesting each encoded 0 to
+  4 times (measured over every cut length). A last part ending in `.torrent` or `.nzb` names a
+  download whatever comes before it. 540 realistic lines (names of films, series, books and music
+  below `/downloads/`, `/data/torrents/`, `/media/`, `/rss/`, release assets and docs links) did
+  not change. A text of 20,000 links took 0.09 s. Still not recognized: a key of fewer than 16
+  characters; a key written in pieces joined by dots (a part with dots is a name); a key split by
+  `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000` reads as a slug); a path with
+  none of those words, a key in the host, and a link inside a link's path; a link broken over two
+  lines; the front of a key in a line another program cut.
 - **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
 - **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
   ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
@@ -179,7 +261,6 @@ heading to the next, as the notes of that version's GitHub Release.
   condition as the test it was (what was measured, how it was compared, the limit) and never shows
   the address, the error text of an action or the evidence. The watched and history tools say what
   Tracearr leaves out of their lists.
-
 - **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
   `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
   as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
@@ -189,6 +270,18 @@ heading to the next, as the notes of that version's GitHub Release.
   No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
   which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
   and never again until it changes.
+- **autobrr's errors show the release's name**
+  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push repeats the release's name, and the first part of a name with no file
+  extension read `[REDACTED-HOST]` (`The.General.1926.2160p.AMZN.WEB-DL.DDP2.0.H.265-TESTGRP` read
+  `[REDACTED-HOST].WEB-DL.DDP2.0.H.265-TESTGRP`). The name is now shown in the error as the
+  answer's `name` field shows it, wherever it stands as written, in both error forms of the issue.
+  A value that MCParr stores, a host or a key that stands beside the name, and a name that is a
+  host name from end to end, stay hidden. A host name written inside a longer name that MCParr
+  does not store (`Show.irc.example.net.1080p`, `Mr.Robot S02E03 1080p`) is shown, as the `name`
+  field shows it. A name of letters and dots alone (`Some.Show.WEB`) still reads as a host name.
+  Over HTTP, the host of a link in autobrr's errors (push, network and channel) reads `[REDACTED-
+  HOST-1]` with a number, as the PRD says, and so does the same host written bare in the same
+  text. Any other host name reads `[REDACTED-HOST]`.
 
 ## 0.5.0
 

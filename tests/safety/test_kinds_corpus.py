@@ -147,7 +147,9 @@ def test_the_listed_answers_are_counted_by_their_reasons() -> None:
         "a held key in a form main does not read": 8,
         "a host name that holds a network value is masked whole": 3,
         "an address at a network value is masked whole": 18,
-        "a file or release name is not read as a host name": 27,
+        "a file or release name is not read as a host name": 21,
+        # #444: six rows (a link's path, a key in it or not), in each of the three scenarios.
+        "the path of a link is hidden whole": 18,
         masking_kinds.KEY_FORM: 8,
         masking_kinds.SHORT_WORD: 13,
     }

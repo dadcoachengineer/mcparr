@@ -758,7 +758,7 @@ def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> 
     [
         # The user name in a URL and a value after "=" are the redactor's to find, by the "@" and
         # the marker; the address step comes after it.
-        ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/x"),
+        ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/[REDACTED]"),
         ("login ops@irc.example.net = hunter2xyz", "login [REDACTED-EMAIL] = [REDACTED]"),
     ],
 )
@@ -1230,9 +1230,11 @@ async def test_errors_are_read_off_the_event_loop(
     seen: list[int] = []
     real = ab._errors
 
-    def errors(field: str, value: object, declared: Declared | None = None) -> list[str]:
+    def errors(
+        field: str, value: object, declared: Declared | None = None, release: object = None
+    ) -> list[str]:
         seen.append(threading.get_ident())
-        return real(field, value, declared)
+        return real(field, value, declared, release)
 
     monkeypatch.setattr(ab, "_errors", errors)
     await call(AUTOBRR, name, responses)

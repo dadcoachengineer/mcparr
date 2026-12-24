@@ -44,9 +44,9 @@ registers no tools. A kind can have several instances (for example a second Rada
 
 | Group | Services |
 |---|---|
-| Library managers | Sonarr, Radarr, Bazarr |
+| Library managers | Sonarr, Radarr, Lidarr, Bazarr |
 | Indexers and grabs | Prowlarr, autobrr |
-| Download | qBittorrent, Deluge, qbit_manage, Transmission, FlareSolverr, MouseHole |
+| Download | qBittorrent, Deluge, SABnzbd, qbit_manage, Transmission, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
@@ -66,13 +66,15 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 
 | Service | Tools |
 |---|---|
-| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for an instance that works but has a tool that needs an option set (Calibre-Web's ingest folder, Docker's `log_containers`) which tool and option, with its state unchanged (#479); for Sonarr, Radarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only: the Sonarr, Radarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
+| Stack | `stack_health` (every instance: reachable, version, health messages; MCParr's installed version; for an instance that works but has a tool that needs an option set (Calibre-Web's ingest folder, Docker's `log_containers`) which tool and option, with its state unchanged (#479); for Sonarr, Radarr, Lidarr, Prowlarr and Bazarr, how many warnings and errors the app reports about itself, the first five shortened, and the tool that shows all: one more stored-results request for each, with the probe, #450); `stack_find` (a title across stored data only: the Sonarr, Radarr, Lidarr and Plex libraries, Calibre-Web's own catalogue through OPDS, ReadMeABook's requests and, where its library file is named, OpenAudible's library; never an app's search that reaches an external provider) |
 | Sonarr, Radarr | `<kind>_status`, `<kind>_storage` (size, free space and percent used of each disk the app sees, and its root folders, led by the free space of each root folder, lowest first; Sonarr lists fixed drives only, Radarr network drives too), `<kind>_queue` (the tracked downloads, those the app does not recognize included and marked `unknown`), `<kind>_history` (newest first; `since` and a series or movie id narrow it), `<kind>_missing` (the stored wanted list; by series or movie id or title), both paged with `offset`, `<kind>_calendar`, `<kind>_item` (one library item by id or local title) |
+| Lidarr | `lidarr_status`, `lidarr_storage` (as Sonarr's and Radarr's: each disk the app sees, fixed and network drives, and its root folders, led by their free space), `lidarr_queue` (the tracked downloads, those Lidarr does not recognize included and marked `unknown`), `lidarr_history` (newest first; `since`, an event and an artist id narrow it), `lidarr_missing` (the stored wanted list; by artist id or name), both paged with `offset`, `lidarr_calendar`, `lidarr_item` (one artist by id or local name, with its albums on request) |
 | Bazarr | `bazarr_status`, `bazarr_wanted`, `bazarr_history` |
 | Prowlarr | `prowlarr_status`, `prowlarr_indexers` (name, protocol, enabled, priority, stored failure state; never the indexer's fields), `prowlarr_history` |
 | autobrr | `autobrr_irc`, `autobrr_filters` (the set match fields and action names; no client credentials), `autobrr_releases` (push status and rejections) |
-| qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only), `qbittorrent_categories` |
+| qBittorrent | `qbittorrent_transfer`, `qbittorrent_torrents` (name, category, state, progress, ratio, seeding time, times, tracker host only, and each torrent's seeding goal: its limits, how far it is, and which limit is nearest), `qbittorrent_categories` (the names, and for each category the number of torrents and their size by goal; sizes are an upper bound, never what removing would free) |
 | Deluge | `deluge_transfer`, `deluge_torrents` (name, label, state, progress, ratio, seeding time, times, tracker host only; the whole library is read), `deluge_categories` (the Label plugin's names) |
+| SABnzbd | `sabnzbd_queue` (job id, name, category, state, priority, size, bytes left, progress, time left, added, labels), `sabnzbd_history` (the same for finished jobs, with when it completed, download and post-processing time and the failure message; no link, password or path field, and a path inside a message follows the owner's masking setting), `sabnzbd_transfer` (paused and why, speed and limit, queue size, free space, quota, each news server's traffic), `sabnzbd_status` (each news server's connections), `sabnzbd_warnings`, `sabnzbd_categories`. News server names are hidden and the numbers of two tools are not the same list; a host in a message is hidden by its form in any language, a release's name with no known tag can be hidden as one, and a one-word host in a translated sentence shows where the server's keyword is not `host:port` |
 | qbit_manage | `qbitmanage_last_run` (time and summary counts, from its log) |
 | Transmission | `transmission_transfer` (speeds, totals, limits, alternative speeds, counts and the free bytes of the download folder, which `session-get` names and which is never returned), `transmission_torrents` (as qBittorrent's, with all its labels as the category and its error; tracker host only), `transmission_categories` (its labels); four RPC methods only, `session-get`, `session-stats`, `torrent-get` and `free-space`, each with its whole body pinned |
 | FlareSolverr | `flaresolverr_health` (`GET /health`; never `POST /v1`, which runs browser requests) |
@@ -202,7 +204,12 @@ Each must be proven by a test.
   log holds Audible decryption keys and the account name, only records of known kinds). All free text
   (log lines, error bodies) then passes a value-shape redactor as a backstop: query parameters such as `apikey`, `token`
   and `passkey`, announce URLs, `X-Plex-Token`, `Authorization` and `Cookie` values, long hex and base64
-  runs, email addresses, and IPv4 and IPv6 addresses. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
+  runs, email addresses, and IPv4 and IPv6 addresses, and a Tracearr API key by its `trr_pub_`
+  prefix. A passkey in the path of a download, RSS or
+  torrent link is hidden by its length and what it reads like, and in autobrr's errors every link's
+  path is; keys that this does not recognize are listed in `docs/web-interface.md` ("A passkey in
+  a download link"). So "no passkey" holds for a key MCParr holds, one in an announce URL and one
+  the shapes find, and not for every key an app writes. The IPv4 pattern matches four parts, each a whole number from 0 to 255,
   with no further `.digit` part on either side, so a version such as Sonarr's `4.0.20.3014` is left intact;
   structured version fields are projected by allowlist and never pass the redactor.
   Before that redactor, and again over each whole result, the value of every credential part MCParr
@@ -281,11 +288,13 @@ Each must be proven by a test.
   an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
   `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
   `[REDACTED-NAME-1]`: one number for each value, the same in the structured
-  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  data, the text and every call until MCParr restarts. In autobrr's errors, only the host of a
+  link (right after `http://` or `https://`) has a number: any other run that autobrr hides as a
+  host name reads `[REDACTED-HOST]`. A client cannot read the value from its
   marker. It can learn that two markers are one value, in which order values were first seen in the
   process, and how many distinct values the process has met. It can also test a guess: a value it
   puts in a tool argument that comes back in a masked text (a container's name for
-  `docker_container`, a title for `sonarr_item`, `radarr_item`, `calibreweb_find` or `stack_find`)
+  `docker_container`, a title for `sonarr_item`, `radarr_item`, `lidarr_item`, `calibreweb_find` or `stack_find`)
   comes back as the number of that value, so it learns whether its guess is the value that was
   masked. If the numbering fails, the call answers without numbers and logs one warning. Such a call, and any call over HTTP while numbers are off, still makes text from outside that is written like a numbered marker read as text. If a reload cannot clear the table of numbers, numbers stop and Health says so; the next reload tries again with a new table, whose numbers begin again. Near the 256 KiB limit a result over HTTP can hold one item fewer than over stdio, as a number is longer than a plain marker. A credential
   keeps `[REDACTED]`, also a user name that is held as one. At most 16 values of a kind are
