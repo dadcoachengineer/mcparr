@@ -93,9 +93,9 @@ through one shared filter.
 - **autobrr's errors show the file name of a film or an episode**
   ([#384](https://github.com/dadcoachengineer/mcparr/issues/384)), such as
   `Some.Movie.2023.1080p.WEB-DL.mkv`, and still hide the host around it. Music, books and games, and
-  names with unusual labels, stay hidden, and a release's name without a file extension is still cut
-  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). An IRC network with a thousand
-  values and an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
+  names with unusual labels, stay hidden, and a release's name without a file extension is still
+  partly hidden ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). An IRC network with
+  a thousand values and an error of 1 MB took MCParr 12 seconds to read, and now takes less than one
   ([#336](https://github.com/dadcoachengineer/mcparr/issues/336)).
 - **A release's codec and group stay**
   ([#383](https://github.com/dadcoachengineer/mcparr/issues/383)): `WEB.H265-LongExampleGr0up` read
@@ -122,13 +122,19 @@ through one shared filter.
   ([#385](https://github.com/dadcoachengineer/mcparr/issues/385)).
 - The Status page says what a password of fewer than 5 characters really hides.
 
-Known problems that this release doesn't fix: a passkey in the path of a tracker's download link
-shows if it is short, or has only small letters and digits and isn't hex, as in 0.4.4
-([#444](https://github.com/dadcoachengineer/mcparr/issues/444)), an image tag with a four-part
-version is hidden as an address ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)),
-downloads that Sonarr or Radarr doesn't recognize are missing from their queue
-([#411](https://github.com/dadcoachengineer/mcparr/issues/411)), and Activity doesn't say why a call
-failed ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
+Known problems that this release doesn't fix:
+
+- A tracker's passkey in the path of a download link can show in autobrr's errors and in an app's
+  log, as in 0.4.4 ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). MCParr hides one
+  of 32 characters or more that has only the digits 0-9 and the letters a-f, and nearly every long
+  one that mixes capitals, small letters and digits. A shorter one, or one of other small letters
+  and digits, shows.
+- An image tag with a four-part version is hidden as an address
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)).
+- Downloads that Sonarr or Radarr doesn't recognize are missing from their queue
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)).
+- Activity doesn't say why a call failed
+  ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
 
 ## 0.4.4
 
