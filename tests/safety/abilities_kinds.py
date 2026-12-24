@@ -19,8 +19,7 @@ import masking_autobrr
 import masking_kinds
 
 from mcparr.kinds import autobrr as ab
-from mcparr.kinds import docker as dk
-from mcparr.kinds.common import MESSAGE_LENGTH, text, unfenced, when
+from mcparr.kinds.common import MESSAGE_LENGTH, text, unfenced
 from mcparr.safety.masker import Category, Declared, Literal
 from mcparr.safety.redact import HELD_MARK, REDACTED, REDACTED_HOST, shows_other
 
@@ -110,51 +109,6 @@ def autobrr_proto(
 def autobrr_today(field: str, value: str, network: dict[str, Any]) -> str | None:
     errors = ab._errors(field, [value], ab._secrets(network))
     return errors[0] if errors else None
-
-
-# --- docker ----------------------------------------------------------------------------------
-
-LEAST = 3
-# Docker's health output is cut at 4,096 bytes, in the middle of a value too: even one character
-# of the start of a value that ends the output has gone (``trim_held(end=True)``, least 1).
-HEALTH_LEAST = 1
-
-
-def docker_first_proto(line: str) -> str | None:
-    """The first line of a stream, which may start in the middle of a line: after the time Docker
-    writes before it, if there is one."""
-    stamp, _, rest = line.partition(" ")
-    shown = rest if when(stamp) is not None else line
-    return text(
-        dk.KIND,
-        "log.line",
-        shown,
-        max_length=MESSAGE_LENGTH,
-        declared=Declared(()),
-        edge="start",
-        edge_least=LEAST,
-    )
-
-
-def docker_first_today(shown: str) -> str | None:
-    return dk._line(None, shown.encode("utf-8"), first=True).text
-
-
-def docker_health_proto(output: str) -> str | None:
-    """A health output Docker cut: ``output`` is what it sent, with its ``...``."""
-    return text(
-        dk.KIND,
-        "health.output",
-        output[:-3],
-        max_length=MESSAGE_LENGTH,
-        declared=Declared(()),
-        edge="end",
-        edge_least=HEALTH_LEAST,
-    )
-
-
-def docker_health_today(output: str) -> str | None:
-    return dk._health_message(output)
 
 
 # --- what shows more -------------------------------------------------------------------------
@@ -253,20 +207,3 @@ def _key_form(rng: random.Random, key: str) -> str:
         key.replace("-", "&#x2d;"),
     )
     return rng.choice(forms)
-
-
-def docker_texts(seed: int, count: int) -> Iterator[str]:
-    """Log lines and health outputs that start (or end) where a value does, in every form an app
-    writes it, cut at a random place: some in the middle of a value, an escape, or a character."""
-    rng = random.Random(seed)  # noqa: S311
-    values = (*masking_kinds.KEYS, *masking_kinds.SHORT, *masking_kinds.USER_NAMES)
-    for _ in range(count):
-        pieces = [
-            rng.choice(_NEIGHBOURS)
-            + _key_form(rng, rng.choice(values))
-            + rng.choice(("", " ", "\u00e9", "&", "&#", "&#1", "%", "%2", "\\u00"))
-            for _ in range(rng.randrange(1, 4))
-        ]
-        line = " ".join([*pieces, rng.choice(_WORDS)])
-        cut = rng.randrange(0, len(line))
-        yield line[cut:] if rng.random() < 0.5 else line[: cut + 1]

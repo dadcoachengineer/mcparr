@@ -72,7 +72,9 @@ def why(row: Row) -> str:
             return "#364"
         if isinstance(part, list) and any(p in SCHEMELESS for p in part):
             return "#357"
-    return "unexplained"
+    import masking_docker  # Docker's own reasons (step 6); imported here, as it imports this file
+
+    return masking_docker.why(row) or "unexplained"
 
 
 def snapshot_of(kind: str) -> Path:

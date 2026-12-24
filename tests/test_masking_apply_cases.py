@@ -29,6 +29,7 @@ SERVICES = {
     "kuma",
     "qbittorrent",
     "npm",
+    "docker",
 }
 HOSTILE = "srv 192.0.2.50 mail amy@example.com user jsmith key Zq9-fake-key-0000 path /mnt/media/tv"
 

@@ -73,6 +73,54 @@
  },
  {
   "scenario": "keys",
+  "row": 35,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 36,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 37,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 38,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "keys",
+  "row": 45,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED]<</>>"
+  ],
+  "why": "a first line of a stream cut at 8 KiB"
+ },
+ {
+  "scenario": "keys",
+  "row": 46,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED]<</>>"
+  ],
+  "why": "a first line of a stream cut at 8 KiB"
+ },
+ {
+  "scenario": "keys",
   "row": 49,
   "now": [
    "<<untrusted:docker.log.line>>dsn: user:[REDACTED-EMAIL] failed<</>>"
@@ -142,6 +190,97 @@
    "<<untrusted:docker.log.line>>form body: username=admin&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "keys",
+  "row": 60,
+  "now": [
+   "<<untrusted:docker.log.line>>[Error] DownloadClientBase: Unable to connect to qBittorrent. Http request timed out at http://[REDACTED-IP]:8080/api/v2/app/webapiVersion<</>>",
+   "<<untrusted:docker.log.line>>[Info] RadarrErrorPipeline: Request failed GET /api/v3/movie/lookup?term=tmdb:603&amp;apikey=[REDACTED]<</>>",
+   "<<untrusted:docker.log.line>>Plex Media Server: Library 'Movies' scan completed: 1204 items added in 18s<</>>",
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 15,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED] Media Server: Request: [[REDACTED-IP]:51234] GET /library/sections?X-[REDACTED]-Token=[REDACTED] (4 live)<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 16,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED] Media Server: Library '[REDACTED]' scan completed: 1204 items added in 18s<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 35,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 36,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 37,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 38,
+  "now": [
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 42,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED] console, [REDACTED] and [REDACTED]<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 43,
+  "now": [
+   "<<untrusted:docker.log.line>>The media[REDACTED] service and the [REDACTED]ite<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 45,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED]<</>>"
+  ],
+  "why": "a first line of a stream cut at 8 KiB"
+ },
+ {
+  "scenario": "short",
+  "row": 46,
+  "now": [
+   "<<untrusted:docker.log.line>>[REDACTED]<</>>"
+  ],
+  "why": "a first line of a stream cut at 8 KiB"
  },
  {
   "scenario": "short",
@@ -214,5 +353,43 @@
    "<<untrusted:docker.log.line>>form body: username=[REDACTED]&amp;password=[REDACTED]&amp;token=[REDACTED]&amp;submit=Login<</>>"
   ],
   "why": "#364"
+ },
+ {
+  "scenario": "short",
+  "row": 60,
+  "now": [
+   "<<untrusted:docker.log.line>>[Error] DownloadClientBase: Unable to connect to qBittorrent. Http request timed out at http://[REDACTED-IP]:8080/api/v2/app/webapiVersion<</>>",
+   "<<untrusted:docker.log.line>>[Info] RadarrErrorPipeline: Request failed GET /api/v3/movie/lookup?term=tmdb:603&amp;apikey=[REDACTED]<</>>",
+   "<<untrusted:docker.log.line>>[REDACTED] Media Server: Library '[REDACTED]' scan completed: 1204 items added in 18s<</>>",
+   "<<untrusted:docker.log.line>>key [REDACTED]<</>>"
+  ],
+  "why": "a held form main does not read"
+ },
+ {
+  "scenario": "short",
+  "row": 61,
+  "now": [
+   "<<untrusted:docker.log.line>>[Error] DownloadClientBase: Unable to connect to qBittorrent. Http request timed out at http://[REDACTED-IP]:8080/api/v2/app/webapiVersion<</>>",
+   "<<untrusted:docker.log.line>>[Info] RadarrErrorPipeline: Request failed GET /api/v3/movie/lookup?term=tmdb:603&amp;apikey=[REDACTED]<</>>",
+   "<<untrusted:docker.log.line>>[REDACTED] Media Server: Library '[REDACTED]' scan completed: 1204 items added in 18s<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 80,
+  "now": [
+   "<<untrusted:docker.container.image>>[REDACTED]inc/pms-docker:latest<</>>",
+   "None"
+  ],
+  "why": "a short held word, in any case and inside a word"
+ },
+ {
+  "scenario": "short",
+  "row": 96,
+  "now": [
+   "<<untrusted:docker.mount.destination>>/media/[REDACTED]<</>>"
+  ],
+  "why": "a short held word, in any case and inside a word"
  }
 ]

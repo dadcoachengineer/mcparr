@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from masking_timing import bound
 
 import mcparr.kinds
 from mcparr.kinds import common
@@ -201,12 +202,14 @@ def _every_kind() -> Iterator[str]:
         yield module.name
 
 
-# The kinds step 3's PR 4 moves, in its three groups (#333). Tdarr, Docker and autobrr move in steps
-# 5 to 7, and Kuma and qBittorrent declare their values, so they never use the switch.
+# The kinds step 3's PR 4 moves, in its three groups, and Docker (step 6) (#333). Tdarr and
+# autobrr move in steps 5 and 7, and Kuma and qBittorrent declare their values, so they never use
+# the switch.
 PR4_KINDS = frozenset(
     {"sonarr", "radarr", "prowlarr", "bazarr", "recyclarr"}
     | {"plex", "tautulli", "seerr", "maintainerr", "kometa"}
     | {"readmeabook", "calibreweb", "openaudible", "qbitmanage"}
+    | {"docker"}
 )
 
 
@@ -448,7 +451,7 @@ def test_1500_text_calls_with_5_held_values_cost_at_most_1_5_times_main(
         old.append(_calls("svc", HeldSecrets(values)))
         monkeypatch.setattr(common, "_MASKER_KINDS", {"svc"})
         new.append(_calls("svc", HeldSecrets(values)))
-    assert min(new) <= 1.5 * min(old), (old, new)
+    assert min(new) <= bound(1.5) * min(old), (old, new)
 
 
 # --- an ASCII text with a control character in it ---

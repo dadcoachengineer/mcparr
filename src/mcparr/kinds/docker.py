@@ -51,13 +51,14 @@ from mcparr.kinds.common import (
     PagedInput,
     as_dict,
     as_list,
-    bounded_text,
     choose_instance,
     flag,
     get_json,
     message,
+    redacted,
     text,
     unfenced,
+    use_masker,
     when,
     whole,
     word,
@@ -65,18 +66,13 @@ from mcparr.kinds.common import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
-from mcparr.safety.fence import fence
-from mcparr.safety.redact import (
-    REDACTED,
-    cut_held,
-    held_bounded,
-    held_margin,
-    shows_other,
-    trim_held,
-)
+from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
+from mcparr.safety.masker import Edge
+from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "docker"
+use_masker(KIND)
 # A container name as Docker accepts it (``[a-zA-Z0-9][a-zA-Z0-9_.-]+``), or a hexadecimal id.
 NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200
@@ -92,6 +88,8 @@ MAX_HEALTH_OUTPUT_BYTES: Final = 4096
 # The first line of each stream may go on from a line Docker split before the answer began: a part
 # of a held value this long or longer at its start is removed. Shorter would mask ordinary words.
 UNSURE_EDGE: Final = 3
+# A line cut at MAX_LINE_BYTES may end in the first part of a held value, even one character of it.
+CUT_EDGE: Final = 1
 COMPOSE_PROJECT: Final = "com.docker.compose.project"
 COMPOSE_SERVICE: Final = "com.docker.compose.service"
 
@@ -370,21 +368,32 @@ def _when(value: object) -> str | None:
 
 
 def _health_message(value: object) -> str | None:
-    """A check's output as returned, bounded from Docker's text to the message, the trim at
-    Docker's cut included (#134)."""
+    """A check's output as returned. Where Docker cut it, at its 4,096 bytes and with "...", the
+    start of a value that ends the output, even one character of it, is masked too (#133)."""
     field = "health.output"
-    return bounded_text(
-        KIND, field, lambda: message(KIND, field, _health_output(value)), MESSAGE_LENGTH
+    if not (
+        isinstance(value, str)
+        and value.endswith("...")
+        and len(value.encode("utf-8", "replace")) - 3 >= MAX_HEALTH_OUTPUT_BYTES
+    ):
+        return message(KIND, field, value)
+    # The dots are Docker's, not part of the text read for a value: they go back where they were,
+    # inside the fence, when the cut to length left room for them and the text is not one marker.
+    shown = text(
+        KIND,
+        field,
+        value[:-3],
+        max_length=MESSAGE_LENGTH - 3,
+        edge="end",
+        edge_least=CUT_EDGE,
     )
-
-
-def _health_output(value: object) -> object:
-    """A check's output; if Docker cut it, without a held value's first part at the cut."""
-    if not isinstance(value, str) or not value.endswith("..."):
-        return value
-    if len(value.encode("utf-8", "replace")) - 3 < MAX_HEALTH_OUTPUT_BYTES:
-        return value
-    return trim_held(value[:-3], end=True) + "..."
+    if (
+        shown is None
+        or shown.endswith(TRUNCATION_MARKER + FENCE_CLOSE)
+        or unfenced(shown) == REDACTED
+    ):
+        return shown
+    return shown.removesuffix(FENCE_CLOSE) + "..." + FENCE_CLOSE
 
 
 def _health(value: object) -> tuple[str | None, int | None, list[HealthCheck]]:
@@ -531,38 +540,46 @@ def last_lines(payload: bytes, count: int) -> list[bytes]:
 
 
 def _decoded(raw: bytes) -> str:
-    """``raw`` cut to ``MAX_LINE_BYTES`` and decoded; a held credential the cut would split is
-    removed whole, so no first part of it is left (GHSA-g586-q6f4-wwfc)."""
-    head = raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
-    margin = held_margin()
-    if len(raw) <= MAX_LINE_BYTES or not margin:
-        return head
-    # A character of a held value is at most 4 bytes of UTF-8.
-    return cut_held(raw[: MAX_LINE_BYTES + 4 * margin].decode("utf-8", "replace"), len(head))
+    """``raw`` cut to ``MAX_LINE_BYTES`` and decoded."""
+    return raw[:MAX_LINE_BYTES].removesuffix(b"\r").decode("utf-8", "replace")
+
+
+# How much of a word a cut line gives up at most: more than any value held is long.
+WORD_LIMIT: Final = 256
+
+
+def _whole_words(decoded: str, next_byte: bytes) -> str:
+    """``decoded``, a line cut where ``next_byte`` was its next, without the word the cut is in,
+    or without its last ``WORD_LIMIT`` characters where the word is longer."""
+    if next_byte.isspace():
+        return decoded
+    end, floor = len(decoded), max(len(decoded) - WORD_LIMIT, 0)
+    while end > floor and not decoded[end - 1].isspace():
+        end -= 1
+    return decoded[:end]
 
 
 def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
-    of each stream may go on from a line split before it: a held value's end is removed from it.
-    Bounded from the bytes to the line given, the cut and the split at the time included (#134)."""
-    masked = LogLine(time=None, stream=stream, text=fence(KIND, "log.line", REDACTED))
-    return held_bounded(
-        lambda: _line_read(stream, raw, first=first),
-        masked,
-        shows=lambda line, before: shows_other(
-            f"{line.time} {unfenced(line.text)}", f"{before.time} {unfenced(before.text)}"
-        ),
-    )
-
-
-def _line_read(stream: Stream | None, raw: bytes, *, first: bool) -> LogLine:
+    of each stream may go on from a line split before it, and a line cut at ``MAX_LINE_BYTES``
+    ends where it was cut: the part of a held value at that edge is masked too, and with values
+    held a word the cut is in is not shown, which a form the masker does not read (a Base64
+    run, half a character) could still be. A first line that is also cut has both edges, which the
+    masker takes one at a time: with values held, it is not shown."""
+    cut = len(raw) > MAX_LINE_BYTES
+    held = cut and bool(held_values())
     decoded = _decoded(raw)
+    if held and not first:
+        decoded = _whole_words(decoded, raw[MAX_LINE_BYTES : MAX_LINE_BYTES + 1])
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
     shown = rest if moment is not None else decoded
-    if first:
-        shown = trim_held(shown, start=True, least=UNSURE_EDGE)
-    return LogLine(time=moment, stream=stream, text=message(KIND, "log.line", shown))
+    if held and first:
+        return LogLine(time=moment, stream=stream, text=redacted(KIND, "log.line", shown))
+    edge: Edge | None = "start" if first else "end" if cut else None
+    least = UNSURE_EDGE if first else CUT_EDGE
+    line = text(KIND, "log.line", shown, max_length=MESSAGE_LENGTH, edge=edge, edge_least=least)
+    return LogLine(time=moment, stream=stream, text=line)
 
 
 def _pieces(payload: bytes, count: int) -> tuple[list[bytes], list[bool]]:
@@ -600,7 +617,6 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     if tty:
         raws, firsts = _pieces(content, count)
         return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
-    keep = MAX_LINE_BYTES + 4 * held_margin()
     kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
     split: dict[Stream, _Partial] = {}
     seen: set[Stream] = set()
@@ -610,7 +626,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
         partial = split.pop(stream, None)
         if partial is not None:
             head, newline, payload = _unstamped(payload).partition(b"\n")
-            if partial.size < keep:
+            if partial.size <= MAX_LINE_BYTES:
                 partial.parts.append(head)
                 partial.size += len(head)
             if not newline:

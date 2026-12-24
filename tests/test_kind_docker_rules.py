@@ -1,6 +1,6 @@
 """Docker's size rules, each held by a test of its own before the kind moves to the shared masker
 (#333): the cut of an image, a name, a compose label, a network and a mount, how many networks and
-mounts an answer lists, and the room a line split in frames keeps for a held value.
+mounts an answer lists, and a line split in frames that the cut at 8 KiB splits again.
 
 A test here fails when its rule is taken out, which the tests that existed did not (the move must
 keep each rule, and a rule nothing held could be lost without a failure)."""
@@ -12,7 +12,7 @@ import struct
 from typing import Any
 
 from mcparr.kinds import docker as dk
-from mcparr.safety.redact import REDACTED, HeldSecrets, holding
+from mcparr.safety.redact import HeldSecrets, holding
 
 FENCED = re.compile(r"\A<<untrusted:[a-z0-9_.]+>>(.*)<</>>\Z", re.DOTALL)
 CUT = "…[truncated]"
@@ -90,6 +90,8 @@ def test_a_detail_lists_fifty_mounts_in_the_order_docker_gave() -> None:
 # one marker once redacted, which brings the cut, 8 KiB in, inside what is shown.
 VALUE = "Zq7-fake-password-0000"
 STAMP = b"2026-12-16T10:00:00Z "
+# A line before, so that the line under test is not the first of its stream.
+OLDER = b"2026-12-16T09:59:59Z an older line\n"
 
 
 SAID = b' login failed for user "'
@@ -99,26 +101,25 @@ def split_in_the_value(room: int) -> bytes:
     run = b"0123456789abcdef" * room
     first = STAMP + run[: room - len(STAMP) - len(SAID) - 5] + SAID + VALUE.encode()[:5]
     assert len(first) == room
-    return frame(1, first) + frame(1, VALUE.encode()[5:] + b" and the rest\n")
+    return frame(1, OLDER + first) + frame(1, VALUE.encode()[5:] + b" and the rest\n")
 
 
 def test_a_held_value_that_starts_in_the_last_bytes_of_a_split_line_is_not_shown() -> None:
     content = split_in_the_value(dk.MAX_LINE_BYTES)
     with holding(HeldSecrets([VALUE])):
-        [line] = dk.parse_logs(content, False, 10)
-    assert str(line.text).endswith(f'failed for user "{REDACTED}<</>>')
+        line = dk.parse_logs(content, False, 10)[-1]
+    assert str(line.text).endswith("failed for user <</>>")
     assert VALUE[:5] not in str(line.text)
 
 
-def test_a_split_line_keeps_room_for_the_whole_of_each_held_value() -> None:
-    # The room is the longest value held: with a longer one held, a first frame of that much
-    # more is still joined to the next, so the value the cut would split is found whole.
+def test_a_longer_held_value_split_by_the_cut_leaves_no_part_of_it() -> None:
+    # A value of any length, split by the cut at 8 KiB, leaves no part of it.
     longer = "Zq7-fake-password-0000-and-a-much-longer-held-secret-value"
     run = b"0123456789abcdef" * dk.MAX_LINE_BYTES
     room = dk.MAX_LINE_BYTES - len(STAMP) - len(SAID) - 12
     first = STAMP + run[:room] + SAID + longer.encode()[:12]
-    content = frame(1, first) + frame(1, longer.encode()[12:] + b"\n")
+    content = frame(1, OLDER + first) + frame(1, longer.encode()[12:] + b"\n")
     with holding(HeldSecrets([VALUE, longer])):
-        [line] = dk.parse_logs(content, False, 10)
-    assert str(line.text).endswith(f'failed for user "{REDACTED}<</>>')
+        line = dk.parse_logs(content, False, 10)[-1]
+    assert str(line.text).endswith("failed for user <</>>")
     assert longer[:12] not in str(line.text)

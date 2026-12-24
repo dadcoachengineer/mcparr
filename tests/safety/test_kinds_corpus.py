@@ -5,10 +5,11 @@ steps 5 to 7).
    snapshot holds, which a script made from main at ``masking_kinds.COMMIT``.
 2. What each kind returns for every row, nothing held, keys held, and short words and user names
    held, is what main returned, but for the answers ``data/kinds_<kind>_changes.json`` lists. Each
-   of those is explained (#357 or #364), and shows nothing that main's answer hid. A branch that
-   moves a kind lists the answers it changes there and explains each. The answers that already hid
-   more than main's before any kind moved are also in ``data/kinds_before_move.json``, which no
-   script writes and no move changes: a kind may never show more than it did there.
+   of those is explained (#357, #364, or a reason of its own kind), and shows nothing that main's
+   answer hid. A branch that moves a kind lists the answers it changes there and explains each. The
+   answers that already hid more than main's before any kind moved are also in
+   ``data/kinds_before_move.json``, which no script writes and no move changes: a kind may never
+   show more than it did there.
 3. Every field a kind fences text in is reached by a row.
 4. The lines of autobrr that today's host-name pass, its rule for a nick followed by digits and its
    rule for a short network value hide keep the part that is hidden hidden. These are not held
@@ -49,6 +50,9 @@ FENCE = re.compile(r"<<untrusted:[a-z0-9_.]*>>|<</>>")
 SEEDS = ("1", "2")
 # A field whose text a kind keeps for itself, never fenced: Tdarr's stored file name.
 UNFENCED = {"tdarr": {"file"}}
+# The reasons a listed answer may have: the two issues, and Docker's own (it has moved, #333).
+ISSUES = ("#357", "#364")
+OWN_REASONS = {"docker": tuple(masking_docker.REASONS)}
 
 
 @pytest.fixture(scope="module")
@@ -97,7 +101,7 @@ def test_each_listed_answer_is_explained_and_shows_nothing_main_hid(kind: str) -
     main = SNAPSHOT[kind]["returned"]
     for change in CHANGES[kind]:
         row = SNAPSHOT[kind]["rows"][change["row"]]
-        assert change["why"] in ("#357", "#364"), row
+        assert change["why"] in (*ISSUES, *OWN_REASONS.get(kind, ())), row
         assert masking_kinds.why(row) == change["why"], row
         then = main[change["scenario"]][change["row"]]
         assert then != change["now"]
@@ -117,9 +121,15 @@ def test_no_answer_shows_more_than_it_did_before_the_kind_moved(
             assert not shows_other(after, before), (old, answer)
 
 
-def test_the_listed_answers_are_the_lines_of_the_two_issues() -> None:
+def test_the_listed_answers_are_counted_by_their_reasons() -> None:
     found = Counter(c["why"] for k in KINDS for c in CHANGES[k])
-    assert found == {"#357": 15 + 15 + 15, "#364": 12 + 9 + 12}
+    assert found == {
+        "#357": 15 + 15 + 15,
+        "#364": 12 + 9 + 12,
+        "a held form main does not read": 10,
+        "a short held word, in any case and inside a word": 7,
+        "a first line of a stream cut at 8 KiB": 4,
+    }
 
 
 @pytest.mark.parametrize("kind", KINDS)

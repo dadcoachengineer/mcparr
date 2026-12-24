@@ -597,7 +597,7 @@ def _error_label(held: HeldSecrets, value: object) -> str:
 
 # The kinds that still redact their own text with the redactor and keep their errors as they were
 # until they move (#333, steps 5 to 7): their errors are not masked by the masker.
-_REDACTOR_KINDS: Final = frozenset({"tdarr", "docker", "autobrr"})
+_REDACTOR_KINDS: Final = frozenset({"tdarr", "autobrr"})
 
 
 def _client_name(ctx: ServerRequestContext[Any], held: HeldSecrets) -> str:

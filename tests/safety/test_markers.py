@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import random
 import re
-import sys
 import threading
 from collections.abc import Sequence
 from contextlib import nullcontext
 
 import pytest
+from masking_timing import bound
 
 from mcparr.kinds.common import text
 from mcparr.safety import markers
@@ -622,11 +622,7 @@ def test_the_marker_pass_costs_at_most_35_percent_of_the_mask_on_1500_texts() ->
         ratios.append(marking / masking)
     # Under coverage the tracer taxes each line, and the two passes unevenly: the bar is for a
     # plain run (measured 0.18 to 0.26), and a traced one only has to be in the same order.
-    limit = (
-        0.35
-        if sys.gettrace() is None and not sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID)
-        else 1.0
-    )
+    limit = bound(0.35, 1.0)
     assert min(ratios) <= limit, ratios
 
 
