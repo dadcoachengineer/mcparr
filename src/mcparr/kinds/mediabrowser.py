@@ -1201,9 +1201,10 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             title=f"{label} recently added",
             description=described(
                 "recent",
-                f"What {label} added most recently (films, episodes and albums), newest first, "
-                f"from all libraries or one: each item's id (for {kind}_item), title, show, "
-                "season and episode, and when it was added.",
+                f"What {label} added most recently (films, episodes, albums and home videos), "
+                f"newest first, from all libraries or one (an id {kind}_libraries lists): each "
+                f"item's id (for {kind}_item), title, show, season and episode, and when it "
+                "was added.",
             ),
             service=kind,
             input_model=recent_input,
