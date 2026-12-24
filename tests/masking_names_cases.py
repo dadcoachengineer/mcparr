@@ -23,6 +23,7 @@ from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.kinds.tracearr import TRACEARR
 from mcparr.masking_policy import ValueKind
 
 # What no setting hides: it stands beside the value in every fixture.
@@ -209,6 +210,41 @@ DISPLAY = ValueKind.DISPLAY_NAME
 INDEXER = "NimbusIndex"
 VIEWER = "Quill Harbor"
 
+
+def _tracearr_streams(value: str) -> Mapping[str, Answer]:
+    stream = {
+        "username": value,
+        "media_title": f"{BESIDE} for {value.upper()}",
+        "media_type": "movie",
+        "state": "playing",
+        "progress_ms": 40,
+        "duration_ms": 100,
+    }
+    return {"/api/v2/public/streams": {"data": [stream], "summary": {"total": 1}}}
+
+
+def _tracearr_history(value: str) -> Mapping[str, Answer]:
+    play = {
+        "user": {"id": "9b2d4f6e-8a0c-4e1f-b3d5-7a9c1e3f5b70", "username": value},
+        "media_title": f"{BESIDE} for {value.upper()}",
+        "media_type": "movie",
+        "started_at": "2026-12-16T16:00:00.000Z",
+    }
+    return {"/api/v2/public/history": {"data": [play], "meta": {"nextCursor": None}}}
+
+
+def _tracearr_violations(value: str) -> Mapping[str, Answer]:
+    violation = {
+        "id": "c7e1f9a3-5d2b-4c8e-a1f6-3b9d7e2c5a84",
+        "severity": "high",
+        "created_at": "2026-12-16T17:00:05.000Z",
+        "rule": {"name": f"{BESIDE} for {value.upper()}"},
+        "user": {"id": "9b2d4f6e-8a0c-4e1f-b3d5-7a9c1e3f5b70", "username": value},
+        "data": {},
+    }
+    return {"/api/v2/public/violations": {"data": [violation], "meta": {"nextCursor": None}}}
+
+
 CASES: tuple[NameCase, ...] = (
     NameCase(SONARR, TRACKER, "sonarr_queue", INDEXER, _queue),
     NameCase(RADARR, TRACKER, "radarr_queue", INDEXER, _queue),
@@ -232,5 +268,8 @@ CASES: tuple[NameCase, ...] = (
     NameCase(PLEX, DISPLAY, "plex_sessions", VIEWER, _plex),
     NameCase(TAUTULLI, DISPLAY, "tautulli_activity", VIEWER, _tautulli),
     NameCase(TAUTULLI, DISPLAY, "tautulli_history", VIEWER, _tautulli_history),
+    NameCase(TRACEARR, DISPLAY, "tracearr_streams", VIEWER, _tracearr_streams),
+    NameCase(TRACEARR, DISPLAY, "tracearr_history", VIEWER, _tracearr_history),
+    NameCase(TRACEARR, DISPLAY, "tracearr_violations", VIEWER, _tracearr_violations),
     NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),
 )

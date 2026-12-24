@@ -565,7 +565,7 @@ async def test_no_tool_sends_anything_but_a_get_on_the_list(name: str) -> None:
     tries: list[dict[str, Any]] = [{}]
     tries += _arguments_that_validate(name)
     tries += [
-        {"cursor": "a_-=" * 100},
+        {"cursor": "a_-=" * 50},
         {"limit": 100},
         {"since": "2026-01-01T00:00:00Z", "until": "2026-12-31"},
     ] * (name in {"tracearr_history", "tracearr_violations"})
@@ -610,7 +610,7 @@ async def test_a_tool_can_send_only_the_rules_it_names() -> None:
         ("tracearr_history", {"user_id": f"{UID}&x=1"}),
         ("tracearr_history", {"cursor": "a b"}),
         ("tracearr_history", {"cursor": "a&b=1"}),
-        ("tracearr_history", {"cursor": "x" * 513}),
+        ("tracearr_history", {"cursor": "x" * 201}),
         ("tracearr_history", {"since": "yesterday"}),
         ("tracearr_history", {"since": "2026-01-01&media_id=" + VID}),
         ("tracearr_history", {"imdb_id": "tt1&x=1"}),

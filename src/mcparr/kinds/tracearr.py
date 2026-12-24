@@ -136,7 +136,7 @@ REQUESTS: Final = RequestList(
 # --- arguments -----------------------------------------------------------------------------------
 
 _UUID: Final = r"^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$"
-_CURSOR: Final = re.compile(r"[A-Za-z0-9_=-]{1,512}")
+_CURSOR: Final = re.compile(r"[A-Za-z0-9_=-]{1,200}")
 _DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _UUID_VALUE: Final = re.compile(_UUID)
 
@@ -160,8 +160,8 @@ class PageInput(InstanceInput):
     )
     cursor: str | None = Field(
         default=None,
-        pattern=r"^[A-Za-z0-9_=-]{1,512}$",
-        max_length=512,
+        pattern=r"^[A-Za-z0-9_=-]{1,200}$",
+        max_length=200,
         description="next_cursor of the last result, to read the page after it",
     )
 
