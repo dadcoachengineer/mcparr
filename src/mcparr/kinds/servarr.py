@@ -27,6 +27,7 @@ from mcparr.kinds.common import (
     message,
     number,
     read,
+    records,
     text,
     when,
     whole,
@@ -189,6 +190,27 @@ def shown_range(returned: int, offset: int) -> str:
 
 
 type Page = tuple[list[dict[str, Any]], int]
+
+
+def records_sorted(
+    value: object, kind: str, instance: str, *, key: str, direction: str
+) -> tuple[list[dict[str, Any]], int]:
+    """The records and total of a page (see :func:`records`), after checking the page's own
+    ``sortKey`` and ``sortDirection``: Radarr replaces a sort key it does not know with another,
+    saying so only in its answer, and a list read as newest first must be one."""
+    page = as_dict(value, kind, instance)
+    got_key, got_direction = page.get("sortKey"), page.get("sortDirection")
+    if (
+        not isinstance(got_key, str)
+        or not isinstance(got_direction, str)
+        or got_key.casefold() != key.casefold()
+        or got_direction.casefold() != direction.casefold()
+    ):
+        raise ToolError(
+            f"{kind} instance {instance!r}: the list did not come sorted by {key}, {direction}, "
+            "so it is not read as newest first"
+        )
+    return records(page, kind, instance)
 
 
 async def read_window(

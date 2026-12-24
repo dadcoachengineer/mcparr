@@ -18,6 +18,7 @@ from mcparr.kinds.servarr import (
     history_window,
     moment,
     read_window,
+    records_sorted,
     readable,
     shown_range,
 )
@@ -280,3 +281,30 @@ async def test_the_seam_of_two_pages_never_shows_a_row_twice() -> None:
     rows, _ = await read_window(Moving().fetch, 5, 10)
     ids = [r["id"] for r in rows]
     assert len(ids) == len(set(ids))
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"sortKey": "movieMetadata.sortTitle", "sortDirection": "descending", "records": []},
+        {"sortKey": "date", "sortDirection": "ascending", "records": []},
+        {"records": []},
+        {"sortKey": 5, "sortDirection": None, "records": []},
+    ],
+)
+def test_a_list_that_did_not_come_newest_first_is_refused(answer: dict[str, Any]) -> None:
+    with pytest.raises(ToolError, match="did not come sorted by date, descending"):
+        records_sorted(answer, "radarr", "main", key="date", direction="descending")
+
+
+def test_a_list_that_came_newest_first_is_read() -> None:
+    page = {
+        "sortKey": "Date",
+        "sortDirection": "Descending",
+        "totalRecords": 9,
+        "records": [{"id": 1}, "x"],
+    }
+    assert records_sorted(page, "radarr", "main", key="date", direction="descending") == (
+        [{"id": 1}],
+        9,
+    )
