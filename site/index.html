@@ -200,13 +200,13 @@
           </article>
           <article class="feature feature-flip">
             <div class="console">
-              <p class="console-ask">Which release did this file come from, and what did Tdarr do to it?</p>
-              <ol class="console-calls"><li>Sonarr: S02E05 grabbed Dec 23 at 05:00, imported an hour later</li><li>autobrr: Paper.Lanterns.S02E05.1080p.WEB-DL.DDP5.1.H264-EXAMPLE, filter approved, sent to the client</li><li>qBittorrent: the same torrent, 100%, ratio 1.2</li><li>Tdarr: no file by that name yet</li></ol>
-              <p class="console-answer">Tdarr has not picked it up yet.</p>
+              <p class="console-ask">Did Tdarr already convert episode 4?</p>
+              <ol class="console-calls"><li>Sonarr: S02E04 Chapter 4, file Paper Lanterns - S02E04 - Chapter 4 WEBDL-1080p.mkv</li><li>Tdarr: found by that file name, health check passed, transcode succeeded on Dec 24 at 09:00</li></ol>
+              <p class="console-answer">Yes, Tdarr converted it this morning.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the grab to the transcode</h3>
-              <p>Sonarr and qBittorrent share one code for the download. Tdarr is searched by file name, and finds the file even if its ending changed.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the file name to what Tdarr did</h3>
+              <p>Tdarr is searched by the name Sonarr or Radarr gives the file, and finds it even if its ending changed.</p>
             </div>
           </article>
           <article class="feature">

@@ -31,7 +31,7 @@ puts the answers together.
 | *Why isn't my episode there?* | Sonarr says the episode is downloading. SABnzbd says the same download is paused, and a queue says when no news server is switched on. |
 | *What can I delete that nobody has watched?* | Plex, Jellyfin or Emby for the item and its play marks, Tracearr or Tautulli for the history, Radarr for the size. If it could not read every user, it says so and never calls a title unplayed. |
 | *Who asked for this, and did they watch it?* | Seerr for the request, Tracearr or Tautulli for the plays and how far they got. A code for each person (planned, [#543](https://github.com/dadcoachengineer/mcparr/pull/543)) lets the two match when names are hidden. |
-| *Which release did this file come from, and what did Tdarr do to it?* | Sonarr or Radarr for the grab and the file, autobrr for the release, qBittorrent for the torrent, Tdarr by the file's name. One code names the download in every app. |
+| *Did Tdarr already convert this file?* | Sonarr or Radarr for the file's name, Tdarr by that name, even if its ending changed. |
 | *Is everything fine with my stack?* | Each app's own health warnings, then the Docker container behind an app that does not answer. |
 
 Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
