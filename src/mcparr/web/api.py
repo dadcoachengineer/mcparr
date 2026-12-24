@@ -42,7 +42,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import Config, ConfigError
+from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
     new_mcp_token,
@@ -544,7 +544,11 @@ def _workspace(state: WebState) -> inst.Workspace:
 
 
 def _instance_error(error: inst.InstanceError) -> Response:
-    return JSONResponse({"error": error.message}, status_code=error.status)
+    body: dict[str, Any] = {"error": error.message}
+    if error.field is not None:
+        body["field"] = error.field
+        body["suggestion"] = error.suggestion
+    return JSONResponse(body, status_code=error.status)
 
 
 def _check_password(request: Request, state: WebState, password: str) -> None:
@@ -991,7 +995,7 @@ async def _states(request: Request, state: WebState) -> Response:
 
 
 async def _kinds(request: Request, state: WebState) -> Response:
-    return JSONResponse({"kinds": inst.kind_views(state.kinds)})
+    return JSONResponse({"kinds": inst.kind_views(state.kinds), "name_rule": NAME_RULE})
 
 
 async def _instances(request: Request, state: WebState) -> Response:
