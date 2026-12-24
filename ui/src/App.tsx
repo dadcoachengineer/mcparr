@@ -11,7 +11,7 @@ import {
   whenSignedOut,
 } from "./api";
 import { Layout } from "./components/Layout";
-import { useRoute, useTheme } from "./hooks";
+import { confirmLeave, hasUnsavedChanges, useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { AppsPage } from "./pages/Apps";
@@ -40,6 +40,8 @@ export function App(): ReactNode {
   // MCParr was upgraded while the page stayed open, still running the old interface (#184). The
   // first read comes after login, so an upgrade while the page waits at the login is not noticed.
   const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
+  // Set when the session ended while a page held changes that were not saved.
+  const [dropped, setDropped] = useState(false);
   const [theme, setTheme] = useTheme();
   const route = useRoute();
 
@@ -80,6 +82,8 @@ export function App(): ReactNode {
 
   useEffect(() => {
     whenSignedOut(() => {
+      // The session ended under a page with unsaved changes: they go, and the login says so.
+      setDropped(hasUnsavedChanges());
       setStatus(null);
       setGate({ kind: "login" });
     });
@@ -105,6 +109,7 @@ export function App(): ReactNode {
 
   const onSession = (session: Session): void => setGate({ kind: "in", session });
   const signedOut = (): void => {
+    setDropped(false);
     setStatus(null);
     setGate({ kind: "login" });
   };
@@ -126,7 +131,16 @@ export function App(): ReactNode {
     case "setup":
       return <SetupPage onSession={onSession} />;
     case "login":
-      return <LoginPage onSession={onSession} />;
+      return (
+        <LoginPage
+          onSession={onSession}
+          notice={
+            dropped
+              ? "Your session ended, and the changes you had not saved were dropped."
+              : null
+          }
+        />
+      );
     case "in":
       return (
         <Layout
@@ -141,7 +155,9 @@ export function App(): ReactNode {
           theme={theme}
           onTheme={setTheme}
           onLogout={() => {
-            void logout().finally(signedOut);
+            if (confirmLeave()) {
+              void logout().finally(signedOut);
+            }
           }}
         >
           {route === "/settings/general" ? (

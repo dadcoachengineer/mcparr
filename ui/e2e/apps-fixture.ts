@@ -154,16 +154,21 @@ export interface Served {
   fake: Fake;
   puts: Json[];
   gets: number;
+  // While set, a PUT waits for it before it is answered.
+  hold: Promise<void> | null;
 }
 
 // Serves the fake for GET and records each PUT. A PUT answers with the fake unchanged, so a test
 // that wants the saved state sets `fake` first.
 export async function serve(page: Page, fake: Fake): Promise<Served> {
-  const served: Served = { fake, puts: [], gets: 0 };
+  const served: Served = { fake, puts: [], gets: 0, hold: null };
   await page.route(/\/api\/v1\/apps$/, async (route: Route) => {
     const request = route.request();
     if (request.method() === "PUT") {
       served.puts.push(request.postDataJSON() as Json);
+      if (served.hold !== null) {
+        await served.hold;
+      }
     } else {
       served.gets += 1;
     }

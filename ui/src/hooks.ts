@@ -206,9 +206,22 @@ interface Guard {
 }
 
 let guard: Guard = { active: false, stays: () => false };
+const LEAVE_QUESTION = "You have unsaved changes. Leave this page and lose them?";
+// A link click that was answered "leave" is let through; its hash change is not asked again.
+let leaveAllowedUntil = 0;
+let knownLength = typeof window === "undefined" ? 0 : window.history.length;
 
 function routeOf(url: string): string {
   return (url.split("#")[1] ?? "").split("?")[0] ?? "";
+}
+
+export function hasUnsavedChanges(): boolean {
+  return guard.active;
+}
+
+// For a move that is not a link to another page of the interface, such as logging out.
+export function confirmLeave(): boolean {
+  return !guard.active || window.confirm(LEAVE_QUESTION);
 }
 
 if (typeof window !== "undefined") {
@@ -217,12 +230,51 @@ if (typeof window !== "undefined") {
       event.preventDefault();
     }
   });
+  // A click on a link to another page is asked before the address changes, so that a refusal
+  // leaves the history as it was and Back goes where it went before.
+  document.addEventListener(
+    "click",
+    (event) => {
+      const plain = event.button === 0 && !(event.ctrlKey || event.metaKey || event.shiftKey);
+      const link = (event.target as Element | null)?.closest?.('a[href^="#/"]');
+      if (!guard.active || !plain || !link) {
+        return;
+      }
+      if (guard.stays(routeOf(link.getAttribute("href") ?? ""))) {
+        return;
+      }
+      if (window.confirm(LEAVE_QUESTION)) {
+        leaveAllowedUntil = Date.now() + 1000;
+      } else {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
   window.addEventListener("hashchange", (event) => {
+    const pushed = window.history.length > knownLength;
+    knownLength = window.history.length;
     if (!guard.active || guard.stays(routeOf(event.newURL))) {
       return;
     }
-    if (!window.confirm("You have unsaved changes. Leave this page and lose them?")) {
+    if (Date.now() < leaveAllowedUntil) {
+      leaveAllowedUntil = 0;
+      return;
+    }
+    if (window.confirm(LEAVE_QUESTION)) {
+      return;
+    }
+    if (pushed) {
+      // A new entry came in (an address typed or set): put the old address in it, and step back
+      // over it, so the history reads as it did.
       window.history.replaceState(window.history.state, "", event.oldURL);
+      window.history.back();
+    } else {
+      // Back or Forward moved to an entry the page cannot stay away from: a new entry for the
+      // page it was on, so that the entry moved to is not overwritten.
+      window.history.pushState(window.history.state, "", event.oldURL);
+      knownLength = window.history.length;
     }
   });
 }

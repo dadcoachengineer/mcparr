@@ -94,6 +94,18 @@ async def test_a_tool_that_reads_a_file_says_so_and_one_with_requests_does_not(
     assert tools["radarr_queue"]["requests"] != []
 
 
+async def test_a_tool_with_requests_does_not_read_a_file_even_in_an_app_that_has_one(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        body = await view(c)
+    tools = {t["name"]: t for a in body["apps"] for t in a["tools"]}
+    # The app reads files for one tool (ingest) and calls the app for the others.
+    assert tools["calibreweb_ingest"]["reads_file"] is True
+    assert tools["calibreweb_find"]["requests"] != []
+    assert tools["calibreweb_find"]["reads_file"] is False
+
+
 async def test_apps_are_in_alphabetical_order_of_their_shown_names_whatever_the_case(
     site: Site,
 ) -> None:

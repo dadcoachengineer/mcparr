@@ -153,8 +153,8 @@ that is refused stays so until it is changed. The answer to a save does not wait
 be told. A `--stdio` process finds a change within its poll of 2 seconds.
 
 A switch for a tool this MCParr doesn't have (one an upgrade renamed or removed) stops startup
-(R6). When that's `config.yaml`'s only problem, the Tools and Masking page names those tools and offers to
-remove their switches.
+(R6). When that's `config.yaml`'s only problem, the Tools and Masking page names those tools and
+offers to remove their switches.
 
 ## Activity
 
@@ -221,8 +221,8 @@ reads the value itself.
 
 Credentials are said once, at the top of the page, since no app has a setting for them. A change
 applies when you save it. The page keeps a log of the changes, which can't be edited, with how long
-ago each was made and the exact time on hover. The settings are the `masking` section of `config.yaml`, and only what differs from the default is
-written there. A save on the page drops comments from the file:
+ago each was made and the exact time on hover. The settings are the `masking` section of
+`config.yaml`, and only what differs from the default is written there. A save on the page drops comments from the file:
 
 ```yaml
 masking:

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { expect, type Locator, type Page, type Request, test } from "@playwright/test";
 
-import { makeFake, serve, type Served } from "./apps-fixture";
+import { type Fake, makeFake, serve, type Served } from "./apps-fixture";
 import { logIn } from "./fake-api";
 
 // Tools and Masking (#461) against the real server where a save is concerned, and against made-up
@@ -44,6 +44,26 @@ async function fake(page: Page, count: number): Promise<Served> {
   await page.goto("./#/tools");
   await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
   return served;
+}
+
+async function fakeWith(page: Page, model: Fake): Promise<Served> {
+  const served = await serve(page, model);
+  await logIn(page);
+  await page.goto("./#/tools");
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  return served;
+}
+
+function changeRow(id: number): Record<string, unknown> {
+  return {
+    time: 1_700_000_000 + id,
+    service_title: "qBittorrent",
+    kind_title: "Addresses",
+    from: "masked",
+    to: "shown",
+    by: "admin",
+    notes: [],
+  };
 }
 
 function changesSent(page: Page): Request[] {
@@ -602,6 +622,8 @@ test.describe("the page with made-up apps", () => {
     await fake(page, 3);
     const more = page.getByRole("button", { name: /^Show older changes/ });
     await expect(more).toHaveText("Show older changes (290)");
+    // The newest 10 at first: a header row and ten.
+    await expect(page.getByRole("region", { name: "Changes" }).getByRole("row")).toHaveCount(11);
     await more.focus();
     await page.keyboard.press("Enter");
     await expect(more).toHaveAttribute("aria-disabled", "true");
@@ -609,5 +631,345 @@ test.describe("the page with made-up apps", () => {
     await expect(more).toHaveText("Show older changes (190)");
     await expect(more).toBeFocused();
     expect(asked).toEqual(["291"]);
+  });
+});
+
+test.describe("one thing at a time", () => {
+  test("while a save runs nothing can be changed, and a second Save sends nothing", async ({
+    page,
+  }) => {
+    const served = await fake(page, 3);
+    let release: () => void = () => undefined;
+    served.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sonarr = await openDrawer(page, "Sonarr");
+    await sonarr.getByRole("switch", { name: "Offer sonarr_queue" }).click();
+    const save = page.getByRole("button", { name: "Save" });
+    await save.click();
+    await expect.poll(() => served.puts.length).toBe(1);
+    await expect(save).toBeDisabled();
+    await expect(sonarr.getByRole("switch", { name: "Offer sonarr_status" })).toBeDisabled();
+    await expect(sonarr.getByRole("switch", { name: "All tools of Sonarr" })).toBeDisabled();
+    await expect(
+      sonarr.getByRole("group", { name: "Sonarr addresses" }).getByRole("radio").first(),
+    ).toBeDisabled();
+    await expect(page.getByRole("radio", { name: "Off" })).toBeDisabled();
+    await expect(page.getByRole("searchbox")).toBeEnabled();
+    // A Refresh's answer could otherwise land before the save's, or after it (#29).
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    expect(served.puts).toHaveLength(1);
+    release();
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await expect(sonarr.getByRole("switch", { name: "Offer sonarr_status" })).toBeEnabled();
+    expect(served.puts).toHaveLength(1);
+  });
+
+  test("older changes asked for right after a save stay, with the newest one", async ({ page }) => {
+    let top = 300;
+    await page.route(/masking\/changes\?/, async (route) => {
+      const before = new URL(route.request().url()).searchParams.get("before");
+      const first = before === null;
+      if (first && top === 301) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      const start = first ? top : Number(before) - 1;
+      const count = first ? 10 : 100;
+      if (!first) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      await route.fulfill({
+        json: {
+          changes: Array.from({ length: count }, (_, at) => changeRow(start - at)),
+          total: top,
+          next_before: start - count + 1,
+        },
+      });
+    });
+    const served = await fake(page, 3);
+    const sonarr = await openDrawer(page, "Sonarr");
+    await sonarr.getByRole("switch", { name: "Offer sonarr_queue" }).click();
+    top = 301;
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => served.puts.length).toBe(1);
+    // The list that follows the save comes late. The button is off meanwhile, and a press that
+    // gets through anyway does nothing.
+    const more = page.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    await more.dispatchEvent("click");
+    await expect(more).toHaveAttribute("aria-disabled", "false");
+    await more.click();
+    const log = page.getByRole("region", { name: "Changes" });
+    await expect(log.getByRole("row")).toHaveCount(111);
+    await page.waitForTimeout(900);
+    await expect(log.getByRole("row")).toHaveCount(111);
+    await expect(log.locator("time").first()).toHaveAttribute(
+      "datetime",
+      new Date((1_700_000_000 + 301) * 1000).toISOString(),
+    );
+  });
+
+  test("the button for older changes is off while Refresh waits for the list of changes", async ({
+    page,
+  }) => {
+    let release: () => void = () => undefined;
+    let hold: Promise<void> | null = null;
+    await page.route(/masking\/changes\?/, async (route) => {
+      if (hold !== null) {
+        await hold;
+      }
+      await route.fulfill({
+        json: {
+          changes: Array.from({ length: 10 }, (_, at) => changeRow(300 - at)),
+          total: 300,
+          next_before: 291,
+        },
+      });
+    });
+    await fake(page, 3);
+    const more = page.getByRole("button", { name: /^Show older changes/ });
+    await expect(more).toHaveText("Show older changes (290)");
+    await expect(more).toHaveAttribute("aria-disabled", "false");
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    await page.waitForTimeout(300);
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    release();
+    await expect(more).toHaveAttribute("aria-disabled", "false");
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+  });
+});
+
+test.describe("a tool's setting against the defaults", () => {
+  function sonarrTools(model: Fake): Record<string, unknown>[] {
+    const found = model.apps.find((a) => a["kind"] === "sonarr") as {
+      tools: Record<string, unknown>[];
+    };
+    return found.tools;
+  }
+  const on = (page: Page, name: string): Locator =>
+    page.getByRole("switch", { name: `Offer ${name}` });
+
+  test("a tool's own setting is kept when the default moves", async ({ page }) => {
+    const model = makeFake(3);
+    const tools = sonarrTools(model);
+    tools[0]!["override"] = "disabled";
+    tools[0]!["enabled"] = false;
+    tools[1]!["override"] = "enabled";
+    const served = await fakeWith(page, model);
+    await openDrawer(page, "Sonarr");
+    await expect(on(page, "sonarr_status")).toHaveAttribute("aria-checked", "false");
+
+    await page.getByRole("radio", { name: "Off" }).check();
+    await expect(on(page, "sonarr_history")).toHaveAttribute("aria-checked", "false");
+    await expect(on(page, "sonarr_queue")).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: "On" }).check();
+    await expect(on(page, "sonarr_status")).toHaveAttribute("aria-checked", "false");
+    await expect(on(page, "sonarr_history")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await page.getByRole("radio", { name: "Off" }).check();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(() => served.puts.length).toBe(1);
+    expect((served.puts[0] as { tools: unknown }).tools).toEqual({
+      default: "disabled",
+      overrides: { sonarr_status: "disabled", sonarr_queue: "enabled" },
+    });
+  });
+
+  test("a flip the default then matches leaves nothing to save", async ({ page }) => {
+    // #29: the tool showed what was saved, yet Save was enabled, to store a setting equal to the
+    // default.
+    const served = await fake(page, 3);
+    await openDrawer(page, "Sonarr");
+    const save = page.getByRole("button", { name: "Save" });
+    const follower = on(page, "sonarr_history");
+
+    await page.getByRole("radio", { name: "Off" }).check();
+    await follower.click();
+    await page.getByRole("radio", { name: "On" }).check();
+    await expect(follower).toHaveAttribute("aria-checked", "true");
+    await expect(save).toBeDisabled();
+    await expect(page.getByRole("status").first()).toHaveText("");
+
+    // The flip is still there if the default moves away again.
+    await page.getByRole("radio", { name: "Off" }).check();
+    await expect(follower).toHaveAttribute("aria-checked", "true");
+    await save.click();
+    await expect.poll(() => served.puts.length).toBe(1);
+    expect((served.puts[0] as { tools: unknown }).tools).toEqual({
+      default: "disabled",
+      overrides: { sonarr_history: "enabled" },
+    });
+  });
+
+  test("each tool's requests are listed with the credential, the body and the pinned arrays", async ({
+    page,
+  }) => {
+    const model = makeFake(3);
+    const first = sonarrTools(model)[0]!;
+    first["requests"] = [
+      {
+        kind: "sonarr",
+        name: "table",
+        method: "POST",
+        path: "/api/v2/table",
+        fixed_query: { includeUnknown: "false" },
+        free_query: ["page"],
+        auth_query: ["apikey"],
+        body: "json",
+        fixed_body: { "data.mode": "getAll" },
+        free_body: ["data.start"],
+        empty_arrays: ["data.filters"],
+        fixed_arrays: { "data.sorts": [{ id: "date", desc: true }] },
+      },
+    ];
+    await fakeWith(page, model);
+    const sonarr = await openDrawer(page, "Sonarr");
+    await sonarr.getByRole("button", { name: "1 request" }).first().click();
+    const row = sonarr.locator("table.requests").getByRole("row", { name: /\/api\/v2\/table/ });
+    await expect(row).toContainText("POST");
+    await expect(row).toContainText('includeUnknown="false"');
+    await expect(row).toContainText("apikey=(credential)");
+    await expect(row).toContainText('data.mode="getAll"');
+    await expect(row).toContainText("data.start=…");
+    await expect(row).toContainText('data.sorts=[{"id":"date","desc":true}]');
+    await expect(row).toContainText("data.filters=[]");
+  });
+});
+
+test.describe("what the real server keeps", () => {
+  let original = "";
+  test.beforeEach(() => {
+    original = configText();
+  });
+  test.afterEach(() => {
+    writeFileSync(CONFIG, original);
+  });
+
+  test("a tool switch is saved to config.yaml and survives a reload", async ({ page }) => {
+    await real(page);
+    const stack = await openDrawer(page, "Across apps");
+    await stack.getByRole("switch", { name: "Offer stack_health" }).click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect.poll(configText).toMatch(/stack_health: disabled/);
+    await page.reload();
+    const again = await openDrawer(page, "Across apps");
+    await expect(again.getByRole("switch", { name: "Offer stack_health" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+});
+
+test.describe("what differs from the defaults", () => {
+  test("a stored setting equal to the default does not count, and a hidden kind is said", async ({
+    page,
+  }) => {
+    const model = makeFake(6);
+    const apps = model.apps as { kind: string; tools: Record<string, unknown>[]; values: Record<string, unknown>[] }[];
+    // Sonarr keeps a setting of its own that equals New tools: no difference.
+    apps.find((a) => a.kind === "sonarr")!.tools[0]!["override"] = "enabled";
+    // Bazarr hides file paths, which are shown at first: a choice the owner made.
+    const bazarr = apps.find((a) => a.kind === "bazarr")!;
+    bazarr.values.find((v) => v["kind"] === "file_path")!["current"] = "mask";
+    await fakeWith(page, model);
+    await expect(drawer(page, "Bazarr").locator(".app-shows")).toHaveText("hides file paths");
+    await expect(drawer(page, "Sonarr").locator(".app-shows")).toHaveText("");
+    await page.locator(".filter select").selectOption("differs");
+    await expect(page.locator("details.drawer .app-name")).toHaveText(["Bazarr", "qBittorrent"]);
+    await expect(
+      page.locator(".filter select option[value=differs]"),
+    ).toHaveText("Apps that differ from the defaults (2)");
+  });
+});
+
+test.describe("leaving, signing out and the history", () => {
+  test("logging out asks first when changes are not saved", async ({ page }) => {
+    await fake(page, 3);
+    await (await openDrawer(page, "Sonarr"))
+      .getByRole("switch", { name: "Offer sonarr_queue" })
+      .click();
+    const answers: boolean[] = [true];
+    const messages: string[] = [];
+    page.on("dialog", (dialog) => {
+      messages.push(dialog.message());
+      void (answers.shift() === false ? dialog.dismiss() : dialog.accept());
+    });
+    answers.unshift(false);
+    await page.getByRole("button", { name: "Log out" }).click();
+    await expect.poll(() => messages.length).toBe(1);
+    expect(messages[0]).toContain("unsaved changes");
+    await expect(page.getByRole("status").first()).toHaveText("1 unsaved change");
+    await page.getByRole("button", { name: "Log out" }).click();
+    await expect(page.getByText("Log in to continue")).toBeVisible();
+    expect(messages).toHaveLength(2);
+  });
+
+  test("an ended session says on the login page that unsaved changes were dropped", async ({
+    page,
+  }) => {
+    await fake(page, 3);
+    await page.route(/\/api\/v1\/apps$/, async (route) => {
+      if (route.request().method() === "PUT") {
+        await route.fulfill({ status: 401, json: { error: "not signed in" } });
+      } else {
+        await route.fallback();
+      }
+    });
+    await (await openDrawer(page, "Sonarr"))
+      .getByRole("switch", { name: "Offer sonarr_queue" })
+      .click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Log in to continue")).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("changes you had not saved were dropped");
+  });
+
+  test("a session that ends with nothing unsaved gives no such note", async ({ page }) => {
+    await fake(page, 3);
+    await page.route(/\/api\/v1\/apps$/, (route) =>
+      route.fulfill({ status: 401, json: { error: "not signed in" } }),
+    );
+    await page.getByRole("button", { name: "Refresh" }).click();
+    await expect(page.getByText("Log in to continue")).toBeVisible();
+    await expect(page.getByText("were dropped")).toHaveCount(0);
+  });
+
+  test("after a refusal Back leads where it led before: a link, and Back itself", async ({
+    page,
+  }) => {
+    await fake(page, 3);
+    await page.goto("./#/lookup");
+    await page.goto("./#/tools");
+    await expect(page.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await (await openDrawer(page, "Sonarr"))
+      .getByRole("switch", { name: "Offer sonarr_queue" })
+      .click();
+    let accept = false;
+    page.on("dialog", (dialog) => void (accept ? dialog.accept() : dialog.dismiss()));
+
+    // A link, refused: no entry is added.
+    await page.getByRole("link", { name: "Activity" }).click();
+    await expect(page.getByRole("status").first()).toHaveText("1 unsaved change");
+    expect(page.url()).toMatch(/#\/tools$/);
+    const before = await page.evaluate(() => window.history.length);
+
+    // Back, refused: the page stays, and its entry for Lookup is not overwritten.
+    await page.goBack();
+    await expect(page.getByRole("status").first()).toHaveText("1 unsaved change");
+    expect(page.url()).toMatch(/#\/tools$/);
+    expect(await page.evaluate(() => window.history.length)).toBe(before);
+
+    // Back, accepted: Lookup, as it was before.
+    accept = true;
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Lookup" })).toBeAttached();
+    expect(page.url()).toMatch(/#\/lookup$/);
   });
 });

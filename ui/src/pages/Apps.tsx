@@ -42,6 +42,7 @@ import {
   draftOf,
   MaskingPart,
   maskingEdits,
+  narrowedKinds,
   Problems,
   widenedKinds,
 } from "./Masking";
@@ -112,6 +113,15 @@ function toolEdits(app: AppView, draft: Overrides, defaultSwitch: Switch): numbe
 // The apps, not counting the place for the tools that belong to none.
 function namedApps(list: AppView[]): number {
   return list.filter((app) => app.kind !== SHARED_KIND).length;
+}
+
+// An app that differs from the defaults as saved: a tool with a setting of its own that is not
+// what New tools gives, or a kind of value that is not at its default.
+function differs(app: AppView, savedDefault: Switch): boolean {
+  return (
+    app.tools.some((tool) => tool.override !== null && tool.override !== savedDefault) ||
+    app.values.some((value) => value.current !== value.default)
+  );
 }
 
 function plural(count: number, one: string, many: string = `${one}s`): string {
@@ -392,12 +402,9 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
         if (filter === "set-up") {
           return app.instances > 0 || app.kind === SHARED_KIND;
         }
-        return (
-          app.tools.some((tool) => tool.override !== null) ||
-          app.values.some((value) => value.current !== value.default)
-        );
+        return differs(app, savedDefault);
       }),
-    [apps, found, filter, editsByApp],
+    [apps, found, filter, editsByApp, savedDefault],
   );
 
   // A search opens what it finds, once per search: closing a drawer afterwards sticks.
@@ -411,11 +418,7 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
 
   const dropNames = view?.unknown_overrides ?? [];
   const configRevision = view?.config_revision;
-  const differing = apps.filter(
-    (app) =>
-      app.tools.some((tool) => tool.override !== null) ||
-      app.values.some((value) => value.current !== value.default),
-  ).length;
+  const differing = apps.filter((app) => differs(app, savedDefault)).length;
 
   return (
     <>
@@ -662,6 +665,9 @@ function AppDrawerView(props: DrawerProps): ReactNode {
   const shown = app.tools.filter((tool) => matches === null || matches.has(tool.name));
   const names = wider.map((value) => value.title.toLowerCase());
   const shows = names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  const hidden = narrowedKinds(app.values, maskDraft).map((value) => value.title.toLowerCase());
+  const hides =
+    hidden.length <= 2 ? hidden.join(", ") : `${hidden.slice(0, 2).join(", ")} +${hidden.length - 2}`;
   const headingId = `drawer-${app.kind}`;
   return (
     <details
@@ -683,6 +689,7 @@ function AppDrawerView(props: DrawerProps): ReactNode {
         </span>
         <span className="app-shows">
           {wider.length > 0 && <span className="pill pill-warning">shows {shows}</span>}
+          {hidden.length > 0 && <span className="hides">hides {hides}</span>}
         </span>
         <span className="app-unsaved">
           {edits > 0 && <span className="pill pill-warning">{edits} unsaved</span>}

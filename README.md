@@ -77,8 +77,8 @@ API key, then click **Test**. Test sends only that app's read-only probe, listed
 are never shown again.
 
 MCParr hides every password, key and token that it stores from your assistant, and no setting shows
-one. At first it hides addresses, email addresses and user names as well. On the Tools and Masking page, you
-choose what each app may show.
+one. At first it hides addresses, email addresses and user names as well. On the Tools and Masking
+page, you choose what each app may show.
 
 **4. Connect your assistant.** Pick one:
 

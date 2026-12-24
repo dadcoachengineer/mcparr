@@ -1610,3 +1610,13 @@ button.danger {
   color: var(--muted);
   font-weight: 400;
 }
+.app-shows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.app-shows .hides {
+  color: var(--muted);
+  font-size: 13px;
+}

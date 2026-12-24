@@ -35,8 +35,8 @@ marked as a user name, and 0.4.3 reads that entry as before. Release 0.5.0 opens
 of 0.4.4 and adds two tables for the log of masking changes and a column to the activity table,
 keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
 that has a `masking` section, an instance of Nginx Proxy Manager or Threadfin, or a switch for one
-of their tools, all new in 0.5.0. So before going back, set every choice on the Tools and Masking page back to its default, which
-takes the section out, and remove those instances. Then take every line that begins with `npm_` or
+of their tools, all new in 0.5.0. So before going back, set every choice on the Tools and Masking
+page back to its default, which takes the section out, and remove those instances. Then take every line that begins with `npm_` or
 `threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
 the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
 is stopped, is the surest way back. Release 0.6.0 opens the data directory of 0.5.0 and adds a

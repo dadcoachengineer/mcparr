@@ -6,9 +6,10 @@ heading to the next, as the notes of that version's GitHub Release.
 ## Unreleased
 
 - **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
-  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that are
-  on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with a
-  search, filters, Open all and Close all, a count of unsaved changes and a question before you leave.
+  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
+  are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
+  a search, filters, Open all and Close all, a count of unsaved changes and a question before you
+  leave.
   One Save writes both the `tools` and `masking` sections of `config.yaml`, or neither
   (`PUT /api/v1/apps`; the two older routes still work). Masked and Shown are two buttons, a tool
   that reads a file says so instead of "0 requests", and the label "own setting" is gone. `#/tools`

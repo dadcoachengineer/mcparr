@@ -24,6 +24,11 @@ export function widenedKinds(values: MaskingValue[], draft: Draft): MaskingValue
   return values.filter((v) => (draft[v.kind] ?? v.current) === "show" && v.default === "mask");
 }
 
+// The kinds hidden beyond their default, which the owner chose to hide.
+export function narrowedKinds(values: MaskingValue[], draft: Draft): MaskingValue[] {
+  return values.filter((v) => (draft[v.kind] ?? v.current) === "mask" && v.default === "show");
+}
+
 export function draftOf(service: MaskingService): Draft {
   return Object.fromEntries(service.values.map((value) => [value.kind, value.current]));
 }
