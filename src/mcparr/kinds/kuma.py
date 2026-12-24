@@ -214,6 +214,9 @@ class Monitors(Paged):
         "nor, after Kuma restarts, one that has not beaten since)"
     )
     monitors: list[Monitor] = Field(description="Down first, then pending, maintenance, up")
+    note: str | None = Field(
+        default=None, description="Said once when a push monitor is down: what that can mean"
+    )
 
     def text(self) -> str:
         c = self.counts
@@ -230,6 +233,8 @@ class Monitors(Paged):
             lines.append(line)
         if self.truncated:
             lines.append(f"(showing {self.returned} of {self.total})")
+        if self.note:
+            lines.append(self.note)
         return "\n".join(lines)
 
 
@@ -320,8 +325,17 @@ async def monitors(context: ToolContext, arguments: MonitorsInput) -> Monitors:
         truncated=len(shown) < len(wanted),
         counts=counts,
         monitors=shown,
+        note=PUSH_DOWN_NOTE
+        if any(m.status == "down" and m.type == "push" for m in every)
+        else None,
     )
 
+
+PUSH_DOWN_NOTE: Final = (
+    "A push monitor is down when its job reported a problem or when it stopped reporting, and "
+    "Kuma's metrics can't tell which. Look for the cause in the apps' own tools before blaming "
+    "the job: stack_health shows the warnings an app reports about itself."
+)
 
 TOOLS: Final = (
     ToolSpec(
@@ -333,7 +347,11 @@ TOOLS: Final = (
         "in Kuma's metrics, so it is not listed, and after Kuma restarts neither is a live monitor "
         "until its next heartbeat (up to a push monitor's whole interval): a monitor missing from "
         "one read to the next is not paused or recovered for that alone. One with no status yet "
-        "may show only certificate figures, as unknown. Never a monitor's URL or host.",
+        "may show only certificate figures, as unknown. Never a monitor's URL or host. "
+        "A push monitor that is down means its job reported a problem or stopped reporting, and "
+        "the metrics can't tell which: look for the cause in the apps' own tools (stack_health "
+        "shows the warnings an app reports) before blaming the job. A group is down because a "
+        "monitor in it is, and the metrics don't list which.",
         service=KIND,
         input_model=MonitorsInput,
         output_model=Monitors,

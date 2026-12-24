@@ -9,12 +9,12 @@ reports build information and ``/health`` the results of the app's last health c
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, clean_version
+from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
     as_dict,
@@ -51,6 +51,27 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 async def probe(client: ServiceClient) -> Probe:
     data = await get_json(client, "status")
     return Probe(version=data.get("version") if isinstance(data, dict) else None)
+
+
+async def read_warnings(client: ServiceClient) -> list[AppWarning]:
+    """The app's health list for ``stack_health`` (#450): the results of its last checks, no new
+    check. Only ``error`` is an error; ``warning``, ``notice`` and a type this does not know are
+    warnings, and ``ok`` is nothing."""
+    checks = as_list(await get_json(client, "health"), client.kind, client.instance)
+    found: list[AppWarning] = []
+    for check in checks:
+        if not isinstance(check, dict) or check.get("type") == "ok":
+            continue
+        level: Literal["warning", "error"] = "error" if check.get("type") == "error" else "warning"
+        source, text = check.get("source"), check.get("message")
+        found.append(
+            AppWarning(
+                level,
+                source if isinstance(source, str) else None,
+                text if isinstance(text, str) else None,
+            )
+        )
+    return found
 
 
 class HealthIssue(ToolItem):
