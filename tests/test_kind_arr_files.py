@@ -31,6 +31,7 @@ from test_kind_tdarr import (
 )
 
 from mcparr import reasons
+from mcparr.kinds import sonarr as sn
 from mcparr.kinds import tdarr as td
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import REQUESTS as SONARR_REQUESTS
@@ -344,6 +345,45 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
     assert (dump["total"], dump["returned"], dump["next_offset"]) == (1000, 50, 50)
 
 
+async def test_the_next_offset_is_never_past_what_offset_takes() -> None:
+    many = [episode(n) for n in range(1, 10_201)]
+    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many}
+
+    async def page(offset: int) -> dict[str, Any]:
+        output, _ = await call(
+            SONARR,
+            "sonarr_item",
+            answers_,
+            {"id": 7, "episodes": True, "limit": 100, "offset": offset},
+        )
+        found: dict[str, Any] = output.model_dump()["season_episodes"]
+        return found
+
+    inside = await page(9_800)
+    assert (inside["returned"], inside["next_offset"]) == (100, 9_900)
+    edge = await page(9_900)
+    assert (edge["returned"], edge["next_offset"]) == (100, 10_000)
+    over = await page(10_000)
+    assert over["returned"] == 100
+    assert over["truncated"] is True
+    assert over["next_offset"] is None
+
+
+async def test_a_season_longer_than_what_is_read_says_how_many_there_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sn, "MAX_SEASON_EPISODES", 5)
+    shuffled = [episode(n) for n in (8, 3, 5, 1, 7, 2, 6, 4)]
+    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": shuffled}
+    output, _ = await call(SONARR, "sonarr_item", answers_, {"id": 7, "episodes": True})
+    page = output.model_dump()["season_episodes"]
+    # Eight are counted, the first five read are kept, in order, and the rest is said to be left.
+    assert page["total"] == 8
+    assert [e["number"] for e in page["items"]] == [1, 3, 5, 7, 8]
+    assert page["truncated"] is True
+    assert page["next_offset"] is None
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -581,23 +621,21 @@ class Tdarr:
         self.searches: list[str] = []
         self.lookups: list[str] = []
         self.search_status = 200
-        self.reads_patterns = False
 
     def search(self, request: httpx.Request) -> httpx.Response:
         data = json.loads(request.content)["data"]
         self.searches.append(data["string"])
         if self.search_status != 200:
             return httpx.Response(self.search_status)
-        # A substring of the path, as the documentation describes it, so more than the name can
-        # come back.
-        if self.reads_patterns:
-            try:
-                wanted = re.compile(data["string"], re.IGNORECASE)
-            except re.error:
-                return httpx.Response(400)
-            return httpx.Response(200, json=[r for r in self.records if wanted.search(r["_id"])])
+        # As Tdarr 3.11.00 measured: the text is matched literally, ignoring case, anywhere in the
+        # record as compact JSON; nothing else is read, and no match is an empty list.
+        wanted = data["string"].lower()
+        compact = (json.dumps(r, separators=(",", ":"), ensure_ascii=False) for r in self.records)
         return httpx.Response(
-            200, json=[r for r in self.records if data["string"].lower() in r["_id"].lower()]
+            200,
+            json=[
+                r for r, text in zip(self.records, compact, strict=True) if wanted in text.lower()
+            ],
         )
 
     def crud(self, request: httpx.Request) -> httpx.Response:
@@ -644,7 +682,7 @@ async def test_the_name_the_arrs_give_finds_the_file_in_tdarr() -> None:
     assert (await by_name(tdarr, episode_name)).footprint_id == "fp-episode"
 
 
-async def test_a_search_sends_the_stem_and_nothing_of_the_folders() -> None:
+async def test_a_search_sends_one_plain_run_and_nothing_of_the_folders() -> None:
     tdarr = Tdarr(record(MOVIE_PATH, "fp-movie"))
     output, context = await call(TDARR, "tdarr_file", tdarr.answers(), {"file_name": MOVIE_NAME})
     searches = [json.loads(r.content) for r in context.sent if r.url.path == SEARCH]
@@ -665,53 +703,100 @@ async def test_a_search_sends_the_stem_and_nothing_of_the_folders() -> None:
     ("name", "needle"),
     [
         ("Example Show - S02E05 - The Fifth One.mkv", "Example Show - S02E05 - The Fifth One"),
-        ("Show (2020) [x265] {tag} 1080p.mkv", "1080p"),
-        ("a.b.c.d.e.f.mkv", "a.b.c.d.e.f"),
-        ("(a) [b] {c}.mkv", None),
-        ("  spaced name  .mkv", "spaced name"),
-        ("R\u00e9sum\u00e9.of.a.Film.mkv", "R\u00e9sum\u00e9.of.a.Film"),
+        ("Show (2020) [x265] {tag} 1080p.mkv", "Show (2020) [x265] {tag} 1080p"),
+        ("Tom & Jerry's [Best] Cut.mkv", "Tom & Jerry's [Best] Cut"),
+        ('Say "Hi" Now.mkv', "Say "),
+        ("Caf\u00e9 Society (2016).mkv", " Society (2016)"),
+        ("Cafe\u0301 Society (2016).mkv", " Society (2016)"),
+        ("\u9032\u6483 - S01E02 - \u540d\u524d.mkv", " - S01E02 - "),
+        ("\u9032\u6483\u306e\u5de8\u4eba.mkv", None),
+        ("a b.mkv", None),
+        ("- - -.mkv", None),
+        ("Movie.Name.2020", "Movie.Name.2020"),
+        ("Movie.Name.mkv", "Movie.Name"),
     ],
 )
-def test_the_fallback_search_text_is_the_longest_plain_run_of_the_stem(
+def test_the_search_text_is_the_longest_run_json_does_not_escape(
     name: str, needle: str | None
 ) -> None:
     assert td._needle(name) == needle
 
 
 @pytest.mark.parametrize(
-    ("name", "searches"),
+    "name",
     [
-        (EPISODE_NAME, ["Example Show - S02E05 - The Fifth One"]),
-        (EPISODE_NAME.removesuffix(".mkv"), ["Example Show - S02E05 - The Fifth One"]),
-        (
-            "Example Movie (2021) [WEBDL-1080p].mkv",
-            ["Example Movie (2021) [WEBDL-1080p]", "Example Movie"],
-        ),
-        ("(a) [b] {c}.mkv", ["(a) [b] {c}"]),
-        ("plain name only.mkv", ["plain name only"]),
+        "\u9032\u6483\u306e\u5de8\u4eba.mkv",
+        'ab "cd" ef.mkv',
+        "- - -.mkv",
     ],
 )
-def test_the_whole_stem_is_searched_first_and_a_plain_run_only_if_it_holds_pattern_marks(
-    name: str, searches: list[str]
+def test_a_name_that_cannot_be_searched_is_refused_with_the_path_as_the_way_out(
+    name: str,
 ) -> None:
-    assert td._searches(name) == searches
+    with pytest.raises(ValidationError, match=r"cannot search for this name.*file_path"):
+        tool(TDARR, "tdarr_file").input_model.model_validate_json(json.dumps({"file_name": name}))
 
 
-async def test_a_tdarr_that_reads_patterns_is_searched_again_by_the_plain_run() -> None:
-    # A name with brackets: as a pattern, "[WEBDL-1080p]" is a set of characters, so the whole
-    # stem finds nothing, and the plain run does.
-    tdarr = Tdarr(record(MOVIE_PATH, "fp-movie"))
-    tdarr.reads_patterns = True
-    found = await by_name(tdarr, MOVIE_NAME)
+@pytest.mark.parametrize(
+    ("stored", "given"),
+    [
+        ("Tom & Jerry's [Best] Cut (1940).mkv", "Tom & Jerry's [Best] Cut (1940).mkv"),
+        ('Say "Hi" Now (2020).mkv', 'Say "Hi" Now (2020).mkv'),
+        ("Caf\u00e9 Society (2016).mkv", "Cafe\u0301 Society (2016).mkv"),
+        ("Cafe\u0301 Society (2016).mkv", "Caf\u00e9 Society (2016).mkv"),
+        ("CAF\u00c9 SOCIETY (2016).mkv", "caf\u00e9 society (2016).mkv"),
+        ("\u9032\u6483 - S01E02 - \u540d\u524d.mkv", "\u9032\u6483 - S01E02 - \u540d\u524d.mkv"),
+        ("A\u00e9 [x] 1080p.mkv", "A\u00e9 [x] 1080p.mkv"),
+    ],
+)
+async def test_a_name_with_marks_or_another_unicode_form_is_found_not_missed(
+    stored: str, given: str
+) -> None:
+    # The record's JSON holds a double quote escaped and a name in whichever form it was written.
+    tdarr = Tdarr(record(f"/media/shows/{stored}", "fp-odd"))
+    found = await by_name(tdarr, given)
     assert found.found
-    assert found.footprint_id == "fp-movie"
-    assert tdarr.searches == ["Example Movie (2021) [WEBDL-1080p]", "Example Movie"]
+    assert found.footprint_id == "fp-odd"
 
 
-async def test_a_name_with_no_match_is_searched_once_when_it_holds_no_pattern_mark() -> None:
+async def test_a_name_with_no_match_says_so_after_one_search() -> None:
     tdarr = Tdarr(record(MOVIE_PATH, "fp-movie"))
-    assert not (await by_name(tdarr, "Nothing Like It Here.mkv")).found
+    found = await by_name(tdarr, "Nothing Like It Here.mkv")
+    assert not found.found
+    assert "no file with that name" in found.text()
     assert tdarr.searches == ["Nothing Like It Here"]
+
+
+@pytest.mark.parametrize(
+    ("given", "stored", "container", "found"),
+    [
+        ("Movie.Name.2020", "Movie.Name.mkv", "mkv", False),
+        ("Movie.Name.2020", "Movie.Name.2020.mkv", "mkv", True),
+        ("Movie.Name.mkv", "Movie.Name.2020.mkv", "mkv", False),
+        ("Movie.Name.2020.mkv", "Movie.Name.2020.avi", "avi", True),
+        ("Movie.Name.2020.avi", "Movie.Name.2020.m2ts", "m2ts", True),
+        ("Movie.Name.2020.avi", "Movie.Name.2020.mpeg", "mpeg", True),
+        # An ending that is not a video ending is the record's own container, or no ending.
+        ("Movie.Name.2020.avi", "Movie.Name.2020.xyzzy", "xyzzy", True),
+        ("Movie.Name.2020.avi", "Movie.Name.2020.xyzzy", "mkv", False),
+        ("Movie.Name.part1", "Movie.Name.part2", "mkv", False),
+        ("Movie.Name.2020.avi", "Movie.Name.2020.avi.old", "mkv", False),
+    ],
+)
+async def test_an_ending_is_cut_only_where_it_is_a_real_one(
+    given: str, stored: str, container: str, found: bool
+) -> None:
+    tdarr = Tdarr(record(f"/media/{stored}", "fp-a", container=container))
+    answer = await by_name(tdarr, given)
+    assert answer.found is found
+
+
+async def test_the_same_record_twice_is_one_match() -> None:
+    twice = record(EPISODE_PATH, "fp-a")
+    tdarr = Tdarr(twice, dict(twice))
+    found = await by_name(tdarr, EPISODE_NAME)
+    assert found.found
+    assert (found.match_total, found.matches) == (1, [])
 
 
 async def test_an_ending_changed_by_a_transcode_still_finds_the_file_and_says_so() -> None:
@@ -727,12 +812,28 @@ async def test_an_ending_changed_by_a_transcode_still_finds_the_file_and_says_so
     assert (await by_name(tdarr, EPISODE_NAME.removesuffix(".mkv"))).found
 
 
-async def test_an_exact_name_wins_over_a_name_with_another_ending() -> None:
+async def test_an_exact_name_wins_and_the_other_ending_is_said() -> None:
     other = EPISODE_PATH.replace(".mkv", ".mp4")
     tdarr = Tdarr(record(other, "fp-other"), record(EPISODE_PATH, "fp-exact"))
     found = await by_name(tdarr, EPISODE_NAME)
     assert found.footprint_id == "fp-exact"
     assert found.matched_by == "name"
+    assert found.other_endings == 1
+    assert "1 more with the name and another ending" in found.text()
+    alone = await by_name(Tdarr(record(EPISODE_PATH, "fp-exact")), EPISODE_NAME)
+    assert alone.other_endings is None
+
+
+async def test_several_exact_matches_say_the_other_endings_too() -> None:
+    tdarr = Tdarr(
+        record(EPISODE_PATH, "fp-a"),
+        record(f"/media/b/{EPISODE_NAME}", "fp-b"),
+        record(EPISODE_PATH.replace(".mkv", ".mp4"), "fp-c"),
+    )
+    found = await by_name(tdarr, EPISODE_NAME)
+    assert found.match_total == 2
+    assert found.other_endings == 1
+    assert "1 more have the name with another ending" in found.text()
 
 
 async def test_a_name_in_another_case_is_the_same_name() -> None:
@@ -827,7 +928,7 @@ async def test_too_many_matches_for_one_answer_ask_for_more_of_the_name() -> Non
         return httpx.Response(200, content=b"[" + b" " * (17 * 1024 * 1024) + b"]")
 
     answers_ = {CRUD: Tdarr().crud, SEARCH: big}
-    with pytest.raises(BadArguments, match="give more of the name"):
+    with pytest.raises(BadArguments, match="too many files hold those words"):
         await call(TDARR, "tdarr_file", answers_, {"file_name": EPISODE_NAME})
 
 

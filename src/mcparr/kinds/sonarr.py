@@ -54,6 +54,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    MAX_OFFSET,
     Offset,
     OffsetInput,
     SinceInput,
@@ -863,8 +864,8 @@ async def _season_page(
         total=seen,
         offset=arguments.offset,
         returned=len(shown),
-        truncated=end < min(seen, len(kept)),
-        next_offset=end if end < min(seen, len(kept)) else None,
+        truncated=end < seen,
+        next_offset=end if end < len(kept) and end <= MAX_OFFSET else None,
         items=shown,
     )
 

@@ -72,6 +72,7 @@ import hashlib
 import json
 import math
 import re
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -2880,40 +2881,67 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
 # --- one file, by its path
 
 
-_PLAIN_RUN: Final = re.compile(r"[\w .\-]+")
-_PATTERN_CHARS: Final = re.compile(r"[\\^$|?*+()\[\]{}]")
+# Printable ASCII that JSON writes as it is: all but the double quote and the backslash, which a
+# record's JSON holds escaped, and every character past ASCII, which Tdarr may hold in either
+# Unicode form (``Caf\u00e9`` as one character or as two).
+_PLAIN_RUN: Final = re.compile(r"[ !#-\[\]-~]+")
 MIN_NEEDLE: Final = 4
+MIN_NEEDLE_CHARACTERS: Final = 3
 MAX_MATCHES: Final = 10
 _NOT_A_NAME: Final = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
+# The endings that Tdarr's containers and the arrs' video files have. An ending is cut from a name
+# only when it is one of these, or the container of the record the name is compared with: in
+# ``Movie.Name.2020`` the ``2020`` is not an ending.
+VIDEO_ENDINGS: Final = frozenset(
+    {
+        "mkv",
+        "mp4",
+        "m4v",
+        "avi",
+        "mov",
+        "wmv",
+        "flv",
+        "webm",
+        "ts",
+        "m2ts",
+        "mts",
+        "mpg",
+        "mpeg",
+        "vob",
+        "ogv",
+        "ogm",
+        "divx",
+        "3gp",
+        "asf",
+        "rm",
+        "rmvb",
+    }
+)
 
 
-def _stem(name: str) -> str:
-    """``name`` without its ending (``.mkv``): a dot, then one to five letters or digits."""
+def _same(value: str) -> str:
+    """``value`` as two names are compared: in one Unicode form, ignoring case."""
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def _stem(name: str, container: object = None) -> str:
+    """``name`` without its ending (``.mkv``) when that is a video ending, or ``container``."""
     stem, dot, ending = name.rpartition(".")
-    return stem if dot and stem and 1 <= len(ending) <= 5 and ending.isalnum() else name
+    known = ending.lower() in VIDEO_ENDINGS or (
+        isinstance(container, str) and container != "" and _same(ending) == _same(container)
+    )
+    return stem if dot and stem and known else name
 
 
 def _needle(name: str) -> str | None:
-    """The longest run of plain characters (letters, digits, space, dot, hyphen, underscore) of
-    ``name``'s stem, at least :data:`MIN_NEEDLE` long: what a search sends when the whole stem is
-    not safe to send (see :func:`_searches`). Every file with the name has this run in its path."""
-    runs = [run.strip() for run in _PLAIN_RUN.findall(_stem(name))]
-    best = max(runs, key=len, default="")
-    return best if len(best) >= MIN_NEEDLE else None
-
-
-def _searches(name: str) -> list[str]:
-    """The texts to search for, in order, until one finds a file: the whole stem, which is the most
-    exact, as Tdarr's clients describe the search (a substring of the path). Its documentation
-    does not say whether the text is a plain substring or a pattern, so when the stem holds a
-    character a pattern would read as more (a bracket, a parenthesis), the longest plain run of
-    it follows as a second search, for a Tdarr that reads patterns."""
-    stem = _stem(name).strip()
-    searches = [stem]
-    plain = _needle(name)
-    if _PATTERN_CHARS.search(stem) and plain is not None and plain != stem:
-        searches.append(plain)
-    return searches
+    """What a search for ``name`` sends: the longest run of ASCII characters in its stem that
+    JSON does not escape, with at least :data:`MIN_NEEDLE` characters, of which at least
+    :data:`MIN_NEEDLE_CHARACTERS` are letters or digits. Tdarr matches the text, as a whole and
+    ignoring case, anywhere in a record's JSON, so every file with the name has this run in its
+    record, whichever form its name is stored in. None when no run is long enough."""
+    best = max(_PLAIN_RUN.findall(_stem(name)), key=len, default="")
+    letters = sum(1 for c in best if c.isalnum())
+    return best if len(best) >= MIN_NEEDLE and letters >= MIN_NEEDLE_CHARACTERS else None
 
 
 class FileInput(InstanceInput):
@@ -2951,10 +2979,12 @@ class FileInput(InstanceInput):
                 "file_name is a name alone, with no folder and no control character: "
                 "give a full path as file_path"
             )
-        if len(_stem(value).strip()) < MIN_NEEDLE:
+        if _needle(value) is None:
             raise ValueError(
-                f"file_name needs at least {MIN_NEEDLE} characters before its ending: "
-                "a shorter name matches too many files"
+                "MCParr cannot search for this name: it has too few plain ASCII characters "
+                f"(at least {MIN_NEEDLE} in a row, {MIN_NEEDLE_CHARACTERS} of them letters or "
+                "digits, with no double quote or backslash) to ask Tdarr with. "
+                "Give the full path as file_path"
             )
         return value
 
@@ -2991,6 +3021,11 @@ class TdarrFile(ToolOutput):
     match_total: int | None = Field(
         default=None, description="With file_name: how many files matched"
     )
+    other_endings: int | None = Field(
+        default=None,
+        description="With file_name, when the name matched itself: how many other files have the "
+        "same name with another ending (a transcode can change it); not listed",
+    )
     matches: list[FileMatch] = Field(
         default_factory=list,
         description="With file_name, when several files match: up to ten of them. None is "
@@ -3026,6 +3061,8 @@ class TdarrFile(ToolOutput):
                 f"{self.instance}: {self.match_total} files match that name"
                 f" ({self.matched_by}); none is chosen:"
             ]
+            if self.other_endings:
+                lines.append(f"{self.other_endings} more have the name with another ending")
             lines.extend(
                 f"{m.file}, library {m.library or m.library_id or 'unknown'}, "
                 f"health check {m.health_check or 'unknown'}, "
@@ -3045,6 +3082,8 @@ class TdarrFile(ToolOutput):
             parts.append(f"{self.frames} frames decoded")
         if self.check_held_up:
             parts.append("check held up (too many packets buffered)")
+        if self.other_endings:
+            parts.append(f"{self.other_endings} more with the name and another ending")
         return ", ".join(parts)
 
 
@@ -3054,12 +3093,14 @@ def _no_file(
     matched_by: str | None = None,
     total: int | None = None,
     matches: list[FileMatch] | None = None,
+    other_endings: int | None = None,
 ) -> TdarrFile:
     return TdarrFile(
         instance=instance,
         found=False,
         matched_by=matched_by,
         match_total=total,
+        other_endings=other_endings,
         matches=matches or [],
         file=None,
         library_id=None,
@@ -3090,24 +3131,29 @@ def _records(content: bytes) -> list[dict[str, Any]]:
     return [record for record in answer if isinstance(record, dict)]
 
 
-def _named(records: list[dict[str, Any]], name: str) -> tuple[list[dict[str, Any]], str]:
-    """The records whose file has ``name`` as its last part (compared as text, ignoring case), or,
-    when none does, those whose last part has the same stem (``.avi`` and ``.mkv``), with how
-    they matched. The search sends a part of the name, so records of other names come back and
-    are dropped here."""
+def _named(records: list[dict[str, Any]], name: str) -> tuple[list[dict[str, Any]], str, int]:
+    """The records whose file has ``name`` as its last part (in one Unicode form, ignoring case),
+    or, when none does, those whose last part has the same stem (``.avi`` and ``.mkv``), with how
+    they matched, and, for an exact match, how many other files have the name with another
+    ending. The search sends a part of the name, so records of other names come back and are
+    dropped here; a record that comes twice is one."""
     exact: list[dict[str, Any]] = []
-    stem: list[dict[str, Any]] = []
-    wanted, wanted_stem = name.casefold(), _stem(name).casefold()
+    other: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    wanted, wanted_stem = _same(name), _same(_stem(name))
     for record in records:
         path = _file_path(record.get("_id"))
-        if path is None:
+        if path is None or path in seen:
             continue
-        last = _last_part(path).casefold()
-        if last == wanted:
+        seen.add(path)
+        last = _last_part(path)
+        if _same(last) == wanted:
             exact.append(record)
-        elif _stem(last) == wanted_stem:
-            stem.append(record)
-    return (exact, "name") if exact else (stem, "name without its ending")
+        elif _same(_stem(last, record.get("container"))) == wanted_stem:
+            other.append(record)
+    if exact:
+        return exact, "name", len(other)
+    return other, "name without its ending", 0
 
 
 def _match(record: Mapping[str, Any], names: Mapping[str, str | None]) -> FileMatch:
@@ -3127,39 +3173,41 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
     client = context.client(instance)
     matched_by: str | None = None
     total: int | None = None
+    other_endings = 0
     try:
         names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
         path = arguments.file_path
         if arguments.file_name is not None:
-            matching: list[dict[str, Any]] = []
-            searches = _searches(arguments.file_name)
-            for tried, needle in enumerate(searches, 1):
-                try:
-                    found = await client.send("search", body={"data.string": needle})
-                except ResponseTooLarge:
-                    raise BadArguments(
-                        "file_name: too many files hold those words for one answer; "
-                        "give more of the name, or the full path as file_path"
-                    ) from None
-                except ServiceError as error:
-                    # A pattern that is not valid is refused as a bad request: try the plain run.
-                    if tried < len(searches) and _about_the_file(error):
-                        continue
-                    raise
-                try:
-                    matching, matched_by = _named(_records(found.content), arguments.file_name)
-                except _NotARecord:
-                    raise UnexpectedAnswer(
-                        f"{instance}: Tdarr's answer is not a list of files"
-                    ) from None
-                if matching:
-                    break
+            needle = _needle(arguments.file_name)
+            if needle is None:
+                raise BadArguments("file_name: too few plain characters to search for")
+            try:
+                found = await client.send("search", body={"data.string": needle})
+            except ResponseTooLarge:
+                raise BadArguments(
+                    "file_name: too many files hold those words for one answer; "
+                    "give the full path as file_path"
+                ) from None
+            try:
+                matching, matched_by, other_endings = _named(
+                    _records(found.content), arguments.file_name
+                )
+            except _NotARecord:
+                raise UnexpectedAnswer(
+                    f"{instance}: Tdarr's answer is not a list of files"
+                ) from None
             total = len(matching)
             if total == 0:
                 return _no_file(instance, total=0)
             if total > 1:
                 shown = [_match(record, names) for record in matching[:MAX_MATCHES]]
-                return _no_file(instance, matched_by=matched_by, total=total, matches=shown)
+                return _no_file(
+                    instance,
+                    matched_by=matched_by,
+                    total=total,
+                    matches=shown,
+                    other_endings=other_endings or None,
+                )
             path = _file_path(matching[0].get("_id"))
             if path is None:
                 raise UnexpectedAnswer(f"{instance}: Tdarr's answer is not a list of files")
@@ -3194,6 +3242,7 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
         found=True,
         matched_by=matched_by,
         match_total=total,
+        other_endings=other_endings or None,
         file=text(KIND, "file", _stored_name(row.get("file"))),
         library_id=library_id,
         library=names.get(library_id) if library_id is not None else None,

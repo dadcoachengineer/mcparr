@@ -44,6 +44,7 @@ from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kometa import KOMETA
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.npm import NPM
 from mcparr.kinds.openaudible import OPENAUDIBLE
@@ -80,6 +81,11 @@ def _sonarr(text: str) -> Mapping[str, Answer]:
 
 def _radarr(text: str) -> Mapping[str, Answer]:
     return _sonarr(text)
+
+
+def _lidarr(text: str) -> Mapping[str, Answer]:
+    record = {"title": text, "status": "downloading", "protocol": "torrent"}
+    return {"/api/v1/queue": {"page": 1, "pageSize": 10, "totalRecords": 1, "records": [record]}}
 
 
 def _prowlarr(text: str) -> Mapping[str, Answer]:
@@ -303,6 +309,7 @@ def _file_case(
 CASES: tuple[Case, ...] = (
     Case(SONARR, "sonarr_queue", {}, _sonarr),
     Case(RADARR, "radarr_queue", {}, _radarr),
+    Case(LIDARR, "lidarr_queue", {}, _lidarr),
     Case(PROWLARR, "prowlarr_indexers", {}, _prowlarr),
     Case(BAZARR, "bazarr_status", {}, _bazarr),
     _file_case(
