@@ -105,7 +105,7 @@ heading to the next, as the notes of that version's GitHub Release.
   the shared masker, `[REDACTED-IP-1]` in one result and in another is the same address, and
   `[REDACTED-IP-2]` another, so an assistant can tell that two services name one machine without
   seeing it. It can also tell in which order values were first seen, and how many there were. The
-  numbers go on where they were after a restart, so a number is never given to a second value: the
+  numbers go on where they were after a restart, so a number is not given to a second value by one server: the
   database keeps the highest number of each kind, never a value. A reload, even while a slow call is running, never gives a number twice. Stdio, the log, Activity and the
   log export keep `[REDACTED-IP]`. At most 16 values of a kind are numbered in one call. If the
   numbering fails, the call answers without numbers and logs one warning. Text from a service
