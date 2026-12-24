@@ -230,6 +230,13 @@ with one capital and two small letters or more and at most 15 letters, is read a
 20,000 random mixed-letter keys read as one). A run of 16 or more capitals is never read as a word.
 A lower-case word with few vowels may be hidden.
 
+**A release's name in autobrr's errors.** An error of a failed push repeats the release's name, and
+`autobrr_releases` returns that name in its `name` field. The name is shown in the error as the
+field shows it, where it stands as written. A value that MCParr stores (a key, an IRC nick, a user
+name) in the name is hidden, and so is a host or key that stands beside it. A host name written
+inside a longer name that MCParr does not store is shown, as the field shows it. A name that is a
+host name from end to end (`Some.Show.WEB`, letters and dots alone) reads `[REDACTED-HOST]`.
+
 ## What your assistant sees
 
 The **Tools and Masking** page has one setting for each app and each kind of value that its answers

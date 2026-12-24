@@ -286,7 +286,9 @@ Each must be proven by a test.
   an address, host name, email, user name, tracker name or person's name reads `[REDACTED-IP-1]`,
   `[REDACTED-HOST-1]`, `[REDACTED-EMAIL-1]`, `[REDACTED-USER-1]`, `[REDACTED-TRACKER-1]` or
   `[REDACTED-NAME-1]`: one number for each value, the same in the structured
-  data, the text and every call until MCParr restarts. A client cannot read the value from its
+  data, the text and every call until MCParr restarts. In autobrr's errors, only the host of a
+  link (right after `http://` or `https://`) has a number: any other run that autobrr hides as a
+  host name reads `[REDACTED-HOST]`. A client cannot read the value from its
   marker. It can learn that two markers are one value, in which order values were first seen in the
   process, and how many distinct values the process has met. It can also test a guess: a value it
   puts in a tool argument that comes back in a masked text (a container's name for
