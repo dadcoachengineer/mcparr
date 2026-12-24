@@ -66,6 +66,8 @@ The interface is a React and TypeScript (strict) app in `ui/`, built with Vite i
 it with hot reload and sends `/api` to a server on port 9797. Start that server with
 `MCPARR_ALLOWED_ORIGINS=http://localhost:5173`, so the dev page passes the Origin allowlist.
 
+`scripts/gate.sh` runs all of the above, as CI does (see [Scripts for contributors](#scripts-for-contributors)).
+
 `uv run pytest` runs the whole suite in one process. CI runs it in two parts: `uv run pytest -n 4
 -m "not timing"` in four processes, so a test must not share a port, a file, an environment variable
 or a module's state with another, and then `uv run pytest -m timing --no-cov` in one. A test that
@@ -76,6 +78,35 @@ code, so what it proves needs a test of its own as well.
 Every behaviour has a test that checks the behaviour, not the implementation, and coverage stays at
 or above the floor in `pyproject.toml`. Each of the PRD's hard rules (R1 to R7) has a test that
 proves it; a change that weakens one is a change to the PRD, made on purpose.
+
+## Scripts for contributors
+
+Four scripts in `scripts/`, in the order you need them. None calls a live service, and none commits
+or pushes.
+
+1. **`scripts/sync_counts.py`** sets the number of apps and tools that `README.md` and
+   `site/index.html` state, from the registry. Run `uv run python scripts/sync_counts.py` after you
+   add an app or a tool. With `--check` it changes nothing and exits 1 if a count is wrong, which
+   is what `tests/test_docs_counts.py` checks, from the same list of places.
+2. **`scripts/gate.sh`** is the whole check before a pull request is ready, the steps CI runs:
+   lint, format, types, hygiene, the tests with the coverage floor, then the timing tests alone.
+   Run it from any folder of the repository. `-j N` sets the processes of the parallel test run
+   (default 4), and `--ui` adds the build and the browser tests of `ui/`, which use port 9799, so
+   run one at a time. The whole output goes to `gate-logs/` (not committed), the messages of a
+   failure are printed, and the last line is `GATE OK <commit>` (with `+changes` if the tree is not
+   committed) or `GATE FAILED`, with exit code 1. A test fails when CI runs a step the gate lacks.
+3. **`scripts/settle_merge.py`** helps when merging `main` into your branch stops with conflicts.
+   Run it during the merge. It settles only what is certain in Markdown files: both sides added
+   `CHANGELOG.md` entries, list items or table rows, each side changed a different table row, a
+   reworded entry that the other side moved, and exactly one `## Unreleased` heading. It prints
+   `settled` or `left` for each file, writes a file only when all of it is settled, never takes one
+   side silently and never stages or commits. `--dry-run` shows what it would do. Plain conflict
+   markers work too: it reads the base from git's index. Settle what it leaves by hand, and read
+   `git diff` before you `git add`.
+4. **`scripts/compare_changes.py OLD_BASE OLD_HEAD NEW_BASE NEW_HEAD`** is for a reviewer. After
+   the author merged a newer base, it compares what the branch itself changes before and after,
+   file by file, and prints `SAME`, or the lines that are in only one of the two (exit 1). It does
+   not replace reading the merge.
 
 ## Pull requests
 
