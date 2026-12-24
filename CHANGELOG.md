@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A name from one answer works in the next tool
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
+  `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
+  handed to them. For every tool, in each argument that is free text, whole fence marks are now
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, where the arguments are validated. An argument
+  with a fixed set of values is left as it came, one with a pattern only if the pattern takes both
+  forms, and lengths are checked on the result. Activity still shows the argument as the client
+  sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
+  line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
+  you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
 - **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
   and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
   sends only these reads with the API key in the request body, and no link, key or password of a

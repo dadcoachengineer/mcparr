@@ -318,6 +318,13 @@ Each must be proven by a test.
 - R5. **Untrusted text is data.** Every free-text value from a service (titles, release names, torrent
   names, announces, log lines) is fenced as `<<untrusted:SERVICE.FIELD>>…<</>>`, its own angle brackets
   escaped, control, zero-width and bidi characters stripped, and its length capped.
+  A name the assistant takes from an answer and hands to the next tool (#505) has its whole fences
+  removed and `&amp;`, `&lt;` and `&gt;` undone once, in every argument that is free text, where the
+  arguments are validated; an argument with a fixed set of values or a pattern is never loosened by
+  it, and lengths are checked on the result. What the fence cannot give back stays as it is: a cut
+  text keeps its truncation marker, removed characters and line breaks are not restored, and a
+  masked word such as `[REDACTED-HOST-1]` is never unmasked. Someone who types `&amp;` meaning those
+  five characters searches for `&` (type `&amp;amp;` for them); the tools only read.
 - R6. **Fail closed.** An unknown tool name in the allowlist, an unknown config key or an unreadable
   credential file stops startup with a clear message.
 - R7. **The assistant cannot reconfigure MCParr.** No MCP tool reads or changes the configuration, a

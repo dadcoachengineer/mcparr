@@ -67,6 +67,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
+from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
@@ -1464,7 +1465,11 @@ class McpService:
         try:
             # Arguments arrive as JSON, so they are validated as JSON: strict types, and
             # enumerations from their values.
-            parsed = spec.input_model.model_validate_json(json.dumps(arguments))
+            # A name from an earlier answer is unfenced first, for every tool and only in a
+            # free-text argument (#505); the checks of lengths and patterns see the result.
+            parsed = spec.input_model.model_validate_json(
+                json.dumps(unfence_arguments(spec.input_model, arguments))
+            )
         except ValidationError as error:
             invalid = f"{spec.name}: {_validation_message(error, self._held)}"
             result = _error_result(invalid, self._held, spec.service, tool=spec.name)
