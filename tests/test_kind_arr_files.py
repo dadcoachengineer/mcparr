@@ -150,6 +150,9 @@ SERIES: dict[str, Any] = {
 }
 
 
+NO_QUEUE = {"totalRecords": 0, "records": []}
+
+
 def episode(number: int, **fields: Any) -> dict[str, Any]:
     has_file = number != 6
     return {
@@ -191,9 +194,18 @@ def season_answer(numbers: list[int]) -> Any:
 
 
 async def test_an_episode_gives_its_id_number_file_and_tvdb_id() -> None:
-    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": [episode(5), episode(6)]}
+    answers_ = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(5), episode(6)],
+        "/api/v3/queue": NO_QUEUE,
+    }
     output, context = await call(SONARR, "sonarr_item", answers_, {"id": 7, "episodes": True})
-    assert [r.url.path for r in context.sent] == ["/api/v3/series/7", "/api/v3/episode"]
+    # Episode 6 has no file, so the series' queue is read once more (#531).
+    assert [r.url.path for r in context.sent] == [
+        "/api/v3/series/7",
+        "/api/v3/episode",
+        "/api/v3/queue",
+    ]
     # One request for the season, the newest (2), with the pinned flag and no other parameter.
     assert dict(context.sent[1].url.params) == {
         "seriesId": "7",
@@ -324,7 +336,7 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
         )
         for n in range(1, 1001)
     ]
-    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many}
+    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many, "/api/v3/queue": NO_QUEUE}
     output, _ = await call(
         SONARR, "sonarr_item", answers_, {"id": 7, "episodes": True, "limit": 100}
     )
@@ -339,7 +351,7 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
     output, _ = await call(
         SONARR,
         "sonarr_item",
-        {"/api/v3/series/7": SERIES, "/api/v3/episode": plain},
+        {"/api/v3/series/7": SERIES, "/api/v3/episode": plain, "/api/v3/queue": NO_QUEUE},
         {"id": 7, "episodes": True},
     )
     dump = output.model_dump(mode="json")["season_episodes"]
@@ -494,7 +506,7 @@ def test_no_other_tdarr_search_or_file_request_is_allowed(method: str, path: str
 
 
 def test_each_tool_names_only_the_requests_it_sends() -> None:
-    assert set(tool(SONARR, "sonarr_item").requests) == {"library", "series", "episodes"}
+    assert set(tool(SONARR, "sonarr_item").requests) == {"library", "series", "episodes", "queue"}
     assert set(tool(RADARR, "radarr_item").requests) == {"library", "movie"}
     assert set(tool(TDARR, "tdarr_file").requests) == {"libraries", "file", "search"}
 

@@ -1,0 +1,393 @@
+"""Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr (#531).
+
+The reason is the one named text of a history record's ``data``; the rest of ``data`` can hold a
+download link with a key and is never returned. A queue is asked for one series, movie or artist
+with the app's own parameter where it has one, and filtered here as well.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from kind_harness import call, dumped, tool
+from pydantic import ValidationError
+
+from mcparr import download_code
+from mcparr.kinds.lidarr import LIDARR
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.sonarr import SONARR
+
+pytestmark = pytest.mark.anyio
+
+KEY = "fake-api-key-9999"
+LINK = f"https://indexer.example.com/api?apikey={KEY}"
+ID = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+
+
+def fenced(kind: str, field: str, value: str) -> str:
+    return f"<<untrusted:{kind}.{field}>>{value}<</>>"
+
+
+def record(event: str, data: object, **fields: Any) -> dict[str, Any]:
+    return {
+        "date": "2026-12-16T07:00:00Z",
+        "eventType": event,
+        "sourceTitle": "Example.Release.1080p",
+        "downloadId": ID,
+        "quality": {"quality": {"name": "WEBDL-1080p"}},
+        "data": data,
+        **fields,
+    }
+
+
+def history(records: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"totalRecords": len(records), "records": records}
+
+
+# --- the reason of a history event -------------------------------------------------------------
+
+
+async def test_a_failed_download_gives_its_message_and_nothing_else_of_its_data() -> None:
+    rows = [
+        record(
+            "downloadFailed",
+            {"message": "Manually marked as failed", "downloadUrl": LINK, "indexer": "Example"},
+            seriesId=7,
+            episodeId=70,
+        )
+    ]
+    output, _ = await call(SONARR, "sonarr_history", {"/api/v3/history": history(rows)})
+    [event] = output.model_dump()["items"]
+    assert event["reason"] == fenced("sonarr", "history.reason", "Manually marked as failed")
+    body = dumped(output)
+    for leaked in (KEY, "indexer.example.com", 'Example"', ID):
+        assert leaked not in body
+    assert "reason" in output.model_dump()["items"][0]
+
+
+@pytest.mark.parametrize(
+    ("key", "event"),
+    [("Message", "downloadFailed"), ("message", "downloadIgnored"), ("MESSAGE", "downloadFailed")],
+)
+async def test_the_key_is_found_in_any_case_and_an_ignored_download_has_one(
+    key: str, event: str
+) -> None:
+    rows = [record(event, {key: "Release is blocked", "other": "x"})]
+    output, _ = await call(RADARR, "radarr_history", {"/api/v3/history": history(rows)})
+    [item] = output.model_dump()["items"]
+    assert item["reason"] == fenced("radarr", "history.reason", "Release is blocked")
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "path", "event"),
+    [
+        (SONARR, "sonarr_history", "/api/v3/history", "episodeFileDeleted"),
+        (RADARR, "radarr_history", "/api/v3/history", "movieFileDeleted"),
+        (LIDARR, "lidarr_history", "/api/v1/history", "trackFileDeleted"),
+    ],
+)
+async def test_a_deleted_file_gives_the_reason_it_was_deleted(
+    kind: Any, name: str, path: str, event: str
+) -> None:
+    rows = [record(event, {"reason": "Upgrade", "message": "not for this event"})]
+    output, _ = await call(kind, name, {path: history(rows)})
+    [item] = output.model_dump()["items"]
+    assert item["reason"] == fenced(name.split("_")[0], "history.reason", "Upgrade")
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "path"),
+    [
+        (SONARR, "sonarr_history", "/api/v3/history"),
+        (RADARR, "radarr_history", "/api/v3/history"),
+        (LIDARR, "lidarr_history", "/api/v1/history"),
+    ],
+)
+async def test_an_event_without_a_reason_has_no_field_and_old_answers_are_as_before(
+    kind: Any, name: str, path: str
+) -> None:
+    rows = [
+        record("grabbed", {"message": "a grab has no reason", "downloadUrl": LINK}),
+        record("downloadFailed", None),
+        record("downloadFailed", ["message"]),
+        record("downloadFailed", {"other": "x"}),
+        record("downloadFailed", {"message": 5}),
+        record("downloadFailed", {"message": ""}),
+    ]
+    output, _ = await call(kind, name, {path: history(rows)})
+    for item in output.model_dump()["items"]:
+        assert "reason" not in item
+    assert "reason" not in dumped(output)
+    assert KEY not in dumped(output)
+
+
+async def test_a_long_reason_is_cut_and_a_held_value_or_the_download_id_in_it_is_hidden() -> None:
+    long = "Failed. " + "x" * 2000
+    rows = [
+        record("downloadFailed", {"message": long}),
+        record("downloadFailed", {"message": f"Client said {ID.lower()} was removed"}),
+    ]
+    output, _ = await call(SONARR, "sonarr_history", {"/api/v3/history": history(rows)})
+    first, second = output.model_dump()["items"]
+    assert 100 < len(first["reason"]) < 700
+    assert ID.lower() not in second["reason"]
+    assert download_code.code(ID) in second["reason"]
+
+
+async def test_the_reason_leads_the_description_of_each_history() -> None:
+    for kind, name in ((SONARR, "sonarr_history"), (RADARR, "radarr_history")):
+        assert "`reason`" in tool(kind, name).description
+    assert "`reason`" in tool(LIDARR, "lidarr_history").description
+
+
+# --- one title's downloads -----------------------------------------------------------------------
+
+
+def sonarr_row(series: int, episode: int, season: int = 1, **fields: Any) -> dict[str, Any]:
+    return {
+        "title": f"Show.{series}.S{season:02d}E{episode:02d}",
+        "seriesId": series,
+        "episodeId": episode,
+        "seasonNumber": season,
+        "status": "downloading",
+        "trackedDownloadStatus": "warning",
+        "trackedDownloadState": "downloading",
+        "downloadId": f"{series:02d}{episode:02d}" + "AB" * 18,
+        "errorMessage": "stalled",
+        **fields,
+    }
+
+
+def queue(rows: list[dict[str, Any]], total: int | None = None) -> dict[str, Any]:
+    return {"totalRecords": len(rows) if total is None else total, "records": rows}
+
+
+async def test_sonarr_asks_for_one_series_and_counts_only_its_rows() -> None:
+    rows = [sonarr_row(7, 1), sonarr_row(7, 2, season=2), sonarr_row(8, 3)]
+    output, context = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": queue(rows)}, {"series_id": 7}
+    )
+    [sent] = context.sent
+    assert sent.url.params["seriesIds"] == "7"
+    data = output.model_dump()
+    # An app that ignored the parameter sent all three: the third is dropped here.
+    assert [i["episode_id"] for i in data["items"]] == [1, 2]
+    assert (data["total"], data["returned"], data["truncated"]) == (2, 2, False)
+    assert (data["known_total"], data["unknown_total"]) == (2, 0)
+    assert "note" not in data
+
+
+async def test_sonarr_asks_for_one_episode_or_one_season() -> None:
+    rows = [sonarr_row(7, 1), sonarr_row(7, 2, season=2), sonarr_row(7, 3, season=2)]
+    answers = {"/api/v3/queue": queue(rows)}
+    one, _ = await call(SONARR, "sonarr_queue", answers, {"episode_id": 3})
+    assert [i["episode_id"] for i in one.model_dump()["items"]] == [3]
+    season, context = await call(SONARR, "sonarr_queue", answers, {"series_id": 7, "season": 2})
+    assert [i["episode_id"] for i in season.model_dump()["items"]] == [2, 3]
+    assert season.model_dump()["total"] == 2
+    assert dict(context.sent[0].url.params)["seriesIds"] == "7"
+    nested = sonarr_row(7, 9)
+    del nested["seasonNumber"]
+    nested["episode"] = {"seasonNumber": 4}
+    found, _ = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": queue([nested])}, {"series_id": 7, "season": 4}
+    )
+    assert found.model_dump()["total"] == 1
+    none, _ = await call(
+        SONARR, "sonarr_queue", {"/api/v3/queue": queue(rows)}, {"series_id": 7, "season": 9}
+    )
+    assert (none.model_dump()["total"], none.model_dump()["items"]) == (0, [])
+
+
+async def test_a_season_needs_its_series_and_the_ids_have_limits() -> None:
+    model = tool(SONARR, "sonarr_queue").input_model
+    with pytest.raises(ValidationError, match="series_id"):
+        model.model_validate_json('{"season": 2}')
+    for bad in ('{"series_id": 0}', '{"series_id": 2147483648}', '{"episode_id": 0}'):
+        with pytest.raises(ValidationError):
+            model.model_validate_json(bad)
+    for name in ("series_id", "episode_id", "season"):
+        schema = model.model_json_schema()["properties"][name]
+        assert "description" in schema
+
+
+async def test_the_queue_without_a_filter_is_as_before() -> None:
+    rows = [sonarr_row(7, 1), sonarr_row(8, 3)]
+    output, context = await call(SONARR, "sonarr_queue", {"/api/v3/queue": queue(rows)})
+    assert "seriesIds" not in context.sent[0].url.params
+    data = output.model_dump()
+    assert (data["total"], data["returned"]) == (2, 2)
+    assert "note" not in data
+
+
+async def test_a_big_queue_and_a_filter_the_app_lacks_says_it_may_have_missed_rows() -> None:
+    rows = [sonarr_row(7, n) for n in range(1, 4)]
+    answers = {"/api/v3/queue": queue(rows, total=900)}
+    output, _ = await call(SONARR, "sonarr_queue", answers, {"series_id": 7, "episode_id": 2})
+    data = output.model_dump()
+    assert (data["total"], data["returned"], data["truncated"]) == (1, 1, True)
+    assert (data["known_total"], data["unknown_total"]) == (None, None)
+    assert "only the first 500 rows were searched" in data["note"]
+    assert data["note"] in output.text()
+    # An older app that ignored the series parameter sent the first 500 of everything.
+    mixed = {"/api/v3/queue": queue([sonarr_row(7, 1), sonarr_row(8, 2)], total=900)}
+    older, _ = await call(SONARR, "sonarr_queue", mixed, {"series_id": 7})
+    assert older.model_dump()["total"] == 1
+    assert "note" in older.model_dump()
+    # An app that filtered by series itself says how many: its count stands.
+    own, _ = await call(SONARR, "sonarr_queue", answers, {"series_id": 7})
+    assert own.model_dump()["total"] == 900
+    assert "note" not in own.model_dump()
+
+
+def radarr_row(movie: int, **fields: Any) -> dict[str, Any]:
+    return {
+        "title": f"Movie.{movie}",
+        "movieId": movie,
+        "status": "downloading",
+        "downloadId": f"{movie:02d}" + "CD" * 19,
+        **fields,
+    }
+
+
+async def test_radarr_asks_for_one_movie() -> None:
+    rows = [radarr_row(3), radarr_row(4)]
+    output, context = await call(
+        RADARR, "radarr_queue", {"/api/v3/queue": queue(rows)}, {"movie_id": 3}
+    )
+    assert context.sent[0].url.params["movieIds"] == "3"
+    data = output.model_dump()
+    assert [i["movie_id"] for i in data["items"]] == [3]
+    assert data["total"] == 1
+    with pytest.raises(ValidationError):
+        tool(RADARR, "radarr_queue").input_model.model_validate_json('{"movie_id": 0}')
+
+
+def lidarr_row(artist: int, album: int, **fields: Any) -> dict[str, Any]:
+    return {
+        "title": f"Artist.{artist}.Album.{album}",
+        "artistId": artist,
+        "albumId": album,
+        "status": "downloading",
+        "downloadId": f"{artist:02d}{album:02d}" + "EF" * 18,
+        "artist": {"artistName": f"Artist {artist}"},
+        "album": {"id": album, "title": f"Album {album}"},
+        **fields,
+    }
+
+
+async def test_lidarr_asks_for_one_artist_or_one_album() -> None:
+    rows = [lidarr_row(1, 10), lidarr_row(1, 11), lidarr_row(2, 20)]
+    answers = {"/api/v1/queue": queue(rows)}
+    artist, context = await call(LIDARR, "lidarr_queue", answers, {"artist_id": 1})
+    assert context.sent[0].url.params["artistIds"] == "1"
+    assert [i["item"]["album_id"] for i in artist.model_dump()["items"]] == [10, 11]
+    album, context = await call(LIDARR, "lidarr_queue", answers, {"album_id": 11})
+    assert "artistIds" not in context.sent[0].url.params
+    assert [i["item"]["album_id"] for i in album.model_dump()["items"]] == [11]
+    assert album.model_dump()["total"] == 1
+    both, _ = await call(LIDARR, "lidarr_queue", answers, {"artist_id": 2, "album_id": 11})
+    assert both.model_dump()["items"] == []
+    bare = lidarr_row(1, 12)
+    del bare["albumId"]
+    found, _ = await call(
+        LIDARR, "lidarr_queue", {"/api/v1/queue": queue([bare])}, {"album_id": 12}
+    )
+    assert found.model_dump()["total"] == 1
+
+
+async def test_lidarr_album_filter_on_a_big_queue_says_it_may_have_missed_rows() -> None:
+    answers = {"/api/v1/queue": queue([lidarr_row(1, 10), lidarr_row(1, 11)], total=700)}
+    output, _ = await call(LIDARR, "lidarr_queue", answers, {"album_id": 10})
+    assert output.model_dump()["total"] == 1
+    assert "Lidarr" in output.model_dump()["note"]
+    own, _ = await call(LIDARR, "lidarr_queue", answers, {"artist_id": 1})
+    assert own.model_dump()["total"] == 700
+    assert "note" not in own.model_dump()
+
+
+async def test_the_queue_descriptions_lead_to_one_title_and_to_the_client() -> None:
+    for kind, name, words in (
+        (SONARR, "sonarr_queue", ("series_id", "episode_id")),
+        (RADARR, "radarr_queue", ("movie_id",)),
+        (LIDARR, "lidarr_queue", ("artist_id", "album_id")),
+    ):
+        description = tool(kind, name).description
+        for word in words:
+            assert f"`{word}`" in description
+        assert "download client's tool" in description
+    assert "sonarr_queue" in tool(SONARR, "sonarr_missing").description
+    assert "radarr_queue" in tool(RADARR, "radarr_missing").description
+    assert "lidarr_queue" in tool(LIDARR, "lidarr_missing").description
+    assert "sonarr_queue" in tool(SONARR, "sonarr_item").description
+
+
+# --- an episode with no file, and what is downloading for it ---
+
+
+SERIES = {"id": 7, "title": "Example Show", "seasons": [{"seasonNumber": 1}]}
+
+
+def episode(number: int, has_file: bool) -> dict[str, Any]:
+    return {
+        "id": 700 + number,
+        "seriesId": 7,
+        "seasonNumber": 1,
+        "episodeNumber": number,
+        "title": f"Episode {number}",
+        "monitored": True,
+        "hasFile": has_file,
+    }
+
+
+async def test_a_stuck_episode_gives_its_queue_state_and_code_for_one_more_read() -> None:
+    queued = sonarr_row(7, 702)
+    queued["errorMessage"] = f"Stalled, see {LINK}"
+    answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(1, True), episode(2, False), episode(3, False)],
+        "/api/v3/queue": queue([queued, sonarr_row(7, 702), sonarr_row(8, 703)]),
+    }
+    output, context = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    assert [r.url.path for r in context.sent] == [
+        "/api/v3/series/7",
+        "/api/v3/episode",
+        "/api/v3/queue",
+    ]
+    assert dict(context.sent[2].url.params) == {
+        "page": "1",
+        "pageSize": "500",
+        "includeSeries": "true",
+        "includeEpisode": "true",
+        "seriesIds": "7",
+    }
+    one, two, three = output.model_dump()["season_episodes"]["items"]
+    assert "download" not in one
+    assert two["download"] == download_code.code(queued["downloadId"])
+    assert (two["queue_state"], two["queue_status"]) == ("downloading", "warning")
+    assert two["queue_error"].startswith("<<untrusted:sonarr.queue.error>>Stalled")
+    assert KEY not in dumped(output)
+    # Episode 3 is queued under another series' row only: nothing is claimed for it.
+    assert "download" not in three
+    assert queued["downloadId"] not in dumped(output)
+
+
+async def test_a_season_whose_episodes_all_have_files_reads_no_queue() -> None:
+    answers = {"/api/v3/series/7": SERIES, "/api/v3/episode": [episode(1, True), episode(2, True)]}
+    output, context = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    assert [r.url.path for r in context.sent] == ["/api/v3/series/7", "/api/v3/episode"]
+    assert "queue" not in dumped(output)
+
+
+async def test_an_episode_nobody_queued_has_no_queue_fields() -> None:
+    answers = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(2, False)],
+        "/api/v3/queue": queue([]),
+    }
+    output, _ = await call(SONARR, "sonarr_item", answers, {"id": 7, "episodes": True})
+    [only] = output.model_dump()["season_episodes"]["items"]
+    assert not {"download", "queue_state", "queue_status", "queue_error"} & set(only)
+    assert json.loads(dumped(output))

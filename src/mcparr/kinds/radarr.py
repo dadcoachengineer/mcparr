@@ -17,7 +17,7 @@ URL, which may carry an indexer key or a passkey.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
@@ -47,6 +47,8 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    PARTIAL_NOTE,
+    REASON_DESCRIPTION,
     OffsetInput,
     SinceInput,
     Status,
@@ -56,12 +58,14 @@ from mcparr.kinds.servarr import (
     headers,
     history_window,
     moment,
+    narrow_queue,
     probe,
     quality,
     read_status,
     read_storage,
     read_warnings,
     read_window,
+    reason,
     records_sorted,
     schema,
     shown_range,
@@ -99,7 +103,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeMovie": "true"},
-            free_query=frozenset({"pageSize", "includeUnknownMovieItems"}),
+            free_query=frozenset({"pageSize", "includeUnknownMovieItems", "movieIds"}),
         ),
         RequestRule(
             "history",
@@ -166,6 +170,12 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 # --- radarr_queue ---------------------------------------------------------------------------------
 
 
+class QueueInput(PagedInput):
+    movie_id: MovieId | None = Field(
+        default=None, description="Only downloads of this movie, by Radarr's movie id"
+    )
+
+
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
@@ -193,6 +203,7 @@ class Queue(Paged):
     known_total: int | None
     unknown_total: int | None
     items: list[QueueItem]
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
@@ -203,6 +214,8 @@ class Queue(Paged):
                 f" ({self.known_total} known to Radarr, {self.unknown_total} not recognized by it)"
             )
         lines = [head]
+        if self.note:
+            lines.append(self.note)
         for q in self.items:
             state = q.tracked_state or q.status or "?"
             what = (
@@ -220,11 +233,23 @@ def _unknown(item: Mapping[str, Any]) -> bool:
     return item.get("movieId") is None and not isinstance(item.get("movie"), dict)
 
 
-async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
+def _wanted(arguments: QueueInput) -> Callable[[Mapping[str, Any]], bool] | None:
+    wanted = arguments.movie_id
+    if wanted is None:
+        return None
+    return lambda row: whole(row.get("movieId")) == wanted
+
+
+async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
     # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
     query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "includeUnknownMovieItems": "true"}
+    if arguments.movie_id is not None:
+        # Radarr 5 and later filter by movie themselves; an older one ignores the parameter, so
+        # the rows are checked below as well.
+        query["movieIds"] = arguments.movie_id
     items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
+    items, total, partial = narrow_queue(items, total, _wanted(arguments), app_filters=True)
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
@@ -251,16 +276,17 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
-    counted = total <= len(items)
+    counted = total <= len(items) and not partial
     unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=total > len(projected) or partial,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
+        note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Radarr") if partial else None,
     )
 
 
@@ -306,6 +332,9 @@ class HistoryItem(ToolItem):
     download: str | None = Field(description=download_code.DESCRIPTION)
     movie: MovieRef
     quality: str | None
+    reason: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, description=REASON_DESCRIPTION
+    )
 
 
 class History(Paged):
@@ -377,6 +406,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             download=download_code.code(item.get("downloadId")),
             movie=_movie_ref(item.get("movie")),
             quality=quality(item.get("quality")),
+            reason=reason(KIND, item),
         )
         for item in items[: arguments.limit]
     ]
@@ -720,12 +750,14 @@ TOOLS: Final = (
             "Radarr last saw them. Downloads it does not recognize (added to the client by hand, "
             "or a release it could not match to a movie) are listed too, with `unknown` true "
             "and Radarr's messages. `known_total` and `unknown_total` say how many rows "
-            "are which (null when more than 500 are queued). `movie_id` is Radarr's id. "
-            "`download` is a code for the download: the same code means the same download in every"
-            " app that lists it, such as the torrent in a client's list."
+            "are which (null when more than 500 are queued). `movie_id` is Radarr's id, and "
+            "narrows the queue to one movie, so there is no need to read it all. `download` is a "
+            "code for the download: pass it to the download client's tool (its `download` "
+            "argument) to see why the download is slow or stuck; the same code is the same "
+            "download in every app that lists it."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=QueueInput,
         output_model=Queue,
         run=queue,
         requests=("queue",),
@@ -737,7 +769,8 @@ TOOLS: Final = (
             "Radarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
             "ISO date or time) and `movie_id` narrow it, and `offset` reads the next page. "
             "Each event has `movie_id` and `download` (a code for the download, the same in "
-            "every app that lists it). "
+            "every app that lists it). A failed or ignored download, or a deleted file, gives "
+            "`reason`: the app's own words for why, when it has them. "
             "With `since`, `total` is null while the page ends before any older row, "
             "since more may follow."
         ),
@@ -752,7 +785,9 @@ TOOLS: Final = (
         title="Radarr missing movies",
         description=(
             "Monitored movies without a file, by title. `offset` reads the next page; `movie_id` "
-            "or `title` (part of a title) keeps the movies that match."
+            "or `title` (part of a title) keeps the movies that match. For a movie that is "
+            "downloading, give its `movie_id` to radarr_queue to see the state, the error and "
+            "the `download` code."
         ),
         service=KIND,
         input_model=MissingInput,

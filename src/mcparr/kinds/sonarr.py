@@ -26,7 +26,7 @@ can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
@@ -57,6 +57,8 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import (
     MAX_OFFSET,
+    PARTIAL_NOTE,
+    REASON_DESCRIPTION,
     Offset,
     OffsetInput,
     SinceInput,
@@ -67,12 +69,14 @@ from mcparr.kinds.servarr import (
     headers,
     history_window,
     moment,
+    narrow_queue,
     probe,
     quality,
     read_status,
     read_storage,
     read_warnings,
     read_window,
+    reason,
     records_sorted,
     schema,
     shown_range,
@@ -97,6 +101,7 @@ MAX_ITEMS: Final = 10
 QUEUE_ROWS: Final = 500
 
 SeriesId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+EpisodeId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 MAX_SEASON: Final = 10_000
 EPISODE_LIMIT: Final = 100
@@ -121,7 +126,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v3/queue",
             fixed_query={**_PAGE, "includeSeries": "true", "includeEpisode": "true"},
-            free_query=frozenset({"pageSize", "includeUnknownSeriesItems"}),
+            free_query=frozenset({"pageSize", "includeUnknownSeriesItems", "seriesIds"}),
         ),
         RequestRule(
             "history",
@@ -211,6 +216,25 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 # --- sonarr_queue ---------------------------------------------------------------------------------
 
 
+class QueueInput(PagedInput):
+    series_id: SeriesId | None = Field(
+        default=None, description="Only downloads of this series, by Sonarr's series id"
+    )
+    episode_id: EpisodeId | None = Field(
+        default=None, description="Only downloads of this episode, by Sonarr's episode id"
+    )
+    season: Annotated[int, Field(ge=0, le=MAX_SEASON)] | None = Field(
+        default=None,
+        description="Only downloads of this season number (0 is specials); needs series_id",
+    )
+
+    @model_validator(mode="after")
+    def _season_of_a_series(self) -> Self:
+        if self.season is not None and self.series_id is None:
+            raise ValueError("season: give series_id too, as a season number is of one series")
+        return self
+
+
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
@@ -238,6 +262,7 @@ class Queue(Paged):
     known_total: int | None
     unknown_total: int | None
     items: list[QueueItem]
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
@@ -248,6 +273,8 @@ class Queue(Paged):
                 f" ({self.known_total} known to Sonarr, {self.unknown_total} not recognized by it)"
             )
         lines = [head]
+        if self.note:
+            lines.append(self.note)
         for q in self.items:
             state = q.tracked_state or q.status or "?"
             what = (
@@ -265,11 +292,45 @@ def _unknown(item: Mapping[str, Any]) -> bool:
     return item.get("seriesId") is None and not isinstance(item.get("series"), dict)
 
 
-async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
+def _wanted(arguments: QueueInput) -> Callable[[Mapping[str, Any]], bool] | None:
+    """The rows one series, episode or season keeps; None when the queue is not narrowed."""
+    series, episode, season = arguments.series_id, arguments.episode_id, arguments.season
+    if series is None and episode is None:
+        return None
+
+    def keep(row: Mapping[str, Any]) -> bool:
+        return (
+            (series is None or whole(row.get("seriesId")) == series)
+            and (episode is None or whole(row.get("episodeId")) == episode)
+            and (season is None or _season_of(row) == season)
+        )
+
+    return keep
+
+
+def _season_of(row: Mapping[str, Any]) -> int | None:
+    nested = row.get("episode")
+    own = whole(row.get("seasonNumber"))
+    if own is not None or not isinstance(nested, dict):
+        return own
+    return whole(nested.get("seasonNumber"))
+
+
+async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
     # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
     query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "includeUnknownSeriesItems": "true"}
+    if arguments.series_id is not None:
+        # Sonarr 4 and later filter by series themselves; an older one ignores the parameter, so
+        # the rows are checked below as well.
+        query["seriesIds"] = arguments.series_id
     items, total = records(await read(context, instance, "queue", query=query), KIND, instance)
+    items, total, partial = narrow_queue(
+        items,
+        total,
+        _wanted(arguments),
+        app_filters=arguments.episode_id is None and arguments.season is None,
+    )
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
@@ -296,16 +357,17 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
-    counted = total <= len(items)
+    counted = total <= len(items) and not partial
     unknown_total = sum(1 for item in items if _unknown(item)) if counted else None
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=total > len(projected) or partial,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
+        note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Sonarr") if partial else None,
     )
 
 
@@ -343,6 +405,9 @@ class HistoryItem(ToolItem):
     download: str | None = Field(description=download_code.DESCRIPTION)
     item: EpisodeRef
     quality: str | None
+    reason: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, description=REASON_DESCRIPTION
+    )
 
 
 class History(Paged):
@@ -415,6 +480,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             download=download_code.code(item.get("downloadId")),
             item=_episode(item),
             quality=quality(item.get("quality")),
+            reason=reason(KIND, item),
         )
         for item in items[: arguments.limit]
     ]
@@ -647,6 +713,28 @@ class SeasonEpisode(ToolItem):
     file_size_bytes: float | None
     file_quality: str | None
     tvdb_id: int | None
+    download: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="For an episode with no file that Sonarr has queued: "
+        + download_code.DESCRIPTION
+        + " Pass its series_id and episode_id to sonarr_queue for the whole row",
+    )
+    queue_state: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The state of the episode's queued download (Sonarr's trackedDownloadState)",
+    )
+    queue_status: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The health of the episode's queued download (Sonarr's trackedDownloadStatus)",
+    )
+    queue_error: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The error Sonarr gives for the episode's queued download",
+    )
 
 
 class SeasonEpisodes(ToolItem):
@@ -835,6 +923,41 @@ def _season_episode(record: Mapping[str, Any]) -> SeasonEpisode:
     )
 
 
+async def _queued(
+    context: ToolContext, instance: str, series_id: int, shown: list[SeasonEpisode]
+) -> list[SeasonEpisode]:
+    """The shown episodes that have no file, with the state and download code of their queued
+    download: one more read, of this series' queue only, and none when every episode has a file.
+    It saves a person two calls (the whole queue, then the client's list)."""
+    wanted = {e.id for e in shown if e.has_file is False and e.id is not None}
+    if not wanted:
+        return shown
+    query: dict[str, str | int] = {"pageSize": QUEUE_ROWS, "seriesIds": series_id}
+    rows, _ = records(await read(context, instance, "queue", query=query), KIND, instance)
+    queued: dict[int, Mapping[str, Any]] = {}
+    for row in rows:
+        episode = whole(row.get("episodeId"))
+        if episode is not None and episode in wanted and whole(row.get("seriesId")) == series_id:
+            queued.setdefault(episode, row)
+    out: list[SeasonEpisode] = []
+    for entry in shown:
+        found = queued.get(entry.id) if entry.id is not None else None
+        if found is None:
+            out.append(entry)
+            continue
+        out.append(
+            entry.model_copy(
+                update={
+                    "download": download_code.code(found.get("downloadId")),
+                    "queue_state": word(found.get("trackedDownloadState")),
+                    "queue_status": word(found.get("trackedDownloadStatus")),
+                    "queue_error": message(KIND, "queue.error", found.get("errorMessage")),
+                }
+            )
+        )
+    return out
+
+
 async def _season_page(
     context: ToolContext, instance: str, series: Mapping[str, Any], arguments: ItemInput
 ) -> SeasonEpisodes:
@@ -880,6 +1003,7 @@ async def _season_page(
             break
         budget -= cost
         shown.append(row)
+    shown = await _queued(context, instance, series_id, shown)
     end = arguments.offset + len(shown)
     return SeasonEpisodes(
         season=season,
@@ -951,12 +1075,14 @@ TOOLS: Final = (
             "and Sonarr's messages. `known_total` and `unknown_total` say how many rows "
             "are which (null when more than 500 are queued). A row is one episode: a "
             "season pack gives a row for each episode. "
-            "`series_id` and `episode_id` are Sonarr's ids. "
-            "`download` is a code for the download: the same code means the same download in every"
-            " app that lists it, such as the torrent in a client's list."
+            "`series_id` and `episode_id` are Sonarr's ids, and either narrows the queue to one "
+            "series or episode (`season` too, with a series), so there is no need to read it "
+            "all. `download` is a code for the download: pass it to the download client's tool "
+            "(its `download` argument) to see why the download is slow or stuck; the same code "
+            "is the same download in every app that lists it."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=QueueInput,
         output_model=Queue,
         run=queue,
         requests=("queue",),
@@ -968,7 +1094,8 @@ TOOLS: Final = (
             "Sonarr's history, newest first: grabs, imports, failures, deletions. `since` (an "
             "ISO date or time) and `series_id` narrow it, and `offset` reads the next page. "
             "Each event has `series_id`, `episode_id` and `download` (a code for the download, "
-            "the same in every app that lists it). "
+            "the same in every app that lists it). A failed or ignored download, or a deleted "
+            "file, gives `reason`: the app's own words for why, when it has them. "
             "With `since`, `total` is null while the page ends before any older row, "
             "since more may follow."
         ),
@@ -983,7 +1110,9 @@ TOOLS: Final = (
         title="Sonarr missing episodes",
         description=(
             "Monitored episodes that have aired without a file, newest first. `offset` reads the "
-            "next page; `series_id` or `title` (part of a series title) keeps one series' episodes."
+            "next page; `series_id` or `title` (part of a series title) keeps one series' "
+            "episodes. For an episode that is downloading, give its `series_id` to "
+            "sonarr_queue to see the state, the error and the `download` code."
         ),
         service=KIND,
         input_model=MissingInput,
@@ -1011,14 +1140,16 @@ TOOLS: Final = (
             "`episodes` true it also lists one season's episodes (the newest unless `season` is "
             "given), a page at a time (`offset`, `limit`): each episode's id, number, title, air "
             "date, monitored flag, whether the file is there, its file name (never folders), size "
-            "and quality, and TVDB id. Pass a file name to tdarr_file to find the file in Tdarr. "
-            + NO_PLAYS_CLAUSE
+            "and quality, and TVDB id. An episode with no file that Sonarr has queued also gives "
+            "its `download` code, `queue_state`, `queue_status` and `queue_error` (see "
+            "sonarr_queue for the whole row). "
+            "Pass a file name to tdarr_file to find the file in Tdarr. " + NO_PLAYS_CLAUSE
         ),
         service=KIND,
         input_model=ItemInput,
         output_model=Items,
         run=item,
-        requests=("library", "series", "episodes"),
+        requests=("library", "series", "episodes", "queue"),
     ),
 )
 

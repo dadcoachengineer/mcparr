@@ -17,6 +17,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
@@ -163,6 +164,69 @@ def status_messages(kind: str, value: object) -> list[str]:
             if projected is not None and len(out) < MAX_STATUS_MESSAGES:
                 out.append(projected)
     return out
+
+
+REASON_DESCRIPTION: Final = (
+    "Why the app recorded this event, in its own words, when it says: the message of a failed or "
+    "ignored download, or the reason a file was deleted. Absent when the event has none"
+)
+
+# The history events that carry a reason, with the key of the record's ``data`` that holds it
+# (confirmed in each app's ``HistoryService``, ``develop`` branch, read 2026-12-24: Sonarr, Radarr
+# and Lidarr add ``Message`` for ``downloadFailed`` and ``downloadIgnored`` and ``Reason`` for a
+# deleted file, ``Reason`` being a ``DeleteMediaFileReason`` name). The rest of ``data`` is never
+# read: it holds the release's download link, which can carry an API key.
+_REASON_KEYS: Final = {"downloadfailed": "message", "downloadignored": "message"}
+_DELETED_SUFFIX: Final = "filedeleted"
+
+
+def reason(kind: str, record: Mapping[str, Any]) -> str | None:
+    """The reason a history record gives for its event, masked and cut like any app text."""
+    event = record.get("eventType")
+    data = record.get("data")
+    if not isinstance(event, str) or not isinstance(data, dict):
+        return None
+    folded = event.casefold()
+    key = "reason" if folded.endswith(_DELETED_SUFFIX) else _REASON_KEYS.get(folded)
+    if key is None:
+        return None
+    for name, value in data.items():
+        if isinstance(name, str) and name.casefold() == key:
+            return message(
+                kind, "history.reason", download_code.hide(value, record.get("downloadId"))
+            )
+    return None
+
+
+def narrow_queue(
+    items: list[dict[str, Any]],
+    total: int,
+    keep: Callable[[Mapping[str, Any]], bool] | None,
+    *,
+    app_filters: bool,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """A queue read for one title: the rows that ``keep`` holds, their count, and whether rows
+    may have been missed.
+
+    The app filters by series, movie or artist itself (``app_filters``: nothing else is asked),
+    and the rows are checked again here, since an older app ignores a parameter it does not know.
+    With every row read, the count is of the kept rows. With rows left unread, the app's own count
+    stands only when it filtered (nothing was dropped here); else the count is of what was read,
+    and the answer says it may miss rows."""
+    if keep is None:
+        return items, total, False
+    kept = [item for item in items if keep(item)]
+    if total <= len(items):
+        return kept, len(kept), False
+    if app_filters and len(kept) == len(items):
+        return kept, total, False
+    return kept, len(kept), True
+
+
+PARTIAL_NOTE: Final = (
+    "The queue holds more than {rows} rows and this filter is applied here, not by {app}, so "
+    "only the first {rows} rows were searched: there may be more for this title"
+)
 
 
 def quality(value: object) -> str | None:

@@ -25,7 +25,7 @@ URLs, a path). Each result is projected field by field.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Any, Final, Self
@@ -54,6 +54,8 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    PARTIAL_NOTE,
+    REASON_DESCRIPTION,
     OffsetInput,
     SinceInput,
     Status,
@@ -62,12 +64,14 @@ from mcparr.kinds.servarr import (
     headers,
     history_window,
     moment,
+    narrow_queue,
     probe,
     quality,
     read_status,
     read_storage,
     read_warnings,
     read_window,
+    reason,
     records_sorted,
     schema,
     shown_range,
@@ -92,6 +96,7 @@ MAX_ALBUMS: Final = 50
 QUEUE_ROWS: Final = 500
 
 ArtistId = Annotated[int, Field(ge=1, le=2_147_483_647)]
+AlbumId = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 SCHEMA: Final = schema(KIND)
@@ -108,7 +113,7 @@ REQUESTS: Final = RequestList(
             "GET",
             "/api/v1/queue",
             fixed_query={**_PAGE, **_WITH, "includeUnknownArtistItems": "true"},
-            free_query=frozenset({"pageSize"}),
+            free_query=frozenset({"pageSize", "artistIds"}),
         ),
         RequestRule(
             "history",
@@ -196,6 +201,15 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 # --- lidarr_queue ---------------------------------------------------------------------------------
 
 
+class QueueInput(PagedInput):
+    artist_id: ArtistId | None = Field(
+        default=None, description="Only downloads of this artist, by Lidarr's artist id"
+    )
+    album_id: AlbumId | None = Field(
+        default=None, description="Only downloads of this album, by Lidarr's album id"
+    )
+
+
 class QueueItem(ToolItem):
     release: str | None
     unknown: bool
@@ -224,6 +238,7 @@ class Queue(Paged):
     known_total: int | None
     unknown_total: int | None
     items: list[QueueItem]
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.returned} of {self.total} queued"
@@ -234,6 +249,8 @@ class Queue(Paged):
                 f" ({self.known_total} known to Lidarr, {self.unknown_total} not recognized by it)"
             )
         lines = [head]
+        if self.note:
+            lines.append(self.note)
         for q in self.items:
             state = q.tracked_state or q.status or "?"
             what = (
@@ -250,11 +267,36 @@ def _is_unknown(record: Mapping[str, Any]) -> bool:
     return _object(record.get("artist")) is None and whole(record.get("artistId")) is None
 
 
-async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
+def _wanted(arguments: QueueInput) -> Callable[[Mapping[str, Any]], bool] | None:
+    artist, album = arguments.artist_id, arguments.album_id
+    if artist is None and album is None:
+        return None
+
+    def keep(row: Mapping[str, Any]) -> bool:
+        nested = _object(row.get("album"))
+        album_id = whole(row.get("albumId"))
+        if album_id is None and nested is not None:
+            album_id = whole(nested.get("id"))
+        return (artist is None or whole(row.get("artistId")) == artist) and (
+            album is None or album_id == album
+        )
+
+    return keep
+
+
+async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
     instance = choose_instance(context, KIND, arguments.instance)
     # One request for up to QUEUE_ROWS rows, so that every count below is of the rows read.
-    data = await read(context, instance, "queue", query={"pageSize": QUEUE_ROWS})
+    query: dict[str, str | int] = {"pageSize": QUEUE_ROWS}
+    if arguments.artist_id is not None:
+        # Lidarr filters by artist itself; the rows are checked below as well, in case an older
+        # one ignores the parameter.
+        query["artistIds"] = arguments.artist_id
+    data = await read(context, instance, "queue", query=query)
     items, total = records(data, KIND, instance)
+    items, total, partial = narrow_queue(
+        items, total, _wanted(arguments), app_filters=arguments.album_id is None
+    )
     declare(ValueKind.TRACKER_NAME, (item.get("indexer") for item in items))
     projected = [
         QueueItem(
@@ -282,16 +324,17 @@ async def queue(context: ToolContext, arguments: PagedInput) -> Queue:
         )
         for item in items[: arguments.limit]
     ]
-    counted = total <= len(items)
+    counted = total <= len(items) and not partial
     unknown_total = sum(1 for item in items if _is_unknown(item)) if counted else None
     return Queue(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=total > len(projected) or partial,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
+        note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Lidarr") if partial else None,
     )
 
 
@@ -345,6 +388,9 @@ class HistoryItem(ToolItem):
     item: AlbumRef
     track: str | None
     quality: str | None
+    reason: str | None = Field(
+        default=None, exclude_if=lambda value: value is None, description=REASON_DESCRIPTION
+    )
 
 
 class History(Paged):
@@ -390,6 +436,7 @@ def _history_item(item: Mapping[str, Any]) -> HistoryItem:
         item=_album_ref(item, _object(item.get("album"))),
         track=text(KIND, "track.title", track.get("title")) if track else None,
         quality=quality(item.get("quality")),
+        reason=reason(KIND, item),
     )
 
 
@@ -846,10 +893,13 @@ TOOLS: Final = (
             "true and Lidarr's messages. `known_total` and `unknown_total` say how many rows "
             "are which (null when more than 500 are queued). `download` is a code for the "
             "download: the same code means the same download in every app that lists it, such as "
-            "the torrent in a client's list. The artist and album ids are in `item`."
+            "the torrent in a client's list; pass it to the download client's tool (its "
+            "`download` argument) to see why the download is slow or stuck. The artist and "
+            "album ids are in `item`, and `artist_id` or `album_id` narrows the queue to one "
+            "artist or album, so there is no need to read it all."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=QueueInput,
         output_model=Queue,
         run=queue,
         requests=("queue",),
@@ -863,7 +913,8 @@ TOOLS: Final = (
             "next page (at most 250 events a page). With `since`, `total` is null while the page "
             "ends before any older row, since more may follow. Events of a deleted artist or "
             "album are not listed, and are not in `total`. Each event has `download` (a code for "
-            "the download, the same in every app that lists it)."
+            "the download, the same in every app that lists it). A failed or ignored download, "
+            "or a deleted file, gives `reason`: the app's own words for why, when it has them."
         ),
         service=KIND,
         input_model=HistoryInput,
@@ -877,7 +928,9 @@ TOOLS: Final = (
         description=(
             "Monitored albums that have been released and have a track without a file, newest "
             "first, so a partly downloaded album is listed. `offset` reads the next page; "
-            "`artist_id` or `name` (part of an artist name) keeps one artist's albums."
+            "`artist_id` or `name` (part of an artist name) keeps one artist's albums. For an "
+            "album that is downloading, give its `artist_id` to lidarr_queue to see the state, "
+            "the error and the `download` code."
         ),
         service=KIND,
         input_model=MissingInput,

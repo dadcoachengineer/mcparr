@@ -5,6 +5,19 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
+  ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as
+  failed", or the reason a file was deleted), masked and cut like any text from an app. Nothing
+  else of the event's `data` is returned, since it can hold a download link with a key. The
+  queues take `series_id`, `episode_id` and `season` (Sonarr), `movie_id` (Radarr) and
+  `artist_id` and `album_id` (Lidarr), so an assistant no longer reads the whole list, up to
+  70,000 characters. The app filters by series, movie or artist itself and `total` counts the
+  rows kept; a filter it lacks is applied here, and with more than 500 rows queued the answer
+  says it may have missed some. `sonarr_item` with `episodes` gives an episode with no file its
+  queue state, error and `download` code, for one more read of that series' queue. The
+  descriptions of `sonarr_missing`, `sonarr_item` and the queues lead from one to the next.
+  Old answers are as they were, plus these fields.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the
