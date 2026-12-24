@@ -27,6 +27,8 @@ from mcparr.outbound.login import (
     LoginRejected,
     LoginUnusable,
     Session,
+    SessionCache,
+    SessionHandshake,
     SessionKey,
 )
 from mcparr.outbound.rules import (
@@ -257,6 +259,9 @@ class ServiceClient:
         max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
         transport: httpx.AsyncBaseTransport | None = None,
         login: LoginGate | None = None,
+        handshake: SessionHandshake | None = None,
+        sessions: SessionCache | None = None,
+        body_credentials: Mapping[str, str] | None = None,
     ) -> None:
         if not math.isfinite(deadline) or deadline < timeout:
             raise ValueError("deadline must be finite and at least the timeout")
@@ -276,6 +281,12 @@ class ServiceClient:
                 raise ValueError(f"{self.kind}: a header name or value holds invalid characters")
         self._client = make_client(base_url, request_list, timeout=timeout, transport=transport)
         self._login = login
+        self._handshake = handshake
+        if handshake is not None and handshake.header.lower() in FORBIDDEN_HEADERS:
+            raise ValueError(f"{self.kind}: the header {handshake.header!r} cannot be set")
+        # Where a session id the service offers is held, so that it is masked in every text.
+        self._sessions = sessions if sessions is not None else (login.sessions if login else None)
+        self._body_credentials = dict(body_credentials or {})
         self._logged_in = False
         # A token from the login, in memory only, for a kind whose login gives one (Threadfin).
         self._token: str | None = None
@@ -288,7 +299,8 @@ class ServiceClient:
 
     @property
     def session_value(self) -> str | None:
-        """What the login gave this client (a cookie, ``Bearer <token>``, or a body token): a
+        """What the login gave this client (a cookie, ``Bearer <token>``, or a body token), or the
+        session id its service offered (:class:`~mcparr.outbound.login.SessionHandshake`): a
         credential, which a kind may declare so that it is masked wherever it shows."""
         return self._session_value
 
@@ -320,9 +332,7 @@ class ServiceClient:
         query: Mapping[str, Scalar] | None = None,
         body: Mapping[str, Scalar] | None = None,
     ) -> Response:
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-        )
+        request = self._build(rule_name, path=path, query=query, body=body)
         with anyio.move_on_after(self._deadline):
             if (
                 self._login is not None
@@ -352,16 +362,29 @@ class ServiceClient:
         key = gate.form.body_key
         rule = self._request_list.rule(rule_name)
         if key is None or key not in rule.free_body:
-            return build_request(
-                self._request_list, rule_name, self._base_url, path=path, query=query, body=body
-            )
+            return self._build(rule_name, path=path, query=query, body=body)
+        return self._build(
+            rule_name, path=path, query=query, body={**(body or {}), key: self._token}
+        )
+
+    def _build(
+        self,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+        body: Mapping[str, Scalar] | None = None,
+    ) -> httpx.Request:
+        """The request of ``rule_name``, with the kind's body credential if its rule takes one."""
+        rule = self._request_list.rule(rule_name)
         return build_request(
             self._request_list,
             rule_name,
             self._base_url,
             path=path,
             query=query,
-            body={**(body or {}), key: self._token},
+            body=body,
+            auth=self._body_credentials if rule.auth_body else None,
         )
 
     async def send_each(
@@ -382,9 +405,7 @@ class ServiceClient:
         whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
         has the default).
         """
-        request = build_request(
-            self._request_list, rule_name, self._base_url, path=path, query=query
-        )
+        request = self._build(rule_name, path=path, query=query)
         reader = (
             ArrayReader(on_element)
             if max_element_chars is None
@@ -581,7 +602,22 @@ class ServiceClient:
     async def _read(self, request: httpx.Request, *, reader: ArrayReader | None = None) -> Response:
         """A read after the login: one the service refuses as no longer logged in ends the session
         (the next call logs in), and is not sent again."""
+        offered: list[str] = []
         try:
+            try:
+                return await self._exchange(
+                    request, reader=reader, offered=offered if self._handshake else None
+                )
+            except ServiceError:
+                handshake = self._handshake
+                if not (handshake and offered):
+                    raise
+            # The service offered a session id: it is sent with this request again, once, and
+            # with every later one. A second refusal is the error it is.
+            self._headers[handshake.header] = request.headers[handshake.header] = offered[0]
+            self._session_value = offered[0]
+            if self._sessions is not None:
+                self._sessions.hold(offered[0])
             return await self._exchange(request, reader=reader)
         except ServiceError as error:
             gate = self._login
@@ -610,6 +646,7 @@ class ServiceClient:
         *,
         reader: ArrayReader | None = None,
         error_body_limit: int = 0,
+        offered: list[str] | None = None,
     ) -> Response:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
@@ -645,6 +682,14 @@ class ServiceClient:
                     response.status_code,
                     reasons.for_status(response.status_code),
                 )
+                handshake = self._handshake
+                if (
+                    offered is not None
+                    and handshake is not None
+                    and response.status_code == handshake.status
+                    and (value := handshake.offered(response.headers)) is not None
+                ):
+                    offered.append(value)
                 if error_body_limit > 0:
                     failed.answer_body = await self._first_bytes(response, error_body_limit)
                 raise failed

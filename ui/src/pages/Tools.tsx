@@ -195,6 +195,8 @@ function body(request: RequestView): string {
     params(request.fixed_body, request.free_body),
     ...Object.entries(request.fixed_arrays).map(([key, value]) => `${key}=${JSON.stringify(value)}`),
     ...request.empty_arrays.map((key) => `${key}=[]`),
+    ...(request.json_body === null ? [] : [JSON.stringify(request.json_body)]),
+    ...request.auth_body.map((key) => `${key}=(credential)`),
   ].filter((part) => part !== "");
   const kind = BODY_KINDS[request.body];
   return parts.length === 0 ? kind : `${kind}: ${parts.join(", ")}`;
