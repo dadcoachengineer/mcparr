@@ -1478,6 +1478,9 @@ def test_a_negated_or_odd_condition_says_what_it_tests_and_no_more(
         ("media_type", "podcast"),
         ("library_item_type", "tape"),
         ("source_video_codec", "has a space"),
+        ("source_video_codec", "203.0.113.9"),
+        ("video_codec_after", "gw-edge-7.lan"),
+        ("source_video_codec", "notacodec"),
         ("source_video_codec", "x" * 21),
         ("concurrent_streams", "3"),
         ("concurrent_streams", True),
@@ -1497,6 +1500,13 @@ def test_a_limit_outside_what_tracearr_offers_is_not_shown(field: str, value: ob
         found = tr.condition({"field": field, "operator": operator, "threshold": value})
         assert found.limit is None
         assert "does not show" in found.sentence
+
+
+def test_a_codec_is_shown_only_if_it_is_a_known_name_in_any_case() -> None:
+    entry = {"field": "source_video_codec", "operator": "eq", "matched": True}
+    assert tr.condition({**entry, "threshold": "HEVC", "actual": "H264"}).sentence.endswith(
+        "equals hevc (measured: h264)"
+    )
 
 
 def test_a_list_limit_is_shown_only_when_every_word_in_it_is_one_tracearr_offers() -> None:
@@ -1804,12 +1814,24 @@ def test_the_descriptions_say_what_tracearr_leaves_out() -> None:
         assert "trailers" in text.lower()
         assert "never played since Tracearr began to record" in text
         assert "does not mean" in text
-        assert "empty" in text
-    assert "under 2 minutes" in history
+    # History keeps a play only if it is counted: a short one that did not reach the mark is out.
+    assert "leaves out a play under 2 minutes that did not reach the watched mark" in " ".join(
+        history.split()
+    )
+    assert "short ones included" not in history
+    assert "2 minutes or more" in tr.HistoryInput.model_fields["watched"].description  # type: ignore[operator]
+    assert "empty" in history
+    assert "empty" not in watched
     assert "2 minutes or more" in watched
     assert "episodes now in its library" in watched
     assert "unknown count is never watched" in watched
     assert "a date alone as until includes that day" in history
+
+
+def test_the_same_device_default_is_said_once_in_the_violations_description() -> None:
+    text = _description("tracearr_violations")
+    assert "from the same device" in text
+    assert text.count("same device") == 1
 
 
 def test_the_description_of_violations_says_a_condition_is_a_test() -> None:

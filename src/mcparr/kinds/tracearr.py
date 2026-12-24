@@ -606,7 +606,9 @@ class Media(StrEnum):
 class HistoryInput(PageInput):
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
     watched: bool | None = Field(
-        default=None, description="True for plays to the watched mark, false for those short of it"
+        default=None,
+        description="True for plays to the watched mark, false for those of 2 minutes or more "
+        "that did not reach it",
     )
     since: str | None = _moment("Only plays from then on: a date (UTC) or an ISO 8601 time")
     until: str | None = _moment("Only plays up to then")
@@ -881,6 +883,9 @@ _CODEC: Final = "codec"
 # and ``dynamicRange.ts``. A limit that is not one of them is not shown.
 _RESOLUTIONS: Final = frozenset({"8K", "4K", "1440p", "1080p", "720p", "480p", "SD", "unknown"})
 _WORDS: Final = {
+    "codec": frozenset(
+        {"h264", "h265", "hevc", "avc", "av1", "vp8", "vp9", "mpeg2video", "mpeg4", "vc1", "wmv3"}
+    ),
     "transcoding": frozenset({"video", "audio", "video_or_audio", "neither"}),
     "resolution": _RESOLUTIONS,
     "range": frozenset({"sdr", "hdr", "hdr10", "hdr10+", "hlg", "dolby vision"}),
@@ -979,7 +984,6 @@ _KINDS: Final[dict[str, tuple[str, str]]] = {
     ),
 }
 _UNKNOWN_FIELD: Final = "a condition this MCParr does not know"
-_CODEC_WORD: Final = re.compile(r"[A-Za-z0-9._+-]{1,20}")
 _OPERATORS: Final = {
     "eq": "equals",
     "neq": "does not equal",
@@ -1108,8 +1112,6 @@ def _one_value(kind: str, value: object, *, measured: bool) -> str | None:
         return "yes" if value else "no"
     if kind == _YES_NO or not isinstance(value, str):
         return None
-    if kind == _CODEC:
-        return masker.mask_held(value) if _CODEC_WORD.fullmatch(value) else None
     allowed = _WORDS.get(kind, frozenset())
     if measured:
         allowed = allowed | _MEASURED.get(kind, frozenset())
@@ -1284,9 +1286,9 @@ TOOLS: Final = (
             "Play history from Tracearr, newest first: when, who (display name), what, for how "
             "long and how far, and how it was played. Filter by Tracearr user id (from an "
             "earlier result), media type, a time range (a date alone as until includes that "
-            "day), watched or not, or a TMDB, TVDB or IMDB id. It lists plays Tracearr recorded, "
-            "short ones included (a play under 2 minutes that did not reach the watched mark "
-            "has watched false), and leaves out trailers. A title not in the list may be one "
+            "day), watched or not, or a TMDB, TVDB or IMDB id. It leaves out a play under 2 "
+            "minutes that did not reach the watched mark, and trailers, so a short sample never "
+            "shows. A title not in the list may be one "
             "never played since Tracearr began to record: it does not mean it was not watched. "
             "One page a call: pass next_cursor as cursor for the next, which can be empty when "
             "the last page was full."
@@ -1311,7 +1313,7 @@ TOOLS: Final = (
             "mark; a show is watched when its watched episodes number at least the episodes now "
             "in its library (an unknown count is never watched), else partial. A title absent "
             "from the list may be one never played since Tracearr began to record: it does "
-            "not mean it was not watched. next_cursor can lead to an empty page."
+            "not mean it was not watched."
         ),
         service=KIND,
         input_model=WatchedInput,
@@ -1329,7 +1331,9 @@ TOOLS: Final = (
             "of Tracearr's fixed words), with what was measured. A condition can test for "
             "what is absent or false (is not transcoding, is not burned in), so it is not a "
             "finding about the user. A test on a user, country, address range, app, library or "
-            "media server gives no value. download_bytes_in_window is in GiB. With violation_id, "
+            "media server gives no value. download_bytes_in_window is in GiB. A rule on streams at "
+            "once, distance or travel speed can leave out the user's streams from the same "
+            "device (Tracearr's default), which its sentence does not say. With violation_id, "
             "one violation and what Tracearr did: type, success, skipped and the reason code. "
             "Never an address, a location, an error message or the raw evidence."
         ),
