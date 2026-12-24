@@ -493,7 +493,7 @@ def test_every_query_name_is_one_jellyfins_source_lists() -> None:
 @pytest.mark.parametrize(
     "target",
     [
-        f"/Items/{MOVIE_ID}",  # may refresh a person from the providers
+        f"/Items/{MOVIE_ID}",  # an item's own path: never used
         f"/Items/{MOVIE_ID}?userId={USER_ID}",
         f"/Users/{USER_ID}/Items/{MOVIE_ID}",
         f"/Items/{MOVIE_ID}/PlaybackInfo",

@@ -398,7 +398,7 @@ def test_the_kinds_only_some_services_have() -> None:
         for v in (V.IRC_NICK, V.DISPLAY_NAME, V.FILE_PATH, V.TRACKER_NAME)
     }
     assert having[V.IRC_NICK] == {"autobrr"}
-    assert having[V.DISPLAY_NAME] == {"plex", "tautulli", "seerr"}
+    assert having[V.DISPLAY_NAME] == {"plex", "jellyfin", "tautulli", "seerr"}
     assert having[V.FILE_PATH] == {
         "sonarr", "radarr", "prowlarr", "bazarr", "tdarr", "calibreweb", "docker", "kometa",
         "recyclarr", "openaudible",
@@ -410,7 +410,8 @@ def test_the_kinds_only_some_services_have() -> None:
 
 DOC_NAMES = {
     "Sonarr": "sonarr", "Radarr": "radarr", "Prowlarr": "prowlarr", "Bazarr": "bazarr",
-    "Plex": "plex", "Tautulli": "tautulli", "Seerr": "seerr", "qBittorrent": "qbittorrent",
+    "Plex": "plex", "Jellyfin": "jellyfin", "Tautulli": "tautulli", "Seerr": "seerr",
+    "qBittorrent": "qbittorrent",
     "autobrr": "autobrr", "Tdarr": "tdarr", "Calibre-Web": "calibreweb", "Docker": "docker",
     "Kometa": "kometa", "Recyclarr": "recyclarr", "OpenAudible": "openaudible",
     "qBit Manage": "qbitmanage", "Maintainerr": "maintainerr", "Uptime Kuma": "kuma",

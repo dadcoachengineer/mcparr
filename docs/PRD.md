@@ -48,7 +48,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Indexers and grabs | Prowlarr, autobrr |
 | Download | qBittorrent, qbit_manage, FlareSolverr, MouseHole |
 | Requests and cleanup | Seerr (also Overseerr and Jellyseerr), Maintainerr |
-| Media server and stats | Plex, Tautulli, Kometa, Threadfin |
+| Media server and stats | Plex, Jellyfin, Tautulli, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
 | Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
@@ -78,6 +78,7 @@ the server's size limit is cut from the end to fit, and marked truncated, rather
 | Seerr | `seerr_requests`, `seerr_request_counts` (from Seerr's stored request records, never its search or media endpoints, which can look titles up at TMDB: each request's media type, TMDB or TVDB id and status, with a title only where Sonarr's or Radarr's stored library holds that id (Plex is not used: it has no read by an external id short of listing a whole library with its GUIDs); requester display name only; no email) |
 | Maintainerr | `maintainerr_collections`, `maintainerr_pending` (items scheduled for removal or another of its actions, such as unmonitoring, and when) |
 | Plex | `plex_libraries`, `plex_recent`, `plex_item` (title, agent, GUID, matched or not, added, and each media version's running time, size, codec, resolution and bitrates), `plex_sessions` (title, user display name, state; no address), `plex_collections` (a library's collections: title, item count, smart or not) and `plex_collection` (a collection's members) |
+| Jellyfin | `jellyfin_libraries`, `jellyfin_recent`, `jellyfin_item` (title, type, added, external ids, and each media version's running time, size, codec, resolution and bitrates), `jellyfin_collections`, `jellyfin_collection` (a collection's members), `jellyfin_sessions` (title, user name, state, play method; no address, device or user id; a live TV stream is marked live and has no progress), `jellyfin_history` (each finished play: when, who, what, from the activity log; never the log's own sentences) and `jellyfin_tasks` (scheduled tasks: state, progress, last result). Items are read through `ids`, never through an item's own path; no request starts a task, a scan or a refresh |
 | Tautulli | `tautulli_activity`, `tautulli_history`, `tautulli_libraries` (no addresses, emails or tokens) |
 | Kometa | `kometa_last_run` (from its log: time, errors, summary) |
 | Recyclarr | `recyclarr_last_run` (from its log: time, errors, what it synced) |

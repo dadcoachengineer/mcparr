@@ -158,6 +158,7 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
         "sonarr": ("library",),
         "radarr": ("library",),
         "plex": ("sections", "titles", "albums"),
+        "jellyfin": ("titles",),
         "calibreweb": ("search",),
         "readmeabook": ("requests",),
         "openaudible": (),
@@ -306,6 +307,25 @@ async def test_a_title_is_found_across_the_stack() -> None:
     out = dumped(output) + output.text()
     for leak in ("/tv/", "/movies/", "someone@example.com", "/media/books/secret.epub"):
         assert leak not in out
+
+
+async def test_jellyfin_is_searched_by_its_own_title_search() -> None:
+    from mcparr.kinds.jellyfin import JELLYFIN
+
+    def titles(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["searchTerm"] == "expanse"
+        rows = [
+            {"Id": "a" * 32, "Type": "Series", "Name": "The Expanse", "ProductionYear": 2015},
+            {"Id": "b" * 32, "Type": "Movie", "Name": "Not a match"},
+        ]
+        return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 2})
+
+    output, _ = await run({"title": "expanse"}, jf=(JELLYFIN, {"/Items": titles}))
+    [match] = [m for m in output.matches if m.service == "jellyfin"]
+    assert (match.type, match.id, match.year) == ("show", "a" * 32, 2015)
+    assert match.title == fenced("jellyfin", "item.title", "The Expanse")
+    jellyfin = next(s for s in output.sources if s.service == "jellyfin")
+    assert (jellyfin.state, jellyfin.matches) == ("ok", 1)
 
 
 async def test_a_large_radarr_library_is_searched() -> None:
@@ -481,10 +501,11 @@ def test_the_tools_page_lists_exactly_what_the_server_allows() -> None:
         ("radarr", "GET", "/api/v3/movie"),
         ("plex", "GET", "/library/sections"),
         ("plex", "GET", "/library/sections/{section:int}/all"),
+        ("jellyfin", "GET", "/Items"),
         ("calibreweb", "GET", "/opds/search"),
         ("readmeabook", "GET", "/api/requests"),
     }
-    assert len(requests_of(STACK_FIND, KINDS)) == 7  # titles and albums share a path
+    assert len(requests_of(STACK_FIND, KINDS)) == 8  # titles and albums share a path
     registry = build_registry(KINDS, StackSources(instances=tuple, kinds=KINDS, messages=list))
     for spec in registry.tools.values():
         allowed = allowed_for(spec, KINDS)

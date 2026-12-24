@@ -16,6 +16,7 @@ from kind_harness import Answer
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
@@ -101,6 +102,20 @@ def _plex(value: str) -> Mapping[str, Answer]:
         "Player": {"state": "playing", "product": BESIDE},
     }
     return {"/status/sessions": {"MediaContainer": {"size": 1, "Metadata": [meta]}}}
+
+
+def _jellyfin(value: str) -> Mapping[str, Answer]:
+    playing = {
+        "UserName": value,
+        "Client": BESIDE,
+        "NowPlayingItem": {
+            "Id": "a" * 32,
+            "Type": "Movie",
+            "Name": f"{BESIDE} for {value.upper()}",
+        },
+        "PlayState": {"IsPaused": False},
+    }
+    return {"/Sessions": [playing]}
 
 
 def _tautulli(value: str) -> Mapping[str, Answer]:
@@ -230,6 +245,7 @@ CASES: tuple[NameCase, ...] = (
     NameCase(AUTOBRR, TRACKER, "autobrr_releases", INDEXER, _autobrr_releases),
     NameCase(AUTOBRR, ValueKind.IRC_NICK, "autobrr_irc", "NimbusNick", _autobrr_irc),
     NameCase(PLEX, DISPLAY, "plex_sessions", VIEWER, _plex),
+    NameCase(JELLYFIN, DISPLAY, "jellyfin_sessions", VIEWER, _jellyfin),
     NameCase(TAUTULLI, DISPLAY, "tautulli_activity", VIEWER, _tautulli),
     NameCase(TAUTULLI, DISPLAY, "tautulli_history", VIEWER, _tautulli_history),
     NameCase(SEERR, DISPLAY, "seerr_requests", VIEWER, _seerr, beside="tmdb 603", twice=False),
