@@ -758,7 +758,7 @@ def test_a_short_value_of_digits_alone_is_not_found_at_the_start_of_a_port() -> 
     [
         # The user name in a URL and a value after "=" are the redactor's to find, by the "@" and
         # the marker; the address step comes after it.
-        ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/x"),
+        ("https://alice:pw@irc.example.net/x", "https://[REDACTED]@[REDACTED]/[REDACTED]"),
         ("login ops@irc.example.net = hunter2xyz", "login [REDACTED-EMAIL] = [REDACTED]"),
     ],
 )

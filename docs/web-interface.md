@@ -140,6 +140,16 @@ says in words which addresses the server listens on. Over-redacting never leaks 
 hides, and an allowance for one format would loosen a safety pass for a cosmetic gain, so I keep
 it as it is.
 
+**A passkey in a download link.** A tracker's download link often has the passkey in its path
+(`https://tracker.example/download/123/<key>`). In autobrr's errors, no link's path is shown. In
+other text, a run of 16 or more letters and digits in the path of a link with a `download`, `rss`,
+`torrent` or `dl` part is hidden, unless it is digits alone or reads as words, as a release's name
+or a file's name does. Some keys are not recognized: one of fewer than 16 characters; one that a
+`-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-0000` reads as a slug); one of small
+letters alone that reads as words (5 of 200 made-up keys at 16 characters, 1 of 200 at 24); one
+in a path with none of those four parts, in a link's host or query, or in a link inside a link;
+and the front of a key in a line that another program cut.
+
 ## What your assistant sees
 
 **Settings, Masking** has one setting for each app and each kind of value that its answers can hold.

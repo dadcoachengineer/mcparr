@@ -3,6 +3,26 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **A tracker's passkey in the path of a download link is hidden**
+  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of
+  every link is now `[REDACTED]`, so a key in it can't show. The link's host was hidden already.
+  That also hides a path that holds no key, such as `/api/v2/torrents/add` in a failed push to
+  qBittorrent. A query stays as before (`?apikey=` and the like are hidden by name). In any other
+  text, such as an app's log, a run of 16 or more letters and digits in the path of a link that has
+  a `download`, `rss`, `torrent` or `dl` part is hidden, unless it is digits alone or reads as
+  words (a release's name, a slug, a file's name). Measured on 200 made-up keys of each kind, in
+  that text, the keys that still showed were, at 16, 20, 24, 32 and 40 characters: hex 1, 0, 0, 0,
+  0; small letters and digits 1, 1, 1, 0, 0; capitals, small letters and digits 0 at every length;
+  small letters alone 5, 2, 1, 0, 0 (a key that reads as words is shown). Before, they were hex
+  200, 200, 200, 0, 0; small letters and digits 200 at every length; capitals, small letters and
+  digits 200, 2, 0, 0, 0; small letters alone 200 at every length. The link may be plain,
+  percent-encoded or JSON-escaped, and in quotes or brackets. Still not recognized: a key of fewer
+  than 16 characters; a key split by `-`, `_`, `&` or `%` into pieces under 16 (`fake-api-key-0000`
+  reads as a slug); a path with none of those four parts, a key in the host or the query, and a
+  link inside a link; the front of a key in a line another program cut.
+
 ## 0.5.0
 
 You decide what your assistant may see. Until now MCParr hid every address, email address and user

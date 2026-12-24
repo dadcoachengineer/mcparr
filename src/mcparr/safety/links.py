@@ -1,0 +1,155 @@
+"""The path of a link, where a tracker puts the user's passkey (#444).
+
+A tracker's download link has the passkey in its path, as in
+``https://tracker.example/download/123/KEY``, and so do RSS and torrent links. The redactor's
+other passes know a key by its shape alone: hex of 32 or more, or 20 or more mixed letters and
+digits that change class often. Here the place says more. In a link whose path has a segment that
+names a download, an RSS feed or a torrent, a run of :data:`KEY_LENGTH` or more letters and digits
+is hidden, unless it is plain:
+
+- a number (digits alone, of any length);
+- words: each part of it is a word that reads as one (vowels in at least 1 of 4 letters, and never
+  more than 3 consonants in a row), a number of up to 8 digits, or an acronym of 3 to 5 capitals,
+  where the parts are the words of a camel-cased name and the digits beside letters.
+
+That keeps a release's name, a slug and the name of a file (all of which have a ``.``, ``-`` or
+``_`` between their words, or read as words) and hides a key, which reads as neither. A run is
+read between the characters that are neither a letter nor a digit, so a key with a ``-`` or a ``_``
+in it is read in pieces, and a key of small letters alone may read as words (measured: see the
+changelog).
+
+The link is found plain, percent-encoded (``https%3A%2F%2F``), JSON-escaped (``https:\\/\\/``) and
+in quotes or brackets, which end its path. A link is read once, left to right, with no part of the
+text read twice: the time grows with the text.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = ["KEY_LENGTH", "hide_download_links", "hide_link_paths", "is_plain"]
+
+# From this length a run of letters and digits in a link's path is read as a key unless it is plain.
+KEY_LENGTH: Final = 16
+
+# A segment of a path that names a download, an RSS feed or a torrent, before any ``.`` in it
+# (``download.php``, ``rss.xml``), or one that ends in ``.torrent``. The words a text must hold, in
+# any case.
+_KEY_WORDS: Final = re.compile(r"(?i)download|rss|torrent|/dl|%2fdl|u002fdl")
+_LINK_WORDS: Final = frozenset(
+    {"download", "downloads", "dl", "rss", "getrss", "torrent", "torrents", "torrentdownload"}
+)
+
+# The slash of a path, as it is written plain, JSON-escaped, percent-encoded or as a JSON ``\u``.
+_SEP: Final = r"(?:/|\\/|%2[Ff]|\\u002[Ff])"
+_SEPARATOR: Final = re.compile(rf"({_SEP})")
+# A marker a pass left in a path stays in it whole, whatever it holds.
+_MARKER: Final = r"\[REDACTED[A-Za-z0-9-]*\]"
+_LINK: Final = re.compile(
+    # The scheme, and the two slashes after its colon, each written as above.
+    rf"(?<![A-Za-z0-9])(?i:https?)(?::|%3[Aa]|\\u003[Aa]){_SEP}{{2}}"
+    # The host: up to the first slash, the end of the address (a quote, a bracket, a "?" or a "#")
+    # or white space. A bracketed address and a marker are part of it.
+    rf"(?:{_MARKER}|\[[0-9A-Fa-f:.]*\]|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+"
+    # The path: one or more slashes and what follows each, up to the next slash.
+    rf"((?:{_SEP}(?:{_MARKER}|(?!{_SEP})[^\s\\?#\"'<>()\[\]{{}}`])*+)++)"
+)
+_RUN: Final = re.compile(r"[A-Za-z0-9]+")
+_PARTS: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_VOWELS: Final = frozenset("aeiou")
+_MOST_CONSONANTS: Final = 3
+_ACRONYM: Final = range(3, 6)
+_MOST_DIGITS: Final = 8
+
+
+def _reads_as_word(letters: str) -> bool:
+    """Whether ``letters`` (3 or more, one case) have vowels in 1 of 4 and no run of more than
+    3 consonants."""
+    lower = letters.lower()
+    if len(lower) < 3 or sum(c in _VOWELS for c in lower) * 4 < len(lower):
+        return False
+    consonants = 0
+    for char in lower:
+        consonants = 0 if char in _VOWELS else consonants + 1
+        if consonants > _MOST_CONSONANTS:
+            return False
+    return True
+
+
+def is_plain(run: str) -> bool:
+    """Whether ``run``, letters and digits alone, is a number or words (see the module)."""
+    if run.isdigit():
+        return True
+    for part in _PARTS.findall(run):
+        if part.isdigit():
+            if len(part) > _MOST_DIGITS:
+                return False
+        elif part.isupper():
+            if len(part) not in _ACRONYM and not _reads_as_word(part):
+                return False
+        elif not _reads_as_word(part):
+            return False
+    return True
+
+
+def _names_a_download(path: str) -> bool:
+    for segment in _SEPARATOR.split(path)[::2]:
+        name = segment.lower()
+        if name.endswith(".torrent") or name.split(".", 1)[0] in _LINK_WORDS:
+            return True
+    return False
+
+
+def _hide_key_runs(path: str, mark: str, *, cut: bool) -> str:
+    """``path`` with each run of a key's length that is not plain replaced by ``mark``. With
+    ``cut``, the path was cut where it ends: its last run is hidden whatever it is, since it may be
+    the front of a key."""
+    pieces = _SEPARATOR.split(path)
+    for index in range(0, len(pieces), 2):
+        piece = pieces[index]
+        last = cut and index == len(pieces) - 1
+        if len(piece) >= KEY_LENGTH or last:
+            pieces[index] = _RUN.sub(lambda run, last=last: _hidden(run, mark, last), piece)
+    return "".join(pieces)
+
+
+def _hidden(run: re.Match[str], mark: str, last: bool) -> str:
+    found = run.group()
+    if last and run.end() == len(run.string):
+        return mark
+    return found if len(found) < KEY_LENGTH or is_plain(found) else mark
+
+
+def hide_download_links(text: str, mark: str, cut: str = "") -> str:
+    """``text`` with the keys in the path of each download, RSS or torrent link hidden. ``cut`` is
+    the note that ends a text cut to a limit: a link that ends where it starts has its last run
+    hidden, whatever it is."""
+    if _KEY_WORDS.search(text) is None:
+        return text
+    body = text[: -len(cut)] if cut and text.endswith(cut) else text
+    at_cut = body is not text
+    hidden = _LINK.sub(lambda link: _download(link, mark, at_cut, len(body)), body)
+    return hidden + cut if at_cut else hidden
+
+
+def _download(link: re.Match[str], mark: str, at_cut: bool, end: int) -> str:
+    path = link.group(1)
+    if not _names_a_download(path):
+        return link.group(0)
+    front = link.group(0)[: link.start(1) - link.start()]
+    return front + _hide_key_runs(path, mark, cut=at_cut and link.end() == end)
+
+
+def hide_link_paths(text: str, mark: str) -> str:
+    """``text`` with the whole path of each link, after its first slash, replaced by ``mark``, so
+    no part of it that could be a key shows."""
+    return _LINK.sub(lambda link: _path_hidden(link, mark), text)
+
+
+def _path_hidden(link: re.Match[str], mark: str) -> str:
+    path = link.group(1)
+    first = _SEPARATOR.match(path)
+    if first is None or first.end() == len(path):
+        return link.group(0)
+    return link.group(0)[: link.start(1) - link.start() + first.end()] + mark
