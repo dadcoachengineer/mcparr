@@ -79,11 +79,15 @@ CAMEL = [
     "OneHundredYearsOfSolitude",
     "GoneWithTheWindMargaretMitchell",
     "ThePrincessBrideSpecialEdition",
+    "TheHitchhikersGuideToTheGalaxy",
+    "BeethovenSymphonyNumberNineKarajan",
+    "TheShawshankRedemption",
+    "TheGodfatherPartII",
+    "WutheringHeightsEmilyBronte",
+    "SchindlersList",
+    "OneFlewOverTheCuckoosNest",
+    "TheLordOfTheRingsTheTwoTowers",
 ]
-# Hidden, and said so in the docs: a word of 4 or more consonants in a row (``Hitchhikers``,
-# ``Symphony``, where ``y`` is no vowel) does not read as a word. Counting ``y`` as a vowel would
-# show about twice as many small-letter keys, so it is not done.
-HIDDEN_CAMEL = ["TheHitchhikersGuideToTheGalaxy", "BeethovenSymphonyNumberNineKarajan"]
 
 
 def test_the_table_has_at_least_200_lines() -> None:
@@ -98,8 +102,3 @@ def test_an_ordinary_line_does_not_change(line: str) -> None:
 @pytest.mark.parametrize("name", CAMEL)
 def test_a_camel_case_name_of_several_words_is_shown(name: str) -> None:
     assert redact(f"/downloads/{name}") == f"/downloads/{name}"
-
-
-@pytest.mark.parametrize("name", HIDDEN_CAMEL)
-def test_a_camel_case_name_with_a_word_of_few_vowels_is_hidden(name: str) -> None:
-    assert redact(f"/downloads/{name}") != f"/downloads/{name}"

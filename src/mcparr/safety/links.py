@@ -35,7 +35,9 @@ KEY_LENGTH: Final = 16
 
 # The words a text must hold, in any case, for the pass to look for a link in it: a superset of
 # what ``_NAMES`` finds, so that text with none costs one search.
-_KEY_WORDS: Final = re.compile(r"(?i)download|torrent|rss|dl|(?:/|%2f|u002f|\\)d(?:/|%2f|\\|\.|$)")
+_KEY_WORDS: Final = re.compile(
+    r"(?i)download|torrent|rss|nzb|dl|(?:/|%2f|u002f|\\)d(?:/|%2f|\\|\.|$)"
+)
 # A part of a path that names a download, an RSS feed or a torrent: the word inside the part's
 # name (``torrent_download``, ``rssdownload.php``, ``getrss``), ``rss`` or ``dl`` only where no
 # letter is beside it (``cross`` and ``address`` have no ``rss`` of their own), or ``d`` alone.
@@ -96,9 +98,22 @@ def _reads_as_word(letters: str) -> bool:
     return True
 
 
+# A title written as words: each starts with one capital and has two or more small letters after
+# it, with a small word (``Of``, ``To``) or a Roman numeral (``II``) in between.
+_TITLE_WORD: Final = r"(?:[A-Z][a-z]{2,}|[A-Z][a-z]|II|III|IV|VI|VII|VIII|IX|XI|XII)"
+_TITLE: Final = re.compile(rf"{_TITLE_WORD}+")
+_TITLE_WORDS: Final = re.compile(r"[A-Z][a-z]+")
+
+
+def _is_a_title(run: str) -> bool:
+    return _TITLE.fullmatch(run) is not None and all(
+        len(word) != 2 or word.lower() in _SMALL_WORDS for word in _TITLE_WORDS.findall(run)
+    )
+
+
 def is_plain(run: str) -> bool:
     """Whether ``run``, letters and digits alone, is a number or words (see the module)."""
-    if run.isdigit():
+    if run.isdigit() or _is_a_title(run):
         return True
     for part in _PARTS.findall(run):
         if part.isdigit():
@@ -113,8 +128,13 @@ def is_plain(run: str) -> bool:
 
 
 def _names_a_download(path: str) -> bool:
-    """Whether a part of ``path`` names a download, read without its extension (``getrss.php``)."""
-    return any(_NAMES.search(part.lower().split(".", 1)[0]) for part in _SEPARATOR.split(path)[::2])
+    """Whether a part of ``path`` names a download, read without its extension (``getrss.php``), or
+    ends in ``.torrent`` or ``.nzb``, which is one whatever comes before."""
+    for part in _SEPARATOR.split(path)[::2]:
+        name = part.lower()
+        if name.endswith((".torrent", ".nzb")) or _NAMES.search(name.split(".", 1)[0]):
+            return True
+    return False
 
 
 def _hide_key_runs(path: str, mark: str, *, cut: bool) -> str:
@@ -145,19 +165,31 @@ def hide_download_links(text: str, mark: str, cut: str = "") -> str:
         return text
     body = text[: -len(cut)] if cut and text.endswith(cut) else text
     at_cut = body is not text
-    hidden = _ANY_LINK.sub(lambda link: _download(link, mark, at_cut, len(body)), body)
+    hidden = _scan(body, mark, at_cut, 0)
     return hidden + cut if at_cut else hidden
 
 
-def _download(link: re.Match[str], mark: str, at_cut: bool, end: int) -> str:
+# A link in the query of a link in the query of a link: past this depth the rest of the query is
+# read as a key's runs (every run of a key's length that is not plain), so the time stays linear.
+_MOST_NESTED: Final = 6
+
+
+def _scan(text: str, mark: str, at_cut: bool, depth: int) -> str:
+    return _ANY_LINK.sub(lambda link: _download(link, mark, at_cut, len(text), depth), text)
+
+
+def _download(link: re.Match[str], mark: str, at_cut: bool, end: int, depth: int) -> str:
     path, tail = link.group(1), link.group(2)
+    cut = at_cut and link.end() == end
     if not _names_a_download(path):
         # A link in the query of another (``/go?u=https://host/download/KEY``) is read on its own.
         if not tail:
             return link.group(0)
-        return link.group(0)[: link.start(2) - link.start()] + hide_download_links(tail, mark)
+        front = link.group(0)[: link.start(2) - link.start()]
+        if depth >= _MOST_NESTED:
+            return front + _hide_key_runs(tail, mark, cut=cut)
+        return front + _scan(tail, mark, cut, depth + 1)
     front = link.group(0)[: link.start(1) - link.start()]
-    cut = at_cut and link.end() == end
     return (
         front
         + _hide_key_runs(path, mark, cut=cut and not tail)

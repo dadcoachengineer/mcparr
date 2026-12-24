@@ -152,8 +152,9 @@ is); one that a `-`, `_`, `&` or `%` splits into pieces under 16 (`fake-api-key-
 slug); one that reads as words, which small letters alone do in 4 of 100 at 16 characters, and hex
 and mixed keys do too, at about 1 in 200 or less; one in a path with none of those words, in a
 link's host, or in a link inside a link's path; one in a link broken over two lines; and the front
-of a key in a line that another program cut. A long single word in a path may be hidden when it has
-few vowels.
+of a key in a line that another program cut. A title written as words, each with one capital and two small letters or more, is read as a
+name (5 of 20,000 random mixed-letter keys read as one). A lower-case word with few vowels may be
+hidden.
 
 ## What your assistant sees
 
