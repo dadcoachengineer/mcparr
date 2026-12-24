@@ -240,6 +240,11 @@ def test_a_long_record_that_cannot_be_written_as_it_is_cut_is_written_shorter(
     out = mask_for_log(pad + KEY + " cd" * 9000)
     assert out == pad + NOTICE
     assert len(asked) == 2
+    # Nor inside a held value with spaces, of which the last word alone would go.
+    redact.hold_for_process(HeldSecrets(["correct horse battery"]))
+    pad = pad + "ab "
+    out = mask_for_log(pad + "correct horse battery" + " cd" * 9000)
+    assert out == pad + NOTICE
     monkeypatch.setattr(masker_module, "masked_whole", lambda *a, **k: (None, []))
     assert mask_for_log(pad * 2) == "[REDACTED]"
 
