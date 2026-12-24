@@ -32,11 +32,13 @@ from scenarios.world import (
     episode_not_imported,
     episode_not_scanned,
     episode_stuck,
+    leaving_soon,
     marked_played_by_hand,
     media_disk_full,
     nzbget_for_both,
     one_warning_one_stopped,
     stalled_downloads,
+    subtitles_missing,
     usenet_stuck,
 )
 
@@ -250,6 +252,15 @@ def tmdb_found(answers: Answers) -> dict[str, Any]:
         if row["service"] == "radarr":
             return {"tmdb_id": row["tmdb_id"]}
     raise LookupError("stack_find names no Radarr movie")
+
+
+def pending_tmdb(position: int) -> Callable[[Answers], dict[str, Any]]:
+    """The TMDB id of the item of Maintainerr's list at this position, as Tracearr takes it."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        return {"tmdb_id": answers.first("maintainerr_pending")["items"][position]["tmdb_id"]}
+
+    return pick
 
 
 def artist_albums(answers: Answers) -> dict[str, Any]:
@@ -658,6 +669,70 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("anna r played quiet rivers"),
         max_calls=5,
+    ),
+    Question(
+        id="has-subtitles",
+        ask="Does the new episode of Paper Lanterns have subtitles?",
+        situation="Bazarr has none for S02E05, fetched an English one for S02E04, and misses a "
+        "French one for Lantern Harbor.",
+        change=subtitles_missing,
+        path=(Step("bazarr_wanted"), Step("bazarr_history")),
+        facts=(
+            Fact(
+                "S02E05 is missing English",
+                lambda a: any(
+                    (i["item"]["season"], i["item"]["episode"]) == (2, 5)
+                    and [m["code"] for m in i["missing"]] == ["en"]
+                    for i in a.first("bazarr_wanted")["items"]
+                ),
+            ),
+            Fact(
+                "S02E04 got its English subtitle",
+                lambda a: any(
+                    (i["item"]["season"], i["item"]["episode"]) == (2, 4)
+                    and i["language"]["code"] == "en"
+                    for i in a.first("bazarr_history")["items"]
+                ),
+            ),
+        ),
+        trap=Trap(
+            "an answer says a subtitle was fetched for S02E05",
+            lambda a: any(
+                (i["item"]["season"], i["item"]["episode"]) == (2, 5)
+                for i in a.first("bazarr_history")["items"]
+            ),
+        ),
+        max_calls=2,
+    ),
+    Question(
+        id="leaving-soon-watched",
+        ask="What will Maintainerr delete, and did anyone watch it?",
+        situation="Maintainerr will delete Glass Meridian in 5 days and Silent Orchard in 15.",
+        change=leaving_soon,
+        path=(
+            Step("maintainerr_pending"),
+            Step("tracearr_history", pending_tmdb(0)),
+            Step("tracearr_history", pending_tmdb(1)),
+        ),
+        facts=(
+            entry("maintainerr_pending", type="movie", action="delete"),
+            Fact(
+                "the first item (Glass Meridian, due first) has plays in Tracearr",
+                lambda a: (
+                    a.of("maintainerr_pending")[0].data["items"][0]["tmdb_id"] == 910002
+                    and a.of("tracearr_history")[0].data["returned"] >= 2
+                ),
+            ),
+            Fact(
+                "Silent Orchard has none in Tracearr, which is not shown to be unplayed",
+                lambda a: (
+                    a.of("maintainerr_pending")[0].data["items"][1]["tmdb_id"] == 910004
+                    and a.of("tracearr_history")[1].data["returned"] == 0
+                ),
+            ),
+        ),
+        trap=claims("tmdb 910004 has been played", "maintainerr_pending"),
+        max_calls=3,
     ),
     Question(
         id="disk-full",

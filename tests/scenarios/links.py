@@ -35,7 +35,9 @@ from scenarios.world import (
     World,
     album_stuck,
     episode_not_imported,
+    leaving_soon,
     nzbget_for_both,
+    subtitles_missing,
     usenet_stuck,
 )
 
@@ -200,6 +202,22 @@ def with_episodes(world: World, args: dict[str, Any], data: dict[str, Any]) -> l
 
 
 SONARR = End("sonarr_item: tvdb_id, imdb_id, title, file_name", sonarr_calls, with_episodes)
+
+
+def _by_tmdb(world: World, _: dict[str, Any], data: dict[str, Any]) -> list[Row]:
+    """The items of Maintainerr's list, each about the title that holds its TMDB id."""
+    by_id = {t.tmdb: t.key for t in world.titles if t.tmdb is not None}
+    return [(by_id[row["tmdb_id"]], row) for row in data["items"] if row["tmdb_id"] in by_id]
+
+
+MAINTAINERR = End(
+    "maintainerr_pending: tmdb_id", one_call("maintainerr_pending", limit=100), _by_tmdb
+)
+BAZARR_WANTED = End(
+    "bazarr_wanted (movies): title",
+    one_call("bazarr_wanted", media="movies"),
+    titled("items"),
+)
 
 
 def _plex_calls(world: World) -> list[Call]:
@@ -537,6 +555,27 @@ LINKS: list[Link] = [
         "the Plex rating key is the id of the match; for a show it is the show's key, and "
         "plex_item is asked for an episode, which has a key of its own",
         "return the show's key (grandparent_rating_key) in plex_item for an episode",
+    ),
+    Link(
+        "maintainerr-radarr",
+        "library to cleanup",
+        MAINTAINERR,
+        RADARR_HD,
+        "id",
+        "tmdb_id",
+        "",
+        leaving_soon,
+    ),
+    Link(
+        "bazarr-radarr",
+        "library to subtitles",
+        BAZARR_WANTED,
+        RADARR_HD,
+        "name",
+        "movie title: Bazarr gives no id of Radarr's",
+        "return the Radarr movie id (and Sonarr's series and episode ids) in bazarr_wanted and "
+        "bazarr_history",
+        subtitles_missing,
     ),
     Link("seerr-sonarr", "request to library", SEERR_TITLES, SONARR, "id", "tvdb_id", ""),
     Link(

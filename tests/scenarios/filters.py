@@ -108,10 +108,6 @@ def _request_state(world: World, row: dict[str, Any], value: Any) -> bool:
     return bool(row["status"] == value)
 
 
-def _failed(world: World, row: dict[str, Any], value: Any) -> bool:
-    return bool(row["status"] == "failed") == bool(value)
-
-
 def mixed_categories(world: World) -> World:
     """The stalled downloads, with one Transmission torrent in another category."""
     world = stalled_downloads(world)
@@ -248,6 +244,11 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("sabnzbd_history", "failed_only"): _ONE_VALUE,
     ("sabnzbd_warnings", "since_hours"): _NONE_HERE,
     ("tdarr_failed", "check"): _NONE_HERE,
+    ("bazarr_wanted", "media"): "chooses the list (episodes or movies): the two answers are lists "
+    "of different things, and neither is a part of the other",
+    ("bazarr_history", "media"): "chooses the list (episodes or movies): the two answers are lists "
+    "of different things, and neither is a part of the other",
+    ("maintainerr_pending", "collection_id"): _ONE_VALUE,
     ("tdarr_file", "file_name"): _PICKS_ONE,
     ("tdarr_file", "file_path"): _PICKS_ONE,
     ("tdarr_job", "jobs"): _MEASURE,

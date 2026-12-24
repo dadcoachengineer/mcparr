@@ -35,11 +35,16 @@ from scenarios.proof import ID_KEY, NAME_KEYS, normal
 from scenarios.questions import bare
 from scenarios.world import (
     World,
+    album_searched,
     build_world,
     busy_evening,
     crowded,
+    leaving_soon,
     nzbget_for_both,
+    nzbget_history_filled,
+    one_host_off,
     stalled_downloads,
+    subtitles_missing,
 )
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
@@ -273,9 +278,9 @@ def survey_worlds() -> list[World]:
     """Worlds that together hold one of everything: live streams and a job in NZBGet, jobs in
     SABnzbd and Lidarr, torrents that stall. Each has long lists."""
     return [
-        busy_evening(nzbget_for_both(crowded(build_world()))),
-        usenet_for_both(crowded(build_world())),
-        stalled_downloads(crowded(build_world())),
+        nzbget_history_filled(busy_evening(nzbget_for_both(crowded(build_world())))),
+        leaving_soon(subtitles_missing(album_searched(usenet_for_both(crowded(build_world()))))),
+        one_host_off(stalled_downloads(crowded(build_world()))),
     ]
 
 

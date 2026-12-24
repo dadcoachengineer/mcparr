@@ -463,7 +463,11 @@ def _albums(world: World) -> list[dict[str, Any]]:
                 "albumType": "Album",
                 "releaseDate": iso(ago(days=9)) if title.key == SECOND else "2024-03-01T00:00:00Z",
                 "monitored": True,
-                "lastSearchTime": None if title.key == SECOND else iso(ago(days=9)),
+                "lastSearchTime": iso(ago(days=2))
+                if title.key in world.searched
+                else None
+                if title.key == SECOND
+                else iso(ago(days=9)),
                 "statistics": {
                     "trackFileCount": 10 if have else 0,
                     "trackCount": 10,

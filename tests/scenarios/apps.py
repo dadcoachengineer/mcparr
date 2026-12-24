@@ -12,6 +12,7 @@ from deluge_server import PASSWORD as DELUGE_PASSWORD
 from scenarios.apps_arr import autobrr, lidarr, prowlarr, radarr, seerr, sonarr
 from scenarios.apps_base import App, stateless
 from scenarios.apps_clients import deluge, qbittorrent, transmission
+from scenarios.apps_extra import bazarr, maintainerr
 from scenarios.apps_media import (
     EMBY,
     JELLYFIN,
@@ -56,6 +57,8 @@ ALL_APPS: dict[str, App] = {
             container="radarr-uhd",
         ),
         App("lidarr", "music", "192.0.2.16", 8686, stateless(lidarr)),
+        App("bazarr", "subtitles", "192.0.2.17", 6767, stateless(bazarr)),
+        App("maintainerr", "cleanup", "192.0.2.18", 6246, stateless(maintainerr), credential={}),
         App("sabnzbd", "usenet", "192.0.2.23", 8080, sabnzbd),
         App(
             "nzbget",
@@ -139,12 +142,10 @@ ALL_APPS: dict[str, App] = {
 # A kind that is not in the world yet, and why. Adding one: write its app in an ``apps_*.py`` file,
 # add it above, move it off this list, and add the links and questions it makes possible.
 NOT_IN_THE_WORLD: dict[str, str] = {
-    "bazarr": "subtitles only: no question or link in the catalog needs them yet",
     "flaresolverr": "a health check of a proxy: it names no title, person or download",
     "mousehole": "a health check and metrics of a helper: it names no title, person or download",
     "kometa": "reads a log file of a collections job: the world has one nightly job, qbit_manage",
     "recyclarr": "reads a log file of a profiles job: the world has one nightly job, qbit_manage",
-    "maintainerr": "deletion rules over Plex: no question needs its collections yet",
     "readmeabook": "audiobook requests: the world has films, a show and an album, no books",
     "shelfmark": "book downloads: the world has no books",
     "calibreweb": "an ebook library read from files: the world has no books",

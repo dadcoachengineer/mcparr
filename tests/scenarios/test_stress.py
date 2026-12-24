@@ -565,8 +565,8 @@ def every_tool_of_each_app(stack: Stack) -> list[tuple[str, str, dict[str, Any]]
 
 
 # A tool of these shows an answer of the wrong shape as an answer with no values ("None requests"),
-# the fault of #506. Each is named, so another tool that starts to do it fails the test, and so
-# does one of these that gets fixed: take it out of the list then.
+# the fault of #506, and #540 (a fix is under way). Each is named, so another tool that starts to
+# do it fails the test, and so does one of these that gets fixed: take it out of the list then.
 SILENT_FOR_A_SHAPE: dict[str, frozenset[str]] = {
     "json of another shape": frozenset(
         {

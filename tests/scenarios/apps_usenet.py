@@ -82,7 +82,7 @@ def _group(number: int, d: Any) -> dict[str, Any]:
         "NZBNicename": d.release,
         "Kind": "NZB",
         "Category": d.category,
-        "Status": NZBGET_STATUS[d.state],
+        "Status": NZBGET_STATUS.get(d.state, "DOWNLOADING"),
         "MaxPriority": 0,
         "FileCount": 40,
         "RemainingFileCount": int(40 * (1 - d.progress)),
@@ -150,7 +150,7 @@ def nzbget(world: World, request: httpx.Request) -> httpx.Response:
     results: dict[str, Any] = {
         "version": "26.3",
         "listgroups": [_group(n, d) for n, d in enumerate(live, 1)],
-        "history": [_entry(n, d) for n, d in enumerate(done, 100)],
+        "history": [_entry(n, d) for n, d in enumerate(done, 5000)],
         "status": status,
         "servervolumes": [{"ServerID": 0, **_halves("TotalSize", 10**9), "ArticlesPerDays": []}],
         "log": [],

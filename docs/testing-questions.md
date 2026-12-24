@@ -32,6 +32,9 @@ What is in it:
   The question `delete-unwatched` walks the same case.
 - `conftest.py`: the whole-stack survey is read once for the run (under `-n`, by the first worker,
   into a file the others read), because it is the longest read of the folder.
+- `test_values.py` and `test_usenet_history.py`: values a wrong reading can be told from (a search
+  time, a proxy host that is off, what NZBGet's status of a finished job means). Bazarr and
+  Maintainerr are in the world, with the questions `has-subtitles` and `leaving-soon-watched`.
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.
@@ -56,6 +59,8 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id and imdb_id of the movie, and the Radarr id | none needed |
 | find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `sonarr_item: tvdb_id, imdb_id, title, file_name` | **id** | tvdb_id, imdb_id and the Sonarr id of the series | none needed |
 | find to library | `stack_find: id, tmdb_id, tvdb_id, imdb_id, title` | `plex_item: external_ids, title, show` | **id**: glass, hard, lantern, unseen; **name**: paper | the Plex rating key is the id of the match; for a show it is the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
+| library to cleanup | `maintainerr_pending: tmdb_id` | `radarr_item (hd): tmdb_id, imdb_id, title` | **id** | tmdb_id | none needed |
+| library to subtitles | `bazarr_wanted (movies): title` | `radarr_item (hd): tmdb_id, imdb_id, title` | **name** | movie title: Bazarr gives no id of Radarr's | return the Radarr movie id (and Sonarr's series and episode ids) in bazarr_wanted and bazarr_history |
 | request to library | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `sonarr_item: tvdb_id, imdb_id, title, file_name` | **id** | tvdb_id | none needed |
 | library to request | `radarr_item (hd): tmdb_id, imdb_id, title` | `seerr_requests (tmdb_id asked): tmdb_id, title` | **id** | tmdb_id: seerr_requests takes it as an argument and finds the title's requests | none needed |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `plex_item: external_ids, title, show` | **id**: glass, lantern; **name**: paper | rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |

@@ -8,7 +8,10 @@ in its description what it does not know.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -89,6 +92,30 @@ async def test_a_second_copy_has_a_mark_of_its_own(tmp_path: Path) -> None:
     assert "another folder is another item" in other.data["played_note"]
 
 
+def warns_against_unwatched(description: str) -> bool:
+    """The description says, in plain words that do not come from the code, that what the tool
+    shows (or lacks) does not prove a title unwatched, and never to call one so."""
+    text = " ".join(description.lower().split())
+    return (
+        "unwatched" in text
+        and re.search(r"\bnever (call|say|treat)\b", text) is not None
+        and re.search(r"\b(not|no|nothing|may still|knows nothing)\b", text) is not None
+    )
+
+
+def test_a_bare_statement_of_no_play_data_does_not_pass_the_words_test() -> None:
+    assert not warns_against_unwatched("This has no play data.")
+    assert not warns_against_unwatched("Lists the recent titles of a library.")
+    assert warns_against_unwatched(
+        "It shows no play data, so never call something unwatched from it alone."
+    )
+
+
+# These say only "It knows nothing about plays", not that a title must never be called unwatched
+# from them. Reported to the maintainers; take a tool out when its description says it.
+ONLY_SAYS_IT_KNOWS_NOTHING = frozenset({"radarr_item", "sonarr_item"})
+
+
 # What each tool of a media or arr app says about plays. A tool that is in neither table fails.
 SAYS = {
     "emby_history": NOT_SHOWN_AS_PLAYED,
@@ -101,6 +128,8 @@ SAYS = {
     "plex_recent": NO_PLAY_DATA,
     "plex_item": NO_PLAY_DATA,
     "stack_find": NO_PLAY_DATA,
+    "maintainerr_pending": SCHEDULED_NOT_UNWATCHED,
+    "maintainerr_collections": SCHEDULED_NOT_UNWATCHED,
     "radarr_item": NO_PLAYS_CLAUSE,
     "sonarr_item": NO_PLAYS_CLAUSE,
 }
@@ -139,6 +168,14 @@ async def test_each_tool_that_lists_titles_says_what_it_does_not_know(tmp_path: 
     assert not left, f"say what these tools do not know, or why they need not: {left}"
     for name, sentence in SAYS.items():
         assert sentence in specs[name].description, f"{name}: its description lacks the sentence"
+        says_it = warns_against_unwatched(specs[name].description)
+        if name in ONLY_SAYS_IT_KNOWS_NOTHING:
+            assert not says_it, f"{name} now says it in words: take it out of the exceptions"
+        else:
+            assert says_it, (
+                f"{name}: its description does not say, in words, that this proves nothing "
+                "about a title being unwatched and that it must never be called so"
+            )
     for name in NEEDS_NO_SENTENCE:
         assert name in specs, f"{name} is not a tool"
         assert not any(s in specs[name].description for s in SENTENCES), (
@@ -159,3 +196,61 @@ async def test_the_emby_users_are_read_with_the_query_and_one_read_each(tmp_path
         "one read of the item for each user"
     )
     assert reply.data["users_total"] == len(world.people)
+
+
+# --- a read that holds no usable mark is "not known", never "not played" -----------------------
+
+
+def _each_user_row(node: Any, change: Callable[[dict[str, Any]], dict[str, Any] | None]) -> Any:
+    """The answer with ``change`` applied to every item row that holds a user's data."""
+    if isinstance(node, dict):
+        return {k: _each_user_row(v, change) for k, v in node.items()}
+    if isinstance(node, list):
+        rows = [_each_user_row(v, change) for v in node]
+        return [
+            r
+            for r in (change(r) if isinstance(r, dict) and "UserData" in r else r for r in rows)
+            if r is not None
+        ]
+    return node
+
+
+def _null_mark(row: dict[str, Any]) -> dict[str, Any]:
+    return {**row, "UserData": {"Played": None, "PlayCount": 0}}
+
+
+def _no_mark(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if k != "UserData"} | {"UserData": {"PlayCount": 0}}
+
+
+def _another_item(row: dict[str, Any]) -> dict[str, Any]:
+    return {**row, "Id": "f" * 32, "UserData": {"Played": True, "PlayCount": 1}}
+
+
+def _no_row(row: dict[str, Any]) -> None:
+    return None
+
+
+@pytest.mark.parametrize("server", SERVERS)
+@pytest.mark.parametrize(
+    "change",
+    [_null_mark, _no_mark, _another_item, _no_row],
+    ids=["Played is null", "Played is missing", "a row of another item", "no row at all"],
+)
+async def test_a_read_without_a_usable_mark_is_not_known_and_not_counted(
+    server: str, change: Callable[[dict[str, Any]], dict[str, Any] | None], tmp_path: Path
+) -> None:
+    """Every user's read is spoiled the same way. The answer must say nothing was learned: no
+    "not played", no user counted as read, and the total from the list of users alone."""
+    world = build_world()
+    stack = Stack.build(tmp_path, world)
+    stack.rewrite = lambda body: _each_user_row(body, change)
+    async with stack.session():
+        reply = await stack.call(f"{server}_item", item_id=library_key(world, server, LANTERN))
+    assert not reply.error, reply.text[:200]
+    data = reply.data
+    assert data["played_by_anyone"] is None, "no usable mark came out as a played state"
+    assert data["users_played"] is None, "a count of players came from reads that held no mark"
+    assert data["users_read"] == 0, "a user was counted as read though the read held no mark"
+    assert data["users_total"] == len(world.people), "the total comes from the list of users"
+    assert "does not mean it was not played" in data["played_note"]

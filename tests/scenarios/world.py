@@ -219,11 +219,32 @@ class Mark:
 
 
 @dataclass(frozen=True)
+class Subtitle:
+    """A subtitle Bazarr is missing, or has fetched."""
+
+    title: str
+    language: str
+    episode: tuple[int, int] | None = None
+    provider: str = ""  # set for one that was fetched
+    when: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Leaving:
+    """A title in a Maintainerr collection that its worker will delete."""
+
+    title: str
+    added: datetime
+    days: int = 30  # the collection's window: the item is due ``days`` after it was added
+
+
+@dataclass(frozen=True)
 class ProxyHost:
     domain: str
     app: str  # the app behind it, by name
     port: int
     cert_days: int  # days until the certificate runs out
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -258,6 +279,12 @@ class World:
     also_on: frozenset[tuple[str, str]] = frozenset()
     # The same film in a second folder of that server: (server, title).
     second_copies: frozenset[tuple[str, str]] = frozenset()
+    # Albums Lidarr has searched for (a title's key): its last search was two days ago.
+    searched: frozenset[str] = frozenset()
+    # Bazarr: the subtitles missing, and those it fetched. Maintainerr: what it will delete.
+    subtitles_missing: tuple[Subtitle, ...] = ()
+    subtitles_found: tuple[Subtitle, ...] = ()
+    leaving: tuple[Leaving, ...] = ()
 
     def person(self, key: str) -> Person:
         return next(p for p in self.people if p.key == key)
@@ -740,6 +767,57 @@ def album_played(world: World) -> World:
             *world.plays,
             Play(QUIET, CLEO, "plex", ago(days=3), 100),
             Play(QUIET, CLEO, "plex", ago(days=1), 40),
+        ),
+    )
+
+
+def nzbget_history_filled(world: World) -> World:
+    """NZBGet has finished two jobs: one good (SUCCESS/ALL), one that failed its health check."""
+    done = Download(
+        "Old.Show.S01.1080p.WEB-DL-EXAMPLE", "", "nzbget", "seeding", 1.0, 3.0, "tv",
+        ago(days=3), "d1" * 20,
+    )  # fmt: skip
+    failed = Download(
+        "Bad.Movie.2001.1080p.WEB-DL-EXAMPLE", "", "nzbget", "error", 0.0, 3.0, "movies",
+        ago(days=2), "d2" * 20, error="Health 40 percent",
+    )  # fmt: skip
+    return replace(world, downloads=(*world.downloads, done, failed))
+
+
+def album_searched(world: World) -> World:
+    """Lidarr looked for the new album two days ago and found nothing."""
+    return replace(world, searched=world.searched | {SECOND})
+
+
+def one_host_off(world: World) -> World:
+    """A proxy host Nginx Proxy Manager has switched off."""
+    return replace(
+        world, hosts=(*world.hosts, ProxyHost("old.example.com", "plex", 32401, 40, enabled=False))
+    )
+
+
+def subtitles_missing(world: World) -> World:
+    """Bazarr has no English subtitle for the new episode, fetched one for the episode before it
+    two days ago, and has no French one for Lantern Harbor or English one for Glass Meridian."""
+    return replace(
+        world,
+        subtitles_missing=(
+            Subtitle(PAPER, "English", (2, 5)),
+            Subtitle(LANTERN, "French"),
+            Subtitle(GLASS, "English"),
+        ),
+        subtitles_found=(Subtitle(PAPER, "English", (2, 4), "example-provider", ago(days=2)),),
+    )
+
+
+def leaving_soon(world: World) -> World:
+    """Maintainerr will delete Silent Orchard (nobody played it) in 20 days and Glass Meridian
+    (played by two people) in 5."""
+    return replace(
+        world,
+        leaving=(
+            Leaving(UNSEEN, ago(days=10)),
+            Leaving(GLASS, ago(days=25)),
         ),
     )
 

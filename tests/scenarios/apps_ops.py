@@ -318,7 +318,7 @@ def npm_serve(world: World) -> Callable[[httpx.Request], httpx.Response]:
                 "access_list_id": 0,
                 "certificate_id": 10 + n,
                 "ssl_forced": True,
-                "enabled": True,
+                "enabled": h.enabled,
                 "meta": {"nginx_online": True, "nginx_err": None},
                 "locations": [],
             }
