@@ -66,10 +66,12 @@ export function StateLabel({
   return (
     <span className={`state state-${look.tone}`}>
       {look.icon}
-      {look.word}
-      {state === "ok" && reportsWord(reports) !== null && (
-        <span className="state-reports">, {reportsWord(reports)}</span>
-      )}
+      <span>
+        {look.word}
+        {state === "ok" && reportsWord(reports) !== null && (
+          <span className="state-reports">, {reportsWord(reports)}</span>
+        )}
+      </span>
     </span>
   );
 }
