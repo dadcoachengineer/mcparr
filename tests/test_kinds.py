@@ -173,3 +173,30 @@ async def test_the_context_gives_a_tool_the_memory_of_its_own_instance_only(
     )
     with pytest.raises(ToolError, match="does not read fakearr"):
         other.memory("main")
+
+
+def test_a_disabled_instance_is_called_disabled_by_every_way_in_and_an_unknown_one_is_not(
+    tmp_path: Path,
+) -> None:
+    setup = make_setup(
+        tmp_path,
+        {
+            "instances": [
+                {"kind": "fakefile", "name": "off", "enabled": False, "options": {"folder": "/x"}},
+            ]
+        },
+    )
+    context = _Context(
+        setup.service.runtime,
+        setup.db,
+        FAKE_SERVICE_KINDS,
+        None,
+        {"fakefile": frozenset()},
+        LoginLocks(),
+    )
+    for way in (context.files, context.options, context.memory, context.client):
+        with pytest.raises(ToolError, match="no enabled instance named 'off': it is disabled"):
+            way("off")
+        with pytest.raises(ToolError, match="no enabled instance named 'gone'") as unknown:
+            way("gone")
+        assert "disabled" not in str(unknown.value)

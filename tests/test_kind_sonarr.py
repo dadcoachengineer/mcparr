@@ -1116,6 +1116,16 @@ async def test_folders_without_an_answer_are_counted_as_such_and_all_five_are_ke
     assert "and 2 more with no answer; and 2 more root folders, with more free space" in with_more
 
 
+async def test_one_root_folder_not_shown_is_said_in_the_singular() -> None:
+    folders = [_root(n, f"/ok/{n}", n * GB) for n in range(1, 65)]
+    folders.append(_root(500, "/late", 999 * GB, False))
+    answers = {"/api/v3/diskspace": [], "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    first = output.text().splitlines()[0]
+    assert "and 1 more root folder not shown" in first
+    assert "and 1 more root folders" not in first
+
+
 async def test_folders_without_an_answer_are_never_cut_by_the_limit_of_64() -> None:
     folders = [_root(n, f"/ok/{n}", n * GB) for n in range(1, 71)]
     folders.append(_root(500, "/late", 999 * GB, False))  # inaccessible, free space stale

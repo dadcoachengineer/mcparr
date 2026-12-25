@@ -13,7 +13,6 @@ heading to the next, as the notes of that version's GitHub Release.
   tool that is switched off; an instance that is switched off is called disabled in the error;
   the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
   is no advice to delete one.
-||||||| a8263512
 - **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
   ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as

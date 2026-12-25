@@ -677,6 +677,7 @@ async def test_the_name_the_arrs_give_finds_the_file_in_tdarr() -> None:
     movie, _ = await call(RADARR, "radarr_item", {"/api/v3/movie/3": MOVIE}, {"id": 3})
     name = re.sub(r"<<[^>]*>>", "", movie.model_dump()["items"][0]["file_name"])
     found = await by_name(tdarr, name)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-movie"
     assert found.file == fenced("tdarr", "file", MOVIE_NAME)
@@ -771,6 +772,7 @@ async def test_a_name_with_marks_or_another_unicode_form_is_found_not_missed(
     # The record's JSON holds a double quote escaped and a name in whichever form it was written.
     tdarr = Tdarr(record(f"/media/shows/{stored}", "fp-odd"))
     found = await by_name(tdarr, given)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-odd"
 
@@ -786,6 +788,7 @@ async def test_an_accented_name_is_found_in_all_four_forms_of_disk_and_question(
 ) -> None:
     tdarr = Tdarr(record(f"/media/{on_disk}", "fp-accent"))
     found = await by_name(tdarr, asked)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-accent"
     # The search text is in both stored forms: it holds no letter that carries a mark.
@@ -835,6 +838,7 @@ async def test_a_mark_on_the_first_or_last_letter_or_with_no_composed_form_is_fo
 async def test_curly_signs_and_straight_ones_are_the_same_name(stored: str, asked: str) -> None:
     tdarr = Tdarr(record(f"/media/{stored}", "fp-sign"))
     found = await by_name(tdarr, asked)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.matched_by == "name"
     # No sign that may differ is sent.
@@ -908,6 +912,7 @@ async def test_the_same_record_twice_is_one_match() -> None:
     twice = record(EPISODE_PATH, "fp-a")
     tdarr = Tdarr(twice, dict(twice))
     found = await by_name(tdarr, EPISODE_NAME)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert (found.match_total, found.matches) == (1, [])
 
@@ -916,6 +921,7 @@ async def test_an_ending_changed_by_a_transcode_still_finds_the_file_and_says_so
     changed = EPISODE_PATH.replace(".mkv", ".mp4")
     tdarr = Tdarr(record(changed, "fp-episode"))
     found = await by_name(tdarr, EPISODE_NAME)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-episode"
     assert found.matched_by == "name without its ending"
@@ -1061,6 +1067,7 @@ async def test_a_run_that_matches_too_many_files_is_followed_by_the_next_longest
         TDARR, "tdarr_file", {CRUD: tdarr.crud, SEARCH: search}, {"file_name": name}
     )
     assert asked == ["Alpha Bravo Charlie", "Delta Echo"]
+    assert isinstance(found, td.TdarrFile)
     assert found.found
 
 
@@ -1086,6 +1093,7 @@ async def test_a_held_value_in_a_matched_name_is_hidden() -> None:
     tdarr = Tdarr(record(path, "fp-a"))
     with holding(HeldSecrets(["Tom Cruise"])):
         found = await by_name(tdarr, "Tom Cruise S02E05 Pilot.mkv")
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert "Tom Cruise" not in dumped(found) + found.text()
 
@@ -1156,6 +1164,7 @@ async def test_the_tdarr_name_is_the_arr_name_the_same_way_for_a_name_with_odd_c
     assert arr == odd
     tdarr = Tdarr(record(f"/media/movies/{odd}", "fp-odd"))
     found = await by_name(tdarr, arr or "")
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert inner(found.file) == odd
 

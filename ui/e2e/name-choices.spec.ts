@@ -328,6 +328,43 @@ test("a host of only media services lists them under one heading", async ({ page
   ).toBeLessThanOrEqual(0);
 });
 
+// The page has no way to change `instance` or `option` of a mounted list (the dialog is modal and the
+// button ignores clicks while it reads), so the `current` guard in NameChoices cannot be reached
+// here: closing the dialog unmounts the list, and this test holds that a late answer of the first
+// instance never shows in the second one's dialog.
+test("an answer that comes after the dialog moved to another instance is not shown", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved(), saved({ name: "other" })];
+  await open(page, fake);
+  const held: (() => Promise<void>)[] = [];
+  const item = (name: string): { name: string; media: boolean; stopped: boolean } => ({
+    name,
+    media: false,
+    stopped: false,
+  });
+  await page.route(/\/instances\/box\/choices\/log_containers$/, (route) => {
+    // The first instance's read hangs, and is answered after the second one's.
+    held.push(() => route.fulfill({ json: { names: ["old-name"], items: [item("old-name")] } }));
+    return Promise.resolve();
+  });
+  await page.route(/\/instances\/other\/choices\/log_containers$/, (route) =>
+    route.fulfill({ json: { names: ["new-name"], items: [item("new-name")] } }),
+  );
+  await edit(page);
+  await expect(group(page).getByText("Reading the containers from the app.")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: /other/ }).click();
+  await expect(group(page).getByRole("checkbox", { name: "new-name" })).toBeVisible();
+  for (const answer of held) {
+    await answer();
+  }
+  await page.waitForTimeout(300);
+  await expect(group(page).getByRole("checkbox", { name: "old-name" })).toHaveCount(0);
+  await expect(group(page).getByRole("checkbox", { name: "new-name" })).toBeVisible();
+});
+
 test("quick clicks on Read again while it reads send one request, and the focus stays", async ({
   page,
 }) => {

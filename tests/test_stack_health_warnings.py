@@ -167,6 +167,30 @@ async def test_one_warning_and_one_error_are_said_in_the_singular() -> None:
     assert "1 errors" not in output.text()
 
 
+@pytest.mark.parametrize(
+    ("count", "words"),
+    [(0, "0 health messages"), (1, "1 health message"), (2, "2 health messages")],
+)
+async def test_the_health_messages_are_counted_in_the_singular_for_one(
+    count: int, words: str
+) -> None:
+    from mcparr.health import HealthMessage, Severity
+
+    context = Context({"main": KINDS["sonarr"]}, {"main": sonarr([])})
+    instances = [
+        Instance(
+            kind="sonarr", name="main", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+        )
+    ]
+    held = [HealthMessage(f"k{n}", Severity.WARNING, f"message {n}") for n in range(count)]
+    spec = stack_health_tool(StackSources(lambda: instances, KINDS, lambda: held, lambda: None))
+    output = await spec.run(context, spec.input_model())
+    assert isinstance(output, StackHealth)
+    first = output.text().splitlines()[0]
+    assert words in first
+    assert "1 health messages" not in first
+
+
 async def test_the_hint_does_not_name_a_tool_that_is_switched_off() -> None:
     from mcparr.config import ToolDefault, Tools
 
