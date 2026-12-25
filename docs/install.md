@@ -7,15 +7,15 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.5.0`), its minor version (`0.5`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.6.0`), its minor version (`0.6`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.5.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.0 --owner dadcoachengineer
 ```
 
-**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.4 to 0.5,
+**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
 change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
@@ -80,7 +80,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.5.0 is running, but 0.5.1 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.6.0 is running, but 0.6.1 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
@@ -124,7 +124,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.5
+  ghcr.io/dadcoachengineer/mcparr:0.6
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -166,7 +166,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.5
+    image: ghcr.io/dadcoachengineer/mcparr:0.6
     restart: unless-stopped
     ports:
       - "9797:9797"

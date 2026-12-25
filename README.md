@@ -56,7 +56,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.5
+    image: ghcr.io/dadcoachengineer/mcparr:0.6
     container_name: mcparr
     restart: unless-stopped
     ports:
