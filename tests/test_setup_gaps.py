@@ -167,6 +167,9 @@ class Context(ToolContext):
     def instances(self, kind: str) -> list[str]:
         return []
 
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return {}
+
     def files(self, instance: str) -> list[Path]:
         raise ToolError("no files")
 

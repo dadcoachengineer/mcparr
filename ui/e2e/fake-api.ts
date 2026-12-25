@@ -158,7 +158,15 @@ export class FakeInstances {
     const before = original === null ? undefined : this.find(original);
     const confirmed = !this.leavesAsSaved(before, draft);
     const credential = viewOf(draft["credential"] as Record<string, Json>);
-    const view: Json = { ...draft, credential, confirmed };
+    // The server keeps no friendly name that is blank, and shows it as it is.
+    const friendly = String(draft["friendly_name"] ?? "").trim();
+    const view: Json = {
+      ...draft,
+      friendly_name: friendly === "" ? null : friendly,
+      label: friendly === "" ? null : friendly,
+      credential,
+      confirmed,
+    };
     this.instances = [
       ...this.instances.filter((i) => i["name"] !== draft["name"] && i["name"] !== original),
       view,

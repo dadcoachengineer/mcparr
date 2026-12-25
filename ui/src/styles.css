@@ -273,6 +273,8 @@ code {
 }
 
 .toolbar-actions {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -301,6 +303,18 @@ code {
 
 .toolbar-actions > button:hover:not(:disabled) {
   color: var(--brand-text);
+}
+
+/* A long option (a friendly name, #468) never makes the toolbar wider than the page. */
+.toolbar-actions label.inline {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.toolbar-actions label.inline select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
 }
 
 .toolbar-actions label.inline {
@@ -500,7 +514,8 @@ textarea:focus {
     0 0 0 3px rgb(102 175 233 / 35%);
 }
 
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   min-height: 0;
   box-shadow: none;
 }

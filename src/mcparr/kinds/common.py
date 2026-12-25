@@ -41,6 +41,7 @@ from mcparr.safety.masker import (
     mask_held,
     mask_text,
 )
+from mcparr.safety.own import quoted_name
 from mcparr.safety.redact import (
     REDACTED,
     current_held,
@@ -51,7 +52,7 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.shown import declared_names, hides, read_over
 from mcparr.tools.registry import (
-    BadArguments,
+    NameAnInstance,
     ToolContext,
     ToolError,
     ToolInput,
@@ -183,7 +184,20 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         return names[0]
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
-    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
+    friendly = context.friendly_names(kind)
+    text = f"name the {kind} instance to read: one of "
+    spans = [(len("name the "), len("name the ") + len(kind))]
+    for index, name in enumerate(names):
+        if index:
+            text += ", "
+        spans.append((len(text), len(text) + len(name)))
+        text += name
+        if name in friendly:
+            text += ' ("'
+            shown = quoted_name(friendly[name])
+            spans.append((len(text), len(text) + len(shown)))
+            text += shown + '")'
+    raise NameAnInstance(text, tuple(spans))
 
 
 async def get_response_json(

@@ -5,6 +5,22 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
+  any language, spaces and common signs, up to 60 characters, one line), the first field in the
+  Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
+  `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
+  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give
+  it with the id in brackets. The form calls the name the Id. `stack_health` gives both, and the
+  answer that asks which instance to read lists both (a quote or backslash in the name is escaped
+  there), but a tool still takes the id only. Two instances can't share one, nor use another's
+  name, and names that look alike (full width letters, another case, extra spaces) count as the
+  same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
+  the joiner inside an emoji such as a family. A stored password or key can't be saved in it, in
+  any case or encoding the pages would hide: the form refuses it at the field, without repeating it
+  or saying whose it is. A `config.yaml` edited by hand shows it hidden, and the form leaves the
+  field empty with a sentence. A user name is hidden where it is part of a longer friendly name, and readable where it
+  is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
+  (`docs/install.md`).
 - **One code for a person in every app
   ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
   letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
@@ -39,7 +55,6 @@ heading to the next, as the notes of that version's GitHub Release.
   has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
   that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
   where to go on.
-
 - **Why a download does not move, in one set of words
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
   of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by
