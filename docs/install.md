@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.6.0`), its minor version (`0.6`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.6.1`), its minor version (`0.6`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.1 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
@@ -51,12 +51,13 @@ switch under `overrides` for a tool of one of those apps or for `sonarr_storage`
 take the friendly names out, remove those instances, and take every line that begins with `lidarr_`,
 `jellyfin_`, `emby_`, `tracearr_`, `sabnzbd_`, `nzbget_`, `deluge_`, `transmission_`,
 `sonarr_storage` or `radarr_storage` out of `overrides` under `tools`: removing an instance leaves
-its tools' switches in the file. 0.5.0 ignores an entry in the `masking` section that it does not
-know, such as the device names (`device_name`), with one line in its log, and it returns no device
-names at all. Upgrade every MCParr process that shares a data directory, the server and any
-`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't tell
-apart from earlier ones, it takes no lease before a login, so it can log in at the same instant as a
-newer one, and it records no transport, address or reason.
+its tools' switches in the file. Release 0.6.1 changes nothing in the data directory of 0.6.0 and
+adds no configuration options, so the way back to 0.6.0 is open at any time. 0.5.0 ignores an entry
+in the `masking` section that it does not know, such as the device names (`device_name`), with one
+line in its log, and it returns no device names at all. Upgrade every MCParr process that shares a
+data directory, the server and any `--stdio` process, together: an older one stores rejected logins
+that a newer one's retry can't tell apart from earlier ones, it takes no lease before a login, so it
+can log in at the same instant as a newer one, and it records no transport, address or reason.
 
 Release 0.6.0 adds an optional `friendly_name` to an instance in `config.yaml` (#468). An older
 MCParr refuses a file that has one, so before going back, remove every `friendly_name` line (or each
@@ -89,7 +90,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.6.0 is running, but 0.6.1 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.6.1 is running, but 0.6.2 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is

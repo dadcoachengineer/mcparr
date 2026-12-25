@@ -3,42 +3,52 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.6.1
 
-A long list can now be read to its end. `qbittorrent_torrents`, `tautulli_history`, `kuma_status`,
-`autobrr_releases`, `docker_containers`, `docker_logs`, `prowlarr_indexers` and three Nginx Proxy
-Manager lists take an `offset`, and a cut answer says which `offset` reads on. While a list
-changes, reading on can repeat or skip an entry, as it does for the other tools. A page past the
-end of a list is empty, and its `total` is the one the app gave.
+Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
+says the right number of lines it leaves out. MCParr is still read-only, with the same apps and
+tools.
 
-`qbittorrent_torrents` reads every torrent to give a page after the first, and cuts the page in
-MCParr. Its rows are shorter: a torrent's goal leaves out null fields, and says "no limits"
-once where it has none, so about 20% more torrents fit in one answer.
+**Upgrading from 0.6.0:**
 
-`docker_logs` counted the lines it left out wrongly when lines were long: it said 8 older lines
-were not shown where 47 were. It now says one true number, in the text and in the fields. With
-`offset` a log is read back, at most to Docker's last 2,000 lines, and the answer says when older
-lines may exist. An answer no longer tells you to narrow the question with an argument you
-already used, nor to raise `lines` when it is at its most.
+- Pull the image again and recreate the container: the tag `0.6` now means 0.6.1. Then reconnect
+  every client. One that keeps 0.6.0's description of the tools can say "Structured content does not
+  match the tool's output schema" until it reconnects.
+- Upgrade each computer that runs `mcparr --stdio` by itself.
+- There is nothing to set, and the data directory stays as it is, so going back to 0.6.0 needs no
+  step of its own.
 
-A page of a list that you ended with `limit` now says how to read on, in its text and its notes:
-"Ask with offset=N to read on." The last page, and a page past the end, say nothing. It never
-names an `offset` that MCParr cannot reach: a queue is read to 500 rows (`read_rows` says so), an
-NPM list to 2,000 and a log to 2,000 lines. Where the next page may be empty (Tracearr, a log, a
-full page of `autobrr_releases` with `push_status`), the sentence says so.
+**Fixed:**
 
-`autobrr_releases` gives `total` only where it is the number of releases, and null otherwise (past
-the end its count is 0, and with `push_status` it counts pushes). A full page with `push_status`
-says the next page may be empty.
+- **Long lists can be read to their end.** 0.6.0 cut a long answer to fit a client and could not
+  give the rest ([#574](https://github.com/dadcoachengineer/mcparr/issues/574)).
+  These take `offset` now: `qbittorrent_torrents`, `tautulli_history`, `kuma_status`,
+  `autobrr_releases`, `docker_logs`, `docker_containers`, `prowlarr_indexers`, `npm_proxy_hosts`,
+  `npm_certificates` and `npm_access_lists`. While a list changes, reading on can repeat or skip an
+  entry.
+- **Every tool that reads on says how,** on each page that has a next one: "Ask with offset=N to
+  read on." Before, a page that ended at your own `limit` often did not
+  ([#580](https://github.com/dadcoachengineer/mcparr/issues/580)).
+- **`docker_logs` says how many lines it leaves out.** With long lines it said 8 where it was 47
+  ([#573](https://github.com/dadcoachengineer/mcparr/issues/573)). A log can be
+  read back to Docker's last 2,000 lines, and the answer says when older ones may exist.
+- **`autobrr_releases` gives a total only when it knows it.** With `push_status` it counted pushes,
+  not releases ([#579](https://github.com/dadcoachengineer/mcparr/issues/579)).
+- **The storage tools no longer contradict themselves.** They said that a root folder is on none of
+  the listed disks, also when it was on one
+  ([#575](https://github.com/dadcoachengineer/mcparr/issues/575)).
+- **About 20% more torrents fit in one answer,** since the empty parts of a torrent's goal are left
+  out.
+- **A cut answer gives advice that helps.** It no longer names an argument the call already used, or
+  tells you to raise `lines` when it is at its most.
 
-`stack_health` now says whether you reached MCParr over HTTP or over `mcparr --stdio`, and how many
-tools of your apps are switched off, so a client that offers fewer tools than another can be told
-apart from a fault. A `--stdio` process has the settings of its own computer, and the upgrade notes
-in `docs/install.md` say to upgrade each such computer by itself.
+**New:** `stack_health` says whether you reached MCParr over HTTP or over `mcparr --stdio`, and how
+many tools of your apps are switched off
+([#576](https://github.com/dadcoachengineer/mcparr/issues/576)). A `--stdio` process
+has the settings of its own computer, so it can offer other tools than your server.
 
-The storage tools of Sonarr, Radarr and Lidarr said in their structured result that a root folder is
-on none of the listed disks, even when it was on one. They now say it only when a folder that
-answered, with a known free space, is on none, and not for a Lidarr folder that gives its own size.
+**Known:** 21 other lists can still be cut without a way to read on, such as `bazarr_history`,
+`plex_collection` and `prowlarr_history`. The answer says when that happens.
 
 ## 0.6.0
 
