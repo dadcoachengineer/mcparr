@@ -3,6 +3,16 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at
+  `user:Zq9xK3mV@192` showed the password
+  ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It is hidden now when it has
+  8 characters or more, no dot, a letter, and a digit or a mark. A shorter password, one of one
+  kind of character, or one with a dot stays shown, since `name:tag@latest` reads the same.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
