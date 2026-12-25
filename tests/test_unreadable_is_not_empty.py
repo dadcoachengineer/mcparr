@@ -39,12 +39,15 @@ from mcparr.tools.registry import ToolError, ToolOutput, ToolSpec, UnexpectedAns
 pytestmark = pytest.mark.anyio
 
 REFUSAL = "not in the expected shape"
+# Another way a tool says that an answer is not the app's: Calibre-Web's search reads an OPDS feed.
+REFUSALS = (REFUSAL, "not a JSON list", "not an OPDS feed")
 # A tool of these is stopped before it reads a list: a container its administrator did not allow,
 # an answer that is no JSON at all (Prometheus text, Threadfin's page).
 NOT_REACHED = (
     "may not be read",
     "is not Prometheus metrics",
     "is not Threadfin's",
+    "has no ingest folder set",  # Calibre-Web's ingest tool reads a folder, not an answer
 )
 NPM_TOKEN = "fake-header.fake-payload.fake-signature"
 ODD_ROWS = [1, "two", None, {"records": 3}]
@@ -92,8 +95,8 @@ class Everything(dict[str, Any]):
 
 def cases() -> Iterator[Any]:
     for kind in KINDS.values():
-        if kind.paths is not None:
-            continue  # read from files, not from an app's answer
+        if kind.request_list is None:
+            continue  # read from files, not from an app's answer (Calibre-Web has both)
         for spec in kind.tools:
             yield pytest.param(kind, spec, id=spec.name)
 
@@ -135,7 +138,10 @@ async def run(
 ) -> tuple[Any, int] | str:
     """What the tool gave for ``body`` and how many rows it said it left out; or, as a text, the
     reason it refused."""
-    context = FakeContext(kind, tool(kind, spec.name), Everything(body))
+    # The container that the guesses name is allowed, or docker_logs would be stopped before it
+    # read anything.
+    options = {"log_containers": ["x"]} if kind.name == "docker" else None
+    context = FakeContext(kind, tool(kind, spec.name), Everything(body), options=options)
     with download_code.deriving(bytes(range(32))), left_out.counting() as count:
         try:
             return await spec.run(context, parsed), count.rows
@@ -167,7 +173,7 @@ async def test_a_tool_refuses_an_answer_it_cannot_read_or_shows_no_empty_list(
             if any(why in done for why in NOT_REACHED):
                 stopped.append(done)
                 continue
-            assert REFUSAL in done or "not a JSON list" in done, (
+            assert any(why in done for why in REFUSALS), (
                 f"{spec.name} {parsed!r} refused, but not as an answer of the wrong shape: {done}"
             )
             continue
@@ -196,7 +202,7 @@ async def test_an_object_that_is_not_the_apps_is_refused_not_read_as_nothing(
             if any(why in done for why in NOT_REACHED):
                 stopped.append(done)
                 continue
-            assert REFUSAL in done or "not a JSON list" in done, (
+            assert any(why in done for why in REFUSALS), (
                 f"{spec.name} {parsed!r} refused, but not as an answer of the wrong shape: {done}"
             )
             continue

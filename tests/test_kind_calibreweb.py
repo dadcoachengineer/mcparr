@@ -263,6 +263,15 @@ async def test_odd_stats_are_unknown() -> None:
     assert "users" not in dumped(output)
 
 
+async def test_an_empty_library_is_an_answer_and_an_object_that_is_not_the_apps_is_not() -> None:
+    empty = {"books": 0, "authors": 0, "categories": 0, "series": 0}
+    output, _ = await call(CALIBREWEB, "calibreweb_stats", answers(**{STATS: empty}))
+    assert output.text() == "calibreweb main: 0 books, 0 authors, 0 tags, 0 series"
+    for body in ({}, {"message": "hello"}):
+        with pytest.raises(ToolError, match="expected shape"):
+            await call(CALIBREWEB, "calibreweb_stats", answers(**{STATS: body}))
+
+
 # --- calibreweb_recent ---------------------------------------------------------------------------
 
 
