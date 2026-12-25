@@ -334,6 +334,22 @@ def _has_next(root: Element) -> bool:
 MAX_FEED_PAGES: Final = 8
 
 
+FEW_MATCHES: Final = 3
+NOT_FOUND_BY: Final = (
+    "Books that Calibre-Web finds only by series, tag or transliteration are not in this list."
+)
+
+
+class Found(Books):
+    """A search's books: with few or none, it says what the search does not look at."""
+
+    def own_notes(self) -> list[str]:
+        return [NOT_FOUND_BY] if self.total < FEW_MATCHES else []
+
+    def text(self) -> str:
+        return "\n".join([super().text(), *self.own_notes()])
+
+
 class Recent(Books):
     counts_offset_rows = False
 
@@ -457,7 +473,7 @@ class FindInput(OffsetInput):
     ]
 
 
-async def find(context: ToolContext, arguments: FindInput) -> Books:
+async def find(context: ToolContext, arguments: FindInput) -> Found:
     instance = choose_instance(context, KIND, arguments.instance)
     term = arguments.words.strip()
     if not term:
@@ -469,7 +485,7 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     books = [b for b in map(_book, root.findall(f"{_ATOM}entry")) if _shows_every_word(b, term)]
     # The feed holds every match and cannot start later: the page is cut from it here.
     found = books[arguments.offset : arguments.offset + arguments.limit]
-    return Books(
+    return Found(
         instance=instance,
         total=len(books),
         returned=len(found),
@@ -613,7 +629,7 @@ TOOLS: Final = (
         "Nothing is looked up at an external provider.",
         service=KIND,
         input_model=FindInput,
-        output_model=Books,
+        output_model=Found,
         run=find,
         requests=("search",),
     ),

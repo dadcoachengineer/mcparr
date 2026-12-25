@@ -14,6 +14,7 @@ A Seerr request by a local account says why its person is empty.
 Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
 in its title or its authors as shown, ignoring case, accents and punctuation, and count only
 those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
+With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
 
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log

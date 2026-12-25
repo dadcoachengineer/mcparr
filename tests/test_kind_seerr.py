@@ -894,3 +894,48 @@ async def test_the_person_note_and_the_place_survive_a_rebuild_from_the_dump() -
     assert (shorter.returned, shorter.next_offset) == (1, 4)
     assert shorter.own_notes() == [se.LOCAL_ACCOUNT]
     assert rebuilt.first(2).own_notes() == [se.LOCAL_ACCOUNT]
+
+
+def _matches_at(*places: int, total: int = 10) -> dict[str, Any]:
+    rows = [
+        request(id=100 + n, media=media(tmdbId=603 if n in places else 999)) for n in range(total)
+    ]
+    return {"pageInfo": {"results": 600}, "results": rows}
+
+
+@pytest.mark.parametrize("rebuilt", [False, True])
+async def test_a_search_cut_to_two_matches_reads_on_after_the_second_not_after_the_read(
+    rebuilt: bool,
+) -> None:
+    output, _ = await call(
+        SEERR, "seerr_requests", answers(**{LIST: _matches_at(0, 3, 6, 9)}), {"tmdb_id": 603}
+    )
+    assert isinstance(output, se.Requests)
+    assert (output.places, output.next_offset) == ([0, 3, 6, 9], 10)
+    if rebuilt:
+        output = se.Requests.model_validate(
+            output.model_dump(mode="json") | {"places": [0, 3, 6, 9]}
+        )
+    shorter = output.first(2)
+    # The third match is request 6: reading on from 4 finds it, from 2 would show the second twice.
+    assert [r.request_id for r in shorter.requests] == [100, 103]
+    assert (shorter.places, shorter.next_offset) == ([0, 3], 4)
+    assert output.first(4).next_offset == 10
+    assert output.first(1).next_offset == 1
+
+
+async def test_a_search_far_past_the_end_keeps_seerrs_total_and_reads_nothing_on() -> None:
+    listed = {"pageInfo": {"results": 600}, "results": []}
+    output, _ = await call(
+        SEERR,
+        "seerr_requests",
+        answers(**{LIST: listed}),
+        {"tmdb_id": 603, "offset": 9000},
+    )
+    assert isinstance(output, se.Requests)
+    assert (output.total, output.returned, output.truncated, output.next_offset) == (
+        600,
+        0,
+        False,
+        None,
+    )

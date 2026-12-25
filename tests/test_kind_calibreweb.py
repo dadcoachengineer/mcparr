@@ -907,3 +907,36 @@ async def test_far_past_the_end_a_search_has_the_same_total_and_no_book() -> Non
     )
     assert isinstance(output, cw.Books)
     assert (output.total, output.returned, output.truncated) == (3, 0, False)
+
+
+async def test_aesop_finds_the_book_whose_title_starts_with_a_ligature() -> None:
+    page = feed(entry(title="Æsop's Fables"), entry(title="Łódź Stories", authors=("Đorđe",)))
+    for words, total in (("aesop", 1), ("lodz", 1), ("djordje", 0), ("dorde", 1)):
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+        )
+        assert isinstance(output, cw.Books)
+        assert output.total == total, words
+
+
+@pytest.mark.parametrize(("matches", "said"), [(0, True), (1, True), (2, True), (3, False)])
+async def test_a_search_with_few_books_says_what_it_does_not_look_at(
+    matches: int, said: bool
+) -> None:
+    page = feed(*(entry() for _ in range(matches)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "book"}
+    )
+    assert isinstance(output, cw.Found)
+    assert (cw.NOT_FOUND_BY in output.own_notes()) is said
+    assert (cw.NOT_FOUND_BY in output.text()) is said
+
+
+async def test_the_cut_notice_of_a_long_title_is_not_something_to_search_for() -> None:
+    page = feed(entry(title="Ab " * 200))
+    for words, total in (("truncated", 0), ("ab", 1)):
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+        )
+        assert isinstance(output, cw.Books)
+        assert output.total == total, words
