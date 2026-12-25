@@ -431,6 +431,32 @@ async def test_a_call_after_the_stop_began_is_refused_without_reaching_the_app(
     assert (entry.outcome, entry.reason) == ("error", "stopped")
 
 
+async def test_a_call_refused_after_the_stop_began_adds_its_answer_to_those_waited_for(
+    tmp_path: Path,
+) -> None:
+    # #552: the refusal is an answer too, and the stop lets the server go only when it is written.
+    service = serve(tmp_path, answering(200))
+    interrupted = service.interrupt_calls()
+    spec = next(s for s in service.offered() if s.name == "sonarr_status")
+    event = anyio.Event()
+    token = service_module._answered.set(event)
+    try:
+        result, outcome, _, reason = await service._run_called(spec, {"instance": "tv"}, set())
+    finally:
+        service_module._answered.reset(token)
+    assert (result.is_error, outcome, reason) == (True, "error", "stopped")
+    assert interrupted.answers == [event]
+
+
+async def test_a_call_without_a_request_of_its_own_has_no_answer_to_wait_for(
+    tmp_path: Path,
+) -> None:
+    service = serve(tmp_path, answering(200))
+    interrupted = service.interrupt_calls()
+    await call(service, "sonarr_status", {"instance": "tv"})
+    assert interrupted.answers == []
+
+
 async def test_a_credential_not_yet_confirmed_is_not_confirmed(tmp_path: Path) -> None:
     service = serve(tmp_path, answering(200), confirmed=False)
     result = await call(service, "sonarr_status", {"instance": "tv"})

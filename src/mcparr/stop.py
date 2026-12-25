@@ -173,10 +173,14 @@ class StopGuard:
                 f"{self._requests_cut} open requests cancelled after {GRACE_SECONDS:g} seconds"
             )
         if self._calls_cut:
-            parts.append(f"{len(self._calls_cut)} tool calls ended: {', '.join(self._calls_cut)}")
-        if self._answers_unwritten:
+            count = len(self._calls_cut)
             parts.append(
-                f"{self._answers_unwritten} answers not written within {ANSWERS_SECONDS:g} seconds"
+                f"{count} tool call{'s' * (count != 1)} ended: {', '.join(self._calls_cut)}"
+            )
+        if self._answers_unwritten:
+            count = self._answers_unwritten
+            parts.append(
+                f"{count} answer{'s' * (count != 1)} not written within {ANSWERS_SECONDS:g} seconds"
             )
         if forced:
             tasks = _running_tasks(self._loop)

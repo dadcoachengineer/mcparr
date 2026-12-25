@@ -127,7 +127,8 @@ _answered: ContextVar[anyio.Event | None] = ContextVar("mcparr_answered", defaul
 
 class Interrupted(NamedTuple):
     """The calls a stop ended: their tools' names, and for each the event that is set once its
-    answer is written (or its request is over)."""
+    answer is written (or its request is over): a call that comes after the stop began adds its
+    event to the list too."""
 
     names: list[str]
     answers: list[anyio.Event]
@@ -1103,8 +1104,9 @@ class McpService:
         self.login_locks = LoginLocks()
         # The calls in flight, by the scope that ends each; and whether the process is stopping:
         # then a call in flight is ended and none begins (#491).
-        self._in_flight: dict[anyio.CancelScope, tuple[str, anyio.Event]] = {}
+        self._in_flight: dict[anyio.CancelScope, tuple[str, anyio.Event | None]] = {}
         self._stopping = False
+        self._refusals: list[anyio.Event] = []
         # A token a login gave is held (masked everywhere) from the moment it is kept.
         self.login_locks.sessions.on_new = self._hold_for_log
         self._held_sessions = 0
@@ -1449,7 +1451,9 @@ class McpService:
         flights = list(self._in_flight.items())
         for scope, _ in flights:
             scope.cancel()
-        return Interrupted(sorted(name for _, (name, _) in flights), [e for _, (_, e) in flights])
+        # The list is kept: a call that comes after this adds its own event to it (#552).
+        self._refusals = [e for _, (_, e) in flights if e is not None]
+        return Interrupted(sorted(name for _, (name, _) in flights), self._refusals)
 
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients.
@@ -1528,11 +1532,9 @@ class McpService:
         over_http = isinstance(ctx.request, HTTPConnection)
         highs: dict[str, int] | None = None
         # The event set once this call's answer has been written, when it came over HTTP: the
-        # request's own, from its scope (#552). Otherwise it is set where the call is recorded.
+        # request's own, from its scope (#552). Over stdio there is none, and a stop waits for the
+        # requests it has read in stdio_drain instead.
         answered = ctx.request.scope.get(ANSWERED_KEY) if over_http and ctx.request else None
-        own_answer = answered is None
-        if answered is None:
-            answered = anyio.Event()
         token = _answered.set(answered)
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
@@ -1615,8 +1617,6 @@ class McpService:
                     await self._record(entry, highs if over_http else None)
             finally:
                 _answered.reset(token)
-                if own_answer:
-                    answered.set()
 
     def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
         return allowed_for(spec, self._kinds)
@@ -1672,9 +1672,13 @@ class McpService:
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
-            if not self._stopping:
+            if self._stopping:
+                # Refused: its answer is waited for like the answers of the calls that were ended.
+                if (refused := _answered.get()) is not None:
+                    self._refusals.append(refused)
+            else:
                 with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
-                    self._in_flight[deadline] = (spec.name, _answered.get() or anyio.Event())
+                    self._in_flight[deadline] = (spec.name, _answered.get())
                     try:
                         with left_out.counting() as left:
                             output = await spec.run(context, parsed)

@@ -25,7 +25,7 @@ from mcparr.db import Database
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.service import McpService
-from mcparr.stop import ANSWERED_KEY, ANSWERS_SECONDS
+from mcparr.stop import ANSWERED_KEY, ANSWERS_SECONDS, StopGuard
 
 pytestmark = pytest.mark.anyio
 
@@ -212,8 +212,8 @@ async def test_an_answer_that_is_never_written_is_given_up_and_the_line_says_so(
     assert given_up == [True]
     lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
     [line] = [m for m in lines if "stop cut something off" in m]
-    assert "1 answers not written within 2 seconds" in line
-    assert "1 tool calls ended: flaresolverr_health" in line
+    assert "1 answer not written within 2 seconds" in line
+    assert "1 tool call ended: flaresolverr_health" in line
 
 
 async def test_a_stop_without_a_call_does_not_wait_for_answers(
@@ -286,3 +286,11 @@ async def test_a_request_that_ends_without_an_answer_is_over_for_a_stop_too(
         assert not scopes[0][ANSWERED_KEY].is_set()
         outside.cancel()
     assert scopes[0][ANSWERED_KEY].is_set()
+
+
+def test_the_line_counts_in_the_plural_when_there_are_many() -> None:
+    guard = StopGuard()
+    guard.calls_cut(["sonarr_status", "radarr_status"])
+    guard.answers_unwritten(2)
+    assert "2 tool calls ended: sonarr_status, radarr_status" in guard._line(forced=False)
+    assert "2 answers not written within 2 seconds" in guard._line(forced=False)
