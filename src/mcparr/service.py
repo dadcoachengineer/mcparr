@@ -70,6 +70,8 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
+from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
+from mcparr.tools.fit import fit, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -89,7 +91,7 @@ from mcparr.tools.stack import StackSources, stack_health_tool
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
 MAX_LABEL_LENGTH: Final = 64
-MAX_RESULT_BYTES: Final = 256 * 1024
+KINDS_LINE_ROOM: Final = 500
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
 SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
@@ -696,29 +698,6 @@ def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
     return "invalid arguments: " + "; ".join(parts)
 
 
-def _fit(
-    output: ToolOutput, measure: Callable[[dict[str, Any]], int]
-) -> tuple[ToolOutput, dict[str, Any], int] | None:
-    """A list result cut from the end to its most items within the size limit (#106), the size
-    being ``measure`` of what the client gets.
-
-    None if ``output`` is not a list result, or if not even its first item fits.
-    """
-    if output.items_field is None:
-        return None
-    best: tuple[ToolOutput, dict[str, Any], int] | None = None
-    low, high = 1, len(getattr(output, output.items_field)) - 1
-    while low <= high:
-        count = (low + high) // 2
-        shorter = output.first(count)
-        structured = shorter.model_dump(mode="json")
-        if measure(structured) <= MAX_RESULT_BYTES:
-            best, low = (shorter, structured, count), count + 1
-        else:
-            high = count - 1
-    return best
-
-
 def _assistant_around(
     message: str, kept: Sequence[tuple[int, int]], *, lines: bool = False
 ) -> str | None:
@@ -990,8 +969,11 @@ def _finish(
     if call.guard is not None and _shows_more(call.guard, call, result, numbered):
         return _unnumbered(result, size)
     wire = len(json.dumps(structured)) if structured is not None else size
-    if wire > MAX_RESULT_BYTES:
-        # The size was measured with the numbers the table would give then (see _wire_size); one
+    given = max(
+        [wire] + [len(block.text) for block in content if isinstance(block, types.TextContent)]
+    )
+    if given > MAX_RESULT_BYTES:
+        # The size was measured with the numbers the table would give then (see _answer_size); one
         # that took numbers since may have made them wider. Without numbers it is never longer.
         _log.warning("a numbered result was over the size limit; returned without numbers")
         return _unnumbered(result, size)
@@ -1014,23 +996,40 @@ def _unnumbered(result: types.CallToolResult, size: int) -> tuple[types.CallTool
     return plain, len(json.dumps(structured)) if structured is not None else size
 
 
-def _wire_size(structured: dict[str, Any]) -> int:
-    """The size of ``structured`` as the client will get it: its markers with the numbers the
-    table gives them (a sentinel is longer than any of them), within one result's cap. Where the
-    numbering has failed, as the result will then be, without numbers."""
+def _answer_size(output: ToolOutput, structured: dict[str, Any], note: str | None) -> int:
+    """What the client is given of a result, in characters: the larger of its structured content
+    and its text block, which holds the short form, the note and the same content again, with room
+    for the line that names the kinds. Each is as the client gets it, its markers with the numbers
+    the table gives them; where the numbering has failed, as the result will then be, without."""
+    return _sizes(output, structured, note)[1]
+
+
+def _sizes(output: ToolOutput, structured: dict[str, Any], note: str | None) -> tuple[int, int]:
+    """The size of the structured content alone and :func:`_answer_size`,
+    from one numbering."""
+    text = result_text(output, structured, note)
     return marker_guard.attempt(
         "measuring a result",
-        _numbered_size,
-        lambda: len(json.dumps(marker_guard.plain_markers(structured))),
+        _numbered_sizes,
+        lambda: _plain_sizes(structured, text),
         structured,
+        text,
     )
 
 
-def _numbered_size(structured: dict[str, Any]) -> int:
+def _numbered_sizes(structured: dict[str, Any], text: str) -> tuple[int, int]:
     call = markers.active()
     if call is None or not call.wrote:
-        return len(json.dumps(structured))
-    return len(json.dumps(markers.Finisher(call, dry=True).tree(structured)))
+        wire = len(json.dumps(structured))
+        return wire, max(wire, len(text) + KINDS_LINE_ROOM)
+    finish = markers.Finisher(call, dry=True)
+    wire = len(json.dumps(finish.tree(structured)))
+    return wire, max(wire, len(finish.rewrite(text)) + KINDS_LINE_ROOM)
+
+
+def _plain_sizes(structured: dict[str, Any], text: str) -> tuple[int, int]:
+    wire = len(json.dumps(marker_guard.plain_markers(structured)))
+    return wire, max(wire, len(marker_guard.plain_markers(text)) + KINDS_LINE_ROOM)
 
 
 def _demoted(structured: dict[str, Any]) -> dict[str, Any]:
@@ -1740,32 +1739,38 @@ class McpService:
             dumped = json.dumps(structured)
             began.seen |= held.seen
             self._note_user_names(began, runtime)
-        size = _wire_size(structured)
-        if size > MAX_RESULT_BYTES:
-            fitted = _fit(output, _wire_size)
+        size, answer = _sizes(output, structured, None)
+        note: str | None = None
+        if answer > MAX_RESULT_BYTES:
+            fitted = fit(output, parsed, _answer_size, MAX_RESULT_BYTES)
             if fitted is None:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
                 return (
                     _error_result(
-                        f"{spec.name}: the result is too large",
+                        f"{spec.name}: {too_large(output, parsed)}",
                         None,
                         spec.service,
                         tool=spec.name,
-                        cause="the result is too large",
+                        cause=too_large(output, parsed),
                     ),
                     "error",
                     size,
                     reasons.TOO_LARGE,
                 )
-            output, structured, count = fitted
+            output, structured, count, note = (
+                fitted.output,
+                fitted.structured,
+                fitted.count,
+                fitted.note,
+            )
             _log.warning(
                 "%s returned %d bytes, over the limit: cut to its first %d items",
                 spec.name,
                 size,
                 count,
             )
-            size = _wire_size(structured)
-        text = result_text(output, structured)
+            size = _sizes(output, structured, note)[0]
+        text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
             text = f"{line}\n{text}"
         if (line := left_out.line(left)) is not None:

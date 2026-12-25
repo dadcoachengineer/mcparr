@@ -396,6 +396,7 @@ _SEARCH: Final = r"^[^\x00-\x1f\x7f%\\]+$"
 
 
 class HostsInput(PagedInput):
+    narrows = ("search",)
     search: str | None = Field(
         default=None,
         min_length=1,
@@ -753,6 +754,7 @@ Usage = Literal["used", "unused", "unknown"]
 
 
 class CertificatesInput(PagedInput):
+    narrows = ("only_unused",)
     only_unused: bool = Field(
         default=False,
         description="Only the certificates that no host uses. One whose use could not be read is "

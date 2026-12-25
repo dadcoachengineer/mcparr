@@ -77,6 +77,7 @@ from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     BadArguments,
@@ -94,7 +95,7 @@ NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
 # What one page of log lines may take of the result (the rest is left out, and said to be).
-LOG_BUDGET: Final = 192 * 1024
+LOG_BUDGET: Final = fit.LINES_BUDGET
 # What of one log line is read; a line is shown to 500 characters.
 MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3
@@ -319,6 +320,7 @@ class Containers(Paged):
 
 
 class ContainersInput(PagedInput):
+    narrows = ("state",)
     state: State | None = Field(default=None, description="Only containers in this state")
 
 
@@ -714,6 +716,7 @@ def since_seconds(value: str, now: datetime) -> int:
 
 
 class LogsInput(InstanceInput):
+    narrows = ("contains",)
     container: str = Field(
         pattern=NAME_PATTERN,
         max_length=128,
@@ -753,10 +756,13 @@ class LogLine(ToolItem):
 
 
 class Logs(ToolOutput):
+    cut_field = "lines"
+    newest_last = True
+
     instance: str
     container: str
     lines: list[LogLine] = Field(description="Oldest first")
-    truncated: bool = Field(description="True if older lines were left out to fit the result")
+    truncated: bool = Field(description="True if older lines are not shown, to fit the result")
     blank_lines_left_out: int = Field(
         description="Blank lines (nothing but spaces, or nothing that shows) among the lines "
         "read, back to the oldest one returned or searched, which are not returned"
@@ -802,7 +808,7 @@ class Logs(ToolOutput):
             if self.since:
                 head += f", since {self.since}"
         if self.truncated:
-            head += " (older lines left out)"
+            head += " (older lines not shown)"
         if self.reach_limited:
             head += f" ({self._reach()})"
         notes = []

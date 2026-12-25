@@ -376,9 +376,9 @@ Every service with kinds of value takes a setting. FlareSolverr, MouseHole, Shel
 have no free text and no kinds, and an entry for one in `config.yaml` is ignored (a line in the
 application log says so).
 
-**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind is
-ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping, masks
-that kind or service, with one line in the application log. `services:` left empty (or set to
+**What a bad `masking` section does.** A wrong entry never stops MCParr: an unknown service or kind
+is ignored, and a value that is not `show` or `mask`, or a service entry that is not a mapping,
+masks that kind or service, with one line in the application log. `services:` left empty (or set to
 `null`) means that every service shows nothing, not even a kind that is shown by default. A
 `config.yaml` that the strict loader refuses is another matter, in this section as anywhere in the
 file: a duplicate key, an alias, nesting over 32 levels or a key that is not a plain value makes the
@@ -386,10 +386,10 @@ whole file unreadable. A start then fails with a message, and a reload keeps the
 running. A save on another settings page writes the section back as it was loaded, so it never
 changes what the section means.
 
-**The log of changes.** Each change to what a service shows is a row in the database. It holds at most
-50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the newest,
-so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any other
-statement. That guards against a bug, not against someone who can write the database file.
+**The log of changes.** Each change to what a service shows is a row in the database. It holds at
+most 50,000 rows. Past that, the oldest rows are deleted in the same transaction that adds the
+newest, so the newest change is always recorded. The table refuses `UPDATE` and `DELETE` from any
+other statement. That guards against a bug, not against someone who can write the database file.
 
 ## How a tool answers
 
@@ -398,9 +398,37 @@ short summary (a count line and one line per item), then the line `The structure
 and the same structured content. Some clients give the model only the text block, so it carries
 every field (as the MCP specification recommends: 2025-06-18, Tools, Structured Content).
 
-A result's structured content is limited to 256 KiB of JSON. A list that would pass that is cut
-from the end to the most items that fit, with `returned` and `truncated` set, as when it reaches
-`limit`. Anything else over the limit is refused.
+An answer is limited to 40,000 characters, for the structured content and for the text block alike
+(#532). Claude Code saves a text result of more than 50,000 characters to a file that the assistant
+cannot open, and one of more than 25,000 tokens too (its documentation, "MCP output limits and
+warnings"); the other clients' limits are not documented, and the text block holds the content
+once more, so the limit leaves room: 10,000 characters under Claude Code's, which covers the line
+that names the kinds and the line a cut adds. Characters are counted, not tokens, and the tokens
+were not measured: a text of Chinese, Japanese or Korean, or one full of characters that JSON
+writes as escapes, has more tokens to a character than English, so 40,000 characters of it may be
+over 25,000 tokens and Claude Code may still save it to a file (its `MAX_MCP_OUTPUT_TOKENS` can be
+raised).
+
+A list is cut from the end to the most items that fit, in one place for every tool, and the answer
+says so: `returned` and `truncated` are right, totals and counts are of the whole list, and the
+text adds a line with how many are not shown and the one way the tool has to get at them:
+
+- where the tool pages by `offset` (or gives `next_offset`), `offset=N` to read on;
+- where the app's own cursor would lead past what was cut (Tracearr), ask again with the same
+  arguments and a smaller `limit`, which gives a page that has its own cursor;
+- else the arguments the tool names as narrowing its list;
+- else that the rest cannot be shown here.
+
+A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
+older lines are not shown. `stack_health` first shortens each app's own warnings (3, 1, then none,
+counted in `more`), then does not show instances that are well, then, only if there are more with a
+problem than fit, those with a problem, and names each in `not_shown_well` or
+`not_shown_with_problem`. The sentence then says to ask again with `instance` (one instance) or
+`kind`, which `stack_health` takes like the other tools do; an answer for one of them says so in its
+first line and in `only`, and how many others were not checked. A tool that does not name its list
+is cut at its largest. The lines of a log, report or feed that a tool puts in one answer share 24
+KiB. A result with no list to cut, or whose first item alone is over the limit, is refused with a
+message that says which.
 
 ## The rules behind it
 
