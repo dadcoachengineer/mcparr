@@ -27,7 +27,7 @@ from deluge_server import torrent as deluge_torrent
 from fake_transmission import FakeTransmission
 from fake_transmission import torrent as transmission_torrent
 from kind_harness import call
-from sabnzbd_fixtures import FakeSab, hist, slot
+from sabnzbd_fixtures import FakeSab, hist, recent, slot
 from test_answers_that_fit import specs
 from test_kind_docker import ALLOWED, LIST, summary
 from test_kind_emby import answers as emby_answers
@@ -271,6 +271,14 @@ async def logs_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
     return output
 
 
+async def qbittorrent_log_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    from test_kind_qbittorrent_log import LOG, WARNING, Memory
+
+    memory = Memory([(WARNING, f"{token(n)} line") for n in range(count)])
+    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: memory}, arguments)
+    return output
+
+
 def npm_case(tool: str, route: str, row: Callable[[int], dict[str, Any]], rest: str) -> Case:
     async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
         rows = [row(n) for n in range(count)]
@@ -289,6 +297,7 @@ CASES += [
     _case("tautulli_history", r"Example Film (\d{4})", tautulli_run),
     _case("kuma_status", r"Monitor (\d{4})", kuma_run),
     _case("docker_containers", r"container-(\d{4})", containers_run),
+    _case("qbittorrent_log", r"Zq(\d{4})", qbittorrent_log_run),
     Case(
         "docker_logs",
         logs_run,
@@ -400,6 +409,13 @@ async def sabnzbd_history_run(count: int, arguments: dict[str, Any]) -> ToolOutp
     return output
 
 
+async def sabnzbd_warnings_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    # Newest first by time, so the row with the largest number is the oldest.
+    fake = FakeSab(warnings=[recent(token(n), ago=60 + n) for n in range(count)])
+    output, _ = await call(SABNZBD, "sabnzbd_warnings", {"/api": fake}, arguments)
+    return output
+
+
 def tracearr(tool: str, route: str, row: Callable[[int], dict[str, Any]]) -> Case:
     """A cursor list as Tracearr serves it: a cursor whenever the page was full, so that the next
     page can be empty."""
@@ -440,6 +456,7 @@ CASES += [
     _case("nzbget_history", r"Zq(\d{4})", nzbget_history_run),
     _case("sabnzbd_queue", r"Zq(\d{4})", sabnzbd_queue_run),
     _case("sabnzbd_history", r"Zq(\d{4})", sabnzbd_history_run),
+    _case("sabnzbd_warnings", r"Zq(\d{4})", sabnzbd_warnings_run),
     tracearr(
         "tracearr_history",
         "/history",
@@ -609,16 +626,14 @@ async def walk(case: Case, count: int, page: int = PAGE) -> tuple[list[int], int
         hint = read_on_note(output, model)
         if hint is None:
             return seen, step, output
-        promised = "may be empty" not in hint
+        promised = ";" not in hint
         if case.cursor:
             cursor = getattr(output, "next_cursor", None)
             assert cursor, f"{case.tool}: a hint with no cursor to go with it"
             assert cursor != arguments.get("cursor"), f"{case.tool}: the same cursor again"
             arguments["cursor"] = cursor
             continue
-        found = re.fullmatch(
-            r"Ask with offset=(\d+) to read on(?:; the next page may be empty)?\.", hint
-        )
+        found = re.fullmatch(r"Ask with offset=(\d+) to read on(?:; [a-z ]+)?\.", hint)
         assert found, f"{case.tool}: {hint}"
         following = int(found[1])
         assert following > arguments.get("offset", 0), f"{case.tool}: {hint} goes nowhere"

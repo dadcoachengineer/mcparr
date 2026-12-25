@@ -9,6 +9,7 @@ carry a timeout for every phase. The client never follows a redirect and ignores
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import math
 import re
@@ -438,6 +439,14 @@ class ServiceClient:
             auth=self._body_credentials if rule.auth_body else None,
         )
 
+    def fingerprint(self) -> str:
+        """A short digest of the address and the headers this client sends (its credential), to
+        tell whether what was read with another client is of the same instance as it is now. The
+        digest says nothing of either."""
+        parts = [self._base_url, *(f"{k}={v}" for k, v in sorted(self._headers.items()))]
+        parts.extend(f"{k}={v}" for k, v in sorted(self._body_credentials.items()))
+        return hashlib.sha256("\0".join(parts).encode()).hexdigest()[:16]
+
     async def send_each(
         self,
         rule_name: str,
@@ -500,12 +509,13 @@ class ServiceClient:
             ):
                 await self._log_in(self._login)
             request.headers.update(self._headers)
-            malformed = unreadable = False
+            malformed = unreadable = too_long = False
             try:
                 answer = await self._read(request, reader=reader)
                 reader.close()
-            except NotAnArray:
+            except NotAnArray as error:
                 malformed = True
+                too_long = "too long" in str(error)
             if rows and not malformed and seen > 0:
                 if readable == 0:
                     unreadable = True
@@ -516,7 +526,11 @@ class ServiceClient:
                 raise ServiceError(
                     self.kind,
                     self.instance,
-                    "answer is not a JSON list"
+                    (
+                        "an element of the answer is longer than MCParr reads"
+                        if too_long
+                        else "answer is not a JSON list"
+                    )
                     if malformed
                     else "the answer is not in the expected shape",
                     code=reasons.UNEXPECTED_ANSWER,
