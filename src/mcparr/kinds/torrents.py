@@ -93,6 +93,7 @@ class Torrents(ToolOutput):
     """A page of torrents. A kind subclasses it, names itself in ``kind`` and describes its answer
     in the subclass's own docstring, which is its schema's description."""
 
+    counts_offset_rows = True
     items_field = "items"
     kind: ClassVar[str]
 

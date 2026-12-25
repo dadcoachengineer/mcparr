@@ -97,7 +97,6 @@ NOT_YET: dict[str, str] = {
     "plex_collections": "`X-Plex-Container-Start` is not allowed yet",
     "plex_recent": "`X-Plex-Container-Start` is not allowed yet",
     "nzbget_messages": "the log's window is read whole, not paged",
-    "sabnzbd_warnings": "the warnings are read whole, not paged",
     "openaudible_status": "events read from a log, at most 100",
     "prowlarr_history": "Prowlarr's `page` is pinned to 1",
     "readmeabook_requests": "at most 100, the app's own `skip` is not read yet",
@@ -251,8 +250,9 @@ def test_a_page_that_is_not_the_last_names_the_next_one_and_the_last_names_none(
         output, arguments = a_page(name, truncated=False, next_cursor=None)
         assert read_on_note(output, arguments) is None
         return
-    more: dict[str, Any] = {"truncated": True, "returned": 2}
-    last: dict[str, Any] = {"truncated": False, "returned": 2}
+    # A log's sample searched for nothing: a search may find no match on the next page (#585).
+    more: dict[str, Any] = {"truncated": True, "returned": 2, "lines_searched": None}
+    last: dict[str, Any] = {"truncated": False, "returned": 2, "lines_searched": None}
     if "next_offset" in fields:
         more["next_offset"], last["next_offset"] = 7, None
     assert "truncated" in fields or "next_offset" in fields, f"{name}: no way to tell"
