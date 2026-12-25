@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from kind_harness import call
+
 from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import SONARR
@@ -42,7 +43,9 @@ def says_note(output: Any) -> bool:
 
 
 @pytest.mark.parametrize(("kind", "name", "version"), APPS)
-async def test_every_folder_on_a_listed_disk_has_no_note(kind: Any, name: str, version: str) -> None:
+async def test_every_folder_on_a_listed_disk_has_no_note(
+    kind: Any, name: str, version: str
+) -> None:
     output = await storage(kind, name, version, [ON_DISK])
     assert output.model_dump()["note"] is None
     assert not says_note(output)

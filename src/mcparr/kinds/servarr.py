@@ -800,7 +800,8 @@ async def read_storage(
     numbered in the order the app lists them, so two disks can be told apart when their paths are
     hidden. The disks that hold a root folder come first, each group fullest first; a root folder
     is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
-    differs). ``unlisted`` is the ``note`` of an answer with a root folder that is on no listed disk and has no size of its own; any other has none."""
+    differs). ``unlisted`` is the ``note`` of an answer with a root folder that is on no listed disk
+    and has no size of its own; any other answer has none."""
     instance = choose_instance(context, kind, arguments.instance)
     rows = read_rows(await read(context, instance, "diskspace"), kind, instance, "path")
     folders = read_rows(await read(context, instance, "rootfolder"), kind, instance, "path")
