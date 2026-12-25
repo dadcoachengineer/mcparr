@@ -332,6 +332,32 @@ def as_app_dict(value: object, kind: str, instance: str, *keys: str) -> dict[str
     return data
 
 
+# The apps whose status answer names the app, as they write it, by kind (#560).
+_APP_TITLES: Final = {
+    "sonarr": "Sonarr",
+    "radarr": "Radarr",
+    "lidarr": "Lidarr",
+    "prowlarr": "Prowlarr",
+    "jellyfin": "Jellyfin",
+    "emby": "Emby",
+}
+
+
+def other_app(name: object, kind: str) -> str | None:
+    """What a status answer says it is when that is another app this knows (``this is Sonarr, not
+    Radarr``, one sentence for the page, Test, ``stack_health`` and the Activity's reason), else
+    None. A name that is missing, not text or not one of those apps (an old version, a fork, a
+    renamed build) is no proof of anything, and the instance stays as it was (#560). Case is
+    ignored, and so is anything after the name (Jellyfin's is "Jellyfin Server")."""
+    if not isinstance(name, str) or kind not in _APP_TITLES:
+        return None
+    said = name.strip().casefold()
+    for other, title in _APP_TITLES.items():
+        if other != kind and (said == other or said.startswith(other + " ")):
+            return f"this is {title}, not {_APP_TITLES[kind]}: check the address and the key"
+    return None
+
+
 _DIGIT_VERSION: Final = re.compile(r"v?[0-9]+\.[ -~]{0,63}")
 
 

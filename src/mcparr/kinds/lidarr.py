@@ -38,7 +38,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
-    as_dict,
+    as_app_dict,
     choose_instance,
     flag,
     fold,
@@ -807,8 +807,13 @@ def _slim(entry: Mapping[str, Any]) -> dict[str, Any]:
 async def item(context: ToolContext, arguments: ItemInput) -> Items:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
-        one = as_dict(
-            await read(context, instance, "artist", path={"id": arguments.id}), KIND, instance
+        one = as_app_dict(
+            await read(context, instance, "artist", path={"id": arguments.id}),
+            KIND,
+            instance,
+            "id",
+            "artistName",
+            "title",
         )
         listed: list[Mapping[str, Any]] | None = None
         listed_total = 0

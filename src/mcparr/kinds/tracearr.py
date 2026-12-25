@@ -803,7 +803,9 @@ def _session(item: Mapping[str, Any], declared: masker.Declared) -> Session:
 async def streams(context: ToolContext, arguments: InstanceInput) -> Streams:
     instance = choose_instance(context, KIND, arguments.instance)
     found = as_dict(await _get(context, instance, "streams"), KIND, instance)
-    items = [i for i in as_list(found.get("data", []), KIND, instance) if isinstance(i, dict)]
+    if "data" not in found:
+        raise unexpected(KIND, instance)
+    items = [i for i in as_list(found["data"], KIND, instance) if isinstance(i, dict)]
     summary = found.get("summary")
     counts = summary if isinstance(summary, dict) else {}
     declared = _calls_declared(items, _user_names(items))
