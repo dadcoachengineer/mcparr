@@ -51,6 +51,11 @@ What is in it:
   checked only that kind and how many others it did not), `list-every-torrent` (a list of 152 is
   cut, the answer names the offset to read on, and following it gives each torrent once) and
   `log-newest-lines` (a cut log drops its oldest lines, never its newest).
+- Downloads that failed and a show that is stuck (#546): the questions `why-did-my-download-fail`
+  (the history gives the app's own reason for each failed grab, and only failures) and
+  `where-is-this-show-stuck` (one series' queue holds the blocked episode and not the download that
+  Sonarr cannot match, which the answer counts and says is not listed). `test_arr_ids.py` takes
+  the series, episode and movie ids from one answer into the next call.
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.
@@ -154,8 +159,17 @@ the rule cannot hide an id. A client's own word (`state`) is open and still coun
 When one of these lists changes, do it in this order:
 
 1. Read the changed line. Say what the new or lost field is and whether it is a join.
-2. Decide whether it belongs in the table of links. A join gets a `Link` in `links.py`, and the
-   table above is rewritten from it. A field no made-up app sends gets that app fixed.
+2. Decide what the field is, and do the one thing that fits:
+   * **A join between two apps for one title, person or download** (the same code in a queue and a
+     client): add a `Link` in `links.py`. The table above is rewritten from it.
+   * **An id that one answer gives and another call takes** (`series_id`, `episode_id`,
+     `movie_id`): put it in a question's path, so that the id from one answer is the argument of
+     the next, and add a fact that holds only if the right rows come back. For the arrs this is
+     `where-is-this-show-stuck`, and `test_arr_ids.py` tries an id that is not the title's.
+   * **A coincidence** (two apps whose ids are the same number): change the world so that the
+     numbers differ. Do not write the list to hide it.
+   * **A field no made-up app sends**: make the app in `apps_*.py` send it. Leave it in
+     `never_filled.txt` only when the world has no value for it.
 3. Only then write the new list with `PYTHONPATH=tests uv run python -m scenarios.discover --write`.
 
 `--write` prints the difference it writes. The failing test says the same in order: the new
@@ -163,6 +177,24 @@ fields, the made-up app (and its file) that should send them, the table of links
 
 Do not do step 3 without step 1 and 2. Writing the list first hides the change that the test
 exists to show.
+
+## You added a tool and a test complains
+
+Run `uv run pytest tests/scenarios -n 3`. A new tool needs nothing by hand unless one of these
+fails, and each says what to do:
+
+| The test | What it says | What to do |
+| --- | --- | --- |
+| `test_filters` | an argument could filter and is in neither list | Add a `Filter` in `filters.py` (a world where two entries differ, so the filter can cut), or put the argument in `UNJUDGED` with the reason. |
+| `test_discovery` (shared fields) | a field holds a value another tool holds | The four ways above. |
+| `test_discovery` (never filled) | a field no made-up app sends | Make the app send it, or leave it listed. |
+| `test_discovery` (tools not asked) | a tool the survey cannot ask | Name it in `NOT_CALLED` in `discover.py` with the reason. |
+| `test_played` | a tool that lists titles has no sentence about plays | Give its description the shared sentence (`NO_PLAY_DATA`) and list it in `SAYS`, or say in `NEEDS_NO_SENTENCE` why it needs none. |
+| `test_stress` | a tool breaks at the limit of its own arguments or an app that fails | Fix the tool. It must answer or refuse by name, never leak and never be silent. |
+| `test_coverage` | a kind of app is in neither the world nor `NOT_IN_THE_WORLD` | Add the made-up app in `apps_*.py`, or list the kind with a reason. |
+
+A tool the survey reports as new is done when it has a question, a fact in a question, or a reason
+written next to it. A tool with none of them has not been tried.
 
 ## Add a question in five steps
 

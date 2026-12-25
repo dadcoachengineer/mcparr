@@ -35,6 +35,7 @@ from scenarios.world import (
     album_stuck,
     buffering_living_room,
     busy_evening,
+    download_failed,
     episode_not_imported,
     episode_not_scanned,
     episode_stuck,
@@ -47,6 +48,7 @@ from scenarios.world import (
     nothing_downloads,
     nzbget_for_both,
     one_warning_one_stopped,
+    show_stuck_and_one_unmatched,
     stalled_downloads,
     subtitles_missing,
     traced_title,
@@ -191,6 +193,40 @@ def read_on(tool: str) -> Callable[[Answers], dict[str, Any]]:
 def names_listed(answers: Answers, tool: str) -> list[str]:
     """Every entry's name in the answers of this tool, in the order they came."""
     return [bare(row["name"]) for r in answers.of(tool) for row in r.data.get("items", [])]
+
+
+def episode_row(tool: str, episode: int, **fields: str) -> Fact:
+    """One entry of this tool's answer is about episode ``episode`` of season 2 and holds these."""
+
+    def holds(answers: Answers) -> bool:
+        return any(
+            _row_has(row, fields)
+            and (row.get("item") or {}).get("season") == 2
+            and (row.get("item") or {}).get("episode") == episode
+            for r in answers.of(tool)
+            for row in r.data.get("items", [])
+        )
+
+    shown = ", ".join(f"{k}={v!r}" for k, v in fields.items())
+    return Fact(f"{tool} has S02E{episode:02d} with {shown}", holds)
+
+
+def series_id_of(answers: Answers) -> dict[str, Any]:
+    """Sonarr's own id of the series that sonarr_item found, as the queue and history ask for it."""
+    return {"series_id": answers.first("sonarr_item")["items"][0]["id"]}
+
+
+def only_failures(*tools: str) -> Trap:
+    """Any entry of these tools' answers whose event is not a failed download."""
+    return Trap(
+        "an answer lists an event that is not a failed download",
+        lambda a: any(
+            row.get("event") not in (None, "downloadFailed")
+            for tool in tools
+            for r in a.of(tool)
+            for row in r.data.get("items", [])
+        ),
+    )
 
 
 def reasons(tool: str, *words: str) -> Fact:
@@ -1114,6 +1150,73 @@ QUESTIONS: tuple[Question, ...] = (
         trap=claims("of 24 instances healthy", "stack_health"),
         max_calls=1,
         needs_situation=False,
+    ),
+    Question(
+        id="why-did-my-download-fail",
+        ask="Why did my download fail?",
+        situation=(
+            "Radarr gave up on a grab of a film and Sonarr on an episode of Paper Lanterns. "
+            "Each history says why, in the app's own words."
+        ),
+        change=download_failed,
+        path=(
+            Step("radarr_history", {"instance": HD, "event": "downloadFailed"}),
+            Step("sonarr_history", {"event": "downloadFailed"}),
+        ),
+        facts=(
+            entry(
+                "radarr_history",
+                event="downloadFailed",
+                reason="Download client reported the torrent as failed: no space left on device",
+            ),
+            entry(
+                "sonarr_history",
+                event="downloadFailed",
+                reason="Aborted: the release was removed from the indexer",
+            ),
+            episode_row("sonarr_history", 6, event="downloadFailed"),
+        ),
+        trap=only_failures("radarr_history", "sonarr_history"),
+        max_calls=2,
+    ),
+    Question(
+        id="where-is-this-show-stuck",
+        ask="Where is Paper Lanterns stuck?",
+        situation=(
+            "An episode of Paper Lanterns waits in Sonarr's queue, blocked from import. Beside "
+            "it sits a download that Sonarr cannot match to any series."
+        ),
+        change=show_stuck_and_one_unmatched,
+        path=(
+            Step("sonarr_item", {"title": "Paper Lanterns", "episodes": True, "season": 2}),
+            Step("sonarr_queue", series_id_of),
+        ),
+        facts=(
+            episode_row("sonarr_queue", 5, tracked_state="importBlocked"),
+            says("the release was not requested", "sonarr_queue"),
+            Fact(
+                "sonarr_item and sonarr_queue give the same download code for the episode",
+                lambda a: any(
+                    ep.get("episode", ep.get("number")) == 5
+                    and ep.get("queue_state") == "importBlocked"
+                    and ep.get("download") is not None
+                    and ep["download"]
+                    in {row["download"] for row in a.first("sonarr_queue")["items"]}
+                    and ep.get("id")
+                    in {row["episode_id"] for row in a.first("sonarr_queue")["items"]}
+                    for ep in a.first("sonarr_item")["season_episodes"]["items"]
+                ),
+            ),
+            Fact(
+                "the answer counts the download Sonarr cannot match, and says it is not listed",
+                lambda a: (
+                    a.first("sonarr_queue")["unmatched"]["count"] == 1
+                    and "isn't in this list" in a.first("sonarr_queue")["unmatched"]["note"]
+                ),
+            ),
+        ),
+        trap=claims("Some.Other.Show", "sonarr_queue"),
+        max_calls=2,
     ),
     Question(
         id="list-every-torrent",

@@ -94,6 +94,17 @@ def _estimate(item: QueueItem, download: Any) -> dict[str, Any]:
     return {"estimatedCompletionTime": iso(NOW + timedelta(hours=hours_left))}
 
 
+def _queue_status(world: World, kind_instance: str, request: httpx.Request) -> httpx.Response:
+    """The app's own count of queued downloads it cannot match to a title."""
+    lost = sum(1 for q in world.queue if q.instance == kind_instance and q.unmatched)
+    return ok(
+        {
+            "totalCount": sum(1 for q in world.queue if q.instance == kind_instance),
+            "unknownCount": lost,
+        }
+    )
+
+
 def _queue_record(world: World, item: QueueItem, shape: dict[str, Any]) -> dict[str, Any]:
     download = _download_for(world, item.release)
     size = int((download.size_gb if download else 1.0) * GB)
@@ -254,6 +265,26 @@ def _sonarr_history(world: World) -> list[dict[str, Any]]:
                     },
                 )
             )
+    for failure in world.failures:
+        if failure.instance != TV:
+            continue
+        events.append(
+            (
+                failure.when,
+                {
+                    "date": iso(failure.when),
+                    "eventType": "downloadFailed",
+                    "sourceTitle": failure.release,
+                    "quality": {"quality": {"name": "WEBDL-1080p"}},
+                    "downloadId": failure.download_hash.upper(),
+                    "data": {"message": failure.message, "indexer": "Example Indexer"},
+                    "series": series[0],
+                    "seriesId": series[0]["id"],
+                    "episodeId": _episode_of(world, failure.episode).get("id"),
+                    "episode": _episode_of(world, failure.episode),
+                },
+            )
+        )
     return [e for _, e in sorted(events, key=lambda pair: pair[0], reverse=True)]
 
 
@@ -285,11 +316,30 @@ def sonarr(world: World, request: httpx.Request) -> httpx.Response:
         )
 
     def queue() -> httpx.Response:
-        records = [
-            _queue_record(world, i, {**shape, "episode": _episode_of(world, i.episode)})
-            for i in world.queue
-            if i.instance == TV
-        ]
+        params = request.url.params
+        records = []
+        for i in world.queue:
+            if i.instance != TV:
+                continue
+            if i.unmatched:
+                if params.get("includeUnknownSeriesItems") == "true" and "seriesIds" not in params:
+                    records.append(_queue_record(world, i, {}))
+                continue
+            episode = _episode_of(world, i.episode)
+            if "seriesIds" in params and params["seriesIds"] != str(shape["series"].get("id")):
+                continue
+            records.append(
+                _queue_record(
+                    world,
+                    i,
+                    {
+                        **shape,
+                        "seriesId": shape["series"].get("id"),
+                        "episodeId": episode.get("id"),
+                        "episode": episode,
+                    },
+                )
+            )
         return _paged(request, records)
 
     def missing_episodes() -> httpx.Response:
@@ -312,6 +362,7 @@ def sonarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v3/system/status": lambda: ok(_status("Sonarr", "4.0.20.3014")),
             "/api/v3/health": lambda: ok(_health(world, TV)),
             "/api/v3/queue": queue,
+            "/api/v3/queue/status": lambda: _queue_status(world, TV, request),
             "/api/v3/history": lambda: _paged(request, _only(_sonarr_history(world), request)),
             "/api/v3/wanted/missing": missing_episodes,
             "/api/v3/calendar": calendar,
@@ -395,6 +446,25 @@ def _radarr_history(world: World, instance: str) -> list[dict[str, Any]]:
                     },
                 )
             )
+    for failure in world.failures:
+        movie = movies.get(world.title(failure.title).tmdb)
+        if failure.instance != instance or movie is None:
+            continue
+        events.append(
+            (
+                failure.when,
+                {
+                    "date": iso(failure.when),
+                    "eventType": "downloadFailed",
+                    "sourceTitle": failure.release,
+                    "movie": movie,
+                    "movieId": movie["id"],
+                    "quality": {"quality": {"name": _quality_of(world, failure.title, instance)}},
+                    "downloadId": failure.download_hash.upper(),
+                    "data": {"message": failure.message, "indexer": "Example Indexer"},
+                },
+            )
+        )
     return [e for _, e in sorted(events, key=lambda pair: pair[0], reverse=True)]
 
 
@@ -409,12 +479,24 @@ def radarr(instance: str, version: str):  # type: ignore[no-untyped-def]
         by_tmdb = {m["tmdbId"]: m for m in movies}
 
         def queue() -> httpx.Response:
+            params = request.url.params
             records = []
             for item in world.queue:
                 if item.instance != instance:
                     continue
+                if item.unmatched:
+                    if (
+                        params.get("includeUnknownMovieItems") == "true"
+                        and "movieIds" not in params
+                    ):
+                        records.append(_queue_record(world, item, {}))
+                    continue
                 movie = by_tmdb.get(world.title(item.title).tmdb, {})
-                records.append(_queue_record(world, item, {"movie": movie}))
+                if "movieIds" in params and params["movieIds"] != str(movie.get("id")):
+                    continue
+                records.append(
+                    _queue_record(world, item, {"movie": movie, "movieId": movie.get("id")})
+                )
             return _paged(request, records)
 
         def wanted_movies() -> httpx.Response:
@@ -431,6 +513,7 @@ def radarr(instance: str, version: str):  # type: ignore[no-untyped-def]
                 "/api/v3/system/status": lambda: ok(_status("Radarr", version)),
                 "/api/v3/health": lambda: ok(_health(world, instance)),
                 "/api/v3/queue": queue,
+                "/api/v3/queue/status": lambda: _queue_status(world, instance, request),
                 "/api/v3/history": lambda: _paged(request, history),
                 "/api/v3/wanted/missing": wanted_movies,
                 "/api/v3/calendar": lambda: ok([]),
@@ -579,6 +662,7 @@ def lidarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v1/system/status": lambda: ok(_status("Lidarr", "2.9.6.4552")),
             "/api/v1/health": lambda: ok(_health(world, "music")),
             "/api/v1/queue": queue,
+            "/api/v1/queue/status": lambda: _queue_status(world, MUSIC, request),
             "/api/v1/history": lambda: _paged(request, _only(history, request)),
             "/api/v1/wanted/missing": wanted,
             "/api/v1/calendar": lambda: ok([]),

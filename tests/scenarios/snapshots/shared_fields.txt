@@ -2,7 +2,7 @@ autobrr_releases.client == deluge_torrents.category == deluge_torrents.state == 
 autobrr_releases.indexer == lidarr_queue.indexer == prowlarr_history.indexer == prowlarr_indexers.name == radarr_queue.indexer == sonarr_queue.indexer
 autobrr_releases.name == bazarr_history.title == bazarr_wanted.title == deluge_torrents.name == emby_item.title == emby_recent.title == jellyfin_history.title == jellyfin_item.title == jellyfin_recent.show == jellyfin_recent.title == jellyfin_sessions.title == lidarr_history.album == lidarr_history.release == lidarr_queue.release == nzbget_queue.name == plex_item.show == plex_item.title == plex_recent.show == plex_recent.title == plex_sessions.title == prowlarr_history.release == qbittorrent_torrents.name == radarr_history.release == radarr_history.title == radarr_item.title == radarr_queue.release == radarr_queue.title == sabnzbd_queue.name == seerr_requests.title == sonarr_calendar.title == sonarr_history.release == sonarr_history.title == sonarr_item.title == sonarr_missing.title == sonarr_queue.release == sonarr_queue.title == stack_find.title == tautulli_activity.title == tautulli_history.title == tracearr_history.show == tracearr_history.title == tracearr_streams.title == tracearr_watched.title == transmission_torrents.name
 bazarr_history.name == bazarr_wanted.name
-deluge_torrents.download == lidarr_history.download == lidarr_queue.download == nzbget_queue.download == qbittorrent_torrents.download == radarr_history.download == radarr_queue.download == sabnzbd_queue.download == sonarr_history.download == sonarr_queue.download == transmission_torrents.download
+deluge_torrents.download == lidarr_history.download == lidarr_queue.download == nzbget_queue.download == qbittorrent_torrents.download == radarr_history.download == radarr_queue.download == sabnzbd_queue.download == sonarr_history.download == sonarr_item.download == sonarr_queue.download == transmission_torrents.download
 docker_container.image == docker_containers.image
 emby_item.external_ids == jellyfin_item.external_ids == maintainerr_pending.tmdb_id == plex_item.external_ids == radarr_item.imdb_id == radarr_item.tmdb_id == seerr_requests.tmdb_id == sonarr_item.imdb_id == sonarr_item.tmdb_id == stack_find.imdb_id == stack_find.tmdb_id == tracearr_history.imdb_id == tracearr_history.tmdb_id == tracearr_watched.imdb_id == tracearr_watched.tmdb_id
 emby_item.height == jellyfin_item.height == plex_item.height
@@ -14,9 +14,9 @@ emby_tasks.name == jellyfin_tasks.name
 jellyfin_history.person == jellyfin_sessions.person == plex_sessions.person == seerr_requests.person == tautulli_history.person == tracearr_history.person
 jellyfin_history.user == jellyfin_sessions.user == plex_sessions.user == seerr_requests.requester == tautulli_activity.user == tautulli_history.user == tracearr_history.user == tracearr_streams.user
 jellyfin_recent.type == plex_item.type == plex_libraries.type == plex_recent.type == tautulli_history.media_type == tautulli_libraries.type == tracearr_history.media_type
-kuma_status.monitor_id == npm_proxy_hosts.certificate_id == plex_collections.section_id == plex_libraries.section_id == radarr_history.movie_id == tautulli_libraries.section_id
+kuma_status.monitor_id == npm_proxy_hosts.certificate_id == plex_collections.section_id == plex_libraries.section_id == radarr_history.movie_id == radarr_queue.movie_id == tautulli_libraries.section_id
 lidarr_history.album_id == lidarr_missing.album_id == lidarr_queue.album_id
-lidarr_history.artist_id == lidarr_missing.artist_id == lidarr_queue.artist_id == sonarr_history.series_id
+lidarr_history.artist_id == lidarr_missing.artist_id == lidarr_queue.artist_id == sonarr_history.series_id == sonarr_queue.series_id
 lidarr_history.event == radarr_history.event == sonarr_history.event
 lidarr_storage.free == radarr_storage.free == sonarr_storage.free
 lidarr_storage.label == radarr_storage.label == sonarr_storage.label
@@ -28,6 +28,7 @@ radarr_history.quality == radarr_item.file_quality
 sabnzbd_status.name == sabnzbd_transfer.name
 seerr_requests.tvdb_id == sonarr_item.tvdb_id == tracearr_history.tvdb_id
 sonarr_item.file_name == tdarr_file.file == tdarr_nodes.file
+sonarr_item.id == sonarr_queue.episode_id
 stack_health.version == tracearr_status.version
 tautulli_history.transcode_decision == tracearr_history.transcode_decision == tracearr_streams.transcode_decision == tracearr_streams.video_decision
 tdarr_file.footprint_id == tdarr_job.footprint_id

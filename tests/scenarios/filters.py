@@ -40,7 +40,9 @@ from scenarios.world import (
     media_disk_full,
     nzbget_for_both,
     one_warning_one_stopped,
+    show_stuck_and_one_unmatched,
     stalled_downloads,
+    two_films_queued,
 )
 
 type Fits = Callable[[World, dict[str, Any], Any], bool]
@@ -220,6 +222,9 @@ FILTERS: tuple[Filter, ...] = (
     Filter("radarr_history", "event", arguments={"instance": "hd"}),
     Filter("radarr_history", "movie_id", arguments={"instance": "hd"}),
     Filter("sonarr_history", "event"),
+    Filter("sonarr_queue", "series_id", world=show_stuck_and_one_unmatched),
+    Filter("sonarr_queue", "episode_id", world=show_stuck_and_one_unmatched),
+    Filter("radarr_queue", "movie_id", arguments={"instance": "hd"}, world=two_films_queued),
     Filter("lidarr_history", "event", values=("grabbed", "downloadImported"), world=album_stuck),
     Filter("docker_containers", "state", world=one_warning_one_stopped),
     Filter("kuma_status", "status", world=media_disk_full),
@@ -252,6 +257,10 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("sonarr_calendar", "days_ahead"): _WINDOW,
     ("sonarr_calendar", "days_back"): _WINDOW,
     ("lidarr_history", "artist_id"): _ONE_VALUE,
+    ("lidarr_queue", "artist_id"): _ONE_VALUE,
+    ("lidarr_queue", "album_id"): _ONE_VALUE,
+    ("sonarr_queue", "season"): "the made-up show has one season in its queue, so a season "
+    "cannot cut; test_questions follows a series and an episode",
     ("lidarr_history", "since"): _WINDOW,
     ("radarr_history", "since"): _WINDOW,
     ("sonarr_history", "since"): _WINDOW,

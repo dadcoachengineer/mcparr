@@ -128,6 +128,20 @@ class QueueItem:
     client: str
     download_hash: str
     episode: tuple[int, int] | None = None
+    unmatched: bool = False  # the app cannot match the download to a title in its library
+
+
+@dataclass(frozen=True)
+class Failure:
+    """A download an arr gave up on: its history says downloadFailed, with the app's own words."""
+
+    instance: str
+    title: str
+    release: str
+    when: datetime
+    message: str
+    episode: tuple[int, int] | None = None
+    download_hash: str = ""
 
 
 @dataclass(frozen=True)
@@ -277,6 +291,7 @@ class World:
     grabs: tuple[Grab, ...] = ()
     downloads: tuple[Download, ...] = ()
     queue: tuple[QueueItem, ...] = ()
+    failures: tuple[Failure, ...] = ()
     plays: tuple[Play, ...] = ()
     streams: tuple[Stream, ...] = ()
     disks: tuple[Disk, ...] = ()
@@ -910,6 +925,71 @@ def in_trouble(**changes: str) -> Callable[[World], World]:
         return replace(world, trouble=replace(world.trouble, **changes))
 
     return setup
+
+
+def download_failed(world: World) -> World:
+    """Radarr (HD) gave up on a grab of Hard Reset: its history says why. Sonarr's grab of an
+    episode of Paper Lanterns failed too, with its own words."""
+    hard = world.title(HARD)
+    return replace(
+        world,
+        failures=(
+            Failure(
+                HD,
+                HARD,
+                hard.release,
+                ago(days=2),
+                "Download client reported the torrent as failed: no space left on device",
+                download_hash="d4" * 20,
+            ),
+            Failure(
+                TV,
+                PAPER,
+                "Paper.Lanterns.S02E06.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+                ago(days=1),
+                "Aborted: the release was removed from the indexer",
+                episode=(2, 6),
+                download_hash="d5" * 20,
+            ),
+        ),
+    )
+
+
+def show_stuck_and_one_unmatched(world: World) -> World:
+    """Paper Lanterns' episode 5 has no file and waits in Sonarr's queue, blocked from import, and a
+    download that Sonarr cannot match to any series sits in the same queue."""
+    stuck = QueueItem(
+        PAPER,
+        TV,
+        "Paper.Lanterns.S02E05.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+        "importBlocked",
+        "Found matching series via grab history, but the release was not requested",
+        "qBittorrent",
+        "b2" * 20,
+        (2, 5),
+    )
+    lost = QueueItem(
+        "",
+        TV,
+        "Some.Other.Show.S01E01.720p.HDTV.x264-EXAMPLE",
+        "importPending",
+        "Series title mismatch: could not find the series in the release name",
+        "qBittorrent",
+        "e6" * 20,
+        unmatched=True,
+    )
+    rest = tuple(q for q in world.queue if q.episode != (2, 5))
+    copies = tuple(c for c in world.copies if c.episode != (2, 5))  # the episode has no file yet
+    return replace(world, queue=(*rest, stuck, lost), copies=copies)
+
+
+def two_films_queued(world: World) -> World:
+    """Radarr (HD) has two films in its queue, each waiting on its own download."""
+    rows = tuple(
+        QueueItem(key, HD, world.title(key).release, "downloading", "", "qBittorrent", code * 20)
+        for key, code in ((LANTERN, "a7"), (HARD, "a8"))
+    )
+    return replace(world, queue=(*world.queue, *rows))
 
 
 def many_torrents(world: World) -> World:

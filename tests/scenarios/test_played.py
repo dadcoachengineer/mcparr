@@ -17,7 +17,6 @@ import pytest
 
 from mcparr.kinds.common import (
     NO_PLAY_DATA,
-    NO_PLAYS_CLAUSE,
     NOT_SHOWN_AS_PLAYED,
     SCHEDULED_NOT_UNWATCHED,
 )
@@ -112,11 +111,6 @@ def test_a_bare_statement_of_no_play_data_does_not_pass_the_words_test() -> None
     )
 
 
-# These say only "It knows nothing about plays", not that a title must never be called unwatched
-# from them. Reported to the maintainers; take a tool out when its description says it.
-ONLY_SAYS_IT_KNOWS_NOTHING = frozenset({"radarr_item", "sonarr_item"})
-
-
 # What each tool of a media or arr app says about plays. A tool that is in neither table fails.
 SAYS = {
     "emby_history": NOT_SHOWN_AS_PLAYED,
@@ -131,8 +125,8 @@ SAYS = {
     "stack_find": NO_PLAY_DATA,
     "maintainerr_pending": SCHEDULED_NOT_UNWATCHED,
     "maintainerr_collections": SCHEDULED_NOT_UNWATCHED,
-    "radarr_item": NO_PLAYS_CLAUSE,
-    "sonarr_item": NO_PLAYS_CLAUSE,
+    "radarr_item": NO_PLAY_DATA,
+    "sonarr_item": NO_PLAY_DATA,
 }
 NEEDS_NO_SENTENCE = {
     "emby_item": "its answer says played_by_anyone, how many users were read, and a note",
@@ -158,7 +152,7 @@ NEEDS_NO_SENTENCE = {
     "tracearr_violations": "rule violations of users, not plays of titles",
 }
 MEDIA_KINDS = ("emby", "jellyfin", "plex", "tautulli", "tracearr", "maintainerr")
-SENTENCES = (NO_PLAY_DATA, NOT_SHOWN_AS_PLAYED, SCHEDULED_NOT_UNWATCHED, NO_PLAYS_CLAUSE)
+SENTENCES = (NO_PLAY_DATA, NOT_SHOWN_AS_PLAYED, SCHEDULED_NOT_UNWATCHED)
 
 
 async def test_each_tool_that_lists_titles_says_what_it_does_not_know(tmp_path: Path) -> None:
@@ -170,13 +164,10 @@ async def test_each_tool_that_lists_titles_says_what_it_does_not_know(tmp_path: 
     for name, sentence in SAYS.items():
         assert sentence in specs[name].description, f"{name}: its description lacks the sentence"
         says_it = warns_against_unwatched(specs[name].description)
-        if name in ONLY_SAYS_IT_KNOWS_NOTHING:
-            assert not says_it, f"{name} now says it in words: take it out of the exceptions"
-        else:
-            assert says_it, (
-                f"{name}: its description does not say, in words, that this proves nothing "
-                "about a title being unwatched and that it must never be called so"
-            )
+        assert says_it, (
+            f"{name}: its description does not say, in words, that this proves nothing "
+            "about a title being unwatched and that it must never be called so"
+        )
     for name in NEEDS_NO_SENTENCE:
         assert name in specs, f"{name} is not a tool"
         assert not any(s in specs[name].description for s in SENTENCES), (

@@ -137,7 +137,6 @@ radarr_item.studio
 radarr_missing.items
 radarr_queue.error
 radarr_queue.messages
-radarr_queue.movie_id
 radarr_status.health
 sabnzbd_history.note
 sabnzbd_queue.labels
@@ -162,9 +161,7 @@ sonarr_item.next_offset
 sonarr_item.note
 sonarr_item.previous_airing
 sonarr_missing.last_search
-sonarr_queue.episode_id
 sonarr_queue.error
-sonarr_queue.series_id
 sonarr_status.health
 stack_find.asin
 stack_find.audio_types
