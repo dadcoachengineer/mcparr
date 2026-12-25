@@ -219,6 +219,27 @@ FILTERS: tuple[Filter, ...] = (
     Filter("tracearr_history", "rating_key"),
     Filter("tracearr_history", "server_id"),
     Filter("tautulli_history", "media_type"),
+    Filter(
+        "tautulli_history",
+        "rating_key",
+        values=(501, 502),
+        fits=lambda w, row, value: _plain(row.get("title")).startswith(
+            w.title({501: "lantern", 502: "glass"}[value]).name.casefold()
+        ),
+    ),
+    Filter(
+        "tautulli_history",
+        "grandparent_rating_key",
+        values=(600,),
+        fits=lambda w, row, value: row.get("media_type") == "episode",
+    ),
+    Filter(
+        "tautulli_history",
+        "parent_rating_key",
+        values=(652,),
+        fits=lambda w, row, value: row.get("season") == 2,
+    ),
+    Filter("tautulli_history", "search", values=("glass", "LANTERN"), holds="title", contains=True),
     Filter("radarr_history", "event", arguments={"instance": "hd"}),
     Filter("radarr_history", "movie_id", arguments={"instance": "hd"}),
     Filter("sonarr_history", "event"),
@@ -309,6 +330,10 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("tdarr_missing_video", "rate_percent_below"): _MEASURE,
     ("tdarr_queue", "library"): "one library of two, by id or name: the answer is its record",
     ("tdarr_stats", "library"): "one library of two, by id or name: the answer is its record",
+    (
+        "tautulli_history",
+        "person",
+    ): "a code, not a field of the entries: test_people.py judges it against the plays' codes",
     ("tracearr_violations", "acknowledged"): _NONE_HERE,
     ("tracearr_violations", "severity"): _NONE_HERE,
     ("tracearr_violations", "since"): _NONE_HERE,
