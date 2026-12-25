@@ -396,6 +396,12 @@ def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources
     return Registry.build(specs, rules, files)
 
 
+def _no_enabled(instance: str, exists: bool) -> UnknownInstance:
+    """The error for an instance a tool may not read: one that is switched off says so."""
+    why = ": it is disabled in the instance's settings" if exists else ""
+    return UnknownInstance(f"no enabled instance named {instance!r}{why}")
+
+
 class _Context:
     """The :class:`~mcparr.tools.registry.ToolContext` a tool runs with."""
 
@@ -432,7 +438,7 @@ class _Context:
     def files(self, instance: str) -> list[Path]:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
-            raise UnknownInstance(f"no enabled instance named {instance!r}")
+            raise _no_enabled(instance, config is not None)
         self._used.add((config.kind, instance))
         kind = self._kinds[config.kind]
         if kind.paths is None:
@@ -442,7 +448,7 @@ class _Context:
     def options(self, instance: str) -> BaseModel:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
-            raise UnknownInstance(f"no enabled instance named {instance!r}")
+            raise _no_enabled(instance, config is not None)
         self._used.add((config.kind, instance))
         if config.kind not in self._allowed:
             raise BadArguments(f"this tool does not read {config.kind} instances")
@@ -453,7 +459,7 @@ class _Context:
     def memory(self, instance: str) -> ToolMemory:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
-            raise UnknownInstance(f"no enabled instance named {instance!r}")
+            raise _no_enabled(instance, config is not None)
         self._used.add((config.kind, instance))
         if config.kind not in self._allowed:
             raise BadArguments(f"this tool does not read {config.kind} instances")
@@ -462,7 +468,7 @@ class _Context:
     def client(self, instance: str) -> ServiceClient:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
-            raise UnknownInstance(f"no enabled instance named {instance!r}")
+            raise _no_enabled(instance, config is not None)
         self._used.add((config.kind, instance))
         kind = self._kinds[config.kind]
         if kind.request_list is None or config.url is None:

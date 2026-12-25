@@ -1113,7 +1113,10 @@ class Messages(ToolOutput):
 
     def text(self) -> str:
         of = f" of {self.total}" if self.total is not None else ""
-        lines = [f"{KIND} {self.instance}: {self.returned}{of} warnings and errors"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned}{of} "
+            + ("warning or error" if self.total == 1 else "warnings and errors")
+        ]
         lines.extend(f"{m.time} {m.kind}: {m.text}" for m in self.items)
         return "\n".join(lines)
 

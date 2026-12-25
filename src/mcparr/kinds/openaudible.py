@@ -88,6 +88,7 @@ from mcparr.tools.registry import (
     UnexpectedAnswer,
     Unreadable,
 )
+from mcparr.words import counted
 
 KIND: Final = "openaudible"
 STATUS_BYTES: Final = 64 * 1024
@@ -325,7 +326,9 @@ class OpenAudibleStatus(ToolOutput):
             lines.append(f"converting {s.converting}")
         if self.library_error is not None:
             lines.append(f"library file cannot be read ({self.library_error})")
-        lines.append(f"{self.warnings} warnings and {self.severe} severe in the log read")
+        lines.append(
+            f"{counted(self.warnings, 'warning')} and {self.severe} severe in the log read"
+        )
         lines.extend(_event_line(e) for e in self.events)
         return "\n".join(lines)
 
