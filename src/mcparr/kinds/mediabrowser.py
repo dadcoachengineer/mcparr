@@ -48,7 +48,7 @@ from typing import Any, Final, Self
 import anyio
 from pydantic import Field, PrivateAttr, create_model
 
-from mcparr import person_code
+from mcparr import person_code, reasons
 from mcparr.kinds.base import HeaderFunction, Probe, ProbeFunction, clean_version
 from mcparr.kinds.common import (
     NO_PLAY_DATA,
@@ -66,6 +66,7 @@ from mcparr.kinds.common import (
     get_json,
     ids_from_provider,
     number,
+    other_app,
     plain_word,
     read_rows,
     text,
@@ -449,6 +450,11 @@ def probe_for(d: Dialect) -> ProbeFunction:
             await get_json(client, "public"), d.kind, client.instance, "Version", "Id"
         )
         info = as_app_dict(await get_json(client, "info"), d.kind, client.instance, "Version", "Id")
+        # Jellyfin names itself ("Jellyfin Server"); Emby's public answer has no such field, so an
+        # answer with Jellyfin's name is not Emby's, and no name proves nothing (#560).
+        for answer in (public, info):
+            if (wrong := other_app(answer.get("ProductName"), d.kind)) is not None:
+                return Probe(version=None, problem=wrong, reason=reasons.UNEXPECTED_ANSWER)
         pending = flag(info.get("HasPendingRestart"))
         return Probe(
             version=clean_version(public.get("Version")),

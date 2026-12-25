@@ -39,7 +39,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
-    as_dict,
+    as_app_dict,
     choose_instance,
     flag,
     fold,
@@ -874,7 +874,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
         one = await read(context, instance, "series", path={"id": arguments.id})
-        found, matched = [as_dict(one, KIND, instance)], 1
+        found, matched = [as_app_dict(one, KIND, instance, "id", "title")], 1
     else:
         wanted = fold(arguments.title or "")
         if not wanted.strip():

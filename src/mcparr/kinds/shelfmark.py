@@ -34,7 +34,6 @@ from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     as_app_dict,
-    as_dict,
     choose_instance,
     get_json,
     read,
@@ -63,16 +62,16 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
     return {"X-Api-Key": key} if key else {}
 
 
+# What Shelfmark's stats answer always has; an object with none of them is not Shelfmark's.
+STATS_KEYS: Final = ("added", "queue", "requests", "errors", "generated_at")
+
+
 async def probe(client: ServiceClient) -> Probe:
     as_app_dict(
         await get_json(client, "stats"),
         KIND,
         client.instance,
-        "added",
-        "queue",
-        "requests",
-        "errors",
-        "generated_at",
+        *STATS_KEYS,
     )
     return Probe(version=None)
 
@@ -133,7 +132,7 @@ def _counts[T: ToolItem](model: type[T], value: object) -> T:
 
 async def stats(context: ToolContext, arguments: InstanceInput) -> Stats:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = as_dict(await read(context, instance, "stats"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "stats"), KIND, instance, *STATS_KEYS)
     errors = data.get("errors")
     return Stats(
         instance=instance,

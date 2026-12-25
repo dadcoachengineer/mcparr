@@ -16,7 +16,6 @@ from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     as_app_dict,
-    as_dict,
     choose_instance,
     get_json,
     read,
@@ -51,7 +50,7 @@ class Health(ToolOutput):
 
 async def health(context: ToolContext, arguments: InstanceInput) -> Health:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = as_dict(await read(context, instance, "health"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "health"), KIND, instance, "status")
     return Health(instance=instance, status=word(data.get("status")))
 
 

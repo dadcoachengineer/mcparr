@@ -93,6 +93,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
         lines = response.content.decode("utf-8").splitlines()
     except UnicodeDecodeError:
         raise unexpected(KIND, instance) from None
+    if not any("mousehole_" in line for line in lines):
+        raise unexpected(KIND, instance)  # not MouseHole's metrics (its own always name it)
     results = {m.group(1) for line in lines if (m := _RESULT.fullmatch(line))} & STATUSES
     times = [m.group(1) for line in lines if (m := _TIME.fullmatch(line))]
     return Status(
