@@ -741,6 +741,18 @@ def _assistant_around(
     return "".join(parts)
 
 
+def _service_error_spans(error: ServiceError) -> tuple[tuple[int, int], ...]:
+    """Where, in the message of a failed request (``kind instance 'name': reason``), stand the kind
+    and the instance's name: MCParr writes both, by construction, and the reason after them may
+    hold an app's words, so it is none of them (#561). None where the message is not of that form
+    or the name has a character that its quotes escape."""
+    kind, name, message = error.kind, error.instance, str(error)
+    front = f"{kind} instance '"
+    if not message.startswith(f"{front}{name}': ") or repr(name) != f"'{name}'":
+        return ()
+    return ((0, len(kind)), (len(front), len(front) + len(name)))
+
+
 _NO_INSTANCE: Final = re.compile(r"no enabled (\S+) instance")
 
 
@@ -1702,6 +1714,8 @@ class McpService:
             own_error = isinstance(error, UnknownInstance)
             if isinstance(error, NameAnInstance):
                 asked = error.spans
+            elif isinstance(error, ServiceError):
+                asked = _service_error_spans(error)
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
             cause = "a request was refused by MCParr's request list"
