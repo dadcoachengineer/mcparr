@@ -5,56 +5,144 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## 0.6.0
 
-MCParr now answers questions that no single app can: who asked for a film and watched it, why a download isn't moving and where it is in the client, whether the whole stack is well. Eight new apps make it 32 apps and 114 tools, and MCParr is still read-only.
+MCParr now answers questions that no single app can: who asked for a film and watched it, why a
+download isn't moving and where it is in the client, whether the whole stack is well. Eight new apps
+make it 32 apps and 114 tools, and MCParr is still read-only.
 
 **Before you upgrade, do this:**
 
-- Change the image's tag in your compose file from `0.5` to `0.6`. If you run MCParr more than once on one data directory (the server and a `--stdio` client), upgrade all of them together, and reconnect every client.
-- Decide about the 47 new tools. They follow the setting New tools, which is on unless you turned it off. To keep them off until you choose, turn New tools off on the Tools page (in `config.yaml`, `tools: default: disabled`) before you upgrade.
-- If you may want to go back, copy the data directory while MCParr is stopped. Release 0.6.0 opens the data directory of 0.5.0 and adds a `reason` column to the activity table of its database. 0.5.0 runs on that database afterwards, and no row was lost when the two took turns on one data directory (tested with made-up data).
+- Change the image's tag in your compose file from `0.5` to `0.6`. If you run MCParr more than once
+  on one data directory, upgrade all of them together, and reconnect every client.
+- If you may want to go back, copy the data directory while MCParr is stopped. Release 0.6.0 opens
+  the data directory of 0.5.0 and adds a `reason` column to the activity table of its database.
+  0.5.0 runs on that database afterwards, and no row was lost when the two took turns on one data
+  directory (tested with made-up data).
 
 **Good to know:**
 
-- **Going back:** 0.5.0 refuses a `config.yaml` with a `friendly_name`, with an instance of one of the eight new apps, or with a switch under `tools: overrides` for a new tool. Remove those first. It ignores a Masking entry for device names and says so in its log. `docs/install.md` has the steps.
-- **No answer is longer than 40,000 characters,** measured on its text and on its structured form. A longer list is cut from the end, and the text says how many are not shown and how to read the rest. A log keeps its newest lines. Before, an answer could reach 64 KB, which Claude Code put in a file that your assistant could not open.
-- **Device names are hidden by default,** since they often hold a person's name. Show them on the Tools and Masking page, for all apps or for one.
-- **If a client knows the field names of 0.5.0:** comparing the output of all 67 tools of 0.5.0 with this release found no field removed or renamed, and 169 added, counting those inside lists. Seven things mean something else now. `total` of `sonarr_history`, `radarr_history` and `seerr_requests` can be null. The `items` of `radarr_item` have more fields. `tdarr_file` also takes `file_name`, and says `found` false where several files have the name. The `error` of `tdarr_failed` and `tdarr_job` is the reason Tdarr gives, not a line that points elsewhere. `tdarr_missing_video` counts in `judged_now` the files it looked at. `plex_item` and `plex_collection` take `rating_key` as text too. A result can have `left_out`, the number of rows MCParr could not read.
+- **New tools:** for the apps you run, only `sonarr_storage` and `radarr_storage` are new, and they
+  follow the setting New tools, which is on unless you turned it off. The other 45 belong to the
+  eight new apps, and your assistant is offered them only once you add an instance of one. Each
+  app's drawer on the Tools and Masking page has **All tools of this app**, to switch them together.
+- **Going back:** 0.5.0 refuses a `config.yaml` with a `friendly_name`, with an instance of one of
+  the eight new apps, or with a switch under `tools: overrides` for a new tool. Remove those first.
+  It ignores a Masking entry for device names and says so in its log. `docs/install.md` has the
+  steps.
+- **No answer is longer than 40,000 characters,** measured on its text and on its structured form. A
+  longer list is cut from the end, and the text says how many are not shown and how to read the
+  rest. A log keeps its newest lines. Before, an answer could reach 256 KB, and Claude Code saved
+  anything over 50,000 characters to a file that your assistant could not open.
+- **Device names are hidden by default,** since they often hold a person's name. Show them on the
+  Tools and Masking page.
+- **If a client knows the field names of 0.5.0:** comparing the output of all 67 tools of 0.5.0 with
+  this release found no field removed or renamed. Fields were added, and these mean something else
+  now:
+  - `sonarr_history`, `radarr_history`, `seerr_requests`: `total` can be null.
+  - `radarr_item`: each of `items` has more fields.
+  - `tdarr_file`: it also takes `file_name`, and `found` is false where several files have the name.
+  - `tdarr_failed`, `tdarr_job`: `error` is the reason Tdarr gives.
+  - `tdarr_missing_video`: `judged_now` counts the files it looked at.
+  - `plex_item`, `plex_collection`: `rating_key` can be text.
+  - `threadfin_status`: `finding` has two more values, `plex_limit_passed` and `plex_limit_close`.
+  - `docker_logs`: blank lines are skipped, and their number is said.
+  - `docker_containers`: a published port is listed once, not for IPv4 and IPv6 each.
+  - `stack_find`: it also searches Jellyfin, Emby and Lidarr.
+  - Any result can have `left_out`, the rows MCParr could not read.
 
 **What you can ask now:**
 
-- **"Who asked for this, and did they watch it?"** `person` is one code for one person in Seerr, Tracearr, Tautulli, Plex, Jellyfin and Emby ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)). It comes from the media server's account id and the installation's secret, so it adds no name. `jellyfin_item` and `emby_item` say whether anyone has played an item, and answer no only when every user was read ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)).
-- **"Why isn't this download moving?"** Every job and torrent of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing` in the same words ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)). SABnzbd and NZBGet queues give `not_moving_because` where the app says so, and a failed download in Sonarr, Radarr or Lidarr gives the app's `reason`.
-- **"Where is this download, in the client?"** A `download` code is the same in the arrs and the clients ([#498](https://github.com/dadcoachengineer/mcparr/issues/498)). `stack_find` gives the TMDB, TVDB and IMDb ids of a title, `sonarr_item` lists a season's episodes with their files, and `tdarr_file` finds a file by its name.
-- **"Is everything fine?"** `stack_health` says how many warnings and errors Sonarr, Radarr, Prowlarr, Lidarr and Bazarr report about themselves ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)), lists a tool that cannot be used until an option is filled in ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)), and takes `instance` or `kind` to read one.
+- **"Who asked for this, and did they watch it?"** `person` is one code for one person in Seerr,
+  Tracearr, Tautulli, Plex, Jellyfin and Emby
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)). It is made from the account id
+  with a secret, and adds no name. `jellyfin_item` and `emby_item` say whether anyone has played an
+  item, and answer no only when every user was read
+  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)).
+- **"Why isn't this download moving?"** Every job and torrent of SABnzbd, NZBGet, qBittorrent,
+  Transmission and Deluge has `standing` in the same words
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)). SABnzbd and NZBGet queues give
+  `not_moving_because` where the app says so, and a failed download in Sonarr, Radarr or Lidarr
+  gives the app's `reason`.
+- **"Where is this download, in the client?"** A `download` code is the same in the arrs and the
+  clients ([#498](https://github.com/dadcoachengineer/mcparr/issues/498)). `stack_find` gives the
+  TMDB, TVDB and IMDb ids of a title, `sonarr_item` lists a season's episodes with their files, and
+  `tdarr_file` finds a file by its name.
+- **"Is everything fine?"** `stack_health` says how many warnings and errors Sonarr, Radarr,
+  Prowlarr, Lidarr and Bazarr report about themselves
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)), lists a tool that cannot be used
+  until an option is filled in ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)), and
+  takes `instance` or `kind` to read one.
 
-**New apps:** Lidarr, Jellyfin, Emby, Tracearr ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)), SABnzbd, NZBGet, Deluge and Transmission, all read-only. Also new: `sonarr_storage` and `radarr_storage` for how full the disks are ([#362](https://github.com/dadcoachengineer/mcparr/issues/362)), how far qBittorrent's torrents are from their goal ([#453](https://github.com/dadcoachengineer/mcparr/issues/453)), whether a certificate in Nginx Proxy Manager is still used ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)), and `since` and `contains` for `docker_logs` ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)).
+**New apps:** Lidarr, Jellyfin, Emby, Tracearr
+([#391](https://github.com/dadcoachengineer/mcparr/issues/391)), SABnzbd, NZBGet, Deluge and
+Transmission, all read-only. Also new: `sonarr_storage` and `radarr_storage` for how full the disks
+are ([#362](https://github.com/dadcoachengineer/mcparr/issues/362)), how far qBittorrent's torrents
+are from their goal ([#453](https://github.com/dadcoachengineer/mcparr/issues/453)), whether a
+certificate in Nginx Proxy Manager is still used
+([#478](https://github.com/dadcoachengineer/mcparr/issues/478)), and `since` and `contains` for
+`docker_logs` ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)).
 
 **The web interface:**
 
-- **Home** ([#460](https://github.com/dadcoachengineer/mcparr/issues/460)) says whether MCParr is working, what needs attention, and how to connect an assistant, with a token dialog that gives the setup for Claude Code, Codex, Open WebUI and others. Home never says "fine" for an app it has not heard from.
-- **Instances** show each app's state and version ([#462](https://github.com/dadcoachengineer/mcparr/issues/462)). An instance can have a friendly name beside its id ([#468](https://github.com/dadcoachengineer/mcparr/issues/468)), and Docker's containers for logs are chosen with checkboxes ([#503](https://github.com/dadcoachengineer/mcparr/issues/503)).
-- **Tools and Masking** are one page with a drawer for each app ([#461](https://github.com/dadcoachengineer/mcparr/issues/461)), and every page names an app the same way ([#463](https://github.com/dadcoachengineer/mcparr/issues/463)).
-- **Activity says why a call failed**, in one word ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
-- **A save is in force when the page says it is saved,** and the Copy buttons work over plain http ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)).
+- **Home** ([#460](https://github.com/dadcoachengineer/mcparr/issues/460)) says whether MCParr is
+  working, what needs attention, and how to connect an assistant (a token dialog gives the setup for
+  Claude Code, Codex, Open WebUI and others).
+- **Instances** show each app's state and version
+  ([#462](https://github.com/dadcoachengineer/mcparr/issues/462)). An instance can have a friendly
+  name beside its id ([#468](https://github.com/dadcoachengineer/mcparr/issues/468)), and Docker's
+  containers for logs are chosen with checkboxes
+  ([#503](https://github.com/dadcoachengineer/mcparr/issues/503)).
+- **Tools and Masking** are one page with a drawer for each app
+  ([#461](https://github.com/dadcoachengineer/mcparr/issues/461)).
+- **Activity says why a call failed**, in one word
+  ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
+- **A save is in force when the page says it is saved,** and the Copy buttons work over plain http
+  ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)).
 
 **Hidden more reliably:**
 
 - A device's name, as above.
-- A tracker's passkey in the path of a download link ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)), the user name and password in an IPTV link ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)), and a Tracearr API key.
-- A user name that MCParr holds has one number in every app ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)), and no longer hides MCParr's own words, such as NZBGet's default login `nzbget` ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).
-- The masker never shows what the redactor hides, also behind a session value with a login, a gap that 0.5.0 has too ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)).
-- A login in a link whose host was hidden already (an address, or a link encoded as a whole) showed. 0.5.0 has the same gap ([#527](https://github.com/dadcoachengineer/mcparr/issues/527)).
-- Shown correctly now: an image tag of four numbers ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)) and the name of a release in autobrr's errors ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)).
+- A tracker's passkey of 16 or more characters in the path of a download link
+  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)), and the user name and password in
+  the path of an IPTV link ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). A
+  shorter passkey, or one of small letters alone, can still show. A path that only looks like such a
+  link, such as a camera's `/live/1/2/3.ts`, is hidden too. A Tracearr API key is hidden by its
+  prefix.
+- A user name that MCParr holds has one number in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)), and no longer hides MCParr's own
+  words, such as NZBGet's default login `nzbget`
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).
+- A key written after a login in one line could show its second half
+  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)). It is hidden now, and 0.5.0 shows
+  it.
+- The user name and password of a link could show when the link's host was an address, or the whole
+  link was encoded ([#527](https://github.com/dadcoachengineer/mcparr/issues/527)). They are hidden
+  now, and 0.5.0 shows them.
+- Shown correctly now: an image tag of four numbers
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)) and the name of a release in
+  autobrr's errors ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)).
 
 **Fixed:**
 
-- `stack_health` called any answer `ok`, also a page of another service. Now the answer must be the app's ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)).
-- An answer that could not be read showed as an empty list in many tools, so "nothing queued" could mean "could not read". It now says the answer is not in the expected shape ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)).
-- A name copied from one answer, such as `Tom & Jerry`, is found by the next tool. Before, the answer had escaped it, and the tool found nothing ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)).
-- Downloads that Sonarr or Radarr cannot match are in their queue ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)).
-- Instances with the same login no longer wait for each other once the app has accepted it ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)).
-- A stop ends within Docker's 10 seconds, tells a client what it cut off, and waits for the answers of the calls it ended ([#449](https://github.com/dadcoachengineer/mcparr/issues/449), [#491](https://github.com/dadcoachengineer/mcparr/issues/491), [#552](https://github.com/dadcoachengineer/mcparr/issues/552)).
-- `tdarr_failed` and `tdarr_job` give the reason a job failed ([#442](https://github.com/dadcoachengineer/mcparr/issues/442)), `kuma_status` says what a down push monitor means ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)), and several tools say what they do not cover ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)).
+- `stack_health` called any answer `ok`, also a page of another service. Now the answer must be the
+  app's ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)).
+- An answer that could not be read showed as an empty list in many tools, so "nothing queued" could
+  mean "could not read". It now says the answer is not in the expected shape
+  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)).
+- A name copied from one answer, such as `Tom & Jerry`, is found by the next tool. Before, the
+  answer had escaped it, and the tool found nothing
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)).
+- Downloads that Sonarr or Radarr cannot match are in their queue
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)).
+- Instances with the same login no longer wait for each other once the app has accepted it
+  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)).
+- A stop ends within Docker's 10 seconds, tells a client what it cut off, and waits for the answers
+  of the calls it ended ([#449](https://github.com/dadcoachengineer/mcparr/issues/449),
+  [#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#552](https://github.com/dadcoachengineer/mcparr/issues/552)).
+- `tdarr_failed` and `tdarr_job` give the reason a job failed
+  ([#442](https://github.com/dadcoachengineer/mcparr/issues/442)), `kuma_status` says what a down
+  push monitor means ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)), and several
+  tools say what they do not cover ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)).
 
 ## 0.5.0
 
