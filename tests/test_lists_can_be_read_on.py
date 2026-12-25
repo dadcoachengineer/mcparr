@@ -87,15 +87,6 @@ NOT_YET: dict[str, str] = {
     "calibreweb_find": "OPDS pages by its own offset, not read yet",
     "calibreweb_recent": "OPDS pages by its own offset, not read yet",
     "calibreweb_ingest": "files of the ingest folder, the longest unchanged first",
-    "emby_collection": "`startIndex` of the items request is not allowed yet",
-    "emby_collections": "`startIndex` of the items request is not allowed yet",
-    "emby_recent": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_collection": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_collections": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_recent": "`startIndex` of the items request is not allowed yet",
-    "plex_collection": "`X-Plex-Container-Start` is not allowed yet",
-    "plex_collections": "`X-Plex-Container-Start` is not allowed yet",
-    "plex_recent": "`X-Plex-Container-Start` is not allowed yet",
     "nzbget_messages": "the log's window is read whole, not paged",
     "sabnzbd_warnings": "the warnings are read whole, not paged",
     "openaudible_status": "events read from a log, at most 100",
@@ -220,7 +211,7 @@ def test_the_reasons_are_given_in_words() -> None:
 
 
 def test_the_list_of_gaps_only_gets_shorter() -> None:
-    assert len(NOT_YET) <= 21, "a gap is to be closed, not added"
+    assert len(NOT_YET) <= 12, "a gap is to be closed, not added"
 
 
 # --- every tool that reads on says how, whatever ended its page (#580) ------------------------

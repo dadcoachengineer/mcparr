@@ -209,7 +209,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("IncludeItemTypes", "Movie,Episode,MusicAlbum,Video"),
                 ("Fields", "DateCreated,ProductionYear"),
             ),
-            ("Limit", "ParentId"),
+            ("Limit", "ParentId", "StartIndex"),
         ),
         (
             "item",
@@ -240,7 +240,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("SortBy", "SortName"),
                 ("Fields", "ChildCount,DateCreated"),
             ),
-            ("Limit",),
+            ("Limit", "StartIndex"),
         ),
         (
             "collection",
@@ -258,7 +258,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("Recursive", "true"),
                 ("Fields", "DateCreated,ProductionYear"),
             ),
-            ("Limit", "ParentId"),
+            ("Limit", "ParentId", "StartIndex"),
         ),
         (
             "titles",

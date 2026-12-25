@@ -174,7 +174,9 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
         if path.startswith("/library/sections/"):  # one library: 1 is the films, 2 the shows
             kind = {"1": "movie", "2": "episode"}.get(path.split("/")[3])
             metas = [m for m in metas if m["type"] == kind]
-        return ok(_container(totalSize=len(metas), Metadata=metas[start : start + size]))
+        return ok(
+            _container(totalSize=len(metas), offset=start, Metadata=metas[start : start + size])
+        )
 
     def sessions() -> httpx.Response:
         live = [s for s in world.streams if s.server == "plex"]
@@ -486,7 +488,14 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             if parent is not None and parent != d.ident(900):
                 built = []
             limit = int(_param(request, "limit") or len(built) or 1)
-            return ok({"Items": built[:limit], "TotalRecordCount": len(built), "StartIndex": 0})
+            start = int(_param(request, "startIndex") or 0)
+            return ok(
+                {
+                    "Items": built[start : start + limit],
+                    "TotalRecordCount": len(built),
+                    "StartIndex": start,
+                }
+            )
 
         def sessions() -> httpx.Response:
             live = [s for s in world.streams if s.server == d.name]

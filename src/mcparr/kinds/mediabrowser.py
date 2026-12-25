@@ -74,6 +74,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.kinds.servarr import OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestRule
@@ -200,7 +201,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
                 q("includeItemTypes"): ",".join(RECENT_TYPES),
                 **named("DateCreated"),
             },
-            free_query=frozenset({q("limit"), q("parentId")}),
+            free_query=frozenset({q("limit"), q("parentId"), q("startIndex")}),
         ),
         RequestRule(
             "item",
@@ -227,7 +228,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
                 q("sortBy"): "SortName",
                 q("fields"): "ChildCount,DateCreated",
             },
-            free_query=frozenset({q("limit")}),
+            free_query=frozenset({q("limit"), q("startIndex")}),
         ),
         RequestRule(
             "collection",
@@ -241,7 +242,7 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
             "GET",
             d.path("/Items"),
             fixed_query={**slim, q("recursive"): "true", **named("DateCreated")},
-            free_query=frozenset({q("parentId"), q("limit")}),
+            free_query=frozenset({q("parentId"), q("limit"), q("startIndex")}),
         ),
         RequestRule(
             "titles",
@@ -310,6 +311,26 @@ def _total(value: object, shown: int) -> int:
     """The total an answer reports, never fewer than it sent."""
     reported = whole(value.get("TotalRecordCount")) if isinstance(value, dict) else None
     return max(reported if reported is not None and reported >= 0 else 0, shown)
+
+
+def _window(
+    d: Dialect, answer: object, instance: str, start: int, rows: int, limit: int
+) -> tuple[int, bool]:
+    """The total of a list that reads on, and whether rows follow the page: ``rows`` rows read from
+    ``start``. An answer that says where it starts (``StartIndex``) at another place than the one
+    asked for is refused: a server that ignored the start would send the first page again. The
+    total is the server's own, never fewer than the page reaches, and with none a full page may be
+    followed by more."""
+    said = whole(answer.get("StartIndex")) if isinstance(answer, dict) else None
+    if said is not None and said != start:
+        raise UnexpectedAnswer(
+            f"{d.kind} instance {instance!r}: the answer starts at another place than the one "
+            "asked for, so the server did not apply the start"
+        )
+    reported = whole(answer.get("TotalRecordCount")) if isinstance(answer, dict) else None
+    reached = start + rows if rows else 0
+    total = max(reported if reported is not None and reported >= 0 else 0, reached)
+    return total, reached < total or (reported is None and rows >= limit)
 
 
 def _id(d: Dialect, value: object) -> str | None:
@@ -560,7 +581,7 @@ def _checked_types(
     return kept
 
 
-class RecentInput(PagedInput):
+class RecentInput(OffsetInput):
     narrows = ("library_id",)
     library_id: str | None = None
 
@@ -570,10 +591,23 @@ class Recent(MediaPage):
 
     library_id: str | None
     items: list[Item]
+    next_offset: int | None = Field(
+        description="The offset that reads on from the last item shown; null on the last page"
+    )
     note: str | None = Field(
         description="Set when entries were left out, as '1 entry of another kind left out': a "
         "collection the server put in place of movies it holds, which are then not listed"
     )
+    places: list[int] = Field(default_factory=list, exclude=True)
+
+    def first(self, count: int) -> Self:
+        """Cut to ``count`` items: the list is read on from the first one left out, whatever
+        rows the server sent that this tool does not list lie between."""
+        left = self.places[count:]
+        shorter = super().first(count)
+        if not left:
+            return shorter
+        return shorter.model_copy(update={"next_offset": left[0], "places": self.places[:count]})
 
     def text(self) -> str:
         lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} recently added"]
@@ -585,7 +619,10 @@ class Recent(MediaPage):
 
 async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Recent:
     instance = choose_instance(context, d.kind, arguments.instance)
-    query: dict[str, str | int] = {d.param("limit"): arguments.limit}
+    query: dict[str, str | int] = {
+        d.param("limit"): arguments.limit,
+        d.param("startIndex"): arguments.offset,
+    }
     wanted = None if arguments.library_id is None else _scoped(d, arguments.library_id)
     client = context.client(instance)
     try:
@@ -602,13 +639,20 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
+    rows = rows[: arguments.limit]
     kept = _checked_types(d, rows, RECENT_TYPES, instance, folded=True)
     left_out = len(rows) - len(kept)
-    items = [_item(d, m) for m in kept[: arguments.limit]]
+    items = [_item(d, m) for m in kept]
+    places = [
+        arguments.offset + position
+        for position, m in enumerate(rows)
+        if _kind_of(m.get("Type")) != "boxset"
+    ]
     # The server's total counts the rows left out; of those past this page it says nothing, so
     # with more pages the total is an upper bound and the note says so.
-    total = max(_total(answer, len(rows)) - left_out, len(items))
-    truncated = total > len(items)
+    server_total, more = _window(d, answer, instance, arguments.offset, len(rows), arguments.limit)
+    total = max(server_total - left_out, arguments.offset + len(items) if items else 0)
+    truncated = more
     note = None
     if left_out:
         note = f"{left_out} {'entry' if left_out == 1 else 'entries'} of another kind left out"
@@ -621,7 +665,9 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
         returned=len(items),
         truncated=truncated,
         items=items,
+        next_offset=arguments.offset + len(rows) if more and rows else None,
         note=note,
+        places=places,
     ).made_by(d)
 
 
@@ -965,11 +1011,15 @@ class Collections(MediaPage):
         return "\n".join(lines)
 
 
-async def collections(d: Dialect, context: ToolContext, arguments: PagedInput) -> Collections:
+async def collections(d: Dialect, context: ToolContext, arguments: OffsetInput) -> Collections:
     instance = choose_instance(context, d.kind, arguments.instance)
     client = context.client(instance)
     try:
-        answer = await get_json(client, "collections", query={d.param("limit"): arguments.limit})
+        answer = await get_json(
+            client,
+            "collections",
+            query={d.param("limit"): arguments.limit, d.param("startIndex"): arguments.offset},
+        )
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
@@ -983,17 +1033,17 @@ async def collections(d: Dialect, context: ToolContext, arguments: PagedInput) -
         )
         for m in rows[: arguments.limit]
     ]
-    total = _total(answer, len(rows))
+    total, more = _window(d, answer, instance, arguments.offset, len(found), arguments.limit)
     return Collections(
         instance=instance,
         total=total,
         returned=len(found),
-        truncated=total > len(found),
+        truncated=more,
         collections=found,
     ).made_by(d)
 
 
-class CollectionInput(PagedInput):
+class CollectionInput(OffsetInput):
     collection_id: str
 
 
@@ -1032,24 +1082,28 @@ async def collection(
         answer = await get_json(
             client,
             "collection_items",
-            query={d.param("parentId"): wanted, d.param("limit"): arguments.limit},
+            query={
+                d.param("parentId"): wanted,
+                d.param("limit"): arguments.limit,
+                d.param("startIndex"): arguments.offset,
+            },
         )
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
-    if promised and not rows:
+    if promised and not rows and arguments.offset == 0:
         raise UnexpectedAnswer(
             f"{d.kind} instance {instance!r}: the collection says it holds {promised} items "
             "and the server listed none"
         )
     members = [_item(d, m) for m in rows[: arguments.limit]]
-    total = _total(answer, len(rows))
+    total, more = _window(d, answer, instance, arguments.offset, len(members), arguments.limit)
     return CollectionItems(
         instance=instance,
         collection_id=wanted,
         total=total,
         returned=len(members),
-        truncated=total > len(members),
+        truncated=more,
         items=members,
     ).made_by(d)
 
@@ -1629,7 +1683,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "title and how many items it holds.",
             ),
             service=kind,
-            input_model=PagedInput,
+            input_model=OffsetInput,
             output_model=Collections,
             run=partial(collections, d),
             requests=("collections",),

@@ -37,6 +37,7 @@ emby_item.video_frame_rate
 emby_libraries.refresh_percent
 emby_recent.episode
 emby_recent.library_id
+emby_recent.next_offset
 emby_recent.note
 emby_recent.season
 emby_recent.show
@@ -55,6 +56,7 @@ jellyfin_item.video_bitrate
 jellyfin_item.video_frame_rate
 jellyfin_libraries.refresh_percent
 jellyfin_recent.library_id
+jellyfin_recent.next_offset
 jellyfin_recent.note
 jellyfin_sessions.episode
 jellyfin_sessions.progress_percent
