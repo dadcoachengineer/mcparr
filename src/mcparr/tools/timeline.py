@@ -275,6 +275,7 @@ class NotAsked(ToolItem):
 
 class StackTimeline(ToolOutput):
     items_field = "groups"
+    counts_offset_rows = True
 
     since: str = Field(description="The start of the window, UTC")
     until: str = Field(description="When the apps were read, UTC")
