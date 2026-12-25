@@ -1503,6 +1503,7 @@ class Warnings(ToolOutput):
     and ``output`` only), so the app's whole list is read and the page is cut from it."""
 
     items_field = "items"
+    counts_offset_rows = True
 
     instance: str
     total: int

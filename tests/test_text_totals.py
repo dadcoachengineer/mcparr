@@ -47,7 +47,7 @@ SAYS_IT = frozenset(
         "sonarr_queue", "radarr_queue", "lidarr_queue",
         "sonarr_missing", "radarr_missing", "lidarr_missing",
         "sonarr_history", "radarr_history", "lidarr_history",
-        "sabnzbd_queue", "sabnzbd_history", "nzbget_queue", "nzbget_history",
+        "sabnzbd_queue", "sabnzbd_history", "sabnzbd_warnings", "nzbget_queue", "nzbget_history",
         "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
