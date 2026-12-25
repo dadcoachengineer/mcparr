@@ -89,7 +89,7 @@ from mcparr.safety.redact import (
 from mcparr.safety.redact import marked as marked_passes
 from mcparr.safety.release_names import HOST_NAME, HOST_NAME_MARKED, keep_known_names
 from mcparr.safety.shown import declare, declared_names
-from mcparr.tools.registry import ToolContext, ToolItem, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, ToolSpec
 
 KIND: Final = "autobrr"
 MAX_ERRORS: Final = 5
@@ -766,13 +766,33 @@ class Release(ToolItem):
     pushes: list[Push]
 
 
-class Releases(Paged):
+class Releases(ToolOutput):
+    """A page of releases. ``total`` is the number of releases only where it is surely that
+    (#579): autobrr's own count is 0 past the end and, with a push status, counts pushes."""
+
     items_field = "items"
 
+    instance: str
+    total: int | None = Field(
+        description="How many releases there are, where that is sure; null where it is not: "
+        "autobrr's count is 0 for a page past the end, and with push_status it counts pushes, "
+        "not releases"
+    )
+    returned: int
+    truncated: bool = Field(
+        description="True if more releases follow this page; with push_status, also if the page "
+        "is full and the next may be empty"
+    )
     items: list[Release]
 
+    def read_on_unsure(self) -> bool:
+        return self.total is None and self.truncated
+
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} releases"]
+        shown = f"{self.returned} of {self.total}" if self.total is not None else f"{self.returned}"
+        lines = [f"{KIND} {self.instance}: {shown} releases"]
+        if self.total is None:
+            lines[0] += " (total not known)"
         for r in self.items:
             pushes = ", ".join(f"{p.action} {p.status}" for p in r.pushes)
             lines.append(f"{r.time} {r.name} [{r.indexer}] {r.filter_status} {pushes}".rstrip())
@@ -800,14 +820,27 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
         page.get("data"), KIND, instance, "id", "name", "filter_status", "timestamp", "indexer"
     )
     count = whole(page.get("count"))
-    total = max(count if count is not None else 0, len(items))
     # Read in a worker thread: a long rejection must not hold up the event loop (#134).
     projected = await anyio.to_thread.run_sync(_releases, items[: arguments.limit])
+    end = arguments.offset + len(projected)
+    # autobrr's ``count`` is 0 for a page past the end, and with a push status it counts the
+    # pushes (``COUNT(*)`` over the join, ``findReleases``), while its page is of distinct
+    # releases (``SELECT DISTINCT r.id ... LIMIT``): so the count is the number of releases only
+    # for a page with some, without a push status. A page short of ``limit`` ends the list.
+    full = len(projected) >= arguments.limit
+    total: int | None
+    if arguments.push_status is None and projected and count is not None:
+        total = max(count if count is not None else 0, end)
+    elif (projected and not full) or (not projected and arguments.offset == 0):
+        total = end
+    else:
+        total = None
+    maybe_more = (arguments.push_status is not None or count is None) and full
     return Releases(
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > arguments.offset + len(projected),
+        truncated=(total > end) if total is not None else maybe_more,
         items=projected,
     )
 

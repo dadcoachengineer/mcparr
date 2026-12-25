@@ -132,6 +132,11 @@ class ToolOutput(BaseModel):
         "when there is none.",
     )
 
+    def read_on_unsure(self) -> bool:
+        """True where the tool cannot tell, from its page, that more follows it: the sentence
+        that says how to read on then adds that the next page may be empty."""
+        return False
+
     def own_notes(self) -> list[str]:
         """The sentences of MCParr's own that this result's text writes beside its list, and its
         ``notes`` holds too (#566): the text shows them from here, so they are said once. Only

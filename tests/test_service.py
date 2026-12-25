@@ -624,6 +624,70 @@ async def test_a_list_over_the_size_limit_is_cut_from_the_end_to_fit(setup: Setu
     assert 0 < entry.result_bytes <= MAX_RESULT_BYTES
 
 
+class Pager(ToolInput):
+    pages_by = "offset"
+    instance: str | None = None
+    offset: int = 0
+
+
+def page_of(count: int, length: int, more: bool) -> Rows:
+    return rows(count, length).model_copy(update={"truncated": more, "total": count + 50})
+
+
+async def read_rows(setup: Setup, page: Rows, **arguments: Any) -> Any:
+    async def run(context: Any, given: Any) -> Rows:
+        return page
+
+    swap(setup, "fakearr_status", run=run, output_model=Rows, input_model=Pager)
+    async with client(setup) as c:
+        return await c.call_tool("fakearr_status", {"instance": "main", **arguments})
+
+
+async def test_a_page_ended_by_its_limit_says_how_to_read_on_once_in_text_and_notes(
+    setup: Setup,
+) -> None:
+    result = await read_rows(setup, page_of(5, 10, True), offset=20)
+    structured = result.structured_content
+    assert structured["notes"] == ["Ask with offset=25 to read on."]
+    text = result.content[0].text
+    head = text.partition("The structured result")[0]
+    assert head.count("Ask with offset=25 to read on.") == 1
+    assert text.count("Ask with offset=25 to read on.") == 2  # once more in the JSON
+
+
+async def test_the_last_page_and_a_page_with_no_row_name_no_next_page(setup: Setup) -> None:
+    for page in (page_of(5, 10, False), page_of(0, 10, False)):
+        result = await read_rows(setup, page, offset=20)
+        assert "notes" not in result.structured_content
+        assert "read on" not in result.content[0].text
+
+
+async def test_the_hint_cannot_push_an_answer_over_the_limit(setup: Setup) -> None:
+    """Rows that fit alone, and no longer fit with the sentence: the answer is cut, and what it
+    says reads on after the rows it really shows."""
+    hint = "Ask with offset=20 to read on."
+    for extra in range(0, 3000):
+        page = page_of(38, 1000, True)
+        first = page.items[0].model_copy(update={"name": "x" * extra})
+        page = page.model_copy(update={"items": [first, *page.items[1:]]})
+        bare = _answer_size(page, page.model_dump(mode="json"), None)
+        said = page.model_copy(update={"notes": [hint]})
+        with_hint = _answer_size(said, said.model_dump(mode="json"), hint)
+        if bare <= MAX_RESULT_BYTES < with_hint:
+            break
+    else:
+        raise AssertionError("no row length puts the answer between the two sizes")
+    result = await read_rows(setup, page, offset=0)
+    structured = result.structured_content
+    assert structured["returned"] < 38
+    assert structured["notes"][0].endswith(f"Ask with offset={structured['returned']} to read on.")
+    assert len(result.content[0].text) <= MAX_RESULT_BYTES
+    assert (
+        _answer_size(Rows.model_validate(structured), structured, structured["notes"][0])
+        <= MAX_RESULT_BYTES
+    )
+
+
 async def test_a_list_whose_first_item_is_over_the_limit_is_refused(setup: Setup) -> None:
     async def one_huge(context: Any, arguments: Any) -> Rows:
         return rows(3, 300_000)

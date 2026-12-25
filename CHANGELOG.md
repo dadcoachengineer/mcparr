@@ -21,6 +21,13 @@ were not shown where 47 were. It now says one true number, in the text and in th
 lines may exist. An answer no longer tells you to narrow the question with an argument you
 already used, nor to raise `lines` when it is at its most.
 
+A page of a list that you ended with `limit` now says how to read on, in its text and its notes:
+"Ask with offset=N to read on." The last page, and a page past the end, say nothing.
+
+`autobrr_releases` gives `total` only where it is the number of releases, and null otherwise (past
+the end its count is 0, and with `push_status` it counts pushes). A full page with `push_status`
+says the next page may be empty.
+
 `stack_health` now says whether you reached MCParr over HTTP or over `mcparr --stdio`, and how many
 tools of your apps are switched off, so a client that offers fewer tools than another can be told
 apart from a fault. A `--stdio` process has the settings of its own computer, and the upgrade notes

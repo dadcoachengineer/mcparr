@@ -23,7 +23,7 @@ from test_kind_npm import CERTS, CREDENTIALS, HOSTS, LISTS, answers, host
 
 from mcparr.kinds import docker as dk
 from mcparr.kinds import qbittorrent as qb
-from mcparr.kinds.autobrr import AUTOBRR
+from mcparr.kinds.autobrr import AUTOBRR, Releases
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.docker import DOCKER
 from mcparr.kinds.kuma import KUMA
@@ -31,7 +31,7 @@ from mcparr.kinds.npm import NPM
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.tautulli import TAUTULLI
 from mcparr.service import MAX_RESULT_BYTES, _answer_size
-from mcparr.tools.fit import fit
+from mcparr.tools.fit import fit, read_on_note
 from mcparr.tools.registry import ToolOutput
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
@@ -310,13 +310,18 @@ def release(n: int) -> dict[str, Any]:
     }
 
 
-def autobrr_answers(count: int) -> dict[str, Any]:
+def autobrr_answers(count: int, pushed_twice: int = 0) -> dict[str, Any]:
+    """A real autobrr's way: its ``count`` is 0 for a page with no release, and with a push status
+    it counts pushes (``pushed_twice`` of the releases have two)."""
+
     def releases(request: httpx.Request) -> httpx.Response:
         params = request.url.params
         start, limit = int(params["offset"]), int(params["limit"])
         rows = [release(n) for n in range(count)]
+        page = rows[start:][:limit]
+        counted = count + (pushed_twice if "push_status" in params else 0)
         return httpx.Response(
-            200, json={"count": count, "next_cursor": 0, "data": rows[start:][:limit]}
+            200, json={"count": counted if page else 0, "next_cursor": 0, "data": page}
         )
 
     return {"/api/release": releases}
@@ -598,7 +603,8 @@ async def test_a_page_past_the_end_keeps_the_total_the_app_gave_and_is_not_cut()
     page = await beyond(TAUTULLI, "tautulli_history", tautulli_answers(10))
     assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
     page = await beyond(AUTOBRR, "autobrr_releases", autobrr_answers(10))
-    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    # autobrr's own count for a page past the end is 0, which is not the number of releases.
+    assert (page["total"], page["returned"], page["truncated"]) == (None, 0, False)
     page = await beyond(KUMA, "kuma_status", {METRICS: kuma_body(10)})
     assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
     rows = [summary(f"c{n}", "running") for n in range(10)]
@@ -644,3 +650,101 @@ async def test_a_page_of_proxy_hosts_after_the_first_gives_each_host_its_own_ups
     assert [h["id"] for h in shown_hosts] == [21, 22, 23, 24, 25]
     for entry in shown_hosts:
         assert f"app-{entry['id'] - 1}.internal" in entry["forward_host"]
+
+
+# --- autobrr's total (#579) ---------------------------------------------------------------
+
+
+async def releases_page(count: int, pushed_twice: int, **arguments: Any) -> dict[str, Any]:
+    output, _ = await call(
+        AUTOBRR, "autobrr_releases", autobrr_answers(count, pushed_twice), arguments
+    )
+    assert "None" not in output.text()
+    page: dict[str, Any] = output.model_dump(mode="json")
+    return page
+
+
+async def test_the_total_of_releases_is_autobrrs_count_only_where_it_is_the_releases() -> None:
+    page = await releases_page(209, 0, limit=50)
+    assert (page["total"], page["returned"], page["truncated"]) == (209, 50, True)
+    page = await releases_page(209, 0, limit=50, offset=200)
+    assert (page["total"], page["returned"], page["truncated"]) == (209, 9, False)
+    page = await releases_page(209, 0, limit=50, offset=300)  # past the end: autobrr says 0
+    assert (page["total"], page["returned"], page["truncated"]) == (None, 0, False)
+    page = await releases_page(0, 0, limit=50)
+    assert (page["total"], page["returned"], page["truncated"]) == (0, 0, False)
+
+
+async def test_with_a_push_status_the_total_is_known_only_from_a_short_page() -> None:
+    # 90 releases, 10 of them with two pushes: autobrr counts 100.
+    page = await releases_page(90, 10, limit=50, push_status="approved")
+    assert (page["total"], page["returned"], page["truncated"]) == (None, 50, True)
+    page = await releases_page(90, 10, limit=50, offset=50, push_status="approved")
+    assert (page["total"], page["returned"], page["truncated"]) == (90, 40, False)
+    page = await releases_page(90, 10, limit=50, offset=500, push_status="approved")
+    assert (page["total"], page["returned"], page["truncated"]) == (None, 0, False)
+
+
+async def test_a_full_page_with_a_push_status_says_the_next_may_be_empty() -> None:
+    spec = tool(AUTOBRR, "autobrr_releases")
+    seen: list[int] = []
+    hints: list[str] = []
+    offset = 0
+    while True:
+        arguments = {"push_status": "approved", "limit": 30, "offset": offset}
+        output, _ = await call(AUTOBRR, "autobrr_releases", autobrr_answers(90, 10), arguments)
+        assert isinstance(output, Releases)
+        seen.extend(item.id for item in output.items if item.id is not None)
+        hint = read_on_note(output, spec.input_model.model_validate_json(json.dumps(arguments)))
+        if hint is None:
+            break
+        hints.append(hint)
+        offset += 30
+    # 90 releases in pages of 30: the third page is full, so it says the next may be empty, and
+    # the fourth is empty and names nothing.
+    assert sorted(seen) == [10_000 - n for n in range(89, -1, -1)]
+    assert hints == [
+        "Ask with offset=30 to read on; the next page may be empty.",
+        "Ask with offset=60 to read on; the next page may be empty.",
+        "Ask with offset=90 to read on; the next page may be empty.",
+    ]
+    assert offset == 90
+
+
+# --- docker_logs and the hint to read on (#580) ------------------------------------------------
+
+
+def hint_for(output: ToolOutput, arguments: dict[str, Any]) -> str | None:
+    model = tool(DOCKER, "docker_logs").input_model.model_validate_json(
+        json.dumps({**arguments, "container": "web"})
+    )
+    return read_on_note(output, model)
+
+
+async def test_a_page_of_a_log_ended_by_lines_names_the_next_offset() -> None:
+    arguments = {"lines": 100}
+    output, _ = await logs([f"line {n}" for n in range(300)], arguments)
+    assert hint_for(output, arguments) == "Ask with offset=100 to read on."
+    arguments = {"lines": 100, "offset": 100}
+    output, _ = await logs([f"line {n}" for n in range(300)], arguments)
+    assert hint_for(output, arguments) == "Ask with offset=200 to read on."
+
+
+async def test_the_last_page_of_a_log_names_none() -> None:
+    arguments = {"lines": 100, "offset": 250}
+    output, _ = await logs([f"line {n}" for n in range(300)], arguments)
+    assert hint_for(output, arguments) is None
+
+
+async def test_a_log_that_reached_its_limit_has_its_own_sentence_and_no_hint() -> None:
+    arguments = {"lines": 500, "offset": 1999}
+    output, _ = await logs([f"line {n}" for n in range(3000)], arguments)
+    assert hint_for(output, arguments) is None
+    assert "may exist" in output.text()
+
+
+async def test_a_sentence_of_the_log_that_names_the_offset_is_not_said_twice() -> None:
+    arguments = {"lines": 50, "contains": "line"}
+    output, _ = await logs([f"line {n}" for n in range(300)], arguments)
+    assert "ask with offset=50 to read on" in output.text()
+    assert hint_for(output, arguments) is None

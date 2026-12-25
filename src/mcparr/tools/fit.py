@@ -135,6 +135,43 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     return f"{said} The rest cannot be shown here."
 
 
+def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
+    """How to get the next page of an answer that the caller's own ``limit`` ended, said once for
+    every tool that reads on (#580): ``offset=N`` for the tools that page by offset, the
+    ``next_cursor`` for those that page by cursor.
+
+    None for a tool that does not read on, for the last page and a page past the end, for a tool
+    whose own sentence (or text) names the same offset already, and where the tool cannot say what
+    comes next (its ``next_offset`` is not a number). A page cut to fit a client has the sentence
+    of :func:`cut_note` instead, which names the offset after what is really shown.
+    """
+    fields = type(output).model_fields
+    if type(arguments).pages_by == "cursor":
+        return (
+            "Pass its next_cursor as cursor to read on."
+            if getattr(output, "next_cursor", None)
+            else None
+        )
+    if type(arguments).pages_by != "offset":
+        return None
+    if "next_offset" in fields:
+        resume = getattr(output, "next_offset", None)
+        if not isinstance(resume, int):
+            return None
+    elif getattr(output, "truncated", False) is True:
+        shown = getattr(output, "returned", None)
+        if not isinstance(shown, int):
+            return None
+        resume = getattr(arguments, "offset", 0) + shown
+    else:
+        return None
+    named = f"offset={resume}"
+    if any(named in said for said in (*output.own_notes(), output.text())):
+        return None
+    sentence = f"Ask with {named} to read on"
+    return f"{sentence}; the next page may be empty." if output.read_on_unsure() else f"{sentence}."
+
+
 def fit(
     output: ToolOutput,
     arguments: ToolInput,
