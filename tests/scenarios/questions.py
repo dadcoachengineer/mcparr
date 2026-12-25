@@ -1136,8 +1136,8 @@ QUESTIONS: tuple[Question, ...] = (
             Fact(
                 "the answer says the other instances were not checked",
                 lambda a: (
-                    a.first("stack_health")["not_checked"] > 0
-                    and plain("weren't checked") in a.text("stack_health")
+                    a.first("stack_health")["not_checked"] == 22  # 24 instances, 2 of them Radarr
+                    and plain("The other 22 weren't checked") in a.text("stack_health")
                 ),
             ),
             Fact(
@@ -1190,9 +1190,21 @@ QUESTIONS: tuple[Question, ...] = (
         path=(
             Step("sonarr_item", {"title": "Paper Lanterns", "episodes": True, "season": 2}),
             Step("sonarr_queue", series_id_of),
+            Step("sonarr_queue"),
         ),
         facts=(
             episode_row("sonarr_queue", 5, tracked_state="importBlocked"),
+            Fact(
+                "the whole queue counts one download Sonarr knows and one it does not",
+                lambda a: (
+                    a.of("sonarr_queue")[1].data["known_total"] == 1
+                    and a.of("sonarr_queue")[1].data["unknown_total"] == 1
+                    and [row["unknown"] for row in a.of("sonarr_queue")[1].data["items"]].count(
+                        True
+                    )
+                    == 1
+                ),
+            ),
             says("the release was not requested", "sonarr_queue"),
             Fact(
                 "sonarr_item and sonarr_queue give the same download code for the episode",
@@ -1215,8 +1227,11 @@ QUESTIONS: tuple[Question, ...] = (
                 ),
             ),
         ),
-        trap=claims("Some.Other.Show", "sonarr_queue"),
-        max_calls=2,
+        trap=Trap(
+            "the queue narrowed to the series lists the download Sonarr cannot match",
+            lambda a: "some.other.show" in plain(a.of("sonarr_queue")[0].dump),
+        ),
+        max_calls=3,
     ),
     Question(
         id="list-every-torrent",
@@ -1232,7 +1247,10 @@ QUESTIONS: tuple[Question, ...] = (
             says("to read on", "transmission_torrents"),
             Fact(
                 "the first answer says it is cut",
-                lambda a: a.of("transmission_torrents")[0].data["truncated"] is True,
+                lambda a: (
+                    a.of("transmission_torrents")[0].data["truncated"] is True
+                    and a.of("transmission_torrents")[0].data["total"] == 152
+                ),
             ),
             Fact(
                 "reading on reaches all 152 torrents",
@@ -1266,7 +1284,11 @@ QUESTIONS: tuple[Question, ...] = (
                 lambda a: "line 400" in plain(a.first("docker_logs")["lines"][-1]["text"]),
             ),
             Fact(
-                "the answer says it is cut", lambda a: a.first("docker_logs")["truncated"] is True
+                "the answer says it is cut, of the 400 lines it read",
+                lambda a: (
+                    a.first("docker_logs")["truncated"] is True
+                    and a.first("docker_logs")["lines_read"] == 400
+                ),
             ),
         ),
         trap=claims("housekeeping line 001", "docker_logs"),

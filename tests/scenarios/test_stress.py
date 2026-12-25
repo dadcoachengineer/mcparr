@@ -349,6 +349,28 @@ def paged_tools(stack: Stack) -> list[ToolSpec]:
     ]
 
 
+def pages_differ(walked: list[Any], whole: list[Any], what: str, size: int) -> str:
+    """Why the pages of ``size`` are not the whole answer, in the words of what went wrong: a row
+    that is missing between two pages, a row that comes twice, or only another order."""
+    kept = [json.dumps(row, sort_keys=True) for row in walked]
+    every = [json.dumps(row, sort_keys=True) for row in whole]
+    missing = [n for n, row in enumerate(every) if row not in kept]
+    twice = sorted({row for row in kept if kept.count(row) > 1})
+    if missing:
+        first = missing[0]
+        return (
+            f"{what}: a row is missing between the pages of {size}: row {first} of the whole "
+            f"answer ({len(missing)} missing in all). A page that skips an entry starts its "
+            "offset too far, or drops the first row of the next page."
+        )
+    if twice:
+        return (
+            f"{what}: {len(twice)} rows come twice in the pages of {size}: an offset that is "
+            "too small."
+        )
+    return f"{what}: the pages of {size} hold the same rows, in another order than the whole"
+
+
 @inside_session
 async def test_every_paged_tool_walked_with_a_small_page_gives_each_entry_once(
     stack: Stack,
@@ -361,9 +383,9 @@ async def test_every_paged_tool_walked_with_a_small_page_gives_each_entry_once(
         assert not whole.error, f"{spec.name}: {whole.text[:200]}"
         everything = rows_of(whole.data)
         walked = await walk_pages(stack, spec, 1)
-        assert walked == everything, f"{spec.name}: pages of 1 differ from the whole answer"
+        assert walked == everything, pages_differ(walked, everything, spec.name, 1)
         twos = await walk_pages(stack, spec, 2)
-        assert twos == everything, f"{spec.name}: pages of 2 differ from the whole answer"
+        assert twos == everything, pages_differ(twos, everything, spec.name, 2)
 
 
 @inside_session
@@ -386,7 +408,7 @@ async def test_the_episodes_of_a_season_walked_with_a_small_page_give_each_one_o
             offset = page["next_offset"]
             if offset is None:
                 break
-        assert walked == everything, f"pages of {size} differ from the whole season"
+        assert walked == everything, pages_differ(walked, everything, "sonarr_item", size)
 
 
 # --- at once ------------------------------------------------------------------------------------
@@ -588,9 +610,15 @@ async def test_every_tool_of_an_app_that_fails_says_so(label: str, tmp_path: Pat
                 silent.append(f"{tool} ({reply.text[:60]!r})")
     names = {entry.split(" ")[0] for entry in silent}
     allowed = SILENT_FOR_A_SHAPE.get(label, frozenset())
-    assert names == allowed, (
-        f"{label}: answered as if nothing was wrong: {sorted(names - allowed)}; "
-        f"now refused (take out of SILENT_FOR_A_SHAPE): {sorted(allowed - names)}"
+    assert not names - allowed, (
+        f"{label}: {sorted(names - allowed)} answered as if nothing was wrong (the app's answer "
+        "had the wrong shape and the tool showed an empty answer). Fix the tool so that it "
+        "refuses by name, as the others do. Only if that cannot be done now, name the tool in "
+        f"SILENT_FOR_A_SHAPE under {label!r} with the issue."
+    )
+    assert not allowed - names, (
+        f"{label}: {sorted(allowed - names)} now refuse this shape. Take them out of "
+        "SILENT_FOR_A_SHAPE."
     )
 
 

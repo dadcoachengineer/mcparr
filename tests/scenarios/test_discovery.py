@@ -82,7 +82,18 @@ def test_no_tool_is_left_out_without_a_reason(surveyed_all: Survey) -> None:
     """Every tool the service offers gets an answer in the survey, as an assistant would ask it
     (its required arguments from earlier answers), unless NOT_CALLED says why it cannot."""
     left_out, offered = uncalled(surveyed_all)
-    assert left_out == sorted(NOT_CALLED), "a tool is not asked, or is asked and needs no reason"
+    new = sorted(set(left_out) - set(NOT_CALLED))
+    stale = sorted(set(NOT_CALLED) - set(left_out))
+    assert not new, (
+        f"The survey did not ask {new}. Most likely the made-up app has no route for what the tool "
+        "reads, or the world holds no value for an argument the tool needs: make the made-up app "
+        "(tests/scenarios/apps_*.py) serve its endpoint, or give the world the thing to ask for. "
+        "Only if the world cannot have it, name the tool in NOT_CALLED in discover.py, with the "
+        "reason."
+    )
+    assert not stale, (
+        f"{stale} are in NOT_CALLED and were asked: take them out of NOT_CALLED in discover.py."
+    )
     assert set(NOT_CALLED) <= set(offered), "NOT_CALLED names a tool the service does not offer"
 
 

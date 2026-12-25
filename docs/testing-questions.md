@@ -144,8 +144,9 @@ made-up stack and finds the rest by itself. `tests/scenarios/test_discovery.py` 
   does not send cannot be measured, so it is listed here until the app sends it.
 
 The survey asks every tool the service offers, a tool that needs an id or a name with one taken
-from an earlier answer, as an assistant would. A tool it cannot ask is named in `NOT_CALLED` in
-`discover.py` with the reason, and the test fails for any other. A new tool joins by itself.
+from an earlier answer, as an assistant would. A tool it cannot ask because the world has nothing to ask it with is named in
+`NOT_CALLED` in `discover.py` with the reason, and the test fails for any other: first make the
+made-up app serve the endpoint. A new tool joins by itself.
 
 Ids and names count whatever their value, so each app of the world keeps its ids in a range of
 its own (Emby 7001 and up, Tdarr and Plex theirs). If two apps' ids meet, change the world, not the
@@ -188,9 +189,9 @@ fails, and each says what to do:
 | `test_filters` | an argument could filter and is in neither list | Add a `Filter` in `filters.py` (a world where two entries differ, so the filter can cut), or put the argument in `UNJUDGED` with the reason. |
 | `test_discovery` (shared fields) | a field holds a value another tool holds | The four ways above. |
 | `test_discovery` (never filled) | a field no made-up app sends | Make the app send it, or leave it listed. |
-| `test_discovery` (tools not asked) | a tool the survey cannot ask | Name it in `NOT_CALLED` in `discover.py` with the reason. |
+| `test_discovery` (tools not asked) | a tool the survey did not ask | Make the made-up app serve its endpoint (`apps_*.py`), or give the world the thing the tool needs to be asked. Only if the world cannot have it, name the tool in `NOT_CALLED` in `discover.py` with the reason. |
 | `test_played` | a tool that lists titles has no sentence about plays | Give its description the shared sentence (`NO_PLAY_DATA`) and list it in `SAYS`, or say in `NEEDS_NO_SENTENCE` why it needs none. |
-| `test_stress` | a tool breaks at the limit of its own arguments or an app that fails | Fix the tool. It must answer or refuse by name, never leak and never be silent. |
+| `test_stress` | a tool breaks at the limit of its own arguments or an app that fails, answers as if nothing was wrong for an answer of the wrong shape, or a page skips a row ("a row is missing between the pages") | Fix the tool. It must answer or refuse by name, never leak and never be silent. Only a tool that cannot be fixed now goes into `SILENT_FOR_A_SHAPE` with the issue. |
 | `test_coverage` | a kind of app is in neither the world nor `NOT_IN_THE_WORLD` | Add the made-up app in `apps_*.py`, or list the kind with a reason. |
 
 A tool the survey reports as new is done when it has a question, a fact in a question, or a reason
