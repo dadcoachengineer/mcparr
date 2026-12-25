@@ -15,6 +15,7 @@ from kind_harness import FakeContext
 
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.lidarr import LIDARR
+from mcparr.outbound.client import ServiceError
 from mcparr.tools.find import STACK_FIND, FindInput, StackFind
 
 pytestmark = pytest.mark.anyio
@@ -461,3 +462,120 @@ async def test_a_title_with_a_bracketed_edition_beats_a_newer_title_that_only_ho
     ]
     found = await lidarr_module.find_albums(stack(albums), "main", "go live", 1)
     assert [h.album.id for h in found.hits] == [2]
+
+
+# --- one source of the sentences, what is kept, and what waiters get -----------------------------
+
+
+async def test_stack_find_says_how_old_the_list_is_where_it_found_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(lidarr_module, "_clock", lambda: now[0])
+    first, _ = await run_albums([album(1, "Quiet Rivers")], {"title": "nothing"})
+    assert first.sources[0].detail is None
+    now[0] += 40
+    later, _ = await run_albums([album(1, "Quiet Rivers")], {"title": "nothing"})
+    assert "40 s ago" in (later.sources[0].detail or "")
+    assert "40 s ago" in later.text()
+    assert later.own_notes() == [f"lidarr mus: {later.sources[0].detail}"]
+
+
+async def test_stack_find_names_a_row_with_no_title_and_does_not_claim_a_limit() -> None:
+    rows = [album(1, "Quiet Rivers"), {**album(2, "x"), "title": None}]
+    output, _ = await run_albums(rows, {"title": "nothing"})
+    detail = output.sources[0].detail or ""
+    assert "1 albums had no title" in detail
+    assert "limit" not in detail
+    assert "0 albums" not in detail
+
+
+async def test_a_row_with_no_id_is_counted_with_the_list_on_every_call() -> None:
+    no_id = album(2, "Quiet Rivers Two")
+    del no_id["id"]
+    context = stack([album(1, "Quiet Rivers"), no_id])
+    for _ in range(2):
+        found = await lidarr_module.find_albums(context, "main", "rivers", 5)
+        assert (found.read, found.unreadable, found.matched) == (1, 1, 1)
+
+
+async def test_an_answer_with_no_readable_album_is_an_error_not_an_empty_list() -> None:
+    output, _ = await run_albums([{"foo": 1}], {"title": "rivers"})
+    assert "not in the expected shape" in (output.sources[0].detail or "")
+
+
+async def test_a_list_that_stopped_early_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lidarr_module, "ALBUM_SECONDS", 0.0)
+    calls: list[str] = []
+    answer = counted_albums([album(n, f"Title {n}") for n in range(3)], calls)
+    context = stack(answer)
+    first = await lidarr_module.find_albums(context, "main", "title", 5)
+    assert first.stopped_by == "time"
+    monkeypatch.setattr(lidarr_module, "ALBUM_SECONDS", 8.0)
+    second = await lidarr_module.find_albums(context, "main", "title", 5)
+    assert (len(calls), second.stopped_by, second.matched) == (2, None, 3)
+
+
+async def test_a_list_is_dropped_when_its_minute_is_over_and_when_the_server_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(lidarr_module, "_clock", lambda: now[0])
+    context = FakeContext(
+        LIDARR,
+        lidarr_module.TOOLS[-1],
+        {"/api/v1/album": [album(1, "Quiet Rivers")]},
+        instances=("a", "b"),
+    )
+    await lidarr_module.find_albums(context, "a", "rivers", 5)
+    now[0] += 61
+    await lidarr_module.find_albums(context, "b", "rivers", 5)
+    assert {k[0] for k in lidarr_module._KEPT} == {"b"}
+    lidarr_module.forget_albums()
+    assert not lidarr_module._KEPT
+
+
+async def test_no_more_than_four_instances_are_kept() -> None:
+    names = ("a", "b", "c", "d", "e")
+    context = FakeContext(
+        LIDARR,
+        lidarr_module.TOOLS[-1],
+        {"/api/v1/album": [album(1, "Quiet Rivers")]},
+        instances=names,
+    )
+    for name in names:
+        await lidarr_module.find_albums(context, name, "rivers", 5)
+    assert len(lidarr_module._KEPT) == lidarr_module.MAX_KEPT_INSTANCES
+    assert {k[0] for k in lidarr_module._KEPT} == {"b", "c", "d", "e"}
+
+
+async def test_calls_that_wait_for_a_read_that_fails_get_its_error_and_lidarr_is_asked_once() -> (
+    None
+):
+    calls: list[str] = []
+
+    async def stream() -> AsyncIterator[bytes]:
+        await anyio.sleep(0.05)
+        yield b"{}"
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, content=stream())
+
+    context = stack(failing)
+    errors: list[str] = []
+
+    async def ask() -> None:
+        try:
+            await lidarr_module.find_albums(context, "main", "rivers", 5)
+        except ServiceError as error:
+            errors.append(error.reason)
+
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(ask)
+    assert len(calls) == 1
+    assert len(errors) == 3
+    # The failure is not kept: the next call asks again.
+    await ask()
+    assert len(calls) == 2

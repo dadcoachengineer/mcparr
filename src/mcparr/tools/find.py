@@ -272,7 +272,11 @@ async def _lidarr_albums(
     try:
         searched = await lidarr.find_albums(context, instance, wanted, limit)
     except (ToolError, ServiceError) as error:
-        reason = error.reason if isinstance(error, ServiceError) else "an error"
+        reason = (
+            error.reason
+            if isinstance(error, ServiceError)
+            else mask_text(str(error), lines=True) or REDACTED
+        )
         return [], True, f"albums were not read ({reason}): an album may be there"
     matches = []
     for hit in searched.hits:
@@ -296,9 +300,7 @@ async def _lidarr_albums(
                 musicbrainz_id=musicbrainz_id(hit.foreign_album_id),
             )
         )
-    note = (
-        None if searched.complete else lidarr.album_bound_note(searched.read, searched.stopped_by)
-    )
+    note = " ".join(searched.notes()) or None
     return matches, searched.matched > len(matches) or not searched.complete, note
 
 

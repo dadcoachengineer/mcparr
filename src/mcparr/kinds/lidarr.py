@@ -97,6 +97,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 KIND: Final = "lidarr"
@@ -990,14 +991,16 @@ _FLIGHTS: dict[tuple[str, str], _Flight] = {}
 
 
 def forget_albums() -> None:
-    """Drop every kept album list (tests, and a stop)."""
+    """Drop every kept album list: the server calls it when it stops, and tests between tests."""
     _KEPT.clear()
 
 
 def _keep(key: tuple[str, str], snapshot: _Snapshot) -> None:
-    for old in [k for k in _KEPT if k[0] == key[0]]:
+    now = _clock()
+    for old in [k for k, v in _KEPT.items() if k[0] == key[0] or now - v.at >= ALBUM_KEEP_SECONDS]:
         del _KEPT[old]
-    if len(snapshot.rows) > MAX_KEPT_ALBUMS:
+    # A list that stopped early is read again by the next call, which may get further.
+    if snapshot.stopped_by is not None or len(snapshot.rows) > MAX_KEPT_ALBUMS:
         return
     while len(_KEPT) >= MAX_KEPT_INSTANCES:
         del _KEPT[min(_KEPT, key=lambda k: _KEPT[k].at)]
@@ -1079,7 +1082,7 @@ async def _read_albums(client: ServiceClient) -> _Snapshot:
         if time.monotonic() > due:
             raise _OutOfTime
         row = _row(entry) if isinstance(entry, dict) else None
-        if row is None:
+        if row is None or row.album_id is None:
             unreadable += 1
             return
         read += 1
@@ -1088,13 +1091,17 @@ async def _read_albums(client: ServiceClient) -> _Snapshot:
     stopped: Literal["time", "size"] | None = None
     with anyio.move_on_after(ALBUM_SECONDS) as scope:
         try:
-            await client.send_each("albums", take, rows=("id", "title"))
+            await client.send_each("albums", take)
         except ResponseTooLarge:
             stopped = "size"
         except _OutOfTime:
             stopped = "time"
     if scope.cancelled_caught:
         stopped = "time"
+    if unreadable and not read:
+        # Not one album could be read: the answer is not what Lidarr sends, and no list at all
+        # must not read as an empty one.
+        raise UnexpectedAnswer("lidarr: the album list is not in the expected shape")
     return _Snapshot(tuple(rows), read, unreadable, stopped, _clock())
 
 
@@ -1114,6 +1121,8 @@ async def _snapshot(context: ToolContext, instance: str) -> _Snapshot:
                 break
             await flight.done.wait()
             if flight.error is not None:
+                # A call that waited gets the error of the read it waited for, as it would have
+                # got its own a moment later, and Lidarr, which is failing, is asked once.
                 raise flight.error
             if flight.result is not None:
                 return flight.result
