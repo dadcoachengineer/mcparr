@@ -304,6 +304,7 @@ async def test_the_tools_and_the_instances_are_among_the_names(tmp_path: Path) -
     assert {"main", "stack_health", "fakearr_status"} <= names
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("shape", ["fences", "words", "open"])
 def test_the_time_grows_in_line_with_the_text(shape: str) -> None:
     _held, own = own_for("nzbget")
@@ -314,13 +315,18 @@ def test_the_time_grows_in_line_with_the_text(shape: str) -> None:
     }[shape]
 
     def run(count: int) -> float:
-        start = time.perf_counter()
-        scrub_keeping_own(own, unit * count)
-        return time.perf_counter() - start
+        # The best of several runs: a busy machine slows some, never all.
+        best = float("inf")
+        for _ in range(5):
+            start = time.perf_counter()
+            scrub_keeping_own(own, unit * count)
+            best = min(best, time.perf_counter() - start)
+        return best
 
     run(500)
-    small, large = run(2_000), run(32_000)
-    assert large < max(small, 0.002) * 40
+    small, large = run(8_000), run(128_000)
+    # 16 times the text: a time that grows with its square would take 256 times as long.
+    assert large < max(small, 0.01) * 40
 
 
 async def test_an_error_that_is_not_an_unknown_instance_keeps_the_user_name_hidden(
