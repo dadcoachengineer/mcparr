@@ -68,6 +68,10 @@ type TextsOf = Callable[[Mapping[str, Any]], Iterable[object]]
 # --- the output models ----------------------------------------------------------------------------
 
 
+def _none(value: object) -> bool:
+    return value is None
+
+
 class Torrent(ToolItem):
     name: str | None
     download: str | None = Field(default=None, description=download_code.DESCRIPTION)
@@ -335,18 +339,20 @@ def project[T: Torrent](
     build: Build[T],
     texts: TextsOf,
     keep: Callable[[Mapping[str, Any]], bool] | None = None,
+    start: int = 0,
 ) -> tuple[list[T], str | None]:
     """The torrents shown, and the note if they are hidden. ``urls`` gives a torrent's tracker
     URLs, ``build`` makes a :class:`Torrent` of a client's torrent and what was declared (None:
     the answer is over the limits, so its masked fields are the redaction marker), and ``texts``
     gives the texts of a torrent that must be at most :data:`MAX_NAME` characters. With ``keep``,
-    only the torrents it accepts are shown (the first ``limit`` of them); every torrent's URLs are
-    still declared. Runs in a worker thread: the declaring and the masking are CPU work that no
-    other request waits for (#352)."""
+    only the torrents it accepts are shown; ``limit`` of them are shown from the ``start``-th (of
+    those it accepts, or of ``listed`` without it); every torrent's URLs are still declared. Runs
+    in a worker thread: the declaring and the masking are CPU work that no other request waits for
+    (#352)."""
     deadline = _now() + DEADLINE
-    shown_items = [i for i in listed[:limit] if isinstance(i, dict)]
+    shown_items = [i for i in listed[start : start + limit] if isinstance(i, dict)]
     if keep is not None:
-        shown_items = [i for i in listed if isinstance(i, dict) and keep(i)][:limit]
+        shown_items = [i for i in listed if isinstance(i, dict) and keep(i)][start : start + limit]
     declared: masker.Declared | None = None
     if not any(isinstance(v, str) and len(v) > MAX_NAME for i in shown_items for v in texts(i)):
         declared = declare(listed, MAX_DECLARED, urls, deadline=deadline)
@@ -400,13 +406,15 @@ class Limit(ToolItem):
     alone could not. ``value`` is a ratio, or seconds. ``share`` is how much of the limit the
     torrent has reached, from 0 to 1, and ``reached`` whether it has, by the client's own rule;
     both are null for a limit that is not ``set`` or that could not be measured, and then ``why``
-    says why. A goal is called reached only where the client itself would say so."""
+    says why. A goal is called reached only where the client itself would say so. A field that is
+    null is left out of the answer (the answer is shorter, and nothing is lost: ``state`` says what
+    a missing ``value`` means)."""
 
     state: LimitState
-    value: int | float | None
-    share: float | None
-    reached: bool | None
-    why: Unmeasured | None = None
+    value: int | float | None = Field(default=None, exclude_if=_none)
+    share: float | None = Field(default=None, exclude_if=_none)
+    reached: bool | None = Field(default=None, exclude_if=_none)
+    why: Unmeasured | None = Field(default=None, exclude_if=_none)
 
 
 class Goal(ToolItem):
@@ -423,19 +431,20 @@ class Goal(ToolItem):
     known, or a limit that could not be measured, which the limit's own ``why`` says).
     ``progress`` is the share of the goal reached, from 0 to 1: with ``mode`` any (the first limit
     met is the goal) the largest share of any limit, with ``all`` the smallest, null where the mode
-    is not known. ``nearest`` is the limit with the largest share. ``action`` is what the client
+    is not known. ``nearest`` is the limit with the largest share. A ``progress``, ``nearest`` or
+    ``why`` that is null is left out of the answer. ``action`` is what the client
     does at the goal, null where its list does not say or the torrent follows the client's options.
     Reaching it may only stop the torrent."""
 
     status: GoalStatus
-    progress: float | None
-    nearest: LimitName | None
+    progress: float | None = Field(default=None, exclude_if=_none)
+    nearest: LimitName | None = Field(default=None, exclude_if=_none)
     mode: GoalMode | None
     action: GoalAction | None
     ratio: Limit
     seeding_time: Limit
     inactive_time: Limit
-    why: GoalWhy | None = None
+    why: GoalWhy | None = Field(default=None, exclude_if=_none)
 
 
 @dataclass(frozen=True, slots=True)
@@ -856,6 +865,8 @@ def goal_line(goal: Goal) -> str:
         head += f" {goal.progress * 100:.0f}%"
     if goal.nearest is not None:
         head += f", nearest {goal.nearest.replace('_', ' ')}"
+    if all(limit.state == "none" for limit in (goal.ratio, goal.seeding_time, goal.inactive_time)):
+        return f"goal {head}; no limits"
     limits = ", ".join(
         (
             _limit_text("ratio", goal.ratio),
