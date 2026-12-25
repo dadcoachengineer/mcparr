@@ -127,7 +127,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         for r in REQUESTS.rules
     } == {
         ("GET", "/opds/stats", (), ()),
-        ("GET", "/opds/new", (), ()),
+        ("GET", "/opds/new", (), ("offset",)),
         ("GET", "/opds/search", (), ("query",)),
     }
 
@@ -140,7 +140,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/opds/cover/42",  # Calibre-Web Automated renders and caches a thumbnail
         "/opds/thumb_240_240/42",
         "/opds/search/x",
-        "/opds/new?offset=60",
+        "/opds/new?page=2",
+        "/opds/new?offset=60&x=1",
         "/opds/search?query=x&offset=60",
         "/opds/stats?x=1",
         "/opds",
@@ -315,7 +316,7 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         assert secret not in out, secret
     assert (
         output.text().splitlines()[0]
-        == "calibreweb main: 2 of 2 books on the feed's first page, 120 in the library"
+        == "calibreweb main: 2 of 2 books on the feed, 120 in the library"
     )
 
 
@@ -323,33 +324,41 @@ async def test_recent_is_cut_to_the_limit_and_marks_a_next_page() -> None:
     page = feed(*(entry(uuid=UUID1) for _ in range(5)), next_page=True)
     output, _ = await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: page}), {"limit": 3})
     assert isinstance(output, cw.Recent)
-    assert (output.total, output.returned, output.truncated) == (5, 3, True)
-    head = "calibreweb main: 3 of 5 books on the feed's first page, 120 in the library"
+    # The feed has more pages and gives no count: the total is not known.
+    assert (output.total, output.returned, output.truncated) == (None, 3, True)
+    head = "calibreweb main: 3 books on the feed, 120 in the library; the feed has more"
     assert output.text().splitlines()[0] == head
 
 
-FIRST_PAGE = "calibreweb main: 2 of 2 books on the feed's first page"
+FEED = "calibreweb main: 2 of 2 books on the feed"
 
 
 @pytest.mark.parametrize(
-    ("page", "books", "truncated", "head"),
+    ("page", "books", "total", "truncated", "head"),
     [
-        (feed(FIRST, SECOND), 2, False, f"{FIRST_PAGE}, 2 in the library"),  # the whole library
-        # A count below what Calibre-Web has: the next page says so.
+        (feed(FIRST, SECOND), 2, 2, False, f"{FEED}, 2 in the library"),  # the whole library
+        # The next page says there is more, and the feed gives no count.
         (
             feed(FIRST, SECOND, next_page=True),
             2,
+            None,
             True,
-            f"{FIRST_PAGE}, 2 in the library; the feed has more",
+            "calibreweb main: 2 books on the feed, 2 in the library; the feed has more",
         ),
-        (feed(FIRST, SECOND, next_page=True), None, True, f"{FIRST_PAGE}; the feed has more"),
-        (feed(FIRST, SECOND), None, False, FIRST_PAGE),  # no count
+        (
+            feed(FIRST, SECOND, next_page=True),
+            None,
+            None,
+            True,
+            "calibreweb main: 2 books on the feed; the feed has more",
+        ),
+        (feed(FIRST, SECOND), None, 2, False, FEED),  # no count of the library
         # #70: a restricted user sees every book the feed holds for them, of a larger library.
-        (feed(FIRST, SECOND), 120, False, f"{FIRST_PAGE}, 120 in the library"),
+        (feed(FIRST, SECOND), 120, 2, False, f"{FEED}, 120 in the library"),
     ],
 )
 async def test_only_the_feed_says_whether_books_were_left_out(
-    page: bytes, books: int | None, truncated: bool, head: str
+    page: bytes, books: int | None, total: int | None, truncated: bool, head: str
 ) -> None:
     output, _ = await call(
         CALIBREWEB,
@@ -357,7 +366,7 @@ async def test_only_the_feed_says_whether_books_were_left_out(
         answers(**{RECENT: page, STATS: {**COUNTED, "books": books}}),
     )
     assert isinstance(output, cw.Recent)
-    assert (output.total, output.returned, output.truncated) == (2, 2, truncated)
+    assert (output.total, output.returned, output.truncated) == (total, 2, truncated)
     assert output.library_total == books
     assert output.text().splitlines()[0] == head
 
@@ -418,7 +427,8 @@ async def test_no_match_is_an_empty_list() -> None:
         {"words": ""},
         {"words": "x" * 201},
         {"words": "x", "limit": 0},
-        {"words": "x", "offset": 60},
+        {"words": "x", "offset": -1},
+        {"words": "x", "offset": 10_001},
         {"words": "x", "instance": "Main"},
     ],
 )

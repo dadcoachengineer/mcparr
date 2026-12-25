@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
+autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
+collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook
+requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
+The category lists and the answers that were not seen as lists are cut to fit like the others.
+A Seerr request by a local account says why its person is empty.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log

@@ -107,7 +107,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         for r in REQUESTS.rules
     } == {
         ("GET", "/api/version", (), ()),
-        ("GET", "/api/requests", (), ("status", "take", "type")),
+        ("GET", "/api/requests", (), ("cursor", "status", "take", "type")),
     }
 
 
@@ -127,7 +127,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/api/admin/metrics",
         "/api/requests/" + FIRST,
         "/api/requests?take=5&myOnly=true",
-        "/api/requests?take=5&cursor=" + FIRST,
+        "/api/requests?take=5&cursor=" + FIRST + "&skip=3",
         "/api/requests?limit=5",
         "/api/requests?take=5&apikey=x",
         "/api/version?x=1",
@@ -317,11 +317,11 @@ async def test_the_filters_are_sent_and_the_total_is_their_group(
     assert isinstance(output, rm.Requests)
     assert dict(context.sent[0].url.params) == params
     assert output.total == total
-    assert not output.truncated or output.total > output.returned
+    assert output.truncated  # the fixture's page names a next cursor
 
 
 async def test_a_group_count_below_what_came_back_is_not_trusted() -> None:
-    odd = {**LISTED, "counts": {**COUNTS, "failed": 0}}
+    odd = {**LISTED, "nextCursor": None, "counts": {**COUNTS, "failed": 0}}
     output, _ = await call(
         READMEABOOK, "readmeabook_requests", answers(**{LIST: odd}), {"status": "failed"}
     )
@@ -337,7 +337,8 @@ async def test_a_group_count_below_what_came_back_is_not_trusted() -> None:
         {"status": "downloading"},  # a literal status, not a group: not on the closed list
         {"status": "active&myOnly=true"},
         {"type": "podcast"},
-        {"cursor": FIRST},
+        {"cursor": "../admin"},
+        {"cursor": FIRST + "x"},
         {"instance": "Main"},
     ],
 )
@@ -362,6 +363,7 @@ async def test_odd_values_are_dropped() -> None:
     data = {
         **LISTED,
         "requests": [odd, negative, boolean, "not a request", 3],
+        "nextCursor": None,
         "counts": {"all": "14", "active": -1, "waiting": True, "completed": 7.0},
     }
     output, _ = await call(READMEABOOK, "readmeabook_requests", answers(**{LIST: data}))
@@ -440,3 +442,21 @@ async def test_counts_that_are_not_an_object_are_unknown(counts: object) -> None
     assert isinstance(output, rm.Requests)
     assert output.counts.all is None
     assert output.total == 2
+
+
+async def test_a_cursor_is_sent_as_given_and_the_next_one_is_the_apps() -> None:
+    output, context = await call(
+        READMEABOOK, "readmeabook_requests", answers(), {"cursor": FIRST, "limit": 2}
+    )
+    assert isinstance(output, rm.Requests)
+    assert dict(context.sent[0].url.params) == {"take": "2", "cursor": FIRST}
+    assert (output.next_cursor, output.truncated) == (SECOND, True)
+    last = {**LISTED, "nextCursor": None}
+    output, _ = await call(READMEABOOK, "readmeabook_requests", answers(**{LIST: last}))
+    assert isinstance(output, rm.Requests)
+    assert (output.next_cursor, output.truncated) == (None, False)
+    # An answer's cursor that is no id leads nowhere and is not passed on.
+    odd = {**LISTED, "nextCursor": "../admin"}
+    output, _ = await call(READMEABOOK, "readmeabook_requests", answers(**{LIST: odd}))
+    assert isinstance(output, rm.Requests)
+    assert output.next_cursor is None

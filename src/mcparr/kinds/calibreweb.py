@@ -11,11 +11,21 @@ never cleared) is needed.
   database, not applying a user's visibility limits: the probe, ``calibreweb_stats``, and the
   ``library_total`` of ``calibreweb_recent``. No OPDS route reports Calibre-Web's version, and its
   ``/stats`` page needs a browser login.
-- ``GET /opds/new`` with no parameter is the first page of the most recently added books (as many
-  as Calibre-Web's books-per-page setting, 60 by default): ``calibreweb_recent``.
+- ``GET /opds/new`` is the most recently added books, a page at a time (as many as Calibre-Web's
+  books-per-page setting, 60 by default): ``calibreweb_recent``. Its ``offset`` parameter
+  (``feed_new`` in ``cps/opds.py``, both apps) starts the page at that book: it is read as an
+  integer and only used to choose rows. The page's number is ``offset / books_per_page + 1``
+  as a fraction, but the ``next`` link, which says the page after, counts from the whole number of
+  it (``Pagination`` in ``cps/pagination.py``), so an ``offset`` that is no multiple of the page
+  size can skip or repeat books. MCParr sends only multiples of the page size, which it learns
+  from the ``next`` link of the first page, and cuts the rows it wants from the pages it reads.
+  The feed gives no count of the books it lists, so ``total`` is known only when the last page was
+  read. Past the end the feed holds no entry and no ``next`` link.
 - ``GET /opds/search`` with only ``query`` matches the books in Calibre's own database that the
   user may see (by title, author, tag, series and other fields, with SQLite), asks no external
-  provider, and returns the matches in one feed: ``calibreweb_find``.
+  provider, and returns every match in one feed with no paging (``feed_search``, which builds a
+  ``Pagination`` of one page): ``calibreweb_find``. It cannot start later, so MCParr cuts the page
+  from the matches it reads, and ``total`` is the number of matches.
 
 Not used: ``/opds/download/...``, which records the download in Calibre-Web's own database, and
 ``/opds/hot``, which can delete download records as it answers; covers, which Calibre-Web
@@ -50,6 +60,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
+from urllib.parse import parse_qs, urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import DefusedXmlException
@@ -62,7 +73,6 @@ from mcparr.kinds.base import Folder, Probe, ServiceKind, ToolNeed
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
-    PagedInput,
     as_app_dict,
     choose_instance,
     get_json,
@@ -71,6 +81,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
+from mcparr.kinds.servarr import OffsetInput, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -81,6 +92,7 @@ from mcparr.tools.registry import (
     BadArguments,
     TooLarge,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -143,7 +155,7 @@ REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
         RequestRule("stats", "GET", "/opds/stats"),
-        RequestRule("recent", "GET", "/opds/new"),
+        RequestRule("recent", "GET", "/opds/new", free_query=frozenset({"offset"})),
         RequestRule("search", "GET", "/opds/search", free_query=frozenset({"query"})),
     ),
 )
@@ -225,9 +237,13 @@ class Books(Paged):
     items_field = "books"
 
     books: list[Book]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def _head(self) -> str:
-        return f"{KIND} {self.instance}: {self.returned} of {self.total} books"
+        return (
+            f"{KIND} {self.instance}: {self.returned} of {self.total} books"
+            f"{shown_range(self.returned, self.offset)}"
+        )
 
     def text(self) -> str:
         lines = [self._head()]
@@ -310,11 +326,18 @@ def _has_next(root: Element) -> bool:
 
 # --- calibreweb_recent
 
+# The most feed requests one call sends: a small books-per-page setting with a large ``limit``
+# would otherwise take many, and each costs a login on the service account.
+MAX_FEED_PAGES: Final = 8
+
 
 class Recent(Books):
-    total: int = Field(description="How many books the first page of the feed holds")
+    total: int | None = Field(  # type: ignore[assignment]
+        description="How many books the feed lists, where that is known: only when the feed's last "
+        "page was read. Null otherwise: the feed gives no count"
+    )
     truncated: bool = Field(
-        description="True if books of the first page were left out, or the feed has more pages"
+        description="True if the feed has more books after the ones returned, or this page was cut"
     )
     library_total: int | None = Field(
         description="How many books Calibre-Web's library holds, from its stats, which do not "
@@ -322,29 +345,84 @@ class Recent(Books):
     )
 
     def _head(self) -> str:
-        head = f"{KIND} {self.instance}: {self.returned} of {self.total} books"
-        head += " on the feed's first page"
+        of = f" of {self.total}" if self.total is not None else ""
+        head = f"{KIND} {self.instance}: {self.returned}{of} books on the feed"
+        head += shown_range(self.returned, self.offset)
         if self.library_total is not None:
             head += f", {self.library_total} in the library"
-        # Every book of the first page was returned, so only a next page can have left some out.
-        if self.truncated and self.returned == self.total:
+        if self.total is None and self.truncated:
             head += "; the feed has more"
         return head
 
 
-async def recent(context: ToolContext, arguments: PagedInput) -> Recent:
+def _next_offset(root: Element) -> int | None:
+    """The ``offset`` of the feed's ``next`` link, which is the number of books a page holds."""
+    for link in root.findall(f"{_ATOM}link"):
+        if link.get("rel") == "next":
+            values = parse_qs(urlsplit(link.get("href") or "").query).get("offset", [])
+            found = values[0] if len(values) == 1 else ""
+            if found.isascii() and found.isdigit() and 0 < int(found) <= 10_000:
+                return int(found)
+            raise UnexpectedAnswer("the feed's next link has no offset MCParr can read")
+    return None
+
+
+async def _recent_window(
+    context: ToolContext, instance: str, offset: int, limit: int
+) -> tuple[list[Element], bool, int | None]:
+    """The feed's entries from ``offset``, ``limit`` at most, whether the feed has more after them,
+    and the feed's number of entries where its last page was read (else None).
+
+    The first page is always read: its ``next`` link says how many books a page holds. Only pages
+    that begin at a multiple of that are asked for, and only those that hold a wanted book."""
+    first = await _feed(context, instance, "recent")
+    entries = first.findall(f"{_ATOM}entry")
+    size = _next_offset(first)
+    if size is None:
+        # One page holds the whole feed.
+        return entries[offset : offset + limit], False, len(entries)
+    base = offset // size * size
+    gathered: list[Element] = []
+    more = True
+    known: int | None = None
+    sent = 0
+    for page in range(offset // size, (offset + limit - 1) // size + 1):
+        if page == 0:
+            got = entries
+        elif sent >= MAX_FEED_PAGES:
+            more = True
+            known = None
+            break
+        else:
+            root = await _feed(context, instance, "recent", {"offset": str(page * size)})
+            sent += 1
+            got = root.findall(f"{_ATOM}entry")
+            more = _next_offset(root) is not None
+        gathered.extend(got)
+        if not more:
+            # The feed's last page: its count is known unless the page was past the end.
+            known = page * size + len(got) if got or page == 0 else None
+            break
+    return gathered[offset - base : offset - base + limit], more, known
+
+
+async def recent(context: ToolContext, arguments: OffsetInput) -> Recent:
     instance = choose_instance(context, KIND, arguments.instance)
     counted = await _stats(context, instance)
-    root = await _feed(context, instance, "recent")
-    entries = root.findall(f"{_ATOM}entry")
-    found = [_book(entry) for entry in entries[: arguments.limit]]
+    entries, more, known = await _recent_window(
+        context, instance, arguments.offset, arguments.limit
+    )
+    found = [_book(entry) for entry in entries]
+    shown_to = arguments.offset + len(found)
     # Only the feed says whether the user may see more: the library's count may hold books the
     # user is not shown (#70).
+    truncated = more or (known is not None and shown_to < known)
     return Recent(
         instance=instance,
-        total=len(entries),
+        total=known,
         returned=len(found),
-        truncated=len(entries) > len(found) or _has_next(root),
+        truncated=truncated,
+        offset=arguments.offset,
         books=found,
         library_total=counted.books,
     )
@@ -353,7 +431,7 @@ async def recent(context: ToolContext, arguments: PagedInput) -> Recent:
 # --- calibreweb_find
 
 
-class FindInput(PagedInput):
+class FindInput(OffsetInput):
     narrows = ("words",)
     words: Annotated[
         str,
@@ -374,12 +452,16 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
         raise BadArguments("words: give at least one character that is not a space")
     root = await _feed(context, instance, "search", {"query": term})
     entries = root.findall(f"{_ATOM}entry")
-    found = [_book(entry) for entry in entries[: arguments.limit]]
+    # The feed holds every match and cannot start later: the page is cut from it here.
+    found = [
+        _book(entry) for entry in entries[arguments.offset : arguments.offset + arguments.limit]
+    ]
     return Books(
         instance=instance,
         total=len(entries),
         returned=len(found),
-        truncated=len(entries) > len(found),
+        truncated=arguments.offset + len(found) < len(entries),
+        offset=arguments.offset,
         books=found,
     )
 
@@ -404,9 +486,15 @@ class Ingest(Paged):
         description="False if part of the folder was not listed: too many entries, subfolders "
         "too deep, a subfolder that could not be read, or an entry that could not be looked at"
     )
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        # The files listed: what was not listed cannot be asked for.
+        return self.total
 
     def text(self) -> str:
         head = f"{KIND} {self.instance}: {self.total} files in the ingest folder"
+        head += shown_range(self.returned, self.offset)
         if self.partial or self.manifests:
             head += f" ({self.partial} partial, {self.manifests} manifests)"
         if not self.complete:
@@ -415,7 +503,7 @@ class Ingest(Paged):
         lines.extend(
             f"{f.name}: {f.size} bytes, {f.state}, changed {f.modified or '?'}" for f in self.files
         )
-        if self.truncated:
+        if self.truncated and self.offset + self.returned < self.total:
             lines.append(f"(showing {self.returned} of {self.total})")
         return "\n".join(lines)
 
@@ -440,7 +528,7 @@ def _shown(parts: Sequence[str]) -> str:
     return joined.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
-async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
+async def ingest(context: ToolContext, arguments: OffsetInput) -> Ingest:
     instance = choose_instance(context, KIND, arguments.instance)
     folders = context.files(instance)
     if not folders:
@@ -459,7 +547,7 @@ async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
     )
     shown: list[IngestFile] = []
     budget = INGEST_BUDGET
-    for entry, state in ordered[: arguments.limit]:
+    for entry, state in ordered[arguments.offset : arguments.offset + arguments.limit]:
         item = IngestFile(
             name=text(KIND, "ingest.file", _shown(entry.parts)) or "",
             size=entry.size,
@@ -475,7 +563,8 @@ async def ingest(context: ToolContext, arguments: PagedInput) -> Ingest:
         instance=instance,
         total=len(found),
         returned=len(shown),
-        truncated=len(shown) < len(found) or not complete,
+        truncated=arguments.offset + len(shown) < len(found) or not complete,
+        offset=arguments.offset,
         files=shown,
         partial=states.count("partial"),
         manifests=states.count("manifest"),
@@ -502,7 +591,7 @@ TOOLS: Final = (
         description="The books most recently added to Calibre-Web's library, newest first, "
         "through OPDS: at most one page of Calibre-Web's feed (60 books by default).",
         service=KIND,
-        input_model=PagedInput,
+        input_model=OffsetInput,
         output_model=Recent,
         run=recent,
         requests=("stats", "recent"),
@@ -525,7 +614,7 @@ TOOLS: Final = (
         "whether its name marks it as still being written or as Calibre-Web Automated's own "
         "manifest. Calibre-Web Automated usually removes a file once it has processed it.",
         service=KIND,
-        input_model=PagedInput,
+        input_model=OffsetInput,
         output_model=Ingest,
         run=ingest,
     ),
