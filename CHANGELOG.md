@@ -10,7 +10,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `user:Zq9xK3mV@192` showed the password
   ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It is hidden now when it has
   8 characters or more, no dot, a letter, and a digit or a mark. A shorter password, one of one
-  kind of character, or one with a dot stays shown, since `name:tag@latest` reads the same.
+  kind of character, or one with a dot, a colon or an `@` in it can still show, unless MCParr holds
+  it. The price: a label and a value written like a login are hidden as well, such as
+  `serial:S3Z9NB0K123456@bay1`, `commit:3f2a9bc1@main` or `Mode:1920x1080@60`. With a space after
+  the colon, or a dot in the value, they show.
 
 `stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
 whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
