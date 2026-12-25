@@ -39,11 +39,12 @@ from mcparr.safety.redact import HELD_MARK, TRUNCATED, _prepared
 
 def tuned(examples: int, *, most: int | None = None) -> settings:
     """The settings of one test: ``examples`` in CI, or what ``MCPARR_HYPOTHESIS_EXAMPLES`` says
-    (at most ``most``, for a test that is run many times over)."""
+    (at most ``most``, for a test that is run many times over). ``MCPARR_HYPOTHESIS_RANDOM=1``
+    turns ``derandomize`` off, so that each run draws other texts (for a long run)."""
     given = os.environ.get("MCPARR_HYPOTHESIS_EXAMPLES")
     return settings(
         max_examples=min(int(given), most or int(given)) if given else examples,
-        derandomize=True,
+        derandomize=os.environ.get("MCPARR_HYPOTHESIS_RANDOM") != "1",
         deadline=None,
         database=None,
         print_blob=True,
@@ -304,7 +305,7 @@ def leaked(
             for start in range(len(low) - least + 1):
                 for end in range(start + least, min(len(low), start + 14) + 1):
                     piece = low[start:end]
-                    if piece in seen and sum(c.isalnum() for c in piece) >= least:
+                    if piece in seen:
                         return piece
             if len(low) > 14 and low in seen:
                 return low
