@@ -11,6 +11,7 @@ import {
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime } from "../hooks";
+import { Ago } from "../components/Ago";
 
 // Lookup (#333, 4h): what a marker such as [REDACTED-IP-3] stands for. MCParr never gives the
 // value to the assistant; a person signed in to this page gets it.
@@ -228,7 +229,7 @@ function Who({ tool, at }: { tool: string | undefined; at: number | undefined })
   }
   return (
     <>
-      {formatTime(at)}
+      <Ago time={at} />
       {tool !== undefined && tool !== "" && (
         <>
           , by <code>{tool}</code>

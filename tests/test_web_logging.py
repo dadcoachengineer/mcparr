@@ -113,7 +113,7 @@ async def test_an_unchanged_save_changes_nothing(site: Site) -> None:
     ("bad", "message"),
     [
         ({**COLLECTOR, "host": "http://192.0.2.20"}, "not a host name"),
-        ({**COLLECTOR, "max_bytes": 10}, "max_bytes"),
+        ({**COLLECTOR, "max_bytes": 10}, "max bytes"),
         ({**COLLECTOR, "facility": "local9"}, "facility"),
         ({**COLLECTOR, "surprise": 1}, "surprise"),
         ({**COLLECTOR, "tls_ca_file": "ca\u0000.pem"}, "control characters"),

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -49,6 +50,27 @@ ENV_ALLOWED_ORIGINS: Final = "MCPARR_ALLOWED_ORIGINS"
 ENV_BIND: Final = "MCPARR_BIND"
 
 _NAME = r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+# What the interface says about a name, and offers in its place. The pattern above is the one rule:
+# the words and the suggestion come from here, so no page repeats it.
+NAME_RULE: Final = (
+    "A name has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending "
+    "with a letter or a digit."
+)
+_NAME_RE = re.compile(_NAME)
+
+
+def is_name(value: str) -> bool:
+    return _NAME_RE.fullmatch(value) is not None
+
+
+def suggest_name(value: str) -> str | None:
+    """The allowed name nearest to ``value`` (``Radarr 4K`` gives ``radarr-4k``), or None where
+    nothing of it is left or it is allowed already."""
+    folded = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    words = re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")[:32].strip("-")
+    return words if words and words != value and is_name(words) else None
+
+
 _HOSTNAME = re.compile(
     r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
 )
@@ -594,6 +616,15 @@ def _valid_url(url: str) -> bool:
 def _first_error(error: ValidationError) -> str:
     first = error.errors()[0]
     location = ".".join(str(part) for part in first["loc"]) or "(root)"
+    if first["type"] == "string_pattern_mismatch":
+        pattern = first.get("ctx", {}).get("pattern")
+        if pattern == _NAME:
+            return f"{location}: {NAME_RULE}"
+        if pattern == _ENV_NAME:
+            return (
+                f"{location}: An environment variable's name has letters, digits and underscores "
+                "and does not start with a digit."
+            )
     return f"{location}: {first['msg']}"
 
 

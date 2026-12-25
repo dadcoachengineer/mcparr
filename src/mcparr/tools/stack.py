@@ -350,32 +350,48 @@ def _reported(kind: ServiceKind, found: tuple[AppWarning, ...] | None) -> Report
     )
 
 
-async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+async def probe_instance(
+    context: ToolContext, instance: Instance, kind: ServiceKind, *, warnings: bool = False
+) -> ProbeResult:
+    """One instance's state, as ``stack_health`` reports it, with the reason a probe failed.
+
+    A switched-off instance and one read from files send nothing, and an instance whose address is
+    not confirmed, or whose login was rejected before, sends no credential (R1). With ``warnings``,
+    an app that keeps a list of its own has it read too (see :func:`run_probe`)."""
     if not instance.enabled:
-        return InstanceHealth(**base, state="disabled")
+        return ProbeResult("disabled")
     if kind.probe is None:
-        return InstanceHealth(**base, state="file_source")
+        return ProbeResult("file_source")
     try:
         client = context.client(instance.name)
     except ToolError as error:
-        return InstanceHealth(**base, state="not_confirmed", detail=str(error))
-    result = await run_probe(kind, client, instance.name, warnings=True)
-    reported = None
-    # An app that is not ok says so, first: a list read beside a failed probe is not shown.
-    if kind.warnings is not None and result.state == "ok":
-        try:
-            reported = _reported(kind, result.warnings)
-        except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
-            _log.exception("the warnings of %s could not be shown", instance.name)
-            assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
-            reported = Reported(read=False, see=kind.warnings_tool)
+        return ProbeResult("not_confirmed", detail=str(error), reason=reasons.NOT_CONFIRMED)
+    return await run_probe(kind, client, instance.name, warnings=warnings)
+
+
+def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Reported | None:
+    """What the app says about itself, as ``stack_health`` and Home both show it: None for a kind
+    that keeps no such list and for an app that is not ``ok`` (a list read beside a failed probe is
+    not shown). A list that cannot be read, or shown, is ``read=False``: not fully checked."""
+    if kind.warnings is None or result.state != "ok":
+        return None
+    assert kind.warnings_tool is not None  # noqa: S101 - set with ``warnings``
+    try:
+        return _reported(kind, result.warnings)
+    except Exception:  # noqa: BLE001 - the app's own list must not fail the whole call
+        _log.exception("the warnings of %s could not be shown", instance)
+        return Reported(read=False, see=kind.warnings_tool)
+
+
+async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
+    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+    result = await probe_instance(context, instance, kind, warnings=True)
     return InstanceHealth(
         **base,
         state=result.state,
         version=result.version,
         detail=result.detail,
-        reported=reported,
+        reported=reported_by(instance.name, kind, result),
     )
 
 

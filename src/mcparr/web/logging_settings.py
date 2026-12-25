@@ -17,7 +17,7 @@ from mcparr.config import Config, ConfigError, LogDestination, SyslogTransport, 
 from mcparr.health import Health
 from mcparr.logexport.exporter import health_keys
 from mcparr.logexport.transport import EXPORT_ERRORS, tls_context
-from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas
+from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas, plain
 
 
 def logging_view(ws: Workspace, health: Health) -> dict[str, Any]:
@@ -43,7 +43,7 @@ def plan_logging(ws: Workspace, data: object) -> Config:
     try:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
-        raise InstanceError(400, str(error)) from None
+        raise InstanceError(400, plain(error)) from None
 
 
 CA_FILE_UNUSABLE = "the CA certificate file cannot be used"
