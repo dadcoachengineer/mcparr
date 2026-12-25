@@ -179,6 +179,7 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/system/status"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/queue"),
+        ("GET", "/api/v1/queue/status"),
         ("GET", "/api/v1/history"),
         ("GET", "/api/v1/wanted/missing"),
         ("GET", "/api/v1/calendar"),
