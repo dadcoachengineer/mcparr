@@ -11,16 +11,17 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mcparr import left_out
+from mcparr import download_code, left_out
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
+    NO_PLAY_DATA,
     InstanceInput,
     PagedInput,
     as_app_dict,
@@ -40,10 +41,13 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.outbound.client import ServiceClient
+from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.safety.shown import declare
 from mcparr.tools.registry import (
     TooLarge,
     ToolContext,
+    ToolError,
     ToolItem,
     ToolOutput,
     UnexpectedAnswer,
@@ -168,6 +172,181 @@ def status_messages(kind: str, value: object) -> list[str]:
             if projected is not None and len(out) < MAX_STATUS_MESSAGES:
                 out.append(projected)
     return out
+
+
+PLAYS_ELSEWHERE: Final = (
+    NO_PLAY_DATA + " tautulli_history, plex_item, jellyfin_item and emby_item say whether "
+    "anyone has played a title."
+)
+
+
+REASON_DESCRIPTION: Final = (
+    "Why the app recorded this event, in its own words, when it says: the message of a failed or "
+    "ignored download, or the reason a file was deleted. Absent when the event has none"
+)
+
+# The history events that carry a reason, with the key of the record's ``data`` that holds it
+# (confirmed in each app's ``HistoryService``, ``develop`` branch, read 2026-12-24: Sonarr, Radarr
+# and Lidarr add ``Message`` for ``downloadFailed`` and ``downloadIgnored`` and ``Reason`` for a
+# deleted file, ``Reason`` being a ``DeleteMediaFileReason`` name). The rest of ``data`` is never
+# read: it holds the release's download link, which can carry an API key.
+_REASON_KEYS: Final = {"downloadfailed": "message", "downloadignored": "message"}
+_DELETED_SUFFIX: Final = "filedeleted"
+
+
+# A bare name is declared as well as one that ends in a group in parentheses ("X (Prowlarr)", the
+# name Prowlarr gives an indexer it syncs), and only if what is left is this long: a shorter one
+# would hide an ordinary word. A name of fewer characters than WHOLE_WORD_BELOW is hidden only as a
+# whole word anyway.
+MIN_BARE_NAME: Final = 3
+_TRAILING_GROUP: Final = re.compile(r"(.+?)\s*\([^()]*\)\s*")
+
+
+def tracker_names(values: Iterable[object]) -> list[str]:
+    """The names to declare for these indexer names: each as it is, and without a trailing group
+    in parentheses where that leaves a name of at least MIN_BARE_NAME characters."""
+    out: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        out.append(value)
+        found = _TRAILING_GROUP.fullmatch(value)
+        if found is not None and len(bare := found.group(1).strip()) >= MIN_BARE_NAME:
+            out.append(bare)
+    return out
+
+
+def declare_indexers(rows: Iterable[Mapping[str, Any]]) -> None:
+    """The indexer names of queue and history rows (a queue row's ``indexer``, a history row's
+    ``data.indexer``), declared as tracker names so that any text of the answer that says one hides
+    it when the owner hides tracker names. Every read of rows goes through :func:`queue_rows` or
+    :func:`history_window`, which call this, so a tool cannot forget it."""
+    names: list[object] = []
+    for row in rows:
+        names.append(row.get("indexer"))
+        data = row.get("data")
+        if isinstance(data, dict):
+            names.extend(
+                v for k, v in data.items() if isinstance(k, str) and k.casefold() == "indexer"
+            )
+    declare(ValueKind.TRACKER_NAME, tracker_names(names))
+
+
+async def queue_rows(
+    context: ToolContext, instance: str, kind: str, query: Mapping[str, str | int]
+) -> tuple[list[dict[str, Any]], int]:
+    """The rows of an app's queue and the app's count, with their indexers declared."""
+    rows, total = records(await read(context, instance, "queue", query=query), kind, instance)
+    declare_indexers(rows)
+    return rows, total
+
+
+def reason(kind: str, record: Mapping[str, Any]) -> str | None:
+    """The reason a history record gives for its event, masked and cut like any app text."""
+    event = record.get("eventType")
+    data = record.get("data")
+    if not isinstance(event, str) or not isinstance(data, dict):
+        return None
+    folded = event.casefold()
+    key = "reason" if folded.endswith(_DELETED_SUFFIX) else _REASON_KEYS.get(folded)
+    if key is None:
+        return None
+    for name, value in data.items():
+        if isinstance(name, str) and name.casefold() == key:
+            return message(
+                kind, "history.reason", download_code.hide(value, record.get("downloadId"))
+            )
+    return None
+
+
+def narrow_queue(
+    items: list[dict[str, Any]],
+    total: int,
+    keep: Callable[[Mapping[str, Any]], bool] | None,
+    *,
+    app_filters: bool,
+) -> tuple[list[dict[str, Any]], int, bool]:
+    """A queue read for one title: the rows that ``keep`` holds, their count, and whether rows
+    may have been missed.
+
+    The app filters by series, movie or artist itself (``app_filters``: nothing else is asked),
+    and the rows are checked again here, since an older app ignores a parameter it does not know.
+    With every row read, the count is of the kept rows. With rows left unread, the app's own count
+    stands only when it filtered (nothing was dropped here); else the count is of what was read,
+    and the answer says it may miss rows."""
+    if keep is None:
+        return items, total, False
+    kept = [item for item in items if keep(item)]
+    if total <= len(items):
+        return kept, len(kept), False
+    if app_filters and len(kept) == len(items):
+        return kept, total, False
+    return kept, len(kept), True
+
+
+BEYOND_NOTE: Final = "MCParr reads the first {rows} rows of the queue. The other {other} {how}."
+
+
+def queue_note(
+    app: str, *, partial: bool, read: int, total: int, native: str, given: bool, rows: int = 500
+) -> str | None:
+    """What a queue's reader says of the rows it cannot reach, so that no page leads to nothing.
+
+    With a filter the app lacks (``partial``) the rows searched are the first ``rows``. Else, where
+    the app counts more rows than were read, the others are out of reach of ``offset`` too: they
+    can be asked for with ``native`` (the filter the app applies itself), unless it is already
+    given, and then they cannot be reached."""
+    if partial:
+        return PARTIAL_NOTE.format(rows=rows, app=app)
+    if total <= read:
+        return None
+    other = total - read
+    how = "cannot be reached" if given else f"can be reached with `{native}`"
+    return BEYOND_NOTE.format(rows=read, other=other, how=how)
+
+
+class Unmatched(ToolItem):
+    """What a filtered queue leaves out: the downloads the app cannot match to a title."""
+
+    count: int | None = Field(
+        description="How many queued downloads the app cannot match to a title, none of them in "
+        "this list; null when that could not be read"
+    )
+    note: str
+
+
+async def unmatched(context: ToolContext, instance: str, app: str, what: str) -> Unmatched:
+    """The count of downloads ``app`` cannot match to a ``what``, which a queue narrowed to one
+    title never lists: ``unknownCount`` of ``queue/status`` (``QueueStatusController``: the entries
+    of the in-memory queue with no series, movie or artist, read at ``develop``, 2026-12-24). It
+    is never 0 unless the app said 0."""
+    count: int | None = None
+    try:
+        answer = as_dict(await read(context, instance, "queue_status"), app.lower(), instance)
+        count = whole(answer.get("unknownCount"))
+    except (ServiceError, ToolError):
+        count = None
+    if count is None:
+        note = (
+            f"{app} may have downloads it can't match to a {what}: they aren't in this list, and "
+            "how many could not be read. Read the queue without a filter to see them"
+        )
+    elif count == 0:
+        note = f"{app} has no downloads it can't match to a {what}"
+    else:
+        noun = "download" if count == 1 else "downloads"
+        verb = "isn't" if count == 1 else "aren't"
+        note = (
+            f"{count} {noun} that {app} can't match to a {what} {verb} in this list; read the "
+            "queue without a filter to see them"
+        )
+    return Unmatched(count=count, note=note)
+
+
+PARTIAL_NOTE: Final = (
+    "The queue holds more than {rows} rows and this filter is applied here, not by {app}, so "
+    "only the first {rows} rows were searched: there may be more for this title"
+)
 
 
 def quality(value: object) -> str | None:
@@ -376,6 +555,7 @@ async def history_window(
     parameter that filters by it answers for every title, and then ``cannot_filter`` is the
     error's message."""
     rows, total = await read_window(fetch, offset, limit)
+    declare_indexers(rows)
     if holds is not None and not all(holds(row) for row in rows):
         raise UnexpectedAnswer(cannot_filter)
     if since is None:

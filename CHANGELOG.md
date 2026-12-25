@@ -13,6 +13,32 @@ heading to the next, as the notes of that version's GitHub Release.
   tool that is switched off; an instance that is switched off is called disabled in the error;
   the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
   is no advice to delete one.
+||||||| a8263512
+- **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
+  ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as
+  failed", or the reason a file was deleted), masked and cut like any text from an app. Nothing
+  else of the event's `data` is returned, since it can hold a download link with a key. The
+  queues take `series_id`, `episode_id` and `season` (Sonarr), `movie_id` (Radarr) and
+  `artist_id` and `album_id` (Lidarr), so an assistant no longer reads the whole list, up to
+  70,000 characters. The app filters by series, movie or artist itself and `total` counts the
+  rows kept; a filter it lacks is applied here, and with more than 500 rows queued the answer
+  says it may have missed some. `sonarr_item` with `episodes` gives an episode with no file its
+  queue state, error and `download` code, for one more read of that series' queue. The
+  descriptions of `sonarr_missing`, `sonarr_item` and the queues lead from one to the next.
+  A queue narrowed to one title says how many downloads the app can't match to a title, which
+  such a list never holds, or that it could not read it. If the queue of an episode list can't be
+  read, the episodes are given with a note, and several downloads of one episode give their
+  number and the one with a problem. An indexer's name in a `reason` is hidden with the other
+  tracker names, also one a text says without the " (Prowlarr)" that Prowlarr adds, and every
+  read of queue or history rows declares them in one place. `sonarr_item`, `radarr_item` and
+  `lidarr_item` say they have no play data. A health text that names an indexer shows it as the
+  app wrote it. The queues are read on with `offset` and declare the arguments that narrow
+  them, so a long one leads to every row of the first 500 once, and says where the others can be
+  reached (`series_id`, `movie_id`, `artist_id`), since a queue can change between two pages. An
+  episode list that is cut to fit names the episodes not shown that have a queued download with
+  a problem.
+  Old answers are as they were, plus these fields.
 - **Every answer fits a client
   ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
   more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
