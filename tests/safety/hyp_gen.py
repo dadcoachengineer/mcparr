@@ -294,7 +294,9 @@ def explained(answer: str, words_cut: tuple[str, ...] = ()) -> str:
 def leaked(
     secrets: list[str], answer: str, *, least: int = 2, words_cut: tuple[str, ...] = ()
 ) -> str | None:
-    """A piece of ``least`` or more characters of one of ``secrets``, in a form that
+    """A piece of ``least`` or more characters (one of them a letter or a digit: a piece of signs
+    alone, such as ``__`` or ``//``, is in the text around a secret by chance, which gave false
+    alarms at 20,000 examples) of one of ``secrets``, in a form that
     :func:`forms_of` writes, that ``answer`` holds once :func:`explained` has taken out what the
     text around the secret explains; None if there is none. The piece may be any part of the
     secret. ``words_cut`` are the words a cut may have ended in, if the text was cut."""
@@ -305,7 +307,7 @@ def leaked(
             for start in range(len(low) - least + 1):
                 for end in range(start + least, min(len(low), start + 14) + 1):
                     piece = low[start:end]
-                    if piece in seen:
+                    if piece in seen and any(c.isalnum() for c in piece):
                         return piece
             if len(low) > 14 and low in seen:
                 return low
