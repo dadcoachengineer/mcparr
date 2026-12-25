@@ -178,7 +178,7 @@ null. Transmission's `stalled` is its own `isStalled` flag on a download, and it
 local error (code 3: a tracker's warning or error leaves the torrent running). Deluge never says
 `stalled`: its peer count and rate are a snapshot, so a torrent just added or resumed would read
 stalled, and nothing it gives says for how long (`time_since_transfer`'s behaviour across a pause
-was not read), so say so: Deluge does not tell a stalled torrent from a downloading one, and the tool gives no speed or peers for a torrent (`last_activity` and the overall rate in `deluge_transfer` are the hints). Its `failed` is the state Error. `downloading` means the client is downloading it, and its speed says whether data is coming in.
+was not read), so the description says so: Deluge does not tell a stalled torrent from a downloading one, and the tool gives no speed or peers for a torrent (`last_activity` and the overall rate in `deluge_transfer` are the hints). Its `failed` is the state Error. `downloading` means the client is downloading it, and its speed says whether data is coming in.
 qBittorrent's `stalledUP` is a finished torrent with nobody to upload to: seeding, no fault, and
 only `stalledDL` is `stalled`.
 

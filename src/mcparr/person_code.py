@@ -66,11 +66,8 @@ DESCRIPTION: Final = (
     "Tautulli and Tracearr and not there."
 )
 SENTENCE: Final = (
-    "The person field is a code for the user, the same in every app, to tell who asked in Seerr "
-    "from who watched in Tracearr, Tautulli or a media server: it is not an id and says nothing "
-    "of the user's name. If a text also shows a numbered marker for a name that is hidden, the "
-    "same marker means the same name, and the same code means the same account on a media "
-    "server: two accounts of one name (two servers) have one marker and two codes."
+    "The person field is a code for a user, to tell who asked from who watched; it says nothing "
+    "of the name. The same marker means the same name, the same code means the same account."
 )
 # A label no credential, id or download code has: it starts with a NUL byte.
 _LABEL: Final = b"\x00mcparr person code v1"

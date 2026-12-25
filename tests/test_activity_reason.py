@@ -604,3 +604,9 @@ async def test_a_full_quota_is_too_large(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(ToolError, match="keeps no more") as raised:
         await memory.write({"b": 2})
     assert type(raised.value) is TooLarge
+
+
+def test_every_word_the_reasons_module_names_is_in_the_list_once() -> None:
+    named = [v for k, v in vars(reasons).items() if k.isupper() and k != "REASONS"]
+    assert sorted(named) == sorted(reasons.REASONS)
+    assert len(set(reasons.REASONS)) == len(reasons.REASONS)

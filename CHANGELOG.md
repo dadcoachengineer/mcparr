@@ -12,6 +12,14 @@ heading to the next, as the notes of that version's GitHub Release.
   server now goes on when each answer is written, for at most 2 seconds (3 more are for open
   requests, within the 7 of the whole stop), and the log line says how many answers were not
   written in time. A stop with no call running is as fast as before.
+- **Small things ([#494](https://github.com/dadcoachengineer/mcparr/issues/494)):** a count of one
+  reads "1 warning" and "1 more root folder", not "1 warnings"; the "Read the containers again"
+  button ignores clicks while it reads, so quick clicks send one request; `tdarr_file` tries the
+  next longest run of the name when the first matches too many files; `seerr_requests` says when a
+  search that read every request was still cut by its limit; `stack_health` does not send you to a
+  tool that is switched off; an instance that is switched off is called disabled in the error;
+  the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
+  is no advice to delete one.
 - **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
   ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as

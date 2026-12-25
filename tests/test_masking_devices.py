@@ -164,3 +164,15 @@ def test_the_name_is_cut_to_its_length_and_an_empty_one_is_left_alone() -> None:
         assert "Example Room Example Room Example" not in long
         for empty in ("", "   ", None):
             assert device_text("plex", "device", empty) == text("plex", "device", empty)
+
+
+def test_a_name_that_is_shown_is_cut_to_its_length_too() -> None:
+    from mcparr.kinds.common import device_text
+
+    showing = MaskPolicy({"plex": PLEX.values}, {"plex": PLEX.values})
+    with shown.calling(showing, "plex"):
+        long = device_text("plex", "device", "Example Room " * 20, max_length=30)
+        assert long is not None
+        assert "Example Room" in long
+        assert "[truncated]" in long
+        assert len(long) < 90
