@@ -138,7 +138,12 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={trap}
-        onChange={() => {
+        onChange={(event) => {
+          // What is not one of the form's values is not an edit: a search field filters what is
+          // shown (#463). Another such control says so with data-not-a-value.
+          if ((event.target as Element).closest('[type="search"], [data-not-a-value]') !== null) {
+            return;
+          }
           edited.current = guardEdits;
           setTyped(guardEdits);
         }}

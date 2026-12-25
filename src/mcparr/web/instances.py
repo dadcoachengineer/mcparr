@@ -81,7 +81,7 @@ from mcparr.logins import LoginLocks, is_login_withheld, login_gate
 from mcparr.outbound.client import ServiceClient
 from mcparr.runtime import USER_NAME_PARTS, origin_string
 from mcparr.safety import markers
-from mcparr.safety.masker import mask_for_log, mask_text_found
+from mcparr.safety.masker import mask_for_log, mask_text, mask_text_found
 from mcparr.safety.redact import HeldSecrets, holding, process_held
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, run_probe
@@ -158,11 +158,28 @@ _FORM_WORDS = (
         None,
         "credential",
     ),
-    (re.compile(r"invalid options: (?:[\w.]+): Extra inputs are not permitted"), None, "options"),
+    (re.compile(r"invalid options: (.+): Extra inputs are not permitted"), None, "options"),
+    (
+        re.compile(r"unknown credential parts \[.*\]"),
+        "This app has no credential part of that name.",
+        "credential",
+    ),
+    (re.compile(r"unknown kind .*"), "This kind of app is not known.", None),
 )
 
+# A typed key is named in the sentence only if it is short and plain, and the masker finds nothing
+# in it to hide: it may be a value the person typed into the wrong box.
+_PLAIN_KEY = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 
-def form_error(error: ConfigError) -> tuple[str, str | None]:
+
+def _typed_key(key: str, typed: Iterable[str] = ()) -> str | None:
+    """``key`` in quotes, as it was typed, or None if it is long, odd or looks like a secret."""
+    if _PLAIN_KEY.fullmatch(key) is None or holds_a_credential(key, typed) or mask_text(key) != key:
+        return None
+    return f"'{key}'"
+
+
+def form_error(error: ConfigError, typed: Iterable[str] = ()) -> tuple[str, str | None]:
     """A refusal of an instance form as a sentence for the field, and the field it is about.
     No place in ``config.yaml`` and no library wording (#463): the rules are the schema's, and
     the page repeats none of them."""
@@ -175,13 +192,15 @@ def form_error(error: ConfigError) -> tuple[str, str | None]:
         match = pattern.fullmatch(rest)
         if match is None:
             continue
+        if words is not None:
+            return words, about
         if about == "credential":
             parts = match.group(1).replace("'", "").replace("_", " ")
             return f"Add the missing credential: {parts}.", about
-        if about == "options":
-            option = rest.split(": ")[1]
-            return f"{option.replace('_', ' ').capitalize()}: this app has no such option.", about
-        return str(words), about
+        named = _typed_key(match.group(1), typed)
+        if named is None:
+            return "This app has no such option.", about
+        return f"This app has no option called {named}.", about
     options = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
     if options is not None:
         label = options.group(1).replace("_", " ").capitalize()
@@ -664,7 +683,9 @@ def _find(config: Config, name: str) -> int:
     raise InstanceError(404, f"no instance named {name!r}")
 
 
-def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
+def _with_instances(
+    ws: Workspace, entries: list[dict[str, Any]], typed: Iterable[str] = ()
+) -> Config:
     document = config_document(ws.config)
     document["instances"] = entries
     try:
@@ -679,7 +700,7 @@ def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
             raise InstanceError(
                 400, "This is the name of another instance.", field="friendly_name"
             ) from None
-        sentence, field = form_error(error)
+        sentence, field = form_error(error, typed)
         raise InstanceError(400, sentence, field=field) from None
 
 
@@ -854,7 +875,7 @@ def plan_save(
         index = _find(ws.config, previous)
         before = ws.config.instances[index]
         entries[index] = draft.entry
-    config = _with_instances(ws, entries)
+    config = _with_instances(ws, entries, draft.new_values.values())
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
     moment = time.time() if now is None else now
@@ -940,7 +961,7 @@ def plan_test(ws: Workspace, draft: Draft, previous: str | None) -> TestPlan:
         entries[_find(ws.config, previous)] = draft.entry
     else:
         entries.append(draft.entry)
-    config = _with_instances(ws, entries)
+    config = _with_instances(ws, entries, draft.new_values.values())
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     kind = ws.kinds[instance.kind]
     stored = _stored_values(instance, draft, previous, ws)

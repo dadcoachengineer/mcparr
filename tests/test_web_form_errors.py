@@ -4,7 +4,11 @@
 from __future__ import annotations
 
 import pytest
-from test_web_instances import Site, arr, create, site
+from test_web_instances import SECRET, Site, arr, create, site
+
+from mcparr.config import ConfigError
+from mcparr.safety import redact
+from mcparr.web.instances import form_error
 
 pytestmark = pytest.mark.anyio
 
@@ -18,6 +22,14 @@ async def _refused(site: Site, instance: dict[str, object]) -> dict[str, object]
     assert answer.status_code == 400
     body: dict[str, object] = answer.json()
     assert not (site.data_dir / "config.yaml").exists() or not site.config().get("instances")
+    return body
+
+
+async def _refused_after(site: Site, instance: dict[str, object]) -> dict[str, object]:
+    async with site.client() as c:
+        answer = await create(c, instance)
+    assert answer.status_code == 400
+    body: dict[str, object] = answer.json()
     return body
 
 
@@ -46,4 +58,55 @@ async def test_a_bad_option_value_is_named_and_marked_as_an_option(site: Site) -
 async def test_an_option_the_app_does_not_have_says_so(site: Site) -> None:
     body = await _refused(site, arr(options={"timeout": 5}))
     assert body["field"] == "options"
-    assert body["error"] == "Timeout: this app has no such option."
+    assert body["error"] == "This app has no option called 'timeout'."
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "x" * 40,
+        "has space",
+        "sk-live-0123456789abcdefABCDEF0123456789",
+        "192.0.2.77",
+        "mail@example.com",
+    ],
+)
+async def test_an_odd_or_secret_looking_option_key_is_not_repeated(site: Site, key: str) -> None:
+    body = await _refused(site, arr(options={key: 1}))
+    assert body["error"] == "This app has no such option."
+    assert key not in str(body["error"])
+
+
+async def test_a_secret_typed_in_the_form_as_an_option_key_is_not_repeated(site: Site) -> None:
+    instance = arr(options={SECRET: 1})
+    body = await _refused(site, instance)
+    assert SECRET not in str(body["error"])
+    assert body["error"] == "This app has no such option."
+
+
+async def test_a_stored_secret_as_an_option_key_is_not_repeated(site: Site) -> None:
+    # The running process holds the stored ones.
+    redact.hold_for_process(redact.HeldSecrets([SECRET]))
+    body = await _refused_after(site, arr("two", value="another-key-0002", options={SECRET: 1}))
+    assert SECRET not in str(body["error"])
+    assert body["error"] == "This app has no such option."
+
+
+def test_a_refusal_with_no_rule_loses_its_place_and_keeps_its_words() -> None:
+    error = ConfigError("instances[3] (radarr-4k): something the schema may add later")
+    assert form_error(error) == ("Something the schema may add later", None)
+    assert form_error(ConfigError("instances[0] (a): unknown kind 'x'")) == (
+        "This kind of app is not known.",
+        None,
+    )
+    assert form_error(ConfigError("instances[0] (a): unknown credential parts ['secretpart']")) == (
+        "This app has no credential part of that name.",
+        "credential",
+    )
+
+
+def test_a_text_that_has_no_place_is_not_given_one() -> None:
+    assert form_error(ConfigError("config.yaml is not valid YAML (line 3)")) == (
+        "config.yaml is not valid YAML (line 3)",
+        None,
+    )
