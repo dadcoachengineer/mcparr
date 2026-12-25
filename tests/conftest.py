@@ -35,6 +35,16 @@ def _download_key() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_kept_album_lists() -> Iterator[None]:
+    """Lidarr's album list is kept for a minute in the process: no test sees another's."""
+    from mcparr.kinds import lidarr
+
+    lidarr.forget_albums()
+    yield
+    lidarr.forget_albums()
+
+
+@pytest.fixture(autouse=True)
 def _no_process_held_values() -> None:
     """Each test starts with no values held for the process log: a service another test built
     sets them (#134)."""

@@ -5,7 +5,9 @@ Each enabled instance of these kinds is read at once, through requests on its ow
 - Sonarr and Radarr: their own library (``GET /api/v3/series``, ``/api/v3/movie``), matched here
   as ``sonarr_item`` and ``radarr_item`` match it, never their lookup, which asks TVDB or TMDB.
 - Lidarr: its own library (``GET /api/v1/artist``), matched here as ``lidarr_item`` matches it
-  (an artist's name and sort name), never its lookup, which asks a metadata provider.
+  (an artist's name and sort name), and its album list (``GET /api/v1/album``, which has no title
+  filter, so it is read as a stream with a time and a size limit and the result says if it
+  stopped early), never its lookup, which asks a metadata provider.
 - Plex: each movie, show and music section, filtered by title (a music section's albums).
 - Jellyfin and Emby: their own title search (``GET /Items`` with ``searchTerm``) over movies, shows
   and albums, each title checked again here.
@@ -64,6 +66,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 _log = logging.getLogger("mcparr.tools.find")
@@ -74,7 +77,7 @@ MAX_PER_INSTANCE: Final = 10
 READS: Final = (
     ("sonarr", ("library",)),
     ("radarr", ("library",)),
-    ("lidarr", ("library",)),
+    ("lidarr", ("library", "albums")),
     ("plex", ("sections", "titles", "albums")),
     ("jellyfin", ("titles",)),
     ("emby", ("titles",)),
@@ -127,7 +130,10 @@ class Match(ToolItem):
     type: str | None = Field(
         description="series, movie, artist, show, album, book, audiobook or request"
     )
-    id: str | None = Field(description="The service's own id, as its item tool takes it")
+    id: str | None = Field(
+        description="The service's own id, as its item tool takes it; for a Lidarr album, its "
+        "artist's id (the album's own id is in detail)"
+    )
     title: str | None
     year: int | None
     detail: str | None = Field(description="Its state in that service, in a few words")
@@ -157,7 +163,9 @@ class Source(ToolItem):
     more: bool = Field(
         description="True if the instance had, or may have had, more matches than were kept"
     )
-    detail: str | None
+    detail: str | None = Field(
+        description="Why the source is not ok, or, for an ok source, what it did not read"
+    )
 
 
 class StackFind(ToolOutput):
@@ -177,10 +185,18 @@ class StackFind(ToolOutput):
             for s in self.sources
             if s.state != "ok"
         )
+        lines.extend(self.own_notes())
         return "\n".join(lines)
 
+    def own_notes(self) -> list[str]:
+        return [
+            f"{s.service} {s.instance}: {s.detail}"
+            for s in self.sources
+            if s.state == "ok" and s.detail
+        ]
 
-type Found = tuple[list[Match], bool]
+
+type Found = tuple[list[Match], bool] | tuple[list[Match], bool, str]
 type Finder = Callable[[ToolContext, str, str, int], Awaitable[Found]]
 
 
@@ -249,8 +265,67 @@ async def _radarr(context: ToolContext, instance: str, wanted: str, limit: int) 
     return matches, found.total > len(matches)
 
 
+async def _lidarr_albums(
+    context: ToolContext, instance: str, wanted: str, limit: int
+) -> tuple[list[Match], bool, str | None]:
+    """The albums Lidarr holds with the title, and why the read may not be whole."""
+    try:
+        searched = await lidarr.find_albums(context, instance, wanted, limit)
+    except (ToolError, ServiceError) as error:
+        reason = (
+            error.reason
+            if isinstance(error, ServiceError)
+            else mask_text(str(error), lines=True) or REDACTED
+        )
+        return [], True, f"albums were not read ({reason}): an album may be there"
+    matches = []
+    for hit in searched.hits:
+        album = hit.album
+        counted = (
+            f"{album.tracks_with_files} of {album.tracks} tracks with files"
+            if album.tracks is not None and album.tracks_with_files is not None
+            else "track counts not known"
+        )
+        who = f"by {hit.artist_name}, " if hit.artist_name else ""
+        ids = f"album id {album.id}, artist id {hit.artist_id}"
+        matches.append(
+            Match(
+                service="lidarr",
+                instance=instance,
+                type="album",
+                id=_id(hit.artist_id),
+                title=album.title,
+                year=_year(album.release_date),
+                detail=f"{who}{counted}, {ids}",
+                musicbrainz_id=musicbrainz_id(hit.foreign_album_id),
+            )
+        )
+    note = " ".join(searched.notes()) or None
+    return matches, searched.matched > len(matches) or not searched.complete, note
+
+
 async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
-    found = await lidarr.item(context, lidarr.ItemInput(instance=instance, name=wanted))
+    albums: tuple[list[Match], bool, str | None] = ([], True, None)
+
+    async def read_albums() -> None:
+        nonlocal albums
+        albums = await _lidarr_albums(context, instance, wanted, limit)
+
+    found: lidarr.Items | Exception | None = None
+
+    async def read_artists() -> None:
+        # An error is kept and raised here, outside the group, which would wrap it.
+        nonlocal found
+        try:
+            found = await lidarr.item(context, lidarr.ItemInput(instance=instance, name=wanted))
+        except (ToolError, ServiceError) as error:
+            found = error
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(read_albums)
+        group.start_soon(read_artists)
+    if not isinstance(found, lidarr.Items):
+        raise found if found is not None else UnexpectedAnswer("Lidarr's artists were not read")
     matches = []
     for a in found.items[:limit]:
         counted = (
@@ -270,7 +345,10 @@ async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) 
                 musicbrainz_id=musicbrainz_id(a.foreign_artist_id),
             )
         )
-    return matches, found.total > len(matches)
+    album_matches, album_more, note = albums
+    more = found.total > len(matches) or album_more
+    both = [*matches, *album_matches]
+    return (both, more) if note is None else (both, more, note)
 
 
 async def _plex(context: ToolContext, instance: str, wanted: str, limit: int) -> Found:
@@ -408,7 +486,7 @@ async def _one(
     base: dict[str, Any] = {"service": service, "instance": instance}
     try:
         with anyio.fail_after(DEADLINE_SECONDS):
-            matches, more = await finder(context, instance, wanted, limit)
+            matches, more, *said = await finder(context, instance, wanted, limit)
     except TimeoutError:
         return [], Source(**base, state="timed_out", matches=0, more=False, detail=None)
     except ToolError as error:
@@ -421,7 +499,8 @@ async def _one(
         _log.exception("stack_find in %s failed", instance)
         detail = "unexpected response"
         return [], Source(**base, state="error", matches=0, more=False, detail=detail)
-    source = Source(**base, state="ok", matches=len(matches), more=more, detail=None)
+    noted = said[0] if said else None
+    source = Source(**base, state="ok", matches=len(matches), more=more, detail=noted)
     return matches, source
 
 
@@ -469,8 +548,10 @@ STACK_FIND: Final = ToolSpec(
     name="stack_find",
     title="Find a title",
     description=(
-        "A title across the stack's stored data: Sonarr's, Radarr's and Lidarr's libraries (an "
-        "artist by name), Plex's movie, "
+        "A title across the stack's stored data: Sonarr's and Radarr's libraries, "
+        "Lidarr's artists (by name) and albums (by title: it reads Lidarr's whole album list, "
+        "which is large, keeps it for a minute, and says if it stopped early or is not "
+        "new, so that not found is not claimed without it), Plex's movie, "
         "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
         "title search, "
         "Calibre-Web's own catalogue "

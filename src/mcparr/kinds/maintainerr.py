@@ -154,6 +154,7 @@ class CollectionsInput(OffsetInput):
 
 
 class Collections(Paged):
+    counts_offset_rows = True
     items_field = "collections"
 
     collections: list[Collection]
@@ -234,6 +235,7 @@ class PendingItem(ToolOutput):
 
 
 class Pending(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     collection_id: int | None

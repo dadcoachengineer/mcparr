@@ -454,6 +454,7 @@ class ProxyHost(ToolItem):
 class NpmPaged(Paged):
     """A list NPM does not page: MCParr reads at most :data:`MAX_ROWS` rows of it."""
 
+    counts_offset_rows = True
     unread: int = Field(
         description="Rows NPM has beyond the first 2,000, which were not read; 0 if all were"
     )

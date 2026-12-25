@@ -240,6 +240,7 @@ LOCAL_ACCOUNT: Final = (
 
 
 class Requests(Paged):
+    hidden_fields = ("places",)
     items_field = "requests"
 
     total: int | None  # type: ignore[assignment]
@@ -278,6 +279,13 @@ class Requests(Paged):
                 after = self.offset + count
             shorter = shorter.model_copy(update={"next_offset": after})
         return shorter
+
+    def unsure_words(self) -> str:
+        return (
+            "the next page may hold no match"
+            if self.searched is not None
+            else super().unsure_words()
+        )
 
     def own_notes(self) -> list[str]:
         return [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []

@@ -102,6 +102,7 @@ class Indexer(ToolItem):
 
 
 class Indexers(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[Indexer]
@@ -193,6 +194,7 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[HistoryItem]

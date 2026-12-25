@@ -236,6 +236,7 @@ class Book(ToolItem):
 
 
 class Books(Paged):
+    counts_offset_rows = True
     items_field = "books"
 
     books: list[Book]
@@ -334,6 +335,12 @@ MAX_FEED_PAGES: Final = 8
 
 
 class Recent(Books):
+    counts_offset_rows = False
+
+    def read_on_unsure(self) -> bool:
+        # The feed names a next page, so one exists: only its length is not known.
+        return False
+
     total: int | None = Field(  # type: ignore[assignment]
         description="How many books the feed lists, where that is known: only when the feed's last "
         "page was read. Null otherwise: the feed gives no count"
@@ -499,6 +506,7 @@ class IngestFile(ToolItem):
 
 
 class Ingest(Paged):
+    counts_offset_rows = True
     items_field = "files"
 
     files: list[IngestFile] = Field(description="The files, the longest unchanged first")

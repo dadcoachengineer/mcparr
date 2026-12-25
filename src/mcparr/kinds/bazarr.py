@@ -243,6 +243,7 @@ class WantedItem(ToolItem):
 
 
 class Wanted(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     media: Media

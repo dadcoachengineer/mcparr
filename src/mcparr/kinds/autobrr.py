@@ -608,6 +608,7 @@ class Filter(ToolItem):
 
 
 class Filters(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[Filter]
@@ -774,6 +775,7 @@ class Releases(ToolOutput):
     """A page of releases. ``total`` is the number of releases only where it is surely that
     (#579): autobrr's own count is 0 past the end and, with a push status, counts pushes."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str

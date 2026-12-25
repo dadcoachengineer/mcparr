@@ -949,7 +949,7 @@ async def test_a_queue_longer_than_what_is_read_says_where_the_rest_can_be_reach
         assert (data["returned"], data["total"]) == (1, 8)
         assert data["note"] == (
             "MCParr reads the first 5 rows of the queue. The other 3 can be reached with "
-            f"`{native}`."
+            f"`{native}`, except any the app has matched to no {native.removesuffix('_id')}."
         )
         assert data["note"] in end.text()
         past, _ = await call(kind, name, answers, {"limit": 2, "offset": 5})
