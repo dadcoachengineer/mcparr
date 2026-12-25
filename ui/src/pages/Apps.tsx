@@ -664,6 +664,8 @@ function AppDrawerView(props: DrawerProps): ReactNode {
   const hides =
     hidden.length <= 2 ? hidden.join(", ") : `${hidden.slice(0, 2).join(", ")} +${hidden.length - 2}`;
   const headingId = `drawer-${app.kind}`;
+  // The masking part follows the tools, except for the tools that read several apps.
+  const maskingShown = app.kind !== SHARED_KIND && (matches === null || matches.size === 0);
   return (
     <details
       className={app.kind !== SHARED_KIND && app.instances === 0 ? "drawer idle" : "drawer"}
@@ -707,6 +709,7 @@ function AppDrawerView(props: DrawerProps): ReactNode {
         {shown.length > 0 && (
           <ToolsPart
             appTitle={app.title}
+            maskingBelow={maskingShown}
             tools={shown}
             total={app.tools.length}
             draft={toolDraft}
@@ -717,7 +720,7 @@ function AppDrawerView(props: DrawerProps): ReactNode {
             onAll={(value) => props.onAllTools(app.kind, app.tools, value, defaultSwitch)}
           />
         )}
-        {app.kind !== SHARED_KIND && (matches === null || matches.size === 0) && (
+        {maskingShown && (
           <MaskingPart
             service={app}
             draft={maskDraft}

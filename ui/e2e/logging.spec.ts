@@ -216,3 +216,32 @@ test("a destination saved and not yet in force says so, and a Test keeps the not
     await collected.close();
   }
 });
+
+test("a form with typed changes asks before the page is left, and one with none does not", async ({
+  page,
+}) => {
+  // #463: the question is the one every page with a Save asks.
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await logging(page);
+  await page.getByRole("button", { name: "Add destination" }).click();
+  const form = editor(page);
+  await page.evaluate(() => {
+    window.location.hash = "#/home";
+  });
+  await expect(page).toHaveURL(/#\/home$/);
+  expect(asked).toEqual([]);
+
+  await page.goto("./#/settings/logging");
+  await page.getByRole("button", { name: "Add destination" }).click();
+  await form.getByLabel("Name", { exact: true }).fill("collector");
+  await page.evaluate(() => {
+    window.location.hash = "#/home";
+  });
+  await expect.poll(() => asked).toEqual(["You have unsaved changes. Leave this page and lose them?"]);
+  await expect(page).toHaveURL(/#\/settings\/logging$/);
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("collector");
+});
