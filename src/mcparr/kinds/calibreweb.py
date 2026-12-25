@@ -64,7 +64,6 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     as_app_dict,
-    as_dict,
     choose_instance,
     get_json,
     read,
@@ -196,7 +195,7 @@ def _count(value: object) -> int | None:
 
 
 async def _stats(context: ToolContext, instance: str) -> Stats:
-    data = as_dict(await read(context, instance, "stats"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "stats"), KIND, instance, *_STATS)
     return Stats(instance=instance, **{name: _count(data.get(name)) for name in _STATS})
 
 
