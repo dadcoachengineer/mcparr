@@ -34,6 +34,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import host_without_port, normalized_origin
 from mcparr.runtime import Runtime
+from mcparr.stop import ANSWERED_KEY
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
@@ -113,11 +114,17 @@ class HttpApp:
             await self._other(scope, receive, send)
             return
         started = False
+        # Set when the response is written to the end, or the request is over otherwise: a stop
+        # that ended a tool call lets the server go on when the call's answer is out (#552).
+        answered = anyio.Event()
+        scope[ANSWERED_KEY] = answered
 
         async def tracked(message: MutableMapping[str, Any]) -> None:
             nonlocal started
             started = started or message["type"] == "http.response.start"
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                answered.set()
 
         try:
             await self._request(scope, receive, tracked)
@@ -129,6 +136,8 @@ class HttpApp:
                 with anyio.CancelScope(shield=True):
                     await _respond(send, 503, "MCParr is stopping\n", _CLOSE)
             raise
+        finally:
+            answered.set()
 
     async def _other(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":

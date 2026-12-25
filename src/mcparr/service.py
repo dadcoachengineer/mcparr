@@ -25,9 +25,10 @@ import unicodedata
 import weakref
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import anyio
 import httpx
@@ -69,6 +70,7 @@ from mcparr.safety.redact import (
     unstepped,
 )
 from mcparr.safety.unfence import unfence_arguments
+from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
 from mcparr.tools.fit import fit, too_large
@@ -119,6 +121,18 @@ _MASKED_ON_ITS_OWN: Final = (
 )
 
 _log = logging.getLogger("mcparr.service")
+# The event of the call being made, set once its answer is written (#552): from its request.
+_answered: ContextVar[anyio.Event | None] = ContextVar("mcparr_answered", default=None)
+
+
+class Interrupted(NamedTuple):
+    """The calls a stop ended: their tools' names, and for each the event that is set once its
+    answer is written (or its request is over): a call that comes after the stop began adds its
+    event to the list too."""
+
+    names: list[str]
+    answers: list[anyio.Event]
+
 
 INSTRUCTIONS: Final = (
     "MCParr reads a self-hosted media stack: the arrs, download clients, media servers, "
@@ -1096,8 +1110,9 @@ class McpService:
         self.login_locks = LoginLocks()
         # The calls in flight, by the scope that ends each; and whether the process is stopping:
         # then a call in flight is ended and none begins (#491).
-        self._in_flight: dict[anyio.CancelScope, str] = {}
+        self._in_flight: dict[anyio.CancelScope, tuple[str, anyio.Event | None]] = {}
         self._stopping = False
+        self._refusals: list[anyio.Event] = []
         # A token a login gave is held (masked everywhere) from the moment it is kept.
         self.login_locks.sessions.on_new = self._hold_for_log
         self._held_sessions = 0
@@ -1433,15 +1448,18 @@ class McpService:
     def calls_in_flight(self) -> int:
         return len(self._in_flight)
 
-    def interrupt_calls(self) -> list[str]:
+    def interrupt_calls(self) -> Interrupted:
         """The process is stopping: end every call in flight, each with an error result that says
         so, and refuse the calls that follow. Returns the names of the tools cut off, which are
-        MCParr's own, never the arguments (#491)."""
+        MCParr's own, never the arguments (#491), and for each call the event that is set once
+        its answer is written (#552)."""
         self._stopping = True
-        names = sorted(self._in_flight.values())
-        for scope in list(self._in_flight):
+        flights = list(self._in_flight.items())
+        for scope, _ in flights:
             scope.cancel()
-        return names
+        # The list is kept: a call that comes after this adds its own event to it (#552).
+        self._refusals = [e for _, (_, e) in flights if e is not None]
+        return Interrupted(sorted(name for _, (name, _) in flights), self._refusals)
 
     def use(self, runtime: Runtime) -> None:
         """Serve from a reloaded runtime. :meth:`notify_tools_changed` then tells the clients.
@@ -1519,6 +1537,11 @@ class McpService:
         policy = self.runtime.policy
         over_http = isinstance(ctx.request, HTTPConnection)
         highs: dict[str, int] | None = None
+        # The event set once this call's answer has been written, when it came over HTTP: the
+        # request's own, from its scope (#552). Over stdio there is none, and a stop waits for the
+        # requests it has read in stdio_drain instead.
+        answered = ctx.request.scope.get(ANSWERED_KEY) if over_http and ctx.request else None
+        token = _answered.set(answered)
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
@@ -1595,8 +1618,11 @@ class McpService:
                 highs = marker_guard.attempt_apart(
                     "reading the highest numbers", self._new_highs, lambda: {}
                 )
-            with anyio.CancelScope(shield=True):
-                await self._record(entry, highs if over_http else None)
+            try:
+                with anyio.CancelScope(shield=True):
+                    await self._record(entry, highs if over_http else None)
+            finally:
+                _answered.reset(token)
 
     def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
         return allowed_for(spec, self._kinds)
@@ -1652,9 +1678,13 @@ class McpService:
         try:
             # Within the call, the redactor also removes every value MCParr holds, before any text
             # is cut to length.
-            if not self._stopping:
+            if self._stopping:
+                # Refused: its answer is waited for like the answers of the calls that were ended.
+                if (refused := _answered.get()) is not None:
+                    self._refusals.append(refused)
+            else:
                 with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
-                    self._in_flight[deadline] = spec.name
+                    self._in_flight[deadline] = (spec.name, _answered.get())
                     try:
                         with left_out.counting() as left:
                             output = await spec.run(context, parsed)

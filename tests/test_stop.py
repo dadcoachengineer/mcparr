@@ -658,4 +658,4 @@ def test_sigterm_during_a_tool_call_ends_it_with_an_error_the_client_reads(
     [entry] = database.recent_activity()
     assert (entry.tool, entry.outcome, entry.reason) == ("flaresolverr_health", "error", "stopped")
     lines = [r.message for r in database.logs_after(0)]
-    assert any(CUT_LINE in m and "1 tool calls ended: flaresolverr_health" in m for m in lines)
+    assert any(CUT_LINE in m and "1 tool call ended: flaresolverr_health" in m for m in lines)
