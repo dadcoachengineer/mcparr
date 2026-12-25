@@ -757,6 +757,10 @@ test("an instance saved and not yet in force says so, and the next save in force
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
+  // The reason is where the note says it is (#570); see token-unknown.spec.ts.
+  await expect(page.getByText("Saved, but it was not applied right away")).toContainText(
+    "the reason is on Home, under Needs attention",
+  );
   // A Test changes nothing that is in force, so the note stays.
   const again = await edit(page);
   await again.getByRole("button", { name: "Test" }).click();
