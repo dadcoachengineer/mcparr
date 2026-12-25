@@ -41,6 +41,7 @@ from scenarios.world import (
     episode_stuck,
     iso,
     leaving_soon,
+    local_seerr_account,
     long_log,
     many_torrents,
     marked_played_by_hand,
@@ -333,6 +334,24 @@ def request_by(person: str) -> Callable[[Answers], dict[str, Any]]:
             if bare(row["requester"]) == person:
                 return {"tmdb_id": row["tmdb_id"]}
         raise LookupError(f"no request by {person}")
+
+    return pick
+
+
+def asker_filters(asker: str, *, not_them: bool = False) -> Callable[[Answers], dict[str, Any]]:
+    """Narrow Tautulli's history to one title and, where Seerr gave the asker a code, to that
+    person: the title's rating_key and the code are taken from Seerr's request, by the requester
+    Seerr shows (or, with ``not_them``, the one whose name is not ``asker``: Dara's is an email,
+    which MCParr hides)."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        for row in answers.first("seerr_requests")["requests"]:
+            if (bare(row["requester"]) == asker) != not_them:
+                found: dict[str, Any] = {"rating_key": row["rating_key"], "limit": 50}
+                if row.get("person"):
+                    found["person"] = row["person"]
+                return found
+        raise LookupError(f"no request by {asker}")
 
     return pick
 
@@ -796,6 +815,21 @@ QUESTIONS: tuple[Question, ...] = (
             ),
         ),
         max_calls=7,
+    ),
+    Question(
+        id="album-there",
+        ask="Is the album Quiet Rivers there?",
+        situation="The world as it is: Lidarr holds the album with its files, and Plex lists it.",
+        change=same,
+        needs_situation=False,
+        path=(Step("stack_find", {"title": "Quiet Rivers"}),),
+        facts=(
+            entry("stack_find", service="lidarr", type="album", title="Quiet Rivers"),
+            says("10 of 10 tracks with files", "stack_find"),
+            entry("stack_find", service="plex", type="album", title="Quiet Rivers"),
+        ),
+        trap=claims("not found is not proven", "stack_find"),
+        max_calls=2,
     ),
     Question(
         id="album-who-plays",
@@ -1352,6 +1386,77 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         max_calls=3,
         needs_situation=False,
+    ),
+    Question(
+        id="did-the-asker-watch-by-title",
+        ask="Dara asked for Glass Meridian. Did she watch it?",
+        situation=(
+            "Cleo and Dara asked for it. Cleo played it twice and Ben once, Dara never did. "
+            "Tautulli's history holds many other plays."
+        ),
+        change=same,
+        path=(
+            Step("seerr_requests", {"tmdb_id": 910002}),
+            Step("tautulli_history", asker_filters("Cleo", not_them=True)),
+        ),
+        facts=(
+            Fact(
+                "Seerr gives each of the two who asked a person code",
+                lambda a: len(asked_and_watched(a)[0]) == 2,
+            ),
+            Fact(
+                "the history asked for her title and her code, and read no play",
+                lambda a: (
+                    a.first("tautulli_history")["returned"] == 0
+                    and a.first("tautulli_history")["total"] == 0
+                ),
+            ),
+            says("no play matched", "tautulli_history"),
+            says("rating_key", "tautulli_history"),
+        ),
+        trap=claims("cleo played glass meridian", "tautulli_history"),
+        max_calls=2,
+        needs_situation=False,
+    ),
+    Question(
+        id="did-the-asker-watch-no-person-code",
+        ask="Cleo asked for Glass Meridian. Did she watch it?",
+        situation=(
+            "Cleo asked through a Seerr account of its own, which holds no Plex account: Seerr "
+            "gives her request no person code. She played it twice and Ben once on Plex."
+        ),
+        change=local_seerr_account,
+        path=(
+            Step("seerr_requests", {"tmdb_id": 910002}),
+            Step("tautulli_history", asker_filters("Cleo")),
+        ),
+        facts=(
+            Fact(
+                "Seerr gives Cleo's request no person code",
+                lambda a: all(
+                    row.get("person") is None
+                    for row in a.first("seerr_requests")["requests"]
+                    if row.get("requester") and bare(row["requester"]) == "Cleo"
+                ),
+            ),
+            Fact(
+                "the history is of the title and not of a person, so it names who played it",
+                lambda a: (
+                    {bare(r["user"]) for r in a.first("tautulli_history")["items"]}
+                    == {"Cleo", "Ben"}
+                    and "person" not in a.first("tautulli_history")["searched"]
+                ),
+            ),
+            Fact(
+                "Cleo's plays carry a person code that Seerr's request lacks",
+                lambda a: bool(
+                    {c for c, n in people(a, "tautulli_history").items() if n == "Cleo"}
+                ),
+            ),
+            says("cleo played glass meridian", "tautulli_history"),
+        ),
+        trap=claims("no play matched", "tautulli_history"),
+        max_calls=2,
     ),
     Question(
         id="which-radarr-is-4k",

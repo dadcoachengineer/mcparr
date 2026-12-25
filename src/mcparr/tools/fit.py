@@ -95,6 +95,24 @@ def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
     )
 
 
+def _following(original: ToolOutput, arguments: ToolInput, kept: int) -> tuple[int, bool] | None:
+    """How many rows follow the last one a cut leaves, in all and not only on this page, and
+    whether that is only what ``offset`` can reach; None unless the tool says that its ``total``
+    counts the rows ``offset`` counts (:attr:`ToolOutput.counts_offset_rows`), and knows it."""
+    total = getattr(original, "total", None)
+    if not type(original).counts_offset_rows or type(arguments).pages_by != "offset":
+        return None
+    if not isinstance(total, int) or isinstance(total, bool):
+        return None
+    start = getattr(arguments, "offset", 0)
+    if not isinstance(start, int):
+        return None
+    reach = original.reach(arguments)
+    capped = reach is not None and reach < total
+    end = min(total, reach) if reach is not None else total
+    return max(end - start - kept, 0), capped
+
+
 def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
     """What is not shown of ``original`` to make ``shorter``, and what the tool really offers to
     get at it, said in one way for every tool:
@@ -114,6 +132,14 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     said = f"{left} more {what} not shown to keep the answer short enough for a client."
     if original.newest_last:
         said = said.replace(f"{left} more older", f"{left} older")
+    # What follows the page too, where the total says: the page's own rows are only the part of
+    # it that the caller's ``limit`` asked for (#585).
+    following = _following(original, arguments, kept)
+    if following is not None and following[0] > left:
+        more, capped = following
+        said += (
+            f" {more} more can be read with `offset`." if capped else f" {more} more follow in all."
+        )
     arguments_type = type(arguments)
     if arguments_type.pages_by == "offset":
         resume = shorter.resume_offset(arguments)
@@ -157,7 +183,7 @@ def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
     if resume is None:
         return None
     sentence = f"Ask with offset={resume} to read on"
-    return f"{sentence}; the next page may be empty." if output.read_on_unsure() else f"{sentence}."
+    return f"{sentence}; {output.unsure_words()}." if output.read_on_unsure() else f"{sentence}."
 
 
 def fit(

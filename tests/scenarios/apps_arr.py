@@ -669,7 +669,20 @@ def lidarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v1/diskspace": lambda: ok(_disks(world)),
             "/api/v1/rootfolder": lambda: ok(_roots(world, "music")),
             "/api/v1/artist": lambda: ok([artist]),
-            "/api/v1/album": lambda: ok(albums),
+            "/api/v1/album": lambda: ok(
+                [
+                    {
+                        **a,
+                        "foreignAlbumId": ARTIST["mbid"],
+                        "artist": {
+                            "id": artist["id"],
+                            "artistName": ARTIST["name"],
+                            "foreignArtistId": ARTIST["mbid"],
+                        },
+                    }
+                    for a in albums
+                ]
+            ),
         },
     )
 
@@ -700,13 +713,14 @@ def _requests(world: World) -> list[dict[str, Any]]:
     for request in world.requests:
         title = world.title(request.title)
         person = world.person(request.person)
+        local = person.key in world.local_requesters
         user = {
             "id": 1 + world.people.index(person),
             "displayName": person.seerr,
             "email": person.email,
-            "plexUsername": person.plex,
-            "plexId": person.plex_id,
-            "userType": 1,
+            "plexUsername": None if local else person.plex,
+            "plexId": None if local else person.plex_id,
+            "userType": 2 if local else 1,
         }
         out.append(
             {

@@ -61,6 +61,7 @@ from mcparr.kinds.common import (
     message,
     read_rows,
     redacted,
+    searchable,
     text,
     text_keeping,
     unfenced,
@@ -73,7 +74,6 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
-from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import (
@@ -297,6 +297,7 @@ class Container(ToolItem):
 
 
 class Containers(Paged):
+    counts_offset_rows = True
     items_field = "containers"
 
     counts: dict[str, int] = Field(description="Every container, by state")
@@ -820,10 +821,12 @@ class Logs(ToolOutput):
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With contains: how far from the newest line read (0) each line returned "
-        "stood, so that a cut leads on from the right one. Absent without it, when the lines "
-        "follow one another",
+        description="Internal, and never in an answer: with contains, how far from the newest "
+        "line read (0) each line returned stood, so that a cut leads on from the right one",
     )
+    # Dropped from the answer last, so the size check still counts it: it is a few numbers a line
+    # and only with ``contains``, so the cut may be a line short, never too long.
+    hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
         """The newest ``count`` lines: ``next_offset`` leads on from the oldest of them, so that
@@ -842,8 +845,21 @@ class Logs(ToolOutput):
         )
 
     def read_on_unsure(self) -> bool:
-        # Docker gave the lines asked for and no more is known: older ones may not exist.
-        return self.next_offset is not None and self.older_lines_cut == 0
+        # Docker gave the lines asked for and no more is known: the log may end right there. With
+        # contains, older lines may exist and hold no match.
+        if self.next_offset is None:
+            return False
+        return self.older_lines_cut == 0 or self.lines_searched is not None
+
+    def unsure_words(self) -> str:
+        if self.lines_searched is not None:
+            return "the next page may hold no match"
+        # Said so that an empty page is read for what it is: the end, not a fault. It is not
+        # said to be likely, since Docker's answer does not say. With ``since``, the end of the
+        # part since that time, which is not the log's.
+        if self.since is not None:
+            return "an empty page means no more lines since that time"
+        return "an empty page means the log ended"
 
     def text(self) -> str:
         if self.lines_searched is None and self.since is None:
@@ -1052,15 +1068,8 @@ def _blank(line: LogLine) -> bool:
 
 
 def _searchable(line: LogLine) -> str:
-    """The text of ``line`` as an assistant reads it, for a search: the masked text, escapes
-    undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
-    shown = _shown(line).removesuffix(TRUNCATION_MARKER)
-    # A sentinel is what a numbered marker is written as until the call's last step (see
-    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
-    shown = SENTINEL.sub(
-        lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
-    )
-    return shown.casefold()
+    """The text of ``line`` as an assistant reads it, for a search (see :func:`searchable`)."""
+    return searchable(line.text)
 
 
 def _wanted(read: int, kept: int, lines: int) -> int:
