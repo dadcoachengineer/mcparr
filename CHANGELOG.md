@@ -5,8 +5,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- A cut list now says how many rows follow in all, when the total is known, and only what `offset`
-  can reach where the app holds more than MCParr reads.
+- A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
+  counts, and only what `offset` can read where the app holds more than MCParr reads.
 - `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
   Its internal `places` list is left out of the answer.
 - A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row

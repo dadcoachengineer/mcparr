@@ -444,6 +444,7 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     total: int | None  # type: ignore[assignment]  # None: more rows may follow, none counted
@@ -561,6 +562,7 @@ class MissingItem(ToolItem):
 
 
 class Missing(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[MissingItem]

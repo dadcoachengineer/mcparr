@@ -35,6 +35,7 @@ class Row(ToolItem):
 
 class Rows(ToolOutput):
     items_field = "items"
+    counts_offset_rows = True
     total: int | None
     returned: int
     truncated: bool
@@ -60,21 +61,21 @@ def note(output: Rows, kept: int, offset: int = 0) -> str:
 def test_a_cut_says_how_many_follow_in_all_where_the_total_is_known() -> None:
     said = note(rows(100, 885), 37)
     assert said.startswith("63 more items not shown to keep the answer short enough for a client.")
-    assert "In all, 848 follow the last one shown." in said
+    assert "848 more follow in all." in said
 
 
 def test_a_cut_past_the_first_page_counts_from_the_offset() -> None:
-    assert "In all, 828 follow" in note(rows(100, 885), 37, offset=20)
+    assert "828 more follow in all" in note(rows(100, 885), 37, offset=20)
 
 
 def test_a_cut_says_only_what_offset_can_reach_where_the_list_is_longer_than_read() -> None:
     said = note(rows(100, 740, read_rows=500), 37)
-    assert "In all, 463 follow the last one shown that `offset` can reach." in said
+    assert "463 more can be read with `offset`." in said
 
 
 def test_a_cut_of_an_unknown_total_says_no_number_and_a_page_that_is_all_says_none_more() -> None:
-    assert "In all" not in note(rows(100, None), 37)
-    assert "In all" not in note(rows(100, 100), 37)
+    assert "follow in all" not in note(rows(100, None), 37)
+    assert "follow in all" not in note(rows(100, 100), 37)
 
 
 async def test_a_log_whose_page_is_full_says_what_an_empty_page_would_mean() -> None:
@@ -204,3 +205,21 @@ def test_a_search_of_older_lines_that_exist_may_still_find_no_match() -> None:
     assert searching.unsure_words() == "the next page may hold no match"
     plain = dk.Logs.model_construct(next_offset=100, older_lines_cut=5, lines_searched=None)
     assert not plain.read_on_unsure()
+
+
+class Unchecked(Rows):
+    counts_offset_rows = False
+
+
+def test_a_tool_that_has_not_said_its_total_counts_its_offset_rows_says_nothing() -> None:
+    page = Unchecked(total=885, returned=100, truncated=True, items=[Row(name="a")] * 100)
+    said = cut_note(page, page.first(37), Page(), "items")
+    assert "follow in all" not in said
+    assert "can be read with" not in said
+
+
+def test_an_empty_page_since_a_time_means_the_part_since_then_ended() -> None:
+    since = dk.Logs.model_construct(
+        next_offset=100, older_lines_cut=0, lines_searched=None, since="2026-12-24T06:00:00Z"
+    )
+    assert since.unsure_words() == "an empty page means no more lines since that time"

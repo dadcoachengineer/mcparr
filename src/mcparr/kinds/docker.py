@@ -297,6 +297,7 @@ class Container(ToolItem):
 
 
 class Containers(Paged):
+    counts_offset_rows = True
     items_field = "containers"
 
     counts: dict[str, int] = Field(description="Every container, by state")
@@ -823,6 +824,8 @@ class Logs(ToolOutput):
         description="Internal, and never in an answer: with contains, how far from the newest "
         "line read (0) each line returned stood, so that a cut leads on from the right one",
     )
+    # Dropped from the answer last, so the size check still counts it: it is a few numbers a line
+    # and only with ``contains``, so the cut may be a line short, never too long.
     hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
@@ -852,7 +855,10 @@ class Logs(ToolOutput):
         if self.lines_searched is not None:
             return "the next page may hold no match"
         # Said so that an empty page is read for what it is: the end, not a fault. It is not
-        # said to be likely, since Docker's answer does not say.
+        # said to be likely, since Docker's answer does not say. With ``since``, the end of the
+        # part since that time, which is not the log's.
+        if self.since is not None:
+            return "an empty page means no more lines since that time"
         return "an empty page means the log ended"
 
     def text(self) -> str:

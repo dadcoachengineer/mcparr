@@ -183,6 +183,12 @@ class ToolOutput(BaseModel):
         """What the sentence that says how to read on adds where :meth:`read_on_unsure`."""
         return "the next page may be empty"
 
+    counts_offset_rows: ClassVar[bool] = False
+    """True where this result's ``total`` counts the same rows as ``offset`` does, for the whole
+    list with the filter that is set. Only then may a cut say how many rows follow in all
+    (#585). A tool that has not been checked says nothing: a log's ``total`` counts the stops
+    found in one call, and its ``offset`` counts log entries."""
+
     hidden_fields: ClassVar[tuple[str, ...]] = ()
     """Fields that a result keeps for MCParr's own use while it is read and cut, and that the
     answer leaves out: the server removes them last, from the text and the structured part."""

@@ -97,10 +97,10 @@ def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
 
 def _following(original: ToolOutput, arguments: ToolInput, kept: int) -> tuple[int, bool] | None:
     """How many rows follow the last one a cut leaves, in all and not only on this page, and
-    whether that is only what ``offset`` can reach; None where the list's total is not known (an
-    unknown is not said) or the tool does not page by offset."""
+    whether that is only what ``offset`` can reach; None unless the tool says that its ``total``
+    counts the rows ``offset`` counts (:attr:`ToolOutput.counts_offset_rows`), and knows it."""
     total = getattr(original, "total", None)
-    if type(arguments).pages_by != "offset" or original.newest_last:
+    if not type(original).counts_offset_rows or type(arguments).pages_by != "offset":
         return None
     if not isinstance(total, int) or isinstance(total, bool):
         return None
@@ -137,8 +137,8 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     following = _following(original, arguments, kept)
     if following is not None and following[0] > left:
         more, capped = following
-        said += f" In all, {more} follow the last one shown" + (
-            " that `offset` can reach." if capped else "."
+        said += (
+            f" {more} more can be read with `offset`." if capped else f" {more} more follow in all."
         )
     arguments_type = type(arguments)
     if arguments_type.pages_by == "offset":

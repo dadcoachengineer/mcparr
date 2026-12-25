@@ -704,6 +704,7 @@ class Queue(ToolOutput):
     """A page of SABnzbd's queue: ``total`` is the number of jobs the filter matches. ``note``
     says why every name is hidden, when the answer holds more than one call can mask."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -975,6 +976,7 @@ class History(ToolOutput):
     """A page of SABnzbd's history, newest first, jobs still in post-processing first of all.
     ``total`` is the number of jobs the filter matches, post-processing included."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str

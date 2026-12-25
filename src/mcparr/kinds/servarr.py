@@ -408,6 +408,7 @@ class ReadQueue(Paged):
     only those, and the rest is asked for with the app's own filter (the queue's ``note`` says
     which)."""
 
+    counts_offset_rows = True
     read_rows: int | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
