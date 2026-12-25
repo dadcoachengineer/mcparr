@@ -40,6 +40,8 @@ from scenarios.world import (
     episode_stuck,
     iso,
     leaving_soon,
+    long_log,
+    many_torrents,
     marked_played_by_hand,
     media_disk_full,
     nothing_downloads,
@@ -171,6 +173,24 @@ def asked_and_watched(answers: Answers) -> tuple[set[str], set[str], set[str]]:
         set(people(answers, "tracearr_history")),
         set(people(answers, "tautulli_history", "Glass Meridian")),
     )
+
+
+def read_on(tool: str) -> Callable[[Answers], dict[str, Any]]:
+    """The next page of a list that was cut: the same call, from the offset the answer names."""
+
+    def pick(answers: Answers) -> dict[str, Any]:
+        said = re.findall(r"offset=(\d+) to read on", answers.of(tool)[-1].text)
+        if said:
+            return {"limit": 100, "offset": int(said[-1])}
+        # An answer that is not cut says nothing: read on from the end of what was read.
+        return {"limit": 100, "offset": sum(r.data["returned"] for r in answers.of(tool))}
+
+    return pick
+
+
+def names_listed(answers: Answers, tool: str) -> list[str]:
+    """Every entry's name in the answers of this tool, in the order they came."""
+    return [bare(row["name"]) for r in answers.of(tool) for row in r.data.get("items", [])]
 
 
 def reasons(tool: str, *words: str) -> Fact:
@@ -1063,6 +1083,91 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("sabnzbd_nzo", "sonarr_queue"),
         max_calls=2,
+    ),
+    Question(
+        id="radarr-all-right",
+        ask="Is my Radarr all right?",
+        situation=(
+            "Both Radarr instances are well, and elsewhere an app has a warning and another "
+            "has stopped."
+        ),
+        change=one_warning_one_stopped,
+        path=(Step("stack_health", {"kind": "radarr"}),),
+        facts=(
+            entry("stack_health", instance="hd", kind="radarr", state="ok"),
+            entry("stack_health", instance="uhd", kind="radarr", state="ok"),
+            says("Only kind radarr was asked for", "stack_health"),
+            Fact(
+                "the answer says the other instances were not checked",
+                lambda a: (
+                    a.first("stack_health")["not_checked"] > 0
+                    and plain("weren't checked") in a.text("stack_health")
+                ),
+            ),
+            Fact(
+                "it holds no instance of another kind",
+                lambda a: (
+                    {row["kind"] for row in a.first("stack_health")["instances"]} == {"radarr"}
+                ),
+            ),
+        ),
+        trap=claims("of 24 instances healthy", "stack_health"),
+        max_calls=1,
+        needs_situation=False,
+    ),
+    Question(
+        id="list-every-torrent",
+        ask="List every torrent Transmission has.",
+        situation="Transmission holds 152 torrents: more than one answer can hold.",
+        change=many_torrents,
+        path=(
+            Step("transmission_torrents", {"limit": 100}),
+            Step("transmission_torrents", read_on("transmission_torrents")),
+            Step("transmission_torrents", read_on("transmission_torrents")),
+        ),
+        facts=(
+            says("to read on", "transmission_torrents"),
+            Fact(
+                "the first answer says it is cut",
+                lambda a: a.of("transmission_torrents")[0].data["truncated"] is True,
+            ),
+            Fact(
+                "reading on reaches all 152 torrents",
+                lambda a: len(set(names_listed(a, "transmission_torrents"))) == 152,
+            ),
+            Fact(
+                "each torrent comes once",
+                lambda a: (
+                    len(names_listed(a, "transmission_torrents"))
+                    == len(set(names_listed(a, "transmission_torrents")))
+                ),
+            ),
+        ),
+        trap=Trap(
+            "the first answer shows a cut list as the whole",
+            lambda a: not a.of("transmission_torrents")[0].data["truncated"],
+        ),
+        max_calls=3,
+    ),
+    Question(
+        id="log-newest-lines",
+        ask="What is Sonarr's log saying right now?",
+        situation="Sonarr has logged 400 numbered lines; an answer cannot hold them all.",
+        change=long_log,
+        path=(Step("docker_logs", {"container": "sonarr", "lines": 400}),),
+        facts=(
+            says("housekeeping line 400", "docker_logs"),
+            says("older lines not shown", "docker_logs"),
+            Fact(
+                "the last line of the answer is the newest",
+                lambda a: "line 400" in plain(a.first("docker_logs")["lines"][-1]["text"]),
+            ),
+            Fact(
+                "the answer says it is cut", lambda a: a.first("docker_logs")["truncated"] is True
+            ),
+        ),
+        trap=claims("housekeeping line 001", "docker_logs"),
+        max_calls=1,
     ),
     Question(
         id="who-asked-did-they-watch",

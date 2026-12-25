@@ -912,6 +912,35 @@ def in_trouble(**changes: str) -> Callable[[World], World]:
     return setup
 
 
+def many_torrents(world: World) -> World:
+    """Transmission holds 150 torrents: more than one answer can hold."""
+    more = tuple(
+        Download(
+            f"Shelf.Item.{n:03d}.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+            "",
+            "transmission",
+            "seeding",
+            1.0,
+            4.0,
+            "movies",
+            ago(days=n % 40 + 1),
+            f"{n + 4096:040x}",
+        )
+        for n in range(1, 151)
+    )
+    return replace(world, downloads=(*world.downloads, *more))
+
+
+def long_log(world: World) -> World:
+    """Sonarr's container has logged 400 lines, numbered, oldest first."""
+    lines = tuple(
+        (ago(minutes=400 - n), f"[Info] Housekeeping line {n:03d} " + "x" * 150)
+        for n in range(1, 401)
+    )
+    containers = tuple(replace(c, log=lines) if c.name == "sonarr" else c for c in world.containers)
+    return replace(world, containers=containers)
+
+
 def nothing_downloads(world: World) -> World:
     """SABnzbd has no news server switched on, NZBGet is paused for a time, a torrent is stalled
     in qBittorrent, and the same one in Deluge, which cannot tell."""

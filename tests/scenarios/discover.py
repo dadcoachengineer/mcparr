@@ -149,7 +149,9 @@ def _per_instance(spec: ToolSpec) -> list[tuple[str, dict[str, Any]]]:
     has_instance = "instance" in spec.input_schema.get("properties", {})
     limit = spec.input_schema.get("properties", {}).get("limit", {}).get("maximum")
     extra: dict[str, Any] = {} if limit is None else {"limit": limit}
-    if not has_instance:
+    if (
+        not has_instance or spec.service == "stack"
+    ):  # stack_health narrows to one; it is asked whole
         return [(spec.name, extra)]
     names = [a.instance for a in ALL_APPS.values() if a.kind == spec.service]
     return [(spec.name, {"instance": n, **extra}) for n in names]

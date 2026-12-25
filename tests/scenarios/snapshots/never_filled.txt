@@ -174,6 +174,9 @@ stack_health.detail
 stack_health.incomplete
 stack_health.items
 stack_health.messages
+stack_health.not_shown_well
+stack_health.not_shown_with_problem
+stack_health.only
 stack_health.reported
 tautulli_activity.channel
 tautulli_activity.channel_call_sign

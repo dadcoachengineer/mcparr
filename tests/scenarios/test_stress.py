@@ -186,7 +186,8 @@ def worth_pushing(spec: ToolSpec, name: str) -> Collection[str]:
     everything = odd_values(properties(spec)[name])
     if name not in SHARED:
         return everything.keys()
-    first = min((t.name for t in KINDS[spec.service].tools), default=spec.name)
+    kind = KINDS.get(spec.service)  # the stack tools belong to no kind: each is the first
+    first = min((t.name for t in kind.tools), default=spec.name) if kind else spec.name
     return everything.keys() if spec.name == first else SHORT
 
 

@@ -47,6 +47,10 @@ What is in it:
 - The question `release-to-converted-file` follows one film (Copper Tide, `traced_title`) from
   Radarr's grab through autobrr, qBittorrent and Radarr's import (`.mp4`) to Tdarr's file (`.mkv`)
   and the job that converted it.
+- Answers that fit (#545): the questions `radarr-all-right` (`stack_health` for one kind says it
+  checked only that kind and how many others it did not), `list-every-torrent` (a list of 152 is
+  cut, the answer names the offset to read on, and following it gives each torrent once) and
+  `log-newest-lines` (a cut log drops its oldest lines, never its newest).
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.

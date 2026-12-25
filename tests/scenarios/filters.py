@@ -184,6 +184,7 @@ FILTERS: tuple[Filter, ...] = (
     Filter("nzbget_queue", "download", world=nzbget_for_both),
     Filter("sabnzbd_queue", "download", world=usenet_for_both),
     Filter("sabnzbd_queue", "category", world=usenet_for_both),
+    Filter("stack_health", "kind"),
     Filter("seerr_requests", "tmdb_id"),
     Filter("seerr_requests", "media_type", holds="type", values=("movie", "tv")),
     Filter(
