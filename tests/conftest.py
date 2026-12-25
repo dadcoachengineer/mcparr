@@ -28,9 +28,9 @@ def _download_key() -> Iterator[None]:
     installation key a call has, so it derives download codes as a call does."""
     from kind_harness import TEST_SECRET
 
-    from mcparr import download_code
+    from mcparr import download_code, person_code
 
-    with download_code.deriving(TEST_SECRET):
+    with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
         yield
 
 
@@ -66,3 +66,12 @@ def _logging_restored() -> Iterator[None]:
     for handler in [h for h in root.handlers if type(h).__module__.startswith("mcparr.")]:
         root.removeHandler(handler)
         handler.close()
+
+
+@pytest.fixture
+def still_clocks() -> Iterator[float]:
+    """Every kind's clock stands still: for a test that asks twice and compares the answers."""
+    from still_clocks import still
+
+    with still() as stamp:
+        yield stamp

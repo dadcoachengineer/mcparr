@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mcparr import __version__
+from mcparr import __version__, reasons
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
@@ -59,11 +59,13 @@ from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
 from mcparr.masking_audit import MaskingLog
 from mcparr.masking_policy import KindMasking, Resolved, capabilities, resolve
+from mcparr.outbound.client import ServiceError
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
+from mcparr.tools.registry import ToolContext, ToolError
 from mcparr.web import apps as apps_page
-from mcparr.web import auth
+from mcparr.web import auth, media_containers
 from mcparr.web import home as home_page
 from mcparr.web import instances as inst
 from mcparr.web import logging_settings as logging_page
@@ -171,6 +173,9 @@ class WebState:
     # The kept state of each instance, shared by Home and Instances (#460, #462). None where this
     # process has no MCP service to probe through: the route then says so.
     states: StateBoard | None = field(default=None, repr=False)
+    # The MCP service's context for the tool that lists an option's names (#503), by tool. None
+    # where this process has no MCP service.
+    choices: Callable[[str], ToolContext] | None = field(default=None, repr=False)
 
 
 APPLY_SECONDS: Final = 8.0
@@ -466,6 +471,15 @@ async def _logs(request: Request, state: WebState) -> Response:
     )
 
 
+def _labels(state: WebState) -> dict[str, str]:
+    """The friendly names of the instances the configuration has now (#468); none where it cannot
+    be read."""
+    try:
+        return inst.instance_labels(_workspace(state).config)
+    except inst.InstanceError:
+        return {}
+
+
 async def _activity(request: Request, state: WebState) -> Response:
     filters: dict[str, str] = {}
     for name in ACTIVITY_FILTERS:
@@ -499,6 +513,7 @@ async def _activity(request: Request, state: WebState) -> Response:
             ],
             "next_before": records[-1].id if len(records) == limit else None,
             "values": state.db.activity_values(),
+            "labels": _labels(state),
         }
     )
 
@@ -1086,7 +1101,9 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        change = inst.plan_save(ws, inst.parse_draft(body["instance"]), previous)
+        draft = inst.parse_draft(body["instance"])
+        inst.refuse_secret_name(draft)
+        change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:
@@ -1148,6 +1165,41 @@ async def _confirm_instance(request: Request, state: WebState) -> Response:
         return _instance_error(error)
     _log.info("the address of instance %s was confirmed for its credentials", name)
     return JSONResponse({"instance": inst.instance_view(instance, ws.credentials, state.db)})
+
+
+async def _instance_choices(request: Request, state: WebState) -> Response:
+    """The names an option of a saved instance can be chosen from, read from the app now (#503).
+    Where they cannot be read the answer says why and holds no names: the page then lets them be
+    typed. Counted with the Tests, since it sends a request to the app."""
+    name = request.path_params["name"]
+    option = request.path_params["option"]
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    instance = next((i for i in ws.config.instances if i.name == name), None)
+    kind = state.kinds.get(instance.kind) if instance is not None else None
+    if instance is None or kind is None or option not in kind.choices:
+        return _error(404, "not found")
+    if state.choices is None:
+        return JSONResponse({"names": None, "reason": reasons.INTERNAL, "error": "not available"})
+    _take_test_slot(request, state)
+    try:
+        context = state.choices(kind.choices[option].tool)
+        found = await inst.read_choices(context, kind, name, option)
+    except (ToolError, ServiceError) as error:
+        _log.info("the names for %s of instance %s could not be read: %s", option, name, error)
+        return JSONResponse(
+            {
+                "names": None,
+                "reason": reasons.of(error),
+                "error": without_held(mask_for_log(str(error))),
+            }
+        )
+    finally:
+        state.test_slots.release()
+    items = media_containers.grouped(found)
+    return JSONResponse({"names": [str(i["name"]) for i in items], "items": items})
 
 
 async def _test_instance(request: Request, state: WebState) -> Response:
@@ -1263,6 +1315,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/instances/test", _test_instance, ["POST"]),
             route("/instances/{name}", _replace_instance, ["PUT"]),
             route("/instances/{name}/confirm", _confirm_instance, ["POST"]),
+            route("/instances/{name}/choices/{option}", _instance_choices, ["GET"]),
             route("/instances/{name}", _delete_instance, ["DELETE"]),
             Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
             Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),

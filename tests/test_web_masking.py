@@ -270,23 +270,23 @@ async def test_a_long_or_odd_service_name_is_not_repeated_in_the_refusal(site: S
 async def test_too_many_entries_the_page_does_not_know_refuse_the_save_and_say_why(
     site: Site,
 ) -> None:
-    """8 entries of kinds the page does not know, plus the one it must write, are over the 8 a
+    """9 entries of kinds the page does not know, plus the one it must write, are over the 9 a
     service may have: the save is refused, the file and the log stay as they were, and the person
     is told what to take out."""
-    strangers = {f"tattoo{n}": "mask" for n in range(8)}
+    strangers = {f"tattoo{n}": "mask" for n in range(9)}
     write(site, {"masking": {"services": {"qbittorrent": strangers}}})
     before = (site.data_dir / CONFIG_FILE).read_bytes()
     async with site.client() as c:
         body = await view(c)
-        assert sum(p["code"] == "unknown" for p in body["problems"]) == 8
+        assert sum(p["code"] == "unknown" for p in body["problems"]) == 9
         response = await put(c, {"qbittorrent": {"address": "show"}})
         message = response.json()["error"]
     assert response.status_code == 400
     assert "qBittorrent" in message
-    assert "8 entries" in message
+    assert "9 entries" in message
     assert "does not know" in message
     assert "Take them out of config.yaml" in message
-    assert not any(word in message for word in ("tattoo0", "tattoo7"))
+    assert not any(word in message for word in ("tattoo0", "tattoo8"))
     assert (site.data_dir / CONFIG_FILE).read_bytes() == before
     assert rows(site) == []
 

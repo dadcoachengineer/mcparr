@@ -149,6 +149,7 @@ class Category(StrEnum):
     FILE_PATH = "file_path"
     TRACKER_NAME = "tracker_name"
     DISPLAY_NAME = "display_name"
+    DEVICE_NAME = "device_name"
 
 
 # The categories no policy can show (R4).
@@ -1522,6 +1523,31 @@ def _same_marks(held: HeldSecrets, line: str, marks: str) -> bool:
     return held.scrub(line, HELD_MARK, note=False) == marks
 
 
+def _net(line: str, masked: str, outputs: tuple[str, ...]) -> str | None:
+    """:func:`_as_much_as_redact`, and where the last step over its answer still shows what the
+    redactor's answer with the step hides, that answer is one more output to hide (#550). The step
+    finds a secret by its name, and a value the masker hid whole can take the name of the next
+    with it (``sid=user:pw@host,apikey: K``), so it has nothing to find in what the masker gives.
+    Only where it shows more: else the outputs, and the markers they write, stay as they are."""
+    answer = _as_much_as_redact(line, masked, outputs)
+    if answer is None:
+        return None
+    full = stepped(outputs[0])
+    if full in outputs or full == line:
+        return answer
+    # What is shown after the step is what counts: a place that the redactor's answer hides in
+    # every way it can be laid, and the masker's shows in one, is one the net must hide.
+    after, text = stepped(answer), strip_invisible(line)
+    hides = _laid(text, full, certain=True)
+    held_back = _laid(text, after, certain=True)
+    if hides is None or held_back is None:
+        return REDACTED
+    if not _not_in(_union((s, e) for s, e, _ in hides), _union((s, e) for s, e, _ in held_back)):
+        return answer
+    # Where the step's answer cannot be laid over the line, the line is hidden whole.
+    return _as_much_as_redact(line, answer, (full,)) or REDACTED
+
+
 def _mask_spans(
     line: str, spans: list[Span], held: HeldSecrets | None, found: list[bool] | None = None
 ) -> str | None:
@@ -1533,7 +1559,7 @@ def _mask_spans(
     if found is not None and (spans or weaker):
         found.append(True)
     masked = _by_words(line, outputs) if weaker else outputs[0]
-    if masked is not None and spans:
+    if masked is not None and (spans or weaker):
         if not weaker:
             # Nothing falls back: the redactor's output on the line by itself, and no other, laid
             # over the line. White space a pass writes beside a marker (after a header's colon:
@@ -1542,16 +1568,18 @@ def _mask_spans(
             # not, its shape passes would run on the very text they just ran on and give the same
             # output, which is ``masked``: they are not run again.
             if held is None or not _same_marks(held, line, marks):
-                masked = _as_much_as_redact(line, masked, (redact(line),))
+                masked = _net(line, masked, (redact(line),))
         else:
             # The passes ran on a line with its values marked, and fell back: the redactor, its
             # older output and the passes alone are run on the line too.
             raw = redact_strict_outputs(line)[0]
             if held is None or not held.values:
-                outputs = raw  # nothing is held: the redactor's output is the passes'
+                # Nothing is held, and the redactor's answer is still its own: where the passes
+                # fall back it can hide what none of their outcomes does (#550).
+                outputs = (redact(line), *raw)
             else:
                 outputs = (redact(line), redact_as_before(line), *raw)
-            masked = _as_much_as_redact(line, masked, outputs)
+            masked = _net(line, masked, outputs)
     if masked is not None and held is not None:
         held.note_values(span.watched for span in spans if span.watched)
     return masked

@@ -24,7 +24,14 @@ from typing import Final
 
 from mcparr.safety.redact import HeldSecrets, _masked
 
-__all__ = ["own_split", "scrub_keeping_own", "without_own_user_names"]
+__all__ = ["own_split", "quoted_name", "scrub_keeping_own", "without_own_user_names"]
+
+
+def quoted_name(name: str) -> str:
+    """``name`` for a line that puts it in quotes (``qbt ("Kids' shows"): ok``): a backslash and a
+    quote are escaped, so a name with quotes or brackets cannot end the quotes early (#468)."""
+    return name.replace("\\", "\\\\").replace('"', '\\"')
+
 
 _FENCE: Final = re.compile(r"<<untrusted:.*?(?:<</>>|\Z)", re.DOTALL)
 _WORD: Final = re.compile(r"[A-Za-z0-9_.\-]+")

@@ -29,8 +29,10 @@ plexapi takes a missing ``live`` as false, which MCParr does not: a missing fiel
 Plex's description names no channel on a session, so none is returned.
 
 Never returned: file and folder paths (``Part.file``, ``Location.path``), players' addresses
-(``address``, ``remotePublicAddress``), machine ids and device names, user ids and avatars, and the
+(``address``, ``remotePublicAddress``), machine ids, user ids and avatars, and the
 plex.tv account name. A user is named by their display name only.
+A player's ``title``, the name of the device, is returned as ``device`` and is hidden unless the
+Device names setting shows it.
 
 Whether an item is matched is read from its GUID's scheme (``plex://`` and a legacy
 ``com.plexapp.agents.<agent>://`` matched; ``local://`` and ``com.plexapp.agents.none://`` not).
@@ -48,6 +50,7 @@ from typing import Annotated, Any, Final, Literal
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
+from mcparr import person_code
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -60,6 +63,7 @@ from mcparr.kinds.common import (
     as_dict,
     as_list,
     choose_instance,
+    device_text,
     flag,
     fold,
     get_json,
@@ -290,7 +294,7 @@ class Libraries(ToolOutput):
     more_libraries: bool
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.libraries)} libraries"]
+        lines = [f"{KIND} {self.instance}: {len(self.whole().libraries)} libraries"]
         lines.extend(
             f"{lib.section_id}: {lib.title or '?'} ({lib.type or '?'}, {lib.agent or '?'})"
             for lib in self.libraries
@@ -395,6 +399,7 @@ async def find_titles(
 
 
 class RecentInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int | None = Field(
         default=None, ge=1, le=999_999, description="Only this library (from plex_libraries)"
     )
@@ -571,6 +576,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
 
 
 class CollectionsInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int = Field(ge=1, le=999_999, description="The library (from plex_libraries)")
 
 
@@ -711,12 +717,14 @@ async def collection(context: ToolContext, arguments: CollectionInput) -> Collec
 
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     item: Item
     state: str | None = Field(description="playing, paused or buffering")
     progress_percent: float | None
     transcoding: bool = Field(description="True if Plex is transcoding it")
     product: str | None = Field(description="The Plex app playing it")
     platform: str | None
+    device: str | None = Field(description="The device's name, hidden unless Masking shows it")
     location: str | None = Field(description="lan or wan")
     bandwidth_kbps: int | None
     live: bool | None = Field(
@@ -761,6 +769,7 @@ def _session(meta: Mapping[str, Any]) -> Session:
     live = marked(meta.get("live"))
     return Session(
         user=text(KIND, "session.user", _one(meta.get("User")).get("title"), max_length=100),
+        person=person_code.code("plex", _one(meta.get("User")).get("id")),
         item=_item(meta),
         state=word(player.get("state"), max_length=20),
         # A live stream has no place in a file: its offset and duration say nothing.
@@ -768,6 +777,7 @@ def _session(meta: Mapping[str, Any]) -> Session:
         transcoding=bool(_one(meta.get("TranscodeSession"))),
         product=text(KIND, "session.product", player.get("product"), max_length=100),
         platform=text(KIND, "session.platform", player.get("platform"), max_length=100),
+        device=device_text(KIND, "session.device", player.get("title"), max_length=100),
         location=word(session.get("location"), max_length=10),
         bandwidth_kbps=_id(session.get("bandwidth")),
         live=live,
@@ -844,9 +854,13 @@ TOOLS: Final = (
         description=(
             "What Plex is playing now: for each session the user's display name, the item, its "
             "state and progress, whether it is transcoded, the app, lan or wan, and whether it is "
-            "live TV (null if Plex does not say), with a count of live sessions. No addresses, "
-            "device names or user ids. Needs the server owner's token. For the live TV side, pair "
-            "it with threadfin_status."
+            "live TV (null if Plex does not say), with a count of live sessions. No addresses "
+            "or user ids; a device's name is hidden unless Masking shows it. Needs the server "
+            "owner's token. For the live TV side, pair it with threadfin_status. "
+            + person_code.SENTENCE
+            + " The server's owner has none here (Plex calls "
+            "the owner 1): the owner's requests in Seerr match Tautulli's and Tracearr's plays by "
+            "code, not this tool's sessions."
         ),
         service=KIND,
         input_model=InstanceInput,
@@ -884,7 +898,13 @@ TOOLS: Final = (
 
 PLEX: Final = ServiceKind(
     values=frozenset(
-        {ValueKind.ADDRESS, ValueKind.EMAIL, ValueKind.USER_NAME, ValueKind.DISPLAY_NAME}
+        {
+            ValueKind.ADDRESS,
+            ValueKind.EMAIL,
+            ValueKind.USER_NAME,
+            ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
+        }
     ),
     schema=SCHEMA,
     request_list=REQUESTS,

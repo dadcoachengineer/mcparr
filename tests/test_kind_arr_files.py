@@ -309,7 +309,7 @@ async def test_an_answer_of_other_seasons_or_series_is_not_taken_for_this_one() 
 
 
 async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() -> None:
-    from mcparr.service import MAX_RESULT_BYTES
+    from mcparr.service import MAX_RESULT_BYTES, _answer_size
 
     long_name = ("é" * 120 + "\u2603") * 2 + ".mkv"
     many = [
@@ -333,7 +333,7 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
     assert 0 < page["returned"] < 100
     assert page["truncated"]
     assert page["next_offset"] == page["returned"]
-    assert len(json.dumps(output.model_dump(mode="json"))) < MAX_RESULT_BYTES
+    assert _answer_size(output, output.model_dump(mode="json"), None) < MAX_RESULT_BYTES
 
     plain = [episode(n) for n in range(1, 1001)]
     output, _ = await call(
@@ -346,7 +346,10 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
     assert (dump["total"], dump["returned"], dump["next_offset"]) == (1000, 50, 50)
 
 
-async def test_the_next_offset_is_never_past_what_offset_takes() -> None:
+async def test_the_next_offset_is_never_past_what_offset_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sn, "EPISODE_BUDGET", 10**9)  # what is tested is the offset, not the size
     many = [episode(n) for n in range(1, 10_201)]
     answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many}
 

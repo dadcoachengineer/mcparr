@@ -709,3 +709,94 @@ button.copy {
 .concerns tr.setup-row code {
   white-space: nowrap;
 }
+
+/* An instance's friendly name first, the app and the id small and gray beside it, below it where
+   the room is short (#468). */
+.iname-friendly {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.iname-main,
+.iname-sub {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.iname-sub {
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 400;
+}
+
+/* An option chosen from a list of names, each a checkbox (#503). */
+.name-choices {
+  min-width: 0;
+}
+
+.name-choices .hint {
+  margin: 4px 0;
+}
+
+.name-choices-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 0;
+}
+
+.form label.name-choices-search,
+.form label.name-choices-typed {
+  margin: 8px 0;
+}
+
+.name-choices-list {
+  max-height: 16rem;
+  margin: 8px 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.name-choices-list li {
+  padding: 2px 0;
+}
+
+.name-choices-list label.checkbox {
+  padding-left: 0;
+}
+
+.name-choices .choice-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.name-choices-json {
+  display: block;
+  margin-top: 8px;
+}
+
+.name-choices-group {
+  margin: 12px 0 0;
+}
+
+.name-choices-group h4 {
+  display: inline;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.name-choices-group summary {
+  cursor: pointer;
+}
+
+.choice-stopped {
+  color: var(--muted, #6b7280);
+  font-size: 0.8rem;
+}

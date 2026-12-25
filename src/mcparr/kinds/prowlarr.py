@@ -35,6 +35,7 @@ from mcparr.kinds.common import (
     flag,
     get_json,
     number,
+    read_rows,
     records,
     text,
     when,
@@ -104,7 +105,7 @@ class Indexers(Paged):
     items: list[Indexer]
 
     def text(self) -> str:
-        failing = sum(1 for i in self.items if i.most_recent_failure)
+        failing = sum(1 for i in self.whole().items if i.most_recent_failure)
         lines = [f"{KIND} {self.instance}: {self.total} indexers, {failing} with failures"]
         for i in self.items:
             state = "enabled" if i.enabled else "disabled"
@@ -118,7 +119,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        listed = as_list(await get_json(client, "indexers"), KIND, instance)
+        listed = read_rows(await get_json(client, "indexers"), KIND, instance, "id")
         failures = as_list(await get_json(client, "indexer_status"), KIND, instance)
     finally:
         await client.aclose()
@@ -126,7 +127,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
     for entry in failures:
         if isinstance(entry, dict) and (indexer_id := whole(entry.get("indexerId"))) is not None:
             state[indexer_id] = entry
-    items = [i for i in listed if isinstance(i, dict)]
+    items = listed
     declare(ValueKind.TRACKER_NAME, (i.get("name") for i in items))
     projected = []
     for item in items[: arguments.limit]:
@@ -171,6 +172,7 @@ _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
 
 
 class HistoryInput(PagedInput):
+    narrows = ("event",)
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
 
 

@@ -138,11 +138,61 @@ The Instances page edits `config.yaml` and the credential file for you.
   (or *Reads files* for an app that has none), its state in words and its version. The states are
   those of Home, from the same kept answer, so opening the page sends no request of its own. From 12
   instances on there is a search box.
-- **A name** has 1 to 32 characters: lowercase letters, digits and hyphens, starting and ending with
-  a letter or a digit. The form says so under the field. A name that doesn't fit is refused in those
+- **An id** is what the form calls an instance's name, `name` in `config.yaml` and in the docs and
+  errors: both are the same. It is what an assistant uses to name the instance. It has 1 to 32
+  characters: lowercase letters, digits and hyphens, starting and ending with a letter or a digit.
+  The form says so under the field. A name that doesn't fit is refused in those
   words (not as a pattern), the field is marked, and the nearest allowed name (`Radarr 4K` gives
   `radarr-4k`) is offered to take or leave. The words and the suggestion come from the server.
+- **A friendly name** (#468) is optional: what you call the instance (`Radarr UHD`), the first field
+  of the form. It may hold letters of any language, spaces and common signs, 1 to 60 characters on
+  one line, and the form says so under the field. Where there is one, every page shows it first, in
+  the page's own color, with the app and the id in gray beside it (`Radarr · movies-uhd`), below it
+  where the room is short (Home, the cards, Activity and its Instance filter, the attention list,
+  and the health messages MCParr writes, which give it with the id in brackets); where there is
+  none, the id alone, as before. Typing it in a new instance offers a name from it (`Radarr UHD`
+  gives `radarr-uhd`) until you type an id yourself. Two instances can't share a friendly name, and
+  one can't be another instance's name. Names that look alike count as the same: another case, full
+  width letters, extra spaces. It is shown as text, never as markup, and has no `<` or `>`, so it
+  cannot hold the marks of a fence in an assistant's answer. It has no invisible character either,
+  except the joiner inside an emoji such as a family. It is not fenced, since it is the operator's
+  text and not an app's.
+  A stored password or key can't be saved in it, in any case or encoding the pages would hide (an
+  HTML reference, a JSON escape, `%2d`): the form refuses it at the field, with the words "This name
+  contains a stored password or key, so it would be hidden everywhere", and doesn't repeat it or say
+  whose it is. A stored user name or an address is no reason to refuse. In a `config.yaml` edited
+  by hand, the pages show such a name hidden, and the form leaves the field empty with a sentence. A held user name that is
+  the whole friendly name stays readable, as an instance's name does, and one inside a longer
+  friendly name is hidden. Changing it changes nothing else: not the credential, the confirmed
+  address, a setting or an old Activity entry. An assistant sees it too: `stack_health` gives each
+  instance's name and friendly name, and the answer that asks which instance to read lists both (a
+  quote or backslash in the name is escaped there), but a tool takes the id only. In `config.yaml`
+  it is `friendly_name:` on the instance.
 
+- **A list of names an app can give is chosen with checkboxes** (#503). For a Docker instance, the
+  containers whose logs `docker_logs` may read (`log_containers`) are listed by name, each with a
+  checkbox. All containers on the Docker host are listed, not only media services, and the text at
+  the top says so. The names come from Docker with the request `docker_containers` already sends,
+  so the socket proxy needs no new permission. Nothing is checked in advance, in no group, and
+  there is no "select all", since a log can hold more than its owner expects. They are in three
+  groups, each with its count: **Checked**, **Media services** and **Other containers**, and a
+  group with no entries doesn't show. A media service is a container that runs an app MCParr knows.
+  The server decides from the container's image first, then its Compose service, then its name,
+  using the names of MCParr's own apps (and the image names a few of them declare, such as Plex's
+  `pms-docker`, or the `arch-` and `vpn` of builds named `arch-radarr` or `radarrvpn`), so a new
+  app joins by itself. Only whole names count, so `sonarr-exporter` or
+  `my-plexiglass` is an other container: where it's in doubt, it's an other container, and nothing
+  is lost, since it's listed all the same. The image is used and not shown. More than ten other
+  containers are folded, with their count, and open when a search finds some in them. The search
+  goes over every group, and the checked ones always show. A container that isn't running has a
+  small gray *stopped*. The names are read from the saved address: where the address in the form
+  has been edited and not saved, a sentence says so. The count of the checked is read out to a
+  screen reader, and shown to the eye by the heading. A checked container that Docker doesn't list any more stays, marked *not
+  found*, until it is unchecked, and a save never drops a name unseen. Where the names can't be read
+  (the instance is new and not saved, or the proxy doesn't answer) the page says so and a name can
+  be typed, one at a time. With **Show advanced** the JSON field stays, and follows the boxes.
+  `config.yaml` keeps the same list. Another option that is a list of names can use the same part
+  of the page: a kind names the request that lists them (`choices` on the kind).
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
   Jellyseerr for Seerr).
@@ -388,8 +438,12 @@ reads the value itself.
 | Kind of value | At first |
 | --- | --- |
 | Passwords, keys and tokens that MCParr stores | always masked, with no setting |
-| Addresses and some host names, email addresses, user names, IRC nicks | masked |
+| Addresses and some host names, email addresses, user names, IRC nicks, device names | masked |
 | Folder and file paths, tracker and indexer names, display names | shown |
+
+A person's `person` code (`pn-` and nine letters) shows whether display names are masked or shown:
+it is made from the user's media server account id with a secret of the installation, is the same in
+every app, and is not a name or an id (how it is made: docs/services.md, "A person's code").
 
 Credentials are said once, at the top of the page, since no app has a setting for them. A change
 applies when you save it. The page keeps a log of the changes, which can't be edited, with how long
@@ -416,6 +470,9 @@ one.
 
 **Numbers and Lookup.** When your assistant connects over HTTP, the placeholders have numbers:
 `[REDACTED-IP-1]` is the same address in the answers of every app, and `[REDACTED-IP-2]` is another.
+A device's name ("Living Room TV", in the sessions and histories of Plex, Jellyfin, Emby, Tautulli and
+Tracearr) is masked at first, since it often holds a person's name, and reads `[REDACTED-DEVICE-1]`,
+so two plays on one device can be told from plays on two. The Device names setting shows it.
 So your assistant can tell that two apps talk to one machine without learning which. To find out
 yourself, paste the placeholder, or the sentence with it, into the **Lookup** page. It shows the
 value, the apps it was seen in and when. The values are kept in memory only and are gone after a

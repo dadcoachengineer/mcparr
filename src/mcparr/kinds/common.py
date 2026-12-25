@@ -19,10 +19,11 @@ from typing import Annotated, Any, Final
 import anyio.from_thread
 import anyio.to_thread
 import httpx
-from pydantic import Field, field_validator
+from pydantic import BeforeValidator, Field, field_validator
 
-from mcparr import download_code
+from mcparr import download_code, left_out, person_code
 from mcparr.kinds.base import clean_version
+from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
@@ -31,13 +32,16 @@ from mcparr.safety.markers import mark_runs_within
 from mcparr.safety.masker import (
     EDGE_LEAST,
     MARKERS,
+    Category,
     Declared,
     Edge,
+    Literal,
     held_masker,
     mask,
     mask_held,
     mask_text,
 )
+from mcparr.safety.own import quoted_name
 from mcparr.safety.redact import (
     REDACTED,
     current_held,
@@ -46,9 +50,9 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.shown import declared_names, read_over
+from mcparr.safety.shown import declared_names, hides, read_over
 from mcparr.tools.registry import (
-    BadArguments,
+    NameAnInstance,
     ToolContext,
     ToolError,
     ToolInput,
@@ -127,6 +131,28 @@ class DownloadInput(PagedInput):
         return value
 
 
+def _is_a_person_code(value: object) -> object:
+    if value is not None and not person_code.is_code(value):
+        raise ValueError(
+            "person: not a person code. Give a `person` value an app returned: "
+            f"{person_code.PREFIX} and {person_code.LENGTH} letters or digits"
+        )
+    return value
+
+
+PersonCode = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=person_code.LENGTH + len(person_code.PREFIX),
+        pattern=person_code.PATTERN.pattern,
+    ),
+    BeforeValidator(_is_a_person_code),
+]
+"""A person's code, as an argument: only the form of one is accepted, never an account id, so a
+code cannot be tested against guessed ids through an argument (#534)."""
+
+
 class Paged(ToolOutput):
     """A page of a list: how many there are, how many came back, and whether some were left."""
 
@@ -158,7 +184,20 @@ def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
         return names[0]
     if not names:
         raise UnknownInstance(f"no enabled {kind} instance")
-    raise BadArguments(f"name the {kind} instance to read: one of {', '.join(names)}")
+    friendly = context.friendly_names(kind)
+    text = f"name the {kind} instance to read: one of "
+    spans = [(len("name the "), len("name the ") + len(kind))]
+    for index, name in enumerate(names):
+        if index:
+            text += ", "
+        spans.append((len(text), len(text) + len(name)))
+        text += name
+        if name in friendly:
+            text += ' ("'
+            shown = quoted_name(friendly[name])
+            spans.append((len(text), len(text) + len(shown)))
+            text += shown + '")'
+    raise NameAnInstance(text, tuple(spans))
 
 
 async def get_response_json(
@@ -218,6 +257,7 @@ async def read_each(
     within: str | None = None,
     keep: Collection[str] = (),
     kept: dict[str, Any] | None = None,
+    rows: Collection[str] = (),
 ) -> None:
     """Send one request whose answer is a JSON array (with ``within``, the member of an object
     that holds it), and pass each element to ``on_element`` as it arrives, keeping none of them
@@ -225,7 +265,14 @@ async def read_each(
     client = context.client(instance)
     try:
         await client.send_each(
-            rule, on_element, path=path, query=query, within=within, keep=keep, kept=kept
+            rule,
+            on_element,
+            path=path,
+            query=query,
+            within=within,
+            keep=keep,
+            kept=kept,
+            rows=rows,
         )
     finally:
         await client.aclose()
@@ -235,6 +282,39 @@ def unexpected(kind: str, instance: str) -> ToolError:
     return UnexpectedAnswer(
         f"{kind} instance {instance!r}: the answer is not in the expected shape"
     )
+
+
+def read_rows(value: object, kind: str, instance: str, *keys: str) -> list[dict[str, Any]]:
+    """The rows of a list the app answers: the objects that hold at least one of ``keys``, the
+    key or keys every row of that app has (#540). A row that is not an object, or has none of
+    them, is left out and counted, and the result says how many (:mod:`mcparr.left_out`). A list
+    of which no row can be read is not in the expected shape: never an empty list, which would
+    say that the app has nothing. With no ``keys`` any object is a row (a list whose rows have no
+    one key in common, Tracearr's). A list the app sends empty is an empty list."""
+    found = as_list(value, kind, instance)
+    rows = [r for r in found if isinstance(r, dict) and (not keys or any(key in r for key in keys))]
+    if found and not rows:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(rows))
+    return rows
+
+
+def read_keyed(value: object, kind: str, instance: str, *keys: str) -> dict[str, dict[str, Any]]:
+    """The members of an object the app keys by id (Tdarr's nodes, Deluge's torrents): those that
+    are objects holding at least one of ``keys``, by their key. As :func:`read_rows`: others are
+    left out and counted, and an object of which no member can be read is not in the expected
+    shape. An empty object stays empty."""
+    found = as_dict(value, kind, instance)
+    kept = {k: v for k, v in found.items() if isinstance(v, dict) and any(key in v for key in keys)}
+    if found and not kept:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(kept))
+    return kept
+
+
+def read_members(value: object, kind: str, instance: str, *keys: str) -> list[dict[str, Any]]:
+    """:func:`read_keyed`, as the list of its members."""
+    return list(read_keyed(value, kind, instance, *keys).values())
 
 
 def as_dict(value: object, kind: str, instance: str) -> dict[str, Any]:
@@ -277,9 +357,11 @@ def as_list(value: object, kind: str, instance: str) -> list[Any]:
 def records(value: object, kind: str, instance: str) -> tuple[list[dict[str, Any]], int]:
     """The records and total of a Servarr-style page (``records`` and ``totalRecords``)."""
     page = as_dict(value, kind, instance)
-    items = [
-        item for item in as_list(page.get("records"), kind, instance) if isinstance(item, dict)
-    ]
+    found = as_list(page.get("records"), kind, instance)
+    items = [item for item in found if isinstance(item, dict)]
+    if found and not items:
+        raise unexpected(kind, instance)
+    left_out.note(len(found) - len(items))
     total = whole(page.get("totalRecords"))
     return items, max(total if total is not None else 0, len(items))
 
@@ -399,6 +481,27 @@ def text(
 # What stands for a dot in a kept run while the shape passes read the text: an ASCII character that
 # no shape reads, and that a kept value (digits and dots) and a Docker tag can not hold.
 _STAND_IN: Final = "~"
+
+
+def device_text(
+    service: str,
+    field: str,
+    value: object,
+    *,
+    max_length: int = 100,
+    declared: Declared | None = None,
+) -> str | None:
+    """A device's name, as :func:`text` gives it, hidden in this field alone where the call's
+    setting hides device names (#535). It is not declared for the whole call as a person's name
+    is: a player reports "Chrome", "TV" or "Roku" as its name, and the same word in the platform,
+    the app or a title must stay readable. Hidden, the name reads ``[REDACTED]``, or
+    ``[REDACTED-DEVICE-1]`` where the call is numbered, with one number for each name."""
+    if not isinstance(value, str) or value.strip() == "" or not hides(ValueKind.DEVICE_NAME):
+        return text(service, field, value, max_length=max_length, declared=declared)
+    base = declared if declared is not None else declared_names()
+    found = {*(base.literals if base is not None else ()), Literal(value, Category.DEVICE_NAME)}
+    here = Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
+    return text(service, field, value, max_length=max_length, declared=here)
 
 
 def text_keeping(

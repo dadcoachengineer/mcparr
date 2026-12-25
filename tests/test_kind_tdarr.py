@@ -21,7 +21,7 @@ from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.safety.redact import HELD_MARK, REDACTED, HeldSecrets, holding, redact, shows_other
-from mcparr.service import MAX_RESULT_BYTES, allowed_for
+from mcparr.service import MAX_RESULT_BYTES, _answer_size, allowed_for
 from mcparr.tools.registry import ToolError, ToolOutput
 
 pytestmark = pytest.mark.anyio
@@ -1807,7 +1807,7 @@ async def test_job_arguments_are_closed(arguments: dict[str, Any]) -> None:
 
 
 async def test_at_the_largest_arguments_the_result_fits() -> None:
-    """The server refuses a result over 256 KiB: report lines share a byte budget."""
+    """A result over the size a client takes is cut: report lines share a byte budget."""
     footprint = "fp-big"
     names = [name(footprint, f"job-{n}", 1765000000000 + n) for n in range(12)]
     worst = ["&" * 299 + "\U0001f600", "\U0001f600" * 300, "x" * 100]
@@ -1818,7 +1818,7 @@ async def test_at_the_largest_arguments_the_result_fits() -> None:
     arguments = {"footprint_id": footprint, "jobs": td.MAX_REPORTS, "lines": td.MAX_LINES}
     output, _ = await call(TDARR, "tdarr_job", answers_, arguments)
     assert isinstance(output, td.Jobs)
-    assert len(dumped(output)) <= MAX_RESULT_BYTES
+    assert _answer_size(output, output.model_dump(mode="json"), None) <= MAX_RESULT_BYTES
     assert len(output.jobs) == td.MAX_REPORTS
     assert all(job.lines_truncated for job in output.jobs)
     latest = output.jobs[0]

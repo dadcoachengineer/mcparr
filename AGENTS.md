@@ -45,7 +45,9 @@ and in the adapter's PR:
   three tiers:
   - **Credentials:** keys, tokens, passwords, cookies, passkeys.
   - **Identifying:** emails; accounts and nicks at outside services, such as a tracker or an IRC
-    network; login names; IP addresses and hostnames.
+    network; login names; IP addresses and hostnames; the name a player reports for its device
+    (`device`, `device_name`), which is often what a person called it ("Anna's phone") or, if
+    nobody did, a model or a browser.
   - **Descriptive:** file paths; tracker, indexer and channel names; the display names of a media
     server's own users, which say who is watching.
 - **Prompt injection:** whether someone other than the operator can write the text, such as a
@@ -53,6 +55,11 @@ and in the adapter's PR:
 
 A tracker's host, which a torrent's tracker field shows, counts as a tracker name (descriptive),
 not as a hostname (identifying): it is shown. A passkey in the tracker's URL is a credential.
+
+A device's name is identifying, and so is masked by default, but it is an ordinary word as often as
+a name (a browser reports "Chrome", a TV app "TV"): it is hidden in its own field alone
+(`device_text()` in `kinds/common.py`) and not declared for the whole result as a person's name is,
+so the same word in a platform, an app or a title stays readable.
 
 The ratings set the handling:
 
@@ -72,7 +79,7 @@ writes back only the runs the default hid as that kind (`safety/shown.py`); a pa
 shown address, and any run beside a held value, stays hidden.
 
 Every kind's text goes through the shared masker (`src/mcparr/safety/masker.py`): `text()` and
-`message()` in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
+`message()` (and `device_text()`, for a device's name) in `kinds/common.py` are its path, with nothing to switch on for a new kind. A kind
 writes no masking code of its own (`tests/test_kinds_use_the_masker.py` is a tripwire for a direct
 call of the redactor or the fence, also under another name; a helper that returns raw text, an
 f-string or `ToolError(str(error))` it does not see, so review does). `text_keeping()` in

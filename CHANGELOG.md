@@ -5,6 +5,116 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The masker shows no more than the redactor does, also behind a session value with a login
+  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
+  `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key
+  after it, and the last step then found no name to read: `&REST` of the key showed, where the
+  redactor hides the key whole. The check that the masker never shows what the redactor hides now
+  holds the redactor's answer with its last step, and runs where no value was found but the
+  passes fell back. 0.5.0 has it too.
+- **Every answer fits a client
+  ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
+  more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
+  large for a client, which put it in a file that the assistant could not open. An answer is now
+  at most 40,000 characters, measured on its text block and on its structured content (Claude Code
+  takes 50,000 characters of text and 25,000 tokens; its documentation names no limit for the
+  other clients; the tokens of Chinese, Japanese or Korean text were not measured). A list is cut
+  from the end, for every tool in one place; `returned`, `truncated`, the totals and the counts in
+  the first line stay those of the whole list. The text says how many are not shown and the one
+  way the tool has to get at them: `offset`, a smaller `limit` where an app's cursor would lead
+  past the cut (Tracearr), the arguments that really narrow it, or that the rest cannot be shown.
+  A log keeps its newest lines. `stack_health` shortens each app's own warnings before it drops
+  an instance, drops one with a problem only when more have a problem than fit, names every
+  instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
+  `kind` to read one, and says then that the others were not checked. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
+  or more. Nothing changes for an answer that fits.
+- **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
+  option "Containers whose logs may be read" lists the containers by name, each with a checkbox,
+  read from Docker with the request `docker_containers` already sends (no new permission on the
+  socket proxy). A line says all containers on the host are listed, not only media services. They
+  are in three groups with their counts: Checked, Media services (containers that run an app MCParr
+  knows, found by image, Compose service and name, whole names only) and Other containers, folded
+  when there are more than ten and open when a search finds some. A stopped container is marked.
+  Nothing is checked in advance and there is no "select all". A checked container Docker no longer
+  lists stays, marked *not found*, until it is unchecked. Where the names can't be read, a name can
+  be typed. With Show advanced the JSON field stays. `config.yaml` is the same.
+- **An answer that can't be read is no longer shown as an empty list
+  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
+  in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
+  showed no rows and no error, so "nothing queued" could mean "MCParr couldn't read it". They now
+  say the answer is not in the expected shape, as `stack_health` has since #506. A row that is
+  not an object, or lacks the key every row of that app has, is left out from among good ones, and
+  the result begins with a line saying how many. A list the app sends empty is still empty.
+  `qbittorrent_transfer`, `seerr_request_counts` and `tdarr_nodes` refuse an object that lacks what
+  the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
+  the same rule, and `left_out` in the structured result says how many rows were left out. A test gives every tool of every kind these answers, so a new tool is held to
+  it too.
+- **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
+  any language, spaces and common signs, up to 60 characters, one line), the first field in the
+  Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
+  `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
+  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give
+  it with the id in brackets. The form calls the name the Id. `stack_health` gives both, and the
+  answer that asks which instance to read lists both (a quote or backslash in the name is escaped
+  there), but a tool still takes the id only. Two instances can't share one, nor use another's
+  name, and names that look alike (full width letters, another case, extra spaces) count as the
+  same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
+  the joiner inside an emoji such as a family. A stored password or key can't be saved in it, in
+  any case or encoding the pages would hide: the form refuses it at the field, without repeating it
+  or saying whose it is. A `config.yaml` edited by hand shows it hidden, and the form leaves the
+  field empty with a sentence. A user name is hidden where it is part of a longer friendly name, and readable where it
+  is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
+  (`docs/install.md`).
+- **One code for a person in every app
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
+  letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
+  and the sessions and histories of Plex, Jellyfin and Emby is the same for the same person, made from
+  their media server account id with the installation's secret, so "who asked for this, and did they
+  watch it?" can be matched. No name, email or id is added, and the code shows where names are
+  hidden. `plex_sessions` gives the server's owner none (Plex calls the owner 1), so the owner's
+  requests match Tautulli's and Tracearr's plays and not Plex's sessions. Tracearr's streams have none
+  (no user id), and its history says why when a code is null because its users could not be read. `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
+  and read Tracearr's `/users`.
+- **Say what an answer doesn't cover
+  ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)):** `stack_health` says it covers
+  reachability, version and health checks only; Recyclarr and qbit_manage say that their schedule is
+  not known; `tracearr_history` says that a search by TMDB id leaves out unmatched plays and how to
+  find them, and that it answers who played an artist.
+- **The name of a device, hidden by default
+  ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
+  TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
+  Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
+  (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
+  Jellyfin and Emby activity log has no device field, so their histories have none. It is the name the player
+  reports: what a person called the device or, if nobody did, its model or browser. The separate
+  model, id and address fields are not returned. It is hidden unless you show it, for
+  all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
+  over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
+  `[REDACTED]` over stdio. Only the `device` field is hidden: the same word in another field (a browser the app calls
+  "Chrome", a title) stays readable. An existing
+  `config.yaml` needs no change: without an entry, the name is hidden.
+- **`item_id` for the history of Jellyfin and Emby
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and
+  `emby_history` can be asked for one item, by the id `jellyfin_item` or `emby_item` takes. The log
+  has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
+  that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
+  where to go on.
+- **Why a download does not move, in one set of words
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
+  of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by
+  the five (`downloading`, `seeding`, `queued`, `waiting`, `stalled`, `paused`, `checking`,
+  `repairing`, `unpacking`, `moving`, `failed`), beside the client's own `state`. `sabnzbd_queue`
+  and `nzbget_queue` also give `not_moving_because` for the whole queue where the app states it:
+  paused, paused for a time, quota used up, no free space, a speed limit under 10 KiB/s, no news
+  server switched on, and for SABnzbd no server accepting a connection. SABnzbd asks for its news
+  servers (one more read) only when jobs wait with no speed and nothing else explains it, and
+  NZBGet reads its status once more. Empty means the app states no reason, not that the queue
+  moves. `deluge_torrents` returns Deluge's own text for a torrent in Error, or for a tracker that
+  says an error, as `error`, masked (a link with a key in it is hidden), and a path in it follows
+  the owner's setting for Deluge, as Transmission's does. Transmission is asked for `isStalled`,
+  Deluge for `message` and `tracker_status`.
+  `sabnzbd_transfer` and `sabnzbd_queue` now say why they can count differently: `queued_jobs`
+  does not count paused jobs or jobs being checked, and the queue's `total` counts every job.
 - **Instances with the same login no longer hold each other up
   ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
   login, a later call to that app does not wait for a login to another app that shares the

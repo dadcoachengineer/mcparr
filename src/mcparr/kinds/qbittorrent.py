@@ -62,16 +62,16 @@ import anyio
 import httpx
 from pydantic import Field
 
-from mcparr import download_code
+from mcparr import download_code, left_out
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     DownloadInput,
     InstanceInput,
     app_version,
-    as_dict,
-    as_list,
+    as_app_dict,
     choose_instance,
     flag,
     get_json,
@@ -79,6 +79,7 @@ from mcparr.kinds.common import (
     masking,
     number,
     read,
+    read_rows,
     unexpected,
     whole,
     word,
@@ -217,9 +218,13 @@ class Transfer(ToolOutput):
         )
 
 
+# Every answer of ``transfer/info`` has these (qBittorrent's ``TransferController``, since 4.1).
+_TRANSFER_KEYS: Final = ("connection_status", "dl_info_speed", "up_info_speed")
+
+
 async def transfer(context: ToolContext, arguments: InstanceInput) -> Transfer:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = as_dict(await read(context, instance, "transfer"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "transfer"), KIND, instance, *_TRANSFER_KEYS)
     return Transfer(
         instance=instance,
         connection_status=word(data.get("connection_status")),
@@ -258,6 +263,7 @@ class TorrentFilter(StrEnum):
 
 
 class TorrentsInput(DownloadInput):
+    narrows = ("download", "filter", "category", "past_goal")
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -274,6 +280,36 @@ class TorrentsInput(DownloadInput):
             "`limit` that are past their goal are shown; `total` is not given."
         ),
     )
+
+
+# qBittorrent's own state words (``state`` of ``/torrents/info``, 4.x and 5.x, whose ``stopped``
+# replaced ``paused``) and the shared word for where a torrent stands
+# (:mod:`mcparr.kinds.standing`).
+# ``stalledUP`` is a finished torrent with nobody to upload to, which is seeding and no fault;
+# ``stalledDL`` is a download nobody has the data for.
+STANDING: Final[dict[str, words.Standing]] = {
+    "error": "failed",
+    "missingfiles": "failed",
+    "uploading": "seeding",
+    "forcedup": "seeding",
+    "stalledup": "seeding",
+    "pausedup": "paused",
+    "stoppedup": "paused",
+    "pauseddl": "paused",
+    "stoppeddl": "paused",
+    "queuedup": "queued",
+    "queueddl": "queued",
+    "checkingup": "checking",
+    "checkingdl": "checking",
+    "checkingresumedata": "checking",
+    "allocating": "waiting",
+    "metadl": "waiting",
+    "forcedmetadl": "waiting",
+    "downloading": "downloading",
+    "forceddl": "downloading",
+    "stalleddl": "stalled",
+    "moving": "moving",
+}
 
 
 class Torrent(tq.Torrent):
@@ -509,12 +545,15 @@ async def _read_all(
 
     def take(item: Any) -> None:
         nonlocal odd
-        if isinstance(item, dict):
+        if isinstance(item, dict) and ("hash" in item or "name" in item):
             kept.append({k: v for k, v in item.items() if k in _KEEP})
         else:
             odd += 1
 
     headers = await client.send_each("torrents", take, query=query)
+    if odd and not kept:  # no torrent among them: not an empty list (#540)
+        raise unexpected(client.kind, client.instance)
+    left_out.note(odd)
     return kept, odd, headers
 
 
@@ -528,6 +567,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         download=download_code.code(item.get("hash")),
         category=_text("torrent.category", item.get("category"), declared),
         state=word(item.get("state")),
+        standing=words.from_state(item.get("state"), STANDING),
         progress=number(item.get("progress")),
         ratio=number(item.get("ratio")),
         size=whole(item.get("size")),
@@ -594,7 +634,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
             listed, _, headers = await _read_all(client, query)
         else:
             answer, headers = await get_response_json(client, "torrents", query=query)
-            listed = as_list(answer, KIND, instance)
+            listed = read_rows(answer, KIND, instance, "hash", "name")
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
@@ -730,7 +770,10 @@ TOOLS: Final = (
         name="qbittorrent_torrents",
         title="qBittorrent torrents",
         description=(
-            "Torrents, newest first: name, category, state, progress, ratio, size, seeding time, "
+            "Torrents, newest first: name, category, state (qBittorrent's own word) and "
+            "standing (the same words as the other download clients: queued behind a limit, "
+            "stalled with no data coming in, paused, checking, failed), progress, ratio, size, "
+            "seeding time, "
             "times and the tracker's host, and each one's goal: its ratio, seeding time and "
             "inactive time limits (no limit told from not known), how much of the goal is reached "
             "and which limit is nearest. A goal is only the limits set in qBittorrent, not a "

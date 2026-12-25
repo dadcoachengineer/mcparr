@@ -41,7 +41,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, download_code, reasons
+from mcparr import __version__, download_code, left_out, person_code, reasons
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -53,7 +53,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.fence import clean_text
-from mcparr.safety.masker import MARKERS, masked_whole
+from mcparr.safety.masker import MARKERS, mask_for_log, masked_whole
 from mcparr.safety.own import own_split, scrub_keeping_own
 from mcparr.safety.redact import (
     REDACTED,
@@ -70,9 +70,12 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.unfence import unfence_arguments
 from mcparr.tools.find import STACK_FIND
+from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
+from mcparr.tools.fit import fit, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
+    NameAnInstance,
     NotConfirmed,
     Registry,
     ToolContext,
@@ -88,7 +91,7 @@ from mcparr.tools.stack import StackSources, stack_health_tool
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
 MAX_LABEL_LENGTH: Final = 64
-MAX_RESULT_BYTES: Final = 256 * 1024
+KINDS_LINE_ROOM: Final = 500
 BINDING_HEALTH_PREFIX: Final = "binding:"
 TOOL_HEALTH_PREFIX: Final = "tool:"
 SHORT_CREDENTIAL_HEALTH_PREFIX: Final = "short-credential:"
@@ -419,6 +422,13 @@ class _Context:
     def instances(self, kind: str) -> list[str]:
         return [i.name for i in self._runtime.config.instances if i.kind == kind and i.enabled]
 
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return {
+            i.name: i.friendly_name
+            for i in self._runtime.config.instances
+            if i.kind == kind and i.enabled and i.friendly_name is not None
+        }
+
     def files(self, instance: str) -> list[Path]:
         config = next((i for i in self._runtime.config.instances if i.name == instance), None)
         if config is None or not config.enabled:
@@ -688,29 +698,6 @@ def _validation_message(error: ValidationError, held: HeldSecrets) -> str:
     return "invalid arguments: " + "; ".join(parts)
 
 
-def _fit(
-    output: ToolOutput, measure: Callable[[dict[str, Any]], int]
-) -> tuple[ToolOutput, dict[str, Any], int] | None:
-    """A list result cut from the end to its most items within the size limit (#106), the size
-    being ``measure`` of what the client gets.
-
-    None if ``output`` is not a list result, or if not even its first item fits.
-    """
-    if output.items_field is None:
-        return None
-    best: tuple[ToolOutput, dict[str, Any], int] | None = None
-    low, high = 1, len(getattr(output, output.items_field)) - 1
-    while low <= high:
-        count = (low + high) // 2
-        shorter = output.first(count)
-        structured = shorter.model_dump(mode="json")
-        if measure(structured) <= MAX_RESULT_BYTES:
-            best, low = (shorter, structured, count), count + 1
-        else:
-            high = count - 1
-    return best
-
-
 def _assistant_around(
     message: str, kept: Sequence[tuple[int, int]], *, lines: bool = False
 ) -> str | None:
@@ -735,6 +722,29 @@ def _assistant_around(
 
 
 _NO_INSTANCE: Final = re.compile(r"no enabled (\S+) instance")
+
+
+def _own_spans(
+    message: str,
+    tool: str,
+    held: HeldSecrets,
+    spans: Iterable[tuple[int, int]],
+) -> dict[str, Any]:
+    """Where, in the answer that asks which instance to read, stand names of MCParr's own (the
+    kind, an instance's name, an operator's friendly name): kept where a held user name is exactly
+    that name and no held password or key is (#517, #468). A friendly name that only holds a user
+    name is no such name, and stays hidden."""
+    if not held.user_names:
+        return {}
+    shift = len(tool) + 2
+    others = {v.casefold() for v in held.values if v not in held.user_names}
+    users = {v.casefold() for v in held.user_names}
+    kept = [
+        (a + shift, b + shift)
+        for a, b in spans
+        if (word := message[a + shift : b + shift].casefold()) in users and word not in others
+    ]
+    return {"own": kept} if kept else {}
 
 
 def _own_words(
@@ -959,8 +969,11 @@ def _finish(
     if call.guard is not None and _shows_more(call.guard, call, result, numbered):
         return _unnumbered(result, size)
     wire = len(json.dumps(structured)) if structured is not None else size
-    if wire > MAX_RESULT_BYTES:
-        # The size was measured with the numbers the table would give then (see _wire_size); one
+    given = max(
+        [wire] + [len(block.text) for block in content if isinstance(block, types.TextContent)]
+    )
+    if given > MAX_RESULT_BYTES:
+        # The size was measured with the numbers the table would give then (see _answer_size); one
         # that took numbers since may have made them wider. Without numbers it is never longer.
         _log.warning("a numbered result was over the size limit; returned without numbers")
         return _unnumbered(result, size)
@@ -983,23 +996,40 @@ def _unnumbered(result: types.CallToolResult, size: int) -> tuple[types.CallTool
     return plain, len(json.dumps(structured)) if structured is not None else size
 
 
-def _wire_size(structured: dict[str, Any]) -> int:
-    """The size of ``structured`` as the client will get it: its markers with the numbers the
-    table gives them (a sentinel is longer than any of them), within one result's cap. Where the
-    numbering has failed, as the result will then be, without numbers."""
+def _answer_size(output: ToolOutput, structured: dict[str, Any], note: str | None) -> int:
+    """What the client is given of a result, in characters: the larger of its structured content
+    and its text block, which holds the short form, the note and the same content again, with room
+    for the line that names the kinds. Each is as the client gets it, its markers with the numbers
+    the table gives them; where the numbering has failed, as the result will then be, without."""
+    return _sizes(output, structured, note)[1]
+
+
+def _sizes(output: ToolOutput, structured: dict[str, Any], note: str | None) -> tuple[int, int]:
+    """The size of the structured content alone and :func:`_answer_size`,
+    from one numbering."""
+    text = result_text(output, structured, note)
     return marker_guard.attempt(
         "measuring a result",
-        _numbered_size,
-        lambda: len(json.dumps(marker_guard.plain_markers(structured))),
+        _numbered_sizes,
+        lambda: _plain_sizes(structured, text),
         structured,
+        text,
     )
 
 
-def _numbered_size(structured: dict[str, Any]) -> int:
+def _numbered_sizes(structured: dict[str, Any], text: str) -> tuple[int, int]:
     call = markers.active()
     if call is None or not call.wrote:
-        return len(json.dumps(structured))
-    return len(json.dumps(markers.Finisher(call, dry=True).tree(structured)))
+        wire = len(json.dumps(structured))
+        return wire, max(wire, len(text) + KINDS_LINE_ROOM)
+    finish = markers.Finisher(call, dry=True)
+    wire = len(json.dumps(finish.tree(structured)))
+    return wire, max(wire, len(finish.rewrite(text)) + KINDS_LINE_ROOM)
+
+
+def _plain_sizes(structured: dict[str, Any], text: str) -> tuple[int, int]:
+    wire = len(json.dumps(marker_guard.plain_markers(structured)))
+    return wire, max(wire, len(marker_guard.plain_markers(text)) + KINDS_LINE_ROOM)
 
 
 def _demoted(structured: dict[str, Any]) -> dict[str, Any]:
@@ -1103,6 +1133,18 @@ class McpService:
             self.login_locks,
         )
 
+    def choices_context(self, tool: str) -> ToolContext:
+        """What the interface reads the names of an option's choices with (#503): the clients,
+        login gate and confirmed addresses of a call of ``tool``, and the requests it may send."""
+        return _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(self.registry.tools[tool]),
+            self.login_locks,
+        )
+
     def state_masking(self) -> AbstractContextManager[object]:
         """What an app's text is read under for the interface: the settings of a ``stack_health``
         call, so a text is masked there as it is for an assistant (#450)."""
@@ -1112,6 +1154,14 @@ class McpService:
         enabled_kinds = {i.kind for i in self.runtime.config.instances if i.enabled}
         return self.registry.offered(self.runtime.config.tools, enabled_kinds.__contains__)
 
+    def _who(self, name: str) -> str:
+        """An instance as a health message names it: its friendly name first, where it has one,
+        masked like any text, with the name beside it (#468); the name alone otherwise."""
+        for instance in self.runtime.config.instances:
+            if instance.name == name and instance.friendly_name is not None:
+                return f"{mask_for_log(instance.friendly_name)} ({name})"
+        return name
+
     def _own_names(self) -> frozenset[str]:
         """What MCParr names itself in a result, beyond the kinds: the instances' names, which the
         operator wrote, and the tools' names. A held user name that is one of them hides nothing
@@ -1119,6 +1169,7 @@ class McpService:
         return frozenset(
             (
                 *(i.name for i in self.runtime.config.instances),
+                *(i.friendly_name for i in self.runtime.config.instances if i.friendly_name),
                 *self.registry.names,
             )
         )
@@ -1129,8 +1180,8 @@ class McpService:
             self._health.set(
                 f"{BINDING_HEALTH_PREFIX}{name}",
                 Severity.WARNING,
-                f"instance {name}: its credential is not confirmed for its URL, so nothing is "
-                "sent to it",
+                f"instance {self._who(name)}: its credential is not confirmed for its URL, "
+                "so nothing is sent to it",
             )
         self._health.clear_prefix(USER_NAME_HEALTH_PREFIX)
         self._health.clear_prefix(SHORT_CREDENTIAL_HEALTH_PREFIX)
@@ -1176,7 +1227,7 @@ class McpService:
     def _short_credential_warning(self, name: str) -> str | None:
         """The warning for an instance that holds a short value, now or as an old one, or None."""
         if any(_short(v) for v in self.runtime.held_by_instance.get(name, ())):
-            return f"instance {name}: a credential value is short, {_MASKED_ON_ITS_OWN}"
+            return f"instance {self._who(name)}: a credential value is short, {_MASKED_ON_ITS_OWN}"
         # Old values: changed while MCParr ran, or old stored ones the credential file keeps.
         old = dict(self.runtime.changed.get(name, {}))
         if self.runtime.config.server.changed_credentials_held_days > 0:
@@ -1190,7 +1241,10 @@ class McpService:
         if not ends:
             return None
         held = _held_until(max(ends))
-        return f"instance {name}: an old credential value, {held}, is short, {_MASKED_ON_ITS_OWN}"
+        return (
+            f"instance {self._who(name)}: an old credential value, {held}, is short, "
+            f"{_MASKED_ON_ITS_OWN}"
+        )
 
     def _update_unsaved_health(self) -> None:
         """A warning for each instance a Test used a short value for that is still held, as for
@@ -1203,7 +1257,7 @@ class McpService:
                 self._health.set(
                     f"{SHORT_UNSAVED_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: a credential value used by Test and not saved, "
+                    f"instance {self._who(name)}: a credential value used by Test and not saved, "
                     f"{_held_until(max(ends))}, is short, {_MASKED_ON_ITS_OWN}",
                     until=max(ends),
                 )
@@ -1269,9 +1323,9 @@ class McpService:
                 self._health.set(
                     f"{USER_NAME_HEALTH_PREFIX}{name}",
                     Severity.WARNING,
-                    f"instance {name}: its user name was found in text MCParr returned or "
-                    "logged, and is masked wherever it stands (a word, or part of a container's "
-                    "or an image's name); "
+                    f"instance {self._who(name)}: its user name was found in text MCParr "
+                    "returned or logged, and is masked wherever it stands (a word, or part of a "
+                    "container's or an image's name); "
                     "a user name used for nothing else keeps such text readable",
                 )
 
@@ -1553,6 +1607,7 @@ class McpService:
         with (
             shown.calling(policy, spec.service),
             download_code.deriving(self.runtime.credentials.install_secret),
+            person_code.deriving(self.runtime.credentials.install_secret),
         ):
             return await self._run_called(spec, arguments, used)
 
@@ -1582,8 +1637,10 @@ class McpService:
         )
         began, runtime = self._held, self.runtime
         output: ToolOutput | None = None
+        left = left_out.Count()
         message: str | None = None
         own_error = False
+        asked: tuple[tuple[int, int], ...] = ()
         cause: str | None = None
         reason = reasons.INTERNAL
         try:
@@ -1593,7 +1650,8 @@ class McpService:
                 with holding(began), anyio.move_on_after(CALL_DEADLINE_SECONDS) as deadline:
                     self._in_flight[deadline] = spec.name
                     try:
-                        output = await spec.run(context, parsed)
+                        with left_out.counting() as left:
+                            output = await spec.run(context, parsed)
                     finally:
                         del self._in_flight[deadline]
             if output is None and self._stopping:
@@ -1606,6 +1664,8 @@ class McpService:
             message = f"{spec.name}: {error}"
             reason = reasons.of(error)
             own_error = isinstance(error, UnknownInstance)
+            if isinstance(error, NameAnInstance):
+                asked = error.spans
         except RequestNotAllowed:
             _log.exception("%s sent a request that is not on its R1 list", spec.name)
             cause = "a request was refused by MCParr's request list"
@@ -1629,9 +1689,15 @@ class McpService:
                 spec.service,
                 tool=spec.name,
                 cause=cause,
-                **_own_words(message, spec.name, held, self._kinds, own_error),
+                **(
+                    _own_spans(message, spec.name, held, asked)
+                    if asked
+                    else _own_words(message, spec.name, held, self._kinds, own_error)
+                ),
             )
             return result, "error", 0, reason
+        if left.rows > 0:
+            output = output.model_copy(update={"left_out": left.rows})
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they
@@ -1673,33 +1739,41 @@ class McpService:
             dumped = json.dumps(structured)
             began.seen |= held.seen
             self._note_user_names(began, runtime)
-        size = _wire_size(structured)
-        if size > MAX_RESULT_BYTES:
-            fitted = _fit(output, _wire_size)
+        size, answer = _sizes(output, structured, None)
+        note: str | None = None
+        if answer > MAX_RESULT_BYTES:
+            fitted = fit(output, parsed, _answer_size, MAX_RESULT_BYTES)
             if fitted is None:
                 _log.warning("%s returned %d bytes, over the limit", spec.name, size)
                 return (
                     _error_result(
-                        f"{spec.name}: the result is too large",
+                        f"{spec.name}: {too_large(output, parsed)}",
                         None,
                         spec.service,
                         tool=spec.name,
-                        cause="the result is too large",
+                        cause=too_large(output, parsed),
                     ),
                     "error",
                     size,
                     reasons.TOO_LARGE,
                 )
-            output, structured, count = fitted
+            output, structured, count, note = (
+                fitted.output,
+                fitted.structured,
+                fitted.count,
+                fitted.note,
+            )
             _log.warning(
                 "%s returned %d bytes, over the limit: cut to its first %d items",
                 spec.name,
                 size,
                 count,
             )
-            size = _wire_size(structured)
-        text = result_text(output, structured)
+            size = _sizes(output, structured, note)[0]
+        text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
+            text = f"{line}\n{text}"
+        if (line := left_out.line(left)) is not None:
             text = f"{line}\n{text}"
         return (
             types.CallToolResult(

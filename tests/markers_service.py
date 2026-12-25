@@ -19,6 +19,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ConfigDict
 from starlette.requests import Request
 
+from mcparr import left_out
 from mcparr import service as service_module
 from mcparr.cli import tool_names
 from mcparr.config import KindSchema
@@ -39,6 +40,7 @@ KIND = "fakenum"
 NAME_KINDS = {
     Category.TRACKER_NAME: ValueKind.TRACKER_NAME,
     Category.DISPLAY_NAME: ValueKind.DISPLAY_NAME,
+    Category.DEVICE_NAME: ValueKind.DEVICE_NAME,
 }
 
 
@@ -76,6 +78,8 @@ class Case:
     # The instance's name as the tool reports it (the configured one).
     instance: str = "main"
     delays: Sequence[float] = ()
+    # Rows of the app's answer the tool leaves out as unreadable (#540).
+    left_out: int = 0
     order: list[int] = field(default_factory=list)
 
 
@@ -104,6 +108,7 @@ async def read(context: ToolContext, arguments: PagedInput) -> Items:
         )
     )
     results: list[str | None] = [None] * len(case.texts)
+    left_out.note(case.left_out)
     if case.sleep:
         await anyio.sleep(case.sleep)
 
@@ -145,6 +150,7 @@ FAKENUM = ServiceKind(
             ValueKind.USER_NAME,
             ValueKind.TRACKER_NAME,
             ValueKind.DISPLAY_NAME,
+            ValueKind.DEVICE_NAME,
         }
     ),
     tools=(

@@ -64,6 +64,7 @@ from pydantic import Field
 
 from mcparr import download_code
 from mcparr.config import KindSchema
+from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -133,6 +134,7 @@ TORRENT_FIELDS: Final = (
     "isPrivate",
     "error",
     "errorString",
+    "isStalled",
     "trackers",
     "seedRatioMode",
     "seedRatioLimit",
@@ -405,6 +407,7 @@ class TorrentFilter(StrEnum):
 
 
 class TorrentsInput(DownloadInput):
+    pages_by = "offset"
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -469,6 +472,34 @@ def _state(status: object) -> str | None:
     return STATES[index] if index is not None and 0 <= index < len(STATES) else None
 
 
+# The shared word (:mod:`mcparr.kinds.standing`) for each of Transmission's ``status`` values.
+_STANDING: Final[tuple[words.Standing, ...]] = (
+    "paused",
+    "queued",
+    "checking",
+    "queued",
+    "downloading",
+    "queued",
+    "seeding",
+)
+# ``error`` 3 is a local error (disk full, no data found), which stops the torrent; 1 and 2 are a
+# tracker's warning or error, and the torrent runs on.
+_LOCAL_ERROR: Final = 3
+
+
+def _standing(item: Mapping[str, Any]) -> words.Standing | None:
+    """Where a torrent stands, in the shared words. ``isStalled`` is Transmission's own flag for a
+    torrent that is running and moving no data; it makes a download stalled."""
+    if whole(item.get("error")) == _LOCAL_ERROR:
+        return "failed"
+    index = whole(item.get("status"))
+    if index is None or not 0 <= index < len(_STANDING):
+        return None
+    if _STANDING[index] == "downloading" and flag(item.get("isStalled")):
+        return "stalled"
+    return _STANDING[index]
+
+
 def _ratio(value: object) -> float | None:
     """The ratio, or None for -1 (not known) and -2 (infinite)."""
     ratio = number(value)
@@ -512,6 +543,7 @@ def _torrent(item: Mapping[str, Any], declared: masker.Declared | None) -> Torre
         download=download_code.code(item.get("hashString")),
         category=tq.field(KIND, "torrent.category", labels, declared),
         state=_state(item.get("status")),
+        standing=_standing(item),
         progress=None if no_size else _fraction(item.get("percentDone")),
         ratio=_ratio(item.get("uploadRatio")),
         size=None if no_size else _bytes(item.get("sizeWhenDone")),
@@ -656,7 +688,9 @@ TOOLS: Final = (
         name="transmission_torrents",
         title="Transmission torrents",
         description=(
-            "Torrents, newest first: name, labels (as category), state, progress, ratio, size, "
+            "Torrents, newest first: name, labels (as category), state (Transmission's own "
+            "word) and standing (the same words as the other download clients: queued, stalled "
+            "with no data coming in, paused, checking, failed), progress, ratio, size, "
             "seeding time, times, the tracker's host and the error Transmission reports. The total "
             "is exact. `download` is a code for the torrent (not its hash): the same code in a "
             "queue or history of Sonarr or Radarr means the same download, and the `download` "

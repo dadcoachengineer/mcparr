@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel
 
-from mcparr import download_code
+from mcparr import download_code, person_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.login import LoginGate, SessionCache
@@ -113,6 +113,11 @@ class FakeContext(ToolContext):
         self._instances = list(instances)
         self.sent: list[httpx.Request] = []
         self.rejected = False
+        # Friendly names by instance name, for tests of the answers that name both (#468).
+        self.friendly: dict[str, str] = {}
+
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        return dict(self.friendly) if kind == self._kind.name else {}
 
     def instances(self, kind: str) -> list[str]:
         if kind == self._kind.name:
@@ -245,7 +250,7 @@ async def call(
     )
     # As the server does: arguments arrive as JSON and are validated as JSON.
     model: BaseModel = spec.input_model.model_validate_json(json.dumps(dict(arguments or {})))
-    with download_code.deriving(TEST_SECRET):
+    with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
         output = await spec.run(context, model)
     assert isinstance(output, spec.output_model)
     # The text form is built without failing, and the result is JSON as the server sends it. The

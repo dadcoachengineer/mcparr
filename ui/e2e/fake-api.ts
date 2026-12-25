@@ -61,6 +61,13 @@ export class FakeInstances {
   testDetail = "unreachable";
   // The credential's login was rejected before; a retry clears it (#46).
   loginWithheld = false;
+  // What the app's names are, by instance, for an option chosen from a list (#503): the names, or
+  // the reason they cannot be read.
+  choices: Record<
+    string,
+    | { names: string[]; items?: { name: string; media: boolean; stopped: boolean }[] }
+    | { error: string }
+  > = {};
   // How long a retry's answer takes, so a test can press keys while it is in flight.
   retryDelayMs = 0;
 
@@ -114,6 +121,16 @@ export class FakeInstances {
     if (call.method === "GET" && call.path === "kinds") {
       return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
     }
+    if (call.method === "GET" && /^instances\/[^/]+\/choices\/[^/]+$/.test(call.path)) {
+      const name = decodeURIComponent(call.path.split("/")[1] ?? "");
+      const found = this.choices[name];
+      if (found === undefined || "error" in found) {
+        return [200, { names: null, reason: "unreachable", error: found?.error ?? "no answer" }, {}];
+      }
+      const items =
+        found.items ?? found.names.map((n) => ({ name: n, media: false, stopped: false }));
+      return [200, { names: items.map((i) => i.name), items }, {}];
+    }
     if (call.method === "GET" && call.path === "instances") {
       return [
         200,
@@ -158,7 +175,15 @@ export class FakeInstances {
     const before = original === null ? undefined : this.find(original);
     const confirmed = !this.leavesAsSaved(before, draft);
     const credential = viewOf(draft["credential"] as Record<string, Json>);
-    const view: Json = { ...draft, credential, confirmed };
+    // The server keeps no friendly name that is blank, and shows it as it is.
+    const friendly = String(draft["friendly_name"] ?? "").trim();
+    const view: Json = {
+      ...draft,
+      friendly_name: friendly === "" ? null : friendly,
+      label: friendly === "" ? null : friendly,
+      credential,
+      confirmed,
+    };
     this.instances = [
       ...this.instances.filter((i) => i["name"] !== draft["name"] && i["name"] !== original),
       view,
