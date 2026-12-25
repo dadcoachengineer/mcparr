@@ -36,17 +36,27 @@ of 0.4.4 and adds two tables for the log of masking changes and a column to the 
 keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
 that has a `masking` section, an instance of Nginx Proxy Manager or Threadfin, or a switch for one
 of their tools, all new in 0.5.0. So before going back, set every choice on the Tools and Masking
-page back to its default, which takes the section out, and remove those instances. Then take every line that begins with `npm_` or
-`threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
-the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
-is stopped, is the surest way back. Release 0.6.0 opens the data directory of 0.5.0 and adds a
-column, with an index, to the activity table for the reason a call failed, keeping the schema
-version. 0.5.0 can still use the database afterwards: it names the columns it reads and writes, so
-its new rows have no reason. Activity shows none for them, and for the rows made before 0.6.0.
-Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
-together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
-ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
-records no transport, address or reason.
+page back to its default, which takes the section out, and remove those instances. Then take every
+line that begins with `npm_` or `threadfin_` out of `overrides` under `tools`: removing an instance
+leaves its tools' switches in the file, and 0.4.4 refuses one that is off as well. A copy of the
+data directory, made while MCParr is stopped, is the surest way back. Release 0.6.0 opens the data
+directory of 0.5.0 and adds a column, with an index, to the activity table for the reason a call
+failed, keeping the schema version. 0.5.0 can still use the database afterwards: it names the
+columns it reads and writes, so its new rows have no reason. Activity shows none for them, and for
+the rows made before 0.6.0. 0.5.0 and 0.6.0 took turns on one data directory with made-up data, and
+no row was lost. 0.5.0 refuses a `config.yaml` that gives an instance a `friendly_name`, that has an
+instance of Lidarr, Jellyfin, Emby, Tracearr, SABnzbd, NZBGet, Deluge or Transmission, or that has a
+switch under `overrides` for a tool of one of those apps or for `sonarr_storage` or
+`radarr_storage`, all new in 0.6.0, and it names the first thing it refuses. So before going back,
+take the friendly names out, remove those instances, and take every line that begins with `lidarr_`,
+`jellyfin_`, `emby_`, `tracearr_`, `sabnzbd_`, `nzbget_`, `deluge_`, `transmission_`,
+`sonarr_storage` or `radarr_storage` out of `overrides` under `tools`: removing an instance leaves
+its tools' switches in the file. 0.5.0 ignores an entry in the `masking` section that it does not
+know, such as the device names (`device_name`), with one line in its log, and it returns no device
+names at all. Upgrade every MCParr process that shares a data directory, the server and any
+`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't tell
+apart from earlier ones, it takes no lease before a login, so it can log in at the same instant as a
+newer one, and it records no transport, address or reason.
 
 Release 0.6.0 adds an optional `friendly_name` to an instance in `config.yaml` (#468). An older
 MCParr refuses a file that has one, so before going back, remove every `friendly_name` line (or each
