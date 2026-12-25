@@ -157,7 +157,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         for r in REQUESTS.rules
     } == {
         ("GET", "/api/v1/request/count", (), ()),
-        ("GET", "/api/v1/request", (("skip", "0"),), ("filter", "mediaType", "take")),
+        ("GET", "/api/v1/request", (), ("filter", "mediaType", "skip", "take")),
     }
 
 
@@ -180,11 +180,11 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/api/v1/settings/plex/users",
         "/api/v1/auth/me",
         "/api/v1/user",
-        "/api/v1/request?skip=10&take=5",
+        "/api/v1/request?skip=10&take=5&page=2",
         "/api/v1/request?skip=0&take=5&sortDirection=asc",
         "/api/v1/request?skip=0&take=5&requestedBy=1",
         "/api/v1/request?skip=0&take=5&sort=modified",
-        "/api/v1/request?take=5",
+        "/api/v1/request?take=5&requestedBy=2",
         "/api/v1/request/count?x=1",
         "/api/v1/request?skip=0&apikey=x",
     ],
