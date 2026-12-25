@@ -544,6 +544,37 @@ test.describe("the page with made-up apps", () => {
     await noSidewaysScroll(page);
   });
 
+  test("the sentence that points to the masking below is only where there is one (#463)", async ({
+    page,
+  }) => {
+    await fake(page, 23);
+    const sonarr = await openDrawer(page, "Sonarr");
+    await expect(sonarr.getByText("shows to the assistant is set below")).toHaveCount(1);
+    await expect(sonarr.getByRole("region", { name: "Sonarr masking" })).toBeVisible();
+    const across = await openDrawer(page, "Across apps");
+    await expect(across.getByRole("region", { name: /masking/ })).toHaveCount(0);
+    await expect(across.getByText("shows to the assistant is set below")).toHaveCount(0);
+    // Its own hint is a readable line, not as wide as the window.
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const hint = across.getByText("These tools read several apps at once");
+    const [wide, ch] = await hint.evaluate((element) => {
+      const probe = document.createElement("span");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:1ch";
+      element.appendChild(probe);
+      const one = probe.getBoundingClientRect().width;
+      probe.remove();
+      return [element.getBoundingClientRect().width, one];
+    });
+    expect(wide / (ch ?? 1)).toBeLessThanOrEqual(81);
+  });
+
+  test("a request lists the app by its proper name (#463)", async ({ page }) => {
+    await fake(page, 23);
+    const sonarr = await openDrawer(page, "Sonarr");
+    await sonarr.getByRole("button", { name: /^1 request$/ }).first().click();
+    await expect(sonarr.locator("table.requests tbody td").first()).toHaveText("Sonarr");
+  });
+
   test("switches for tools MCParr does not have are removed after a confirmation", async ({
     page,
   }) => {
