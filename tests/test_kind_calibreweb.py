@@ -400,13 +400,14 @@ async def test_search_sends_only_the_query() -> None:
     [sent] = context.sent
     assert sent.url.path == SEARCH
     assert dict(sent.url.params) == {"query": "example / ? & book"}
-    assert (output.total, output.returned, output.truncated) == (2, 2, False)
+    # Of the feed's two books only the one whose title shows "example" and "book" stays.
+    assert (output.total, output.returned, output.truncated) == (1, 1, False)
 
 
 async def test_search_counts_every_match_and_returns_the_limit() -> None:
     many = feed(*(entry() for _ in range(7)))
     output, _ = await call(
-        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: many}), {"words": "x", "limit": 5}
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: many}), {"words": "book", "limit": 5}
     )
     assert isinstance(output, cw.Books)
     assert (output.total, output.returned, output.truncated) == (7, 5, True)
@@ -493,10 +494,10 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     )
     bare = "<entry><id>urn:uuid:" + UUID1 + "x</id></entry>"
     output, _ = await call(
-        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd, bare)}), {"words": "x"}
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd, bare)}), {"words": "author"}
     )
     assert isinstance(output, cw.Books)
-    first, second = output.books
+    [first] = output.books  # the bare entry shows nothing a search word could match
     assert first.title is None
     assert first.uuid is None
     assert first.authors == [
@@ -504,15 +505,6 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     ]
     assert (first.updated, first.published) == (None, None)
     assert (first.book_id, first.formats) == (9, ["azw3"])
-    assert second.model_dump() == {
-        "book_id": None,
-        "uuid": None,
-        "title": None,
-        "authors": [],
-        "updated": None,
-        "published": None,
-        "formats": [],
-    }
 
 
 async def test_a_prefixed_install_keeps_its_ids() -> None:
@@ -824,3 +816,36 @@ async def test_too_many_stuck_reads_is_an_error(
     files._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):
         await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path])
+
+
+async def test_only_a_book_that_shows_each_word_is_returned_and_counted() -> None:
+    books = feed(
+        entry(title="Dune", authors=("Frank Herbert",)),
+        entry(title="Dune Messiah", authors=("Frank Herbert",)),
+        entry(title="Emma", authors=("Jane Austen",), extra="<category term='Dune' label='Dune'/>"),
+        entry(title="Other", authors=("A. Writer",)),
+    )
+
+    async def ask(words: str, **more: object) -> cw.Books:
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: books}), {"words": words, **more}
+        )
+        assert isinstance(output, cw.Books)
+        return output
+
+    # "Emma" matches Dune only through a tag the answer does not show: it is not a match.
+    found = await ask("dune")
+    assert [b.title for b in found.books] == [
+        "<<untrusted:calibreweb.book.title>>Dune<</>>",
+        "<<untrusted:calibreweb.book.title>>Dune Messiah<</>>",
+    ]
+    # The words of a fence are not in the book: "untrusted" finds nothing.
+    assert (await ask("untrusted")).total == 0
+    assert (found.total, found.returned, found.truncated) == (2, 2, False)
+    # A word in the title and another in the authors both count, in any case.
+    assert (await ask("HERBERT dune messiah")).total == 1
+    # A word found only in a hidden field gives the answer of a word found nowhere.
+    hidden, nowhere = await ask("austen jane tag-only"), await ask("zzz")
+    assert hidden.model_dump() == nowhere.model_dump() | {"instance": hidden.instance}
+    paged = await ask("dune", limit=1, offset=1)
+    assert (paged.total, paged.returned, paged.truncated) == (2, 1, False)

@@ -11,6 +11,8 @@ collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, 
 requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
 The category lists and the answers that were not seen as lists are cut to fit like the others.
 A Seerr request by a local account says why its person is empty.
+Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
+in its title or its authors, and count only those books.
 
 ## 0.6.1
 

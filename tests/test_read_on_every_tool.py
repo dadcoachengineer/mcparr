@@ -580,7 +580,7 @@ async def calibre_find_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
     # Every match in one feed, with no paging, as ``feed_search`` answers.
     body = book_feed([book(n) for n in range(count)], 0, size=max(count, 1))
     answered = {"/opds/search": body}
-    output, _ = await call(CALIBREWEB, "calibreweb_find", answered, {"words": "x", **arguments})
+    output, _ = await call(CALIBREWEB, "calibreweb_find", answered, {"words": "Zq", **arguments})
     return output
 
 
@@ -605,7 +605,7 @@ CASES += [
         "calibreweb_find",
         calibre_find_run,
         pattern=r"Zq(\d{4})",
-        fixed=(("words", "x"),),
+        fixed=(("words", "Zq"),),
     ),
     _case("calibreweb_ingest", r"Zq(\d{4})", calibre_ingest_run),
 ]

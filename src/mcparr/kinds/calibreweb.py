@@ -438,8 +438,9 @@ class FindInput(OffsetInput):
         Field(
             min_length=1,
             max_length=MAX_STRING_LENGTH,
-            description="Words to find in Calibre-Web's own catalogue (titles, authors, tags, "
-            "series and other fields); never sent to an external provider",
+            description="Words to find in the titles and authors of Calibre-Web's own catalogue: a "
+            "book is returned only if each word is in its title or its authors; never sent to "
+            "an external provider",
             json_schema_extra={FREE_TEXT: True},
         ),
     ]
@@ -451,19 +452,29 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     if not term:
         raise BadArguments("words: give at least one character that is not a space")
     root = await _feed(context, instance, "search", {"query": term})
-    entries = root.findall(f"{_ATOM}entry")
+    # Calibre-Web's search also looks at tags, series, publishers and custom columns, which this
+    # answer does not show. A book stays only if every word is in its title or its authors, so
+    # nothing in the answer, its count included, depends on a field the reader cannot see.
+    entries = [e for e in root.findall(f"{_ATOM}entry") if _shows_every_word(e, term)]
+    books = [_book(entry) for entry in entries]
     # The feed holds every match and cannot start later: the page is cut from it here.
-    found = [
-        _book(entry) for entry in entries[arguments.offset : arguments.offset + arguments.limit]
-    ]
+    found = books[arguments.offset : arguments.offset + arguments.limit]
     return Books(
         instance=instance,
-        total=len(entries),
+        total=len(books),
         returned=len(found),
-        truncated=arguments.offset + len(found) < len(entries),
+        truncated=arguments.offset + len(found) < len(books),
         offset=arguments.offset,
         books=found,
     )
+
+
+def _shows_every_word(entry: Element, term: str) -> bool:
+    """True if each word of the search is in the entry's title or authors, ignoring case."""
+    names = [n.text or "" for n in entry.findall(f"{_ATOM}author/{_ATOM}name")[:MAX_AUTHORS]]
+    shown = " ".join([_child_text(entry, "title") or "", *names]).casefold()
+    words = [w.strip(",;") for w in term.casefold().split()]
+    return all(w in shown for w in words if any(c.isalnum() for c in w))
 
 
 class IngestFile(ToolItem):
@@ -576,8 +587,9 @@ TOOLS: Final = (
     ToolSpec(
         name="calibreweb_find",
         title="Calibre-Web find",
-        description="Books in Calibre-Web's own catalogue that match some words, through OPDS: "
-        "each book's title, authors, last change, publication date, formats and ids. "
+        description="Books in Calibre-Web's own catalogue whose title or authors hold each of some "
+        "words, through OPDS: each book's title, authors, last change, publication date, formats "
+        "and ids. "
         "Nothing is looked up at an external provider.",
         service=KIND,
         input_model=FindInput,
