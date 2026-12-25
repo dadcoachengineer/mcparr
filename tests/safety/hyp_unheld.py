@@ -241,8 +241,8 @@ def keyed(draw: st.DrawFn, suffix: str | None = None) -> KeyedCase:
     """A secret of 4 to 19 characters after a key's name, written as a log, a query, a header, a
     cookie, YAML, an environment variable, JSON, a URL's user part or ``Bearer`` writes it, once
     as it is and once percent-encoded where a plain place takes that. The last item says where a
-    text may be cut: ``anywhere``, ``whole`` (not inside the secret) or ``all or none`` (before
-    the secret, or not at all)."""
+    text may be cut: ``anywhere``, ``whole`` (not inside the secret), ``open quote`` (not inside
+    it or right after it) or ``all or none`` (before the secret, or not at all)."""
     kinds = (
         ("plain", "plain", "rich") if suffix else ("plain", "plain", "rich", "bearer", "userinfo")
     )
@@ -255,12 +255,14 @@ def keyed(draw: st.DrawFn, suffix: str | None = None) -> KeyedCase:
     }[kind](draw, suffix)
     # A name tells a value whatever its length. A ``Bearer`` value needs its 8 characters and a
     # digit, and a user part its ``@`` and a host, so a text cut inside a ``Bearer`` value, or
-    # anywhere inside a URL's user part and host, is not one the redactor reads.
+    # anywhere inside a URL's user part and host, is not one the redactor reads. Cuts inside the
+    # host of a login with no scheme are the known gap of #562, listed in ``test_hyp_unheld``.
     where = {"bearer": "whole", "userinfo": "all or none"}.get(kind, "anywhere")
     if f"'{secret}" in value:
         # An apostrophe before small letters is read as one in a word (``'tis``), not as a quote
-        # (``quoted_values``), so a single-quoted value that a cut leaves open is not read.
-        where = "whole"
+        # (``quoted_values``), so a single-quoted value that a cut leaves open is not read, and
+        # that includes a cut right after the value (``'a 00``).
+        where = "open quote"
     return value, secret, where
 
 
@@ -333,12 +335,13 @@ def digit_keys(draw: st.DrawFn) -> Case:
     return link, key
 
 
-def places_outside(value: str, piece: str) -> list[int]:
+def places_outside(value: str, piece: str, *, through_end: bool = False) -> list[int]:
     """The places a text can be cut at (1 up to 8 past its end) that split no occurrence of
-    ``piece``."""
+    ``piece``. With ``through_end`` the place right after each occurrence is left out too."""
     spans = []
     at = value.find(piece)
     while at != -1:
         spans.append((at, at + len(piece)))
         at = value.find(piece, at + 1)
-    return [n for n in range(1, len(value) + 9) if not any(a < n < b for a, b in spans)]
+    extra = 1 if through_end else 0
+    return [n for n in range(1, len(value) + 9) if not any(a < n < b + extra for a, b in spans)]

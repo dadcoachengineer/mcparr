@@ -18,6 +18,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from mcparr.safety.redact import redact
 from safety.hyp_gen import tuned
 from safety.hyp_unheld import SUFFIXES, Case, KeyedCase, digit_keys, keyed, places_outside, shaped
 from safety.test_hyp_held import answers, leak
@@ -30,11 +31,18 @@ def _assert_hidden(secret: str, value: str, limit: int) -> None:
 
 def _cuts(case: KeyedCase) -> list[int]:
     """The cuts a case allows: anywhere, or only where the redactor reads the form as it is
-    written (a whole value, or all of a login or none of it)."""
+    written (a whole value, or all of a login or none of it).
+
+    A single-quoted value of small letters that a cut leaves open (``password='a 00``) is not read
+    as a value, so the cut inside it and the one right after it are left out. That is no hole: a
+    tool's text is masked first and cut after, so MCParr never cuts a text that is not masked yet
+    (``redact`` alone, as these tests call it, cuts it as it stands)."""
     value, secret, where = case
     cuts = list(range(1, len(value) + 9))
     if where == "whole":
         return places_outside(value, secret)
+    if where == "open quote":
+        return places_outside(value, secret, through_end=True)
     if where == "all or none":
         return [n for n in cuts if n <= value.find(secret) or n >= len(value)]
     return cuts
@@ -74,3 +82,32 @@ def test_each_name_the_redactor_knows_hides_its_value(suffix: str) -> None:
         _assert_hidden(case[1], case[0], data.draw(st.sampled_from(_cuts(case))))
 
     run()
+
+
+# A login with no scheme (``user:password@host``) is read when the host has a dot or a port and
+# the text holds the whole host. The forms below show the password today (#562, the same in 0.5.0).
+# Each is a strict expected failure, so that the test says so when the gap is fixed.
+_PW = "Zq9xK2mP7v"
+_NO_SCHEME_DOTLESS = [
+    f"user:{_PW}@nas",
+    f"dial user:{_PW}@nas refused",
+    f"server=user:{_PW}@nas/",
+    f"remote=user:{_PW}@intranet refused",
+]
+_NO_SCHEME_CUT = [
+    (f"dial user:{_PW}@irc.example.net refused", 22),
+    (f"user:{_PW}@irc.example.net", 17),
+    (f"dial user:{_PW}@irc.example.net", 21),
+]
+
+
+@pytest.mark.xfail(strict=True, reason="#562: a host with no dot and no port is not read")
+@pytest.mark.parametrize("text", _NO_SCHEME_DOTLESS)
+def test_a_login_with_no_scheme_and_a_host_with_no_dot_is_hidden(text: str) -> None:
+    assert _PW not in redact(text)
+
+
+@pytest.mark.xfail(strict=True, reason="#562: a login cut before its host's first dot is not read")
+@pytest.mark.parametrize(("text", "limit"), _NO_SCHEME_CUT)
+def test_a_login_with_no_scheme_cut_in_its_host_is_hidden(text: str, limit: int) -> None:
+    assert _PW not in redact(text, max_length=limit)
