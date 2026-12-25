@@ -12,6 +12,22 @@ heading to the next, as the notes of that version's GitHub Release.
   command line of an external program) are never read, so the log is not complete; the command
   line is also hidden where it stands between backticks, as a second guard.
 
+**Fixed:**
+- **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at
+  `user:Zq9xK3mV@192` showed the password
+  ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It is hidden now when it has
+  8 characters or more, no dot, a letter, and a digit or a mark. A shorter password, one of one
+  kind of character, or one with a dot, a colon or an `@` in it can still show, unless MCParr holds
+  it. The price: a label and a value written like a login are hidden as well, such as
+  `serial:S3Z9NB0K123456@bay1`, `commit:3f2a9bc1@main` or `Mode:1920x1080@60`. With a space after
+  the colon, or a dot in the value, they show.
+
+- `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
+  `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
+  "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
+  A code Tautulli does not list is an error, not an empty answer. A title text is matched by
+  MCParr on the plays it reads, and the answer says how far back that was.
+
 `stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
 whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
 answer says if it stopped early, so that "not found" is only said when everything was read.

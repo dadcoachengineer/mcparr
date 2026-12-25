@@ -319,6 +319,9 @@ class World:
     searched: frozenset[str] = frozenset()
     # Users a server counts but does not list (Emby's total is higher than its list).
     unlisted_users: int = 0
+    # People whose Seerr account is a local one, with no media server account: their requests
+    # have no person code, though their plays do.
+    local_requesters: frozenset[str] = frozenset()
     # Bazarr: the subtitles missing, and those it fetched. Maintainerr: what it will delete.
     subtitles_missing: tuple[Subtitle, ...] = ()
     subtitles_found: tuple[Subtitle, ...] = ()
@@ -1110,6 +1113,12 @@ def leaving_soon(world: World) -> World:
 def unlisted_users(world: World) -> World:
     """Emby counts two users more than it lists, and nobody has played anything on it."""
     return replace(world, unlisted_users=2)
+
+
+def local_seerr_account(world: World) -> World:
+    """Cleo asks through a Seerr account of its own, not her Plex account: her requests carry no
+    media server account id, so no person code, while her plays do."""
+    return replace(world, local_requesters=frozenset({CLEO}))
 
 
 def every_state(world: World) -> World:

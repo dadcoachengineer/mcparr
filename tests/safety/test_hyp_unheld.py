@@ -45,6 +45,10 @@ def _cuts(case: KeyedCase) -> list[int]:
         return places_outside(value, secret, through_end=True)
     if where == "all or none":
         return [n for n in cuts if n <= value.find(secret) or n >= len(value)]
+    if where == "from the at":
+        start = value.find(secret)
+        end = start + len(secret) + (3 if value.startswith("%40", start + len(secret)) else 1)
+        return [n for n in cuts if n <= start or n >= end]
     return cuts
 
 
@@ -84,30 +88,53 @@ def test_each_name_the_redactor_knows_hides_its_value(suffix: str) -> None:
     run()
 
 
-# A login with no scheme (``user:password@host``) is read when the host has a dot or a port and
-# the text holds the whole host. The forms below show the password today (#562, the same in 0.5.0).
-# Each is a strict expected failure, so that the test says so when the gap is fixed.
+# A login with no scheme (``user:password@host``) before a host of one word and no port is read
+# when the password looks like one (#562): 8 characters or more, no dot, a letter and a digit or a
+# mark. Cut anywhere from the end of its ``@``, it is hidden too: ``test_a_secret_after_a_name_
+# shows_at_no_cut`` draws those cuts. A shorter password, or one of one kind of character, is left
+# shown, as ordinary text is as often as a login (``name:tag@latest``).
 _PW = "Zq9xK2mP7v"
-_NO_SCHEME_DOTLESS = [
-    f"user:{_PW}@nas",
-    f"dial user:{_PW}@nas refused",
-    f"server=user:{_PW}@nas/",
-    f"remote=user:{_PW}@intranet refused",
-]
-_NO_SCHEME_CUT = [
-    (f"dial user:{_PW}@irc.example.net refused", 22),
-    (f"user:{_PW}@irc.example.net", 17),
-    (f"dial user:{_PW}@irc.example.net", 21),
-]
 
 
-@pytest.mark.xfail(strict=True, reason="#562: a host with no dot and no port is not read")
-@pytest.mark.parametrize("text", _NO_SCHEME_DOTLESS)
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"user:{_PW}@nas",
+        f"dial user:{_PW}@nas refused",
+        f"server=user:{_PW}@nas/",
+        f"remote=user:{_PW}@intranet refused",
+        f"remote=user:{_PW}@192",
+        f"user:{_PW}@",
+        f"user:{_PW}%40nas",
+    ],
+)
 def test_a_login_with_no_scheme_and_a_host_with_no_dot_is_hidden(text: str) -> None:
     assert _PW not in redact(text)
 
 
-@pytest.mark.xfail(strict=True, reason="#562: a login cut before its host's first dot is not read")
-@pytest.mark.parametrize(("text", "limit"), _NO_SCHEME_CUT)
+@pytest.mark.parametrize(
+    ("text", "limit"),
+    [
+        (f"dial user:{_PW}@irc.example.net refused", 22),
+        (f"user:{_PW}@irc.example.net", 17),
+        (f"dial user:{_PW}@irc.example.net", 21),
+    ],
+)
 def test_a_login_with_no_scheme_cut_in_its_host_is_hidden(text: str, limit: int) -> None:
     assert _PW not in redact(text, max_length=limit)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dial user:swordfish@nas",  # one kind of character
+        "dial user:hunter2@nas",  # 7 characters
+        "dial user:123456@nas",
+        "dial admin:admin@nas",
+        "dial user:Zq9.xK3mV@nas",  # a dot ends a word in a title or a version
+        "Release:Name.2160p@Group",
+        "requests:2.31.0@latest",
+    ],
+)
+def test_a_password_that_does_not_look_like_one_is_left_shown_before_one_word(text: str) -> None:
+    assert redact(text) == text
