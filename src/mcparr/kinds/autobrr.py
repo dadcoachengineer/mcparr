@@ -61,7 +61,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import NoOptions
+from mcparr.kinds.servarr import NoOptions, OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -169,8 +169,7 @@ REQUESTS: Final = RequestList(
             "releases",
             "GET",
             "/api/release",
-            fixed_query={"offset": "0"},
-            free_query=frozenset({"limit", "push_status"}),
+            free_query=frozenset({"limit", "offset", "push_status"}),
         ),
     ),
 )
@@ -738,7 +737,7 @@ _PUSH_STATUS: Final = {
 }
 
 
-class ReleasesInput(PagedInput):
+class ReleasesInput(OffsetInput):
     narrows = ("push_status",)
     push_status: PushStatus | None = Field(
         default=None, description="Only releases with an action push of this status"
@@ -793,7 +792,7 @@ def _push(item: Mapping[str, Any], release_name: object = None) -> Push:
 
 async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int | str] = {"limit": arguments.limit}
+    query: dict[str, int | str] = {"offset": arguments.offset, "limit": arguments.limit}
     if arguments.push_status is not None:
         query["push_status"] = _PUSH_STATUS[arguments.push_status]
     page = as_dict(await read(context, instance, "releases", query=query), KIND, instance)
@@ -808,7 +807,7 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=total > arguments.offset + len(projected),
         items=projected,
     )
 
@@ -884,7 +883,8 @@ TOOLS: Final = (
         title="autobrr releases",
         description=(
             "Releases autobrr saw, newest first: the filter that matched or the rejections, and "
-            "each action push and its status. Never a download or info URL."
+            "each action push and its status. `offset` reads further back: a release that arrives "
+            "meanwhile shifts the rest, so one may come twice. Never a download or info URL."
         ),
         service=KIND,
         input_model=ReleasesInput,

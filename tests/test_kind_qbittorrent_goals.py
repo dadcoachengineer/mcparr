@@ -100,7 +100,17 @@ async def goal(**extra: Any) -> dict[str, Any]:
     )
     [item] = output.model_dump()["items"]
     result: dict[str, Any] = item["goal"]
-    return result
+    return filled(result)
+
+
+def filled(goal: dict[str, Any]) -> dict[str, Any]:
+    """A goal as the answer gives it, with each field the answer leaves out when it is null put
+    back as None, so that a test reads a value or its absence in one way (see
+    ``test_a_goal_leaves_out_what_is_null_and_nothing_else``)."""
+    full = {"progress": None, "nearest": None, "why": None, **goal}
+    for name in ("ratio", "seeding_time", "inactive_time"):
+        full[name] = {"value": None, "share": None, "reached": None, "why": None, **goal[name]}
+    return full
 
 
 # --- the table: limits against states ---------------------------------------------------------
@@ -239,7 +249,7 @@ async def test_a_limit_that_is_none_is_told_from_one_that_is_not_known() -> None
     output, _ = await call(
         QBITTORRENT, "qbittorrent_torrents", {INFO: [missing], "/api/v2/torrents/count": b"1"}
     )
-    unknown = output.model_dump()["items"][0]["goal"]
+    unknown = filled(output.model_dump()["items"][0]["goal"])
     assert unknown["ratio"] == {
         "state": "unknown",
         "value": None,
@@ -449,6 +459,25 @@ async def test_a_torrent_shows_its_goal_in_the_text_with_units_a_reader_knows() 
     assert "inactive time no limit" in text
 
 
+async def test_a_torrent_with_no_limit_at_all_says_no_limits_once() -> None:
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: [seed()], "/api/v2/torrents/count": b"1"}
+    )
+    text = output.text()
+    assert "; no limits" in text
+    assert "no limit," not in text
+    assert "ratio no limit" not in text
+
+
+async def test_one_limit_that_is_set_or_unknown_keeps_every_limit_in_the_text() -> None:
+    one = seed(max_ratio=2.0, ratio=1.0)
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: [one], "/api/v2/torrents/count": b"1"}
+    )
+    assert "no limits" not in output.text()
+    assert "seeding time no limit, inactive time no limit" in output.text()
+
+
 async def test_the_text_of_a_torrent_past_its_goal_says_it_may_only_stop() -> None:
     past, _ = await call(
         QBITTORRENT,
@@ -533,7 +562,7 @@ async def test_a_goal_adds_no_free_text_or_path() -> None:
         "qbittorrent_torrents",
         {INFO: [seed(share_limit_action="Remove")], "/api/v2/torrents/count": b"1"},
     )
-    dump = output.model_dump(mode="json")["items"][0]["goal"]
+    dump = filled(output.model_dump(mode="json")["items"][0]["goal"])
     assert "/data" not in json.dumps(dump)
     assert set(dump) == {
         "status",
@@ -546,6 +575,42 @@ async def test_a_goal_adds_no_free_text_or_path() -> None:
         "inactive_time",
         "why",
     }
+
+
+async def test_a_goal_leaves_out_what_is_null_and_nothing_else() -> None:
+    """A null ``progress``, ``nearest`` or ``why``, and a limit's null ``value``, ``share``,
+    ``reached`` and ``why``, are not in the answer (it is shorter and no fact goes: ``state`` says
+    what a missing value means); ``mode`` and ``action``, null where not known, stay."""
+    none = (
+        await call(
+            QBITTORRENT,
+            "qbittorrent_torrents",
+            {INFO: [seed()], "/api/v2/torrents/count": b"1"},
+        )
+    )[0].model_dump(mode="json")["items"][0]["goal"]
+    assert none == {
+        "status": "none",
+        "mode": "any",
+        "action": None,
+        "ratio": {"state": "none"},
+        "seeding_time": {"state": "none"},
+        "inactive_time": {"state": "none"},
+    }
+    short = await goal(max_ratio=2.0, ratio=1.0)
+    assert short["ratio"] == {
+        "state": "set",
+        "value": 2.0,
+        "share": 0.5,
+        "reached": False,
+        "why": None,
+    }
+    assert short["progress"] == 0.5
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: [seed(max_ratio=2.0, ratio=1.0)], COUNT: b"1"}
+    )
+    assert "why" not in output.model_dump(mode="json")["items"][0]["goal"]["ratio"]
+    text = output.text()
+    assert "no limits" not in text  # a goal with a limit says it, not this
 
 
 # --- the categories ---------------------------------------------------------------------------
@@ -863,7 +928,7 @@ async def inactive_with(date: str | None, **fields: Any) -> dict[str, Any]:
         {INFO: dated([seed(max_inactive_seeding_time=10, **fields)], date), COUNT: b"1"},
     )
     assert isinstance(output, qb.Torrents)
-    result: dict[str, Any] = output.items[0].goal.inactive_time.model_dump()
+    result: dict[str, Any] = filled(output.items[0].goal.model_dump())["inactive_time"]
     return result
 
 

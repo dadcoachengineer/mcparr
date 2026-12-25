@@ -127,7 +127,6 @@ qbitmanage_last_run.started
 qbittorrent_categories.sizes_note
 qbittorrent_torrents.action
 qbittorrent_torrents.note
-qbittorrent_torrents.why
 radarr_calendar.items
 radarr_item.digital_release
 radarr_item.in_cinemas

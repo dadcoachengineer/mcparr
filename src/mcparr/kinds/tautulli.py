@@ -63,7 +63,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import schema
+from mcparr.kinds.servarr import OffsetInput, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -91,9 +91,8 @@ REQUESTS: Final = RequestList(
                 "include_activity": "0",
                 "order_column": "date",
                 "order_dir": "desc",
-                "start": "0",
             },
-            free_query=frozenset({"length", "media_type"}),
+            free_query=frozenset({"length", "media_type", "start"}),
         ),
         RequestRule(
             "libraries",
@@ -292,7 +291,7 @@ class Media(StrEnum):
     LIVE = "live"
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(OffsetInput):
     narrows = ("media_type",)
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
 
@@ -381,7 +380,7 @@ def _table(value: object, instance: str) -> tuple[list[dict[str, Any]], int]:
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, str | int] = {"length": arguments.limit}
+    query: dict[str, str | int] = {"start": arguments.offset, "length": arguments.limit}
     if arguments.media_type is not None:
         query["media_type"] = arguments.media_type.value
     rows, total = _table(
@@ -393,7 +392,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(plays),
-        truncated=total > len(plays),
+        truncated=total > arguments.offset + len(plays),
         items=plays,
     )
 
@@ -488,7 +487,11 @@ TOOLS: Final = (
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
             "what, for how long and how far, and whether it was live TV, optionally of one media "
-            "type (live included). " + NOT_SHOWN_AS_PLAYED + " " + person_code.SENTENCE
+            "type (live included). `offset` reads further back: a play that ends meanwhile "
+            "shifts the rest, so one may come twice. "
+            + NOT_SHOWN_AS_PLAYED
+            + " "
+            + person_code.SENTENCE
         ),
         service=KIND,
         input_model=HistoryInput,

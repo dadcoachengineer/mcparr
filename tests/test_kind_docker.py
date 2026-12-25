@@ -19,6 +19,8 @@ from mcparr.kinds.docker import DOCKER, REQUESTS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import REDACTED, HeldSecrets, holding, redact
+from mcparr.service import MAX_RESULT_BYTES, _answer_size
+from mcparr.tools.fit import fit
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -502,11 +504,14 @@ async def test_only_the_last_lines_asked_for_and_within_the_budget() -> None:
         options=ALLOWED,
     )
     assert isinstance(output, dk.Logs)
-    assert output.truncated
-    assert 0 < len(output.lines) < 500
-    assert "line 499" in str(output.lines[-1].text)
-    assert len(dumped(output)) <= 256 * 1024
-    assert "(older lines not shown)" in output.text()
+    # The tool keeps all 500 lines; the server cuts them once, to what a client takes (#573).
+    assert not output.truncated
+    assert len(output.lines) == 500
+    fitted = fit(output, dk.LogsInput(container="web", lines=500), _answer_size, MAX_RESULT_BYTES)
+    assert fitted is not None
+    assert 0 < fitted.count < 500
+    assert "line 499" in str(fitted.output.lines[-1].text)  # type: ignore[attr-defined]
+    assert "(older lines not shown)" in fitted.output.text()
     output, _ = await call(
         DOCKER,
         "docker_logs",

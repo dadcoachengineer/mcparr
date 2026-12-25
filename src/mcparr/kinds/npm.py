@@ -116,7 +116,6 @@ from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
-    PagedInput,
     as_app_dict,
     check_cancelled,
     choose_instance,
@@ -137,7 +136,7 @@ from mcparr.kinds.npm_config import (
     Budget,
     Verdict,
 )
-from mcparr.kinds.servarr import NoOptions
+from mcparr.kinds.servarr import NoOptions, OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, LoginUnusable, Session
@@ -395,7 +394,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 _SEARCH: Final = r"^[^\x00-\x1f\x7f%\\]+$"
 
 
-class HostsInput(PagedInput):
+class HostsInput(OffsetInput):
     narrows = ("search",)
     search: str | None = Field(
         default=None,
@@ -645,7 +644,7 @@ def _numeric(host: str) -> bool:
     )
 
 
-def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int) -> list[ProxyHost]:
+def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int, start: int = 0) -> list[ProxyHost]:
     """The hosts shown. Runs in a worker thread: the declaring and the masking are CPU work that
     no other request waits for (#352). Every forward host of every row read is declared, the rows
     past the limit too: its value is masked wherever it stands."""
@@ -661,7 +660,7 @@ def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int) -> list[ProxyHo
     declared = _declare(found)
     hosts: list[ProxyHost] = []
     budget = Budget()
-    for row, forward in zip(wanted[:limit], forwards, strict=False):
+    for row, forward in zip(wanted[start : start + limit], forwards[start:], strict=False):
         check_cancelled()
         hosts.append(_host(row, forward, declared, budget))
     return hosts
@@ -728,12 +727,12 @@ async def proxy_hosts(context: ToolContext, arguments: HostsInput) -> ProxyHosts
     instance = choose_instance(context, KIND, arguments.instance)
     query = {"query": arguments.search} if arguments.search is not None else None
     rows, tokens = await _list(context, instance, "proxy_hosts", query)
-    hosts = await masking(POOL, _hosts, rows, tokens, arguments.limit)
+    hosts = await masking(POOL, _hosts, rows, tokens, arguments.limit, arguments.offset)
     return ProxyHosts(
         instance=instance,
         total=len(rows),
         returned=len(hosts),
-        truncated=len(hosts) < len(rows),
+        truncated=arguments.offset + len(hosts) < len(rows),
         unread=_unread(rows),
         hosts=hosts,
     )
@@ -753,7 +752,7 @@ MAX_CERTIFICATE_CHARS: Final = 32 * 1024 * 1024
 Usage = Literal["used", "unused", "unknown"]
 
 
-class CertificatesInput(PagedInput):
+class CertificatesInput(OffsetInput):
     narrows = ("only_unused",)
     only_unused: bool = Field(
         default=False,
@@ -974,12 +973,13 @@ async def certificates(context: ToolContext, arguments: CertificatesInput) -> Ce
     unused = sum(1 for _, c in found if c.usage == "unused")
     unknown = sum(1 for _, c in found if c.usage == "unknown")
     matching = [c for _, c in found if c.usage == "unused" or not arguments.only_unused]
-    shown = matching[: arguments.limit]
+    shown = matching[arguments.offset : arguments.offset + arguments.limit]
     return Certificates(
         instance=instance,
         total=len(matching) if arguments.only_unused else seen,
         returned=len(shown),
-        truncated=len(shown) < (len(matching) if arguments.only_unused else seen),
+        truncated=arguments.offset + len(shown)
+        < (len(matching) if arguments.only_unused else seen),
         unread=max(0, seen - MAX_ROWS),
         certificates=shown,
         unused=unused,
@@ -1043,16 +1043,16 @@ def _access_lists(rows: list[Any], tokens: tuple[str, ...]) -> list[AccessList]:
     return found
 
 
-async def access_lists(context: ToolContext, arguments: PagedInput) -> AccessLists:
+async def access_lists(context: ToolContext, arguments: OffsetInput) -> AccessLists:
     instance = choose_instance(context, KIND, arguments.instance)
     rows, tokens = await _list(context, instance, "access_lists")
     found = await masking(POOL, _access_lists, rows, tokens)
-    shown = found[: arguments.limit]
+    shown = found[arguments.offset : arguments.offset + arguments.limit]
     return AccessLists(
         instance=instance,
         total=len(rows),
         returned=len(shown),
-        truncated=len(shown) < len(rows),
+        truncated=arguments.offset + len(shown) < len(rows),
         unread=_unread(rows),
         access_lists=shown,
     )
@@ -1121,7 +1121,7 @@ TOOLS: Final = (
             "password or address."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=OffsetInput,
         output_model=AccessLists,
         run=access_lists,
         requests=("access_lists",),
