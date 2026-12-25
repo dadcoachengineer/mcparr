@@ -143,6 +143,55 @@ def plain(error: ConfigError) -> str:
     return f"{label[0].upper() + label[1:]}: {message}"
 
 
+_PLACE = re.compile(r"instances\[\d+\] \([^)]*\): (.*)", re.DOTALL)
+_FORM_WORDS = (
+    (
+        re.compile(r"url must be http.*"),
+        "The URL must start with http:// or https:// and name a host, with an optional port and "
+        "base path. It cannot hold a user name, a query or a backslash.",
+        "url",
+    ),
+    (re.compile(r"url is required for .*"), "A URL is required for this app.", "url"),
+    (re.compile(r".* is read from files and takes no url"), "This app takes no URL.", "url"),
+    (
+        re.compile(r"missing credential parts \[(.*)\]"),
+        None,
+        "credential",
+    ),
+    (re.compile(r"invalid options: (?:[\w.]+): Extra inputs are not permitted"), None, "options"),
+)
+
+
+def form_error(error: ConfigError) -> tuple[str, str | None]:
+    """A refusal of an instance form as a sentence for the field, and the field it is about.
+    No place in ``config.yaml`` and no library wording (#463): the rules are the schema's, and
+    the page repeats none of them."""
+    text = str(error)
+    found = _PLACE.fullmatch(text)
+    if found is None:
+        return plain(error), None
+    rest = found.group(1)
+    for pattern, words, about in _FORM_WORDS:
+        match = pattern.fullmatch(rest)
+        if match is None:
+            continue
+        if about == "credential":
+            parts = match.group(1).replace("'", "").replace("_", " ")
+            return f"Add the missing credential: {parts}.", about
+        if about == "options":
+            option = rest.split(": ")[1]
+            return f"{option.replace('_', ' ').capitalize()}: this app has no such option.", about
+        return str(words), about
+    options = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
+    if options is not None:
+        label = options.group(1).replace("_", " ").capitalize()
+        message = options.group(2)
+        for pattern, words in _BOUNDS:
+            message = pattern.sub(words, message)
+        return f"{label}: {message}", "options"
+    return rest[0].upper() + rest[1:], None
+
+
 # --- reading and writing config.yaml --------------------------------------------------------------
 
 
@@ -630,7 +679,8 @@ def _with_instances(ws: Workspace, entries: list[dict[str, Any]]) -> Config:
             raise InstanceError(
                 400, "This is the name of another instance.", field="friendly_name"
             ) from None
-        raise InstanceError(400, text) from None
+        sentence, field = form_error(error)
+        raise InstanceError(400, sentence, field=field) from None
 
 
 def _pairs(instance: Instance) -> list[tuple[str, str]]:

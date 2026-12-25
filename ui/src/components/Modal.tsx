@@ -1,6 +1,8 @@
 import { X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { useLeaveGuard } from "../hooks";
+
 interface ModalProps {
   title: string;
   onClose: () => void;
@@ -12,6 +14,14 @@ interface ModalProps {
   // Ask this before Escape or the close button leaves, while something would be lost: the parent
   // decides when (null: nothing to lose).
   confirmClose?: { question: string; leave: string; stay: string } | null;
+}
+
+// While an edit form holds typed changes, closing or reloading the tab asks first (#463), and so
+// does Back. It is its own component so that a dialog with nothing typed leaves any guard of the
+// page behind it alone.
+function UnsavedGuard(): ReactNode {
+  useLeaveGuard(true, () => false);
+  return null;
 }
 
 const FOCUSABLE =
@@ -53,6 +63,7 @@ export function Modal({
   // focus.
   const [opener] = useState(() => openerOf(document.activeElement));
   const edited = useRef(false);
+  const [typed, setTyped] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const close = useRef(onClose);
   close.current = onClose;
@@ -118,6 +129,7 @@ export function Modal({
 
   return (
     <div className="modal-backdrop">
+      {typed && <UnsavedGuard />}
       <div
         ref={dialog}
         className="modal"
@@ -128,6 +140,7 @@ export function Modal({
         onKeyDown={trap}
         onChange={() => {
           edited.current = guardEdits;
+          setTyped(guardEdits);
         }}
       >
         <div className="modal-header">
