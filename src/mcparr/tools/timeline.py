@@ -133,6 +133,7 @@ type What = Literal[
     "container_restarting",
     "container_created",
     "container_restarted",
+    "container_finished",
     "file_deleted",
     "grabbed",
     "imported",
@@ -151,6 +152,7 @@ TIERS: Final[Mapping[str, Tier]] = {
     "container_restarting": "trouble",
     "container_created": "changed",
     "container_restarted": "changed",
+    "container_finished": "changed",
     "file_deleted": "changed",
     "grabbed": "routine",
     "imported": "routine",
@@ -210,6 +212,13 @@ class Member(ToolItem):
     )
     exit_code: int | None = Field(description="The code a stopped container exited with")
     out_of_memory: bool | None = Field(description="True if the container was killed for memory")
+    meaning: str | None = Field(
+        description="What the exit code means, only where it is certain: out of memory (137, "
+        "and Docker says so), killed (137 otherwise), asked to stop (143)"
+    )
+    restarts: int | None = Field(
+        description="How many times Docker has restarted it, from the container's own detail"
+    )
 
 
 class Reason(ToolItem):
@@ -233,7 +242,12 @@ class Group(ToolItem):
     first: str | None = Field(description="The earliest event of the group, UTC")
     last: str | None = Field(description="The latest event of the group, UTC")
     approximate: bool = Field(
-        description="True if a time is from Docker's rounded text and not from the container"
+        description="True if a time, and so the count, is from Docker's rounded text and not "
+        "from the container"
+    )
+    began_before: bool = Field(
+        description="True if an event of this kind from before `since` was seen, so the run may "
+        "have begun earlier than `first`"
     )
     members: list[Member] = Field(description="Docker's containers, newest first, at most ten")
     members_not_shown: int
@@ -264,7 +278,9 @@ class Source(ToolItem):
     )
     checked: int = Field(description="Events or containers looked at, in the window or not")
     events: int = Field(description="Events found inside the window")
-    requests: int
+    requests: int = Field(description="Requests sent, a failed one too")
+    undated: int = Field(description="Events with no date, not counted in any group")
+    after_now: int = Field(description="Events dated after now, not counted in any group")
     detail: str | None
 
 
@@ -316,10 +332,17 @@ class StackTimeline(ToolOutput):
         said: list[str] = []
         if self.offset and not self.groups:
             said.append(f"Nothing at offset {self.offset}: there are {whole.total} groups.")
-        if not whole.groups:
+        skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
+        if not whole.groups and not skipped:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
             if quiet:
                 said.append(f"Nothing new in what was read: {_names(quiet)}.")
+        if skipped:
+            said.append(
+                "Not counted: "
+                + _names(f"{s.kind} {s.instance} ({_skipped(s)})" for s in skipped)
+                + "."
+            )
         unread = [
             f"{s.kind} {s.instance} ({_why(s)})"
             for s in whole.sources.values()
@@ -357,7 +380,7 @@ class StackTimeline(ToolOutput):
             + ")"
         )
         lines = [head]
-        lines.extend(_group_lines(g) for g in self.groups)
+        lines.extend(_group_lines(g, whole.since) for g in self.groups)
         if whole.now:
             shown = _names(
                 f"{name} ({where})" for where, names in whole.now.items() for name in names
@@ -378,6 +401,7 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "container_restarting": ("container restarting", "containers restarting"),
     "container_created": ("container created", "containers created"),
     "container_restarted": ("container restarted", "containers restarted"),
+    "container_finished": ("container finished", "containers finished"),
     "file_deleted": ("file deleted", "files deleted"),
     "grabbed": ("release grabbed", "releases grabbed"),
     "imported": ("import", "imports"),
@@ -411,9 +435,20 @@ def _why(source: Source) -> str:
     return words[source.why] if source.why else "read"
 
 
-def _group_lines(group: Group) -> str:
+def _skipped(source: Source) -> str:
+    parts = []
+    if source.undated:
+        parts.append(f"{counted(source.undated, 'event')} with no date")
+    if source.after_now:
+        parts.append(f"{counted(source.after_now, 'event')} dated after now")
+    return ", ".join(parts)
+
+
+def _group_lines(group: Group, since: str) -> str:
     low, high = _WORDS[group.what]
-    count = f"{'at least ' if group.at_least else ''}{group.count}"
+    count = (
+        f"{'at least ' if group.at_least else 'about ' if group.approximate else ''}{group.count}"
+    )
     what = low if group.count == 1 and not group.at_least else high
     if group.first == group.last or group.last is None:
         when = _short(group.first)
@@ -422,15 +457,20 @@ def _group_lines(group: Group) -> str:
     if group.approximate:
         when = f"about {when}"
     tool = group.see.split(" ")[0]
-    lines = [f"{when}  {group.kind} {group.instance}: {count} {what} (see {tool})"]
+    early = f", may have begun before {_short(since)}" if group.began_before else ""
+    lines = [f"{when}  {group.kind} {group.instance}: {count} {what}{early} (see {tool})"]
     if group.members:
         parts = []
         for m in group.members:
             extra = []
             if m.exit_code is not None:
                 extra.append(f"exit {m.exit_code}")
-            if m.out_of_memory:
-                extra.append("out of memory")
+            if m.meaning:
+                extra.append(m.meaning)
+            if group.what == "container_restarted":
+                extra.append("last restart")
+                if m.restarts:
+                    extra.append(f"{m.restarts} restarts in all")
             parts.append(f"{m.name or '?'}" + (f" ({', '.join(extra)})" if extra else ""))
         more = f", and {group.members_not_shown} more" if group.members_not_shown else ""
         lines.append(f"  {', '.join(parts)}{more}")
@@ -461,6 +501,9 @@ class _Read:
     why: str | None = None
     unhealthy: list[str | None] = field(default_factory=list)
     more: bool = False
+    undated: int = 0
+    after_now: int = 0
+    before: set[str] = field(default_factory=set)
 
 
 def _iso(moment_: datetime) -> str:
@@ -491,24 +534,29 @@ def _what_of_history(event: str | None) -> str | None:
     return "other"
 
 
-type HistoryReader = Callable[[ToolContext, str, datetime], Awaitable[_Read]]
+type HistoryReader = Callable[[ToolContext, str, datetime, datetime], Awaitable[_Read]]
 
 
 def _arr(module: Any, service: str) -> HistoryReader:
-    async def read(context: ToolContext, instance: str, since: datetime) -> _Read:
+    async def read(context: ToolContext, instance: str, since: datetime, now: datetime) -> _Read:
         found = _Read()
         offset = 0
         for _ in range(MAX_PAGES):
             arguments = module.HistoryInput(
-                instance=instance, since=_iso(since), limit=PAGE, offset=offset
+                instance=instance, since=_iso(since - LOOKBACK), limit=PAGE, offset=offset
             )
             page = await module.history(context, arguments)
             found.requests += 1
             found.checked += page.returned
+            reached = False
             for item in page.items:
                 at = moment(item.date)
                 what = _what_of_history(item.event)
-                if at is None or what is None or at < since:
+                if at is not None and at < since:
+                    reached = True
+                if what is None:
+                    continue
+                if not _dated(found, at, since, now, what):
                     continue
                 found.events.append(
                     _Event(
@@ -520,7 +568,7 @@ def _arr(module: Any, service: str) -> HistoryReader:
                         download=item.download,
                     )
                 )
-            if page.total is not None or page.returned < PAGE:
+            if reached or page.total is not None or page.returned < PAGE:
                 return found
             offset += page.returned
         found.more = True
@@ -530,7 +578,23 @@ def _arr(module: Any, service: str) -> HistoryReader:
     return read
 
 
-async def _sabnzbd(context: ToolContext, instance: str, since: datetime) -> _Read:
+def _dated(found: _Read, at: datetime | None, since: datetime, now: datetime, what: str) -> bool:
+    """True if an event is dated and inside the window. One with no date, or dated after now, is
+    counted on ``found`` and left out; one from before the window is noted if it is trouble."""
+    if at is None:
+        found.undated += 1
+        return False
+    if at > now + _SKEW:
+        found.after_now += 1
+        return False
+    if at < since:
+        if TIERS.get(what) == "trouble":
+            found.before.add(what)
+        return False
+    return True
+
+
+async def _sabnzbd(context: ToolContext, instance: str, since: datetime, now: datetime) -> _Read:
     found = _Read()
     page = await sabnzbd.history(context, sabnzbd.HistoryInput(instance=instance, limit=PAGE))
     found.requests = 1
@@ -538,17 +602,16 @@ async def _sabnzbd(context: ToolContext, instance: str, since: datetime) -> _Rea
     last_in_window = False
     for job in page.items:
         at = moment(job.completed)
-        if at is None:
-            continue
-        last_in_window = at >= since
-        if not last_in_window:
-            continue
         state = (job.state or "").casefold()
         if state == "failed":
             what = "download_failed"
         elif state == "completed":
             what = "downloaded"
         else:
+            continue
+        if at is not None and at <= now + _SKEW:
+            last_in_window = at >= since
+        if not _dated(found, at, since, now, what):
             continue
         found.events.append(
             _Event("sabnzbd", instance, what, at, reason=job.error, download=job.download)
@@ -566,6 +629,9 @@ _SPAN: Final = re.compile(
     r"(?P<unit>seconds?|minutes|hours|days|weeks|months|years)"
 )
 _HOUR: Final = 3600.0
+# Read a little before the window, only to say that a run of failures began before it.
+LOOKBACK: Final = timedelta(hours=1)
+_SKEW: Final = timedelta(minutes=2)  # a clock a little ahead is not an event from the future
 
 
 def docker_span(words: str) -> tuple[float, float] | None:
@@ -593,6 +659,19 @@ def docker_span(words: str) -> tuple[float, float] | None:
     if per is not None:
         return (per * n - 0.5) * _HOUR, (per * (n + 1) - 0.5) * _HOUR
     return 24 * 365 * n * _HOUR, 24 * 365 * (n + 1) * _HOUR
+
+
+_ENDED: Final = frozenset({"container_stopped", "container_finished"})
+
+
+def _meaning(code: int | None, out_of_memory: bool | None) -> str | None:
+    """What an exit code means where that is certain: 137 is a kill, a memory kill only if Docker
+    says so; 143 is the stop signal."""
+    if code == 137:
+        return "out of memory" if out_of_memory else "killed"
+    if code == 143:
+        return "asked to stop"
+    return None
 
 
 _UP: Final = re.compile(r"Up (?P<words>.+?)(?: \((?:Paused|healthy|unhealthy|health: starting)\))?")
@@ -626,10 +705,13 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
-                what = (
-                    "container_restarting" if ago["head"] == "Restarting" else "container_stopped"
-                )
-                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=int(ago["code"])))
+                code = int(ago["code"])
+                if ago["head"] == "Restarting":
+                    what = "container_restarting"
+                else:
+                    # A one-shot job that ended well (a backup, a library run) is no trouble.
+                    what = "container_finished" if code == 0 else "container_stopped"
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code))
     found.sort(key=lambda s: s.least)
     return found
 
@@ -663,6 +745,8 @@ async def _docker(
                         exact=True,
                         exit_code=None,
                         out_of_memory=None,
+                        meaning=None,
+                        restarts=None,
                     ),
                 )
             )
@@ -677,13 +761,13 @@ async def _docker(
 
     async def inspect(index: int, seen: _Seen) -> None:
         async with limiter:
+            found.requests += 1  # a failed or cut-off request was sent as well
             try:
                 detail = await docker.container(
                     context, docker.ContainerInput(instance=instance, container=seen.raw or "")
                 )
             except (ToolError, ServiceError, ValueError):
                 return
-            found.requests += 1
             exact[index] = detail
 
     with anyio.move_on_after(INSPECT_SECONDS):
@@ -701,13 +785,15 @@ async def _docker(
             if exact_at < since:
                 # Docker's text rounds: the container's own time says it was outside the window.
                 continue
-            stopped = seen.what == "container_stopped"
+            ended = seen.what in _ENDED
             member = Member(
                 name=seen.name,
                 at=_iso(exact_at),
                 exact=True,
-                exit_code=detail.exit_code if stopped else None,
-                out_of_memory=detail.oom_killed if stopped else None,
+                exit_code=detail.exit_code if ended else None,
+                out_of_memory=detail.oom_killed if ended else None,
+                meaning=_meaning(detail.exit_code, detail.oom_killed) if ended else None,
+                restarts=detail.restart_count if seen.what == "container_restarted" else None,
             )
             found.events.append(_Event("docker", instance, seen.what, exact_at, member=member))
             continue
@@ -719,8 +805,10 @@ async def _docker(
             name=seen.name,
             at=_iso(at),
             exact=False,
-            exit_code=seen.code if seen.what == "container_stopped" else None,
+            exit_code=seen.code if seen.what in _ENDED else None,
             out_of_memory=None,
+            meaning=_meaning(seen.code, None) if seen.what in _ENDED else None,
+            restarts=None,
         )
         found.events.append(
             _Event("docker", instance, seen.what, at, approximate=True, member=member)
@@ -754,7 +842,10 @@ def _see(service: str, instance: str, what: str, since: str, members: Sequence[M
 
 
 def _group(
-    events: Sequence[_Event], partly: Mapping[tuple[str, str], bool], since: str
+    events: Sequence[_Event],
+    partly: Mapping[tuple[str, str], bool],
+    since: str,
+    before: set[tuple[str, str, str]],
 ) -> list[Group]:
     by: dict[tuple[str, str, str], list[_Event]] = {}
     for e in events:
@@ -786,6 +877,7 @@ def _group(
                 first=_iso(times[0]) if times else None,
                 last=_iso(times[-1]) if times else None,
                 approximate=any(e.approximate for e in found),
+                began_before=(service, instance, what) in before,
                 members=members[:MAX_MEMBERS],
                 members_not_shown=max(len(members) - MAX_MEMBERS, 0),
                 reasons=[Reason(text=t, count=n) for t, n in top],
@@ -797,8 +889,10 @@ def _group(
     groups.sort(key=lambda g: (g.kind, g.instance, g.what))
     groups.sort(key=lambda g: g.last or "", reverse=True)
     # What began first comes first in trouble, where it is likelier the cause; the rest, newest.
+    # A run that may have begun before the window sorts after the trouble that surely began in it.
     trouble = sorted(
-        (g for g in groups if g.tier == "trouble"), key=lambda g: g.first or g.last or ""
+        (g for g in groups if g.tier == "trouble"),
+        key=lambda g: (g.began_before, g.first or g.last or ""),
     )
     rest = sorted((g for g in groups if g.tier != "trouble"), key=lambda g: _TIER_RANK[g.tier])
     return trouble + rest
@@ -824,6 +918,8 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
             checked=0,
             events=0,
             requests=0,
+            undated=0,
+            after_now=0,
             detail=None,
         )
     why: Literal["unreachable", "error"] = "error"
@@ -843,6 +939,8 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
         checked=0,
         events=0,
         requests=0,
+        undated=0,
+        after_now=0,
         detail=detail,
     )
 
@@ -881,10 +979,10 @@ def stack_timeline_tool(
             "docker": lambda c, i: _docker(
                 c, i, since, now, exact_times=allowed.is_enabled("docker_container")
             ),
-            "sonarr": lambda c, i: _arr(sonarr, "sonarr")(c, i, since),
-            "radarr": lambda c, i: _arr(radarr, "radarr")(c, i, since),
-            "lidarr": lambda c, i: _arr(lidarr, "lidarr")(c, i, since),
-            "sabnzbd": lambda c, i: _sabnzbd(c, i, since),
+            "sonarr": lambda c, i: _arr(sonarr, "sonarr")(c, i, since, now),
+            "radarr": lambda c, i: _arr(radarr, "radarr")(c, i, since, now),
+            "lidarr": lambda c, i: _arr(lidarr, "lidarr")(c, i, since, now),
+            "sabnzbd": lambda c, i: _sabnzbd(c, i, since, now),
         }
         asked = [i for i in enabled if i.kind in ASKED_KINDS]
         results: list[tuple[Source, _Read | None]] = []
@@ -901,6 +999,8 @@ def stack_timeline_tool(
                         checked=0,
                         events=0,
                         requests=0,
+                        undated=0,
+                        after_now=0,
                         detail=None,
                     ),
                     None,
@@ -922,6 +1022,8 @@ def stack_timeline_tool(
                     checked=read.checked,
                     events=len(read.events),
                     requests=read.requests,
+                    undated=read.undated,
+                    after_now=read.after_now,
                     detail=None,
                 ),
                 read,
@@ -935,7 +1037,13 @@ def stack_timeline_tool(
         partly = {
             (s.kind, s.instance): read.more for s, read in results if read is not None and read.more
         }
-        everything = _group(events, partly, since_iso)
+        before = {
+            (s.kind, s.instance, what)
+            for s, read in results
+            if read is not None
+            for what in read.before
+        }
+        everything = _group(events, partly, since_iso, before)
         page = everything[arguments.offset : arguments.offset + arguments.limit]
         unhealthy: dict[str, list[str]] = {}
         shown_names = 0
@@ -977,23 +1085,15 @@ def stack_timeline_tool(
         name="stack_timeline",
         title="What happened since",
         description=(
-            "What happened since a time (default 24 hours), in three tiers: "
-            "what failed or stopped, then what was recreated, restarted or deleted, then ordinary "
-            "successes as counts. Trouble is oldest first, since the first thing to fail is the "
-            "likelier cause, the rest newest first. For how it is now, use stack_health. Each "
-            "group has its count, first and last time, and the tool that "
-            "shows its events. Reads only apps that date their answers: Docker's containers "
-            "(created, restarted, stopped, from the list, with the container's own detail for the "
-            "few that moved; a time from Docker's rounded text is marked about), the history of "
-            "Sonarr, Radarr and Lidarr (at most the newest "
-            f"{MAX_PAGES * PAGE} events of each, a count then marked at least), and SABnzbd's "
-            "newest finished jobs. `sources` says what was read in full, in part or not at all, "
-            "and `not_asked` which other apps were left out and why: nothing new is said only of "
-            "what was read. It does not compare app versions, warnings or whether an app answers: "
-            "MCParr keeps nothing between calls (`not_compared`). Failure reasons are the apps' "
-            "own words, counted when alike. For one app's full list use its own tool "
-            "(`see`). Sends one request per history page and one per container list, plus at most "
-            f"{MAX_INSPECTED} container details per Docker instance."
+            "What happened since a time (default 24 hours): what failed or stopped first, oldest "
+            "first, then what was recreated or restarted, then ordinary successes as counts. For "
+            "how it is now, use stack_health. Reads Docker's containers and the history of "
+            "Sonarr, Radarr, Lidarr and SABnzbd, nothing else, and keeps nothing between calls: "
+            "versions and warnings are not compared. `sources` says what was read in full, in "
+            "part or not at all, `not_asked` what was left out and why: nothing new is said only "
+            "of what was read. A time from Docker's rounded text is marked about, a count cut by "
+            f"a page of {MAX_PAGES * PAGE} events at least. `see` names the tool for each "
+            "group's events. Reasons are the apps' own words."
         ),
         service="stack",
         input_model=TimelineInput,

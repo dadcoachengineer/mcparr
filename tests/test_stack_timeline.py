@@ -73,7 +73,7 @@ def row(when: datetime, event: str, number: int = 0, **data: Any) -> dict[str, A
 
 
 def paged(rows: list[dict[str, Any]]) -> Callable[[httpx.Request], httpx.Response]:
-    ordered = sorted(rows, key=lambda r: r["date"], reverse=True)
+    ordered = sorted(rows, key=lambda r: r["date"] or "", reverse=True)
 
     def serve(request: httpx.Request) -> httpx.Response:
         page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
@@ -111,6 +111,7 @@ def container_list() -> list[dict[str, Any]]:
         summary("web", "running", Created=1_760_000_000, Status="Up 3 weeks"),
         summary("new-tool", "running", Created=int(at(4, 0).timestamp()), Status="Up 4 hours"),
         summary("job", "exited", Created=1_760_000_000, Status="Exited (0) 2 days ago"),
+        summary("backup", "exited", Created=1_760_000_000, Status="Exited (0) 3 hours ago"),
         summary("db", "running", Created=1_760_000_000, Status="Up 3 weeks (unhealthy)"),
     ]
 
@@ -127,6 +128,14 @@ def docker_answers(**more: Any) -> dict[str, Any]:
             OOMKilled=True,
             StartedAt="2026-12-20T00:00:00Z",
             FinishedAt="2026-12-25T03:05:40Z",
+        ),
+        "/containers/backup/json": inspection(
+            "backup",
+            Status="exited",
+            Running=False,
+            ExitCode=0,
+            StartedAt="2026-12-25T04:50:00Z",
+            FinishedAt="2026-12-25T05:02:11Z",
         ),
         **more,
     }
@@ -158,6 +167,11 @@ def others(**override: Any) -> dict[str, Any]:
                         for n in range(12)
                     ]
                     + [row(OLD, "grabbed", 99)]
+                    # a run of failures that was going on before the window began at 02:00
+                    + [
+                        row(at(1, 30) + timedelta(minutes=20 * n), "downloadFailed", 400 + n)
+                        for n in range(5)
+                    ]
                 )
             },
         ),
@@ -213,6 +227,8 @@ async def test_a_night_with_a_stopped_container_and_failed_downloads() -> None:
         ("docker", "container_stopped"),
         ("sonarr", "download_failed"),
         ("sabnzbd", "download_failed"),
+        ("radarr", "download_failed"),  # may have begun before the window: after the sure ones
+        ("docker", "container_finished"),
         ("docker", "container_created"),
         ("docker", "container_restarted"),
         ("sabnzbd", "downloaded"),
@@ -268,7 +284,7 @@ async def test_the_first_ten_lines_hold_the_likely_cause() -> None:
     assert "exit 137" in head
     assert "out of memory" in head
     assert lines[0].startswith(
-        "stack_timeline: 9 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
+        "stack_timeline: 11 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
         "trouble oldest first, the rest newest first)"
     )
 
@@ -353,6 +369,7 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
     sent = sorted((i, r.method, r.url.path) for i, r in context.read_from)
     assert sent == [
         ("film", "GET", "/api/v3/history"),
+        ("host", "GET", "/containers/backup/json"),
         ("host", "GET", "/containers/downloader/json"),
         ("host", "GET", "/containers/json"),
         ("host", "GET", "/containers/vpn/json"),
@@ -368,7 +385,7 @@ async def test_the_requests_each_source_reports_are_the_requests_sent() -> None:
     sent: dict[str, int] = {}
     for instance, _ in context.read_from:
         sent[instance] = sent.get(instance, 0) + 1
-    assert counted == sent == {"host": 3, "tv": 1, "film": 1, "music": 1, "usenet": 1}
+    assert counted == sent == {"host": 4, "tv": 1, "film": 1, "music": 1, "usenet": 1}
 
 
 def test_it_is_a_tool_of_the_stack_and_is_offered_with_no_app() -> None:
@@ -509,8 +526,8 @@ async def test_a_container_that_keeps_restarting_is_trouble() -> None:
     group = by(output)[("docker", "host", "container_restarting")]
     assert group.tier == "trouble"
     assert group.approximate
-    trouble = [g.what for g in output.groups if g.tier == "trouble"]
-    assert trouble[-1] == "container_restarting"  # the newest of the trouble comes last
+    sure = [g.what for g in output.groups if g.tier == "trouble" and not g.began_before]
+    assert sure[-1] == "container_restarting"  # the newest of the trouble that surely began here
 
 
 # --- what it says of what it could not read -------------------------------------------------------
@@ -659,7 +676,7 @@ def test_the_forms_of_since_that_docker_takes_are_taken(since: str) -> None:
 
 async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     first, _ = await run({"limit": 4})
-    assert (first.total, first.returned, first.truncated, first.next_offset) == (9, 4, True, 4)
+    assert (first.total, first.returned, first.truncated, first.next_offset) == (11, 4, True, 4)
     second, _ = await run({"limit": 4, "offset": 4})
     last, _ = await run({"limit": 4, "offset": 8})
     assert second.next_offset == 8
@@ -670,7 +687,164 @@ async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     assert seen == [g.see for g in whole.groups]
     past, _ = await run({"offset": 50})
     assert past.groups == []
-    assert "Nothing at offset 50: there are 9 groups." in past.text()
+    assert "Nothing at offset 50: there are 11 groups." in past.text()
+
+
+# --- what a review found --------------------------------------------------------------------------
+
+
+async def test_a_job_that_ended_with_zero_is_no_trouble_and_other_codes_say_what_they_mean() -> (
+    None
+):
+    listing = [
+        summary("backup", "exited", Created=1_760_000_000, Status="Exited (0) 3 hours ago"),
+        summary("killed", "exited", Created=1_760_000_000, Status="Exited (137) 3 hours ago"),
+        summary("polite", "exited", Created=1_760_000_000, Status="Exited (143) 3 hours ago"),
+        summary("broken", "exited", Created=1_760_000_000, Status="Exited (1) 3 hours ago"),
+    ]
+    world = others(
+        host=(DOCKER, {"/containers/json": listing}), tv=(SONARR, {"/api/v3/history": paged([])})
+    )
+    output, _ = await run(world=world)
+    finished = by(output)[("docker", "host", "container_finished")]
+    assert finished.tier == "changed"
+    stopped = by(output)[("docker", "host", "container_stopped")]
+    assert stopped.tier == "trouble"
+    said = {unfenced_name(m.name): (m.exit_code, m.meaning) for m in stopped.members}
+    # 137 is a kill: "out of memory" only where Docker said so, which the list's text cannot.
+    assert said == {
+        "killed": (137, "killed"),
+        "polite": (143, "asked to stop"),
+        "broken": (1, None),
+    }
+    assert all(m.exit_code in (0, None) for m in finished.members)
+
+
+async def test_a_137_is_out_of_memory_only_where_docker_says_so() -> None:
+    assert tl._meaning(137, True) == "out of memory"
+    assert tl._meaning(137, False) == "killed"
+    assert tl._meaning(137, None) == "killed"
+    assert tl._meaning(143, None) == "asked to stop"
+    assert tl._meaning(1, None) is None
+
+
+def unfenced_name(name: str | None) -> str:
+    return (name or "").replace("<<untrusted:docker.container.name>>", "").replace("<</>>", "")
+
+
+async def test_sabnzbd_with_a_full_page_inside_the_window_says_at_least() -> None:
+    rows = [
+        hist(n, completed=int((at(7, 0) - timedelta(seconds=n)).timestamp())) for n in range(150)
+    ]
+    rows.sort(key=lambda r: r["completed"], reverse=True)
+    world = others(usenet=(SABNZBD, {"/api": FakeSab(history=rows)}))
+    output, _ = await run(world=world)
+    group = by(output)[("sabnzbd", "usenet", "downloaded")]
+    assert (group.count, group.at_least) == (100, True)
+    assert output.sources["usenet"].state == "partly_read"
+    assert output.sources["usenet"].why == "page_limit"
+    assert "at least 100 downloads finished" in output.text()
+
+
+async def test_the_edge_of_docker_s_rounded_hours() -> None:
+    """Up 6 hours can be 5.5 to 6.5 hours: it may be inside a window of 6. Up 7 hours is at least
+    6.5: it is not."""
+    listing = [
+        summary("inside", "running", Created=1_760_000_000, Status="Up 6 hours"),
+        summary("outside", "running", Created=1_760_000_000, Status="Up 7 hours"),
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    group = by(output)[("docker", "host", "container_restarted")]
+    names = [unfenced_name(m.name) for m in group.members]
+    assert names == ["inside"]
+    assert group.approximate
+    # The middle of 5.5 to 6.5 hours is 6 hours back: the start of the window, not before it.
+    assert group.members[0].at == "2026-12-25T02:00:00Z"
+
+
+async def test_a_failed_inspect_is_a_request_too() -> None:
+    listing = [summary("gone", "running", Created=1_760_000_000, Status="Up 2 hours")]
+    output, context = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    sent = [r for i, r in context.read_from if i == "host"]
+    assert output.sources["host"].requests == len(sent) == 2
+
+
+async def test_a_run_of_failures_seen_before_the_window_may_have_begun_earlier() -> None:
+    output, _ = await run()
+    radarr = by(output)[("radarr", "film", "download_failed")]
+    assert radarr.began_before
+    assert not by(output)[("sonarr", "tv", "download_failed")].began_before
+    assert "may have begun before 2026-12-25 02:00Z" in output.text()
+    trouble = [(g.kind, g.began_before) for g in output.groups if g.tier == "trouble"]
+    assert trouble[-1] == ("radarr", True)  # after trouble that surely began in the window
+
+
+async def test_a_container_that_restarted_says_last_restart_and_how_often() -> None:
+    output, _ = await run()
+    group = by(output)[("docker", "host", "container_restarted")]
+    [member] = [m for m in group.members if unfenced_name(m.name) == "downloader"]
+    assert member.restarts is not None
+    text = output.text()
+    assert "last restart" in text
+    assert f"{member.restarts} restarts in all" in text
+
+
+async def test_an_approximate_count_says_about() -> None:
+    listing = [
+        summary("a", "running", Created=1_760_000_000, Status="Up 5 hours"),
+        summary("b", "running", Created=1_760_000_000, Status="Up 5 hours"),
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    assert "about 2 containers restarted" in output.text()
+
+
+async def test_an_event_with_no_date_or_one_after_now_is_counted_and_said() -> None:
+    rows = [
+        {**row(at(3, 0), "downloadFailed", 1, message="x"), "date": None},
+        row(at(9, 0), "downloadFailed", 2, message="x"),  # after now (08:00)
+        row(at(3, 30), "downloadFailed", 3, message="x"),
+    ]
+    world = others(tv=(SONARR, {"/api/v3/history": paged(rows)}))
+    output, _ = await run(world=world)
+    source = output.sources["tv"]
+    assert (source.undated, source.after_now) == (1, 1)
+    assert by(output)[("sonarr", "tv", "download_failed")].count == 1
+    notes = " ".join(output.own_notes())
+    assert "Not counted: sonarr tv (1 event with no date, 1 event dated after now)" in notes
+
+
+async def test_nothing_new_is_not_said_where_events_were_left_out_for_their_date() -> None:
+    rows = [{**row(at(3, 0), "downloadFailed", 1, message="x"), "date": None}]
+    world = {"tv": (SONARR, {"/api/v3/history": paged(rows)})}
+    output, _ = await run(world=world, instances=[INSTANCES[1]])
+    assert output.groups == []
+    assert "Nothing new" not in output.text()
+    assert "Not counted: sonarr tv (1 event with no date)" in output.text()
+
+
+async def test_only_a_running_container_is_listed_as_unhealthy_now() -> None:
+    listing = [
+        summary("db", "running", Created=1_760_000_000, Status="Up 3 weeks (unhealthy)"),
+        summary("old", "exited", Created=1_760_000_000, Status="Exited (1) 3 weeks ago"),
+        summary("fine", "running", Created=1_760_000_000, Status="Up 3 weeks (healthy)"),
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    assert output.now == {"host": ["<<untrusted:docker.container.name>>db<</>>"]}
+
+
+async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> None:
+    inside = [row(at(2, 1) + timedelta(minutes=n), "grabbed", n) for n in range(60)]
+    lookback = [row(at(1, 59) - timedelta(seconds=n), "grabbed", 100 + n) for n in range(40)]
+    older = [row(at(0, 30) - timedelta(seconds=n), "grabbed", 200 + n) for n in range(20)]
+    world = others(tv=(SONARR, {"/api/v3/history": paged(inside + lookback + older)}))
+    output, _ = await run(world=world)
+    assert output.sources["tv"].requests == 1
+    assert by(output)[("sonarr", "tv", "grabbed")].count == 60
+    assert not by(output)[("sonarr", "tv", "grabbed")].at_least
+
+
+async def test_the_description_is_short() -> None:
+    assert len(stack_timeline_tool(sources()).description) < 1000
 
 
 # --- privacy --------------------------------------------------------------------------------------
