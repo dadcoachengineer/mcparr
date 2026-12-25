@@ -401,7 +401,8 @@ TOOLS: Final = (
         title="Bazarr history",
         description=(
             "Bazarr's subtitle history for episodes or movies, newest first: what was downloaded, "
-            "upgraded or removed, from which provider."
+            "upgraded or removed, from which provider. Entries of the same second can change "
+            "places between two pages."
         ),
         service=KIND,
         input_model=MediaInput,

@@ -75,8 +75,10 @@ from mcparr.kinds.common import (
     Paged,
     as_app_dict,
     choose_instance,
+    fold,
     get_json,
     read,
+    searchable,
     text,
     when,
     whole,
@@ -430,6 +432,8 @@ async def recent(context: ToolContext, arguments: OffsetInput) -> Recent:
 
 # --- calibreweb_find
 
+_ALNUM: Final = re.compile(r"[\W_]+")
+
 
 class FindInput(OffsetInput):
     narrows = ("words",)
@@ -455,8 +459,7 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     # Calibre-Web's search also looks at tags, series, publishers and custom columns, which this
     # answer does not show. A book stays only if every word is in its title or its authors, so
     # nothing in the answer, its count included, depends on a field the reader cannot see.
-    entries = [e for e in root.findall(f"{_ATOM}entry") if _shows_every_word(e, term)]
-    books = [_book(entry) for entry in entries]
+    books = [b for b in map(_book, root.findall(f"{_ATOM}entry")) if _shows_every_word(b, term)]
     # The feed holds every match and cannot start later: the page is cut from it here.
     found = books[arguments.offset : arguments.offset + arguments.limit]
     return Books(
@@ -469,12 +472,20 @@ async def find(context: ToolContext, arguments: FindInput) -> Books:
     )
 
 
-def _shows_every_word(entry: Element, term: str) -> bool:
-    """True if each word of the search is in the entry's title or authors, ignoring case."""
-    names = [n.text or "" for n in entry.findall(f"{_ATOM}author/{_ATOM}name")[:MAX_AUTHORS]]
-    shown = " ".join([_child_text(entry, "title") or "", *names]).casefold()
-    words = [w.strip(",;") for w in term.casefold().split()]
-    return all(w in shown for w in words if any(c.isalnum() for c in w))
+def _shows_every_word(book: Book, term: str) -> bool:
+    """True if each word of the search is in the book's title or authors as they are shown.
+
+    Accents, case and punctuation are ignored: "dvorak" finds "Dvořák" and "its" finds "It's".
+    What Calibre-Web matches by transliteration, or in a series or tag, is not kept.
+    """
+    shown = fold(" ".join(searchable(v) for v in [book.title, *book.authors]))
+    spaced = " ".join(_ALNUM.sub(" ", shown).split())
+    joined = _ALNUM.sub("", shown)
+    for word in fold(term).split():
+        bare = _ALNUM.sub("", word)
+        if bare and bare not in joined and bare not in spaced:
+            return False
+    return True
 
 
 class IngestFile(ToolItem):
@@ -588,8 +599,9 @@ TOOLS: Final = (
         name="calibreweb_find",
         title="Calibre-Web find",
         description="Books in Calibre-Web's own catalogue whose title or authors hold each of some "
-        "words, through OPDS: each book's title, authors, last change, publication date, formats "
-        "and ids. "
+        "words, through OPDS, ignoring case, accents and punctuation: each book's title, authors, "
+        "last change, publication date, formats and ids. A book that Calibre-Web finds only "
+        "through a series, a tag or a transliteration is not returned. "
         "Nothing is looked up at an external provider.",
         service=KIND,
         input_model=FindInput,

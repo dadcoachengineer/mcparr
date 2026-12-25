@@ -229,3 +229,30 @@ async def test_nzbget_messages_name_no_next_page_past_the_last_entry_it_reads() 
     assert (
         read_on_note(again, short) == "Ask with offset=900 to read on; the next page may be empty."
     )
+
+
+_MINE = {
+    "autobrr_filters", "bazarr_wanted", "bazarr_history", "prowlarr_history", "calibreweb_recent",
+    "calibreweb_find", "calibreweb_ingest", "nzbget_messages", "openaudible_status",
+    "maintainerr_collections", "maintainerr_pending", "seerr_requests", "tdarr_missing_video",
+}  # fmt: skip
+_PAST = [c for c in CASES if c.cursor is False and c.tool in _MINE]
+
+
+@pytest.mark.parametrize("case", _PAST, ids=lambda c: c.tool + str(c.fixed))
+async def test_far_past_the_end_there_is_no_row_no_hint_and_the_same_total(case: Any) -> None:
+    """Asked from 9000, every tool changed here has nothing to show, says nothing to read on, and
+    where it has a total, it is the list's own."""
+    arguments = {case.size: 3, "offset": 9000}
+    if case.tool == "tdarr_missing_video":
+        await case.run(case.count, {case.size: 3})  # the first page judges the files
+    output = await case.run(case.count, arguments)
+    shown = output.model_dump(mode="json")
+    assert shown.get("returned", 0) == 0, case.tool
+    assert not shown.get("truncated", False), case.tool
+    assert "next_offset" not in shown, case.tool
+    total = shown.get("total")
+    assert total is None or total == case.count or case.tool == "nzbget_messages", (
+        case.tool,
+        total,
+    )

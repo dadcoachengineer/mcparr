@@ -79,7 +79,9 @@ REACHED_ANOTHER_WAY: dict[str, tuple[str, str]] = {
     "deluge_categories": ("few", "the labels of the Label plugin: a handful, a longer list is cut"),
     "transmission_categories": ("few", "the distinct labels of the torrents, refused past a cap"),
     "nzbget_categories": ("few", "at most 200 names in use, and `truncated` says when more were"),
-    "sabnzbd_categories": ("few", "the categories an operator set up, at most 500 read"),
+    "sabnzbd_categories": ("counted", "at most 500 names read, `left_unread` says how many more"),
+    "kometa_last_run": ("counted", "at most 20 problems, `more_problems` says"),
+    "recyclarr_last_run": ("counted", "at most 10 problems and a capped list of instances"),
 }
 
 # Lists that can be cut, and have no way on yet: each needs the app's own paging confirmed from its
@@ -151,6 +153,19 @@ def test_every_tool_with_a_list_reads_on_or_gives_its_reason() -> None:
         f"{lost}: a list that can be cut needs an `offset` (see mcparr.kinds.servarr.OffsetInput) "
         "or a reason in REACHED_ANOTHER_WAY"
     )
+
+
+def test_a_list_inside_a_sub_model_is_not_overlooked() -> None:
+    """``lists_of`` sees the fields of an answer. A tool whose only lists are inside a sub-model
+    (``last_run.problems``) is not in LISTED, so it must give its cap as its reason."""
+    hidden = sorted(
+        name
+        for name, spec in fits.specs().items()
+        if name not in LISTED and fits.nested_lists_of(spec.output_model)
+    )
+    unexplained = [n for n in hidden if n not in REACHED_ANOTHER_WAY]
+    assert not unexplained, f"{unexplained}: give the cap that bounds the list, as the reason"
+    assert {"kometa_last_run", "recyclarr_last_run"} <= set(hidden)
 
 
 def test_no_tool_that_reads_on_is_still_listed_as_one_that_cannot() -> None:

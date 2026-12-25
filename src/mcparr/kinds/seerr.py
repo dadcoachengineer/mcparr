@@ -31,7 +31,7 @@ from enum import StrEnum
 from typing import Any, Final, Self
 
 import anyio
-from pydantic import Field, PrivateAttr
+from pydantic import Field
 
 from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind
@@ -226,6 +226,15 @@ class Request(ToolOutput):
     )
     created: str | None
     updated: str | None
+    position: int = Field(
+        description="Its place in Seerr's list of requests, counting from 0: the offset that "
+        "reads it"
+    )
+    local_account: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="True if the requester is a local Seerr account, whose person is null",
+    )
 
 
 LOCAL_ACCOUNT: Final = (
@@ -253,23 +262,18 @@ class Requests(Paged):
         description="The offset that reads on: the position after the last request read for this "
         "page, which with tmdb_id is not the number of matches. Absent on the last page",
     )
-    # Where each shown request stands in Seerr's list, and whether its requester is a local
-    # account: kept for a cut (``first``) and for the sentence about local accounts.
-    _at: list[int] = PrivateAttr(default_factory=list)
-    _local: list[bool] = PrivateAttr(default_factory=list)
 
     def first(self, count: int) -> Self:
         shorter = super().first(count)
-        update: dict[str, Any] = {}
-        if self._at and len(self._at) >= count > 0:
-            update["next_offset"] = self._at[count - 1] + 1
-        shorter = shorter.model_copy(update=update)
-        shorter._at = self._at[:count]
-        shorter._local = self._local[:count]
+        # Reading on starts after the last request kept, not after the last one read.
+        if self.next_offset is not None and 0 < count <= len(self.requests):
+            shorter = shorter.model_copy(
+                update={"next_offset": self.requests[count - 1].position + 1}
+            )
         return shorter
 
     def own_notes(self) -> list[str]:
-        return [LOCAL_ACCOUNT] if any(self._local) else []
+        return [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
 
     def _searched(self) -> str:
         """Which requests a search read: the newest, or those from the offset on."""
@@ -295,7 +299,7 @@ class Requests(Paged):
         shown = "?" if self.total is None else self.total
         lines = [
             f"{KIND} {self.instance}: {self.returned} of {shown} requests"
-            f"{shown_range(self.returned, self.offset)}"
+            f"{'' if self.searched is not None else shown_range(self.returned, self.offset)}"
         ]
         if self.searched is not None:
             lines[0] += self._searched()
@@ -336,13 +340,14 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             if isinstance(r.get("requestedBy"), dict)
         ),
     )
-    found = [_request(r) for _, r in shown_results]
+    found = [_request(r, at) for at, r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
     read_to = arguments.offset + len(read_results)
     if not searching:
         shown_to = arguments.offset + len(found)
-        listed = max(reported if reported is not None else 0, shown_to)
+        # Seerr's own count is kept, however far past the end the offset is.
+        listed = reported if reported is not None else shown_to
         more = listed > shown_to
         output = Requests(
             instance=instance,
@@ -361,8 +366,10 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
         # leaves the total unknown and the search incomplete (not "not found"). The matches that
         # were read are all returned up to the limit; reading on starts after the last one shown,
         # or after the last one read when every match read is shown.
-        total = reported if reported is not None and reported >= read_to else None
-        unread = total is None or total > read_to
+        # Past the end nothing is read, and Seerr's count stands as it is.
+        past_end = not read_results
+        total = reported if reported is not None and (reported >= read_to or past_end) else None
+        unread = not past_end and (total is None or total > read_to)
         cut = len(found) < len(candidates)
         output = Requests(
             instance=instance,
@@ -375,8 +382,6 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             offset=arguments.offset,
             next_offset=(shown_results[-1][0] + 1) if cut else (read_to if unread else None),
         )
-    output._at = [at for at, _ in shown_results]
-    output._local = [_is_local(r.get("requestedBy")) for _, r in shown_results]
     return output
 
 
@@ -391,7 +396,7 @@ def _tmdb_of(item: dict[str, Any]) -> int | None:
     return _id(media.get("tmdbId")) if isinstance(media, dict) else None
 
 
-def _request(item: dict[str, Any]) -> Request:
+def _request(item: dict[str, Any], position: int) -> Request:
     media = item.get("media")
     media = media if isinstance(media, dict) else {}
     is_4k = item.get("is4k") is True
@@ -431,6 +436,8 @@ def _request(item: dict[str, Any]) -> Request:
         person=_person(requester),
         created=when(item.get("createdAt")),
         updated=when(item.get("updatedAt")),
+        position=position,
+        local_account=_is_local(requester),
     )
 
 

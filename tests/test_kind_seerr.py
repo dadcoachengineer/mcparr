@@ -848,3 +848,49 @@ async def test_a_list_without_a_search_still_counts_a_missing_total() -> None:
     output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listing}), {"limit": 3})
     assert isinstance(output, se.Requests)
     assert (output.total, output.truncated, output.searched) == (3, False, None)
+
+
+async def test_seerrs_own_total_is_kept_far_past_the_end() -> None:
+    listed = {"pageInfo": {"results": 10}, "results": []}
+    output, _ = await call(
+        SEERR, "seerr_requests", answers(**{LIST: listed}), {"offset": 100, "limit": 5}
+    )
+    assert isinstance(output, se.Requests)
+    assert (output.total, output.returned, output.truncated, output.next_offset) == (
+        10,
+        0,
+        False,
+        None,
+    )
+    assert "items" not in output.text().splitlines()[0]
+
+
+async def test_without_a_count_the_total_is_what_was_shown() -> None:
+    listed = {"pageInfo": {}, "results": [FILM, SHOW]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"offset": 4})
+    assert isinstance(output, se.Requests)
+    assert (output.total, output.returned, output.truncated) == (6, 2, False)
+
+
+async def test_a_search_does_not_print_the_place_of_the_matches() -> None:
+    output, _ = await call(
+        SEERR,
+        "seerr_requests",
+        answers(**{LIST: _tmdb_listing()}),
+        {"tmdb_id": 603, "offset": 99},
+    )
+    assert isinstance(output, se.Requests)
+    assert "(items" not in output.text()
+
+
+async def test_the_person_note_and_the_place_survive_a_rebuild_from_the_dump() -> None:
+    local = {**FILM, "requestedBy": {"displayName": "Local", "userType": 2}}
+    listed = {"pageInfo": {"results": 9}, "results": [local, SHOW]}
+    output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: listed}), {"offset": 3})
+    assert isinstance(output, se.Requests)
+    rebuilt = se.Requests.model_validate(output.model_dump(mode="json"))
+    assert rebuilt.own_notes() == output.own_notes() == [se.LOCAL_ACCOUNT]
+    shorter = rebuilt.first(1)
+    assert (shorter.returned, shorter.next_offset) == (1, 4)
+    assert shorter.own_notes() == [se.LOCAL_ACCOUNT]
+    assert rebuilt.first(2).own_notes() == [se.LOCAL_ACCOUNT]

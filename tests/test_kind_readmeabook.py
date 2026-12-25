@@ -460,3 +460,16 @@ async def test_a_cursor_is_sent_as_given_and_the_next_one_is_the_apps() -> None:
     output, _ = await call(READMEABOOK, "readmeabook_requests", answers(**{LIST: odd}))
     assert isinstance(output, rm.Requests)
     assert output.next_cursor is None
+
+
+async def test_a_cursor_the_app_no_longer_knows_leaves_nothing_to_read_on() -> None:
+    stale = {**LISTED, "requests": [], "nextCursor": SECOND}
+    output, _ = await call(
+        READMEABOOK, "readmeabook_requests", answers(**{LIST: stale}), {"cursor": FIRST}
+    )
+    assert isinstance(output, rm.Requests)
+    assert (output.returned, output.truncated, output.next_cursor) == (0, False, None)
+    odd = {**LISTED, "nextCursor": "not-an-id"}
+    output, _ = await call(READMEABOOK, "readmeabook_requests", answers(**{LIST: odd}))
+    assert isinstance(output, rm.Requests)
+    assert (output.truncated, output.next_cursor) == (False, None)

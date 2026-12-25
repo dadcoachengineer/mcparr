@@ -3,6 +3,7 @@ place, until the answer is within the size, and says what is left and how to ask
 
 from __future__ import annotations
 
+import collections.abc
 import json
 import re
 import types as pytypes
@@ -96,9 +97,35 @@ def _element(annotation: Any) -> Any:
     if origin in (typing.Union, pytypes.UnionType):
         options = [a for a in get_args(annotation) if a is not type(None)]
         return _element(options[0]) if len(options) == 1 else None
-    if origin is list:
+    if origin in (list, tuple, collections.abc.Sequence):
         return get_args(annotation)[0] if get_args(annotation) else None
     return None
+
+
+def nested_lists_of(model: type[BaseModel], seen: frozenset[type] = frozenset()) -> list[str]:
+    """Where a list sits inside a sub-model of an answer, as a path (``last_sync.problems``): the
+    lists that ``lists_of`` does not see because they are not a field of the answer itself."""
+    found: list[str] = []
+    for name, field in model.model_fields.items():
+        inner = _element(field.annotation) or field.annotation
+        for candidate in _models_in(inner):
+            if candidate in seen:
+                continue
+            for path in lists_of(candidate) + nested_lists_of(candidate, seen | {candidate}):
+                found.append(f"{name}.{path}")
+    return found
+
+
+def _models_in(annotation: Any) -> list[type[BaseModel]]:
+    """The models an annotation names, through ``X | None`` and ``Annotated``."""
+    if isinstance(annotation, type):
+        return [annotation] if issubclass(annotation, BaseModel) else []
+    if isinstance(annotation, typing.TypeAliasType):
+        return _models_in(annotation.__value__)
+    out: list[type[BaseModel]] = []
+    for arg in get_args(annotation):
+        out.extend(_models_in(arg))
+    return out
 
 
 def lists_of(model: type[ToolOutput]) -> list[str]:
@@ -201,6 +228,21 @@ def test_lists_of_sees_a_list_however_it_is_annotated() -> None:
 
     assert lists_of(Wrapped) == ["a", "b", "c"]
     assert lists_of(Plain) == []
+
+    class Shaped(ToolOutput):
+        a: tuple[Row, ...]
+        b: collections.abc.Sequence[str]
+
+    assert lists_of(Shaped) == ["a", "b"]
+
+    class Inner(ToolOutput):
+        rows: list[Row]
+
+    class Holder(ToolOutput):
+        run: Inner | None
+
+    assert lists_of(Holder) == []
+    assert nested_lists_of(Holder) == ["run.rows"]
 
 
 @pytest.mark.parametrize("name", LISTED)

@@ -31,6 +31,7 @@ from mcparr.outbound.client import (
     ServiceError,
 )
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.service import MAX_RESULT_BYTES, _answer_size, allowed_for
 from mcparr.tools.registry import ToolError
 from mcparr.web import instances as inst
@@ -849,3 +850,60 @@ async def test_only_a_book_that_shows_each_word_is_returned_and_counted() -> Non
     assert hidden.model_dump() == nowhere.model_dump() | {"instance": hidden.instance}
     paged = await ask("dune", limit=1, offset=1)
     assert (paged.total, paged.returned, paged.truncated) == (2, 1, False)
+
+
+@pytest.mark.parametrize(
+    ("title", "authors", "words"),
+    [
+        ("Dvořák: A Life", ("Someone",), "dvorak"),
+        ("Jane Eyre", ("Charlotte Brontë",), "bronte"),
+        ("It's a Wonderful Life", ("Someone",), "its"),
+        ("Jean-Paul", ("Someone",), "jean paul"),
+        ("Jean-Paul", ("Someone",), "JEANPAUL"),
+        ("Война и мир", ("Толстой",), "война"),
+    ],
+)
+async def test_accents_case_and_punctuation_do_not_hide_a_book(
+    title: str, authors: tuple[str, ...], words: str
+) -> None:
+    page = feed(entry(title=title, authors=authors))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+    )
+    assert isinstance(output, cw.Books)
+    assert output.total == 1
+
+
+async def test_a_book_found_only_by_transliteration_is_not_returned() -> None:
+    page = feed(entry(title="Война и мир", authors=("Толстой",)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "voina"}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.total, output.returned) == (0, 0)
+
+
+async def test_a_held_word_in_a_title_matches_what_is_shown_and_not_what_is_held() -> None:
+    held = "Zq7-fake-password-0000"
+    page = feed(entry(title=f"Notes {held} here"))
+    with holding(HeldSecrets([held])):
+        by_value, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": held}
+        )
+        by_notes, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "notes"}
+        )
+    assert isinstance(by_value, cw.Books)
+    assert isinstance(by_notes, cw.Books)
+    assert (by_value.total, by_value.returned) == (0, 0)
+    assert by_notes.total == 1
+    assert held not in dumped(by_notes)
+
+
+async def test_far_past_the_end_a_search_has_the_same_total_and_no_book() -> None:
+    page = feed(*(entry() for _ in range(3)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "book", "offset": 9000}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.total, output.returned, output.truncated) == (3, 0, False)

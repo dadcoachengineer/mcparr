@@ -229,13 +229,15 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     reported = getattr(counts, group)
     total = max(reported if reported is not None else 0, len(found))
     after = data.get("nextCursor")
-    # The cursor is the id of the page's last request; one that is no id leads nowhere.
-    next_cursor = after if isinstance(after, str) and _UUID.fullmatch(after) else None
+    # The cursor is the id of the page's last request. One that is no id, or that comes with no
+    # request (a cursor the app no longer knows), leads nowhere: then nothing follows.
+    usable = isinstance(after, str) and _UUID.fullmatch(after) is not None and bool(found)
+    next_cursor = after if usable and isinstance(after, str) else None
     return Requests(
         instance=instance,
         total=total,
         returned=len(found),
-        truncated=isinstance(after, str) and bool(after),
+        truncated=next_cursor is not None,
         next_cursor=next_cursor,
         requests=found,
         counts=counts,
