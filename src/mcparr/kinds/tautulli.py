@@ -65,10 +65,12 @@ from mcparr.kinds.common import (
     PersonCode,
     as_dict,
     as_list,
+    check_cancelled,
     choose_instance,
     device_text,
     get_json,
     marked,
+    masking,
     number,
     plain_word,
     read,
@@ -426,8 +428,14 @@ class History(Paged):
     next_offset: int | None = Field(
         description="The offset that reads on from the last play read, or null at the end"
     )
-    scanned: int = Field(description="Plays of Tautulli's answer read for this page")
-    oldest_scanned: str | None = Field(description="The date of the oldest play read (UTC)")
+    scanned: int = Field(
+        description="Plays of Tautulli's answer read for this page, counted from `offset`; "
+        "where the page was cut for size, those before next_offset"
+    )
+    oldest_scanned: str | None = Field(
+        description="The date of the oldest play read (UTC); null where a cut for size makes it "
+        "not known"
+    )
     items: list[Play]
     # What the call asked and met, for the notes: not part of the answer.
     offset_read: int = Field(default=0, exclude=True)
@@ -439,12 +447,25 @@ class History(Paged):
     time_up: bool = Field(default=False, exclude=True)
 
     def first(self, count: int) -> Self:
-        """Cut to ``count`` plays: reading on starts at the first play cut."""
+        """Cut to ``count`` plays: reading on starts at the first play cut, and what was read is
+        what stands before it (its oldest date is then not known)."""
         shorter = super().first(count)
         places = [p.index for p in self.items[count:]]
         if not places or any(place is None for place in places):
             return shorter.model_copy(update={"next_offset": None})
-        return shorter.model_copy(update={"next_offset": min(p for p in places if p is not None)})
+        cut = min(p for p in places if p is not None)
+        return shorter.model_copy(
+            update={
+                "next_offset": cut,
+                "scanned": max(cut - self.offset_read, 0),
+                "oldest_scanned": None,
+            }
+        )
+
+    def _span(self) -> str:
+        """The plays read, by their place in the history: ``plays 13 to 21 of 40``."""
+        first, last = self.offset_read + 1, self.offset_read + self.scanned
+        return f"plays {first} to {last} of {self.total}" if last >= first else "no play read"
 
     def own_notes(self) -> list[str]:
         said: list[str] = []
@@ -472,13 +493,13 @@ class History(Paged):
                     "Plays before that offset were not read in this answer."
                 )
         if self.text_filter:
+            back = f", back to {self.oldest_scanned}" if self.oldest_scanned else ""
             said.append(
-                f"The title text was matched on the {_plays(self.scanned)} read here, back to "
-                f"{self.oldest_scanned or '?'}, of {self.total} in the history it was read from"
+                f"The title text was matched on {self._span()} in the history{back}"
                 + (
                     ", and the time for reading ran out."
                     if self.time_up
-                    else "; plays before that are not read."
+                    else "; plays after those are not read."
                     if self.next_offset is not None
                     else "."
                 )
@@ -496,9 +517,9 @@ class History(Paged):
         return said
 
     def text(self) -> str:
+        so_far = " so far" if self.next_offset is not None else ""
         head = (
-            f"{self.returned} matches in the {self.scanned} plays read, of {self.total} in the "
-            "history"
+            f"{self.returned} matches{so_far}, in {self._span()}"
             if self.text_filter
             else f"{self.returned} of {self.total} plays"
         )
@@ -613,6 +634,7 @@ def _searched(arguments: HistoryInput) -> str:
 SCAN_CHUNK: Final = 2500
 SCAN_PLAYS: Final = 7500
 SCAN_SECONDS: Final = 20.0
+POOL: Final = anyio.CapacityLimiter(2)  # the threads that mask titles
 # Titles are masked, to match what the answer shows, in a thread and in batches of this many, so
 # that the time is checked between them. A single request is bounded by the client's own timeout.
 MASK_BATCH: Final = 250
@@ -621,12 +643,15 @@ MASK_BATCH: Final = 250
 def _shown_titles(rows: list[Any]) -> list[str | None]:
     """Each row's title as the answer would show it (masked), in one case: None for a row that is
     not readable or has no title text."""
-    return [
-        searchable(text(KIND, "play.title", row.get("full_title")))
-        if isinstance(row, dict) and isinstance(row.get("full_title"), str)
-        else None
-        for row in rows
-    ]
+    shown: list[str | None] = []
+    for row in rows:
+        check_cancelled()  # a cancelled call frees its thread at the next title
+        shown.append(
+            searchable(text(KIND, "play.title", row.get("full_title")))
+            if isinstance(row, dict) and isinstance(row.get("full_title"), str)
+            else None
+        )
+    return shown
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
@@ -680,7 +705,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             consumed = 0
             for start in range(0, len(rows), MASK_BATCH):
                 batch = rows[start : start + MASK_BATCH]
-                shown = await anyio.to_thread.run_sync(_shown_titles, batch)
+                shown = await masking(POOL, _shown_titles, batch)
                 for n, (row, title) in enumerate(zip(batch, shown, strict=True), start):
                     consumed = n + 1
                     if not isinstance(row, dict) or title is None:

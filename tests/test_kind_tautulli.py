@@ -829,7 +829,7 @@ async def test_a_history_past_the_budget_reads_on_without_a_match_to_say_where()
     assert (first.returned, first.scanned, first.next_offset) == (0, tt.SCAN_PLAYS, tt.SCAN_PLAYS)
     said = " ".join(first.own_notes())
     assert "No play matched" not in said
-    assert "plays before that are not read" in said
+    assert "plays after those are not read" in said
     last, _ = await call(
         TAUTULLI,
         "tautulli_history",
@@ -1057,7 +1057,7 @@ async def test_a_search_says_how_many_plays_it_read_not_only_the_total() -> None
     )
     assert isinstance(output, tt.History)
     head = output.text().splitlines()[0]
-    assert head.startswith("tautulli main: 11 matches in the 40 plays read, of 40 in the history")
+    assert head.startswith("tautulli main: 11 matches, in plays 1 to 40 of 40 (")
     assert "NOT the number of matches" in (tt.History.model_fields["total"].description or "")
 
 
@@ -1082,6 +1082,70 @@ async def test_the_oldest_play_read_is_the_last_readable_one() -> None:
     assert isinstance(output, tt.History)
     assert output.oldest_scanned == tt._epoch(1765900800 + 3000 * 1)
     assert output.scanned == 4
+
+
+async def _heads(arguments: dict[str, Any], cut: int | None = None) -> tuple[tt.History, str]:
+    rows = [film(n, title=f"Plain {n}") for n in range(40)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "plain", **arguments}
+    )
+    assert isinstance(output, tt.History)
+    if cut is not None:
+        output = output.first(cut)
+    return output, output.text().splitlines()[0].split(" (")[0].removeprefix("tautulli main: ")
+
+
+async def test_the_head_line_is_true_for_a_first_a_later_a_cut_and_the_last_page() -> None:
+    first, head = await _heads({"limit": 10})
+    assert head == "10 matches so far, in plays 1 to 10 of 40"
+    later, head = await _heads({"limit": 10, "offset": 12})
+    assert head == "10 matches so far, in plays 13 to 22 of 40"
+    cut, head = await _heads({"limit": 50}, cut=4)
+    # 40 plays held matches; 4 are shown, and what was read is what stands before next_offset.
+    assert head == "4 matches so far, in plays 1 to 4 of 40"
+    assert (cut.scanned, cut.next_offset, cut.oldest_scanned) == (4, 4, None)
+    last, head = await _heads({"limit": 50, "offset": 30})
+    assert head == "10 matches, in plays 31 to 40 of 40"
+    _, head = await _heads({"limit": 50})
+    assert head == "40 matches, in plays 1 to 40 of 40"
+    assert (first.next_offset, later.next_offset, last.next_offset) == (10, 22, None)
+
+
+async def test_a_cut_page_says_in_its_notes_how_far_it_read() -> None:
+    cut, _ = await _heads({"limit": 50}, cut=4)
+    said = " ".join(cut.own_notes())
+    assert "plays 1 to 4 of 40" in said
+    assert "plays after those are not read" in said
+
+
+async def test_titles_are_masked_in_the_masking_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    pools: list[object] = []
+    real = tt.masking
+
+    async def spy(pool: Any, func: Any, *args: Any) -> Any:
+        pools.append(pool)
+        return await real(pool, func, *args)
+
+    monkeypatch.setattr(tt, "masking", spy)
+    await _heads({"limit": 5})
+    assert pools
+    assert all(p is tt.POOL for p in pools)
+
+
+def test_a_cancelled_call_frees_the_masking_thread_at_the_next_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[int] = []
+
+    def cancelled() -> None:
+        seen.append(1)
+        if len(seen) == 3:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(tt, "check_cancelled", cancelled)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        tt._shown_titles([film(n) for n in range(10)])
+    assert len(seen) == 3
 
 
 @pytest.mark.parametrize("value", [-1, "x", 32503680001, True, 1.5])
