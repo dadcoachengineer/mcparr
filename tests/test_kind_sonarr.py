@@ -130,6 +130,7 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/system/status"),
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
+        ("GET", "/api/v3/queue/status"),
         ("GET", "/api/v3/history"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
@@ -438,7 +439,7 @@ async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
 async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
     rule = next(r for r in REQUESTS.rules if r.name == "queue")
     assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
-    assert rule.free_query == {"pageSize", "includeUnknownSeriesItems"}
+    assert rule.free_query == {"pageSize", "includeUnknownSeriesItems", "seriesIds"}
     base = BASE + "/api/v3/queue?page=1&includeSeries=true&includeEpisode=true"
     REQUESTS.match(httpx.Request("GET", base + "&includeUnknownSeriesItems=true"))
     for refused in (
@@ -1109,10 +1110,20 @@ async def test_folders_without_an_answer_are_counted_as_such_and_all_five_are_ke
     assert first.count("not accessible, or no answer in time") == 3
     assert "and 2 more with no answer" in first
     assert "root folder 9 has" not in first
-    assert "and 1 more root folders, with more free space" in first
+    assert "and 1 more root folder, with more free space" in first
     # One folder that answers, below three with no answer: it is counted on its own.
     with_more = await _first_line([], [*folders, _root(10, "/ok2", 6 * GB)])
     assert "and 2 more with no answer; and 2 more root folders, with more free space" in with_more
+
+
+async def test_one_root_folder_not_shown_is_said_in_the_singular() -> None:
+    folders = [_root(n, f"/ok/{n}", n * GB) for n in range(1, 65)]
+    folders.append(_root(500, "/late", 999 * GB, False))
+    answers = {"/api/v3/diskspace": [], "/api/v3/rootfolder": folders}
+    output, _ = await call(SONARR, "sonarr_storage", answers)
+    first = output.text().splitlines()[0]
+    assert "and 1 more root folder not shown" in first
+    assert "and 1 more root folders" not in first
 
 
 async def test_folders_without_an_answer_are_never_cut_by_the_limit_of_64() -> None:
