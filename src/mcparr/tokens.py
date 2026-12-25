@@ -24,11 +24,10 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import fcntl
 import hashlib
 import hmac
 import json
-import os
+import math
 import re
 import secrets
 import stat
@@ -41,6 +40,7 @@ from typing import Final
 
 from mcparr.credentials import (
     CredentialError,
+    credential_lock,
     open_credential_file,
     replace_private_file,
     save_credential_file,
@@ -48,11 +48,9 @@ from mcparr.credentials import (
 from mcparr.files import FileTooLargeError, read_regular
 
 TOKENS_FILE: Final = "tokens.json"
-LOCK_FILE: Final = "tokens.lock"
 DEFAULT_NAME: Final = "default"
 MAX_TOKENS: Final = 32
 MAX_FILE_BYTES: Final = 64 * 1024
-LOCK_SECONDS: Final = 5.0
 # Warned about this long before an expiry.
 WARN_SECONDS: Final = 14 * 86_400
 USE_WRITE_SECONDS: Final = 60.0
@@ -241,7 +239,14 @@ def _number(value: object, what: str) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TokenError(f"the token file has an invalid {what}")
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise TokenError(f"the token file has an invalid {what}") from None
+    # NaN compares as neither past nor future, so a token that has it would never expire.
+    if not math.isfinite(number):
+        raise TokenError(f"the token file has an invalid {what}")
+    return number
 
 
 def _entry(raw: object) -> _Entry:
@@ -288,6 +293,9 @@ def _parse(raw: bytes) -> list[_Entry]:
         entries
     ):
         raise TokenError("the token file names a token twice")
+    hashes = [e.sha256 for e in entries if e.sha256 is not None]
+    if len(set(hashes)) != len(hashes):
+        raise TokenError("the token file holds one token under two names")
     return entries
 
 
@@ -338,7 +346,17 @@ def current_tokens(data_dir: Path) -> TokenSet:
 def load_tokens(data_dir: Path, default_hash: str | None) -> TokenSet:
     """The tokens in force: ``default`` from the credential file's hash, the rest from
     ``tokens.json``. Reads only, never writes."""
-    return _build(default_hash, _read_entries(data_dir))
+    built = _build(default_hash, _read_entries(data_dir))
+    hashes = [t.sha256 for t in built.tokens]
+    if len(set(hashes)) != len(hashes):
+        raise TokenError("the token file holds one token under two names")
+    return built
+
+
+def default_only(default_hash: str | None) -> TokenSet:
+    """What is in force when ``tokens.json`` cannot be used: ``default`` alone, whose hash is in
+    the credential file. Every named token is refused, so none stays that was revoked."""
+    return _build(default_hash, [])
 
 
 # --- writing -----------------------------------------------------------------------------------
@@ -346,24 +364,14 @@ def load_tokens(data_dir: Path, default_hash: str | None) -> TokenSet:
 
 @contextlib.contextmanager
 def _locked(data_dir: Path) -> Iterator[None]:
-    """One writer at a time across processes (the server and the command line)."""
-    fd = os.open(data_dir / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    """The one lock of every writer of the credential file and ``tokens.json``."""
     try:
-        deadline = time.monotonic() + LOCK_SECONDS
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    raise TokenError("the tokens are being changed by another process") from None
-                time.sleep(0.02)
-        try:
+        with credential_lock(data_dir):
             yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
+    except CredentialError as error:
+        if isinstance(error, TokenError):
+            raise
+        raise TokenError(str(error)) from None
 
 
 def _serialize(entries: Sequence[_Entry]) -> bytes:
@@ -526,7 +534,8 @@ class UseClock:
 
     def due(self, token_id: str, now: float) -> bool:
         last = self._last.get(token_id)
-        if last is not None and now - last < self._seconds:
+        # A clock set back is not waited out: the time it shows is earlier than the last write.
+        if last is not None and 0 <= now - last < self._seconds:
             return False
         self._last[token_id] = now
         return True

@@ -39,7 +39,8 @@ from mcparr.config import host_without_port, normalized_origin
 from mcparr.db import Database, DatabaseError
 from mcparr.runtime import Runtime
 from mcparr.stop import ANSWERED_KEY
-from mcparr.tokens import Token, UseClock
+from mcparr.token_watch import TokenWatch
+from mcparr.tokens import Token, TokenSet, UseClock
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
@@ -109,14 +110,26 @@ class HttpApp:
         web: ASGIApp | None = None,
         db: Database | None = None,
         clock: Callable[[], float] = time.time,
+        tokens: Callable[[], TokenSet] | None = None,
     ) -> None:
         self._runtime = runtime
+        # The tokens in force are read apart from the configuration, so a configuration that
+        # fails to reload cannot keep a revoked token alive (#464). A server passes its own
+        # watch, which its web interface refreshes before it answers.
+        if tokens is None:
+            watch = TokenWatch(runtime().watched[0].parent)
+            tokens = lambda: watch.current  # noqa: E731 - a closure over the watch
+        self._tokens: Callable[[], TokenSet] = tokens
         self._web = web
         self._refused = _RefusalLog()
         # Where a token's last use is written, at most once a minute for each token (#464).
         self._db = db
         self._clock = clock
         self._use = UseClock()
+        # The last uses not written yet, by token, and whether a task is writing them: one write
+        # waits at a time, whatever the number of tokens (a locked database holds one, not 32).
+        self._pending_use: dict[str, float] = {}
+        self._writing_use = False
         self._use_log = CoalescedLog(_log, REFUSAL_LOG_SECONDS)
         self._tasks: anyio.abc.TaskGroup | None = None
         # Like the bind address and port, the URL base is read once, at start (PRD section 7): a
@@ -212,13 +225,22 @@ class HttpApp:
             return
         now = self._clock()
         if self._use.due(token.id, now):
-            self._tasks.start_soon(self._record_use, self._db, token.id, now)
+            self._pending_use[token.id] = now
+            if not self._writing_use:
+                self._writing_use = True
+                self._tasks.start_soon(self._record_use, self._db)
 
-    async def _record_use(self, db: Database, token_id: str, when: float) -> None:
+    async def _record_use(self, db: Database) -> None:
         try:
-            await anyio.to_thread.run_sync(db.touch_token, token_id, when)
-        except DatabaseError:
-            self._use_log("the time a token was last used could not be written")
+            while self._pending_use:
+                batch, self._pending_use = self._pending_use, {}
+                try:
+                    await anyio.to_thread.run_sync(db.touch_tokens, batch)
+                except DatabaseError:
+                    # Not tried again before the next minute: the uses are dropped.
+                    self._use_log("the time a token was last used could not be written")
+        finally:
+            self._writing_use = False
 
     async def _serve_mcp(self, scope: Scope, receive: Receive, send: Send, admitted: Token) -> None:
         """The MCP request, ended at its next message if by then the token it was let in with is no
@@ -257,7 +279,7 @@ class HttpApp:
                 return
             current = self._runtime()
             enabled = current.config.server.http_transport.enabled
-            why = current.tokens.current(admitted, self._clock()) if enabled else None
+            why = self._tokens().current(admitted, self._clock()) if enabled else None
             if enabled and why is None:
                 started = started or message["type"] == "http.response.start"
                 await send(message)
@@ -327,7 +349,7 @@ class HttpApp:
             return required
         # Only the spaces and tabs HTTP allows around a value: a token is never padded with other
         # characters (a no-break space) and still accepted (#12).
-        found = runtime.tokens.match(presented.strip(" \t"), self._clock())
+        found = self._tokens().match(presented.strip(" \t"), self._clock())
         if found.token is None:
             self._refused(
                 "bearer token names a token that is not on the list"

@@ -46,6 +46,8 @@ from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
+    CredentialFile,
+    credential_lock,
     open_credential_file,
     prune_retired,
     save_credential_file,
@@ -63,6 +65,7 @@ from mcparr.outbound.client import ServiceError
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
+from mcparr.token_watch import TokenWatch
 from mcparr.tools.registry import ToolContext, ToolError
 from mcparr.web import apps as apps_page
 from mcparr.web import auth, media_containers
@@ -167,6 +170,9 @@ class WebState:
     # Applies what a save wrote to config.yaml in this process, now and not at the next poll
     # (#408): the server's reloader. None where the process has none.
     apply: Callable[[float], Awaitable[bool]] | None = field(default=None, repr=False)
+    # The bearer tokens in force in this process, read again by a route that changes them before
+    # it answers (#464). None where this process has none (a test, a process with no server).
+    tokens: TokenWatch | None = field(default=None, repr=False)
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
@@ -209,6 +215,11 @@ NOT_SAVES: Final = frozenset(
         ("POST", "/settings/logging/test"),
         ("POST", "/lookup"),
         ("POST", "/instances/test"),
+        # A token change is in force in this process before its answer (TokenWatch.refresh), so
+        # these wait for nothing from the reloader of the configuration (#464).
+        ("POST", "/settings/tokens"),
+        ("PUT", "/settings/tokens/{name}"),
+        ("DELETE", "/settings/tokens/{name}"),
     }
 )
 
@@ -635,11 +646,31 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     first every stored value either config needs, then config.yaml, then the bindings, and last
     the stored values the new config no longer needs. If config.yaml is not replaced, the
     credential file is put back as it was, so no stored value is left without its instance (#20)."""
+    # One lock for every writer of the credential file, so a token revoked or replaced meanwhile
+    # (the command line, another request) is not put back by a file read before it (#464).
+    try:
+        with credential_lock(state.data_dir):
+            return _apply_locked(state, ws, change)
+    except CredentialError as error:
+        _log.error("the change could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+
+
+def _carrying_token(state: WebState, credentials: CredentialFile) -> CredentialFile:
+    """``credentials`` with the bearer token's hash the file on disk holds now, which a change
+    to instances never makes and must not undo."""
+    current = open_credential_file(state.data_dir, create=False)
+    return dataclasses.replace(credentials, mcp_token_sha256=current.mcp_token_sha256)
+
+
+def _apply_locked(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     # write_config refuses to replace a config.yaml edited since ws read it (#23).
     interim = change.interim.stored != ws.credentials.stored
     try:
         if interim:
-            save_credential_file(state.data_dir, change.interim)
+            save_credential_file(state.data_dir, _carrying_token(state, change.interim))
         raw = inst.write_config(state.data_dir, change.config, ws.raw)
     except (OSError, CredentialError, inst.InstanceError) as error:
         if interim:
@@ -658,7 +689,7 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
         # values it holds (#148): an expired value leaves the file at any save of an instance (a
         # delete drops only its own).
         if change.credentials != (change.interim if interim else ws.credentials):
-            save_credential_file(state.data_dir, change.credentials)
+            save_credential_file(state.data_dir, _carrying_token(state, change.credentials))
     except (OSError, CredentialError) as error:
         _log.error("the change could not be written: %s", type(error).__name__)
         raise inst.InstanceError(
@@ -681,7 +712,7 @@ def _restore_credentials(state: WebState, ws: inst.Workspace) -> None:
     written. If that fails too, the interim file stays: a reload accepts it, and it holds each
     value the change replaced (R4)."""
     try:
-        save_credential_file(state.data_dir, ws.credentials)
+        save_credential_file(state.data_dir, _carrying_token(state, ws.credentials))
     except (OSError, CredentialError) as error:
         _log.error("the credential file could not be put back: %s", type(error).__name__)
 
@@ -879,9 +910,18 @@ def _token_error(error: inst.InstanceError) -> Response:
     return JSONResponse(body, status_code=error.status)
 
 
-def _token_write(action: Callable[[], str | None]) -> str | None:
+def _in_force(state: WebState, listed: dict[str, Any]) -> dict[str, Any]:
+    """``listed`` with ``applied``: True where this process has the tokens in force already."""
+    return {**listed, "applied": True} if state.tokens is not None else listed
+
+
+def _token_write(state: WebState, action: Callable[[], str | None]) -> str | None:
     try:
-        return action()
+        result = action()
+        if state.tokens is not None:
+            # In force in this process before the answer is given.
+            state.tokens.refresh()
+        return result
     except tokens_mod.TokenError as error:
         raise _token_change(error) from None
     except (OSError, CredentialError) as error:
@@ -909,13 +949,14 @@ async def _make_token(request: Request, state: WebState) -> Response:
     try:
         when = time.time()
         value = _token_write(
+            state,
             lambda: tokens_mod.make_token(
                 state.data_dir,
                 name,
                 tokens_mod.parse_expires("never" if expires is None else expires, when),
                 now=when,
                 expected=_revision_of(body),
-            )
+            ),
         )
         listed = _token_list(state, when)
     except inst.InstanceError as error:
@@ -923,7 +964,8 @@ async def _make_token(request: Request, state: WebState) -> Response:
     _log.info("a bearer token was made for the HTTP transport")
     # Shown this once; only its hash is kept.
     return JSONResponse(
-        {**listed, "token": value, "name": name}, headers={"Cache-Control": "no-store"}
+        {**_in_force(state, listed), "token": value, "name": name},
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -935,13 +977,14 @@ async def _rename_token(request: Request, state: WebState) -> Response:
     old = request.path_params["name"]
     try:
         _token_write(
-            lambda: tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body))
+            state,
+            lambda: tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body)),
         )
         listed = _token_list(state)
     except inst.InstanceError as error:
         return _token_error(error)
     _log.info("a bearer token was renamed")
-    return JSONResponse(listed)
+    return JSONResponse(_in_force(state, listed))
 
 
 async def _revoke_token(request: Request, state: WebState) -> Response:
@@ -949,13 +992,14 @@ async def _revoke_token(request: Request, state: WebState) -> Response:
     name = request.path_params["name"]
     try:
         _token_write(
-            lambda: tokens_mod.revoke_token(state.data_dir, name, expected=_revision_of(body))
+            state,
+            lambda: tokens_mod.revoke_token(state.data_dir, name, expected=_revision_of(body)),
         )
         listed = _token_list(state)
     except inst.InstanceError as error:
         return _token_error(error)
     _log.info("a bearer token was revoked")
-    return JSONResponse(listed)
+    return JSONResponse(_in_force(state, listed))
 
 
 async def _change_login(request: Request, state: WebState) -> Response:

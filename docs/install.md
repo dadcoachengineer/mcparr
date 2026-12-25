@@ -73,6 +73,19 @@ A `default` that was revoked stays revoked. A token with an expiry is not `defau
 see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you upgrade again, and
 the other tokens are all still there.
 
+How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
+a configuration that fails to reload cannot keep a revoked token alive. The server compares the
+size, modification time and inode of the two files at each request, and reads their contents every
+2 seconds, so a change made with `mcparr token` or by hand is in force at the next request. A change
+made in this server's web interface is in force before the page is answered. A response already
+open ends at its next message, and the server sends a ping every 15 seconds (the MCP library's
+default), so a quiet connection ends within about 15 seconds (from the library's default, not
+timed). If `tokens.json` cannot be read later, every named token is refused, `default` goes on, and
+`stack_health` says so. If it is damaged at the start, the server and the web interface start with
+`default` alone, and `mcparr check` reports an error. This version takes one lock around every
+write of the credential file and `tokens.json`. 0.6.1 does not, so one process of each version
+writing at the same instant can still lose a change: run one version against a data directory.
+
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
 client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,

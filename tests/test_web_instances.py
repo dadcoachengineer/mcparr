@@ -22,7 +22,12 @@ from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS
 from mcparr import files
 from mcparr.cli import tool_names
 from mcparr.config import CONFIG_FILE
-from mcparr.credentials import CREDENTIAL_FILE, open_credential_file, save_credential_file
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    open_credential_file,
+    read_credential_file,
+    save_credential_file,
+)
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.http import HttpApp
@@ -1579,3 +1584,35 @@ async def test_save_accepts_a_key_file_kept_in_the_data_directory(
     key.write_text(SECRET, encoding="utf-8")
     async with site.client() as c:
         assert (await create(c, _own_file_instance(key))).status_code == 201
+
+
+async def test_a_save_made_while_default_is_revoked_does_not_bring_it_back(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #464: the save read the credential file, then the command line revoked `default`; the save's
+    # write of the stored value must not put the hash back from the file it read.
+    from mcparr.tokens import replace_default, revoke_token
+    from mcparr.web import api
+
+    replace_default(site.data_dir)
+    read = api._workspace
+
+    armed: list[bool] = []
+
+    def meanwhile(state: api.WebState) -> Any:
+        found = read(state)
+        if armed:
+            armed.clear()
+            revoke_token(site.data_dir, "default")
+        return found
+
+    monkeypatch.setattr(api, "_workspace", meanwhile)
+    async with site.client() as c:
+        current = await revision(c)
+        armed.append(True)
+        saved = await c.post("/api/v1/instances", json={"revision": current, "instance": arr()})
+        assert saved.status_code == 201, saved.text
+        assert not armed
+    credentials = read_credential_file(site.data_dir / "credentials.json")
+    assert credentials.stored == {"main": {"api_key": SECRET}}
+    assert credentials.mcp_token_sha256 is None

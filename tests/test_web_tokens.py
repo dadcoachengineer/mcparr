@@ -380,3 +380,47 @@ async def test_home_says_none_and_not_zero_when_the_file_cannot_be_read(site: Si
     async with site.client() as c:
         mcp = (await c.get("/api/v1/home")).json()["mcp"]
     assert mcp["tokens"] is None
+
+
+# --- in force before the answer ------------------------------------------------------------------
+
+
+async def test_a_change_is_in_force_in_this_process_before_the_answer_is_given(site: Site) -> None:
+    from mcparr.token_watch import TokenWatch
+
+    watch = TokenWatch(site.data_dir)
+    site.state.tokens = watch
+    refreshed: list[str] = []
+    real = watch.refresh
+
+    def spy() -> Any:
+        refreshed.append("x")
+        return real()
+
+    watch.refresh = spy  # type: ignore[method-assign]
+    async with site.client() as c:
+        made = await make(c, "laptop")
+        assert refreshed == ["x"]
+        assert made.json()["applied"] is True
+        # No poll, no request, no wait between the answer and the check.
+        value = made.json()["token"]
+        assert watch.current.match(value, time.time()).token is not None
+        done = await revoke(c, "laptop")
+        assert len(refreshed) == 2
+        assert done.json()["applied"] is True
+        assert watch.current.match(value, time.time()).token is None
+        await make(c, "phone")
+        renamed = await rename(c, "phone", "work-desktop")
+        assert len(refreshed) == 4
+        assert renamed.json()["applied"] is True
+        assert [t.name for t in watch.current.tokens] == ["work-desktop"]
+
+
+async def test_a_token_route_waits_for_no_reload_of_the_configuration(site: Site) -> None:
+    from mcparr.web.api import NOT_SAVES
+
+    assert {
+        ("POST", "/settings/tokens"),
+        ("PUT", "/settings/tokens/{name}"),
+        ("DELETE", "/settings/tokens/{name}"),
+    } <= NOT_SAVES

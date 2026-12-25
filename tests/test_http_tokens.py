@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +18,18 @@ from mcp import Client
 from test_http import INITIALIZE, MCP_HEADERS, Harness, _open_stream, load
 
 from mcparr import cli
-from mcparr.credentials import open_credential_file, save_credential_file
+from mcparr.credentials import (
+    CREDENTIAL_FILE,
+    open_credential_file,
+    read_credential_file,
+    save_credential_file,
+)
 from mcparr.db import Database, DatabaseError
 from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.service import McpService
-from mcparr.tokens import make_token, replace_default, revoke_token
+from mcparr.token_watch import TokenWatch
+from mcparr.tokens import TokenSet, load_tokens, make_token, replace_default, revoke_token
 
 pytestmark = pytest.mark.anyio
 
@@ -51,6 +57,12 @@ class Setup(Harness):
 
     def reload(self) -> None:
         self.runtime = load(self.data_dir)
+
+    @property
+    def tokens(self) -> TokenSet:
+        return load_tokens(
+            self.data_dir, read_credential_file(self.data_dir / CREDENTIAL_FILE).mcp_token_sha256
+        )
 
     def make(self, name: str, expires: float | None = None) -> str:
         value = make_token(self.data_dir, name, expires, now=T0)
@@ -354,13 +366,13 @@ async def test_last_use_is_written_once_a_minute_for_each_token(
 ) -> None:
     a, b = setup.make("laptop"), setup.make("phone")
     writes: list[tuple[str, float]] = []
-    real = setup.db.touch_token
+    real = setup.db.touch_tokens
 
-    def spy(token_id: str, when: float) -> None:
-        writes.append((token_id, when))
-        real(token_id, when)
+    def spy(uses: Mapping[str, float]) -> None:
+        real(uses)
+        writes.extend(uses.items())
 
-    monkeypatch.setattr(setup.db, "touch_token", spy)
+    monkeypatch.setattr(setup.db, "touch_tokens", spy)
     for _ in range(40):
         await setup.initialize(a)
     await setup.initialize(b)
@@ -372,7 +384,7 @@ async def test_last_use_is_written_once_a_minute_for_each_token(
     await setup.initialize(a)
     await _until(lambda: len(writes) == 3)
     assert writes[2][1] == T0 + 61
-    ids = {t.name: t.id for t in setup.runtime.tokens.tokens}
+    ids = {t.name: t.id for t in setup.tokens.tokens}
     assert setup.db.token_last_used() == {ids["laptop"]: T0 + 61, ids["phone"]: T0}
 
 
@@ -391,11 +403,11 @@ async def test_a_failed_write_of_last_use_refuses_nothing_and_is_logged_once(
     value = setup.make("laptop")
     attempts: list[float] = []
 
-    def broken(token_id: str, when: float) -> None:
-        attempts.append(when)
+    def broken(uses: Mapping[str, float]) -> None:
+        attempts.extend(uses.values())
         raise DatabaseError("database error: OperationalError SQLITE_BUSY")
 
-    monkeypatch.setattr(setup.db, "touch_token", broken)
+    monkeypatch.setattr(setup.db, "touch_tokens", broken)
     caplog.set_level(logging.WARNING, logger="mcparr.http")
     for _ in range(5):
         assert (await setup.initialize(value)).status_code == 200
@@ -418,15 +430,15 @@ def test_health_counts_expiring_and_expired_tokens_and_names_none(tmp_path: Path
     s.make("old-phone", T0 + 10)
     s.make("work-desktop")
     health = Health()
-    cli.transport_health(s.runtime, health, T0 + DAY)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + DAY)
     assert messages(health) == {
         "http:token-expiring": "1 bearer token expires within 14 days",
         "http:token-expired": "1 bearer token has expired",
     }
-    cli.transport_health(s.runtime, health, T0 + 5 * DAY)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 5 * DAY)
     assert messages(health) == {"http:token-expired": "2 bearer tokens have expired"}
     text = " ".join(messages(health).values())
-    for token in s.runtime.tokens.tokens:
+    for token in s.tokens.tokens:
         assert token.name not in text
         assert token.id not in text
 
@@ -434,19 +446,19 @@ def test_health_counts_expiring_and_expired_tokens_and_names_none(tmp_path: Path
 def test_no_usable_token_is_an_error_with_the_old_words_when_there_is_none(tmp_path: Path) -> None:
     s = Setup(tmp_path)
     health = Health()
-    cli.transport_health(s.runtime, health, T0)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0)
     assert messages(health) == {
         "http:token": "the HTTP transport is on but has no bearer token, so it refuses every "
         "client: run `mcparr token`"
     }
     s.make("laptop", T0 + 5)
-    cli.transport_health(s.runtime, health, T0 + 10)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)
     assert messages(health)["http:token"].startswith(
         "the HTTP transport is on but has no bearer token that has not expired"
     )
     assert "laptop" not in " ".join(messages(health).values())
     s.make("phone")
-    cli.transport_health(s.runtime, health, T0 + 10)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)
     assert "http:token" not in messages(health)
     assert messages(health) == {"http:token-expired": "1 bearer token has expired"}
 
@@ -455,13 +467,13 @@ def test_the_token_messages_go_when_the_transport_is_off(tmp_path: Path) -> None
     s = Setup(tmp_path)
     s.make("laptop", T0 + 5)
     health = Health()
-    cli.transport_health(s.runtime, health, T0 + 10)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)
     assert messages(health)
     from test_http import write_config
 
     write_config(tmp_path, {"http_transport": {"enabled": False}})
     s.reload()
-    cli.transport_health(s.runtime, health, T0 + 10)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)
     assert messages(health) == {}
 
 
@@ -471,7 +483,7 @@ async def test_stack_health_hands_the_assistant_counts_and_no_name_id_or_hash(
     s = Setup(tmp_path)
     values = [s.make("laptop", T0 + DAY), s.make("work-desktop"), s.make("old-phone", T0 + 1)]
     health = Health()
-    cli.transport_health(s.runtime, health, T0 + 10)
+    cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)
     service = McpService(
         runtime=s.runtime, kinds=FAKE_SERVICE_KINDS, db=Database(tmp_path / "t.db"), health=health
     )
@@ -481,8 +493,8 @@ async def test_stack_health_hands_the_assistant_counts_and_no_name_id_or_hash(
     assert "1 bearer token expires within 14 days" in text
     secrets = [
         *values,
-        *(t.id for t in s.runtime.tokens.tokens),
-        *(t.sha256 for t in s.runtime.tokens.tokens),
+        *(t.id for t in s.tokens.tokens),
+        *(t.sha256 for t in s.tokens.tokens),
     ]
     secrets += ["laptop", "work-desktop", "old-phone"]
     for secret in secrets:
@@ -533,21 +545,13 @@ async def test_a_stdio_process_starts_with_a_token_file_that_the_server_would_re
         await cli.serve_stdio(tmp_path, kinds=FAKE_SERVICE_KINDS, env={})
     logged_lines = [r.message for r in Database(tmp_path / "mcparr.db").logs_after(0)]
     assert any("serving MCP over stdio" in line for line in logged_lines)
-    with pytest.raises(Exception, match="token file"):
-        load(tmp_path)
 
 
-def test_the_server_watches_the_token_file_and_a_stdio_process_does_not(tmp_path: Path) -> None:
-    from mcparr.runtime import load_runtime
-
+def test_the_tokens_are_read_apart_from_the_configuration(tmp_path: Path) -> None:
+    # A reload of the whole configuration that fails keeps the old state, so the token file is
+    # not a part of it: no fault in another file can keep a revoked token alive.
     open_credential_file(tmp_path, create=True)
-    server = load(tmp_path)
-    stdio = load_runtime(
-        tmp_path, kinds={}, tools=frozenset({"stack_health"}), env={}, http_tokens=False
-    )
-    assert tmp_path / "tokens.json" in server.watched
-    assert tmp_path / "tokens.json" not in stdio.watched
-    assert stdio.tokens.tokens == ()
+    assert tmp_path / "tokens.json" not in load(tmp_path).watched
 
 
 def test_a_data_directory_of_0_6_1_with_its_one_token_loads_as_default(tmp_path: Path) -> None:
@@ -556,7 +560,7 @@ def test_a_data_directory_of_0_6_1_with_its_one_token_loads_as_default(tmp_path:
     credentials = open_credential_file(tmp_path, create=True)
     value, credentials = new_mcp_token(credentials)
     save_credential_file(tmp_path, credentials)
-    runtime = load(tmp_path)
-    assert [t.name for t in runtime.tokens.tokens] == ["default"]
-    assert runtime.tokens.match(value, T0).token is not None
+    tokens = TokenWatch(tmp_path).current
+    assert [t.name for t in tokens.tokens] == ["default"]
+    assert tokens.match(value, T0).token is not None
     assert not (tmp_path / "tokens.json").exists()
