@@ -11,6 +11,8 @@ heading to the next, as the notes of that version's GitHub Release.
   A code Tautulli does not list is an error, not an empty answer. A title text is matched by
   MCParr on the plays it reads, and the answer says how far back that was.
 
+- `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
