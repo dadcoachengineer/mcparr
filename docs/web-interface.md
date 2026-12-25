@@ -59,8 +59,8 @@ since and data directory, so Status is gone from the sidebar.
   refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
   its answer is still on the way. A state is a word, an icon and a color, never a color alone.
 - **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
-  whether a token is set, and the button that makes one. Making a token opens a dialog that goes
-  all the way to a connected assistant:
+  whether a token is set (while `config.yaml` can't be read, that it can't tell), and the button
+  that makes one. Making a token opens a dialog that goes all the way to a connected assistant:
   1. The token is shown once, with a copy button and the sentence that it is not shown again. A
      browser gives a page its clipboard only over https or on localhost, so over plain http (how
      most people open MCParr at home) the button uses the older way: a field that holds the text for
@@ -318,8 +318,8 @@ page, and the second scrolls to the masking notes and the log of changes at its 
 
 A save has applied in the server when it returns. If it can't be applied then (the log of changes
 can't be written, it can't be read, or it takes over 8 seconds), the page says it is saved and not
-yet applied, for both parts, and the System page says why. MCParr keeps the old setting meanwhile,
-and applies the saved one by itself within a few seconds unless the file itself is the cause: a file
+yet applied, for both parts, and Home says why, under **Needs attention**. MCParr keeps the old
+setting meanwhile, and applies the saved one by itself within a few seconds unless the file itself is the cause: a file
 that is refused stays so until it is changed. The answer to a save does not wait for MCP clients to
 be told. A `--stdio` process finds a change within its poll of 2 seconds. MCParr tells its clients
 that the tool list changed, over stdio too, but a client decides whether to ask for it again: Claude
