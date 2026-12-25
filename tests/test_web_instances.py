@@ -351,13 +351,13 @@ async def test_deleting_removes_the_instance_its_value_and_bindings(site: Site) 
     [
         ({**arr(), "kind": "nothing"}, "kind"),
         ({**arr(), "name": "Not A Name"}, "name"),
-        ({**arr(), "url": "ftp://192.0.2.10"}, "url"),
+        ({**arr(), "url": "ftp://192.0.2.10"}, "The URL must start with"),
         (arr(value=None), "enter a value"),
         (arr(value="  "), "enter a value"),
         (arr(value="two\nlines"), "control characters"),
         ({**arr(), "credential": {"api_key": {"source": "env", "env": "NOT_SET"}}}, "NOT_SET"),
         ({**arr(), "credential": {"api_key": {"source": "magic"}}}, "source"),
-        ({**arr(), "options": {"page_size": "many"}}, "page_size"),
+        ({**arr(), "options": {"page_size": "many"}}, "Page size: must be a whole"),
         ({**arr(), "extra": 1}, "unknown fields"),
     ],
 )

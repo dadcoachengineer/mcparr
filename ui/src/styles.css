@@ -1160,6 +1160,9 @@ button.danger {
 .drawer-body > .hint {
   margin: 12px 0 0;
 }
+.drawer-body > .measure {
+  max-width: 80ch;
+}
 .part-head {
   display: flex;
   flex-wrap: wrap;
