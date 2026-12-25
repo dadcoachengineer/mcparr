@@ -257,6 +257,52 @@ class SessionCache:
         return max(0.0, self._blocked.get(key, 0.0) - self._clock())
 
 
+class LoginStanding:
+    """What a process knows of its logins, in memory only (#515).
+
+    A login with a credential that no app has yet accepted is sent by one caller at a time, and
+    the others wait for its outcome: a wrong one is stored before the next is sent (R1). A login
+    that an app has *accepted* is known to be right for that app, and for no other: a ban belongs
+    to one app, and a password that is right for one says nothing of another. So an acceptance is
+    kept for the pair of the credential and the app's address (:data:`SessionKey`), and a call to
+    that app no longer waits for a login to another app that shares the credential. It ends with a
+    rejection of the credential (by any caller, any app: that is how a rejection is stored), a
+    changed credential (its key is another) or a restart. Where a call waits, ``holder`` says for
+    whom."""
+
+    def __init__(self) -> None:
+        self._accepted: set[SessionKey] = set()
+        self._own: dict[SessionKey, anyio.Lock] = {}
+        self._holders: dict[str, str] = {}
+
+    def is_accepted(self, address: SessionKey) -> bool:
+        return address in self._accepted
+
+    def accept(self, address: SessionKey) -> None:
+        self._accepted.add(address)
+
+    def forget(self, digest: str) -> None:
+        """A rejection of this credential: no acceptance of it stands."""
+        for address in [a for a in self._accepted if a[0] == digest]:
+            self._accepted.discard(address)
+
+    def own_lock(self, address: SessionKey) -> anyio.Lock:
+        """Logins to one app with an accepted credential go one at a time, as each is a request
+        to that app, but never behind a login to another."""
+        return self._own.setdefault(address, anyio.Lock())
+
+    def hold(self, digest: str, instance: str) -> None:
+        self._holders[digest] = instance
+
+    def release(self, digest: str, instance: str) -> None:
+        if self._holders.get(digest) == instance:
+            del self._holders[digest]
+
+    def holder(self, digest: str) -> str | None:
+        """The instance whose login holds the turn for this credential, if one does."""
+        return self._holders.get(digest)
+
+
 @dataclass(frozen=True)
 class LoginGate:
     """One instance's login with one credential, bound to the rejection store.
@@ -290,3 +336,8 @@ class LoginGate:
     session_key: str = field(default="", repr=False)
     use_sessions: bool = True
     honor_pause: bool = True
+    standing: LoginStanding = field(default_factory=LoginStanding, repr=False)
+    # The lease of an accepted app's logins (#515): one process at a time sends a login to that app
+    # with the credential, so a password changed there is tried once, not once for each process.
+    take_app_lease: Callable[[float, SessionKey], bool] = lambda *_: True
+    release_app_lease: Callable[[SessionKey], None] = lambda _: None

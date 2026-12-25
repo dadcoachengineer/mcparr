@@ -358,6 +358,29 @@ async def test_a_rejected_login_is_stored_and_nothing_is_read(answer: httpx.Resp
     assert FAKE_PASSWORD not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, text="<html><body>Sign in to continue</body></html>"),
+        httpx.Response(200, text='{"ok": true}'),
+    ],
+    ids=["a proxy's page", "json"],
+)
+async def test_an_answer_with_no_session_and_not_qbittorrents_is_no_acceptance(
+    answer: httpx.Response,
+) -> None:
+    context = FakeContext(
+        QBITTORRENT,
+        tool(QBITTORRENT, "qbittorrent_transfer"),
+        {LOGIN: lambda _: answer, "/api/v2/transfer/info": TRANSFER},
+    )
+    with pytest.raises(ServiceError, match="unexpected login answer"):
+        await transfer(context, InstanceInput())
+    # Nothing is stored as a rejection, and the read is never sent.
+    assert not context.rejected
+    assert paths(context.sent) == [LOGIN]
+
+
 async def test_a_rejected_login_is_recorded_and_the_read_is_never_sent() -> None:
     context = FakeContext(
         QBITTORRENT,
