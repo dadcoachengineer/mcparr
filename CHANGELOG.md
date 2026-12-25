@@ -7,6 +7,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - The lists of recently added items and of collections, and the items of a collection, in Plex,
   Jellyfin and Emby take `offset` and can be read to their end.
+- New tools list a whole library with filters, a sort and the totals of the whole filter:
+  `radarr_movies`, `sonarr_series`, `lidarr_artists`, `jellyfin_library` and `emby_library`. They
+  answer what is in 4K, what takes the most space and what was added lately.
+- `jellyfin_library` and `emby_library` can say whether any user has played each item, and list
+  the items nobody has played. They say "nobody" only when every user was read.
 
 ## 0.6.1
 

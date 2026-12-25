@@ -1,0 +1,336 @@
+"""``jellyfin_library`` and ``emby_library`` (#536): the list of a media server's library, with the
+play mark of every user, and "played by nobody" only where every user was read (#520).
+
+A made-up server answers ``/Items`` as the real ones do for what the request names: by ``ids``, by
+type and parent, in the order asked for (by date added or by name), from ``startIndex`` for
+``limit``, for a user as that user sees it (``isPlayed`` filters by that user's marks, and the
+user's list leaves out what the user may not see, while a read by ``ids`` gives the real mark).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+import pytest
+from kind_harness import call, tool
+from pydantic import ValidationError
+from test_kind_emby import INFO as EMBY_INFO
+from test_kind_emby import PUBLIC as EMBY_PUBLIC
+from test_kind_jellyfin import INFO as JF_INFO
+from test_kind_jellyfin import PUBLIC as JF_PUBLIC
+
+from mcparr.kinds import mediabrowser as mb
+from mcparr.kinds.emby import EMBY
+from mcparr.kinds.jellyfin import JELLYFIN
+from mcparr.tools.registry import ToolError
+
+pytestmark = pytest.mark.anyio
+
+USERS = [f"{n:02x}" * 16 for n in range(0xA1, 0xA1 + 3)]  # three users, ids of 32 hex digits
+
+
+@dataclass
+class Server:
+    """A Jellyfin (``emby`` False) or an Emby, made up from movies and what each user played."""
+
+    emby: bool
+    movies: list[dict[str, Any]]
+    played: dict[str, set[str]] = field(default_factory=dict)
+    hidden: dict[str, set[str]] = field(default_factory=dict)  # what a user may not see
+    refuse: dict[str, int] = field(default_factory=dict)  # a user's read answers this status
+    users: list[str] = field(default_factory=lambda: list(USERS))
+    sent: list[httpx.Request] = field(default_factory=list)
+
+    @property
+    def kind(self) -> Any:
+        return EMBY if self.emby else JELLYFIN
+
+    @property
+    def tool(self) -> str:
+        return "emby_library" if self.emby else "jellyfin_library"
+
+    def answers(self) -> dict[str, Any]:
+        prefix = "/emby" if self.emby else ""
+        found: dict[str, Any] = {
+            f"{prefix}/System/Info/Public": EMBY_PUBLIC if self.emby else JF_PUBLIC,
+            f"{prefix}/System/Info": EMBY_INFO if self.emby else JF_INFO,
+            f"{prefix}/Items": self.items,
+        }
+        roster = [{"Name": f"User {n}", "Id": u} for n, u in enumerate(self.users)]
+        if self.emby:
+            found["/emby/Users/Query"] = {"Items": roster, "TotalRecordCount": len(roster)}
+            for user in self.users:
+                found[f"/emby/Users/{user}/Items"] = self.items
+        else:
+            found["/Users"] = roster
+        return found
+
+    def items(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append(request)
+        params = {k.lower(): v for k, v in request.url.params.items()}
+        user = params.get("userid")
+        parts = request.url.path.split("/")
+        if "Users" in parts:
+            user = parts[parts.index("Users") + 1]
+        if user is not None and user in self.refuse:
+            return httpx.Response(self.refuse[user])
+        rows = [dict(m) for m in self.movies]
+        if "includeitemtypes" in params:
+            rows = [m for m in rows if m["Type"] in params["includeitemtypes"].split(",")]
+        if user is not None and user in self.hidden and "ids" not in params:
+            rows = [m for m in rows if m["Id"] not in self.hidden[user]]
+        if "ids" in params:
+            rows = [m for m in rows if m["Id"] in params["ids"].split(",")]
+        if params.get("isplayed") == "true":
+            rows = [m for m in rows if m["Id"] in self.played.get(user or "", set())]
+        by = params.get("sortby", "")
+        if by.startswith("DateCreated"):
+            rows.sort(key=lambda m: (m["DateCreated"], m["Name"]), reverse=True)
+        elif by.startswith("SortName"):
+            rows.sort(key=lambda m: m["Name"])
+        total = len(rows)
+        start = int(params.get("startindex", "0"))
+        rows = rows[start : start + int(params.get("limit", "100000"))]
+        for m in rows:
+            if "mediasources" not in params.get("fields", "").lower():
+                m.pop("MediaSources", None)
+            if params.get("enableuserdata") == "true" and user is not None:
+                m["UserData"] = {"Played": m["Id"] in self.played.get(user, set())}
+        return httpx.Response(
+            200, json={"Items": rows, "TotalRecordCount": total, "StartIndex": start}
+        )
+
+
+def movie(
+    n: int, *, day: int = 1, gib: float = 4.0, height: int = 1080, **more: Any
+) -> dict[str, Any]:
+    ident = f"{n:032x}"
+    found: dict[str, Any] = {
+        "Name": f"Film {n:03d}",
+        "Id": ident,
+        "Type": "Movie",
+        "ProductionYear": 2000 + n % 20,
+        "DateCreated": f"2026-12-{day:02d}T10:00:00Z",
+        "ProviderIds": {"Tmdb": str(9000 + n)},
+        "MediaSources": [
+            {
+                "Id": ident,
+                "Size": int(gib * 1024**3),
+                "Container": "mkv",
+                "MediaStreams": [
+                    {"Type": "Video", "Codec": "hevc", "Width": 1920, "Height": height}
+                ],
+            }
+        ],
+    }
+    found.update(more)
+    return found
+
+
+def titles(output: Any) -> list[str]:
+    return [re.sub(r"<<[^>]*>>|<</>>", "", i.title) for i in output.items]
+
+
+async def run(server: Server, **arguments: Any) -> Any:
+    output, _ = await call(server.kind, server.tool, server.answers(), arguments)
+    assert isinstance(output, mb.LibraryList)
+    return output
+
+
+@pytest.fixture(params=["jellyfin", "emby"])
+def emby(request: pytest.FixtureRequest) -> bool:
+    return bool(request.param == "emby")
+
+
+def library(emby: bool, count: int = 6) -> Server:
+    """Six movies added on days 1 to 6, so newest first is 6, 5, 4... For Emby their ids are plain
+    numbers."""
+    movies = [movie(n, day=n) for n in range(1, count + 1)]
+    if emby:
+        for m in movies:
+            m["Id"] = str(int(m["Id"], 16))
+            m["MediaSources"][0]["Id"] = m["Id"]
+    return Server(emby, movies)
+
+
+def mid(server: Server, n: int) -> str:
+    return str(server.movies[n - 1]["Id"])
+
+
+async def test_a_page_of_the_library_newest_first_with_its_total_and_where_to_read_on(
+    emby: bool,
+) -> None:
+    server = library(emby)
+    first = await run(server, limit=4)
+    assert titles(first) == ["Film 006", "Film 005", "Film 004", "Film 003"]
+    assert (first.total, first.exact_total, first.next_offset) == (6, True, 4)
+    assert first.scanned is None  # the server paged itself
+    second = await run(server, limit=4, offset=first.next_offset)
+    assert titles(second) == ["Film 002", "Film 001"]
+    assert second.next_offset is None
+    assert second.truncated is False
+    row = first.items[0]
+    assert (row.size_bytes, row.height, row.versions) == (4 * 1024**3, 1080, 1)
+    assert row.played_by_anyone is None  # `played` was not asked for: not read, not "no"
+    assert row.users_read is None
+
+
+async def test_by_title_and_added_since_with_an_exact_count(emby: bool) -> None:
+    server = library(emby)
+    output = await run(server, added_since="2026-12-04", sort="title")
+    assert titles(output) == ["Film 004", "Film 005", "Film 006"]
+    assert (output.total, output.exact_total) == (3, True)
+    assert output.scanned == 6
+    newest = await run(server, added_since="2026-12-04")
+    assert titles(newest) == ["Film 006", "Film 005", "Film 004"]
+    before = await run(server, added_before="2026-12-03", sort="title")
+    assert titles(before) == ["Film 001", "Film 002"]
+
+
+async def test_the_scan_for_a_date_stops_at_the_first_older_item_when_newest_first(
+    emby: bool,
+) -> None:
+    server = library(emby, count=30)
+    for n, m in enumerate(server.movies, start=1):
+        m["DateCreated"] = f"2026-11-{n:02d}T10:00:00Z"
+    output = await run(server, added_since="2026-11-29")
+    assert titles(output) == ["Film 030", "Film 029"]
+    assert output.total == 2
+    reads = [r for r in server.sent if "startindex" in {k.lower() for k in r.url.params}]
+    assert len(reads) == 1  # one page of 1,000 held the whole library: no second read
+
+
+async def test_played_show_reads_every_user_for_the_page_and_never_says_no_for_unread(
+    emby: bool,
+) -> None:
+    server = library(emby)
+    server.played = {USERS[0]: {mid(server, 6)}, USERS[1]: {mid(server, 6), mid(server, 5)}}
+    output = await run(server, played="show", limit=3)
+    row = {i.title: i for i in output.items}
+    six, five, four = output.items
+    assert (six.played_by_anyone, six.users_played, six.users_read) == (True, 2, 3)
+    assert (five.played_by_anyone, five.users_played) == (True, 1)
+    assert (four.played_by_anyone, four.users_played, four.users_read) == (False, 0, 3)
+    assert (output.users_total, output.users_read) == (3, 3)
+    assert row
+    assert "all 3 users" in " ".join(output.own_notes())
+
+
+async def test_nobody_lists_the_items_no_user_has_played_and_counts_them(emby: bool) -> None:
+    server = library(emby)
+    server.played = {
+        USERS[0]: {mid(server, 6), mid(server, 3)},
+        USERS[2]: {mid(server, 5)},
+    }
+    output = await run(server, played="nobody", sort="title")
+    assert titles(output) == ["Film 001", "Film 002", "Film 004"]
+    assert all(i.played_by_anyone is False for i in output.items)
+    assert output.total == 3
+    assert output.exact_total is False  # an upper bound: see the next test
+    assert "upper bound" in " ".join(output.own_notes())
+    somebody = await run(server, played="somebody", sort="title")
+    assert titles(somebody) == ["Film 003", "Film 005", "Film 006"]
+    assert all(i.played_by_anyone is True for i in somebody.items)
+
+
+async def test_a_mark_of_an_item_a_user_can_no_longer_see_is_found_by_the_check_of_the_page(
+    emby: bool,
+) -> None:
+    """The user's own list of played items leaves out what the user may not see, so the item is a
+    candidate for "nobody"; reading the mark by id (which gives the real one) catches it."""
+    server = library(emby)
+    server.played = {USERS[1]: {mid(server, 2)}}
+    server.hidden = {USERS[1]: {mid(server, 2)}}
+    output = await run(server, played="nobody", sort="title")
+    assert "Film 002" not in titles(output)
+    assert all(i.played_by_anyone is False for i in output.items)
+
+
+async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: bool) -> None:
+    server = library(emby)
+    server.played = {USERS[0]: {mid(server, 6)}}
+    server.refuse = {USERS[2]: 403}
+    output = await run(server, played="nobody", sort="title", limit=10)
+    assert titles(output)  # the items the other users did not play
+    assert all(i.played_by_anyone is None for i in output.items)
+    assert all(i.users_read == 2 for i in output.items)
+    assert (output.users_total, output.users_read) == (3, 2)
+    said = " ".join(output.own_notes())
+    assert "no item is said to be played by nobody" in said
+    assert "2 of 3 users" in said
+
+
+async def test_users_read_counts_only_the_users_whose_list_was_read_to_its_end(emby: bool) -> None:
+    server = library(emby)
+    server.played = {USERS[0]: {m["Id"] for m in server.movies}}
+    server.refuse = {USERS[2]: 403}
+    output = await run(server, played="nobody")
+    assert output.items == []  # the one user read played everything
+    assert (output.users_total, output.users_read) == (3, 2)
+
+
+async def test_a_failed_read_of_the_users_is_an_error_not_an_empty_nobody(emby: bool) -> None:
+    server = library(emby)
+    server.users = []
+    with pytest.raises(ToolError, match="could not be read"):
+        await run(server, played="nobody")
+    shown = await run(server, played="show")
+    assert all(i.played_by_anyone is None for i in shown.items)
+
+
+async def test_another_copy_of_a_title_is_counted_and_a_played_copy_is_said(emby: bool) -> None:
+    server = library(emby)
+    twin = movie(7, day=7, ProviderIds={"Tmdb": "9001"})
+    twin["Id"] = str(700) if emby else f"{700:032x}"
+    twin["MediaSources"][0]["Id"] = twin["Id"]
+    server.movies.append(twin)
+    server.played = {USERS[0]: {twin["Id"]}}
+    output = await run(server, played="nobody", sort="title", limit=20)
+    one = next(i for i in output.items if "Film 001" in i.title)
+    assert (one.other_copies, one.other_copy_played, one.played_by_anyone) == (1, True, False)
+    others = [i for i in output.items if i is not one]
+    assert all(i.other_copies == 0 and i.other_copy_played is None for i in others)
+
+
+async def test_a_series_has_no_mark_and_is_refused_for_played(emby: bool) -> None:
+    server = library(emby)
+    with pytest.raises(ToolError, match="only a movie, episode or video"):
+        await run(server, type="series", played="nobody")
+
+
+async def test_a_type_the_server_did_not_filter_is_an_error(emby: bool) -> None:
+    server = library(emby)
+    server.movies[0]["Type"] = "Series"
+    answers = server.answers()
+    answers[("/emby" if emby else "") + "/Items"] = lambda r: httpx.Response(
+        200, json={"Items": server.movies, "TotalRecordCount": 6}
+    )
+    with pytest.raises(ToolError, match="did not apply the filter"):
+        await call(server.kind, server.tool, answers, {})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"limit": 101}, {"added_since": "soon"}, {"type": "photo"}, {"played": "everybody"}],
+)
+def test_a_bad_argument_is_refused(bad: dict[str, Any]) -> None:
+    model = tool(JELLYFIN, "jellyfin_library").input_model
+    with pytest.raises(ValidationError):
+        model.model_validate(bad)
+
+
+def test_the_description_says_nobody_needs_every_user_read() -> None:
+    said = tool(JELLYFIN, "jellyfin_library").description
+    assert "only when every user was read" in said
+    assert "another copy" in said
+
+
+async def test_a_page_cut_for_size_reads_on_after_its_last_item(emby: bool) -> None:
+    server = library(emby)
+    output = await run(server, limit=5)
+    cut = output.first(2)
+    assert (cut.returned, cut.next_offset) == (2, 2)
+    assert output.next_offset == 5

@@ -479,6 +479,10 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             if user is not None and _param(request, "enableUserData") == "true":
                 built = [_with_mark(world, d, user, i) for i in built]
                 built = [i for i in built if i]
+            if _param(request, "isPlayed") == "true" and user is not None:
+                # A user's own list of what they played: an item they may not see is not in it.
+                marked = [_with_mark(world, d, user, i) for i in built]
+                built = [m for m in marked if m and m["UserData"]["Played"]]
             if ids is not None:
                 built = [i for i in built if i["Id"] in ids.split(",")]
             if types is not None:
@@ -487,6 +491,11 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                 built = [i for i in built if term.lower() in i["Name"].lower()]
             if parent is not None and parent != d.ident(900):
                 built = []
+            by = _param(request, "sortBy") or ""
+            if by.startswith("DateCreated"):
+                built.sort(key=lambda i: (i["DateCreated"], i["Name"]), reverse=True)
+            elif by.startswith("SortName"):
+                built.sort(key=lambda i: i["Name"])
             limit = int(_param(request, "limit") or len(built) or 1)
             start = int(_param(request, "startIndex") or 0)
             return ok(

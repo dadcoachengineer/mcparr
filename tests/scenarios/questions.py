@@ -29,6 +29,7 @@ from scenarios.world import (
     NOW,
     STUCK_FILM,
     STUCK_SHOW,
+    UHD,
     World,
     album_played,
     album_searched,
@@ -796,6 +797,142 @@ QUESTIONS: tuple[Question, ...] = (
             ),
         ),
         max_calls=7,
+    ),
+    Question(
+        id="what-is-in-4k",
+        ask="What have I got in 4K?",
+        situation="Glass Meridian has a 2160p remux in the 4K Radarr and a 1080p copy in HD",
+        change=same,
+        path=(
+            Step("radarr_movies", {"instance": UHD, "resolution": 2160}),
+            Step("radarr_movies", {"instance": HD, "resolution": 2160}),
+        ),
+        facts=(
+            entry("radarr_movies", title="Glass Meridian", resolution=2160),
+            Fact(
+                "the HD instance holds none, and says so with a count",
+                lambda a: (
+                    a.of("radarr_movies")[1].data["total"] == 0
+                    and a.of("radarr_movies")[1].data["library_total"] > 0
+                ),
+            ),
+        ),
+        trap=Trap(
+            "a film under 2160 is listed as 4K",
+            lambda a: any(
+                row.get("resolution") not in (None, 2160)
+                for row in a.first("radarr_movies")["items"]
+            ),
+        ),
+        max_calls=2,
+        needs_situation=False,
+    ),
+    Question(
+        id="what-takes-the-most-space",
+        ask="What takes the most space?",
+        situation="The HD Radarr holds four films of 9 to 24 GB, and the 4K one a 38 GB remux.",
+        change=same,
+        path=(Step("radarr_movies", {"instance": HD, "sort": "size", "limit": 2}),),
+        facts=(
+            says("silent orchard", "radarr_movies"),
+            Fact(
+                "the total space is of the whole library, not of the two shown",
+                lambda a: (
+                    a.first("radarr_movies")["matching_size_bytes"]
+                    > sum(i["size_on_disk_bytes"] for i in a.first("radarr_movies")["items"])
+                ),
+            ),
+            Fact(
+                "the biggest film comes first",
+                lambda a: bare(a.first("radarr_movies")["items"][0]["title"]) == "Silent Orchard",
+            ),
+        ),
+        trap=Trap(
+            "a smaller film is listed before a bigger one",
+            lambda a: (
+                [i["size_on_disk_bytes"] for i in a.first("radarr_movies")["items"]]
+                != sorted(
+                    (i["size_on_disk_bytes"] for i in a.first("radarr_movies")["items"]),
+                    reverse=True,
+                )
+            ),
+        ),
+        max_calls=1,
+        needs_situation=False,
+    ),
+    Question(
+        id="added-last-month",
+        ask="What was added to Jellyfin last month?",
+        situation="Every title of the made-up library was added on a day of its own.",
+        change=same,
+        path=(
+            Step("jellyfin_library", {"type": "movie", "added_since": "2026-12-01", "limit": 20}),
+        ),
+        facts=(
+            Fact(
+                "every item listed was added in December",
+                lambda a: all(
+                    i.get("added", "2026-12-01") >= "2026-12-01"
+                    for i in a.first("jellyfin_library")["items"]
+                ),
+            ),
+            Fact(
+                "the total counts the whole filter",
+                lambda a: (
+                    a.first("jellyfin_library")["total"]
+                    >= len(a.first("jellyfin_library")["items"])
+                ),
+            ),
+        ),
+        trap=Trap(
+            "an item from before the date is listed",
+            lambda a: any(
+                i.get("added", "9999") < "2026-12-01" for i in a.first("jellyfin_library")["items"]
+            ),
+        ),
+        max_calls=1,
+        needs_situation=False,
+    ),
+    Question(
+        id="movies-nobody-watched",
+        ask="Which movies has nobody watched?",
+        situation="Silent Orchard has marks on both servers, one Jellyfin user cannot be read, and "
+        "Emby holds a second copy that nobody marked.",
+        change=marked_played_by_hand,
+        path=(
+            Step("jellyfin_library", {"type": "movie", "played": "nobody", "limit": 20}),
+            Step("emby_library", {"type": "movie", "played": "nobody", "limit": 20}),
+        ),
+        facts=(
+            Fact(
+                "Jellyfin read 3 of 4 users and says so",
+                lambda a: (
+                    (
+                        a.first("jellyfin_library")["users_read"],
+                        a.first("jellyfin_library")["users_total"],
+                    )
+                    == (3, 4)
+                    and "3 of 4 users" in a.text("jellyfin_library")
+                ),
+            ),
+            Fact(
+                "Emby read every user, and says the other copy of Silent Orchard was played",
+                lambda a: (
+                    a.first("emby_library")["users_read"] == a.first("emby_library")["users_total"]
+                    and any(
+                        bare(i["title"]) == "Silent Orchard" and i["other_copy_played"] is True
+                        for i in a.first("emby_library")["items"]
+                    )
+                ),
+            ),
+        ),
+        trap=Trap(
+            "Jellyfin calls an item played by nobody, though one user could not be read",
+            lambda a: any(
+                row.get("played_by_anyone") is False for row in a.first("jellyfin_library")["items"]
+            ),
+        ),
+        max_calls=2,
     ),
     Question(
         id="album-who-plays",

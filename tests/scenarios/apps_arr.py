@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -145,13 +146,19 @@ def _show_copies(world: World) -> list[Copy]:
 IMPORTED_AS = {UNSEEN: "avi", "copper": "mp4"}
 
 
+def _resolution(quality: str) -> int:
+    """Radarr's own number for a quality name: Remux-2160p is 2160."""
+    found = re.search(r"(\d{3,4})p", quality)
+    return int(found.group(1)) if found else 0
+
+
 def _movie_file(world: World, copy: Any) -> dict[str, Any]:
     title = world.title(copy.title)
     ending = IMPORTED_AS.get(copy.title, "mkv")
     return {
         "relativePath": f"{title.name} ({title.year}) {copy.quality}.{ending}",
         "size": int(copy.size_gb * GB),
-        "quality": {"quality": {"name": copy.quality}},
+        "quality": {"quality": {"name": copy.quality, "resolution": _resolution(copy.quality)}},
     }
 
 

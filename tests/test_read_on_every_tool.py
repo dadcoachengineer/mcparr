@@ -193,6 +193,38 @@ CASES: list[Case] = [
 ]
 
 
+def library_case(kind: Any, tool: str, path: str, row: Callable[[int], dict[str, Any]]) -> Case:
+    """A whole library, answered at once: the tool pages what it read, sorted by title."""
+
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        output, _ = await call(kind, tool, {path: [row(n) for n in range(count)]}, arguments)
+        return output
+
+    return Case(tool, run)
+
+
+CASES += [
+    library_case(
+        RADARR,
+        "radarr_movies",
+        "/api/v3/movie",
+        lambda n: {"id": n + 1, "title": token(n), "sortTitle": token(n).lower()},
+    ),
+    library_case(
+        SONARR,
+        "sonarr_series",
+        "/api/v3/series",
+        lambda n: {"id": n + 1, "title": token(n), "sortTitle": token(n).lower()},
+    ),
+    library_case(
+        LIDARR,
+        "lidarr_artists",
+        "/api/v1/artist",
+        lambda n: {"id": n + 1, "artistName": token(n), "sortName": token(n).lower()},
+    ),
+]
+
+
 # --- the apps that give a whole list or their own pages -----------------------------------------
 
 
@@ -515,6 +547,34 @@ CASES += [
     mediabrowser_case("emby", "emby_recent", emby_film),
     mediabrowser_case("emby", "emby_collections", emby_box_set),
     mediabrowser_case("emby", "emby_collection", emby_film),
+]
+
+
+def library_server_case(emby: bool, **arguments: Any) -> Case:
+    """A media server's library list, read on by ``offset`` in either way the tool has: the server
+    pages itself, or the tool scans the library (``played``) and cuts the page."""
+    from test_library_played import Server, movie
+
+    tool = "emby_library" if emby else "jellyfin_library"
+
+    async def run(count: int, asked: dict[str, Any]) -> ToolOutput:
+        movies = [movie(n + 1, day=1 + n % 28, Name=token(n)) for n in range(count)]
+        if emby:
+            for m in movies:
+                m["Id"] = str(int(m["Id"], 16))
+                m["MediaSources"][0]["Id"] = m["Id"]
+        server = Server(emby, movies)
+        output, _ = await call(server.kind, server.tool, server.answers(), {**asked, **arguments})
+        return output
+
+    return Case(tool, run, fixed=tuple(arguments.items()))
+
+
+CASES += [
+    library_server_case(False),
+    library_server_case(True),
+    library_server_case(False, played="nobody"),
+    library_server_case(True, added_since="2026-12-01"),
 ]
 
 

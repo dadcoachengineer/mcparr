@@ -551,6 +551,35 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (("hasUserId", "true"),),
             ("limit", "startIndex"),
         ),
+        (
+            "library_page",
+            "GET",
+            "/Items",
+            tuple(
+                sorted(
+                    (
+                        *_SLIM,
+                        ("recursive", "true"),
+                        ("fields", "ProviderIds,MediaSources,DateCreated"),
+                    )
+                )
+            ),
+            ("includeItemTypes", "limit", "parentId", "sortBy", "sortOrder", "startIndex"),
+        ),
+        (
+            "library_ids",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "DateCreated,ProviderIds")))),
+            ("includeItemTypes", "limit", "parentId", "sortBy", "sortOrder", "startIndex"),
+        ),
+        (
+            "played_list",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("isPlayed", "true")))),
+            ("includeItemTypes", "limit", "parentId", "startIndex", "userId"),
+        ),
         ("players", "GET", "/Users", (), ()),
         (
             "played",
@@ -581,7 +610,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
 _ITEMS_PARAMETERS = {
     "recursive", "sortBy", "sortOrder", "includeItemTypes", "fields", "enableImages",
     "enableUserData", "limit", "parentId", "ids", "searchTerm", "collapseBoxSetItems", "userId",
-    "startIndex",
+    "startIndex", "isPlayed",
 }  # fmt: skip
 _ENDPOINT_PARAMETERS = {
     "/Items": _ITEMS_PARAMETERS,
@@ -848,6 +877,7 @@ def test_the_kind_is_registered_with_a_key() -> None:
     assert [t.name for t in JELLYFIN.tools] == [
         "jellyfin_libraries",
         "jellyfin_recent",
+        "jellyfin_library",
         "jellyfin_item",
         "jellyfin_collections",
         "jellyfin_collection",
