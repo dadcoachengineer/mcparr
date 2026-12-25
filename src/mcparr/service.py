@@ -1856,6 +1856,8 @@ class McpService:
                     )
                 structured = output.model_dump(mode="json")
             size = _sizes(output, structured, note)[0]
+        if note is not None and structured.get("notes"):
+            note = structured["notes"][0]  # the cut's sentence as the looks above left it
         text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
             text = f"{line}\n{text}"

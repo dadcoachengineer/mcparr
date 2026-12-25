@@ -16,6 +16,8 @@ import markers_service as ms
 import mcp_types as types
 import pytest
 
+from mcparr.tools import fit
+
 pytestmark = pytest.mark.anyio
 
 KEY = "fake-held-key-7q3x9z"
@@ -54,3 +56,18 @@ async def test_a_held_value_in_a_sentence_is_not_returned(
     assert result.structured_content["notes"]  # the sentence is there, cleaned
     shown = seen(result)
     assert KEY not in shown
+
+
+@pytest.mark.parametrize("http", [True, False])
+async def test_a_held_value_in_the_sentence_of_a_cut_is_not_returned(
+    tmp_path: Path, http: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fit, "cut_note", lambda *args, **kwargs: f"Cut, see {KEY}.")
+    service = ms.make(tmp_path, key=KEY)
+    case = ms.Case(texts=["x" * 290 + f"{n:03d}" for n in range(260)], max_length=400)
+    result = await ms.call(service, case, http=http)
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["notes"][0].startswith("Cut, see ")
+    assert "Cut, see " in ms.text_of(result)  # the sentence is in both parts, cleaned
+    assert KEY not in seen(result)
