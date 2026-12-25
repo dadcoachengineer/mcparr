@@ -23,11 +23,14 @@ The reads, each a report of the session's state:
 - ``GET /api/v2/torrents/info``: torrents, newest first, with a filter, a category and a limit
   (applied after sorting, so the newest come back);
 - ``GET /api/v2/torrents/count``: how many torrents there are, when no filter is asked for;
-- ``GET /api/v2/torrents/categories``: the categories.
+- ``GET /api/v2/torrents/categories``: the categories;
+- ``GET /api/v2/log/main``: qBittorrent's own log, as it holds it in memory (``qbittorrent_log``,
+  #481; see :func:`log`).
 
 Never on the list: anything that changes a torrent (pause, stop, resume, delete, recheck,
 reannounce, set a category or a limit), ``app/preferences`` (which holds credentials), search
-(which runs search plugins against websites), RSS, and ``sync``. Never returned: a torrent's
+(which runs search plugins against websites), RSS, ``sync``, and ``log/peers`` (the addresses of
+other people's peers and why each was blocked). Never returned: a torrent's
 magnet link and tracker URL (each can hold a passkey: only the tracker's host is returned), its
 hash, paths, comment and creator, and a category's save path.
 
@@ -51,12 +54,13 @@ import math
 import re
 import secrets
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from functools import lru_cache
-from typing import Any, Final
+from typing import Any, Final, Literal, Self
 
 import anyio
 import httpx
@@ -68,6 +72,7 @@ from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
+    MESSAGE_LENGTH,
     DownloadInput,
     InstanceInput,
     app_version,
@@ -80,18 +85,33 @@ from mcparr.kinds.common import (
     number,
     read,
     read_rows,
+    text,
     unexpected,
+    unfenced,
     whole,
     word,
 )
+from mcparr.kinds.docker import _DURATION_PATTERN, _TIME_PATTERN, since_seconds
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient
+from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
+from mcparr.safety.fence import TRUNCATION_MARKER
+from mcparr.safety.markers import SENTINEL
+from mcparr.safety.redact import REDACTED
 from mcparr.safety.urls import Budget
-from mcparr.tools.registry import ToolContext, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    NotFound,
+    Refused,
+    TooLarge,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "qbittorrent"
 _COOKIE_NAME: Final = re.compile(r"SID|QBT_SID_[0-9]{1,5}")
@@ -129,6 +149,14 @@ REQUESTS: Final = RequestList(
         ),
         RequestRule("count", "GET", "/api/v2/torrents/count"),
         RequestRule("categories", "GET", "/api/v2/torrents/categories"),
+        RequestRule(
+            "log",
+            "GET",
+            "/api/v2/log/main",
+            # ``normal`` is pinned off: it never leaves qBittorrent (see LEFT_OUT below).
+            fixed_query={"normal": "false"},
+            free_query=frozenset({"info", "warning", "critical"}),
+        ),
     ),
 )
 
@@ -768,6 +796,402 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     )
 
 
+# --- qbittorrent_log ------------------------------------------------------------------------------
+
+# qBittorrent keeps its last 20,000 messages in memory, every severity together
+# (``MAX_LOG_MESSAGES`` in ``src/base/logger.h``, a ``boost::circular_buffer_space_optimized``), and
+# ``log/main`` answers all of them at the severities asked for: it has no limit, offset or text
+# filter, so the page is cut here. The numbers of a message (``id``) count up from 0 for as long as
+# the process runs and start anew with it. Read at release-4.6.7, release-5.1.2, release-5.3.0 and
+# master (``src/webui/api/logcontroller.cpp``, ``src/base/logger.cpp``): the same in all four.
+MEMORY_MESSAGES: Final = 20_000
+# What of one message is kept to be shown (a message is shown to MESSAGE_LENGTH characters).
+MAX_MESSAGE_CHARS: Final = 4096
+LOG_LINES: Final = 500
+_TYPES: Final[Mapping[int, str]] = {2: "info", 4: "warning", 8: "critical"}
+# qBittorrent's fourth severity, ``normal`` (type 1), is never asked for. It holds the everyday
+# messages: a torrent added, removed or resumed, and the command line of an external program, which
+# is whatever the owner wrote and can hold a secret. Masking that line by its backticks fails for
+# some of qBittorrent's translations (see the docs), so it is not read at all. Other tools answer
+# what the everyday messages tell.
+NORMAL_TYPE: Final = 1
+LEFT_OUT: Final = (
+    "Everyday messages (qBittorrent's normal level) are left out, so this log is not complete."
+)
+
+
+class LogLevel(StrEnum):
+    """The lowest severity wanted: that one and every severity above it (info, warning and
+    critical). The normal severity cannot be asked for."""
+
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+_ORDER: Final = (LogLevel.INFO, LogLevel.WARNING, LogLevel.CRITICAL)
+
+
+def _levels(floor: LogLevel) -> dict[str, bool]:
+    """The three switches of ``log/main`` a request may set, for a lowest severity. ``normal`` is
+    fixed off by the request rule."""
+    at = _ORDER.index(floor)
+    return {level.value: _ORDER.index(level) >= at for level in _ORDER}
+
+
+class LogInput(InstanceInput):
+    narrows = ("contains",)
+    pages_by = "offset"
+    level: LogLevel = Field(
+        default=LogLevel.WARNING,
+        description="The lowest severity to read, and every one above it: critical, warning "
+        "(the default: warnings and critical messages, which hold what went wrong), info (adds "
+        "what qBittorrent reports of itself, such as the address and port it listens on). "
+        "Everyday messages (normal) cannot be read",
+    )
+    limit: int = Field(
+        default=100,
+        ge=1,
+        le=LOG_LINES,
+        description="How many of the newest messages to read, at that severity and since the "
+        "time asked for. With contains, only these are searched",
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MEMORY_MESSAGES - 1,
+        description="Newest messages to skip, to read older ones: the next_offset of an answer. "
+        "The log grows between two calls, so a newer message shifts the rest and one may come "
+        "twice (its id says)",
+    )
+    since: str | None = Field(
+        default=None,
+        max_length=40,
+        pattern=f"^(?:{_DURATION_PATTERN}|{_TIME_PATTERN})$",
+        description="Only messages from this time on: a duration back from now (90s, 30m, 2h, 1d, "
+        "1h30m; at most 366 days) or a time with its zone (2026-12-24T06:00:00Z)",
+    )
+    contains: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        json_schema_extra={FREE_TEXT: True},
+        description="Only the messages, of the `limit` read, whose text, as it is shown here, "
+        "holds this text, in any letter case. A plain text, no pattern. A value that is hidden "
+        "can't be found by it: [REDACTED] can. `searched` says how many messages were searched",
+    )
+
+
+class LogMessage(ToolItem):
+    id: int = Field(description="qBittorrent's number of the message: counts up while it runs")
+    time: str | None
+    level: Literal["info", "warning", "critical"] | None
+    text: str | None
+
+
+class Log(ToolOutput):
+    """qBittorrent's own log as it holds it in memory (its last 20,000 messages, every severity
+    together), which is not its log file: it starts anew each time qBittorrent restarts, and
+    older messages are dropped as new ones come. Oldest first. Only the severities from `level`
+    up are read. Tracker announce errors are not written to it: a torrent's tracker list holds
+    them, and MCParr does not read it, since a tracker's address holds a passkey. A user name
+    tried at a failed WebAPI login is never shown. The command line of an external program is
+    hidden where qBittorrent writes it between backticks, as a second guard: it is a message of the
+    `normal` level, which is never read, so everyday messages (a torrent added, removed or
+    resumed) are left out and the log is not complete."""
+
+    cut_field = "lines"
+    newest_last = True
+
+    instance: str
+    level: LogLevel
+    lines: list[LogMessage] = Field(description="Oldest first")
+    truncated: bool = Field(description="True if older messages are not shown, to fit the result")
+    offset: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="The newest messages that were skipped: the `offset` asked for",
+    )
+    messages: int = Field(
+        description="How many messages qBittorrent holds now at this severity and since the "
+        "time asked for: the whole count, exact for this moment, not only the page"
+    )
+    next_offset: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The `offset` to ask with to read on, to the messages older than these; "
+        "absent when there are none",
+    )
+    since: str | None = Field(description="The time since was read as, in UTC, to the second")
+    searched: int | None = Field(
+        description="With contains, how many messages were searched. Null without it"
+    )
+    places: list[int] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Internal, and never in an answer: with contains, how far from the newest "
+        "message read (0) each message returned stood, so that a cut leads on from the right one",
+    )
+    # Dropped from the answer last, so the size check still counts it (as docker_logs does).
+    hidden_fields = ("places",)
+    memory_note: str = Field(
+        description="What this log is: qBittorrent's memory of it, not its log file"
+    )
+
+    def first(self, count: int) -> Self:
+        """The newest ``count`` messages: ``next_offset`` leads on from the oldest of them, so that
+        every message cut is read again, none skipped."""
+        shorter = super().first(count)
+        every = self.places
+        if every is None or len(every) != len(self.lines):
+            every = list(range(len(self.lines) - 1, -1, -1))
+        ranks = every[-count:] if count > 0 else []
+        return shorter.model_copy(
+            update={
+                "next_offset": self.offset + ranks[0] + 1 if ranks else None,
+                "places": ranks if self.places is not None else None,
+            }
+        )
+
+    def read_on_unsure(self) -> bool:
+        # ``messages`` is exact, so a page that has an older one says so. Only a search may find
+        # nothing in the next page: it reads the ``limit`` messages before it and keeps the matches.
+        return self.next_offset is not None and self.searched is not None
+
+    def unsure_words(self) -> str:
+        return "the next page may hold no match"
+
+    def text(self) -> str:
+        what = "matching messages" if self.searched is not None else "messages"
+        head = f"{KIND} {self.instance}: {len(self.lines)} {what} of {self.messages} at "
+        head += f"{self.level.value} and above"
+        if self.since:
+            head += f", since {self.since}"
+        if self.offset:
+            head += f", after the newest {self.offset}"
+        if self.searched is not None:
+            head += f", of {self.searched} searched"
+        if self.truncated:
+            head += " (older messages not shown)"
+        body = [f"{m.time or '?'} {m.level or '-'}: {m.text or ''}" for m in self.lines]
+        return "\n".join([head, *self.own_notes(), *body])
+
+    def own_notes(self) -> list[str]:
+        return [self.memory_note, LEFT_OUT]
+
+
+MEMORY_NOTE: Final = (
+    "This is qBittorrent's memory of its log, its last "
+    f"{MEMORY_MESSAGES:,} messages, and not its log file: it starts anew when qBittorrent "
+    "restarts, so a message from before a restart is gone."
+)
+
+# An address as it stands in a message: a marker the masker put in its place, an IPv4 address, or an
+# IPv6 one (also the IPv4-mapped form Qt writes, ``::ffff:198.51.100.7``) with an optional zone.
+_ADDRESS: Final = (
+    r"(?:\[REDACTED[^\]]*\]|\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f.]*:[0-9A-Fa-f:.]+(?:%[\w.-]+)?)"
+)
+# What stands between two fields of a sentence: white space and the comma, semicolon and enumeration
+# comma of English, Chinese, Japanese, Arabic and Persian.
+_SEPARATOR: Final = r"[\s,\uff0c;\uff1b\u060c\u061b\u3001]+"
+# A failed WebAPI login names the address it came from and, last, the user name that was tried
+# (``WebAPI login failure. Reason: ..., IP: %2, username: %3``). That name is whatever was typed
+# into the field, a password put there by mistake as likely as a user name, and it is in no held
+# set. In each of the 48 translations of the two sentences that qBittorrent 5.1.2 ships it is the
+# last argument, after the address, a separator and a short label with a colon, in the sentence's
+# own language. So the rule is that, and not the English words: the address, a separator, a label
+# that starts with a letter and holds no digit, a colon, and what follows to the end.
+_TRIED_NAME: Final = re.compile(
+    rf"(?P<head>{_ADDRESS}{_SEPARATOR}[^\W\d_][^\d:\uff1a,;\[\]]{{1,39}}[:\uff1a]\s*)(?P<tried>.+)\Z",
+    re.DOTALL,
+)
+_LOGIN_FAILURE: Final = re.compile(
+    r"(?P<head>WebAPI login failure\..*?, username: )(?P<tried>.+)\Z", re.DOTALL
+)
+
+
+# What follows the address in a line that fails to bind (``Unable to bind to IP: %1, port: %2.
+# Reason: %3``, the web interface's and the embedded tracker's): a port, a stop (Japanese puts a
+# word after the port first, Norwegian has a comma), a label of its own with a colon, and the
+# reason. The login rule above fits it too, since it ends in a label, so this says which lines it
+# is not: they answer "why can't it listen". A name typed into a failed login has this form only
+# if somebody typed it so.
+_BIND_TAIL: Final = re.compile(
+    r"\d{1,5}[^\d:\uff1a]{0,60}?[.,;\u3002\uff0c\uff0e\u06d4\u0964]\s*[^\W\d_][^\d:\uff1a]{0,39}[:\uff1a]\s*\S.*\Z",
+    re.DOTALL,
+)
+
+
+def _is_bind(masked: str, found: re.Match[str]) -> bool:
+    """True if what ``_TRIED_NAME`` found is a failure to bind, not a failed login. By its build:
+    the tail has the form of :data:`_BIND_TAIL`, and no digit stands before the address. A failed
+    login (not a banned one) says its attempt count there, in every translation; a bind line
+    says nothing with a digit. So a typed name shaped like a bind line is hidden in the first
+    form, in any language, and in the English second form (the first rule); it shows only in
+    the translated second form, which a typed name has to match in full to be shown."""
+    if re.search(r"\d", masked[: found.start("head")]):
+        return False
+    return _BIND_TAIL.match(found["tried"]) is not None
+
+
+def _after_masking(masked: str) -> str:
+    """A pass over a message the masker has read, which may only put a marker in place of a run.
+
+    - The user name tried at a failed WebAPI login (see :data:`_TRIED_NAME`), not the port and
+      the reason of a line that fails to bind (:func:`_is_bind`).
+    - A command line, as a second guard. qBittorrent logs the command of an external program at
+      its ``normal`` level (``Running external program. Torrent: "x". Command: `...` ``, and its
+      failure), which is never read, so it cannot reach here. A version may log it at another
+      level, and it is whatever the owner wrote: a token or a password after ``-p``, or in a
+      variable before the program's name, which no pattern can tell. So what stands between the
+      first backtick and the last is hidden (the backticks kept), or all to the end if there is
+      one only (a cut line). The words around it show: a warning that names a program in
+      backticks (``Failed to find `python3` executable``) keeps its path.
+    """
+    for rule in (_LOGIN_FAILURE, _TRIED_NAME):
+        found = rule.search(masked)
+        if found is not None and not (rule is _TRIED_NAME and _is_bind(masked, found)):
+            masked = masked[: found.start("tried")] + REDACTED
+            break
+    first = masked.find("`")
+    if first >= 0:
+        last = masked.rfind("`")
+        if last > first:
+            return masked[: first + 1] + REDACTED + masked[last:]
+        return masked[: first + 1] + REDACTED
+    return masked
+
+
+def _searchable(shown: str | None) -> str:
+    """The text of a message as an assistant reads it, for a search: the masked text, escapes
+    undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
+    plain = unfenced(shown).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    plain = plain.removesuffix(TRUNCATION_MARKER)
+    plain = SENTINEL.sub(
+        lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", plain
+    )
+    return plain.casefold()
+
+
+def _message(item: Mapping[str, Any]) -> LogMessage:
+    raw = str(item.get("message", ""))
+    return LogMessage(
+        id=int(item["id"]),
+        time=tq.unix_time(item.get("timestamp")),
+        level=_TYPES.get(item["type"]),  # type: ignore[arg-type]
+        text=text(
+            KIND,
+            "log.line",
+            raw[:MAX_MESSAGE_CHARS],
+            max_length=MESSAGE_LENGTH,
+            then=_after_masking,
+        ),
+    )
+
+
+def _window(
+    kept: Sequence[Mapping[str, Any]], offset: int, limit: int, contains: str | None
+) -> tuple[list[LogMessage], list[int], int]:
+    """The ``limit`` newest of ``kept`` after the ``offset`` newest, oldest first, masked; with
+    ``contains`` those of them whose shown text holds it, and the place of each from the newest
+    read; and how many were read. Runs in a worker thread."""
+    end = len(kept) - offset
+    window = kept[max(end - limit, 0) : max(end, 0)]
+    messages = [_message(item) for item in window]
+    ranks = list(range(len(messages) - 1, -1, -1))
+    if contains is not None:
+        needle = contains.casefold()
+        found = [
+            (r, m) for r, m in zip(ranks, messages, strict=True) if needle in _searchable(m.text)
+        ]
+        ranks, messages = [r for r, _ in found], [m for _, m in found]
+    return messages, ranks, len(window)
+
+
+async def log(context: ToolContext, arguments: LogInput) -> Log:
+    """The newest ``limit`` messages of qBittorrent's log at ``level`` and above, since the time
+    asked for, after the newest ``offset``. One request: qBittorrent answers every message it holds
+    at those severities (at most 20,000), so the count is exact, and the page is cut here."""
+    instance = choose_instance(context, KIND, arguments.instance)
+    since = None if arguments.since is None else since_seconds(arguments.since, datetime.now(UTC))
+    rows: list[dict[str, Any]] = []
+    odd = 0
+
+    def take(item: Any) -> None:
+        nonlocal odd
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("id"), int)
+            and not isinstance(item.get("id"), bool)
+            and item.get("type") in _TYPES
+            and isinstance(item.get("message"), str)
+        ):
+            rows.append(
+                {
+                    "id": item["id"],
+                    "type": item["type"],
+                    "timestamp": item.get("timestamp"),
+                    "message": item["message"][: MAX_MESSAGE_CHARS + 1],
+                }
+            )
+        elif not (isinstance(item, dict) and item.get("type") == NORMAL_TYPE):
+            odd += 1  # a normal message is left out, not odd: it was asked not to come
+
+    client = context.client(instance)
+    try:
+        await client.send_each("log", take, query=_levels(arguments.level))
+    except ResponseTooLarge:
+        raise TooLarge(
+            f"{KIND} instance {instance!r}: its log is more than MCParr reads; "
+            "ask for a higher severity with `level`"
+        ) from None
+    except ServiceError as error:
+        if error.status == 404:
+            raise NotFound(
+                f"{KIND} instance {instance!r}: this qBittorrent has no log route (HTTP 404); "
+                "it may be too old, or a proxy in front of it passes no `log/main`"
+            ) from None
+        if error.status == 403:
+            raise Refused(
+                f"{KIND} instance {instance!r}: this login or key may not read the log (HTTP 403)"
+            ) from None
+        raise
+    finally:
+        await client.aclose()
+    if odd and not rows:  # no message among them: not an empty log
+        raise unexpected(KIND, instance)
+    left_out.note(odd)
+    wanted = {
+        t
+        for t, name in _TYPES.items()
+        if _ORDER.index(LogLevel(name)) >= _ORDER.index(arguments.level)
+    }
+    rows = sorted((r for r in rows if r["type"] in wanted), key=lambda r: r["id"])
+    if since is not None:
+        # ``timestamp`` is whole seconds since the epoch in every release read, whatever its
+        # comment in the controller says.
+        rows = [r for r in rows if isinstance(r["timestamp"], int) and r["timestamp"] >= since]
+    messages, ranks, read = await masking(
+        POOL, _window, rows, arguments.offset, arguments.limit, arguments.contains
+    )
+    older = len(rows) - arguments.offset - read
+    return Log(
+        instance=instance,
+        level=arguments.level,
+        lines=messages,
+        truncated=False,
+        offset=arguments.offset,
+        messages=len(rows),
+        next_offset=arguments.offset + read if older > 0 else None,
+        since=None
+        if since is None
+        else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
+        searched=read if arguments.contains is not None else None,
+        places=ranks if arguments.contains is not None else None,
+        memory_note=MEMORY_NOTE,
+    )
+
+
 TOOLS: Final = (
     ToolSpec(
         name="qbittorrent_transfer",
@@ -811,6 +1235,34 @@ TOOLS: Final = (
         output_model=Torrents,
         run=torrents,
         requests=("torrents", "count"),
+    ),
+    ToolSpec(
+        name="qbittorrent_log",
+        title="qBittorrent log",
+        description=(
+            "qBittorrent's own log, newest last, as it keeps it in memory (its last 20,000 "
+            "messages, not its log file): why it cannot listen on a port, a torrent with an "
+            "error or missing files, a failed save, a failed WebAPI login, an external program "
+            "that did not run. It starts anew each time qBittorrent restarts. By default only "
+            "warnings and critical messages (`level` says more: info holds the address and port "
+            "it listens on and its external address). `since`, `contains` (searches the `limit` "
+            "newest read, shown text only), `limit` and `offset` (the next_offset of an answer "
+            "reads older messages; `messages` counts every one at that severity; if qBittorrent "
+            "restarts between two pages its ids begin again at 0 and the pages no longer fit, so "
+            "start anew from offset 0). With "
+            "Tracker announce errors are not in this log. A message names a torrent by its name, "
+            "never its hash, so it has no `download` code. Never the user name tried at a failed "
+            "login, whatever the settings. Everyday messages (normal: a torrent added, removed or "
+            "resumed, an external program run) are left out, so this log is not complete; as a "
+            "second guard, a command line is hidden where it stands between backticks. "
+            "Tracker addresses with a passkey, addresses and a login are hidden as in any text "
+            "from an app. Never the list of peers qBittorrent blocked."
+        ),
+        service=KIND,
+        input_model=LogInput,
+        output_model=Log,
+        run=log,
+        requests=("log",),
     ),
     ToolSpec(
         name="qbittorrent_categories",

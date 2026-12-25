@@ -238,6 +238,14 @@ async def logs_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
     return output
 
 
+async def qbittorrent_log_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    from test_kind_qbittorrent_log import LOG, WARNING, Memory
+
+    memory = Memory([(WARNING, f"{token(n)} line") for n in range(count)])
+    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: memory}, arguments)
+    return output
+
+
 def npm_case(tool: str, route: str, row: Callable[[int], dict[str, Any]], rest: str) -> Case:
     async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
         rows = [row(n) for n in range(count)]
@@ -256,6 +264,7 @@ CASES += [
     _case("tautulli_history", r"Example Film (\d{4})", tautulli_run),
     _case("kuma_status", r"Monitor (\d{4})", kuma_run),
     _case("docker_containers", r"container-(\d{4})", containers_run),
+    _case("qbittorrent_log", r"Zq(\d{4})", qbittorrent_log_run),
     Case(
         "docker_logs",
         logs_run,
