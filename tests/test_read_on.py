@@ -725,12 +725,14 @@ async def test_a_page_of_a_log_ended_by_lines_names_the_next_offset() -> None:
     arguments = {"lines": 100}
     output, _ = await logs([f"line {n}" for n in range(300)], arguments)
     assert (
-        hint_for(output, arguments) == "Ask with offset=100 to read on; the next page may be empty."
+        hint_for(output, arguments)
+        == "Ask with offset=100 to read on; an empty page means the log ended."
     )
     arguments = {"lines": 100, "offset": 100}
     output, _ = await logs([f"line {n}" for n in range(300)], arguments)
     assert (
-        hint_for(output, arguments) == "Ask with offset=200 to read on; the next page may be empty."
+        hint_for(output, arguments)
+        == "Ask with offset=200 to read on; an empty page means the log ended."
     )
 
 
@@ -755,5 +757,6 @@ async def test_no_sentence_of_the_log_names_an_offset_of_its_own() -> None:
     assert "ask with offset" not in output.text()
     assert not any("offset" in note for note in output.own_notes())
     assert (
-        hint_for(output, arguments) == "Ask with offset=50 to read on; the next page may be empty."
+        hint_for(output, arguments)
+        == "Ask with offset=50 to read on; the next page may hold no match."
     )
