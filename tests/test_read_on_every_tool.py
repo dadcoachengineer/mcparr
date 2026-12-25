@@ -27,7 +27,7 @@ from deluge_server import torrent as deluge_torrent
 from fake_transmission import FakeTransmission
 from fake_transmission import torrent as transmission_torrent
 from kind_harness import call
-from sabnzbd_fixtures import FakeSab, hist, slot
+from sabnzbd_fixtures import FakeSab, hist, recent, slot
 from test_answers_that_fit import specs
 from test_kind_docker import ALLOWED, LIST, summary
 from test_kind_emby import answers as emby_answers
@@ -366,6 +366,13 @@ async def sabnzbd_history_run(count: int, arguments: dict[str, Any]) -> ToolOutp
     return output
 
 
+async def sabnzbd_warnings_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    # Newest first by time, so the row with the largest number is the oldest.
+    fake = FakeSab(warnings=[recent(token(n), ago=60 + n) for n in range(count)])
+    output, _ = await call(SABNZBD, "sabnzbd_warnings", {"/api": fake}, arguments)
+    return output
+
+
 def tracearr(tool: str, route: str, row: Callable[[int], dict[str, Any]]) -> Case:
     """A cursor list as Tracearr serves it: a cursor whenever the page was full, so that the next
     page can be empty."""
@@ -406,6 +413,7 @@ CASES += [
     _case("nzbget_history", r"Zq(\d{4})", nzbget_history_run),
     _case("sabnzbd_queue", r"Zq(\d{4})", sabnzbd_queue_run),
     _case("sabnzbd_history", r"Zq(\d{4})", sabnzbd_history_run),
+    _case("sabnzbd_warnings", r"Zq(\d{4})", sabnzbd_warnings_run),
     tracearr(
         "tracearr_history",
         "/history",

@@ -30,7 +30,7 @@ from mcparr.kinds import sabnzbd as sab
 from mcparr.kinds.sabnzbd import REQUESTS, SABNZBD, probe, split_name
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
-from mcparr.safety import masker
+from mcparr.safety import masker, redact
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -820,6 +820,68 @@ async def test_status_with_no_servers_and_a_missing_version_reads() -> None:
     assert output.version is None
 
 
+# --- the work a history page does (#519) -------------------------------------------------------
+
+
+def unique_failed(tag: str, count: int) -> list[dict[str, Any]]:
+    """Failed link fetches, each with a link and a key of its own, as a real history has."""
+    rows = []
+    for n in range(count):
+        link = f"https://indexer{tag}{n}.example.net/api?t=get&id={n}&apikey=FAKE{tag}{n:05d}abcdef"
+        rows.append(
+            hist(
+                n,
+                name=f"Show.S02E{n:02d}.720p - {link}",
+                status="Failed",
+                url=link,
+                fail_message=f"URL Fetching failed; HTTP 404: Not Found {link}",
+                nzo_id=f"SABnzbd_nzo_{tag}{n:05d}",
+            )
+        )
+    return rows
+
+
+async def history_work(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], limit: int
+) -> tuple[int, int]:
+    """(maskers built, values written out in their forms) for one history call: work, not time."""
+    built: list[int] = []
+    forms: list[int] = []
+    real_init = masker.Masker.__init__
+    real_forms = redact.written_forms
+
+    def counted_init(self: masker.Masker, *args: Any, **more: Any) -> None:
+        built.append(1)
+        real_init(self, *args, **more)
+
+    def counted_forms(value: str) -> frozenset[str]:
+        forms.append(1)
+        return real_forms(value)
+
+    monkeypatch.setattr(masker.Masker, "__init__", counted_init)
+    monkeypatch.setattr("mcparr.safety.masker.written_forms", counted_forms)
+    output, _ = await run("sabnzbd_history", FakeSab(history=rows), {"limit": limit})
+    assert output.returned == min(limit, len(rows))
+    assert output.note is None
+    return len(built), len(forms)
+
+
+async def test_a_history_page_builds_one_masker_and_its_work_grows_with_its_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cost of #519 was a masker, or the forms of a value, made again for each job. One
+    masker is built for the page, and each link a row holds is written out in its forms a
+    fixed number of times, so twice the rows is twice the work and no more."""
+    small_built, small_forms = await history_work(monkeypatch, unique_failed("a", 16), 50)
+    large_built, large_forms = await history_work(monkeypatch, unique_failed("b", 32), 50)
+    assert small_built == large_built == 1
+    assert small_forms > 0
+    assert large_forms <= 2 * small_forms
+    # A finished download holds no link, so it declares nothing to write out.
+    _, finished_forms = await history_work(monkeypatch, [hist(n) for n in range(50)], 50)
+    assert finished_forms == 0
+
+
 # --- sabnzbd_warnings ---------------------------------------------------------------------------
 
 
@@ -842,6 +904,27 @@ async def test_warnings_are_newest_first_from_the_hours_asked_and_leave_the_orig
     assert few.returned == 1
     assert few.truncated is True
     assert few.total == 2
+
+
+async def test_warnings_page_by_offset_from_the_whole_list_the_app_gave() -> None:
+    entries = [recent(f"warn {n}", ago=60 + n) for n in range(5)]
+    first, fake = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"limit": 2})
+    second, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"limit": 2, "offset": 2})
+    last, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"limit": 2, "offset": 4})
+    past, _ = await run("sabnzbd_warnings", FakeSab(warnings=entries), {"limit": 2, "offset": 9})
+
+    def texts(output: Any) -> list[str]:
+        return [e.text.split(">>")[1].split("<<")[0] for e in output.items]
+
+    assert texts(first) == ["warn 0", "warn 1"]
+    assert texts(second) == ["warn 2", "warn 3"]
+    assert texts(last) == ["warn 4"]
+    assert (first.truncated, second.truncated, last.truncated) == (True, True, False)
+    assert past.items == []
+    assert past.truncated is False
+    assert {first.total, second.total, last.total, past.total} == {5}
+    # The app's mode takes no start or limit: nothing of the page is asked of it.
+    assert not {k for f in fake.seen for k in f} & {"start", "limit", "offset"}
 
 
 async def test_a_warning_that_names_a_news_server_has_the_name_masked() -> None:

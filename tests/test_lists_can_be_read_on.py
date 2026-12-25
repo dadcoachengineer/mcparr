@@ -97,7 +97,6 @@ NOT_YET: dict[str, str] = {
     "plex_collections": "`X-Plex-Container-Start` is not allowed yet",
     "plex_recent": "`X-Plex-Container-Start` is not allowed yet",
     "nzbget_messages": "the log's window is read whole, not paged",
-    "sabnzbd_warnings": "the warnings are read whole, not paged",
     "openaudible_status": "events read from a log, at most 100",
     "prowlarr_history": "Prowlarr's `page` is pinned to 1",
     "readmeabook_requests": "at most 100, the app's own `skip` is not read yet",
