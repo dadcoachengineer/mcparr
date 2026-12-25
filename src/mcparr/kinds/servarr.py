@@ -890,14 +890,14 @@ async def read_storage(
             -1 if r.id is None else r.id,
         )
     )
-    shown = built[:MAX_DISKS]
+    kept = built[:MAX_DISKS]
     # A folder with a known free space that is on no listed disk and brings no size of its own
     # (Lidarr's ``totalSpace``): its size is not known. One that has its size is not "unlisted".
-    loose = any(r.disk is None and r.free is not None and r.size is None for r in shown)
+    loose = any(r.disk is None and r.free is not None and r.size is None for r in kept)
     return Storage(
         instance=instance,
         disks=disks,
-        root_folders=shown,
+        root_folders=kept,
         root_folders_total=len(built),
         truncated=len(groups) > MAX_DISKS or len(built) > MAX_DISKS,
         note=unlisted if loose else None,
