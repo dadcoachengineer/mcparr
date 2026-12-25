@@ -618,6 +618,7 @@ def _names_too_long(page: Sequence[Mapping[str, Any]]) -> bool:
 
 
 class QueueInput(DownloadInput):
+    pages_by = "offset"
     offset: int = Field(default=0, ge=0, le=MAX_OFFSET, description="Jobs to skip")
 
 
@@ -796,6 +797,7 @@ class Outcome(StrEnum):
 
 
 class HistoryInput(QueueInput):
+    pages_by = "offset"
     outcome: Outcome | None = Field(default=None, description="Only entries with this outcome")
 
 
@@ -959,7 +961,7 @@ class Transfer(ToolOutput):
         where = "paused" if self.paused else "downloading"
         return (
             f"{KIND} {self.instance}: {where}, {self.download_speed} B/s, "
-            f"{self.left_bytes} bytes left, {len(self.servers)} news servers"
+            f"{self.left_bytes} bytes left, {len(self.whole().servers)} news servers"
         )
 
 
@@ -1084,6 +1086,7 @@ class MessageKind(StrEnum):
 
 
 class MessagesInput(PagedInput):
+    narrows = ("kind",)
     kind: MessageKind = Field(default=MessageKind.ANY, description="Warnings, errors or both")
 
 

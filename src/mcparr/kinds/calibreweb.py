@@ -75,6 +75,7 @@ from mcparr.kinds.common import (
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_STRING_LENGTH,
@@ -93,7 +94,7 @@ KIND: Final = "calibreweb"
 INGEST_DEPTH: Final = 8
 INGEST_ENTRIES: Final = 20_000
 # What one listing may take of the result (the rest of a page is left out, and said to be).
-INGEST_BUDGET: Final = 192 * 1024
+INGEST_BUDGET: Final = fit.LINES_BUDGET
 # Endings Calibre-Web Automated v4.0.8 treats as a file still being written (its ingest service's
 # TEMP_SUFFIXES, and "temp" in its ingest processor), and its own manifests.
 _PARTIAL: Final = tuple(f".{s}" for s in ("crdownload", "download", "part", "uploading", "temp"))
@@ -353,6 +354,7 @@ async def recent(context: ToolContext, arguments: PagedInput) -> Recent:
 
 
 class FindInput(PagedInput):
+    narrows = ("words",)
     words: Annotated[
         str,
         Field(

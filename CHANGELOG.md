@@ -12,6 +12,32 @@ heading to the next, as the notes of that version's GitHub Release.
   redactor hides the key whole. The check that the masker never shows what the redactor hides now
   holds the redactor's answer with its last step, and runs where no value was found but the
   passes fell back. 0.5.0 has it too.
+- **Every answer fits a client
+  ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
+  more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
+  large for a client, which put it in a file that the assistant could not open. An answer is now
+  at most 40,000 characters, measured on its text block and on its structured content (Claude Code
+  takes 50,000 characters of text and 25,000 tokens; its documentation names no limit for the
+  other clients; the tokens of Chinese, Japanese or Korean text were not measured). A list is cut
+  from the end, for every tool in one place; `returned`, `truncated`, the totals and the counts in
+  the first line stay those of the whole list. The text says how many are not shown and the one
+  way the tool has to get at them: `offset`, a smaller `limit` where an app's cursor would lead
+  past the cut (Tracearr), the arguments that really narrow it, or that the rest cannot be shown.
+  A log keeps its newest lines. `stack_health` shortens each app's own warnings before it drops
+  an instance, drops one with a problem only when more have a problem than fit, names every
+  instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
+  `kind` to read one, and says then that the others were not checked. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
+  or more. Nothing changes for an answer that fits.
+- **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
+  option "Containers whose logs may be read" lists the containers by name, each with a checkbox,
+  read from Docker with the request `docker_containers` already sends (no new permission on the
+  socket proxy). A line says all containers on the host are listed, not only media services. They
+  are in three groups with their counts: Checked, Media services (containers that run an app MCParr
+  knows, found by image, Compose service and name, whole names only) and Other containers, folded
+  when there are more than ten and open when a search finds some. A stopped container is marked.
+  Nothing is checked in advance and there is no "select all". A checked container Docker no longer
+  lists stays, marked *not found*, until it is unchecked. Where the names can't be read, a name can
+  be typed. With Show advanced the JSON field stays. `config.yaml` is the same.
 - **An answer that can't be read is no longer shown as an empty list
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
   in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools

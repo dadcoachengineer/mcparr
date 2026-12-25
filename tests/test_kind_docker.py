@@ -506,7 +506,7 @@ async def test_only_the_last_lines_asked_for_and_within_the_budget() -> None:
     assert 0 < len(output.lines) < 500
     assert "line 499" in str(output.lines[-1].text)
     assert len(dumped(output)) <= 256 * 1024
-    assert "(older lines left out)" in output.text()
+    assert "(older lines not shown)" in output.text()
     output, _ = await call(
         DOCKER,
         "docker_logs",

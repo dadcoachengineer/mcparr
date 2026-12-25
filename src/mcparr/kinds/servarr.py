@@ -122,7 +122,7 @@ class Status(ToolOutput):
     def text(self) -> str:
         lines = [
             f"{self.instance}: version {self.version or 'unknown'}, "
-            f"{len(self.health)} health issues"
+            f"{len(self.whole().health)} health issues"
         ]
         lines.extend(f"{h.type or 'issue'}: {h.message or ''}" for h in self.health)
         return "\n".join(lines)
@@ -212,6 +212,7 @@ Offset = Annotated[
 
 
 class OffsetInput(PagedInput):
+    pages_by = "offset"
     offset: Offset = 0
 
 
