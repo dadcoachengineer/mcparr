@@ -34,6 +34,11 @@ MCParr connected to a stand-in stack that serves made-up example data. Only the 
 up. The answers are as Claude wrote them. The captions are set in Inter (SIL Open Font License),
 and the music was synthesized for the video. `docs/media/demo.webp` is the same video, silent, for
 the project README.
+The end card (the last 3.7 seconds) says "32 self-hosted apps". It was changed in place: the
+text was repainted in Inter over the card, and only that part of the video was encoded again
+(`libx264`, CRF 20, as before), so every earlier frame is bit for bit the one first recorded, and
+the audio is unchanged. In `demo.webp` only the last five frames were encoded again. Do the same for
+a later count: the number sits at x 1042, y 676 of the 1920 by 1080 card.
 
 `assets/social-card.png` is the link preview, the image a shared link to the site shows on Reddit,
 Facebook and the like. `scripts/social_card.py` draws it as an SVG and renders it with
@@ -103,8 +108,8 @@ semicolons and no dashes. Keep it that way.
 The screenshots in `assets/screenshots/` are taken by `scripts/screenshots.spec.ts`, with Playwright
 from `ui/`. It starts MCParr on 127.0.0.1, port 9819, with a fresh data directory in the system's
 temporary directory (removed at the end), creates an administrator, and routes the instance,
-activity, status and logging answers in the browser to made-up data on documentation addresses and
-`.example` names. The tool list is MCParr's own. Nothing is sent to any other service.
+state, home and activity answers in the browser to made-up data on documentation addresses and
+`.example` names, in the stack of `tests/scenarios`. The tool list is MCParr's own. Nothing is sent to any other service.
 
 ```sh
 cd ui

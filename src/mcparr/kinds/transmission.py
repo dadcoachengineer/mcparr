@@ -102,8 +102,9 @@ KIND: Final = "transmission"
 PATH: Final = "/transmission/rpc"
 # The RPC version that brought labels (Transmission 3.00).
 LABELS_FROM: Final = 16
-# Most distinct labels a call returns, and, as for a torrent's name, the most characters of one.
+# How long a call waits for ``free-space``, which only adds a line to the transfer's answer.
 FREE_SPACE_SECONDS: Final = 5.0
+# Most distinct labels a call returns.
 MAX_LABELS: Final = 500
 
 SCHEMA: Final = KindSchema(

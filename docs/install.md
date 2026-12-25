@@ -7,15 +7,15 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.5.0`), its minor version (`0.5`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.6.0`), its minor version (`0.6`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.5.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.0 --owner dadcoachengineer
 ```
 
-**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.4 to 0.5,
+**Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
 change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
@@ -36,17 +36,27 @@ of 0.4.4 and adds two tables for the log of masking changes and a column to the 
 keeping the schema version. 0.4.4 can still use the database afterwards. It refuses a `config.yaml`
 that has a `masking` section, an instance of Nginx Proxy Manager or Threadfin, or a switch for one
 of their tools, all new in 0.5.0. So before going back, set every choice on the Tools and Masking
-page back to its default, which takes the section out, and remove those instances. Then take every line that begins with `npm_` or
-`threadfin_` out of `overrides` under `tools`: removing an instance leaves its tools' switches in
-the file, and 0.4.4 refuses one that is off as well. A copy of the data directory, made while MCParr
-is stopped, is the surest way back. Release 0.6.0 opens the data directory of 0.5.0 and adds a
-column, with an index, to the activity table for the reason a call failed, keeping the schema
-version. 0.5.0 can still use the database afterwards: it names the columns it reads and writes, so
-its new rows have no reason. Activity shows none for them, and for the rows made before 0.6.0.
-Upgrade every MCParr process that shares a data directory, the server and any `--stdio` process,
-together: an older one stores rejected logins that a newer one's retry can't tell apart from earlier
-ones, it takes no lease before a login, so it can log in at the same instant as a newer one, and it
-records no transport, address or reason.
+page back to its default, which takes the section out, and remove those instances. Then take every
+line that begins with `npm_` or `threadfin_` out of `overrides` under `tools`: removing an instance
+leaves its tools' switches in the file, and 0.4.4 refuses one that is off as well. A copy of the
+data directory, made while MCParr is stopped, is the surest way back. Release 0.6.0 opens the data
+directory of 0.5.0 and adds a column, with an index, to the activity table for the reason a call
+failed, keeping the schema version. 0.5.0 can still use the database afterwards: it names the
+columns it reads and writes, so its new rows have no reason. Activity shows none for them, and for
+the rows made before 0.6.0. 0.5.0 and 0.6.0 took turns on one data directory with made-up data, and
+no row was lost. 0.5.0 refuses a `config.yaml` that gives an instance a `friendly_name`, that has an
+instance of Lidarr, Jellyfin, Emby, Tracearr, SABnzbd, NZBGet, Deluge or Transmission, or that has a
+switch under `overrides` for a tool of one of those apps or for `sonarr_storage` or
+`radarr_storage`, all new in 0.6.0, and it names the first thing it refuses. So before going back,
+take the friendly names out, remove those instances, and take every line that begins with `lidarr_`,
+`jellyfin_`, `emby_`, `tracearr_`, `sabnzbd_`, `nzbget_`, `deluge_`, `transmission_`,
+`sonarr_storage` or `radarr_storage` out of `overrides` under `tools`: removing an instance leaves
+its tools' switches in the file. 0.5.0 ignores an entry in the `masking` section that it does not
+know, such as the device names (`device_name`), with one line in its log, and it returns no device
+names at all. Upgrade every MCParr process that shares a data directory, the server and any
+`--stdio` process, together: an older one stores rejected logins that a newer one's retry can't tell
+apart from earlier ones, it takes no lease before a login, so it can log in at the same instant as a
+newer one, and it records no transport, address or reason.
 
 Release 0.6.0 adds an optional `friendly_name` to an instance in `config.yaml` (#468). An older
 MCParr refuses a file that has one, so before going back, remove every `friendly_name` line (or each
@@ -70,7 +80,7 @@ Where MCParr is installed from PyPI and upgraded in place, as `pip install --upg
 upgrade` does, `stack_health` also notices a process that isn't the release installed. Its
 `installed_version` is the release installed on disk now, read from MCParr's own package metadata at
 each call; when that differs from `mcparr_version`, its messages start with a warning such as
-`MCParr 0.5.0 is running, but 0.5.1 is installed`. It lists the names in the folder MCParr is
+`MCParr 0.6.0 is running, but 0.6.1 is installed`. It lists the names in the folder MCParr is
 installed in, to find its own `dist-info` folder, reads the start of that folder's `METADATA`, and
 keeps or returns nothing else; it sends nothing. `installed_version` is null, with no warning, when
 the install can't be read: during an upgrade, say, or when the read takes more than 2 seconds. It is
@@ -114,7 +124,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.5
+  ghcr.io/dadcoachengineer/mcparr:0.6
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -156,7 +166,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.5
+    image: ghcr.io/dadcoachengineer/mcparr:0.6
     restart: unless-stopped
     ports:
       - "9797:9797"

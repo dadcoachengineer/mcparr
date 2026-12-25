@@ -23,16 +23,24 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
 ## What you can ask
 
-| Ask | What your assistant checks | Tools |
-|---|---|---|
-| *Why isn't this in Plex yet?* | The title in Sonarr, Radarr and Plex at once, then the queue and the torrent. | `stack_find`, `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
-| *What's broken across the stack right now?* | Whether every app answers, each app's own health warnings, and Uptime Kuma monitors that are down. | `stack_health`, `sonarr_status`, `radarr_status`, `prowlarr_status`, `bazarr_status`, `kuma_status` |
-| *Why is this download stuck?* | What Sonarr or Radarr thinks is happening next to what qBittorrent is actually doing. | `sonarr_queue`, `radarr_queue`, `qbittorrent_torrents` |
-| *How full is the disk? Is there room?* | Percent used, used and free space of each disk Sonarr and Radarr see, and whether their root folders are reachable. | `sonarr_storage`, `radarr_storage` |
-| *Why did this transcode fail?* | The files Tdarr failed, with the error line from each job report. | `tdarr_failed`, `tdarr_job`, `tdarr_file` |
-| *Who's watching, and is it transcoding?* | Every stream: who, what, and whether it's transcoded. No IP addresses. | `plex_sessions`, `tautulli_activity` |
-| *Is an indexer down?* | Which indexers Prowlarr has disabled, until when, and when each last failed. Nothing is tested or searched. | `prowlarr_indexers`, `prowlarr_history`, `prowlarr_status` |
-| *What's missing, and what's coming?* | Missing episodes and movies, the release calendar, and subtitles still wanted. | `sonarr_missing`, `sonarr_calendar`, `radarr_missing`, `radarr_calendar`, `bazarr_wanted` |
+Questions that take more than one app. The tools read what each app has stored, and your assistant
+puts the answers together.
+
+| Ask | The apps it goes through, and what each tells it |
+|---|---|
+| *Why isn't my episode there?* | Sonarr says the episode is downloading. SABnzbd says the same download is paused, and a queue says when no news server is switched on. |
+| *What can I delete that nobody has watched?* | Plex, Jellyfin or Emby for the item and its play marks, Tracearr or Tautulli for the history, Radarr for the size. If it could not read every user, it says so and never calls a title unplayed. |
+| *Who asked for this, and did they watch it?* | Seerr for the request, Tracearr or Tautulli for the plays and how far they got. MCParr gives the person one code in both, so the plays match, also when names are hidden. |
+| *Which release did this file come from, and what did Tdarr do to it?* | Radarr or Sonarr for the grab and the file, autobrr for the release, qBittorrent for the download (one code names it in every app), Tdarr by the file's name, even if its ending changed, and its job report for what it did. |
+| *Is everything fine with my stack?* | `stack_health` gives each app's own health warnings, and your assistant then looks at the Docker container behind an app that does not answer. |
+
+Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
+indexer down?
+
+**New in 0.6.0:** eight more apps (Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet
+and Lidarr), one code that follows a download from app to app, a Home page that says what needs
+attention, friendly names for instances, a list to choose the containers whose logs may be read, and
+a setting for whether names of people and devices are shown.
 
 ## Quickstart
 
@@ -48,7 +56,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.5
+    image: ghcr.io/dadcoachengineer/mcparr:0.6
     container_name: mcparr
     restart: unless-stopped
     ports:
@@ -124,20 +132,25 @@ Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every 
 
 ## The web interface
 
-MCParr's web interface is where you connect your apps, see exactly what each tool may request,
-and check every call your assistant made. These show example data.
+MCParr's web interface is where you connect your apps, see how each one is doing, choose what each
+tool may request and what it shows, and check every call your assistant made. These show example
+data.
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/home-dark.png" alt="Home in the dark theme: four figures (19 of 20 apps answer, 1 warning, 38 calls in 24 hours, 112 of 114 tools on), a Needs attention table with an error for qBittorrent, which can't be reached, and a warning for Radarr HD, then the apps by group with their state, and the steps to connect an assistant." width="720">
 
-*Instances: every app you've connected.*
+*Home: what needs attention.*
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="The Instances page in the dark theme: cards for example instances, among them Sonarr, Radarr HD, Lidarr, Transmission, Deluge, SABnzbd, NZBGet, Jellyfin, Emby and Tracearr, each with a state: Working, Radarr HD with one report, Radarr 4K switched off, and qBittorrent that can't be reached. Some have a friendly name, such as Docker host." width="720">
 
-*Tools: what each one is allowed to request.*
+*Instances: every app and how it is doing.*
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools and Masking page in the dark theme: a search for Sonarr that lists the apps it finds, with Sonarr open: its tools with an on switch each, a description, and how many requests each sends." width="720">
 
-*Activity: every call your assistant made.*
+*Tools and Masking: what each app may do.*
+
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size. A failed qbittorrent_torrents call shows the reason unreachable under its error." width="720">
+
+*Activity: every call, and why one failed.*
 
 ## Services
 

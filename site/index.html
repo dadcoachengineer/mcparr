@@ -18,7 +18,7 @@
     <meta property="og:image:alt" content="MCParr: ask your AI assistant why a show never made it to Plex. It checks Sonarr, the queue, qBittorrent and Plex in one go.">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="style.css?v=94a26ca46fca">
+    <link rel="stylesheet" href="style.css?v=b35cf329db54">
   </head>
   <body>
     <svg class="sprite" aria-hidden="true" focusable="false">
@@ -72,68 +72,78 @@
           </div>
           <div class="carousel" aria-label="Screenshots of the web interface">
             <ol class="slides">
+            <li class="slide" id="shot-home">
+              <figure>
+                <figcaption>Home: what needs attention.</figcaption>
+                <a href="assets/screenshots/home-dark.png"><img src="assets/screenshots/home-dark.png" width="1440" height="900"
+                  alt="Home in the dark theme: four figures (19 of 20 apps answer, 1 warning, 38 calls in 24 hours, 112 of 114 tools on), a Needs attention table with an error for qBittorrent, which can't be reached, and a warning for Radarr HD, then the apps by group with their state, and the steps to connect an assistant."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-light-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
             <li class="slide" id="shot-instances">
               <figure>
-                <figcaption>Instances: every app you've connected.</figcaption>
-                <a href="assets/screenshots/instances-dark.png"><img src="assets/screenshots/instances-dark.png" width="1440" height="900"
-                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses."></a>
+                <figcaption>Instances: every app and how it is doing.</figcaption>
+                <a href="assets/screenshots/instances-dark.png"><img src="assets/screenshots/instances-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Instances page in the dark theme: cards for example instances, among them Sonarr, Radarr HD, Lidarr, Transmission, Deluge, SABnzbd, NZBGet, Jellyfin, Emby and Tracearr, each with a state: Working, Radarr HD with one report, Radarr 4K switched off, and qBittorrent that can't be reached. Some have a friendly name, such as Docker host."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-light" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-home" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-containers" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-containers">
+              <figure>
+                <figcaption>Docker: pick which logs may be read.</figcaption>
+                <a href="assets/screenshots/containers-dark.png"><img src="assets/screenshots/containers-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The edit dialog of an example Docker instance named Docker host: a friendly name, the id, the address, and a list of checkboxes for its containers, with qBittorrent (stopped), Radarr and Sonarr checked and a search box above the list."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-tools" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-tools">
               <figure>
-                <figcaption>Tools: what each one is allowed to request.</figcaption>
+                <figcaption>Tools and Masking: what each app may do.</figcaption>
                 <a href="assets/screenshots/tools-dark.png"><img src="assets/screenshots/tools-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}."></a>
+                  alt="The Tools and Masking page in the dark theme: a search for Sonarr that lists the apps it finds, with Sonarr open: its tools with an on switch each, a description, and how many requests each sends."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-containers" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-activity" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-activity">
               <figure>
-                <figcaption>Activity: every call your assistant made.</figcaption>
+                <figcaption>Activity: every call, and why one failed.</figcaption>
                 <a href="assets/screenshots/activity-dark.png"><img src="assets/screenshots/activity-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find."></a>
+                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size. A failed qbittorrent_torrents call shows the reason unreachable under its error."></a>
               </figure>
               <a class="arrow arrow-prev" href="#shot-tools" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-status" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
-            </li>
-            <li class="slide" id="shot-status">
-              <figure>
-                <figcaption>MCParr's own health checks, now listed on Home under Needs attention.</figcaption>
-                <a href="assets/screenshots/status-dark.png"><img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
-                  alt="MCParr's health messages, which Home now lists under Needs attention, as an earlier version's Status page showed them: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory."></a>
-              </figure>
-              <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-logging" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
-            </li>
-            <li class="slide" id="shot-logging">
-              <figure>
-                <figcaption>Log export: send logs to your syslog collector.</figcaption>
-                <a href="assets/screenshots/logging-dark.png"><img src="assets/screenshots/logging-dark.png" width="1440" height="900" loading="lazy"
-                  alt="Settings, Logging: two example syslog destinations, one over TLS showing an export error, one over UDP that is disabled."></a>
-              </figure>
-              <a class="arrow arrow-prev" href="#shot-status" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-light" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-light">
               <figure>
-                <figcaption>A light theme, too.</figcaption>
+                <figcaption>Home, in a light theme.</figcaption>
+                <a href="assets/screenshots/home-light.png"><img src="assets/screenshots/home-light.png" width="1440" height="900" loading="lazy"
+                  alt="Home in the light theme, with the same example stack: the four figures, the Needs attention table and the apps by group."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-light-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-light-instances">
+              <figure>
+                <figcaption>Instances, in a light theme.</figcaption>
                 <a href="assets/screenshots/instances-light.png"><img src="assets/screenshots/instances-light.png" width="1440" height="900" loading="lazy"
                   alt="The Instances page in the light theme, with the same example instances."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-logging" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-light" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-home" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             </ol>
             <ol class="dots">
-            <li><a href="#shot-instances" aria-label="Screenshot 1: Instances: every app you've connected"></a></li>
-            <li><a href="#shot-tools" aria-label="Screenshot 2: Tools: what each one is allowed to request"></a></li>
-            <li><a href="#shot-activity" aria-label="Screenshot 3: Activity: every call your assistant made"></a></li>
-            <li><a href="#shot-status" aria-label="Screenshot 4: MCParr's own health checks"></a></li>
-            <li><a href="#shot-logging" aria-label="Screenshot 5: Log export: send logs to your syslog collector"></a></li>
-            <li><a href="#shot-light" aria-label="Screenshot 6: A light theme, too"></a></li>
+            <li><a href="#shot-home" aria-label="Screenshot 1: Home: what needs attention"></a></li>
+            <li><a href="#shot-instances" aria-label="Screenshot 2: Instances: every app and how it is doing"></a></li>
+            <li><a href="#shot-containers" aria-label="Screenshot 3: Docker: pick which logs may be read"></a></li>
+            <li><a href="#shot-tools" aria-label="Screenshot 4: Tools and Masking: what each app may do"></a></li>
+            <li><a href="#shot-activity" aria-label="Screenshot 5: Activity: every call, and why one failed"></a></li>
+            <li><a href="#shot-light" aria-label="Screenshot 6: Home, in a light theme"></a></li>
+            <li><a href="#shot-light-instances" aria-label="Screenshot 7: Instances, in a light theme"></a></li>
             </ol>
           </div>
         </div>
@@ -162,193 +172,229 @@
         <div class="wrap">
           <h2 id="features-title">Features</h2>
           <p class="section-lede">
-            Ask in plain English. Your assistant picks the tools.
+            Questions that take more than one app, on a made-up stack. Each line is what an app told
+            MCParr. The last line is what your assistant can conclude from them.
           </p>
           <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why isn't this in Plex yet?</p>
-              <ol class="console-calls"><li>stack_find</li><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
+            <div class="console">
+              <p class="console-ask">Why isn't my episode there?</p>
+              <ol class="console-calls"><li>Sonarr: Paper Lanterns S02E05 is downloading, in SABnzbd</li><li>SABnzbd: the same download is paused at 40%, and an earlier try failed</li></ol>
+              <p class="console-answer">Sonarr says downloading, but the job is paused. Resume it in SABnzbd.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why isn't this in Plex yet?</h3>
-              <p>Finds the title in Sonarr, Radarr and Plex at once, then follows it through the download queue and qBittorrent to the step where it stalled.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the missing episode to the paused job</h3>
+              <p>Sonarr and SABnzbd name the download by the same code, so the match is exact. A queue also says when no news server is switched on.</p>
             </div>
           </article>
           <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">What's broken across the stack right now?</p>
-              <ol class="console-calls"><li>stack_health</li><li>sonarr_status</li><li>radarr_status</li><li>prowlarr_status</li><li>bazarr_status</li><li>kuma_status</li></ol>
+            <div class="console">
+              <p class="console-ask">What can I delete that nobody has watched?</p>
+              <ol class="console-calls"><li>Plex: Silent Orchard, a movie added in June</li><li>Tracearr: no plays of it</li><li>Jellyfin: marked played by 1 user, 3 of 4 users read</li><li>Emby: marked played by 1 user, all 4 users read</li><li>Radarr: one file, 24 GB</li></ol>
+              <p class="console-answer">Someone played it after all. Keep it.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's broken across the stack right now?</h3>
-              <p>Checks that every app answers, then reads each app's own health warnings and your Uptime Kuma monitors. Problems first.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Every server's play marks, not one list</h3>
+              <p>Plex, Jellyfin or Emby, Tracearr or Tautulli for the history, Radarr for the size. If it could not read every user, it says so and never calls a title unplayed.</p>
             </div>
           </article>
           <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why is this download stuck?</p>
-              <ol class="console-calls"><li>sonarr_queue</li><li>radarr_queue</li><li>qbittorrent_torrents</li></ol>
+            <div class="console">
+              <p class="console-ask">Who asked for this, and did they watch it?</p>
+              <ol class="console-calls"><li>Seerr: Anna asked for Lantern Harbor on Dec 10, approved</li><li>Tracearr: Anna R played it on Dec 19, stopped at 38%</li></ol>
+              <p class="console-answer">Anna asked for it and stopped at 38%.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why is this download stuck?</h3>
-              <p>Lines up what Sonarr or Radarr thinks is happening with what qBittorrent is actually doing: errors, stalled torrents, last activity.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the request to the plays</h3>
+              <p>The two apps spell the name differently. MCParr gives the person one code in both, so the plays match, also when names are hidden.</p>
             </div>
           </article>
           <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Why did this transcode fail?</p>
-              <ol class="console-calls"><li>tdarr_failed</li><li>tdarr_job</li><li>tdarr_file</li></ol>
+            <div class="console">
+              <p class="console-ask">Which release did this file come from, and what did Tdarr do to it?</p>
+              <ol class="console-calls"><li>Radarr: grabbed Dec 21 at 10:00, imported at 12:00 as an .mp4</li><li>autobrr: Copper.Tide.2025.1080p&hellip;-EXAMPLE, filter approved</li><li>qBittorrent: the same download by its code, 100%, ratio 1.2, goal reached</li><li>Tdarr: now an .mkv, transcode succeeded, its report says h264 to hevc</li></ol>
+              <p class="console-answer">It came from that release, and Tdarr turned h264 into hevc.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Why did this transcode fail?</h3>
-              <p>Lists the files Tdarr failed, with the error line from each job report. Then digs into one file's jobs.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the grab to the transcode</h3>
+              <p>Radarr and qBittorrent share one code for the download. Tdarr is searched by file name, and finds the file even if its ending changed.</p>
             </div>
           </article>
           <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Who's watching, and is it transcoding?</p>
-              <ol class="console-calls"><li>plex_sessions</li><li>tautulli_activity</li></ol>
+            <div class="console">
+              <p class="console-ask">Is everything fine with my stack?</p>
+              <ol class="console-calls"><li>MCParr: 22 of 24 instances healthy, qBittorrent unreachable</li><li>Radarr: warns that its indexers fail: Other Indexer</li><li>Docker: the qBittorrent container exited 2 hours ago</li></ol>
+              <p class="console-answer">qBittorrent's container stopped, and Radarr has a failing indexer.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Who's watching, and is it transcoding?</h3>
-              <p>Every stream: who, what, and whether Plex is transcoding it. No IP addresses; a device's name is hidden unless you show it.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From a red light to its cause</h3>
+              <p>MCParr gives each app's own health warnings, and your assistant then looks at the container behind an app that does not answer.</p>
             </div>
           </article>
-          <article class="feature feature-flip">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">Is an indexer down?</p>
-              <ol class="console-calls"><li>prowlarr_indexers</li><li>prowlarr_history</li><li>prowlarr_status</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>Is an indexer down?</h3>
-              <p>Which indexers Prowlarr has disabled, until when, and when each last failed. Without testing or searching any of them.</p>
-            </div>
-          </article>
-          <article class="feature">
-            <div class="console" role="img" aria-label="The tools the assistant calls for this question">
-              <p class="console-ask">What's missing, and what's coming?</p>
-              <ol class="console-calls"><li>sonarr_missing</li><li>radarr_missing</li><li>sonarr_calendar</li><li>radarr_calendar</li><li>bazarr_wanted</li></ol>
-            </div>
-            <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>What's missing, and what's coming?</h3>
-              <p>Missing episodes and movies, what's coming up, and the subtitles Bazarr is still looking for.</p>
-            </div>
-          </article>
+          <p class="note">
+            Also: How much space do finished downloads hold that still seed? Why did this transcode
+            fail? Is an indexer down?
+          </p>
         </div>
       </section>
 
-      <section class="band band-grey" id="services" aria-labelledby="services-title">
+      <section class="band band-grey" id="new" aria-labelledby="new-title">
+        <div class="wrap">
+          <h2 id="new-title">New in 0.6.0</h2>
+          <ul class="new-list">
+            <li>Eight more apps: Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet and Lidarr.</li>
+            <li>One code follows a download from app to app.</li>
+            <li>A Home page that says what needs attention.</li>
+            <li>Friendly names for instances.</li>
+            <li>Choose the containers whose logs may be read from a list.</li>
+            <li>You decide whether names of people and devices are shown.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band" id="services" aria-labelledby="services-title">
         <div class="wrap">
           <h2 id="services-title">32 services, 114 tools</h2>
           <p class="section-lede">
             Each app gets its own read-only tools. Two more work across all of them:
             <code>stack_health</code> checks everything at once, and <code>stack_find</code> looks
-            up a title everywhere. Running a second Radarr for 4K? Add it too.
+            up a title everywhere. Running a second Radarr for 4K? Add it too. Open a group for its tools.
           </p>
           <div class="groups">
             <section class="group" aria-labelledby="g-library">
               <h3 id="g-library">Library managers</h3>
-              <dl>
-                <dt>Sonarr</dt>
-                <dd><code>sonarr_status</code> <code>sonarr_storage</code> <code>sonarr_queue</code> <code>sonarr_history</code> <code>sonarr_missing</code> <code>sonarr_calendar</code> <code>sonarr_item</code></dd>
-                <dt>Radarr</dt>
-                <dd><code>radarr_status</code> <code>radarr_storage</code> <code>radarr_queue</code> <code>radarr_history</code> <code>radarr_missing</code> <code>radarr_calendar</code> <code>radarr_item</code></dd>
-                <dt>Lidarr</dt>
-                <dd><code>lidarr_status</code> <code>lidarr_storage</code> <code>lidarr_queue</code> <code>lidarr_history</code> <code>lidarr_missing</code> <code>lidarr_calendar</code> <code>lidarr_item</code></dd>
-                <dt>Bazarr</dt>
-                <dd><code>bazarr_status</code> <code>bazarr_wanted</code> <code>bazarr_history</code></dd>
-                <dt>Recyclarr</dt>
-                <dd><code>recyclarr_last_run</code>, from its logs</dd>
-              </dl>
+              <p class="apps">Sonarr, Radarr, Lidarr, Bazarr, Recyclarr</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Sonarr</dt>
+                  <dd><code>sonarr_status</code> <code>sonarr_storage</code> <code>sonarr_queue</code> <code>sonarr_history</code> <code>sonarr_missing</code> <code>sonarr_calendar</code> <code>sonarr_item</code></dd>
+                  <dt>Radarr</dt>
+                  <dd><code>radarr_status</code> <code>radarr_storage</code> <code>radarr_queue</code> <code>radarr_history</code> <code>radarr_missing</code> <code>radarr_calendar</code> <code>radarr_item</code></dd>
+                  <dt>Lidarr</dt>
+                  <dd><code>lidarr_status</code> <code>lidarr_storage</code> <code>lidarr_queue</code> <code>lidarr_history</code> <code>lidarr_missing</code> <code>lidarr_calendar</code> <code>lidarr_item</code></dd>
+                  <dt>Bazarr</dt>
+                  <dd><code>bazarr_status</code> <code>bazarr_wanted</code> <code>bazarr_history</code></dd>
+                  <dt>Recyclarr</dt>
+                  <dd><code>recyclarr_last_run</code>, from its logs</dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-indexers">
               <h3 id="g-indexers">Indexers and grabs</h3>
-              <dl>
-                <dt>Prowlarr</dt>
-                <dd><code>prowlarr_status</code> <code>prowlarr_indexers</code> <code>prowlarr_history</code></dd>
-                <dt>autobrr</dt>
-                <dd><code>autobrr_irc</code> <code>autobrr_filters</code> <code>autobrr_releases</code></dd>
-              </dl>
+              <p class="apps">Prowlarr, autobrr</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Prowlarr</dt>
+                  <dd><code>prowlarr_status</code> <code>prowlarr_indexers</code> <code>prowlarr_history</code></dd>
+                  <dt>autobrr</dt>
+                  <dd><code>autobrr_irc</code> <code>autobrr_filters</code> <code>autobrr_releases</code></dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-download">
               <h3 id="g-download">Download</h3>
-              <dl>
-                <dt>qBittorrent</dt>
-                <dd><code>qbittorrent_transfer</code> <code>qbittorrent_torrents</code> <code>qbittorrent_categories</code></dd>
-                <dt>Deluge</dt>
-                <dd><code>deluge_transfer</code> <code>deluge_torrents</code> <code>deluge_categories</code></dd>
-                <dt>SABnzbd</dt>
-                <dd><code>sabnzbd_queue</code> <code>sabnzbd_history</code> <code>sabnzbd_transfer</code> <code>sabnzbd_status</code> <code>sabnzbd_warnings</code> <code>sabnzbd_categories</code></dd>
-                <dt>NZBGet</dt>
-                <dd><code>nzbget_queue</code> <code>nzbget_history</code> <code>nzbget_transfer</code> <code>nzbget_messages</code> <code>nzbget_categories</code></dd>
-                <dt>qbit_manage</dt>
-                <dd><code>qbitmanage_last_run</code>, from its log</dd>
-                <dt>Transmission</dt>
-                <dd><code>transmission_transfer</code> <code>transmission_torrents</code> <code>transmission_categories</code></dd>
-                <dt>FlareSolverr</dt>
-                <dd><code>flaresolverr_health</code></dd>
-                <dt>MouseHole</dt>
-                <dd><code>mousehole_status</code></dd>
-              </dl>
+              <p class="apps">qBittorrent, Deluge, SABnzbd, NZBGet, qbit_manage, Transmission, FlareSolverr, MouseHole</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>qBittorrent</dt>
+                  <dd><code>qbittorrent_transfer</code> <code>qbittorrent_torrents</code> <code>qbittorrent_categories</code></dd>
+                  <dt>Deluge</dt>
+                  <dd><code>deluge_transfer</code> <code>deluge_torrents</code> <code>deluge_categories</code></dd>
+                  <dt>SABnzbd</dt>
+                  <dd><code>sabnzbd_queue</code> <code>sabnzbd_history</code> <code>sabnzbd_transfer</code> <code>sabnzbd_status</code> <code>sabnzbd_warnings</code> <code>sabnzbd_categories</code></dd>
+                  <dt>NZBGet</dt>
+                  <dd><code>nzbget_queue</code> <code>nzbget_history</code> <code>nzbget_transfer</code> <code>nzbget_messages</code> <code>nzbget_categories</code></dd>
+                  <dt>qbit_manage</dt>
+                  <dd><code>qbitmanage_last_run</code>, from its log</dd>
+                  <dt>Transmission</dt>
+                  <dd><code>transmission_transfer</code> <code>transmission_torrents</code> <code>transmission_categories</code></dd>
+                  <dt>FlareSolverr</dt>
+                  <dd><code>flaresolverr_health</code></dd>
+                  <dt>MouseHole</dt>
+                  <dd><code>mousehole_status</code></dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-requests">
               <h3 id="g-requests">Requests and cleanup</h3>
-              <dl>
-                <dt>Seerr <span class="also">(also Overseerr and Jellyseerr)</span></dt>
-                <dd><code>seerr_requests</code> <code>seerr_request_counts</code></dd>
-                <dt>Maintainerr</dt>
-                <dd><code>maintainerr_collections</code> <code>maintainerr_pending</code></dd>
-              </dl>
+              <p class="apps">Seerr (also Overseerr and Jellyseerr), Maintainerr</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Seerr <span class="also">(also Overseerr and Jellyseerr)</span></dt>
+                  <dd><code>seerr_requests</code> <code>seerr_request_counts</code></dd>
+                  <dt>Maintainerr</dt>
+                  <dd><code>maintainerr_collections</code> <code>maintainerr_pending</code></dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-media">
               <h3 id="g-media">Media server and stats</h3>
-              <dl>
-                <dt>Plex</dt>
-                <dd><code>plex_libraries</code> <code>plex_recent</code> <code>plex_item</code> <code>plex_sessions</code> <code>plex_collections</code> <code>plex_collection</code></dd>
-                <dt>Jellyfin</dt>
-                <dd><code>jellyfin_libraries</code> <code>jellyfin_recent</code> <code>jellyfin_item</code> <code>jellyfin_collections</code> <code>jellyfin_collection</code> <code>jellyfin_sessions</code> <code>jellyfin_history</code> <code>jellyfin_tasks</code></dd>
-                <dt>Emby</dt>
-                <dd><code>emby_libraries</code> <code>emby_recent</code> <code>emby_item</code> <code>emby_collections</code> <code>emby_collection</code> <code>emby_sessions</code> <code>emby_history</code> <code>emby_tasks</code></dd>
-                <dt>Tautulli</dt>
-                <dd><code>tautulli_activity</code> <code>tautulli_history</code> <code>tautulli_libraries</code></dd>
-                <dt>Tracearr</dt>
-                <dd><code>tracearr_status</code> <code>tracearr_streams</code> <code>tracearr_history</code> <code>tracearr_watched</code> <code>tracearr_violations</code></dd>
-                <dt>Kometa</dt>
-                <dd><code>kometa_last_run</code>, from its log</dd>
-                <dt>Threadfin</dt>
-                <dd><code>threadfin_status</code></dd>
-              </dl>
+              <p class="apps">Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Plex</dt>
+                  <dd><code>plex_libraries</code> <code>plex_recent</code> <code>plex_item</code> <code>plex_sessions</code> <code>plex_collections</code> <code>plex_collection</code></dd>
+                  <dt>Jellyfin</dt>
+                  <dd><code>jellyfin_libraries</code> <code>jellyfin_recent</code> <code>jellyfin_item</code> <code>jellyfin_collections</code> <code>jellyfin_collection</code> <code>jellyfin_sessions</code> <code>jellyfin_history</code> <code>jellyfin_tasks</code></dd>
+                  <dt>Emby</dt>
+                  <dd><code>emby_libraries</code> <code>emby_recent</code> <code>emby_item</code> <code>emby_collections</code> <code>emby_collection</code> <code>emby_sessions</code> <code>emby_history</code> <code>emby_tasks</code></dd>
+                  <dt>Tautulli</dt>
+                  <dd><code>tautulli_activity</code> <code>tautulli_history</code> <code>tautulli_libraries</code></dd>
+                  <dt>Tracearr</dt>
+                  <dd><code>tracearr_status</code> <code>tracearr_streams</code> <code>tracearr_history</code> <code>tracearr_watched</code> <code>tracearr_violations</code></dd>
+                  <dt>Kometa</dt>
+                  <dd><code>kometa_last_run</code>, from its log</dd>
+                  <dt>Threadfin</dt>
+                  <dd><code>threadfin_status</code></dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-transcoding">
               <h3 id="g-transcoding">Transcoding</h3>
-              <dl>
-                <dt>Tdarr</dt>
-                <dd><code>tdarr_nodes</code> <code>tdarr_queue</code> <code>tdarr_stats</code> <code>tdarr_failed</code> <code>tdarr_job</code> <code>tdarr_missing_video</code> <code>tdarr_file</code></dd>
-              </dl>
+              <p class="apps">Tdarr</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Tdarr</dt>
+                  <dd><code>tdarr_nodes</code> <code>tdarr_queue</code> <code>tdarr_stats</code> <code>tdarr_failed</code> <code>tdarr_job</code> <code>tdarr_missing_video</code> <code>tdarr_file</code></dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-books">
               <h3 id="g-books">Books</h3>
-              <dl>
-                <dt>ReadMeABook</dt>
-                <dd><code>readmeabook_requests</code></dd>
-                <dt>Shelfmark</dt>
-                <dd><code>shelfmark_stats</code></dd>
-                <dt>Calibre-Web <span class="also">(also Calibre-Web Automated)</span></dt>
-                <dd><code>calibreweb_find</code> <code>calibreweb_recent</code> <code>calibreweb_stats</code> <code>calibreweb_ingest</code></dd>
-                <dt>OpenAudible</dt>
-                <dd><code>openaudible_status</code>, from its status file and log</dd>
-              </dl>
+              <p class="apps">ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>ReadMeABook</dt>
+                  <dd><code>readmeabook_requests</code></dd>
+                  <dt>Shelfmark</dt>
+                  <dd><code>shelfmark_stats</code></dd>
+                  <dt>Calibre-Web <span class="also">(also Calibre-Web Automated)</span></dt>
+                  <dd><code>calibreweb_find</code> <code>calibreweb_recent</code> <code>calibreweb_stats</code> <code>calibreweb_ingest</code></dd>
+                  <dt>OpenAudible</dt>
+                  <dd><code>openaudible_status</code>, from its status file and log</dd>
+                </dl>
+              </details>
             </section>
             <section class="group" aria-labelledby="g-platform">
               <h3 id="g-platform">Platform (optional)</h3>
-              <dl>
-                <dt>Docker</dt>
-                <dd><code>docker_containers</code> <code>docker_container</code> <code>docker_logs</code>, through a read-only socket proxy</dd>
-                <dt>Uptime Kuma</dt>
-                <dd><code>kuma_status</code></dd>
-                <dt>Nginx Proxy Manager</dt>
-                <dd><code>npm_status</code> <code>npm_proxy_hosts</code> <code>npm_certificates</code> <code>npm_access_lists</code></dd>
-              </dl>
+              <p class="apps">Docker, Uptime Kuma, Nginx Proxy Manager</p>
+              <details>
+                <summary>Tools</summary>
+                <dl>
+                  <dt>Docker</dt>
+                  <dd><code>docker_containers</code> <code>docker_container</code> <code>docker_logs</code>, through a read-only socket proxy</dd>
+                  <dt>Uptime Kuma</dt>
+                  <dd><code>kuma_status</code></dd>
+                  <dt>Nginx Proxy Manager</dt>
+                  <dd><code>npm_status</code> <code>npm_proxy_hosts</code> <code>npm_certificates</code> <code>npm_access_lists</code></dd>
+                </dl>
+              </details>
             </section>
           </div>
           <p class="note">
@@ -358,7 +404,7 @@
         </div>
       </section>
 
-      <section class="band" id="safety" aria-labelledby="safety-title">
+      <section class="band band-grey" id="safety" aria-labelledby="safety-title">
         <div class="wrap">
           <h2 id="safety-title">Read-only, for now</h2>
           <p class="section-lede">
@@ -381,7 +427,7 @@
             </li>
             <li>
               <h3><span class="rule-id">R4</span> No secrets in answers</h3>
-              <p>API keys, passwords, tokens, passkeys, user emails and IP addresses are stripped from every answer, error and log.</p>
+              <p>API keys, passwords, tokens and passkeys are always hidden. IP addresses, user emails and user names are hidden by default, in every answer, error and log.</p>
             </li>
             <li>
               <h3><span class="rule-id">R5</span> App text is marked untrusted</h3>
@@ -403,7 +449,7 @@
         </div>
       </section>
 
-      <section class="band band-grey" id="action" aria-labelledby="action-title">
+      <section class="band" id="action" aria-labelledby="action-title">
         <div class="wrap">
           <h2 id="action-title">Next: fixes you approve <span class="badge">Planned</span></h2>
           <p class="section-lede">
@@ -418,7 +464,7 @@
         </div>
       </section>
 
-      <section class="band" id="quickstart" aria-labelledby="quickstart-title">
+      <section class="band band-grey" id="quickstart" aria-labelledby="quickstart-title">
         <div class="wrap">
           <h2 id="quickstart-title">Quickstart</h2>
           <div class="steps">
@@ -432,7 +478,7 @@
               <p>Then this <code>compose.yaml</code>, and <code>docker compose up -d</code>:</p>
 <pre><code>services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.5
+    image: ghcr.io/dadcoachengineer/mcparr:0.6
     container_name: mcparr
     restart: unless-stopped
     ports:

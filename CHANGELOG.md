@@ -3,605 +3,157 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.6.0
 
-- **Unknown is not "no", and Enter in a search saves nothing
-  ([#569](https://github.com/dadcoachengineer/mcparr/issues/569),
-  [#570](https://github.com/dadcoachengineer/mcparr/issues/570)):** while `config.yaml` cannot be
-  read, Home and General no longer say "No token is set." or offer "Make a token": they say that
-  MCParr can't tell until the file can be read. While loading, or after a failed request, they say
-  nothing of the token. Home asks again on the status poll it already has, so a repaired file
-  shows without Refresh. The token dialog warns whenever a token is set or might be, and reads
-  the state again when the button is pressed: if another session set one meanwhile, it shows the
-  warning, puts the focus on it and sends nothing until the button is pressed again. Enter in
-  the container search no longer saves the form, and the two notes for a save that is not in
-  force now say where the reason is: on Home, under "Needs attention".
-- **Every sentence of a text stands in the structured part too
-  ([#566](https://github.com/dadcoachengineer/mcparr/issues/566)):** Claude Code gives its assistant
-  only the structured part, so the sentence of a cut answer (ask again with `offset=N` or a smaller
-  `limit`) and the other sentences a text writes beside its list (what storage figures are, how far
-  back a history read, where to continue, Tdarr's clock) were lost to it. Every tool now has
-  `notes`, a list of them, absent where there is none, and counted toward the 40,000 characters.
-- **Another app's address and key, and answers that aren't the app's
-  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560),
-  [#559](https://github.com/dadcoachengineer/mcparr/issues/559)):** an instance set up with another
-  app's address and key (Sonarr's in a Radarr instance, and the other pairs of Sonarr, Radarr,
-  Lidarr and Prowlarr, or Jellyfin's in an Emby one) is no longer `ok`: Test, `stack_health`, Home
-  and Instances say "this is Sonarr, not Radarr: check the address and the key". A missing or
-  unknown name is accepted as before. `tracearr_streams`, `flaresolverr_health`,
-  `mousehole_status`, `shelfmark_stats`, `npm_status`, `docker_container`, `autobrr_filters` with
-  an id, and `sonarr_item`, `radarr_item` and `lidarr_item` with an id now refuse an answer that
-  isn't the app's, not "0 streams" or "unknown".
-- **A failed request's error keeps the kind and the instance's name readable
-  ([#561](https://github.com/dadcoachengineer/mcparr/issues/561)):** where a login name is the
-  same as an instance's name or its kind (NZBGet's default is `nzbget`), `nzbget_queue: [REDACTED]
-  instance '[REDACTED]': unreachable` is now `nzbget_queue: nzbget instance 'nzbget': unreachable`,
-  as #517 did for results. Only what MCParr writes is kept, found by where it stands in the message
-  (the kind and the name at its start). The reason after them, which can hold an app's words, and a
-  tool name or an instance that a caller sent are masked as before. A password with the same text
-  still hides it.
-- **The masker shows no more than the redactor does, also behind a session value with a login
-  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
-  `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key
-  after it, and the last step then found no name to read: `&REST` of the key showed, where the
-  redactor hides the key whole. The check that the masker never shows what the redactor hides now
-  holds the redactor's answer with its last step, and runs where no value was found but the
-  passes fell back. 0.5.0 has it too.
-- **Home over plain http, and a new token ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)):**
-  the Copy buttons now work where the browser gives a page no clipboard (plain http): a selected
-  field and the browser's copy command, which says "Copied" only if it worked, and where neither
-  works the text is selected with a line that says how to copy it. An app that accepts the
-  connection and never answers reads "Didn't answer in time" and no longer "Can't be reached". A
-  new bearer token is in force when the dialog shows it: it was refused for up to 2 seconds, and
-  the token it replaced still worked for as long. Every save waits the same way, so a transport
-  switched off, an allowed host or an instance changed is in force when the page says it is saved,
-  and the answer says `applied: false` where it is not yet (a token made then says so, and that the
-  old one still works). A copy the browser refuses selects the text for a copy by hand.
-- **A stop waits for the answers of the calls it ended
-  ([#552](https://github.com/dadcoachengineer/mcparr/issues/552)):** on a very busy machine a
-  client could get an empty answer, because the server was let go a fixed 0.1 seconds after the
-  call ended, and the call's entry in Activity or the writing of its answer could take longer. The
-  server now goes on when each answer is written, for at most 2 seconds (3 more are for open
-  requests, within the 7 of the whole stop), and the log line says how many answers were not
-  written in time. A stop with no call running is as fast as before.
-- **Small things ([#494](https://github.com/dadcoachengineer/mcparr/issues/494)):** a count of one
-  reads "1 warning" and "1 more root folder", not "1 warnings"; the "Read the containers again"
-  button ignores clicks while it reads, so quick clicks send one request; `tdarr_file` tries the
-  next longest run of the name when the first matches too many files; `seerr_requests` says when a
-  search that read every request was still cut by its limit; `stack_health` does not send you to a
-  tool that is switched off; an instance that is switched off is called disabled in the error;
-  the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
-  is no advice to delete one.
-- **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
-  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
-  ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as
-  failed", or the reason a file was deleted), masked and cut like any text from an app. Nothing
-  else of the event's `data` is returned, since it can hold a download link with a key. The
-  queues take `series_id`, `episode_id` and `season` (Sonarr), `movie_id` (Radarr) and
-  `artist_id` and `album_id` (Lidarr), so an assistant no longer reads the whole list, up to
-  70,000 characters. The app filters by series, movie or artist itself and `total` counts the
-  rows kept; a filter it lacks is applied here, and with more than 500 rows queued the answer
-  says it may have missed some. `sonarr_item` with `episodes` gives an episode with no file its
-  queue state, error and `download` code, for one more read of that series' queue. The
-  descriptions of `sonarr_missing`, `sonarr_item` and the queues lead from one to the next.
-  A queue narrowed to one title says how many downloads the app can't match to a title, which
-  such a list never holds, or that it could not read it. If the queue of an episode list can't be
-  read, the episodes are given with a note, and several downloads of one episode give their
-  number and the one with a problem. An indexer's name in a `reason` is hidden with the other
-  tracker names, also one a text says without the " (Prowlarr)" that Prowlarr adds, and every
-  read of queue or history rows declares them in one place. `sonarr_item`, `radarr_item` and
-  `lidarr_item` say they have no play data. A health text that names an indexer shows it as the
-  app wrote it. The queues are read on with `offset` and declare the arguments that narrow
-  them, so a long one leads to every row of the first 500 once, and says where the others can be
-  reached (`series_id`, `movie_id`, `artist_id`), since a queue can change between two pages. An
-  episode list that is cut to fit names the episodes not shown that have a queued download with
-  a problem.
-  Old answers are as they were, plus these fields.
-- **Every answer fits a client
-  ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
-  more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
-  large for a client, which put it in a file that the assistant could not open. An answer is now
-  at most 40,000 characters, measured on its text block and on its structured content (Claude Code
-  takes 50,000 characters of text and 25,000 tokens; its documentation names no limit for the
-  other clients; the tokens of Chinese, Japanese or Korean text were not measured). A list is cut
-  from the end, for every tool in one place; `returned`, `truncated`, the totals and the counts in
-  the first line stay those of the whole list. The text says how many are not shown and the one
-  way the tool has to get at them: `offset`, a smaller `limit` where an app's cursor would lead
-  past the cut (Tracearr), the arguments that really narrow it, or that the rest cannot be shown.
-  A log keeps its newest lines. `stack_health` shortens each app's own warnings before it drops
-  an instance, drops one with a problem only when more have a problem than fit, names every
-  instance it does not show (`not_shown_well`, `not_shown_with_problem`), and takes `instance` and
-  `kind` to read one, and says then that the others were not checked. The lines of a log, report or feed in one answer share 24 KiB, not 160 KiB
-  or more. Nothing changes for an answer that fits.
-- **Docker: choose the containers for logs with checkboxes (#503):** on the Instances page the
-  option "Containers whose logs may be read" lists the containers by name, each with a checkbox,
-  read from Docker with the request `docker_containers` already sends (no new permission on the
-  socket proxy). A line says all containers on the host are listed, not only media services. They
-  are in three groups with their counts: Checked, Media services (containers that run an app MCParr
-  knows, found by image, Compose service and name, whole names only) and Other containers, folded
-  when there are more than ten and open when a search finds some. A stopped container is marked.
-  Nothing is checked in advance and there is no "select all". A checked container Docker no longer
-  lists stays, marked *not found*, until it is unchecked. Where the names can't be read, a name can
-  be typed. With Show advanced the JSON field stays. `config.yaml` is the same.
-- **An answer that can't be read is no longer shown as an empty list
-  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
-  in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
-  showed no rows and no error, so "nothing queued" could mean "MCParr couldn't read it". They now
-  say the answer is not in the expected shape, as `stack_health` has since #506. A row that is
-  not an object, or lacks the key every row of that app has, is left out from among good ones, and
-  the result begins with a line saying how many. A list the app sends empty is still empty.
-  `qbittorrent_transfer`, `seerr_request_counts` and `tdarr_nodes` refuse an object that lacks what
-  the app always sends. Item lookups by title, and the streamed library and torrent readers, follow
-  the same rule, and `left_out` in the structured result says how many rows were left out. A test gives every tool of every kind these answers, so a new tool is held to
-  it too.
-- **A friendly name for an instance (#468):** an optional `friendly_name` on an instance (letters of
-  any language, spaces and common signs, up to 60 characters, one line), the first field in the
-  Instances form, where a new instance's name is offered from it (`Radarr UHD` gives
-  `radarr-uhd`). Home, the Instances cards, Activity and its Instance filter show it first with the
-  app and id (`Radarr · movies-uhd`) in gray beside it, and the health messages MCParr writes give
-  it with the id in brackets. The form calls the name the Id. `stack_health` gives both, and the
-  answer that asks which instance to read lists both (a quote or backslash in the name is escaped
-  there), but a tool still takes the id only. Two instances can't share one, nor use another's
-  name, and names that look alike (full width letters, another case, extra spaces) count as the
-  same. Changing it changes nothing else. It has no `<` or `>`, and no invisible character, except
-  the joiner inside an emoji such as a family. A stored password or key can't be saved in it, in
-  any case or encoding the pages would hide: the form refuses it at the field, without repeating it
-  or saying whose it is. A `config.yaml` edited by hand shows it hidden, and the form leaves the
-  field empty with a sentence. A user name is hidden where it is part of a longer friendly name, and readable where it
-  is the whole name, like an instance's name. An older MCParr refuses a `config.yaml` that has one
-  (`docs/install.md`).
-- **One code for a person in every app
-  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
-  letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
-  and the sessions and histories of Plex, Jellyfin and Emby is the same for the same person, made from
-  their media server account id with the installation's secret, so "who asked for this, and did they
-  watch it?" can be matched. No name, email or id is added, and the code shows where names are
-  hidden. `plex_sessions` gives the server's owner none (Plex calls the owner 1), so the owner's
-  requests match Tautulli's and Tracearr's plays and not Plex's sessions. Tracearr's streams have none
-  (no user id), and its history says why when a code is null because its users could not be read. `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
-  and read Tracearr's `/users`.
-- **Say what an answer doesn't cover
-  ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)):** `stack_health` says it covers
-  reachability, version and health checks only; Recyclarr and qbit_manage say that their schedule is
-  not known; `tracearr_history` says that a search by TMDB id leaves out unmatched plays and how to
-  find them, and that it answers who played an artist.
-- **The name of a device, hidden by default
-  ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
-  TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
-  Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
-  (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
-  Jellyfin and Emby activity log has no device field, so their histories have none. It is the name the player
-  reports: what a person called the device or, if nobody did, its model or browser. The separate
-  model, id and address fields are not returned. It is hidden unless you show it, for
-  all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
-  over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
-  `[REDACTED]` over stdio. Only the `device` field is hidden: the same word in another field (a browser the app calls
-  "Chrome", a title) stays readable. An existing
-  `config.yaml` needs no change: without an entry, the name is hidden.
-- **`item_id` for the history of Jellyfin and Emby
-  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and
-  `emby_history` can be asked for one item, by the id `jellyfin_item` or `emby_item` takes. The log
-  has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
-  that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
-  where to go on.
-- **Why a download does not move, in one set of words
-  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
-  of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by
-  the five (`downloading`, `seeding`, `queued`, `waiting`, `stalled`, `paused`, `checking`,
-  `repairing`, `unpacking`, `moving`, `failed`), beside the client's own `state`. `sabnzbd_queue`
-  and `nzbget_queue` also give `not_moving_because` for the whole queue where the app states it:
-  paused, paused for a time, quota used up, no free space, a speed limit under 10 KiB/s, no news
-  server switched on, and for SABnzbd no server accepting a connection. SABnzbd asks for its news
-  servers (one more read) only when jobs wait with no speed and nothing else explains it, and
-  NZBGet reads its status once more. Empty means the app states no reason, not that the queue
-  moves. `deluge_torrents` returns Deluge's own text for a torrent in Error, or for a tracker that
-  says an error, as `error`, masked (a link with a key in it is hidden), and a path in it follows
-  the owner's setting for Deluge, as Transmission's does. Transmission is asked for `isStalled`,
-  Deluge for `message` and `tracker_status`.
-  `sabnzbd_transfer` and `sabnzbd_queue` now say why they can count differently: `queued_jobs`
-  does not count paused jobs or jobs being checked, and the queue's `total` counts every job.
-- **Instances with the same login no longer hold each other up
-  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)):** once an app has accepted a
-  login, a later call to that app does not wait for a login to another app that shares the
-  credential, since a ban belongs to one app. The acceptance is kept in memory for the credential
-  and the app's address, and ends with a rejection, a changed credential or a restart. Until it is
-  known, calls still wait their turn, so a wrong login is sent once. A call whose time runs out
-  while it waits now ends as `waited` (`waited for another instance with the same login (<name>),
-  which hasn't answered`), a new reason, and not as `timed out`. `stack_health` says the same
-  for an app it did not get to ask. An accepted app keeps its login pause and a lease for itself.
-  qBittorrent's login counts as accepted only with a session or its own word, not a proxy's page.
-- **A held user name no longer hides MCParr's own words
-  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).** NZBGet's default login is
-  `nzbget`, which hid the app's name and an instance of that name in `stack_health`, in the
-  `instance` field and in the error for an unknown instance; they now read as they are, also over
-  HTTP, while a user name in an app's own text is hidden as before. A password, key or cookie with
-  the text of an instance's name still hides it, and the instance gets a health warning.
-- **Whether anyone has played an item, on Jellyfin and Emby
-  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)):** `jellyfin_item` and
-  `emby_item` give `played_by_anyone` (yes, no, or null), `users_played`, `users_read`,
-  `users_total` and a `played_note`. The mark belongs to a user, so the tool reads the item once
-  for each user the server lists, at most 25, and names no one. It says no only if every user
-  was read and none has the mark; a user whose read was refused, who cannot see the item, or
-  whose answer has no mark counts as not read, never as not played. Emby can mark an item played
-  with a count of 0, so the mark counts, not the number. A show, season, collection or album
-  answers null with a note. The answer for a user list that cannot be read is null, and the item
-  is still returned. `jellyfin_history` and `emby_history` take `offset` and give `next_offset`,
-  to read further back in the log (a play can come twice if the log grew between two calls). `false` is about that item only: another copy of a film in another folder has its own mark. The users are read four at a time. Every tool that lists plays (`jellyfin_history`,
-  `emby_history`, `tracearr_history`, `tracearr_watched`, `tautulli_history`)
-  says in one sentence that a title missing there may still have been played. `plex_item`, `plex_recent`, `jellyfin_recent`, `emby_recent` and `stack_find` say they have no play data, the two Maintainerr lists say what they do not prove, and `radarr_item` and `sonarr_item` say they know nothing about plays. A list of the items nobody has played is not added: it would need every item's id and
-  every user's played ids, which is far more than one bounded request.
-- **Over HTTP, one held user name has one numbered marker in every app
-  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
-  read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
-  whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
-  be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
-- **A Home page (#460):** the page after signing in says whether it is working (figures, what
-  needs attention, each app with its version, answer time and state), how to connect an assistant
-  (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
-  failures, what the assistant may see, and the version. The bearer token is made there, and
-  General links to it. Making one opens a dialog that takes you to a connected assistant: the token
-  once, a choice of client (Claude Code, Codex, Open WebUI and others) with its setup and the token,
-  recommended instructions for the assistant's prompt, and a line when the first call comes in.
-  Status is part of Home, and its old address opens Home. The token dialog asks before Back, a
-  link, a reload or closing the tab ends it while the token is neither copied nor marked as saved,
-  and says so if another session makes a newer token. The setup texts quote the address for a
-  shell and for TOML, and Codex's has two blocks (the `export` line, the config file). Open WebUI's
-  steps follow its current documentation.
-  Home never says "fine" for what it does not know: an app that has not answered this run is
-  shown as checking (with its old result marked as old), and after the last try as not having
-  answered in time; the Warnings figure says "Checking" until every app and MCParr's own status
-  are in.
-- **Instances shows each app's state (#462):** cards are sorted by name (`radarr2` before
-  `radarr10`), lower, with a neutral icon, the app's proper name, its state in words and its
-  version, and a search box from 12 instances on. Home and Instances read one kept answer
-  (`GET /api/v1/states`, 60 seconds, sent only when someone asks), and a login an app rejected is
-  not sent again. What the apps say about themselves (#467) is in the same answer, read by the
-  function `stack_health` uses, and listed on Home under Needs attention, three for each app and
-  then one line for the rest. The Warnings figure counts what the apps report, errors and warnings apart, and an app that works but reports problems says how many beside Working.
-- **Polish (#463):** every page names an app as the picker does, from one list; running text is
-  limited to 80 characters; times say how long ago with the exact time on hover; empty pages say
-  what to do first; a page with unsaved changes asks before it is left; a name MCParr refuses is
-  explained in words, with the nearest allowed name offered.
-- **`stack_health` no longer calls an answer that isn't the app's `ok`
-  ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)):** Sonarr, Radarr, Prowlarr and
-  Lidarr said `ok` for any JSON, such as a list, and qBittorrent for any text, so a page of another
-  service at the address passed. The status check of every kind now needs a key the app always
-  sends (its version, or the one its tools read), or, for qBittorrent and Maintainerr, a version
-  that starts with a digit. Anything else is `error`, "the answer is not in the expected shape"
-  as the app's own tools say, and asks whether the address is right or a login page or proxy is in
-  front of the app. An entry of the health list that is not one of the app's checks is no warning
-  any more. Before, `{}` also passed for autobrr, Bazarr, Calibre-Web, Docker, Emby, FlareSolverr,
-  Jellyfin, MouseHole, ReadMeABook, SABnzbd, Seerr, Shelfmark and Tdarr.
-- **A name from one answer works in the next tool
-  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)):** `Tom & Jerry` came back as
-  `Tom &amp; Jerry`, and `stack_find`, `radarr_item` and the other tools found nothing when it was
-  handed to them. For every tool, in each argument that is free text, whole fence marks are now
-  removed and `&amp;`, `&lt;` and `&gt;` undone once, where the arguments are validated. An argument
-  with a fixed set of values is left as it came, one with a pattern only if the pattern takes both
-  forms, and lengths are checked on the result. Activity still shows the argument as the client
-  sent it. Not undone: a text cut to length keeps its `…[truncated]` marker, removed characters and
-  line breaks stay as the fence made them, and a masked word such as `[REDACTED-HOST-1]` stays. If
-  you type `&amp;` and mean those five characters, a search now looks for `&`; type `&amp;amp;`.
-  A fence is read only up to the first `<`, which the fence escapes, so a text of unclosed marks costs
-  time in proportion to its length; a value over 16,384 characters is left as it came. A whole fence is
-  removed even where the argument's pattern refuses its marks, such as a container's name, and the
-  result is then checked as if typed.
-- **A code for each download, the same in every app
-  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 1):** the queue and the
-  history of Sonarr, Radarr and Lidarr, the torrents of qBittorrent, Transmission and Deluge, and
-  the queue and history of SABnzbd and NZBGet have a `download` field: `dl-` and nine letters and
-  digits, made from the download's id (a torrent's hash in either case, SABnzbd's job id, NZBGet's
-  `drone` parameter) with a key derived from the installation's secret. The same download has the
-  same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
-  the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
-  A torrent's hash is never returned, nor is SABnzbd's job id (`sabnzbd_queue` and `sabnzbd_history` have no `id`; a job without a code is told from another of its name by its place in the list), and a title that holds an id shows the code in its place. An
-  id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
-  with only its number) gets `null` and is not hidden in a title, since a short id could match
-  another download. Without the secret, nobody can check a hash against a code, and another
-  installation gives other codes. The queue and the history also give `series_id` and `episode_id`
-  (Sonarr) and `movie_id` (Radarr). Transmission is asked for one more field, `hashString`. NZBGet
-  reads only the `drone` parameter. A search of a client's list by `download` reads the whole list
-  as a stream, so qBittorrent's `total` is the number of torrents that have the code; SABnzbd's
-  search reads 500 jobs at a time, newest first, ends with the page that holds the job, and refuses
-  one not among the first 10,000. Answers have the new fields and no other change.
-- **`stack_find` follows a title from app to app (#498):** each match gives `tmdb_id`, `tvdb_id` and
-  `imdb_id`, null where the app stores none (an Emby item may have none), and a book gives `asin`.
-  They come from Sonarr's and Radarr's libraries, Plex's `Guid` list, which its title and album
-  requests now ask for with `includeGuids=1`, Jellyfin's and Emby's `ProviderIds`, which their title
-  search now names in `fields`, ReadMeABook's stored requests and OpenAudible's library file. An id
-  that doesn't have its form (a number, `tt` and digits, ten capital letters and digits) is left
-  out. No request is added and none goes to a metadata provider. `sonarr_item` also gives
-  `tmdb_id`. An artist in Lidarr gives its `musicbrainz_id`. TMDB and TVDB number movies and shows
-  separately, so an equal number means the same title only among movies or among shows.
-- **NZBGet, read-only:** `nzbget_queue`, `nzbget_history`, `nzbget_transfer`, `nzbget_messages` and
-  `nzbget_categories`, through its JSON-RPC API with HTTP Basic authentication. Every request is one
-  `POST /jsonrpc` whose whole body is pinned, so none can reach `config`, which gives the news
-  servers' passwords to the control user. The history, which NZBGet does not page, is read as it
-  arrives and only the page is kept.
-- **Follow a title from the arrs to Tdarr by its file name
-  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 2):** `sonarr_item` with
-  `episodes` true lists the episodes of one season (the newest unless `season` is given), a page at
-  a time (`offset`, `limit`): each episode's id, number, title, air date, monitored flag, whether
-  the file is there, its file name, size and quality, and TVDB id. `radarr_item` gives the movie's
-  file name, size and quality. Only the name is returned, the last part of the stored path, never a
-  folder, and it is masked as any name. `tdarr_file` takes `file_name` in place of `file_path`: it
-  searches Tdarr's stored files by the name (one `POST /api/v2/search-db`, the size bounds pinned),
-  also finds a file whose ending a transcode changed (`.avi` to `.mkv`) and says so (`matched_by`),
-  and where several files have the name it lists them, with library and footprint id, and picks
-  none. The new request is `GET /api/v3/episode` with `includeEpisodeFile=true`, which reads stored
-  rows only (Sonarr's source is cited in `docs/services.md`). Answers without the new arguments are
-  as before, plus the new fields.
-- **Follow a title from Tracearr or Seerr to the media server
-  ([#498](https://github.com/dadcoachengineer/mcparr/issues/498), part 3):** `tracearr_history`,
-  `tracearr_streams` and `seerr_requests` give the media server's own id of the title (a Plex rating
-  key, or a Jellyfin or Emby item id), and `plex_item`, `jellyfin_item` or `emby_item` takes it as it
-  is: `plex_item` and `plex_collection` now accept a rating key as a number or as text. Tracearr's
-  tools also give `server_id`, the same as `tracearr_status`, and `tracearr_history` can be asked for
-  one item by `rating_key` and `server_id`, which finds a play Tracearr could not match to a title.
-  `seerr_requests` can be asked for one title by `tmdb_id`; Seerr cannot filter by it, so MCParr
-  searches the newest 250 requests and says how many it searched. Fields added; none removed.
-- **SABnzbd:** its queue, history, speed, pause and why, free space, quota, news servers' traffic
-  and connections, warnings and categories, read-only. SABnzbd has no key that only reads, so MCParr
-  sends only these reads with the API key in the request body, and no link, key or password of a
-  job or server is shown.
-- **A stop tells the client what it cut off
-  ([#491](https://github.com/dadcoachengineer/mcparr/issues/491),
-  [#492](https://github.com/dadcoachengineer/mcparr/issues/492),
-  [#493](https://github.com/dadcoachengineer/mcparr/issues/493)):** a tool call still running when
-  MCParr stops is ended with an error result, which Activity records with the new reason `stopped`,
-  and the log line names the tool. A request cut off before it was answered gets HTTP 503 with
-  `Connection: close`, not 500. A `mcparr --stdio` process now answers every request it read before
-  its input closed, for up to 3 seconds, where it used to drop all but the first few; what is still
-  open then is cut off, with one log line that says how many.
-- **`qbittorrent_categories` and `qbittorrent_torrents` say how far torrents are from their goal
-  (#453):** `qbittorrent_categories` keeps its names and adds, for all torrents and for each
-  category ("no category" its own entry), how many torrents there are and their size in bytes,
-  split into goal reached, not reached yet, no goal and still downloading (plus not checked, for a
-  torrent that is checking, moving or in error), and how many share files. Sizes are an upper
-  bound, and the answer says so: hard-linked and cross-seeded files count each time, and
-  snapshots or a recycle bin keep space. `qbittorrent_torrents` gives each torrent a `goal`: its
-  ratio, seeding time and inactive time limits (no limit told from not known), the share of the
-  goal reached, and the nearest limit. `past_goal` shows only torrents past their goal. A torrent
-  that qbit_manage holds at no limit has no goal in qBittorrent and counts as that. Everything
-  comes from `torrents/info`, which was already read: no request was added, and nothing changes,
-  stops or removes a torrent. `docs/services.md` has the facts read from qBittorrent's source.
-  A goal is called reached only where qBittorrent itself would act: a torrent never active (its
-  `last_activity` is its added time), a time past a year on 4.x, a ratio of -1 and an inactive
-  time with no `Date` header to measure from are left unmeasured, each with its reason. A goal is
-  only the limits set in qBittorrent, not a tracker's own rules, and reaching it may only stop the
-  torrent: the torrents past their goal are split by what qBittorrent 5.x does there. A torrent
-  with no size is counted and flagged. The `Date` is trusted only within 2 minutes of MCParr's clock (a proxy writes its own), and a mode of `Default` still gives an answer where it cannot matter. `qbittorrent_categories` reads the list as it arrives, so
-  a library over 16 MiB (about 9,000 torrents) is counted, and past 128 MiB it gives the names and
-  says the sizes were not read.
-- **Lidarr** (read-only): `lidarr_status`, `lidarr_storage`, `lidarr_queue` (downloads Lidarr
-  cannot match to an artist are listed, marked `unknown`, with `known_total` and `unknown_total`),
-  `lidarr_history` (`since`, an event and `artist_id` narrow it, read on with `offset`; at most
-  250 events a page, and none of a deleted artist or album),
-  `lidarr_missing` (read on with `offset`; `artist_id` or `name` keep one artist's albums),
-  `lidarr_calendar` and `lidarr_item`, Lidarr's own warnings in `stack_health`, and artists in
-  `stack_find`. They are named and work as Sonarr's and Radarr's do. With Lidarr that makes 30
-  apps and 103 tools.
-- **A Tracearr API key is hidden by its prefix.** A key that starts `trr_pub_` and has 20 or more
-  letters, digits, `_` or `-` after it is hidden, as is the front of one a cut text ends in. Of
-  20,000 made-up keys of 43 characters, 233 showed in part before and none now. Only that prefix
-  is read this way: other apps' keys are hidden only by the shapes above.
-- **A tracker's passkey in the path of a download link is hidden**
-  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)). In autobrr's errors, the path of
-  every link is now `[REDACTED]` (a push to qBittorrent no longer shows `/api/v2/torrents/add`). In
-  other text, such as an app's log, a run of 16 or more letters and digits in the path, query or
-  fragment of a link with `download`, `torrent`, `rss`, `dl` or `nzb` in it is hidden unless it
-  reads as words, a title or a number. The link may have no scheme, may be percent-encoded,
-  JSON-escaped or nested in another link, and may be cut. A key of mixed capitals and digits shows
-  in fewer than 1 in 2,000 cases, one of small letters alone in 4 in 100 at 16 characters. Not
-  recognized: a key under 16 characters, one written in pieces joined by a dot, `-`, `_`, `&` or
-  `%`, one made of short capitalized chunks, and a link broken over two lines. The rates for each
-  kind of key and the rest are in `docs/web-interface.md`.
-- **A login in the path of a link is hidden**
-  ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). IPTV providers put the user name
-  and password in the path of a stream link (`/live/USER/PASSWORD/12345.ts`, also `movie`, `series`
-  and `/timeshift/USER/PASSWORD/60/START/1.ts`). Both now read `[REDACTED]` in a link with a host,
-  with or without a scheme, and in a request line (`GET /live/U/P/1.ts`). What follows the number
-  never matters (`1.m3u8|Referer=http://a.example/`). In a query, a user name beside a password,
-  key, token or secret, or beside a `p` (`?u=U&p=P`), is hidden too
-  (`get.php?username=...&password=...`). Not recognized: a path with no word in front
-  (`/USER/PASSWORD/12345` looks like `/user/repo/123`) and a user name with no secret beside it.
-  Lines with no login also change when they have the shape, such as a camera's
-  `https://host/live/1/2/3.ts` and `https://host/hls/live/123/segment/45.ts`. A container that works
-  with such links, such as an M3U proxy, should stay out of the list for `docker_logs`.
-- **Deluge:** `deluge_transfer`, `deluge_torrents` and `deluge_categories`, read-only, through the Web UI's JSON-RPC (Deluge 2.0 to 2.2). The password gives an administrator's session, so only MCParr's request list keeps it to reads. MCParr asks first whether the Web UI has a daemon and never connects one.
-- **`sonarr_queue` and `radarr_queue` list downloads the app doesn't recognize
-  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)):** a download added to the client
-  by hand, or a release the app could not match to a series or movie, used to be left out, and the
-  tool said `0 of 0 queued`. Each now shows with `unknown` true and the app's own messages, and the
-  result has `known_total` and `unknown_total`, so a count says how many rows are which (a season pack
-  is a row for each episode). The tools ask the app with `includeUnknownSeriesItems=true` (Sonarr) or
-  `includeUnknownMovieItems=true` (Radarr), which only stop the app dropping those entries from its
-  in-memory queue, and read up to 500 rows in one request: the counts are of those rows, and are null
-  when more are queued.
-- **Paging and filters for the arrs' history and missing lists
-  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 4):** `sonarr_missing` and
-  `radarr_missing` take `offset` to read the next page (the result has `total`, so a client knows when
-  to stop), and `series_id` or `movie_id` and `title` to keep one series' or movie's entries (the apps
-  have no such filter on that route, so MCParr reads every page, up to 10,000 records, and filters).
-  `sonarr_history` and `radarr_history` take `offset`, `since` (an ISO date or time) and
-  `series_id` or `movie_id`: one page of the app's paged history, newest first, with older rows
-  dropped. With `since`, `total` is exact when the page held a row on or after it and reached an
-  older row or the end, and null otherwise (also for a page past every match). An app too old to filter by id (Radarr before 5.2) is named. A call without the new
-  arguments gives the answer it gave.
-- **`sonarr_storage` and `radarr_storage`: how full is the disk
-  ([#362](https://github.com/dadcoachengineer/mcparr/issues/362) item 1):** percent used, used, free
-  and size of each disk the app sees (mounts of one file system are one disk), and each root folder's state, from the app's
-  `/api/v3/diskspace` and `/api/v3/rootfolder`: no mount is added to MCParr's container. They are
-  tools of their own, and not a part of the status tools, so a status call stays a health check and
-  the root folders' listing is read only when asked for. The figures are what the app sees for its
-  folders' disk, also over a network share, and say nothing of snapshots or a recycle bin behind
-  it. Paths follow the file path setting, and each disk has a number so two can be told apart when
-  paths are hidden. Sonarr lists fixed drives only, so a network share has no size in
-  `sonarr_storage` (its root folder's free space is shown, and Radarr's tool may have the size);
-  Radarr lists network drives too. The first line gives each root folder's own free space,
-  lowest first (three at most, the rest counted), after any folder that is not accessible or
-  reports none; a disk's size and percent are added only when the disk's path and free space
-  (within 0.1 percent) both match the folder's, else its size is not known.
-  The tools count goes up by two.
-- **The Docker tools** ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)):
-  `docker_logs` leaves blank lines out, says how many, and makes up the count with older lines in
-  at most one more request (up to 2,000 lines read). New arguments: `since`, a duration such as
-  `2h` or a time with its zone, and `contains`, a plain-text search of the lines read in the text
-  as it is shown, so a hidden value can't be found, whole or in pieces. It says how many lines were
-  searched. With `since` the first line says how far back the answer looked where older lines
-  were left out. `docker_containers` shows each published port once (IPv4 and IPv6 were two
-  entries), with `scope` (`all`, `specific` or `loopback`) and no address, and adds `health`
-  (`none`, `starting`, `healthy`, `unhealthy`). The restart count stays in `docker_container`.
-- **`npm_certificates` says whether a certificate is still used
-  ([#478](https://github.com/dadcoachengineer/mcparr/issues/478)):** each one now has how many
-  proxy hosts, redirection hosts, 404 hosts and streams use it, how many of those are switched off
-  (they still use it), and `usage`: `used`, `unused` or `unknown`. `unknown` is what an older Nginx
-  Proxy Manager gives for a kind of host it can't list (redirection and 404 hosts from v2.12.3,
-  streams from v2.13.0), so a certificate is never called unused for want of an answer.
-  `only_unused` keeps the unused ones, and the answer totals the unused and the unknown. It
-  can't see a custom config that names a certificate's files. The tool asks for the host lists
-  with the certificates (one request, or up to three against an older NPM, which answers HTTP 500
-  to a list it doesn't know), reads each certificate as it arrives and keeps only the counts. The
-  account needs nothing beyond View on certificates.
-- **`npm_proxy_hosts` says whether a host's custom config holds access rules:**
-  `config_access_rules` and `location_access_rules` (custom locations have a config of their own)
-  are `rules`, `no_rules` or `unknown`. It looks for `allow`, `deny`, `auth_basic`, `auth_request`
-  and `satisfy` as nginx reads them (comments, quotes, blocks and line breaks; `allow all` and
-  `auth_basic off` are no rules) and says `unknown` for an `include`, Lua, a `return` of a 4xx or
-  of a variable, or text it can't read. A hint that rules exist, never who can reach the host. No
-  part of the config is returned.
-- **Apps that work but are not set up completely say so
-  ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)):**
-  - `threadfin_status` has `address_check`. Threadfin keeps the host of each request and writes it
-    into its stream, guide and image addresses at its next rebuild, unless its own domain setting
-    is set. `differs` means the address in its answer is not the one MCParr asked at, so the
-    setting is set or a proxy sends its own `Host` (MCParr cannot tell which). `same` means MCParr
-    cannot tell whether the setting is set, and recommends it. The address is never returned, and
-    no request is added.
-  - `threadfin_status` has `plex_channels_left`, how many more channels Plex can be given up to
-    the 480 Threadfin warns above, from the count that fits the guide source, and two findings,
-    `plex_limit_passed` and `plex_limit_close` (under 5 percent left). Both come after every
-    earlier finding, and matter only if the media server is Plex.
-  - `stack_health` has `incomplete` for an instance that works but whose tool cannot be used until
-    an option is filled in: Calibre-Web's `ingest_folder` for `calibreweb_ingest`, Docker's
-    `log_containers` for `docker_logs`. The state and the app's own warnings do not change, and a
-    tool that is switched off is not listed. `setup_gaps` gives the same list from the
-    configuration alone, with no request. Home lists each such tool last in "Needs attention", with
-    the label "Setup" and a link to the instance, and the Instances page shows it on the app's card;
-    it is no error and no warning of the app, so the Warnings figure does not count it, the app
-    stays "Working", and the first line of `stack_health` does not count it either.
-  - The install and web interface docs say that Claude Desktop took up a newly switched-on tool
-    only after a restart.
-- **MCParr stops within Docker's 10 seconds
-  ([#449](https://github.com/dadcoachengineer/mcparr/issues/449)):** a client that sent the head of
-  a request to `/mcp` and then nothing kept MCParr running after `docker stop`, until Docker
-  killed it. Now an open request is cut off 3 seconds after the signal, a request to `/mcp` whose
-  body has not arrived 30 seconds after it began is answered with 408, and a stop that is still not
-  done after 7 seconds ends the process. When a stop cuts something off, the log says so in one
-  line. The log export saves its place also for a batch a stop cut short.
-- **Tools and Masking on one page, with a drawer for each app (#461, #463):** the Tools page and
-  Settings, Masking are now one page. Each app is a drawer that closes to one row (its tools that
-  are on, and what it shows beyond the defaults) and opens to its tools and its kinds of value, with
-  a search, filters, Open all and Close all, a count of unsaved changes and a question before you
-  leave.
-  One Save writes both the `tools` and `masking` sections of `config.yaml`, or neither
-  (`PUT /api/v1/apps`; the two older routes still work). Masked and Shown are two buttons, a tool
-  that reads a file says so instead of "0 requests", and the label "own setting" is gone. `#/tools`
-  and `#/settings/masking` lead to the new page.
-- **New app: Jellyfin.** Eight read-only tools: `jellyfin_libraries`, `jellyfin_recent`,
-  `jellyfin_item`, `jellyfin_collections`, `jellyfin_collection`, `jellyfin_sessions`,
-  `jellyfin_history` and `jellyfin_tasks`, and Jellyfin joins `stack_find`. Jellyfin's API key has
-  no scope, so it acts as an administrator; MCParr's request list is what keeps every call a read.
-  `docs/services.md` says which Jellyfin versions were read (10.8 to 10.11 and 12) and what differs
-  between them.
-- **New app: Emby.** The same eight tools, named `emby_*`, and Emby joins `stack_find`. Emby's source
-  is closed, so `docs/services.md` lists what was read in its public documentation and what could
-  not be confirmed. With Jellyfin that makes 27 apps and 90 tools.
-- **`tdarr_failed` and `tdarr_job` say why a job failed (#442, #362 item 3):** a transcode with an
-  encoder that ffmpeg doesn't have gave `Transcoding error encountered. Check sections above.`,
-  and a health check of a damaged file gave `Error encountered when processing "<file>"`. Now
-  `tdarr_failed` gives the reason Tdarr keeps in the file's row (`transcodeErrorReason`,
-  `healthCheckErrorReason`; Tdarr 3.10.00 and later) when it has one and the job did not succeed
-  or get cancelled, with no request for the report. Else, and in `tdarr_job`, the error is the
-  last line of the report that names the reason: `Unknown encoder 'no_such_encoder'`, or `error
-  while decoding MB 17 16`. A line that only points elsewhere, names the file, or is one of
-  ffmpeg's or HandBrake's closing statistics (`0 frames decoded; 0 decode errors`) counts only
-  when no better line stands above it, and a clause that is a count of nothing (`0 errors`,
-  `errors=0`, `no errors`) is no error. A line gives way only when it is recognized whole, so
-  `Process exited with code 0 but failed to write output` stays a cause. A row's reason that only
-  points elsewhere gives way to a better line of the report. The reason is masked, and its paths
-  cut to a file's name, like any report line.
-  ffmpeg's `Unknown encoder`, `Unknown decoder`, `Unknown filter` and `Unrecognized option` now
-  count as naming a reason; a line that says only `failure` yields to a line above it that says
-  `error` or `failed`. `tdarr_job` also gives a `detail`: the codec's own line above the error,
-  without its address, as `[eac3] error decoding the audio block`. The tool descriptions,
-  `docs/PRD.md` and `docs/services.md` no longer say Tdarr stores no error message.
-  `tdarr_missing_video`'s summary said `0 files judged (1 now)` when the one file it looked at
-  could not be judged: it now says `0 suspects of 0 files judged in all, 1 not judged; this call
-  looked at 1 file`.
-- **`stack_health` says what an app reports about itself
-  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)):** it said `ok` for an app that
-  answered, also when Radarr, say, had a health warning. For Sonarr, Radarr, Prowlarr and Bazarr it
-  now adds how many warnings and errors the app reports, the first five shortened, and the tool
-  that shows all of them, and its first line no longer reads as if all were well. `state` still
-  means whether MCParr can read the app. Each such app gets one more request, for the results of
-  its last health checks, at the same time as its status request; the Test button sends no more
-  than before. An app whose list can't be read keeps its state, and the answer says its warnings
-  were not read and counts it as not fully checked, not as healthy. The warnings' text is masked as
-  the defaults mask it and also where the app's own setting hides more, and never shows more than
-  either. The list has 3 seconds once the status request has answered.
-- **What MCParr tells an assistant when it connects now points to the right tool:** for "is
-  everything fine?" or "why is this red?" it says to start with `stack_health` (when listed) and use
-  the tools it names, says what `stack_find` is for, what `[REDACTED]` and its numbered forms mean
-  and where a number is looked up, and that a tool that isn't listed is switched off or its app
-  isn't set up. The first 512 characters hold the read-only rule, the fence and `stack_health`.
-- **The status tools of Sonarr, Radarr, Prowlarr and Bazarr, and the last-run tools of qbit_manage,
-  Kometa and Recyclarr, are worded for the questions an assistant gets** ("is it healthy?", "why is
-  it red?", "did the nightly job run?"): descriptions only.
-- **`kuma_status` says what a down push monitor means
-  ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)):** its job either reported a
-  problem or stopped reporting, and Uptime Kuma's metrics can't tell which. The tool's description
-  says so, and so does the answer once when a push monitor is down, with a pointer to the apps' own
-  tools, which hold the cause. A group is down because a monitor in it is.
-- **Activity says why a call failed (#421):** a failed call is recorded with one word beside its
-  outcome, from a fixed list of MCParr's own (`unreachable`, `timed out`, `refused`, `not found`,
-  `unknown instance`, `not confirmed`, `bad arguments`, `too large`, `switched off`,
-  `unexpected answer`, `app error`, `unreadable`, `internal`), chosen from the kind of failure and
-  never from an app's text. It is on the Activity page and its filters, in `GET /api/v1/activity`
-  (`reason`) and in the log export (`reason`, only for a failed call). A Test from the Instances
-  page logs the same word. Release 0.6.0 adds a column to the activity table when it opens the
-  database, as 0.5.0 did, so 0.5.0 still starts on it, and rows made before have none.
-- **`docker_containers` and `docker_container` show an image's version
-  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)):** a tag of four numbers, as in
-  `emby/embyserver:4.10.3.0`, read `[REDACTED-IP]`, so the answer no longer said which version runs.
-  The tag, after the last `:` of the image's name and after its last `/`, is no longer read as an
-  address. A registry named by its address (`192.0.2.10:5000/app:1.2`) is still hidden, also with
-  a four-number tag behind it, and so are a value MCParr holds and an address in any other field. An address written as a
-  tag (`x:192.0.2.10`) can't be told from a version and is shown.
-- **Tracearr** ([#391](https://github.com/dadcoachengineer/mcparr/issues/391)): a read-only app with
-  five tools (status, streams, history, watched and violations). MCParr sends it GET requests under
-  `/api/v2/public/` only, never its v1 API, whose key can also stop a stream. A violation gives each
-  condition as the test it was (what was measured, how it was compared, the limit) and never shows
-  the address, the error text of an action or the evidence. The watched and history tools say what
-  Tracearr leaves out of their lists.
-- **Transmission:** three new tools, `transmission_transfer`, `transmission_torrents` and
-  `transmission_categories`, read-only. A torrent has the fields qBittorrent's has: all its labels
-  as the category, Transmission's own word for its state, ratio, size, times, the tracker's host
-  and, when Transmission reports one, its error. Only `session-get`, `session-stats`,
-  `torrent-get` and `free-space` are ever sent, each with its whole body fixed, and
-  `free-space` asks only for the download folder that `session-get` named in the same call.
-  No hash, magnet link or tracker URL is returned, and no folder but in a torrent's error text,
-  which the Masking page's `file_path` setting hides. A wrong user name or password is sent once
-  and never again until it changes.
-- **autobrr's errors show the release's name**
-  ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)). The error of a failed push
-  repeats the release's name, and the first part of a name with no file extension read
-  `[REDACTED-HOST]`. The name is now shown as the answer's `name` field shows it, also with spaces
-  or signs such as `+`, `&`, `'` or `[`. A value MCParr stores, a host or key beside the name, and a
-  name that is a host name from end to end (`Some.Show.WEB`) stay hidden. A host written inside a
-  longer name MCParr does not store (`Show.irc.example.net.1080p`) is shown. Over HTTP the host of a
-  link in autobrr's errors reads `[REDACTED-HOST-1]` with a number, and so does the same host
-  written bare in the same text.
+MCParr now answers questions that no single app can: who asked for a film and watched it, why a
+download isn't moving and where it is in the client, whether the whole stack is well. Eight new apps
+make it 32 apps and 114 tools, and MCParr is still read-only.
+
+**Before you upgrade, do this:**
+
+- Change the image's tag in your compose file from `0.5` to `0.6`. If you run MCParr more than once
+  on one data directory, upgrade all of them together, and reconnect every client.
+- If you may want to go back, copy the data directory while MCParr is stopped. Release 0.6.0 opens
+  the data directory of 0.5.0 and adds a `reason` column to the activity table of its database.
+  0.5.0 runs on that database afterwards, and no row was lost when the two took turns on one data
+  directory (tested with made-up data).
+
+**Good to know:**
+
+- **New tools:** for the apps you run, only `sonarr_storage` and `radarr_storage` are new, and they
+  follow the setting New tools, which is on unless you turned it off. The other 45 belong to the
+  eight new apps, and your assistant is offered them only once you add an instance of one, and, if
+  New tools is off, once you switch them on. Each app's drawer on the Tools and Masking page has
+  **All tools of this app**, to switch them together.
+- **Going back:** 0.5.0 refuses a `config.yaml` with a `friendly_name`, with an instance of one of
+  the eight new apps, or with a switch under `tools: overrides` for a new tool. Remove those first.
+  It ignores a Masking entry for device names and says so in its log. `docs/install.md` has the
+  steps.
+- **No answer is longer than 40,000 characters,** measured on its text and on its structured form. A
+  longer list is cut from the end, and the text says how many are not shown and how to read the
+  rest. A log keeps its newest lines. Before, an answer could reach 256 KB, and Claude Code saved
+  anything over 50,000 characters to a file that your assistant could not open.
+- **`notes`:** what a tool says about its own answer, such as how to read on or what a figure leaves
+  out, now also stands in the structured part, as a list of sentences. Claude Code gives its
+  assistant only that part
+  ([#566](https://github.com/dadcoachengineer/mcparr/issues/566)).
+- **Device names are hidden by default,** since they often hold a person's name. Show them on the
+  Tools and Masking page.
+- **If a client knows the field names of 0.5.0:** comparing the output of all 67 tools of 0.5.0 with
+  this release found no field removed or renamed. Fields were added, and these mean something else
+  now:
+  - `sonarr_history`, `radarr_history`, `seerr_requests`: `total` can be null.
+  - `radarr_item`: each of `items` has more fields.
+  - `tdarr_file`: it also takes `file_name`, and `found` is false where several files have the name.
+  - `tdarr_failed`, `tdarr_job`: `error` is the reason Tdarr gives.
+  - `tdarr_missing_video`: `judged_now` counts the files it looked at.
+  - `plex_item`, `plex_collection`: `rating_key` can be text.
+  - `threadfin_status`: `finding` has two more values, `plex_limit_passed` and `plex_limit_close`.
+  - `docker_logs`: blank lines are skipped, and their number is said.
+  - `docker_containers`: a published port is listed once, not for IPv4 and IPv6 each.
+  - `stack_find`: it also searches Jellyfin, Emby and Lidarr.
+  - Any result can have `left_out`, the rows MCParr could not read.
+
+**What you can ask now:**
+
+- **"Who asked for this, and did they watch it?"** `person` is one code for one person in Seerr,
+  Tracearr, Tautulli, Plex, Jellyfin and Emby
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)). It is made from the account id
+  with a secret, and adds no name. `jellyfin_item` and `emby_item` say whether anyone has played an
+  item, and answer no only when every user was read
+  ([#520](https://github.com/dadcoachengineer/mcparr/issues/520)).
+- **"Why isn't this download moving?"** Every job and torrent of SABnzbd, NZBGet, qBittorrent,
+  Transmission and Deluge has `standing` in the same words
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)). SABnzbd and NZBGet queues give
+  `not_moving_because` where the app says so, and a failed download in Sonarr, Radarr or Lidarr
+  gives the app's `reason`.
+- **"Where is this download, in the client?"** A `download` code is the same in the arrs and the
+  clients ([#498](https://github.com/dadcoachengineer/mcparr/issues/498)). `stack_find` gives the
+  TMDB, TVDB and IMDb ids of a title, `sonarr_item` lists a season's episodes with their files, and
+  `tdarr_file` finds a file by its name.
+- **"Is everything fine?"** `stack_health` says how many warnings and errors Sonarr, Radarr,
+  Prowlarr, Lidarr and Bazarr report about themselves
+  ([#450](https://github.com/dadcoachengineer/mcparr/issues/450)), lists a tool that cannot be used
+  until an option is filled in ([#479](https://github.com/dadcoachengineer/mcparr/issues/479)), and
+  takes `instance` or `kind` to read one.
+
+**New apps:** Lidarr, Jellyfin, Emby, Tracearr
+([#391](https://github.com/dadcoachengineer/mcparr/issues/391)), SABnzbd, NZBGet, Deluge and
+Transmission, all read-only. Also new: `sonarr_storage` and `radarr_storage` for how full the disks
+are ([#362](https://github.com/dadcoachengineer/mcparr/issues/362)), how far qBittorrent's torrents
+are from their goal ([#453](https://github.com/dadcoachengineer/mcparr/issues/453)), whether a
+certificate in Nginx Proxy Manager is still used
+([#478](https://github.com/dadcoachengineer/mcparr/issues/478)), and `since` and `contains` for
+`docker_logs` ([#477](https://github.com/dadcoachengineer/mcparr/issues/477)).
+
+**The web interface:**
+
+- **Home** ([#460](https://github.com/dadcoachengineer/mcparr/issues/460)) says whether MCParr is
+  working, what needs attention, and how to connect an assistant (a token dialog gives the setup for
+  Claude Code, Codex, Open WebUI and others).
+- **Instances** show each app's state and version
+  ([#462](https://github.com/dadcoachengineer/mcparr/issues/462)). An instance can have a friendly
+  name beside its id ([#468](https://github.com/dadcoachengineer/mcparr/issues/468)), and Docker's
+  containers for logs are chosen with checkboxes
+  ([#503](https://github.com/dadcoachengineer/mcparr/issues/503)).
+- **Tools and Masking** are one page with a drawer for each app
+  ([#461](https://github.com/dadcoachengineer/mcparr/issues/461)).
+- **Activity says why a call failed**, in one word
+  ([#421](https://github.com/dadcoachengineer/mcparr/issues/421)).
+- **A save is in force when the page says it is saved,** and the Copy buttons work over plain http
+  ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)).
+
+**Hidden more reliably:**
+
+- A device's name, as above.
+- A tracker's passkey of 16 or more characters in the path of a download link
+  ([#444](https://github.com/dadcoachengineer/mcparr/issues/444)), and the user name and password in
+  the path of an IPTV link ([#476](https://github.com/dadcoachengineer/mcparr/issues/476)). A
+  shorter passkey, or one of small letters alone, can still show. A path that only looks like such a
+  link, such as a camera's `/live/1/2/3.ts`, is hidden too. A Tracearr API key is hidden by its
+  prefix.
+- A user name that MCParr holds has one number in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)), and no longer hides MCParr's own
+  words, such as NZBGet's default login `nzbget`
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517),
+  [#561](https://github.com/dadcoachengineer/mcparr/issues/561)).
+- A key written after a login in one line could show its second half
+  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)). It is hidden now, and 0.5.0 shows
+  it.
+- The user name and password of a link could show when the link's host was an address, or the whole
+  link was encoded ([#527](https://github.com/dadcoachengineer/mcparr/issues/527)). They are hidden
+  now, and 0.5.0 shows them.
+- Shown correctly now: an image tag of four numbers
+  ([#410](https://github.com/dadcoachengineer/mcparr/issues/410)) and the name of a release in
+  autobrr's errors ([#443](https://github.com/dadcoachengineer/mcparr/issues/443)).
+
+**Fixed:**
+
+- `stack_health` called any answer `ok`, also a page of another service. Now the answer must be the
+  app's ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)).
+- An instance that points at another app, with that app's address and key, was `ok`, so
+  `radarr_missing` could list episodes as movies. Test, `stack_health`, Home and Instances now say
+  "this is Sonarr, not Radarr"
+  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560)). Emby gives no name of its own, so
+  a Jellyfin instance that points at an Emby server is not noticed.
+- An answer that could not be read showed as an empty list in many tools, so "nothing queued" could
+  mean "could not read". It now says the answer is not in the expected shape
+  ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)).
+- A name copied from one answer, such as `Tom & Jerry`, is found by the next tool. Before, the
+  answer had escaped it, and the tool found nothing
+  ([#505](https://github.com/dadcoachengineer/mcparr/issues/505)).
+- Downloads that Sonarr or Radarr cannot match are in their queue
+  ([#411](https://github.com/dadcoachengineer/mcparr/issues/411)).
+- Instances with the same login no longer wait for each other once the app has accepted it
+  ([#515](https://github.com/dadcoachengineer/mcparr/issues/515)).
+- A stop ends within Docker's 10 seconds, tells a client what it cut off, and waits for the answers
+  of the calls it ended ([#449](https://github.com/dadcoachengineer/mcparr/issues/449),
+  [#491](https://github.com/dadcoachengineer/mcparr/issues/491),
+  [#552](https://github.com/dadcoachengineer/mcparr/issues/552)).
+- `tdarr_failed` and `tdarr_job` give the reason a job failed
+  ([#442](https://github.com/dadcoachengineer/mcparr/issues/442)), `kuma_status` says what a down
+  push monitor means ([#452](https://github.com/dadcoachengineer/mcparr/issues/452)), and several
+  tools say what they do not cover ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)).
 
 ## 0.5.0
 

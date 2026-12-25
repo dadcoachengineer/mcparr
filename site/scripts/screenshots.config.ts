@@ -9,6 +9,10 @@ import { defineConfig } from "@playwright/test";
 // (9819), so it can run beside the end-to-end tests. See site/README.md for how to run it.
 const PORT = 9819;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
+// The browser reaches the page by a name, as in a home, so the pictures show an address like a real
+// one. Chromium maps the name to 127.0.0.1; the server allows both.
+const NAME = "mcparr.example";
+const NAMED = `http://${NAME}:${PORT}`;
 if (process.env["MCPARR_SHOTS_DIR"] === undefined) {
   const dir = mkdtempSync(join(tmpdir(), "mcparr-shots-"));
   writeFileSync(
@@ -17,8 +21,8 @@ if (process.env["MCPARR_SHOTS_DIR"] === undefined) {
       "server:",
       "  bind: 127.0.0.1",
       `  port: ${PORT}`,
-      "  allowed_hosts: [127.0.0.1]",
-      `  allowed_origins: ["${ORIGIN}"]`,
+      `  allowed_hosts: [127.0.0.1, ${NAME}]`,
+      `  allowed_origins: ["${ORIGIN}", "${NAMED}"]`,
       "",
     ].join("\n"),
   );
@@ -36,7 +40,8 @@ export default defineConfig({
   outputDir: "../../ui/test-results/screenshots",
   globalTeardown: "./screenshots.teardown.ts",
   use: {
-    baseURL: `${ORIGIN}/`,
+    baseURL: `${NAMED}/`,
+    launchOptions: { args: [`--host-resolver-rules=MAP ${NAME} 127.0.0.1`] },
     browserName: "chromium",
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
