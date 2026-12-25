@@ -482,6 +482,7 @@ one.
 
 **Numbers and Lookup.** When your assistant connects over HTTP, the placeholders have numbers:
 `[REDACTED-IP-1]` is the same address in the answers of every app, and `[REDACTED-IP-2]` is another.
+A user name that MCParr holds has one number in every app too (`[REDACTED-USER-1]`), so the same user name in two apps' results reads the same.
 A device's name ("Living Room TV", in the sessions and histories of Plex, Jellyfin, Emby, Tautulli and
 Tracearr) is masked at first, since it often holds a person's name, and reads `[REDACTED-DEVICE-1]`,
 so two plays on one device can be told from plays on two. The Device names setting shows it.
