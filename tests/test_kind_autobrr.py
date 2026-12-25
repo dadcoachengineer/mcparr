@@ -424,7 +424,8 @@ async def test_releases_show_outcomes_and_never_urls_or_ids() -> None:
         "push_status": "PUSH_REJECTED",
     }
     data = output.model_dump()
-    assert (data["total"], data["returned"], data["truncated"]) == (120, 1, True)
+    # autobrr's count (120) counts pushes with a push status: the short page is the whole list.
+    assert (data["total"], data["returned"], data["truncated"]) == (1, 1, False)
     [release] = data["items"]
     assert (
         release["name"] == "<<untrusted:autobrr.release.name>>Example.Show.S02E05.1080p.WEB-DL<</>>"

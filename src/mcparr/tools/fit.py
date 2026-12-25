@@ -115,16 +115,15 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     if original.newest_last:
         said = said.replace(f"{left} more older", f"{left} older")
     arguments_type = type(arguments)
-    resume = getattr(shorter, "next_offset", None)
     if arguments_type.pages_by == "offset":
-        if isinstance(resume, int):
+        resume = shorter.resume_offset(arguments)
+        if resume is not None:
             return f"{said} Ask with offset={resume} to read on."
-        if "next_offset" in type(shorter).model_fields:
+        unknown = "next_offset" in type(shorter).model_fields and shorter.next_offset is None  # type: ignore[attr-defined]
+        if unknown:
             # The cut did not know the place: a smaller page leads on right.
             again = f"Ask again with the same arguments and limit={kept}"
             return f"{said} {again}: the answer then says where to read on."
-        start = getattr(arguments, "offset", 0)
-        return f"{said} Ask with offset={start + kept} to read on."
     if arguments_type.pages_by == "cursor":
         # What the app gave was for the whole page: a shorter page has its own.
         again = f"Ask again with the same arguments and limit={kept}"
@@ -133,6 +132,32 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
         names = ", ".join(f"`{name}`" for name in unused)
         return f"{said} To get at them, narrow the question with {names}."
     return f"{said} The rest cannot be shown here."
+
+
+def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
+    """How to get the next page of an answer that the caller's own ``limit`` ended, said once for
+    every tool that reads on (#580): ``offset=N`` for the tools that page by offset, the
+    ``next_cursor`` for those that page by cursor.
+
+    It words what :meth:`ToolOutput.resume_offset` says, so a page cut for size
+    (:func:`cut_note`) and a page ended by ``limit`` cannot disagree, and it is None where that
+    is: the last page, a page past the end, a rest that ``offset`` cannot reach. No sentence of a
+    tool names an offset of its own, so none is said twice.
+    """
+    pages_by = type(arguments).pages_by
+    if pages_by == "cursor":
+        if not getattr(output, "next_cursor", None):
+            return None
+        sentence = "Pass its next_cursor as cursor to read on"
+        full = getattr(output, "returned", 0) >= getattr(arguments, "limit", 1)
+        return f"{sentence}; the next page may be empty." if full else f"{sentence}."
+    if pages_by != "offset":
+        return None
+    resume = output.resume_offset(arguments)
+    if resume is None:
+        return None
+    sentence = f"Ask with offset={resume} to read on"
+    return f"{sentence}; the next page may be empty." if output.read_on_unsure() else f"{sentence}."
 
 
 def fit(

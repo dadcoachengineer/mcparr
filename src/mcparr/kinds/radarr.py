@@ -49,6 +49,7 @@ from mcparr.kinds.servarr import (
     PLAYS_ELSEWHERE,
     REASON_DESCRIPTION,
     OffsetInput,
+    ReadQueue,
     SinceInput,
     Status,
     Storage,
@@ -201,7 +202,7 @@ class QueueItem(ToolItem):
     messages: list[str]
 
 
-class Queue(Paged):
+class Queue(ReadQueue):
     items_field = "items"
 
     known_total: int | None
@@ -302,6 +303,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         returned=len(projected),
         truncated=total > arguments.offset + len(projected) or partial,
         offset=arguments.offset,
+        read_rows=len(items) if partial or read_total > read_count else None,
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,

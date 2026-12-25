@@ -144,7 +144,15 @@ from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.fence import one_line, strip_invisible
 from mcparr.safety.urls import url_literals
-from mcparr.tools.registry import Refused, ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    Refused,
+    ToolContext,
+    ToolError,
+    ToolInput,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "npm"
 # The threads that declare and mask a call's names (#352): two, apart from every other service's.
@@ -449,6 +457,9 @@ class NpmPaged(Paged):
     unread: int = Field(
         description="Rows NPM has beyond the first 2,000, which were not read; 0 if all were"
     )
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        return self.total - self.unread
 
 
 def _unread(rows: list[Any]) -> int:
@@ -799,6 +810,11 @@ class Certificates(NpmPaged):
     items_field = "certificates"
 
     certificates: list[Certificate] = Field(description="The soonest to expire first")
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        # Only the unused ones are counted then, and all of them were read.
+        return None if getattr(arguments, "only_unused", False) else super().reach(arguments)
+
     unused: int = Field(
         description="How many of the certificates read are unused, whether returned or not"
     )

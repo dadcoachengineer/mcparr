@@ -414,7 +414,7 @@ async def test_since_asks_for_the_most_at_once_and_cuts_to_lines_and_says_so() -
         .split("\n")[1]
         .endswith(
             f"(looked back to 2026-12-24 {output.looked_back_to[11:16]} only, "  # type: ignore[index]
-            "50 older lines cut, ask with offset=50 to read on)"
+            "50 older lines cut)"
         )
     )
 
@@ -458,7 +458,8 @@ async def test_contains_with_older_lines_unread_says_how_far_back_it_looked() ->
     assert engine.tails == ["50"]
     assert output.reach_limited
     assert output.looked_back_to == stamp(250)
-    assert "looked back to 2026-12-24 10:10 only, ask with offset=50 to read on" in output.text()
+    assert "looked back to 2026-12-24 10:10 only" in output.text()
+    assert "offset=" not in output.text()  # the sentence that names it is the shared one
     assert output.next_offset == 50
 
 

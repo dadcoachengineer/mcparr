@@ -132,6 +132,49 @@ class ToolOutput(BaseModel):
         "when there is none.",
     )
 
+    def reach(self, arguments: ToolInput) -> int | None:
+        """How many rows of its list ``offset`` can get at, counted from the first, where that is
+        fewer than the list holds (rows the tool does not read, a cap of the app); None where the
+        whole list can be reached by it."""
+        return None
+
+    def resume_offset(self, arguments: ToolInput) -> int | None:
+        """The ``offset`` that holds the next row that offset can get at, after this page, or None
+        where there is none: the last page, a page past the end, a page that returned nothing, and
+        a list whose rest is out of reach (:meth:`reach`) or past the largest ``offset`` the tool
+        takes. Never the offset the call was made with. The one answer that a page ended by
+        ``limit`` and a page cut for size both give."""
+        fields = type(self).model_fields
+        start = getattr(arguments, "offset", 0)
+        start = start if isinstance(start, int) else 0
+        following: int | None
+        if "next_offset" in fields:
+            found = getattr(self, "next_offset", None)
+            following = found if isinstance(found, int) else None
+        else:
+            shown = getattr(self, "returned", None)
+            if getattr(self, "truncated", False) is not True:
+                return None
+            if not isinstance(shown, int) or shown <= 0:
+                return None
+            following = start + shown
+            reach = self.reach(arguments)
+            if reach is not None and following >= reach:
+                return None
+        if following is None or following <= start:
+            return None
+        offset_field = type(arguments).model_fields.get("offset")
+        for rule in offset_field.metadata if offset_field is not None else ():
+            top = getattr(rule, "le", None)
+            if isinstance(top, int) and following > top:
+                return None
+        return following
+
+    def read_on_unsure(self) -> bool:
+        """True where the tool cannot tell, from its page, that more follows it (its ``total`` is
+        null): the sentence that says how to read on then adds that the next page may be empty."""
+        return getattr(self, "total", 0) is None and getattr(self, "truncated", False) is True
+
     def own_notes(self) -> list[str]:
         """The sentences of MCParr's own that this result's text writes beside its list, and its
         ``notes`` holds too (#566): the text shows them from here, so they are said once. Only

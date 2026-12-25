@@ -1,0 +1,551 @@
+"""Every tool that reads on, read to its end by its own words alone (#580).
+
+For each of the tools that page by ``offset`` or by a cursor there is a made-up list, a small page,
+and a walk that goes only where the answer's hint says (:func:`mcparr.tools.fit.read_on_note`, as
+the server words it). The walk has a hard bound on its steps, so a hint that leads nowhere fails
+the test instead of looping. What it requires:
+
+* it ends, with no row twice and each row the tool can reach once;
+* the last page and a page past the end name no next page;
+* for a list longer than the tool reads (queues, NPM, a log), it ends at what the tool reaches,
+  and the last page says how to get at the rest where there is a way.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
+from fake_transmission import FakeTransmission
+from fake_transmission import torrent as transmission_torrent
+from kind_harness import call
+from sabnzbd_fixtures import FakeSab, hist, slot
+from test_answers_that_fit import specs
+from test_kind_docker import ALLOWED, LIST, summary
+from test_kind_emby import answers as emby_answers
+from test_kind_emby import stop as emby_stop
+from test_kind_jellyfin import answers as jellyfin_answers
+from test_kind_jellyfin import stop as jellyfin_stop
+from test_kind_kuma import METRICS
+from test_kind_lidarr import ALBUM as LIDARR_ALBUM
+from test_kind_lidarr import HISTORY as LIDARR_HISTORY
+from test_kind_lidarr import QUEUE as LIDARR_QUEUE
+from test_kind_npm import ACCESS_LISTS as ACCESS
+from test_kind_npm import CERTS, CREDENTIALS, HOSTS, LISTS, answers, host
+from test_kind_nzbget import entry as nzbget_entry
+from test_kind_nzbget import group as nzbget_group
+from test_kind_nzbget import run as nzbget_run
+from test_kind_prowlarr import INDEXERS, STATUS
+from test_kind_radarr import HISTORY as RADARR_HISTORY
+from test_kind_radarr import MOVIE
+from test_kind_radarr import QUEUE as RADARR_QUEUE
+from test_kind_sonarr import EPISODE
+from test_kind_sonarr import HISTORY as SONARR_HISTORY
+from test_kind_sonarr import QUEUE as SONARR_QUEUE
+from test_kind_tracearr import API as TRACEARR_API
+from test_kind_tracearr import HISTORY as TRACEARR_HISTORY
+from test_kind_tracearr import VIOLATION, WATCHED
+from test_read_on import (
+    autobrr_answers,
+    kuma_body,
+    logs,
+    qbit_answers,
+    tautulli_answers,
+    torrent,
+)
+
+from mcparr.kinds.autobrr import AUTOBRR
+from mcparr.kinds.deluge import DELUGE
+from mcparr.kinds.docker import DOCKER
+from mcparr.kinds.emby import EMBY
+from mcparr.kinds.jellyfin import JELLYFIN
+from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.lidarr import LIDARR
+from mcparr.kinds.npm import NPM
+from mcparr.kinds.prowlarr import PROWLARR
+from mcparr.kinds.qbittorrent import QBITTORRENT
+from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.sabnzbd import SABNZBD
+from mcparr.kinds.sonarr import SONARR
+from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.kinds.tracearr import TRACEARR
+from mcparr.kinds.transmission import TRANSMISSION
+from mcparr.tools.fit import read_on_note
+from mcparr.tools.registry import ToolOutput
+
+pytestmark = pytest.mark.anyio
+
+PAGE = 3  # a small page, so that every list takes many
+FIFTH = 5  # a row's number is four digits in its token, ``Zq0005``
+
+Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]
+
+
+def token(n: int) -> str:
+    return f"Zq{n:04d}"
+
+
+def keys_in(output: ToolOutput, pattern: str = r"Zq(\d{4})") -> list[int]:
+    """The numbers of the rows of a page, found in its list as JSON, in order."""
+    found = output.items_field or output.cut_field
+    assert found is not None
+    shown = output.model_dump(mode="json")[found]
+    return [int(m) for row in shown for m in re.findall(pattern, json.dumps(row))[:1]]
+
+
+@dataclass(frozen=True)
+class Case:
+    tool: str
+    run: Run
+    pattern: str = r"Zq(\d{4})"
+    count: int = 10  # not a multiple of the page, so the last page is a short one
+    reach: Callable[[int], int] = lambda count: count
+    long: int | None = None  # a list longer than the tool reads, and what is said of the rest
+    rest: str | None = None
+    cursor: bool = False
+    # The numbers of the rows that can be got at, where they are not the first ``reach``.
+    wanted: Callable[[int], list[int]] | None = None
+    # The numbers of the rows of a page, where the pattern cannot find them.
+    keys: Callable[[ToolOutput], list[int]] | None = None
+    # The argument that sets the size of a page, and what a call needs besides.
+    size: str = "limit"
+    fixed: tuple[tuple[str, str], ...] = ()
+
+
+# --- the servarr apps ---------------------------------------------------------------------------
+
+
+def paged(rows: list[dict[str, Any]], total: int | None = None) -> Callable[..., httpx.Response]:
+    def serve(request: httpx.Request) -> httpx.Response:
+        page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+        body = {
+            "totalRecords": len(rows) if total is None else total,
+            "records": rows[(page - 1) * size : page * size],
+        }
+        return httpx.Response(200, json=body)
+
+    return serve
+
+
+def queue_case(kind: Any, tool: str, path: str, template: dict[str, Any], rest: str) -> Case:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [{**template, "id": n, "title": token(n)} for n in range(count)]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            size = int(request.url.params["pageSize"])
+            return httpx.Response(200, json={"totalRecords": count, "records": rows[:size]})
+
+        output, _ = await call(kind, tool, {path: serve}, arguments)
+        return output
+
+    return Case(tool, run, long=800, reach=lambda count: min(count, 500), rest=rest)
+
+
+def missing_case(kind: Any, tool: str, path: str, template: dict[str, Any]) -> Case:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [{**template, "id": n, "title": token(n)} for n in range(count)]
+        output, _ = await call(kind, tool, {path: paged(rows)}, arguments)
+        return output
+
+    return Case(tool, run)
+
+
+def history_case(kind: Any, tool: str, path: str, template: dict[str, Any]) -> Case:
+    base = datetime(2026, 12, 20, tzinfo=UTC)
+
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [
+            {
+                **template,
+                "id": n,
+                "sourceTitle": token(n),
+                "date": (base - timedelta(minutes=n)).isoformat().replace("+00:00", "Z"),
+            }
+            for n in range(count)
+        ]
+        output, _ = await call(kind, tool, {path: paged(rows)}, arguments)
+        return output
+
+    return Case(tool, run)
+
+
+SONARR_ROW = SONARR_QUEUE["records"][0]
+CASES: list[Case] = [
+    queue_case(SONARR, "sonarr_queue", "/api/v3/queue", SONARR_ROW, "series_id"),
+    queue_case(RADARR, "radarr_queue", "/api/v3/queue", RADARR_QUEUE["records"][0], "movie_id"),
+    queue_case(LIDARR, "lidarr_queue", "/api/v1/queue", LIDARR_QUEUE["records"][0], "artist_id"),
+    missing_case(SONARR, "sonarr_missing", "/api/v3/wanted/missing", EPISODE),
+    missing_case(RADARR, "radarr_missing", "/api/v3/wanted/missing", MOVIE),
+    missing_case(LIDARR, "lidarr_missing", "/api/v1/wanted/missing", LIDARR_ALBUM),
+    history_case(SONARR, "sonarr_history", "/api/v3/history", SONARR_HISTORY["records"][0]),
+    history_case(RADARR, "radarr_history", "/api/v3/history", RADARR_HISTORY["records"][0]),
+    history_case(LIDARR, "lidarr_history", "/api/v1/history", LIDARR_HISTORY["records"][0]),
+]
+
+
+# --- the apps that give a whole list or their own pages -----------------------------------------
+
+
+def _case(tool: str, pattern: str, run: Run, **more: Any) -> Case:  # a short way to write one
+    return Case(tool, run, pattern=pattern, **more)
+
+
+async def prowlarr_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [{**INDEXERS[0], "id": n + 1, "name": token(n)} for n in range(count)]
+    answered = {"/api/v1/indexer": rows, "/api/v1/indexerstatus": STATUS}
+    output, _ = await call(PROWLARR, "prowlarr_indexers", answered, arguments)
+    return output
+
+
+async def autobrr_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    output, _ = await call(AUTOBRR, "autobrr_releases", autobrr_answers(count), arguments)
+    return output
+
+
+async def qbittorrent_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [torrent(n) for n in range(count)]
+    output, _ = await call(QBITTORRENT, "qbittorrent_torrents", qbit_answers(rows), arguments)
+    return output
+
+
+async def tautulli_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    output, _ = await call(TAUTULLI, "tautulli_history", tautulli_answers(count), arguments)
+    return output
+
+
+async def kuma_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    output, _ = await call(KUMA, "kuma_status", {METRICS: kuma_body(count)}, arguments)
+    return output
+
+
+async def containers_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [summary(f"container-{n:04d}", "running") for n in range(count)]
+    output, _ = await call(DOCKER, "docker_containers", {LIST: rows}, arguments, options=ALLOWED)
+    return output
+
+
+async def logs_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    output, _ = await logs([f"{token(n)} line" for n in range(count)], arguments)
+    return output
+
+
+def npm_case(tool: str, route: str, row: Callable[[int], dict[str, Any]], rest: str) -> Case:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [row(n) for n in range(count)]
+        output, _ = await call(
+            NPM, tool, answers(**{route: rows}), arguments, credentials=CREDENTIALS
+        )
+        return output
+
+    return Case(tool, run, long=2_300, reach=lambda count: min(count, 2_000), rest=rest)
+
+
+CASES += [
+    _case("prowlarr_indexers", r"Zq(\d{4})", prowlarr_run),
+    _case("autobrr_releases", r"S02E(\d{4})", autobrr_run),
+    _case("qbittorrent_torrents", r"S01E(\d{4})", qbittorrent_run),
+    _case("tautulli_history", r"Example Film (\d{4})", tautulli_run),
+    _case("kuma_status", r"Monitor (\d{4})", kuma_run),
+    _case("docker_containers", r"container-(\d{4})", containers_run),
+    Case(
+        "docker_logs",
+        logs_run,
+        count=60,
+        size="lines",
+        fixed=(("container", "web"),),
+        long=2_500,
+        reach=lambda count: min(count, 2_000),
+        rest="may exist",
+        wanted=lambda count: list(range(count - min(count, 2_000), count)),
+    ),
+    npm_case(
+        "npm_proxy_hosts", HOSTS, lambda n: host(n + 1, [f"{token(n)}.example.com"]), "NPM has"
+    ),
+    npm_case(
+        "npm_certificates",
+        CERTS,
+        lambda n: {
+            **__import__("test_kind_npm").CERTIFICATES[0],
+            "id": n + 1,
+            "nice_name": token(n),
+        },
+        "NPM has",
+    ),
+    npm_case(
+        "npm_access_lists", LISTS, lambda n: {**ACCESS[0], "id": n + 1, "name": token(n)}, "NPM has"
+    ),
+]
+
+
+async def deluge_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    items = [deluge_torrent(token(n), time_added=1_765_000_000 - n) for n in range(count)]
+    server = Deluge({f"{n:040x}": item for n, item in enumerate(items, 1)})
+    output, _ = await call(DELUGE, "deluge_torrents", {"/json": server}, arguments)
+    return output
+
+
+async def transmission_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    net = FakeTransmission(
+        [transmission_torrent(n, name=token(n), addedDate=1_765_000_000 - n) for n in range(count)]
+    )
+    output, _ = await call(
+        TRANSMISSION, "transmission_torrents", {"/transmission/rpc": net}, arguments
+    )
+    return output
+
+
+def activity(
+    kind: str, make: Callable[..., dict[str, Any]], path: str, start: str, size: str
+) -> Run:
+    """The activity log of a media server, newest first, served by ``start`` and ``size``."""
+    base = datetime(2025, 12, 16, tzinfo=UTC)
+
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        entries = [
+            make((base - timedelta(minutes=n)).isoformat().replace("+00:00", "Z"))
+            for n in range(count)
+        ]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            at, many = int(request.url.params[start]), int(request.url.params[size])
+            page = entries[at : at + many]
+            return httpx.Response(200, json={"Items": page, "TotalRecordCount": len(entries)})
+
+        if kind == "jellyfin":
+            served = jellyfin_answers(**{path: serve})
+            output, _ = await call(JELLYFIN, "jellyfin_history", served, arguments)
+        else:
+            served = emby_answers(**{path: serve})
+            output, _ = await call(EMBY, "emby_history", served, arguments)
+        return output
+
+    return run
+
+
+def minute(output: ToolOutput) -> list[int]:
+    """The rows of a media server's log by the minute of their date, which counts them."""
+    found = output.model_dump(mode="json")["items"]
+    return [(datetime(2025, 12, 16, tzinfo=UTC) - _when(r["date"])).seconds // 60 for r in found]
+
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+async def nzbget_queue_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    groups = [nzbget_group(n + 1, token(n)) for n in range(count)]
+    output: ToolOutput = await nzbget_run("nzbget_queue", arguments, results={"listgroups": groups})
+    return output
+
+
+async def nzbget_history_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    done = [
+        nzbget_entry(n + 1, token(n), "SUCCESS/ALL", 1_766_000_000 - n * 60) for n in range(count)
+    ]
+    output: ToolOutput = await nzbget_run("nzbget_history", arguments, results={"history": done})
+    return output
+
+
+async def sabnzbd_queue_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    fake = FakeSab(queue=[slot(n, filename=token(n)) for n in range(count)])
+    output, _ = await call(SABNZBD, "sabnzbd_queue", {"/api": fake}, arguments)
+    return output
+
+
+async def sabnzbd_history_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    fake = FakeSab(history=[hist(n, name=token(n)) for n in range(count)])
+    output, _ = await call(SABNZBD, "sabnzbd_history", {"/api": fake}, arguments)
+    return output
+
+
+def tracearr(tool: str, route: str, row: Callable[[int], dict[str, Any]]) -> Case:
+    """A cursor list as Tracearr serves it: a cursor whenever the page was full, so that the next
+    page can be empty."""
+
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [row(n) for n in range(count)]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            given = request.url.params.get("cursor")
+            at = int(given[1:]) if given else 0
+            size = int(request.url.params.get("pageSize", "25"))
+            page = rows[at : at + size]
+            more = f"p{at + size}" if len(page) == size else None
+            return httpx.Response(200, json={"data": page, "meta": {"nextCursor": more}})
+
+        output, _ = await call(TRACEARR, tool, {f"{TRACEARR_API}{route}": serve}, arguments)
+        return output
+
+    return Case(tool, run, cursor=True)
+
+
+CASES += [
+    _case("deluge_torrents", r"Zq(\d{4})", deluge_run),
+    _case("transmission_torrents", r"Zq(\d{4})", transmission_run),
+    _case(
+        "jellyfin_history",
+        r"",
+        activity("jellyfin", jellyfin_stop, "/System/ActivityLog/Entries", "startIndex", "limit"),
+        keys=lambda output: minute(output),
+    ),
+    _case(
+        "emby_history",
+        r"",
+        activity("emby", emby_stop, "/emby/System/ActivityLog/Entries", "StartIndex", "Limit"),
+        keys=lambda output: minute(output),
+    ),
+    _case("nzbget_queue", r"Zq(\d{4})", nzbget_queue_run),
+    _case("nzbget_history", r"Zq(\d{4})", nzbget_history_run),
+    _case("sabnzbd_queue", r"Zq(\d{4})", sabnzbd_queue_run),
+    _case("sabnzbd_history", r"Zq(\d{4})", sabnzbd_history_run),
+    tracearr(
+        "tracearr_history",
+        "/history",
+        lambda n: {
+            **TRACEARR_HISTORY["data"][0],
+            "id": f"{n:032x}",
+            "media_title": token(n),
+            "show_title": None,
+        },
+    ),
+    tracearr(
+        "tracearr_watched",
+        "/watched-media",
+        lambda n: {**WATCHED["data"][0], "media_id": f"{n:032x}", "title": token(n)},
+    ),
+    tracearr(
+        "tracearr_violations",
+        "/violations",
+        lambda n: {**VIOLATION, "id": f"{n:032x}", "rule": {"id": "r", "name": token(n)}},
+    ),
+]
+
+
+# --- the walk -----------------------------------------------------------------------------------
+
+
+def numbers(case: Case, output: ToolOutput) -> list[int]:
+    return case.keys(output) if case.keys is not None else keys_in(output, case.pattern)
+
+
+def expected(case: Case, count: int) -> list[int]:
+    return case.wanted(count) if case.wanted is not None else list(range(case.reach(count)))
+
+
+async def walk(case: Case, count: int, page: int = PAGE) -> tuple[list[int], int, ToolOutput]:
+    """The rows read by following the hint alone, the number of steps, and the last answer. The
+    bound on the steps is the pages the list takes, and a few more: a hint that leads nowhere
+    fails here instead of looping."""
+    spec = specs()[case.tool]
+    seen: list[int] = []
+    promised = False  # the last hint did not say the next page may be empty
+    arguments: dict[str, Any] = {case.size: page}
+    bound = count // page + 6
+    for step in range(1, bound + 1):
+        output = await case.run(count, dict(arguments))
+        seen.extend(numbers(case, output))
+        # The sentence that names an offset is the hint alone: no sentence of the tool names one.
+        assert not any("offset" in said for said in output.own_notes()), case.tool
+        if promised:
+            assert numbers(case, output), f"{case.tool}: the hint led to a page with no row"
+        model = spec.input_model.model_validate_json(json.dumps({**arguments, **dict(case.fixed)}))
+        hint = read_on_note(output, model)
+        if hint is None:
+            return seen, step, output
+        promised = "may be empty" not in hint
+        if case.cursor:
+            cursor = getattr(output, "next_cursor", None)
+            assert cursor, f"{case.tool}: a hint with no cursor to go with it"
+            assert cursor != arguments.get("cursor"), f"{case.tool}: the same cursor again"
+            arguments["cursor"] = cursor
+            continue
+        found = re.fullmatch(
+            r"Ask with offset=(\d+) to read on(?:; the next page may be empty)?\.", hint
+        )
+        assert found, f"{case.tool}: {hint}"
+        following = int(found[1])
+        assert following > arguments.get("offset", 0), f"{case.tool}: {hint} goes nowhere"
+        arguments["offset"] = following
+    raise AssertionError(f"{case.tool}: {bound} steps and the hints still lead on")
+
+
+def test_every_tool_that_reads_on_has_a_case() -> None:
+    reading = {n for n, s in specs().items() if s.input_model.pages_by is not None}
+    assert {c.tool for c in CASES} == reading
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.tool)
+async def test_the_hint_alone_reads_the_list_to_its_end_each_row_once(case: Case) -> None:
+    seen, steps, last = await walk(case, case.count)
+    assert sorted(seen) == expected(case, case.count), case.tool
+    assert len(seen) == len(set(seen)), f"{case.tool}: a row came twice"
+    assert steps >= 2, f"{case.tool}: the list fits one page of {PAGE}"
+    spec = specs()[case.tool]
+    if not case.cursor:
+        # A page past the end holds no row and names no next page.
+        far = {case.size: PAGE, "offset": case.reach(case.count)}
+        past = await case.run(case.count, far)
+        assert numbers(case, past) == [], case.tool
+        model = spec.input_model.model_validate_json(json.dumps({**far, **dict(case.fixed)}))
+        assert read_on_note(past, model) is None, f"{case.tool}: a hint past the end"
+    plain = spec.input_model.model_validate_json(json.dumps(dict(case.fixed)))
+    assert read_on_note(last, plain) is None
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c.long], ids=lambda c: c.tool)
+async def test_a_list_longer_than_the_tool_reads_ends_and_says_how_to_get_at_the_rest(
+    case: Case,
+) -> None:
+    assert case.long is not None
+    seen, _, last = await walk(case, case.long, page=100 if case.tool != "docker_logs" else 500)
+    assert sorted(seen) == expected(case, case.long), case.tool
+    said = "\n".join([last.text(), *last.own_notes()])
+    assert case.rest is not None
+    assert case.rest in said, f"{case.tool}: the last page does not say {case.rest!r}"
+
+
+async def test_a_full_page_of_a_cursor_list_says_the_next_may_be_empty_and_a_short_one_none() -> (
+    None
+):
+    case = next(c for c in CASES if c.tool == "tracearr_history")
+    spec = specs()[case.tool]
+    full = await case.run(10, {"limit": 3})
+    short = await case.run(2, {"limit": 3})
+    arguments = spec.input_model.model_validate_json('{"limit": 3}')
+    assert read_on_note(full, arguments) == (
+        "Pass its next_cursor as cursor to read on; the next page may be empty."
+    )
+    assert read_on_note(short, arguments) is None
+
+
+async def test_names_from_an_app_cannot_hide_the_hint() -> None:
+    """A monitor called ``offset=3`` is app text: the hint is made from the answer's own numbers."""
+    named = kuma_body(10).replace(b"Monitor 0002", b"Aaa offset=3 title")
+    output, _ = await call(KUMA, "kuma_status", {METRICS: named}, {"limit": 3})
+    spec = specs()["kuma_status"]
+    hint = read_on_note(output, spec.input_model.model_validate_json('{"limit": 3}'))
+    assert hint == "Ask with offset=3 to read on."
+    assert "offset=3" in output.text()
+
+
+def test_the_next_offset_is_never_the_one_asked_with_nor_past_the_most_the_tool_takes() -> None:
+    from test_answers_that_fit import too_big
+
+    spec = specs()["kuma_status"]
+    page = too_big(
+        spec.output_model, "items" if "items" in spec.output_model.model_fields else "monitors"
+    )
+    top = 10_000  # the largest ``offset`` of kuma_status
+    asked = spec.input_model.model_validate_json(json.dumps({"offset": top - 1}))
+    assert page.model_copy(update={"truncated": True, "returned": 0}).resume_offset(asked) is None
+    assert page.model_copy(update={"truncated": True, "returned": 1}).resume_offset(asked) == top
+    assert page.model_copy(update={"truncated": True, "returned": 2}).resume_offset(asked) is None
+    assert page.model_copy(update={"truncated": False, "returned": 2}).resume_offset(asked) is None

@@ -23,6 +23,7 @@ from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
     NO_PLAY_DATA,
     InstanceInput,
+    Paged,
     PagedInput,
     as_app_dict,
     as_dict,
@@ -49,6 +50,7 @@ from mcparr.tools.registry import (
     TooLarge,
     ToolContext,
     ToolError,
+    ToolInput,
     ToolItem,
     ToolOutput,
     UnexpectedAnswer,
@@ -392,6 +394,22 @@ Offset = Annotated[
         ),
     ),
 ]
+
+
+class ReadQueue(Paged):
+    """A queue that MCParr reads in one request of at most ``QUEUE_ROWS`` rows: ``offset`` reaches
+    only those, and the rest is asked for with the app's own filter (the queue's ``note`` says
+    which)."""
+
+    read_rows: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="How many rows of the queue MCParr read, which is as far as `offset` reaches; "
+        "absent where it read them all",
+    )
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        return self.read_rows
 
 
 class OffsetInput(PagedInput):

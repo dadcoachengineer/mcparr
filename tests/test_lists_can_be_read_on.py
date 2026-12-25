@@ -14,11 +14,13 @@ A tool with a list that is in none of them fails here: a new tool must read on, 
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 import test_answers_that_fit as fits
 
 from mcparr.service import MAX_RESULT_BYTES, _answer_size
-from mcparr.tools.fit import fit
+from mcparr.tools.fit import fit, read_on_note
 from mcparr.tools.registry import ToolOutput
 
 LISTED = fits.LISTED
@@ -219,3 +221,45 @@ def test_the_reasons_are_given_in_words() -> None:
 
 def test_the_list_of_gaps_only_gets_shorter() -> None:
     assert len(NOT_YET) <= 21, "a gap is to be closed, not added"
+
+
+# --- every tool that reads on says how, whatever ended its page (#580) ------------------------
+
+PAGED = sorted(n for n, s in fits.specs().items() if s.input_model.pages_by is not None)
+
+
+def a_page(name: str, **update: Any) -> tuple[Any, Any]:
+    """A made-up answer of the tool, and arguments that ask from offset 4."""
+    spec = fits.specs()[name]
+    model = spec.output_model
+    output = fits.too_big(model, list_of(model)).model_copy(update=update)
+    arguments = spec.input_model.model_construct(offset=4)
+    return output, arguments
+
+
+def test_there_are_tools_that_read_on() -> None:
+    assert len(PAGED) >= 30, PAGED
+
+
+@pytest.mark.parametrize("name", PAGED)
+def test_a_page_that_is_not_the_last_names_the_next_one_and_the_last_names_none(name: str) -> None:
+    model = fits.specs()[name].output_model
+    fields = model.model_fields
+    if fits.specs()[name].input_model.pages_by == "cursor":
+        output, arguments = a_page(name, truncated=True, next_cursor="abc")
+        assert "next_cursor" in (read_on_note(output, arguments) or "")
+        output, arguments = a_page(name, truncated=False, next_cursor=None)
+        assert read_on_note(output, arguments) is None
+        return
+    more: dict[str, Any] = {"truncated": True, "returned": 2}
+    last: dict[str, Any] = {"truncated": False, "returned": 2}
+    if "next_offset" in fields:
+        more["next_offset"], last["next_offset"] = 7, None
+    assert "truncated" in fields or "next_offset" in fields, f"{name}: no way to tell"
+    output, arguments = a_page(name, **{k: v for k, v in more.items() if k in fields})
+    assert (
+        read_on_note(output, arguments)
+        == f"Ask with offset={7 if 'next_offset' in fields else 6} to read on."
+    )
+    output, arguments = a_page(name, **{k: v for k, v in last.items() if k in fields})
+    assert read_on_note(output, arguments) is None

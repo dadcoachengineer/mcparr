@@ -21,7 +21,7 @@ import pytest
 
 from mcparr import service as service_module
 from mcparr.kinds import KINDS
-from mcparr.tools.registry import ToolSpec
+from mcparr.tools.registry import STRUCTURED_HEADING, ToolSpec
 from scenarios.apps import ALL_APPS
 from scenarios.apps_base import FAKE_KEY
 from scenarios.harness import Reply, Stack
@@ -721,3 +721,83 @@ async def test_an_answer_without_its_list_is_not_an_empty_list(tmp_path: Path) -
         f"answered as if the list were empty: {sorted(silent - SILENT_WITHOUT_ITS_LIST)}; "
         f"now refused: {sorted(SILENT_WITHOUT_ITS_LIST - silent)}"
     )
+
+
+# --- the hint to read on (#580) -------------------------------------------------------------------
+
+HINT = re.compile(r"Ask with offset=(\d+) to read on|next_cursor")
+
+
+def hints(reply: Reply) -> tuple[list[str], list[str]]:
+    """The sentences that say how to read on: in the text before its structured part, and in the
+    ``notes`` of the structured content."""
+    head = reply.text.partition(f"\n\n{STRUCTURED_HEADING}")[0]
+    in_text = [line for line in head.splitlines() if HINT.search(line)]
+    in_notes = [n for n in reply.data.get("notes") or [] if HINT.search(n)]
+    return in_text, in_notes
+
+
+async def walk_by_hint(stack: Stack, spec: ToolSpec, page: int) -> tuple[list[Any], int]:
+    """Read a paged tool to its end with a small page, going where its own words say."""
+    seen: list[Any] = []
+    arguments: dict[str, Any] = {**named(spec), "limit": page}
+    for turn in range(1, 301):
+        reply = await stack.call(spec.name, **arguments)
+        assert not reply.error, f"{spec.name}: {reply.text[:200]}"
+        rows = rows_of(reply.data)
+        seen.extend(rows)
+        in_text, in_notes = hints(reply)
+        if not reply.data.get("truncated"):
+            assert not in_text, f"{spec.name}: the text of the last page says to read on"
+            assert not in_notes, f"{spec.name}: the notes of the last page say to read on"
+            return seen, turn
+        # Said once in each place, and the same sentence in both.
+        assert len(in_text) == 1, f"{spec.name}: the text says it {len(in_text)} times"
+        assert len(in_notes) == 1, f"{spec.name}: notes say it {len(in_notes)} times"
+        assert in_text == in_notes, f"{spec.name}: the text and notes differ"
+        found = HINT.search(in_notes[0])
+        assert found
+        if found[1] is not None:
+            arguments["offset"] = int(found[1])
+        else:
+            assert reply.data.get("next_cursor"), f"{spec.name}: no cursor to read on with"
+            arguments["cursor"] = reply.data["next_cursor"]
+    raise AssertionError(f"{spec.name}: the walk did not end")
+
+
+@inside_session
+async def test_following_the_hint_of_every_paged_tool_reads_its_list_to_the_end(
+    stack: Stack,
+) -> None:
+    paged = paged_tools(stack)
+    assert len(paged) >= 8, [s.name for s in paged]
+    read_on: list[str] = []
+    for spec in paged:
+        biggest = properties(spec)["limit"].get("maximum", 100)
+        whole = await stack.call(spec.name, **named(spec), limit=biggest)
+        assert not whole.error, f"{spec.name}: {whole.text[:200]}"
+        everything = rows_of(whole.data)
+        for size in (1, 3):
+            walked, turns = await walk_by_hint(stack, spec, size)
+            assert walked == everything, pages_differ(walked, everything, spec.name, size)
+            if turns > 1:
+                read_on.append(spec.name)
+    # Most of the tools have more than one page at a size of 1: their hint was followed.
+    assert len(set(read_on)) >= 8, sorted(set(read_on))
+
+
+@inside_session
+async def test_a_page_past_the_end_of_a_paged_tool_names_no_next_page(stack: Stack) -> None:
+    checked = 0
+    for spec in paged_tools(stack):
+        offset = properties(spec).get("offset")
+        if offset is None:
+            continue
+        far = min(offset.get("maximum", 5000), 5000)
+        reply = await stack.call(spec.name, **named(spec), limit=2, offset=far)
+        if reply.error:
+            continue
+        assert rows_of(reply.data) == [], f"{spec.name}: has rows at offset {far}"
+        assert not any(hints(reply)), f"{spec.name}: names a next page past the end"
+        checked += 1
+    assert checked >= 8

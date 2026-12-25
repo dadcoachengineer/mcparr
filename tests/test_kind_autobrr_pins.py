@@ -104,7 +104,8 @@ async def test_releases_are_cut_at_the_limit_whatever_autobrr_sends() -> None:
     assert context.sent[0].url.params["limit"] == "2"
     result = output.model_dump()
     assert [r["id"] for r in result["items"]] == [0, 1]
-    assert (result["total"], result["returned"], result["truncated"]) == (5, 2, True)
+    # No count came with it: the total is not known, and the page was full.
+    assert (result["total"], result["returned"], result["truncated"]) == (None, 2, True)
 
 
 @pytest.mark.parametrize("value", [[], [7, None, "", True, {"a": 1}], [""]])
