@@ -12,6 +12,8 @@ heading to the next, as the notes of that version's GitHub Release.
   command line of an external program) are never read, so the log is not complete; the command
   line is also hidden where it stands between backticks, as a second guard.
 
+- `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
