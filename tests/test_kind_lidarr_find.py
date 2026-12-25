@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import FakeContext
@@ -276,3 +279,185 @@ async def test_lidarr_item_finds_an_album_by_its_title_grouped_by_artist() -> No
     assert [r.url.path for r in context.sent] == ["/api/v1/album"]
     with pytest.raises(ValueError, match="either id, name or album"):
         lidarr.ItemInput.model_validate({"album": "x", "name": "y"})
+
+
+# --- the best matches, one read at a time, and what is kept --------------------------------------
+
+
+def counted_albums(
+    albums: list[dict[str, Any]], calls: list[str], *, slow: bool = False
+) -> Callable[[httpx.Request], httpx.Response]:
+    """An answer that counts its requests, and with ``slow`` takes a moment to arrive."""
+    body = json.dumps(albums).encode()
+
+    async def stream() -> AsyncIterator[bytes]:
+        await anyio.sleep(0.05)
+        yield body
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, content=stream() if slow else body)
+
+    return answer
+
+
+def stack(answer: Any, credentials: dict[str, str] | None = None) -> FakeContext:
+    return FakeContext(
+        LIDARR,
+        lidarr_module.TOOLS[-1],
+        {"/api/v1/artist": [], "/api/v1/album": answer},
+        credentials=credentials,
+    )
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+async def test_the_newest_of_equal_titles_are_shown_whatever_order_they_come_in(
+    backwards: bool,
+) -> None:
+    albums = [album(n, f"Go Live {n}", f"Artist {n}", year=str(2000 + n)) for n in range(1, 13)]
+    if backwards:
+        albums.reverse()
+    found = await lidarr_module.find_albums(stack(albums), "main", "go live", 3)
+    assert [h.album.release_date[:4] for h in found.hits if h.album.release_date] == [
+        "2012",
+        "2011",
+        "2010",
+    ]
+    assert found.matched == 12
+
+
+async def test_an_exact_title_beats_a_newer_edition_in_brackets() -> None:
+    albums = [
+        album(1, "Go Live (Deluxe)", "A", year="2021"),
+        album(2, "Go Live", "B", year="1999"),
+    ]
+    found = await lidarr_module.find_albums(stack(albums), "main", "go live", 1)
+    assert [h.album.id for h in found.hits] == [2]
+
+
+async def test_five_calls_at_once_make_one_read_and_the_next_is_kept_for_a_minute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(lidarr_module, "_clock", lambda: now[0])
+    calls: list[str] = []
+    context = stack(counted_albums([album(1, "Quiet Rivers")], calls, slow=True))
+    results: list[int] = []
+
+    async def ask() -> None:
+        results.append((await lidarr_module.find_albums(context, "main", "rivers", 5)).matched)
+
+    async with anyio.create_task_group() as group:
+        for _ in range(5):
+            group.start_soon(ask)
+    assert results == [1] * 5
+    assert len(calls) == 1
+    now[0] += 59
+    again = await lidarr_module.find_albums(context, "main", "rivers", 5)
+    assert (len(calls), again.matched, round(again.age)) == (1, 1, 59)
+    now[0] += 2
+    await lidarr_module.find_albums(context, "main", "rivers", 5)
+    assert len(calls) == 2
+
+
+async def test_a_list_read_a_while_ago_says_so_where_it_found_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(lidarr_module, "_clock", lambda: now[0])
+    context = stack([album(1, "Quiet Rivers")])
+    first = await lidarr_module.find_albums(context, "main", "nothing", 5)
+    assert first.notes() == []
+    now[0] += 30
+    later = await lidarr_module.find_albums(context, "main", "nothing", 5)
+    assert len(later.notes()) == 1
+    assert "30 s ago" in later.notes()[0]
+    assert (await lidarr_module.find_albums(context, "main", "rivers", 5)).notes() == []
+
+
+async def test_a_changed_credential_or_instance_is_not_served_from_what_was_kept() -> None:
+    calls: list[str] = []
+    answer = counted_albums([album(1, "Quiet Rivers")], calls)
+    await lidarr_module.find_albums(stack(answer), "main", "rivers", 5)
+    await lidarr_module.find_albums(stack(answer), "main", "rivers", 5)
+    assert len(calls) == 1
+    other_key = stack(answer, credentials={"api_key": "fake-api-key-1111"})
+    await lidarr_module.find_albums(other_key, "main", "rivers", 5)
+    assert len(calls) == 2
+    # The first credential's list was dropped when the second was kept.
+    await lidarr_module.find_albums(stack(answer), "main", "rivers", 5)
+    assert len(calls) == 3
+
+
+async def test_a_list_too_long_to_keep_is_read_each_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lidarr_module, "MAX_KEPT_ALBUMS", 2)
+    calls: list[str] = []
+    context = stack(counted_albums([album(n, f"Title {n}") for n in range(5)], calls))
+    await lidarr_module.find_albums(context, "main", "title", 5)
+    await lidarr_module.find_albums(context, "main", "title", 5)
+    assert len(calls) == 2
+
+
+async def test_what_is_kept_is_masked_when_it_is_answered_not_when_it_is_kept() -> None:
+    from mcparr.safety.redact import HeldSecrets, holding
+
+    context = stack([album(1, "Quiet Zq9-fake-key-0000 Rivers")])
+    before = await lidarr_module.find_albums(context, "main", "rivers", 5)
+    assert "Zq9-fake-key-0000" in str(before.hits[0].album.title)
+    with holding(HeldSecrets(("Zq9-fake-key-0000",))):
+        after = await lidarr_module.find_albums(context, "main", "rivers", 5)
+    assert "Zq9-fake-key-0000" not in str(after.hits[0].album.title)
+
+
+async def test_a_row_without_a_readable_title_is_not_counted_as_read() -> None:
+    rows = [album(1, "Quiet Rivers"), {**album(2, "x"), "title": None}]
+    found = await lidarr_module.find_albums(stack(rows), "main", "nothing", 5)
+    assert (found.read, found.unreadable, found.complete) == (1, 1, False)
+    assert "not found is not proven" in found.notes()[0]
+
+
+async def test_albums_with_no_artist_id_are_not_merged_into_one_entry() -> None:
+    rows = []
+    for n in (1, 2):
+        row = album(n, f"Quiet Rivers {n}")
+        del row["artistId"]
+        del row["artist"]
+        rows.append(row)
+    output = await lidarr_module.item(
+        stack(rows), lidarr_module.ItemInput.model_validate({"album": "quiet"})
+    )
+    assert output.returned == 2
+
+
+async def test_lidarr_item_says_where_its_album_read_stopped_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lidarr_module, "ALBUM_SECONDS", 0.01)
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        time.sleep(0.05)
+        return httpx.Response(200, json=[album(1, "Quiet Rivers")])
+
+    output = await lidarr_module.item(
+        stack(slow), lidarr_module.ItemInput.model_validate({"album": "quiet"})
+    )
+    [note] = output.own_notes()
+    assert "not found is not proven" in note
+    assert note in output.text()
+
+
+async def test_one_album_over_a_mebibyte_says_what_happened() -> None:
+    huge = {**album(1, "Quiet Rivers"), "overview": "x" * (1024 * 1024 + 10)}
+    output, _ = await run_albums([huge], {"title": "rivers"})
+    [source] = output.sources
+    assert source.state == "ok"
+    assert "longer than MCParr reads" in (source.detail or "")
+
+
+async def test_a_title_with_a_bracketed_edition_beats_a_newer_title_that_only_holds_it() -> None:
+    albums = [
+        album(1, "Go Live Tonight", "A", year="2021"),
+        album(2, "Go Live (Deluxe Edition)", "B", year="1999"),
+    ]
+    found = await lidarr_module.find_albums(stack(albums), "main", "go live", 1)
+    assert [h.album.id for h in found.hits] == [2]

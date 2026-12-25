@@ -130,7 +130,10 @@ class Match(ToolItem):
     type: str | None = Field(
         description="series, movie, artist, show, album, book, audiobook or request"
     )
-    id: str | None = Field(description="The service's own id, as its item tool takes it")
+    id: str | None = Field(
+        description="The service's own id, as its item tool takes it; for a Lidarr album, its "
+        "artist's id (the album's own id is in detail)"
+    )
     title: str | None
     year: int | None
     detail: str | None = Field(description="Its state in that service, in a few words")
@@ -543,8 +546,10 @@ STACK_FIND: Final = ToolSpec(
     name="stack_find",
     title="Find a title",
     description=(
-        "A title across the stack's stored data: Sonarr's, Radarr's and Lidarr's libraries (an "
-        "artist by name), Plex's movie, "
+        "A title across the stack's stored data: Sonarr's and Radarr's libraries, "
+        "Lidarr's artists (by name) and albums (by title: it reads Lidarr's whole album list, "
+        "which is large, keeps it for a minute, and says if it stopped early or is not "
+        "new, so that not found is not claimed without it), Plex's movie, "
         "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
         "title search, "
         "Calibre-Web's own catalogue "

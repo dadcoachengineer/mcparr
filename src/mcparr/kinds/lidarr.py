@@ -87,7 +87,7 @@ from mcparr.kinds.servarr import (
     unmatched,
 )
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ResponseTooLarge
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -773,6 +773,11 @@ class AlbumSearchInfo(ToolItem):
         description="Why the read stopped early: its time limit or its size limit; null if it did "
         "not"
     )
+    unreadable: int = Field(description="Albums whose title could not be read, so not matched")
+    read_seconds_ago: int = Field(
+        description="How old the album list is: MCParr keeps one for a minute, so an album added "
+        "since is not in it"
+    )
 
 
 class Items(ToolOutput):
@@ -808,9 +813,11 @@ class Items(ToolOutput):
 
     def own_notes(self) -> list[str]:
         info = self.album_search
-        if info is None or info.complete:
+        if info is None:
             return []
-        return [album_bound_note(info.albums_read, info.stopped_by)]
+        return album_notes(
+            info.albums_read, info.stopped_by, info.unreadable, self.total, info.read_seconds_ago
+        )
 
 
 def _album(item: Mapping[str, Any]) -> AlbumItem:
@@ -865,20 +872,78 @@ def _slim(entry: Mapping[str, Any]) -> dict[str, Any]:
 
 ALBUM_SECONDS: Final = 8.0
 CLOSE_SECONDS: Final = 5.0
+# What a read of the album list leaves in the process, in memory only, so that the next question
+# about an album does not make Lidarr write the list out again.
+ALBUM_KEEP_SECONDS: Final = 60.0
+MAX_KEPT_ALBUMS: Final = 20_000
+MAX_KEPT_INSTANCES: Final = 4
 
 
-def album_bound_note(read: int, stopped_by: str | None) -> str:
-    limit = "its time limit" if stopped_by == "time" else "its size limit"
+def _clock() -> float:
+    return time.monotonic()
+
+
+def album_bound_note(read: int, stopped_by: str | None, unreadable: int = 0) -> str:
+    if stopped_by is None:
+        why = f"{unreadable} albums had no title MCParr could read"
+    else:
+        why = f"up to its {'time' if stopped_by == 'time' else 'size'} limit"
     return (
-        f"Only {read} of Lidarr's albums were read, up to {limit}: an album that is not listed "
+        f"Only {read} of Lidarr's albums were read ({why}): an album that is not listed "
         "may still be in Lidarr, so not found is not proven. Use lidarr_item with the artist's "
         "id and albums true to read one artist's albums."
+    )
+
+
+def album_notes(
+    read: int, stopped_by: str | None, unreadable: int, matched: int, age: float
+) -> list[str]:
+    """What a reader must know to take a missing album as missing."""
+    if stopped_by is not None or unreadable:
+        return [album_bound_note(read, stopped_by, unreadable)]
+    if not matched and age >= 1:
+        return [album_age_note(age)]
+    return []
+
+
+def album_age_note(age: float) -> str:
+    return (
+        f"Lidarr's album list was read {round(age)} s ago: an album added since is not in it, "
+        "so not found holds for that moment."
     )
 
 
 class _OutOfTime(Exception):
     """Raised by the album reader past its time limit, to end a read that parses a long answer
     without waiting for the network."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    """What a match needs of one album, as Lidarr sent it: masked when an answer is made."""
+
+    folded: str
+    title: str
+    album_id: int | None
+    artist_id: int | None
+    artist_name: str | None
+    foreign_artist_id: object
+    foreign_album_id: object
+    album_type: object
+    release_date: object
+    monitored: object
+    tracks: int | None
+    with_files: int | None
+    size: object
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    rows: tuple[_Row, ...]
+    read: int
+    unreadable: int
+    stopped_by: Literal["time", "size"] | None
+    at: float
 
 
 @dataclass(frozen=True)
@@ -898,11 +963,45 @@ class AlbumSearch:
     hits: list[AlbumHit]
     matched: int
     read: int
+    unreadable: int
     stopped_by: Literal["time", "size"] | None
+    age: float = 0.0
 
     @property
     def complete(self) -> bool:
-        return self.stopped_by is None
+        return self.stopped_by is None and self.unreadable == 0
+
+    def notes(self) -> list[str]:
+        return album_notes(self.read, self.stopped_by, self.unreadable, self.matched, self.age)
+
+
+class _Flight:
+    """A read of one instance's album list that is under way, shared by every call that comes
+    while it runs."""
+
+    def __init__(self) -> None:
+        self.done = anyio.Event()
+        self.result: _Snapshot | None = None
+        self.error: Exception | None = None
+
+
+_KEPT: dict[tuple[str, str], _Snapshot] = {}
+_FLIGHTS: dict[tuple[str, str], _Flight] = {}
+
+
+def forget_albums() -> None:
+    """Drop every kept album list (tests, and a stop)."""
+    _KEPT.clear()
+
+
+def _keep(key: tuple[str, str], snapshot: _Snapshot) -> None:
+    for old in [k for k in _KEPT if k[0] == key[0]]:
+        del _KEPT[old]
+    if len(snapshot.rows) > MAX_KEPT_ALBUMS:
+        return
+    while len(_KEPT) >= MAX_KEPT_INSTANCES:
+        del _KEPT[min(_KEPT, key=lambda k: _KEPT[k].at)]
+    _KEPT[key] = snapshot
 
 
 _BRACKETS = re.compile(r"[\(\[][^()\[\]]*[\)\]]")
@@ -917,67 +1016,139 @@ def _rank(title: str, wanted: str) -> int:
     return 2
 
 
-def _release_year(album: AlbumItem) -> int:
-    head = (album.release_date or "")[:4]
+def _row(entry: Mapping[str, Any]) -> _Row | None:
+    title = entry.get("title")
+    if not isinstance(title, str):
+        return None
+    artist = _object(entry.get("artist")) or {}
+    tracks, with_files = _tracks(entry.get("statistics"))
+    stats = _object(entry.get("statistics")) or {}
+    artist_name = artist.get("artistName")
+    return _Row(
+        folded=fold(title),
+        title=title,
+        album_id=whole(entry.get("id")),
+        artist_id=whole(entry.get("artistId")) or whole(artist.get("id")),
+        artist_name=artist_name if isinstance(artist_name, str) else None,
+        foreign_artist_id=artist.get("foreignArtistId"),
+        foreign_album_id=entry.get("foreignAlbumId"),
+        album_type=entry.get("albumType"),
+        release_date=entry.get("releaseDate"),
+        monitored=entry.get("monitored"),
+        tracks=tracks,
+        with_files=with_files,
+        size=stats.get("sizeOnDisk"),
+    )
+
+
+def _hit(row: _Row, rank: int) -> AlbumHit:
+    return AlbumHit(
+        rank=rank,
+        album=AlbumItem(
+            id=row.album_id,
+            title=text(KIND, "album.title", row.title),
+            album_type=word(row.album_type),
+            release_date=when(row.release_date),
+            monitored=flag(row.monitored),
+            tracks=row.tracks,
+            tracks_with_files=row.with_files,
+            size_on_disk_bytes=number(row.size),
+        ),
+        artist_id=row.artist_id,
+        artist_name=text(KIND, "artist.name", row.artist_name),
+        foreign_artist_id=word(row.foreign_artist_id, identifier=True),
+        foreign_album_id=word(row.foreign_album_id, identifier=True),
+    )
+
+
+def _year(row: _Row) -> int:
+    head = (when(row.release_date) or "")[:4]
     return int(head) if head.isascii() and head.isdigit() else 0
 
 
-async def find_albums(context: ToolContext, instance: str, wanted: str, limit: int) -> AlbumSearch:
-    """The albums Lidarr holds whose title holds ``wanted``: its whole album list
-    (``GET /api/v1/album`` with no filter, a database read), read as it arrives, one album at a
-    time, keeping the best ``limit`` matches and counting the rest. The read ends at its time
-    limit or at the client's size limit, and says so: what was not read is not known."""
-    folded = fold(wanted)
-    kept: list[AlbumHit] = []
-    matched = read = 0
-
+async def _read_albums(client: ServiceClient) -> _Snapshot:
+    """Lidarr's whole album list (``GET /api/v1/album`` with no filter, a database read), read as
+    it arrives, one album at a time. It ends at its time limit or at the client's size limit, and
+    says so: what was not read is not known."""
+    rows: list[_Row] = []
+    read = unreadable = 0
     due = time.monotonic() + ALBUM_SECONDS
 
     def take(entry: Any) -> None:
-        nonlocal matched, read
+        nonlocal read, unreadable
         if time.monotonic() > due:
             raise _OutOfTime
+        row = _row(entry) if isinstance(entry, dict) else None
+        if row is None:
+            unreadable += 1
+            return
         read += 1
-        title = entry.get("title") if isinstance(entry, dict) else None
-        if not isinstance(title, str):
-            return
-        shown = fold(title)
-        if folded not in shown:
-            return
-        matched += 1
-        rank = _rank(shown, folded)
-        if len(kept) >= limit and rank >= kept[-1].rank:
-            return
-        artist = _object(entry.get("artist")) or {}
-        kept.append(
-            AlbumHit(
-                rank=rank,
-                album=_album(entry),
-                artist_id=whole(entry.get("artistId")) or whole(artist.get("id")),
-                artist_name=text(KIND, "artist.name", artist.get("artistName")),
-                foreign_artist_id=word(artist.get("foreignArtistId"), identifier=True),
-                foreign_album_id=word(entry.get("foreignAlbumId"), identifier=True),
-            )
-        )
-        kept.sort(key=lambda h: (h.rank, -_release_year(h.album), h.album.id or 0))
-        del kept[limit:]
+        rows.append(row)
 
     stopped: Literal["time", "size"] | None = None
+    with anyio.move_on_after(ALBUM_SECONDS) as scope:
+        try:
+            await client.send_each("albums", take, rows=("id", "title"))
+        except ResponseTooLarge:
+            stopped = "size"
+        except _OutOfTime:
+            stopped = "time"
+    if scope.cancelled_caught:
+        stopped = "time"
+    return _Snapshot(tuple(rows), read, unreadable, stopped, _clock())
+
+
+async def _snapshot(context: ToolContext, instance: str) -> _Snapshot:
+    """The album list of ``instance``: the one kept for a minute, the read another call has under
+    way, or a read of its own. A kept list belongs to the instance, its address and its
+    credential as they are now (the client's fingerprint)."""
     client = context.client(instance)
     try:
-        with anyio.move_on_after(ALBUM_SECONDS) as scope:
-            try:
-                await client.send_each("albums", take, rows=("id", "title"))
-            except ResponseTooLarge:
-                stopped = "size"
-            except _OutOfTime:
-                stopped = "time"
-        if scope.cancelled_caught:
-            stopped = "time"
+        key = (instance, client.fingerprint())
+        while True:
+            kept = _KEPT.get(key)
+            if kept is not None and _clock() - kept.at < ALBUM_KEEP_SECONDS:
+                return kept
+            flight = _FLIGHTS.get(key)
+            if flight is None:
+                break
+            await flight.done.wait()
+            if flight.error is not None:
+                raise flight.error
+            if flight.result is not None:
+                return flight.result
+            # The call that read it was cancelled: read it here.
+        flight = _FLIGHTS[key] = _Flight()
+        try:
+            flight.result = await _read_albums(client)
+            _keep(key, flight.result)
+            return flight.result
+        except Exception as error:
+            flight.error = error
+            raise
+        finally:
+            del _FLIGHTS[key]
+            flight.done.set()
     finally:
         with anyio.move_on_after(CLOSE_SECONDS, shield=True):
             await client.aclose()
-    return AlbumSearch(hits=kept, matched=matched, read=read, stopped_by=stopped)
+
+
+async def find_albums(context: ToolContext, instance: str, wanted: str, limit: int) -> AlbumSearch:
+    """The albums Lidarr holds whose title holds ``wanted``: the best ``limit`` of them (by how
+    near the title is, then newest, then id), and how many there were."""
+    folded = fold(wanted)
+    snapshot = await _snapshot(context, instance)
+    found = [(_rank(r.folded, folded), r) for r in snapshot.rows if folded in r.folded]
+    found.sort(key=lambda f: (f[0], -_year(f[1]), f[1].album_id or 0))
+    return AlbumSearch(
+        hits=[_hit(r, rank) for rank, r in found[:limit]],
+        matched=len(found),
+        read=snapshot.read,
+        unreadable=snapshot.unreadable,
+        stopped_by=snapshot.stopped_by,
+        age=_clock() - snapshot.at,
+    )
 
 
 async def item(context: ToolContext, arguments: ItemInput) -> Items:
@@ -1049,9 +1220,10 @@ async def _item_by_album(context: ToolContext, instance: str, title: str) -> Ite
             "album: give at least one letter, digit or other mark that is not a space"
         )
     searched = await find_albums(context, instance, title, MAX_ITEMS)
-    grouped: dict[int | None, list[AlbumHit]] = {}
-    for hit in searched.hits:
-        grouped.setdefault(hit.artist_id, []).append(hit)
+    # An album with no artist id is its own entry: nothing says which artist it belongs to.
+    grouped: dict[tuple[int | None, int], list[AlbumHit]] = {}
+    for place, hit in enumerate(searched.hits):
+        grouped.setdefault((hit.artist_id, 0 if hit.artist_id else place), []).append(hit)
     artists = [
         Artist(
             id=artist_id,
@@ -1068,7 +1240,7 @@ async def _item_by_album(context: ToolContext, instance: str, title: str) -> Ite
             album_list=[h.album for h in hits],
             album_list_total=len(hits),
         )
-        for artist_id, hits in grouped.items()
+        for (artist_id, _), hits in grouped.items()
     ]
     shown = len(searched.hits)
     return Items(
@@ -1078,7 +1250,11 @@ async def _item_by_album(context: ToolContext, instance: str, title: str) -> Ite
         truncated=searched.matched > shown,
         items=artists,
         album_search=AlbumSearchInfo(
-            albums_read=searched.read, complete=searched.complete, stopped_by=searched.stopped_by
+            albums_read=searched.read,
+            complete=searched.complete,
+            stopped_by=searched.stopped_by,
+            unreadable=searched.unreadable,
+            read_seconds_ago=round(searched.age),
         ),
     )
 

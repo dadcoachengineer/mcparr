@@ -8,6 +8,7 @@ heading to the next, as the notes of that version's GitHub Release.
 `stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
 whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
 answer says if it stopped early, so that "not found" is only said when everything was read.
+The list is read once at a time and kept in memory for a minute.
 
 ## 0.6.1
 
