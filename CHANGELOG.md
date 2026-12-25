@@ -13,8 +13,6 @@ at its next message, so within about 15 seconds when quiet. A damaged `tokens.js
 alone in force and the server running. A named token is hidden by its `mcp_` prefix in text. The
 tokens are made in a later change.
 
-## Unreleased
-
 - `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
   `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
   "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
