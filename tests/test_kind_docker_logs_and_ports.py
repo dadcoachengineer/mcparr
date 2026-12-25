@@ -19,9 +19,10 @@ from pydantic import ValidationError
 from test_kind_docker import ALLOWED, LIST, LOGS, frame, inspection, summary
 
 from mcparr.kinds import docker as dk
-from mcparr.kinds.docker import DOCKER, REQUESTS
+from mcparr.kinds.docker import DOCKER, REQUESTS, LogsInput
 from mcparr.safety import markers
 from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.tools.fit import fit
 from mcparr.tools.registry import BadArguments
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
@@ -413,7 +414,7 @@ async def test_since_asks_for_the_most_at_once_and_cuts_to_lines_and_says_so() -
         .split("\n")[1]
         .endswith(
             f"(looked back to 2026-12-24 {output.looked_back_to[11:16]} only, "  # type: ignore[index]
-            f"50 older lines cut, raise lines (max {dk.MAX_LINES}))"
+            "50 older lines cut, ask with offset=50 to read on)"
         )
     )
 
@@ -457,7 +458,18 @@ async def test_contains_with_older_lines_unread_says_how_far_back_it_looked() ->
     assert engine.tails == ["50"]
     assert output.reach_limited
     assert output.looked_back_to == stamp(250)
-    assert "looked back to 2026-12-24 10:10 only, raise lines (max 500) for more" in output.text()
+    assert "looked back to 2026-12-24 10:10 only, ask with offset=50 to read on" in output.text()
+    assert output.next_offset == 50
+
+
+async def test_raising_lines_is_never_advised_at_the_most_lines() -> None:
+    output, _ = await logs([f"line {i}" for i in range(900)], {"contains": "x", "lines": 500})
+    assert output.reach_limited
+    assert "raise lines" not in output.text()
+    assert output.next_offset == 500
+    short, _ = await logs([f"line {i}" for i in range(900)], {"contains": "x", "lines": 50})
+    assert short.next_offset == 50
+    assert "raise lines" not in short.text()  # offset reads on, which says more than raising
 
 
 async def test_without_since_or_contains_the_reach_is_not_said() -> None:
@@ -738,6 +750,9 @@ async def test_at_the_most_lines_of_the_longest_text_the_answer_fits_a_client() 
     # 500 lines, each a long run of characters that JSON writes as six: the worst case for size.
     texts = [("\u2603" * 400 + f" {i}") for i in range(600)]
     output, _ = await logs(texts, {"lines": dk.MAX_LINES})
-    assert output.truncated
-    assert 0 < len(output.lines) < dk.MAX_LINES
-    assert _answer_size(output, output.model_dump(mode="json"), None) <= MAX_RESULT_BYTES
+    assert len(output.lines) == dk.MAX_LINES  # the tool cuts nothing: the server does, once
+    fitted = fit(output, LogsInput(container="web"), _answer_size, MAX_RESULT_BYTES)
+    assert fitted is not None
+    assert fitted.structured["truncated"] is True
+    assert 0 < fitted.count < dk.MAX_LINES
+    assert _answer_size(fitted.output, fitted.structured, fitted.note) <= MAX_RESULT_BYTES

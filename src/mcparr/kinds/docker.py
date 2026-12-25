@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import heapq
 import ipaddress
-import json
 import math
 import re
 import struct
@@ -43,10 +42,10 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Final, Literal, Self
 
 import anyio
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Choice, ChoiceList, Probe, ServiceKind, ToolNeed, clean_version
@@ -54,7 +53,6 @@ from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
     Paged,
-    PagedInput,
     as_app_dict,
     as_dict,
     choose_instance,
@@ -70,6 +68,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.kinds.servarr import OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -77,7 +76,6 @@ from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
-from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     BadArguments,
@@ -94,8 +92,6 @@ KIND: Final = "docker"
 NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
-# What one page of log lines may take of the result (the rest is left out, and said to be).
-LOG_BUDGET: Final = fit.LINES_BUDGET
 # What of one log line is read; a line is shown to 500 characters.
 MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3
@@ -319,7 +315,7 @@ class Containers(Paged):
         return "\n".join(lines)
 
 
-class ContainersInput(PagedInput):
+class ContainersInput(OffsetInput):
     narrows = ("state",)
     state: State | None = Field(default=None, description="Only containers in this state")
 
@@ -478,12 +474,12 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
     wanted = [c for c in every if arguments.state is None or c.state == arguments.state]
     # Docker keeps names unique, so the rest only orders containers that have none.
     wanted.sort(key=lambda c: (c.name or "", c.image or c.image_digest or "", c.created or ""))
-    shown = wanted[: arguments.limit]
+    shown = wanted[arguments.offset : arguments.offset + arguments.limit]
     return Containers(
         instance=instance,
         total=len(wanted),
         returned=len(shown),
-        truncated=len(shown) < len(wanted),
+        truncated=arguments.offset + len(shown) < len(wanted),
         counts=counts,
         containers=shown,
     )
@@ -719,6 +715,7 @@ def since_seconds(value: str, now: datetime) -> int:
 
 class LogsInput(InstanceInput):
     narrows = ("contains",)
+    pages_by = "offset"
     container: str = Field(
         pattern=NAME_PATTERN,
         max_length=128,
@@ -730,6 +727,15 @@ class LogsInput(InstanceInput):
         le=MAX_LINES,
         description="How many of the last lines, not counting blank ones, which are left out. "
         "With since, the last lines Docker holds, of which only those since that time are read",
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=TAIL_LIMIT - 1,
+        description="Newest lines to skip, blank ones not counted, to read older lines: the "
+        "next_offset of an answer. Docker is asked for its last "
+        f"{TAIL_LIMIT} lines at most, so a log can be read back only that far. The log grows "
+        "between two calls, so a newer line shifts the rest and one may come twice",
     )
     since: str | None = Field(
         default=None,
@@ -765,6 +771,18 @@ class Logs(ToolOutput):
     container: str
     lines: list[LogLine] = Field(description="Oldest first")
     truncated: bool = Field(description="True if older lines are not shown, to fit the result")
+    offset: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="The newest lines that were skipped (not blank ones): the `offset` asked for",
+    )
+    lines_wanted: int = Field(description="The `lines` asked for")
+    next_offset: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The `offset` to ask with to read on, to the lines older than these; absent "
+        "when there are none Docker can be asked for",
+    )
     blank_lines_left_out: int = Field(
         description="Blank lines (nothing but spaces, or nothing that shows) among the lines "
         "read, back to the oldest one returned or searched, which are not returned"
@@ -799,6 +817,24 @@ class Logs(ToolOutput):
         "were cut: the answer does not reach back to the time asked for, or does not search it"
     )
 
+    # The place of each line in ``lines`` among the lines read, counted from the newest (0), so
+    # that a cut knows where to read on from. Never in the answer.
+    _ranks: list[int] = PrivateAttr(default_factory=list)
+
+    def first(self, count: int) -> Self:
+        """The newest ``count`` lines: ``next_offset`` leads on from the oldest of them, so that
+        every line cut is read again, none skipped."""
+        shorter = super().first(count)
+        # Without the places (a result made by hand), the lines follow one another.
+        every = self._ranks
+        if len(every) != len(self.lines):
+            every = list(range(len(self.lines) - 1, -1, -1))
+        ranks = every[-count:] if count > 0 else []
+        update = {"next_offset": self.offset + ranks[0] + 1 if ranks else None}
+        copy = shorter.model_copy(update=update)
+        copy._ranks = ranks
+        return copy
+
     def text(self) -> str:
         if self.lines_searched is None and self.since is None:
             head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
@@ -807,8 +843,12 @@ class Logs(ToolOutput):
             head = f"{KIND} {self.instance}: {len(self.lines)} {what}lines of {self.container}"
             if self.lines_searched is not None:
                 head += f", of {self.lines_searched} searched"
+            if self.offset:
+                head += f", after the newest {self.offset}"
             if self.since:
                 head += f", since {self.since}"
+        if self.offset and self.lines_searched is None and self.since is None:
+            head += f", after the newest {self.offset}"
         if self.truncated:
             head += " (older lines not shown)"
         body = [f"{ln.time or '?'} {ln.stream or '-'}: {ln.text or ''}" for ln in self.lines]
@@ -834,10 +874,16 @@ class Logs(ToolOutput):
             f"looked back to {back[:10]} {back[11:16]} only" if back else "looked back no further"
         )
         if self.older_lines_cut:
-            return f"{said}, {self.older_lines_cut} older lines cut, raise lines (max {MAX_LINES})"
-        if self.lines_asked >= TAIL_LIMIT:
+            said += f", {self.older_lines_cut} older lines cut"
+        elif self.lines_asked >= TAIL_LIMIT:
             return f"{said}, Docker's last {TAIL_LIMIT} lines were read"
-        return f"{said}, raise lines (max {MAX_LINES}) for more"
+        if self.truncated:
+            return said  # the sentence of the cut says how to read on
+        if self.next_offset is not None:
+            return f"{said}, ask with offset={self.next_offset} to read on"
+        if self.lines_wanted < MAX_LINES:
+            return f"{said}, raise lines (max {MAX_LINES}) for more"
+        return said
 
 
 _STREAMS: Final[Mapping[int, Literal["stdout", "stderr"]]] = {0: "stdout", 1: "stdout", 2: "stderr"}
@@ -975,20 +1021,6 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     ]
 
 
-def _fit(lines: list[LogLine]) -> tuple[list[LogLine], bool]:
-    """The newest lines that fit the budget, oldest first."""
-    kept: list[LogLine] = []
-    budget = LOG_BUDGET
-    for line in reversed(lines):
-        cost = len(json.dumps(line.model_dump())) + 2
-        if cost > budget:
-            break
-        budget -= cost
-        kept.append(line)
-    kept.reverse()
-    return kept, len(kept) < len(lines)
-
-
 def _shown(line: LogLine) -> str:
     """What a line's text shows: inside its fence, with the fence's escapes undone."""
     return (
@@ -1071,6 +1103,10 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         )
     since = None if arguments.since is None else since_seconds(arguments.since, datetime.now(UTC))
     wanted = arguments.lines
+    # What is read: the newest ``offset`` lines are skipped and the ``wanted`` before them kept,
+    # so Docker is asked for both. Its ``tail`` is the only way back (``since`` and ``until``
+    # are applied after it), so no more than TAIL_LIMIT lines are asked for.
+    need = arguments.offset + wanted
     client = context.client(instance)
     try:
         found = await _inspect(client, arguments.container)
@@ -1086,44 +1122,59 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         # With a time, Docker is asked for as many lines as it may be at once, and they are cut to
         # ``lines`` afterwards: its ``tail`` comes before its ``since``, so a short ``tail`` would
         # stop short of the time, and the cut is counted.
-        asked = wanted if since is None else TAIL_LIMIT
+        asked = min(need, TAIL_LIMIT) if since is None else TAIL_LIMIT
         parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
         kept = sum(not _blank(line) for line in parsed)
-        if kept < wanted and messages >= asked:
-            again = _wanted(len(parsed), kept, wanted)
+        if kept < need and messages >= asked:
+            again = _wanted(len(parsed), kept, need)
             if again > asked:
                 asked = again
                 parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
     finally:
         await client.aclose()
-    # The newest ``wanted`` lines that are not blank; the blank ones among them, and the ones
-    # between them and the oldest, are counted and left out.
+    # The newest ``offset`` lines that are not blank are skipped, then the newest ``wanted`` that
+    # are not blank are the window; the blank ones among them, and the ones between them and the
+    # oldest, are counted and left out.
+    end, skipped = len(parsed), 0
+    while skipped < arguments.offset and end > 0:
+        end -= 1
+        skipped += not _blank(parsed[end])
     shown_lines: list[LogLine] = []
-    start = len(parsed)
-    for at in range(len(parsed) - 1, -1, -1):
+    start = end
+    for at in range(end - 1, -1, -1):
         if len(shown_lines) == wanted:
             break
         start = at
         if not _blank(parsed[at]):
             shown_lines.append(parsed[at])
     shown_lines.reverse()
-    blanks = sum(_blank(line) for line in parsed[start:])
+    blanks = sum(_blank(line) for line in parsed[start:end])
     older_cut = (
         sum(not _blank(line) for line in parsed[:start]) if len(shown_lines) == wanted else 0
     )
     read = len(shown_lines)
     looked_back = shown_lines[0].time if shown_lines else None
     searching = arguments.contains is not None
+    # Each line's place among the lines read, from the newest (0): where a cut reads on from.
+    ranks = list(range(len(shown_lines) - 1, -1, -1))
     if arguments.contains is not None:
         needle = arguments.contains.casefold()
-        shown_lines = [line for line in shown_lines if needle in _searchable(line)]
-    fitted, cut = _fit(shown_lines)
+        matching = [
+            (r, ln) for r, ln in zip(ranks, shown_lines, strict=True) if needle in _searchable(ln)
+        ]
+        ranks, shown_lines = [r for r, _ in matching], [ln for _, ln in matching]
     unread = messages >= asked
-    return Logs(
+    # Older lines that Docker can be asked for: some are in the answer before the window, or the
+    # answer ran out at what was asked for, which is under what may be.
+    more = read >= wanted and (older_cut > 0 or (unread and asked < TAIL_LIMIT))
+    result = Logs(
         instance=instance,
         container=arguments.container,
-        lines=fitted,
-        truncated=cut,
+        lines=shown_lines,
+        truncated=False,
+        offset=arguments.offset,
+        lines_wanted=wanted,
+        next_offset=arguments.offset + read if more else None,
         blank_lines_left_out=blanks,
         lines_read=len(parsed),
         count_reached=read >= wanted,
@@ -1137,6 +1188,8 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         looked_back_to=looked_back,
         reach_limited=(since is not None or searching) and (unread or older_cut > 0),
     )
+    result._ranks = ranks
+    return result
 
 
 TOOLS: Final = (

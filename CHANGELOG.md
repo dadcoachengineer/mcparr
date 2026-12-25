@@ -3,6 +3,23 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+A long list can now be read to its end. `qbittorrent_torrents`, `tautulli_history`, `kuma_status`,
+`autobrr_releases`, `docker_containers`, `docker_logs`, `prowlarr_indexers` and three Nginx Proxy
+Manager lists take an `offset`, and when an answer is cut to fit a client it says which `offset`
+reads on. A page past the first of `qbittorrent_torrents` reads the whole list, as the answer arrives, and
+cuts it in MCParr. While a list changes, a read-on can repeat or skip an entry, as it does for the
+other tools.
+
+`docker_logs` counted the lines it left out wrongly when a log had long lines: it said 8 older lines
+were not shown where 47 were. It now says one true number, in the text and in the fields. With
+`offset` a log is read back, at most as far as Docker's last 2,000 lines. An answer no longer tells you to narrow the
+question with an argument you already used, nor to raise `lines` when it is at its most.
+
+A torrent's goal in `qbittorrent_torrents` leaves out the fields that are null, so more torrents fit
+in one answer. Nothing is lost: a missing field means null.
+
 ## 0.6.0
 
 MCParr now answers questions that no single app can: who asked for a film and watched it, why a
