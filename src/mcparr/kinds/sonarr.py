@@ -56,7 +56,6 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import (
     MAX_OFFSET,
-    PARTIAL_NOTE,
     PLAYS_ELSEWHERE,
     REASON_DESCRIPTION,
     Offset,
@@ -73,6 +72,7 @@ from mcparr.kinds.servarr import (
     narrow_queue,
     probe,
     quality,
+    queue_note,
     queue_rows,
     read_status,
     read_storage,
@@ -345,6 +345,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         # checked below as well.
         query["seriesIds"] = arguments.series_id
     items, total = await queue_rows(context, instance, KIND, query)
+    read_count, read_total = len(items), total
     keep = _wanted(arguments)
     items, total, partial = narrow_queue(
         items,
@@ -388,7 +389,15 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
-        note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Sonarr") if partial else None,
+        note=queue_note(
+            "Sonarr",
+            partial=partial,
+            read=read_count,
+            total=read_total,
+            native="series_id",
+            given=arguments.series_id is not None,
+            rows=QUEUE_ROWS,
+        ),
         unmatched=await unmatched(context, instance, "Sonarr", "title") if keep else None,
     )
 
@@ -1189,7 +1198,9 @@ TOOLS: Final = (
             "series or episode (`season` too, with a series), so there is no need to read it "
             "all. `download` is a code for the download: pass it to the download client's tool "
             "(its `download` argument) to see why the download is slow or stuck; the same code "
-            "is the same download in every app that lists it."
+            "is the same download in every app that lists it. "
+            "`offset` reads on, but only through the first 500 rows MCParr reads; a queue can "
+            "change between two pages, so a row may be missed or come twice."
         ),
         service=KIND,
         input_model=QueueInput,

@@ -46,7 +46,6 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
-    PARTIAL_NOTE,
     PLAYS_ELSEWHERE,
     REASON_DESCRIPTION,
     OffsetInput,
@@ -62,6 +61,7 @@ from mcparr.kinds.servarr import (
     narrow_queue,
     probe,
     quality,
+    queue_note,
     queue_rows,
     read_status,
     read_storage,
@@ -266,6 +266,7 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         # checked below as well.
         query["movieIds"] = arguments.movie_id
     items, total = await queue_rows(context, instance, KIND, query)
+    read_count, read_total = len(items), total
     keep = _wanted(arguments)
     items, total, partial = narrow_queue(items, total, keep, app_filters=True)
     projected = [
@@ -304,7 +305,15 @@ async def queue(context: ToolContext, arguments: QueueInput) -> Queue:
         known_total=total - unknown_total if unknown_total is not None else None,
         unknown_total=unknown_total,
         items=projected,
-        note=PARTIAL_NOTE.format(rows=QUEUE_ROWS, app="Radarr") if partial else None,
+        note=queue_note(
+            "Radarr",
+            partial=partial,
+            read=read_count,
+            total=read_total,
+            native="movie_id",
+            given=arguments.movie_id is not None,
+            rows=QUEUE_ROWS,
+        ),
         unmatched=await unmatched(context, instance, "Radarr", "title") if keep else None,
     )
 
@@ -775,7 +784,9 @@ TOOLS: Final = (
             "narrows the queue to one movie, so there is no need to read it all. `download` is a "
             "code for the download: pass it to the download client's tool (its `download` "
             "argument) to see why the download is slow or stuck; the same code is the same "
-            "download in every app that lists it."
+            "download in every app that lists it. "
+            "`offset` reads on, but only through the first 500 rows MCParr reads; a queue can "
+            "change between two pages, so a row may be missed or come twice."
         ),
         service=KIND,
         input_model=QueueInput,

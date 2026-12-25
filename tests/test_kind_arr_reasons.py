@@ -242,7 +242,8 @@ async def test_a_big_queue_and_a_filter_the_app_lacks_says_it_may_have_missed_ro
     # An app that filtered by series itself says how many: its count stands.
     own, _ = await call(SONARR, "sonarr_queue", answers, {"series_id": 7})
     assert own.model_dump()["total"] == 900
-    assert "note" not in own.model_dump()
+    # Its other rows are out of reach of an offset, and nothing invites to one.
+    assert "cannot be reached" in own.model_dump()["note"]
 
 
 def radarr_row(movie: int, **fields: Any) -> dict[str, Any]:
@@ -308,7 +309,8 @@ async def test_lidarr_album_filter_on_a_big_queue_says_it_may_have_missed_rows()
     assert "Lidarr" in output.model_dump()["note"]
     own, _ = await call(LIDARR, "lidarr_queue", answers, {"artist_id": 1})
     assert own.model_dump()["total"] == 700
-    assert "note" not in own.model_dump()
+    # Its other rows are out of reach of an offset, and nothing invites to one.
+    assert "cannot be reached" in own.model_dump()["note"]
 
 
 async def test_the_queue_descriptions_lead_to_one_title_and_to_the_client() -> None:
@@ -919,3 +921,67 @@ async def test_each_queue_says_where_its_page_starts() -> None:
         data = output.model_dump()
         assert (data["offset"], data["returned"], data["total"]) == (1, 2, 4)
         assert "(items 2 to 3)" in output.text()
+
+
+async def test_a_queue_longer_than_what_is_read_says_where_the_rest_can_be_reached() -> None:
+    cases = (
+        (
+            SONARR,
+            "sonarr_queue",
+            "/api/v3/queue",
+            [sonarr_row(7, n) for n in range(1, 6)],
+            "series_id",
+        ),
+        (RADARR, "radarr_queue", "/api/v3/queue", [radarr_row(n) for n in range(1, 6)], "movie_id"),
+        (
+            LIDARR,
+            "lidarr_queue",
+            "/api/v1/queue",
+            [lidarr_row(1, n) for n in range(1, 6)],
+            "artist_id",
+        ),
+    )
+    for kind, name, path, rows, native in cases:
+        answers = {path: queue(rows, total=8)}
+        # The page at the end of what was read: more rows are counted, none is within reach.
+        end, _ = await call(kind, name, answers, {"limit": 2, "offset": 4})
+        data = end.model_dump()
+        assert (data["returned"], data["total"]) == (1, 8)
+        assert data["note"] == (
+            "MCParr reads the first 5 rows of the queue. The other 3 can be reached with "
+            f"`{native}`."
+        )
+        assert data["note"] in end.text()
+        past, _ = await call(kind, name, answers, {"limit": 2, "offset": 5})
+        assert past.model_dump()["returned"] == 0
+        assert "can be reached with" in past.model_dump()["note"]
+        # Nothing is said of a queue that was read whole.
+        whole_one, _ = await call(kind, name, {path: queue(rows)}, {"limit": 2, "offset": 4})
+        assert "note" not in whole_one.model_dump()
+
+
+async def test_the_last_page_of_each_queue_is_not_truncated_and_the_one_before_is() -> None:
+    cases = (
+        (SONARR, "sonarr_queue", "/api/v3/queue", [sonarr_row(7, n) for n in range(1, 5)]),
+        (RADARR, "radarr_queue", "/api/v3/queue", [radarr_row(n) for n in range(1, 5)]),
+        (LIDARR, "lidarr_queue", "/api/v1/queue", [lidarr_row(1, n) for n in range(1, 5)]),
+    )
+    for kind, name, path, rows in cases:
+        answers = {path: queue(rows)}
+        middle, _ = await call(kind, name, answers, {"limit": 2, "offset": 1})
+        assert middle.model_dump()["truncated"] is True
+        last, _ = await call(kind, name, answers, {"limit": 2, "offset": 2})
+        assert (last.model_dump()["returned"], last.model_dump()["truncated"]) == (2, False)
+        past, _ = await call(kind, name, answers, {"limit": 2, "offset": 4})
+        assert (past.model_dump()["returned"], past.model_dump()["truncated"]) == (0, False)
+
+
+def test_every_queue_says_a_queue_can_change_between_pages() -> None:
+    for kind, name in (
+        (SONARR, "sonarr_queue"),
+        (RADARR, "radarr_queue"),
+        (LIDARR, "lidarr_queue"),
+    ):
+        description = tool(kind, name).description
+        assert "a row may be missed or come twice" in description
+        assert "first 500 rows" in description

@@ -283,6 +283,27 @@ def narrow_queue(
     return kept, len(kept), True
 
 
+BEYOND_NOTE: Final = "MCParr reads the first {rows} rows of the queue. The other {other} {how}."
+
+
+def queue_note(
+    app: str, *, partial: bool, read: int, total: int, native: str, given: bool, rows: int = 500
+) -> str | None:
+    """What a queue's reader says of the rows it cannot reach, so that no page leads to nothing.
+
+    With a filter the app lacks (``partial``) the rows searched are the first ``rows``. Else, where
+    the app counts more rows than were read, the others are out of reach of ``offset`` too: they
+    can be asked for with ``native`` (the filter the app applies itself), unless it is already
+    given, and then they cannot be reached."""
+    if partial:
+        return PARTIAL_NOTE.format(rows=rows, app=app)
+    if total <= read:
+        return None
+    other = total - read
+    how = "cannot be reached" if given else f"can be reached with `{native}`"
+    return BEYOND_NOTE.format(rows=read, other=other, how=how)
+
+
 class Unmatched(ToolItem):
     """What a filtered queue leaves out: the downloads the app cannot match to a title."""
 
