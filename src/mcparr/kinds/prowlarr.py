@@ -43,6 +43,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.servarr import (
+    OffsetInput,
     Status,
     headers,
     probe,
@@ -115,7 +116,7 @@ class Indexers(Paged):
         return "\n".join(lines)
 
 
-async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
+async def indexers(context: ToolContext, arguments: OffsetInput) -> Indexers:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
@@ -130,7 +131,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
     items = listed
     declare(ValueKind.TRACKER_NAME, (i.get("name") for i in items))
     projected = []
-    for item in items[: arguments.limit]:
+    for item in items[arguments.offset : arguments.offset + arguments.limit]:
         indexer_id = whole(item.get("id"))
         failure = state.get(indexer_id, {}) if indexer_id is not None else {}
         projected.append(
@@ -150,7 +151,7 @@ async def indexers(context: ToolContext, arguments: PagedInput) -> Indexers:
         instance=instance,
         total=len(items),
         returned=len(projected),
-        truncated=len(items) > len(projected),
+        truncated=len(items) > arguments.offset + len(projected),
         items=projected,
     )
 
@@ -296,7 +297,7 @@ TOOLS: Final = (
             "stored failure state. Never its settings, and no indexer is contacted."
         ),
         service=KIND,
-        input_model=PagedInput,
+        input_model=OffsetInput,
         output_model=Indexers,
         run=indexers,
         requests=("indexers", "indexer_status"),

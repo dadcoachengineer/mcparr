@@ -907,7 +907,8 @@ def autobrr(world: World, request: httpx.Request) -> httpx.Response:
         if status:
             rows = [r for r in rows if r["action_status"][0]["status"] == status]
         limit = int(request.url.params.get("limit", "20"))
-        return ok({"count": len(rows), "next_cursor": 0, "data": rows[:limit]})
+        start = int(request.url.params.get("offset", "0"))
+        return ok({"count": len(rows), "next_cursor": 0, "data": rows[start : start + limit]})
 
     filters = [{"id": 5, "name": "Everything 1080p", "enabled": True, "priority": 10}]
     return route(

@@ -51,11 +51,11 @@ async def test_the_declaring_and_masking_run_in_a_worker_thread_with_the_call_s_
     real = qb._project
     default = anyio.to_thread.current_default_thread_limiter()
 
-    def spy(listed: list[Any], limit: int) -> Any:
+    def spy(listed: list[Any], limit: int, *rest: Any) -> Any:
         seen.append((threading.get_ident(), current_held()))
         assert qb.POOL.borrowed_tokens >= 1
         assert default.borrowed_tokens == 0
-        return real(listed, limit)
+        return real(listed, limit, *rest)
 
     monkeypatch.setattr(qb, "_project", spy)
     held = HeldSecrets(["fakesecret1"])

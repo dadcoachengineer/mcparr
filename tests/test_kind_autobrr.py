@@ -204,7 +204,6 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("POST", "/api/release/77/actions/1/retry"),
         ("DELETE", "/api/release"),
         ("GET", "/api/release?offset=0&limit=5&q=example"),
-        ("GET", "/api/release?offset=5&limit=5"),
         ("GET", "/api/keys"),
         ("GET", "/api/logs/files"),
         ("GET", "/api/irc/events"),

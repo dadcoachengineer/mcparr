@@ -84,12 +84,23 @@ def _noted(output: ToolOutput, said: str) -> ToolOutput:
     return output.model_copy(update={"notes": [said, *output.own_notes()]})
 
 
+def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
+    """The arguments that narrow the tool's list and that the call has not used: one that is set
+    (to anything but its default) is no advice."""
+    fields = type(arguments).model_fields
+    return tuple(
+        name
+        for name in type(arguments).narrows
+        if getattr(arguments, name, fields[name].default) == fields[name].default
+    )
+
+
 def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
     """What is not shown of ``original`` to make ``shorter``, and what the tool really offers to
     get at it, said in one way for every tool:
 
     - where the tool reads on (``offset``, ``next_offset``, a cursor), how;
-    - else the arguments the tool names as narrowing its list;
+    - else the arguments the tool names as narrowing its list, and the call has not set already;
     - else that the rest cannot be shown here.
     """
     kept = len(getattr(shorter, field))
@@ -118,8 +129,8 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
         # What the app gave was for the whole page: a shorter page has its own.
         again = f"Ask again with the same arguments and limit={kept}"
         return f"{said} {again}: the next_cursor then leads on."
-    if arguments_type.narrows:
-        names = ", ".join(f"`{name}`" for name in arguments_type.narrows)
+    if unused := unused_narrows(arguments):
+        names = ", ".join(f"`{name}`" for name in unused)
         return f"{said} To get at them, narrow the question with {names}."
     return f"{said} The rest cannot be shown here."
 
@@ -176,7 +187,6 @@ def too_large(output: ToolOutput, arguments: ToolInput) -> str:
             "the result is too large: even its first item is over the "
             f"{MAX_RESULT_BYTES:,} characters a client takes"
         )
-    narrows = type(arguments).narrows
-    if narrows:
+    if narrows := unused_narrows(arguments):
         return f"{said}; narrow the question with " + ", ".join(f"`{name}`" for name in narrows)
     return said

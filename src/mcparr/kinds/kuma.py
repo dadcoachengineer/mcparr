@@ -54,14 +54,13 @@ from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
     Paged,
-    PagedInput,
     check_cancelled,
     choose_instance,
     masking,
     text,
     word,
 )
-from mcparr.kinds.servarr import NoOptions
+from mcparr.kinds.servarr import NoOptions, OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -184,7 +183,7 @@ class MonitorStatus(StrEnum):
     maintenance = "maintenance"
 
 
-class MonitorsInput(PagedInput):
+class MonitorsInput(OffsetInput):
     narrows = ("status",)
     status: MonitorStatus | None = Field(default=None, description="Only monitors in this status")
 
@@ -318,12 +317,12 @@ async def monitors(context: ToolContext, arguments: MonitorsInput) -> Monitors:
         unknown=states.count("unknown"),
     )
     wanted = [m for m in every if arguments.status is None or m.status == arguments.status]
-    shown = wanted[: arguments.limit]
+    shown = wanted[arguments.offset : arguments.offset + arguments.limit]
     return Monitors(
         instance=instance,
         total=len(wanted),
         returned=len(shown),
-        truncated=len(shown) < len(wanted),
+        truncated=arguments.offset + len(shown) < len(wanted),
         counts=counts,
         monitors=shown,
         note=PUSH_DOWN_NOTE
@@ -352,7 +351,9 @@ TOOLS: Final = (
         "A push monitor that is down means its job reported a problem or stopped reporting, and "
         "the metrics can't tell which: look for the cause in the apps' own tools (stack_health "
         "shows the warnings an app reports) before blaming the job. A group is down because a "
-        "monitor in it is, and the metrics don't list which.",
+        "monitor in it is, and the metrics don't list which. `offset` reads on through the list "
+        "(of all, or of the `status` asked for): the list is down first, then by name, so a "
+        "monitor that changes status between two calls moves, and may be read twice or missed.",
         service=KIND,
         input_model=MonitorsInput,
         output_model=Monitors,
