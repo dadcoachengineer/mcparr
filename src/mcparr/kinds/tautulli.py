@@ -388,7 +388,6 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
     )
     declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in rows[: arguments.limit]))
     plays = [_play(r) for r in rows[: arguments.limit]]
-    total = max(total, arguments.offset + len(plays))
     return History(
         instance=instance,
         total=total,

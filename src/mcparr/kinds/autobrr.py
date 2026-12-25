@@ -800,7 +800,7 @@ async def releases(context: ToolContext, arguments: ReleasesInput) -> Releases:
         page.get("data"), KIND, instance, "id", "name", "filter_status", "timestamp", "indexer"
     )
     count = whole(page.get("count"))
-    total = max(count if count is not None else 0, arguments.offset + len(items))
+    total = max(count if count is not None else 0, len(items))
     # Read in a worker thread: a long rejection must not hold up the event loop (#134).
     projected = await anyio.to_thread.run_sync(_releases, items[: arguments.limit])
     return Releases(

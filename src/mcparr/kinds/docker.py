@@ -45,7 +45,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, Self
 
 import anyio
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Choice, ChoiceList, Probe, ServiceKind, ToolNeed, clean_version
@@ -817,23 +817,29 @@ class Logs(ToolOutput):
         "were cut: the answer does not reach back to the time asked for, or does not search it"
     )
 
-    # The place of each line in ``lines`` among the lines read, counted from the newest (0), so
-    # that a cut knows where to read on from. Never in the answer.
-    _ranks: list[int] = PrivateAttr(default_factory=list)
+    places: list[int] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With contains: how far from the newest line read (0) each line returned "
+        "stood, so that a cut leads on from the right one. Absent without it, when the lines "
+        "follow one another",
+    )
 
     def first(self, count: int) -> Self:
         """The newest ``count`` lines: ``next_offset`` leads on from the oldest of them, so that
         every line cut is read again, none skipped."""
         shorter = super().first(count)
         # Without the places (a result made by hand), the lines follow one another.
-        every = self._ranks
-        if len(every) != len(self.lines):
+        every = self.places
+        if every is None or len(every) != len(self.lines):
             every = list(range(len(self.lines) - 1, -1, -1))
         ranks = every[-count:] if count > 0 else []
-        update = {"next_offset": self.offset + ranks[0] + 1 if ranks else None}
-        copy = shorter.model_copy(update=update)
-        copy._ranks = ranks
-        return copy
+        return shorter.model_copy(
+            update={
+                "next_offset": self.offset + ranks[0] + 1 if ranks else None,
+                "places": ranks if self.places is not None else None,
+            }
+        )
 
     def text(self) -> str:
         if self.lines_searched is None and self.since is None:
@@ -863,6 +869,10 @@ class Logs(ToolOutput):
             notes.append(
                 "fewer lines than asked for: "
                 + ("older ones were not read" if self.older_lines_unread else "the log has no more")
+            )
+        if self.next_offset is None and self.lines_asked >= TAIL_LIMIT and self.older_lines_unread:
+            notes.append(
+                f"MCParr reads at most the last {TAIL_LIMIT} lines, and older ones may exist"
             )
         return [*said, *([f"({'; '.join(notes)})"] if notes else [])]
 
@@ -1175,6 +1185,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         offset=arguments.offset,
         lines_wanted=wanted,
         next_offset=arguments.offset + read if more else None,
+        places=ranks if searching else None,
         blank_lines_left_out=blanks,
         lines_read=len(parsed),
         count_reached=read >= wanted,
@@ -1188,7 +1199,6 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         looked_back_to=looked_back,
         reach_limited=(since is not None or searching) and (unread or older_cut > 0),
     )
-    result._ranks = ranks
     return result
 
 
