@@ -1956,7 +1956,12 @@ async def test_the_history_says_stopped_and_how_far_back_the_log_goes() -> None:
     assert "stopped" in text
     assert "finished" not in text
     assert "back to 2025-12-16T15:00:00Z" in text
-    assert "keeps 30 days of log by default" in text
+    first = output.own_notes()[0]
+    assert first.endswith(
+        "back to 2025-12-16T15:00:00Z; the app keeps 30 days of log by default. "
+        "Every stop is logged, also one after a few seconds."
+    )
+    assert first in text
     for name in ("jellyfin_history",):
         description = tool(JELLYFIN, name).description
         assert "stopped" in description

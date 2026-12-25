@@ -1217,7 +1217,7 @@ def test_the_shared_torrent_and_page_are_what_they_were_for_a_client_with_no_goa
         "tracker",
         "private",
     }
-    assert set(tq.Torrents.model_fields) - {"left_out"} == {
+    assert set(tq.Torrents.model_fields) - {"left_out", "notes"} == {
         "instance",
         "total",
         "returned",
@@ -1225,7 +1225,7 @@ def test_the_shared_torrent_and_page_are_what_they_were_for_a_client_with_no_goa
         "items",
         "note",
     }
-    assert set(tq.Categories.model_fields) - {"left_out"} == {"instance", "categories"}
+    assert set(tq.Categories.model_fields) - {"left_out", "notes"} == {"instance", "categories"}
 
 
 def test_the_shared_text_of_a_page_is_unchanged_for_a_client_with_no_goal() -> None:

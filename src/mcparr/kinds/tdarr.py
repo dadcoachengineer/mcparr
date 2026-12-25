@@ -893,15 +893,19 @@ class Nodes(ToolOutput):
             lines.extend(
                 f"  {j.job_type or 'job'} {j.percentage}% {j.file or ''}" for j in node.jobs
             )
-        timed = [node.schedule for node in self.nodes if node.schedule is not None]
-        if timed:
-            zone = timed[0].time_zone
-            lines.append(
-                f"Schedule times are Tdarr's server clock ({zone})"
-                if zone
-                else f"Schedule times are Tdarr's server clock: {NODE_ZONE_UNKNOWN}"
-            )
+        lines.extend(self.own_notes())
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        timed = [node.schedule for node in self.nodes if node.schedule is not None]
+        if not timed:
+            return []
+        zone = timed[0].time_zone
+        return [
+            f"Schedule times are Tdarr's server clock ({zone})"
+            if zone
+            else f"Schedule times are Tdarr's server clock: {NODE_ZONE_UNKNOWN}"
+        ]
 
 
 def _busy_workers(node: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1180,15 +1184,19 @@ class Queue(ToolOutput):
             + _schedule_text(q.schedule, q.schedule_note)
             for q in self.libraries
         )
-        timed = [q.schedule for q in self.libraries if q.schedule and q.schedule.off_slots > 0]
-        if timed:
-            zone = timed[0].time_zone
-            lines.append(
-                f"Schedule times are Tdarr's server clock ({zone})"
-                if zone
-                else f"Schedule times are Tdarr's server clock: {ZONE_UNKNOWN}"
-            )
+        lines.extend(self.own_notes())
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        timed = [q.schedule for q in self.libraries if q.schedule and q.schedule.off_slots > 0]
+        if not timed:
+            return []
+        zone = timed[0].time_zone
+        return [
+            f"Schedule times are Tdarr's server clock ({zone})"
+            if zone
+            else f"Schedule times are Tdarr's server clock: {ZONE_UNKNOWN}"
+        ]
 
 
 _TRANSCODE_NAMES: Final = {
@@ -2362,12 +2370,16 @@ class MissingVideo(ToolOutput):
             + (", check held up (too many packets buffered)" if s.check_held_up else "")
             for s in self.suspects
         )
-        if self.suspects:
-            lines.append(
-                "Each is a health check that decoded too few frames, not proof of damage: play "
-                "the file to confirm."
-            )
+        lines.extend(self.own_notes())
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        if not self.suspects:
+            return []
+        return [
+            "Each is a health check that decoded too few frames, not proof of damage: play "
+            "the file to confirm."
+        ]
 
 
 def _video_stream(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -3125,13 +3137,9 @@ class TdarrFile(ToolOutput):
             return "\n".join(lines)
         if not self.found:
             what = "name" if self.match_total is not None else "path"
-            hint = (
-                "; if this is a part of a name, give the whole name as sonarr_item or "
-                "radarr_item gives it"
-                if what == "name"
-                else ""
+            return "\n".join(
+                [f"{self.instance}: Tdarr has no file with that {what}", *self.own_notes()]
             )
-            return f"{self.instance}: Tdarr has no file with that {what}{hint}"
         parts = [
             f"{self.instance}: {self.file or 'file'}",
             f"health check {self.health_check or 'unknown'}",
@@ -3144,6 +3152,14 @@ class TdarrFile(ToolOutput):
         if self.other_endings:
             parts.append(f"{self.other_endings} more with the name and another ending")
         return ", ".join(parts)
+
+    def own_notes(self) -> list[str]:
+        if self.matches or self.found or self.match_total is None:
+            return []
+        return [
+            "If this is a part of a name, give the whole name as sonarr_item or radarr_item "
+            "gives it."
+        ]
 
 
 def _no_file(

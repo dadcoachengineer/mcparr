@@ -143,6 +143,10 @@ made-up stack and finds the rest by itself. `tests/scenarios/test_discovery.py` 
 * `never_filled.txt`: fields that no made-up app fills. A field a tool returns but the made-up app
   does not send cannot be measured, so it is listed here until the app sends it.
 
+`left_out` and `notes` (the sentences of a text, #566) are not in the survey's lists: `left_out` is
+in an answer only when rows could not be read, and `notes` holds MCParr's own words, which the
+survey does not compare. `tests/scenarios/test_notes.py` reads the same worlds and checks `notes`. Tests of their own (`tests/test_answers_that_fit.py`, `tests/test_unreadable_is_not_empty.py`) hold them.
+
 The survey asks every tool the service offers, a tool that needs an id or a name with one taken
 from an earlier answer, as an assistant would. A tool it cannot ask because the world has nothing to ask it with is named in
 `NOT_CALLED` in `discover.py` with the reason, and the test fails for any other: first make the

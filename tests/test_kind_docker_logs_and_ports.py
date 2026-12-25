@@ -410,7 +410,7 @@ async def test_since_asks_for_the_most_at_once_and_cuts_to_lines_and_says_so() -
     assert output.looked_back_to == output.lines[0].time
     assert (
         output.text()
-        .split("\n")[0]
+        .split("\n")[1]
         .endswith(
             f"(looked back to 2026-12-24 {output.looked_back_to[11:16]} only, "  # type: ignore[index]
             f"50 older lines cut, raise lines (max {dk.MAX_LINES}))"
@@ -441,7 +441,7 @@ async def test_hourly_lines_since_seven_days_say_how_far_back_the_lines_reach() 
     assert output.lines == []  # the job is 9 days old, and the answer says how far it looked
     assert output.reach_limited
     assert output.lines_searched == 100
-    first = output.text().split("\n")[0]
+    first = output.text().split("\n")[1]
     assert "looked back to " in first
     assert "raise lines (max 500)" in first or "older lines cut" in first
 
@@ -473,7 +473,7 @@ async def test_the_read_limit_is_said_where_raising_lines_cannot_help() -> None:
     assert engine.tails == ["500", str(dk.TAIL_LIMIT)]
     assert output.reach_limited
     assert output.lines_asked == dk.TAIL_LIMIT
-    assert f"Docker's last {dk.TAIL_LIMIT} lines were read" in output.text().split("\n")[0]
+    assert f"Docker's last {dk.TAIL_LIMIT} lines were read" in output.text().split("\n")[1]
 
 
 async def test_a_line_docker_split_counts_as_the_messages_it_was() -> None:
