@@ -189,7 +189,7 @@ async def test_the_probe_reads_the_health_and_reports_no_version(kind: ServiceKi
 
     def handle(request: httpx.Request) -> httpx.Response:
         sent.append(request)
-        return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, json={"status": "ok", "lastMamContactResult": "ok"})
 
     client = ServiceClient("main", BASE, kind.request_list, transport=httpx.MockTransport(handle))
     assert kind.probe is not None

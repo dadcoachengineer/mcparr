@@ -65,10 +65,11 @@ from pydantic import Field
 from mcparr import download_code
 from mcparr.config import KindSchema
 from mcparr.kinds import torrents as tq
-from mcparr.kinds.base import Probe, ServiceKind, clean_version
+from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     DownloadInput,
     InstanceInput,
+    app_version,
     as_dict,
     as_list,
     choose_instance,
@@ -185,8 +186,8 @@ async def probe(client: ServiceClient) -> Probe:
     try:
         version = response.content.decode("ascii").strip()
     except UnicodeDecodeError:
-        raise ValueError("not a version") from None
-    return Probe(version=clean_version(version))
+        raise unexpected(KIND, client.instance) from None
+    return Probe(version=app_version(version, KIND, client.instance))
 
 
 # --- qbittorrent_transfer -------------------------------------------------------------------------

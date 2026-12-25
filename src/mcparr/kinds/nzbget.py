@@ -58,6 +58,7 @@ from mcparr.kinds.common import (
     DownloadInput,
     InstanceInput,
     PagedInput,
+    as_app_dict,
     as_dict,
     as_list,
     check_cancelled,
@@ -158,7 +159,7 @@ async def _rpc(context: ToolContext, instance: str, rule: str) -> Any:
 
 
 async def probe(client: ServiceClient) -> Probe:
-    answer = as_dict(await get_json(client, "version"), KIND, client.instance)
+    answer = as_app_dict(await get_json(client, "version"), KIND, client.instance, "result")
     version = clean_version(answer.get("result"))
     note = None
     if version is not None and (found := re.match(r"[0-9]+", version)) and int(found[0]) < 21:

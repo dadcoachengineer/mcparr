@@ -53,6 +53,7 @@ from mcparr.kinds.common import (
     Paged,
     PagedInput,
     TitleIds,
+    as_app_dict,
     as_dict,
     as_list,
     choose_instance,
@@ -405,8 +406,10 @@ class MediaPage(Paged):
 def probe_for(d: Dialect) -> ProbeFunction:
     async def probe(client: ServiceClient) -> Probe:
         """The version from ``/System/Info/Public``, then ``/System/Info``, which needs the key."""
-        public = as_dict(await get_json(client, "public"), d.kind, client.instance)
-        info = as_dict(await get_json(client, "info"), d.kind, client.instance)
+        public = as_app_dict(
+            await get_json(client, "public"), d.kind, client.instance, "Version", "Id"
+        )
+        info = as_app_dict(await get_json(client, "info"), d.kind, client.instance, "Version", "Id")
         pending = flag(info.get("HasPendingRestart"))
         return Probe(
             version=clean_version(public.get("Version")),
