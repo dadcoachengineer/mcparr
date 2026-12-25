@@ -876,7 +876,8 @@ class Fleet:
         self.sent: list[tuple[str, str]] = like.sent if like else []
         self.hung: set[str] = like.hung if like else set()
         self.rejecting: set[str] = like.rejecting if like else set()
-        self.erroring: set[str] = like.erroring if like else set()  # login answers HTTP 503
+        self.erroring: set[str] = like.erroring if like else set()  # login answers an HTTP error
+        self.error_status: list[int] = like.error_status if like else [503]
         self.slow_reads: set[str] = like.slow_reads if like else set()
         self.slow_reject: list[bool] = like.slow_reject if like else [False]
         self.form = form
@@ -892,7 +893,7 @@ class Fleet:
                 await anyio.sleep(self.HANG)
                 raise httpx.ReadTimeout("no answer")
             if host in self.erroring:
-                return httpx.Response(503)
+                return httpx.Response(self.error_status[0])
             if host in self.rejecting:
                 if self.slow_reject[0]:
                     # Long enough for a call in another thread or process to ask the database.
@@ -1416,6 +1417,14 @@ async def test_every_lease_is_given_back_after_a_login_whichever_way_it_ends(
     assert got["c"].startswith("timed out")
     assert lease_rows(tmp_path) == 0
     fleet.hung.clear()
+    for status in (500, 503):  # a login the app answers with a server error
+        fleet.erroring.add("192.0.2.14")
+        fleet.error_status[0] = status
+        got.clear()
+        await one_call(fleet.client("d", APPS["d"]), got, "d")
+        assert got["d"].startswith("app error"), got  # not accepted, not rejected
+        assert lease_rows(tmp_path) == 0
+    fleet.erroring.clear()
     fleet.rejecting.add("192.0.2.12")
     await one_call(fleet.client("b", APPS["b"]), {}, "b")  # rejected
     assert lease_rows(tmp_path) == 0
