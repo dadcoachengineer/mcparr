@@ -700,6 +700,12 @@ async def test_emby_does_not_claim_how_long_it_keeps_its_log() -> None:
     assert "days" not in text
     assert "stopped" in text
     assert "days" not in tool(EMBY, "emby_history").description
+    first = output.own_notes()[0]
+    assert first.endswith(
+        "back to 2025-12-16T16:00:00Z; how long the app keeps its log is not known. "
+        "Every stop is logged, also one after a few seconds."
+    )
+    assert first in output.text()
     assert output.oldest_entry == "2025-12-16T16:00:00Z"
 
 

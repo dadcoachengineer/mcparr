@@ -1258,12 +1258,12 @@ class History(MediaPage):
 
     def own_notes(self) -> list[str]:
         keeps = (
-            f"keeps {self.log_days} days of log by default"
+            f"the app keeps {self.log_days} days of log by default"
             if self.log_days is not None
-            else "how long it keeps its log is not known"
+            else "how long the app keeps its log is not known"
         )
         said = [
-            f"Read {self.scanned} log entries back to {self.oldest_entry or '?'}; the app {keeps}. "
+            f"Read {self.scanned} log entries back to {self.oldest_entry or '?'}; {keeps}. "
             "Every stop is logged, also one after a few seconds."
         ]
         if self.names_unread:
