@@ -159,6 +159,8 @@ TIERS: Final[Mapping[str, Tier]] = {
     "retagged": "routine",
     "other": "routine",
 }
+NO_REASON: Final = "no reason given"
+_REASONED: Final = frozenset({"download_failed", "download_ignored", "import_incomplete"})
 _TIER_RANK: Final = {"trouble": 0, "changed": 1, "routine": 2}
 
 _SINCE: Final = f"^(?:{docker._DURATION_PATTERN}|{docker._TIME_PATTERN})$"
@@ -277,7 +279,7 @@ class StackTimeline(ToolOutput):
     since: str = Field(description="The start of the window, UTC")
     until: str = Field(description="When the apps were read, UTC")
     groups: list[Group] = Field(
-        description="Trouble first, then changes, then routine counts; newest first in each"
+        description="Trouble first (oldest first), then changes, then routine counts (newest first)"
     )
     total: int
     returned: int
@@ -345,9 +347,11 @@ class StackTimeline(ToolOutput):
     def text(self) -> str:
         whole = self.whole()
         read = sum(1 for s in whole.sources.values() if s.state != "not_read")
+        left = sum(n.instances for n in whole.not_asked.values())
         head = (
             f"stack_timeline: {counted(whole.total, 'group')} since {_short(whole.since)} "
-            f"({read} of {counted(len(whole.sources), 'instance')} read"
+            f"(read {read} of {counted(len(whole.sources) + left, 'instance')}; "
+            "trouble oldest first, the rest newest first"
             + (f", narrowed to {whole.only}" if whole.only else "")
             + ")"
         )
@@ -763,7 +767,11 @@ def _group(
             reverse=True,
         )
         tier = TIERS[what]
-        counts = Counter(e.reason for e in found if e.reason)
+        counts = Counter(
+            e.reason if e.reason and unfenced(e.reason).strip() else NO_REASON
+            for e in found
+            if e.reason or what in _REASONED
+        )
         top = counts.most_common(MAX_REASONS)
         codes = sorted({e.download for e in found if e.download})[:MAX_CODES]
         groups.append(
@@ -787,8 +795,12 @@ def _group(
         )
     groups.sort(key=lambda g: (g.kind, g.instance, g.what))
     groups.sort(key=lambda g: g.last or "", reverse=True)
-    groups.sort(key=lambda g: _TIER_RANK[g.tier])
-    return groups
+    # What began first comes first in trouble, where it is likelier the cause; the rest, newest.
+    trouble = sorted(
+        (g for g in groups if g.tier == "trouble"), key=lambda g: g.first or g.last or ""
+    )
+    rest = sorted((g for g in groups if g.tier != "trouble"), key=lambda g: _TIER_RANK[g.tier])
+    return trouble + rest
 
 
 # --- the tool -------------------------------------------------------------------------------------
@@ -964,9 +976,11 @@ def stack_timeline_tool(
         name="stack_timeline",
         title="What happened since",
         description=(
-            "What has changed since a time (default 24 hours), newest first within three tiers: "
+            "What happened since a time (default 24 hours), in three tiers: "
             "what failed or stopped, then what was recreated, restarted or deleted, then ordinary "
-            "successes as counts. Each group has its count, first and last time, and the tool that "
+            "successes as counts. Trouble is oldest first, since the first thing to fail is the "
+            "likelier cause, the rest newest first. For how it is now, use stack_health. Each "
+            "group has its count, first and last time, and the tool that "
             "shows its events. Reads only apps that date their answers: Docker's containers "
             "(created, restarted, stopped, from the list, with the container's own detail for the "
             "few that moved; a time from Docker's rounded text is marked about), the history of "

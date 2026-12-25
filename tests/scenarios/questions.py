@@ -1462,12 +1462,18 @@ QUESTIONS: tuple[Question, ...] = (
             says("aborted: the release was removed from the indexer", "stack_timeline"),
             says("no space left on device", "stack_timeline"),
             Fact(
-                "the stopped container comes before the failed downloads",
-                lambda a: a.first("stack_timeline")["groups"][0]["what"] == "container_stopped",
+                "what began first comes first: the failed downloads, then the stop",
+                lambda a: (
+                    [g["what"] for g in a.first("stack_timeline")["groups"]][:3]
+                    == ["download_failed", "download_failed", "container_stopped"]
+                ),
             ),
             Fact(
                 "the stopped container's time is said to be about, not exact",
-                lambda a: a.first("stack_timeline")["groups"][0]["approximate"] is True,
+                lambda a: any(
+                    g["what"] == "container_stopped" and g["approximate"] is True
+                    for g in a.first("stack_timeline")["groups"]
+                ),
             ),
             Fact(
                 "versions and warnings are said not to be compared",

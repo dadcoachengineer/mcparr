@@ -207,11 +207,12 @@ def by(output: StackTimeline) -> dict[tuple[str, str, str], Any]:
 async def test_a_night_with_a_stopped_container_and_failed_downloads() -> None:
     output, _ = await run()
     order = [(g.kind, g.what) for g in output.groups]
-    # What failed or stopped first, newest first; then what changed; then the routine counts.
+    # Trouble, oldest first (the stop at 03:05 began before the failures at 03:12 and 03:20), then
+    # what changed, then the routine counts, newest first.
     assert order == [
+        ("docker", "container_stopped"),
         ("sonarr", "download_failed"),
         ("sabnzbd", "download_failed"),
-        ("docker", "container_stopped"),
         ("docker", "container_created"),
         ("docker", "container_restarted"),
         ("sabnzbd", "downloaded"),
@@ -267,8 +268,37 @@ async def test_the_first_ten_lines_hold_the_likely_cause() -> None:
     assert "exit 137" in head
     assert "out of memory" in head
     assert lines[0].startswith(
-        "stack_timeline: 9 groups since 2026-12-25 02:00Z (5 of 5 instances read)"
+        "stack_timeline: 9 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
+        "trouble oldest first, the rest newest first)"
     )
+
+
+async def test_a_failure_with_no_reason_is_counted_as_no_reason_given() -> None:
+    rows = [
+        row(at(3, 0), "downloadFailed", 1, message=""),
+        row(at(3, 1), "downloadFailed", 2, message="  "),
+        row(at(3, 2), "downloadFailed", 3, message="Gone"),
+    ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    group = by(output)[("sonarr", "tv", "download_failed")]
+    counted = {r.text: r.count for r in group.reasons}
+    assert counted["no reason given"] == 2
+    assert counted["<<untrusted:sonarr.history.reason>>Gone<</>>"] == 1
+    # A group that has no reasons at all (an import) does not say "no reason given".
+    assert all(
+        r.text != "no reason given" for g in output.groups if g.tier != "trouble" for r in g.reasons
+    )
+
+
+async def test_a_cut_by_size_says_where_to_read_on() -> None:
+    """The fit cuts an answer with ``first``: the next offset follows the page's own offset."""
+    whole, _ = await run({"limit": 100})
+    page = whole.model_copy(update={"offset": 3})
+    cut = page.first(2)
+    assert (cut.next_offset, len(cut.groups)) == (5, 2)
+    assert cut.truncated
+    end = whole.model_copy(update={"offset": 0}).first(len(whole.groups))
+    assert end.next_offset is None
 
 
 async def test_what_was_asked_and_what_was_not() -> None:
@@ -479,7 +509,8 @@ async def test_a_container_that_keeps_restarting_is_trouble() -> None:
     group = by(output)[("docker", "host", "container_restarting")]
     assert group.tier == "trouble"
     assert group.approximate
-    assert output.groups[0].what == "container_restarting"
+    trouble = [g.what for g in output.groups if g.tier == "trouble"]
+    assert trouble[-1] == "container_restarting"  # the newest of the trouble comes last
 
 
 # --- what it says of what it could not read -------------------------------------------------------
