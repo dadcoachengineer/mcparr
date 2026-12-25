@@ -63,6 +63,8 @@ export class FakeInstances {
   loginWithheld = false;
   // What the app's names are, by instance, for an option chosen from a list (#503): the names, or
   // the reason they cannot be read.
+  // Set to false to have every save answer ``applied: false``.
+  applied: boolean | undefined = undefined;
   choices: Record<
     string,
     | { names: string[]; items?: { name: string; media: boolean; stopped: boolean }[] }
@@ -80,7 +82,12 @@ export class FakeInstances {
       if (call.body?.["retry_login"] === true && this.retryDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
       }
-      const [status, body, headers] = this.answer(call);
+      const [status, answer, headers] = this.answer(call);
+      // What the server says of a save that is written and not yet in force (#530).
+      const body =
+        this.applied !== undefined && call.method !== "GET" && status < 300 && answer !== null && typeof answer === "object"
+          ? { ...(answer as object), applied: this.applied }
+          : answer;
       await route.fulfill({
         status,
         contentType: "application/json",
