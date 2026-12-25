@@ -40,6 +40,8 @@ class Server:
     movies: list[dict[str, Any]]
     played: dict[str, set[str]] = field(default_factory=dict)
     hidden: dict[str, set[str]] = field(default_factory=dict)  # what a user may not see
+    partway: dict[str, set[str]] = field(default_factory=dict)  # a saved position, no mark
+    stale: dict[str, set[str]] = field(default_factory=dict)  # in a user's played list, no mark
     refuse: dict[str, int] = field(default_factory=dict)  # a user's read answers this status
     users: list[str] = field(default_factory=lambda: list(USERS))
     sent: list[httpx.Request] = field(default_factory=list)
@@ -80,12 +82,13 @@ class Server:
         rows = [dict(m) for m in self.movies]
         if "includeitemtypes" in params:
             rows = [m for m in rows if m["Type"] in params["includeitemtypes"].split(",")]
-        if user is not None and user in self.hidden and "ids" not in params:
+        if user is not None and user in self.hidden:
             rows = [m for m in rows if m["Id"] not in self.hidden[user]]
         if "ids" in params:
             rows = [m for m in rows if m["Id"] in params["ids"].split(",")]
         if params.get("isplayed") == "true":
-            rows = [m for m in rows if m["Id"] in self.played.get(user or "", set())]
+            listed = self.played.get(user or "", set()) | self.stale.get(user or "", set())
+            rows = [m for m in rows if m["Id"] in listed]
         by = params.get("sortby", "")
         if by.startswith("DateCreated"):
             rows.sort(key=lambda m: (m["DateCreated"], m["Name"]), reverse=True)
@@ -98,7 +101,12 @@ class Server:
             if "mediasources" not in params.get("fields", "").lower():
                 m.pop("MediaSources", None)
             if params.get("enableuserdata") == "true" and user is not None:
-                m["UserData"] = {"Played": m["Id"] in self.played.get(user, set())}
+                m["UserData"] = {
+                    "Played": m["Id"] in self.played.get(user, set()),
+                    "PlaybackPositionTicks": 9_000_000_000
+                    if m["Id"] in self.partway.get(user, set())
+                    else 0,
+                }
         return httpx.Response(
             200, json={"Items": rows, "TotalRecordCount": total, "StartIndex": start}
         )
@@ -229,24 +237,29 @@ async def test_nobody_lists_the_items_no_user_has_played_and_counts_them(emby: b
     assert titles(output) == ["Film 001", "Film 002", "Film 004"]
     assert all(i.played_by_anyone is False for i in output.items)
     assert output.total == 3
-    assert output.exact_total is False  # an upper bound: see the next test
-    assert "upper bound" in " ".join(output.own_notes())
+    assert (output.exact_total, output.total_bound) == (False, "at_most")
+    said = " ".join(output.own_notes())
+    assert "total is at most this" in said
+    assert "not the number of films that can be deleted" in said
     somebody = await run(server, played="somebody", sort="title")
     assert titles(somebody) == ["Film 003", "Film 005", "Film 006"]
     assert all(i.played_by_anyone is True for i in somebody.items)
 
 
-async def test_a_mark_of_an_item_a_user_can_no_longer_see_is_found_by_the_check_of_the_page(
+async def test_an_item_a_user_may_not_see_is_not_read_for_that_user_and_never_said_to_be_nobody(
     emby: bool,
 ) -> None:
-    """The user's own list of played items leaves out what the user may not see, so the item is a
-    candidate for "nobody"; reading the mark by id (which gives the real one) catches it."""
+    """The user's own list and the read by id both leave the item out: that user is not read for
+    it, so it is listed as not known and never as played by nobody."""
     server = library(emby)
     server.played = {USERS[1]: {mid(server, 2)}}
     server.hidden = {USERS[1]: {mid(server, 2)}}
     output = await run(server, played="nobody", sort="title")
-    assert "Film 002" not in titles(output)
-    assert all(i.played_by_anyone is False for i in output.items)
+    row = {i.item_id: i for i in output.items}[mid(server, 2)]
+    assert (row.played_by_anyone, row.users_read) == (None, 2)
+    others = [i for i in output.items if i is not row]
+    assert others
+    assert all(i.played_by_anyone is False for i in others)
 
 
 async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: bool) -> None:
@@ -334,3 +347,158 @@ async def test_a_page_cut_for_size_reads_on_after_its_last_item(emby: bool) -> N
     cut = output.first(2)
     assert (cut.returned, cut.next_offset) == (2, 2)
     assert output.next_offset == 5
+
+
+async def test_somebody_part_way_is_shown_and_never_listed_as_played_by_nobody(emby: bool) -> None:
+    server = library(emby)
+    server.partway = {USERS[1]: {mid(server, 3)}}
+    nobody = await run(server, played="nobody", sort="title")
+    assert "Film 003" not in titles(nobody)
+    assert nobody.left_out_part_way == 1
+    said = " ".join(nobody.own_notes())
+    assert "part way through is left out (1 here)" in said
+    assert "MARKED as played" in said
+    shown = await run(server, played="show", sort="title")
+    row = next(i for i in shown.items if "Film 003" in i.title)
+    assert (row.played_by_anyone, row.users_part_way) == (False, 1)
+    assert "marked played by nobody, 1 part way through" in shown.text()
+
+
+async def test_a_read_with_no_saved_position_is_not_a_read(emby: bool) -> None:
+    server = library(emby)
+    answers = server.answers()
+    plain = answers[("/emby" if emby else "") + "/Items"]
+
+    def without_position(request: httpx.Request) -> httpx.Response:
+        found = plain(request)
+        body = found.json()
+        for m in body["Items"]:
+            m.get("UserData", {}).pop("PlaybackPositionTicks", None)
+        return httpx.Response(200, json=body)
+
+    for key in answers:
+        if key.endswith("/Items"):
+            answers[key] = without_position
+    output, _ = await call(server.kind, server.tool, answers, {"played": "show"})
+    assert isinstance(output, mb.LibraryList)
+    assert all(i.played_by_anyone is None and i.users_read == 0 for i in output.items)
+
+
+async def test_another_copy_in_a_library_the_filter_leaves_out_is_still_counted(emby: bool) -> None:
+    """A film added in December has a played copy added in March: the date filter leaves the
+    copy out of the scan, and the count must still find it."""
+    server = library(emby)
+    twin = movie(7, day=1, ProviderIds={"Tmdb": "9006"})
+    twin["DateCreated"] = "2026-03-01T10:00:00Z"
+    twin["Id"] = str(700) if emby else f"{700:032x}"
+    twin["MediaSources"][0]["Id"] = twin["Id"]
+    server.movies.append(twin)
+    server.played = {USERS[0]: {twin["Id"]}}
+    output = await run(server, played="nobody", added_since="2026-12-01", sort="title", limit=20)
+    six = next(i for i in output.items if "Film 006" in i.title)
+    assert (six.other_copies, six.other_copy_played) == (1, True)
+    assert all(twin["Id"] != i.item_id for i in output.items)
+
+
+async def test_other_copies_is_not_known_where_the_server_was_not_read_to_the_end(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "MAX_SCAN", 3)
+    monkeypatch.setattr(mb, "SCAN_PAGE", 3)
+    server = library(emby, count=8)
+    output = await run(server, played="show", limit=2)
+    assert all(i.other_copies is None for i in output.items)
+
+
+async def test_thirty_users_are_never_read_to_the_end_so_nobody_is_not_said(emby: bool) -> None:
+    server = library(emby)
+    server.users = [f"{n:032x}" for n in range(0xC00, 0xC00 + 30)]
+    server.played = {server.users[27]: {mid(server, 1)}}  # a user beyond the 25 read
+    output = await run(server, played="nobody", sort="title", limit=10)
+    assert (output.users_total, output.users_read) == (30, 25)
+    assert "Film 001" in titles(output)  # it may have been played by the 28th: not known
+    assert all(i.played_by_anyone is None for i in output.items)
+    assert "25 of 30 users" in " ".join(output.own_notes())
+
+
+async def test_a_library_of_more_than_one_page_is_scanned_to_its_end(emby: bool) -> None:
+    server = library(emby, count=2_300)
+    for n, m in enumerate(server.movies, start=1):
+        m["DateCreated"] = f"2026-01-{1 + n % 28:02d}T10:00:00Z"
+    output = await run(server, added_since="2026-01-01", limit=5)
+    assert (output.total, output.exact_total, output.scanned) == (2_300, True, 2_300)
+
+
+async def test_the_played_items_of_a_user_are_read_past_one_page(emby: bool) -> None:
+    server = library(emby, count=1_600)
+    server.played = {USERS[0]: {m["Id"] for m in server.movies[:1_500]}}
+    output = await run(server, played="nobody", sort="title", limit=100)
+    assert output.total == 100  # 1,600 films and 1,500 played by one user
+    assert all(i.played_by_anyone is False for i in output.items)
+
+
+async def test_a_user_whose_list_is_refused_does_not_stop_the_others(emby: bool) -> None:
+    server = library(emby)
+    server.refuse = {USERS[0]: 404}
+    server.played = {USERS[1]: {mid(server, 2)}}
+    output = await run(server, played="somebody")
+    assert titles(output) == ["Film 002"]
+    assert output.users_read == 2
+
+
+async def test_a_somebody_list_drops_an_item_the_check_by_id_says_nobody_marked(emby: bool) -> None:
+    server = library(emby)
+    server.stale = {USERS[0]: {mid(server, 4)}}  # in the list of played items, with no mark
+    server.played = {USERS[1]: {mid(server, 2)}}
+    output = await run(server, played="somebody", sort="title")
+    assert titles(output) == ["Film 002"]
+
+
+async def test_a_page_cut_for_size_after_nobody_reads_on_from_the_last_item_shown(
+    emby: bool,
+) -> None:
+    server = library(emby)
+    server.partway = {USERS[0]: {mid(server, 2)}}  # left out: sits between the shown items
+    server.played = {USERS[1]: {mid(server, 4)}}
+    output = await run(server, played="nobody", sort="title", limit=10)
+    assert [i.position for i in output.items] == [0, 2, 3, 4]
+    cut = output.first(2)
+    assert titles(cut) == ["Film 001", "Film 003"]
+    assert cut.next_offset == 3
+
+
+async def test_a_scan_cut_at_its_limit_says_the_total_is_at_least(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "MAX_SCAN", 3)
+    monkeypatch.setattr(mb, "SCAN_PAGE", 3)
+    server = library(emby, count=8)
+    output = await run(server, added_since="2026-12-01")
+    assert (output.exact_total, output.total_bound, output.scanned) == (False, "at_least", 3)
+    assert "at least" in output.text()
+
+
+async def test_somebody_does_not_claim_a_bound_in_either_direction(emby: bool) -> None:
+    server = library(emby)
+    server.refuse = {USERS[2]: 403}
+    server.played = {USERS[0]: {mid(server, 1)}}
+    output = await run(server, played="somebody")
+    assert (output.exact_total, output.total_bound) == (False, "not_known")
+
+
+async def test_a_page_that_reaches_past_the_total_of_the_server_is_refused(emby: bool) -> None:
+    server = library(emby)
+    answers = server.answers()
+    key = ("/emby" if emby else "") + "/Items"
+
+    def ignores_the_start(request: httpx.Request) -> httpx.Response:
+        found = server.items(request)
+        body = found.json()
+        body.pop("StartIndex")
+        body["Items"] = body["Items"][:3]
+        body["TotalRecordCount"] = 2
+        return httpx.Response(200, json=body)
+
+    answers[key] = ignores_the_start
+    with pytest.raises(ToolError, match="past the server's own total"):
+        await call(server.kind, server.tool, answers, {"limit": 3})

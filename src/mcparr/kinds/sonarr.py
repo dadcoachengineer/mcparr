@@ -1146,7 +1146,15 @@ async def _season_page(
 
 
 class SeriesInput(lib.LibraryInput):
-    pass
+    @model_validator(mode="before")
+    @classmethod
+    def _no_quality(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "resolution" in data:
+            raise ValueError(
+                "resolution: Sonarr's series list carries no quality of the files, so there is "
+                "no resolution filter for series; radarr_movies has one for movies"
+            )
+        return data
 
 
 class SeriesRow(ToolItem):

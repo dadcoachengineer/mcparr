@@ -385,7 +385,7 @@ def _with_mark(world: World, d: Dialect, person: str, item: dict[str, Any]) -> d
             for p in world.plays
         )
     )
-    return {**item, "UserData": {"Played": marked, "PlayCount": 0}}
+    return {**item, "UserData": {"Played": marked, "PlayCount": 0, "PlaybackPositionTicks": 0}}
 
 
 def _mb_item(

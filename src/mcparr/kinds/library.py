@@ -46,7 +46,9 @@ DEFAULT_ORDER: Final[Mapping[str, Order]] = {
 }
 
 NOT_PLAYED: Final = (
-    NO_PLAY_DATA + " jellyfin_library and emby_library say whether anyone has played an item."
+    NO_PLAY_DATA + " For Jellyfin and Emby, jellyfin_library and emby_library say whether any user "
+    "has marked an item as played. For Plex, tautulli_history and tracearr_history list the plays "
+    "of every user, when those apps are set up; if none is, nothing here shows who played what."
 )
 
 
@@ -201,9 +203,9 @@ def select(rows: list[Row], arguments: LibraryInput, *, resolution: int | None =
     descending = (arguments.order or DEFAULT_ORDER[arguments.sort]) == "descending"
     # Title breaks every tie (the sorts are stable), and an entry with no size or date, which no
     # order can place, comes last in either order.
-    kept.sort(key=lambda r: r.title)
+    kept.sort(key=lambda r: (r.title, str(r.entry[0])))
     if arguments.sort == "title":
-        kept.sort(key=lambda r: r.title, reverse=descending)
+        kept.sort(key=lambda r: (r.title, str(r.entry[0])), reverse=descending)
     else:
         by_size = arguments.sort == "size"
         known = [r for r in kept if (r.size if by_size else r.added) is not None]
@@ -253,7 +255,8 @@ class LibraryPage(ToolOutput):
         said = [
             f"{self.total} of the {self.library_total} entries match, and take "
             f"{self.matching_size_bytes / GIB:.1f} GiB on disk together (the app's own sizes, "
-            "for the whole filter, not only this page)."
+            "for the whole filter, not only this page; a file linked into two entries is counted "
+            "in both)."
         ]
         if self.unclear:
             names = ", ".join(f"{name}: {count}" for name, count in sorted(self.unclear.items()))

@@ -314,3 +314,27 @@ async def test_a_large_library_is_read_one_entry_at_a_time() -> None:
 def test_the_rows_kept_hold_no_more_than_the_projection_needs() -> None:
     row = lib.Row(title="t", size=1.0, added=None, has_file=True, resolution=None, entry=())
     assert not hasattr(row, "__dict__")
+
+
+@pytest.mark.parametrize("sort", ["title", "size", "added"])
+async def test_entries_of_one_title_and_size_come_in_the_order_of_their_ids(sort: str) -> None:
+    twins = [film(n, size_gib=5, resolution=1080, days=-1, title="Same Title") for n in (9, 3, 7)]
+    assert ids(await movies(twins, sort=sort)) == [3, 7, 9]
+    assert ids(await movies(list(reversed(twins)), sort=sort)) == [3, 7, 9]
+
+
+async def test_the_total_space_says_a_file_linked_twice_is_counted_twice() -> None:
+    output = await movies(MOVIES)
+    assert "counted in both" in " ".join(output.own_notes())
+
+
+async def test_a_resolution_for_series_says_sonarr_has_no_quality() -> None:
+    with pytest.raises(ValidationError, match="carries no quality of the files"):
+        await listed(SONARR, "sonarr_series", "/api/v3/series", [], resolution=2160)
+
+
+def test_what_points_to_the_plays_of_plex_is_named_and_the_case_of_no_app_is_said() -> None:
+    said = tool(RADARR, "radarr_movies").description
+    assert "tautulli_history" in said
+    assert "tracearr_history" in said
+    assert "if none is, nothing here shows who played what" in said

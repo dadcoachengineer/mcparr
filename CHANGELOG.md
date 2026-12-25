@@ -11,7 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `radarr_movies`, `sonarr_series`, `lidarr_artists`, `jellyfin_library` and `emby_library`. They
   answer what is in 4K, what takes the most space and what was added lately.
 - `jellyfin_library` and `emby_library` can say whether any user has played each item, and list
-  the items nobody has played. They say "nobody" only when every user was read.
+  the items nobody has played. They say "nobody" only when every user was read, leave out a film a
+  user is part way through, and count other copies of a title over the whole server.
+- A page that reaches past the server's own total is refused for the Plex, Jellyfin and Emby lists.
+- The recent lists say that items added at the same moment have no fixed order.
 
 ## 0.6.1
 

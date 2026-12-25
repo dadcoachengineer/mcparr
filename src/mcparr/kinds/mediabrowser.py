@@ -351,9 +351,9 @@ def _window(
 ) -> tuple[int, bool]:
     """The total of a list that reads on, and whether rows follow the page: ``rows`` rows read from
     ``start``. An answer that says where it starts (``StartIndex``) at another place than the one
-    asked for is refused: a server that ignored the start would send the first page again. The
-    total is the server's own, never fewer than the page reaches, and with none a full page may be
-    followed by more."""
+    asked for is refused, and so is a page that reaches past the server's own total: a server that
+    ignored the start would send the first page again. The total is the server's own, and with none
+    a full page may be followed by more."""
     said = whole(answer.get("StartIndex")) if isinstance(answer, dict) else None
     if said is not None and said != start:
         raise UnexpectedAnswer(
@@ -362,8 +362,14 @@ def _window(
         )
     reported = whole(answer.get("TotalRecordCount")) if isinstance(answer, dict) else None
     reached = start + rows if rows else 0
-    total = max(reported if reported is not None and reported >= 0 else 0, reached)
-    return total, reached < total or (reported is None and rows >= limit)
+    if reported is not None and reported >= 0:
+        if reached > reported:
+            raise UnexpectedAnswer(
+                f"{d.kind} instance {instance!r}: the page reaches item {reached}, past the "
+                f"server's own total of {reported}, so the start was not applied"
+            )
+        return reported, reached < reported
+    return reached, rows >= limit
 
 
 def _id(d: Dialect, value: object) -> str | None:
@@ -638,6 +644,9 @@ class Recent(MediaPage):
         rows the server sent that this tool does not list lie between."""
         left = self.places[count:]
         shorter = super().first(count)
+        if len(self.places) != len(self.items):
+            # The places were lost (the answer was rebuilt): no offset is better than a wrong one.
+            return shorter.model_copy(update={"next_offset": None})
         if not left:
             return shorter
         return shorter.model_copy(update={"next_offset": left[0], "places": self.places[:count]})
@@ -1097,22 +1106,34 @@ class LibraryItem(Item):
     height: int | None = Field(description="The height in pixels of its tallest video: 2160 is 4K")
     versions: int = Field(description="How many versions (files) of it the server has")
     external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
-    played_by_anyone: bool | None = Field(
-        description="Whether any user has the item marked as played on the server: true if one "
-        "has; false only if every user the server lists was read and none has it (a short or "
-        "unfinished play leaves none); null if not asked for (`played` unset) or not known for "
-        "every user. Never read null as not played. It is about this item only: another copy "
-        "of the same title is another item with its own mark"
+    position: int = Field(
+        description="Its place in the filtered, sorted list (from 0): offset=position+1 reads on "
+        "right after it"
     )
-    users_played: int | None = Field(description="How many of the users read have it, no names")
+    played_by_anyone: bool | None = Field(
+        description="Whether any user has the item MARKED as played on the server: true if one "
+        "has; false only if every user the server lists was read and none has it marked, which "
+        "is not the same as nobody having watched it (a play part way through, a short play and "
+        "a play on a device that did not report leave no mark); null if not asked for (`played` "
+        "unset) or not known for every user. Never read null as not played. It is about this item "
+        "only: another copy of the same title is another item with its own mark"
+    )
+    users_played: int | None = Field(
+        description="How many of the users read have it marked as played, no names"
+    )
+    users_part_way: int | None = Field(
+        description="How many of the users read are part way through it (a position saved, no "
+        "mark): somebody who started it, so it is not an item nobody watched"
+    )
     users_read: int | None = Field(description="Users whose mark of this item was read")
     other_copies: int | None = Field(
-        description="How many other items of this type share an external id with it (another "
-        "copy of the same title); null where the call did not scan the library for it"
+        description="How many other items of this type, anywhere on the server, share an "
+        "external id with it (another copy of the same title); null where not looked for (set "
+        "only with `played`) or not known (the server was too large to read to the end)"
     )
     other_copy_played: bool | None = Field(
-        description="True if a user has marked another copy as played; null otherwise, which "
-        "does not mean that no copy was played"
+        description="True if a user has marked another copy as played (only with nobody or "
+        "somebody); null otherwise, which does not mean that no copy was played"
     )
 
 
@@ -1122,13 +1143,19 @@ class LibraryList(MediaOutput):
     instance: str
     type: str
     library_id: str | None
+    played: str | None = Field(description="The `played` filter asked for, if any")
     total: int = Field(
-        description="How many items match the filter, as far as it is known (see exact_total)"
+        description="How many items match the filter, as far as it is known (see total_bound)"
     )
     exact_total: bool = Field(
-        description="False when total is an upper bound or has not been counted to the end: "
-        "`nobody` and `somebody` take each user's own list of played items first, which leaves "
-        "out an item a user can no longer see, so only the items shown are checked one by one"
+        description="True when total counts the items that match, to the end of the library"
+    )
+    total_bound: Literal["at_most", "at_least", "not_known"] | None = Field(
+        description="Which way an inexact total is off. at_most: the real number is no larger "
+        "(`nobody`: items no user read has in a played list, before the shown ones are checked "
+        "one by one); at_least: no smaller (a date filter on a library too large to read to the "
+        "end); not_known: it may be larger or smaller (`somebody`, which misses what a user "
+        "cannot see or was not read for, and counts what the check then drops). Null if exact"
     )
     offset: int
     returned: int
@@ -1138,6 +1165,10 @@ class LibraryList(MediaOutput):
     )
     users_total: int | None = Field(description="Users the server lists, when `played` was asked")
     users_read: int | None = Field(description="Users whose played items were read to the end")
+    left_out_part_way: int | None = Field(
+        description="`nobody`: items of the page left out because a user is part way through "
+        "them, which are not items nobody watched"
+    )
     scanned: int | None = Field(
         description="Items of the library read to answer the filter (in pages of 1,000, at most "
         "50,000); null where the server filtered and paged itself"
@@ -1148,10 +1179,18 @@ class LibraryList(MediaOutput):
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: reading on starts right after the last one kept."""
         shorter = super().first(count)
-        return shorter.model_copy(update={"next_offset": self.offset + count})
+        if count <= 0 or not self.items:
+            return shorter
+        # Items the check left out of the page lie between the ones kept: read on from the place
+        # of the last one kept, not from a count of them.
+        return shorter.model_copy(update={"next_offset": self.items[count - 1].position + 1})
 
     def text(self) -> str:
-        said = "" if self.exact_total else " at most"
+        said = {
+            "at_most": " at most",
+            "at_least": " at least",
+            "not_known": " an unknown number, about",
+        }.get(self.total_bound or "", "")
         lines = [
             f"{self._service} {self.instance}: {self.returned} of{said} {self.total} "
             f"{self.type} items (from {self.offset + 1 if self.returned else 0})"
@@ -1161,11 +1200,13 @@ class LibraryList(MediaOutput):
             high = f"{i.height}p" if i.height else "?p"
             mark = ""
             if i.played_by_anyone is True:
-                mark = f", played by {i.users_played}"
+                mark = f", marked played by {i.users_played}"
             elif i.played_by_anyone is False:
-                mark = ", played by nobody"
+                mark = ", marked played by nobody"
             elif i.users_read is not None:
-                mark = ", played: not known"
+                mark = ", marked played: not known"
+            if i.users_part_way:
+                mark += f", {i.users_part_way} part way through"
             lines.append(
                 f"{i.item_id or '?'}: {_item_text(i)} ({i.year or '?'}), {high}, {size}, "
                 f"added {(i.added or '?')[:10]}{mark}"
@@ -1176,7 +1217,9 @@ class LibraryList(MediaOutput):
     def own_notes(self) -> list[str]:
         said: list[str] = []
         if self.users_total is not None:
-            if self.users_read == self.users_total:
+            if not self.users_total:
+                said.append("The list of users could not be read, so no mark was.")
+            elif self.users_read == self.users_total:
                 said.append(
                     f"Marks were read for all {self.users_total} users. A mark belongs to one "
                     "item: another copy of a title in another folder has its own."
@@ -1187,10 +1230,25 @@ class LibraryList(MediaOutput):
                     "no item is said to be played by nobody, since an unread user may have "
                     "played it."
                 )
-        if self.users_total is not None and not self.exact_total:
+        if self.played == "nobody":
             said.append(
-                "The total is an upper bound: it comes from each user's own list of played "
-                "items, and an item a user can no longer see may be missing from it."
+                "This is not the number of films that can be deleted: it counts items no user "
+                "read has MARKED as played. A film somebody is part way through is left out"
+                f"{'' if self.left_out_part_way is None else f' ({self.left_out_part_way} here)'}"
+                ", but a play that left no mark (a few seconds, a device that did not report), "
+                "a user not read, and a film watched somewhere else are not seen."
+            )
+        if self.total_bound == "at_most":
+            said.append(
+                "The total is at most this: it is the library less each read user's own list of "
+                "played items, before the shown items are checked one by one."
+            )
+        elif self.total_bound == "at_least":
+            said.append("The total is at least this: the library was read only in part.")
+        elif self.total_bound == "not_known":
+            said.append(
+                "The total is not known: each user's own list of played items leaves out what "
+                "the user cannot see, and a user not read is missing."
             )
         if self.note:
             said.append(self.note)
@@ -1239,7 +1297,8 @@ async def _played_ids(
         nonlocal complete, stopped
         mine: set[str] = set()
         async with limiter:
-            for page in range(MAX_PLAYED_PAGES):
+            start = 0
+            for _ in range(MAX_PLAYED_PAGES):
                 if stopped:
                     return
                 try:
@@ -1249,19 +1308,21 @@ async def _played_ids(
                         path={"user": user} if d.played_in_path else None,
                         query={
                             **query,
-                            d.param("startIndex"): page * SCAN_PAGE,
+                            d.param("startIndex"): start,
                             d.param("limit"): SCAN_PAGE,
                             **({} if d.played_in_path else {d.param("userId"): user}),
                         },
                     )
+                    rows = _rows(answer, d.kind, instance)
+                    _, more = _window(d, answer, instance, start, len(rows), SCAN_PAGE)
                 except ServiceError as error:
                     stopped = stopped or error.status not in _SKIPPED_USER
                     return
                 except UnexpectedAnswer:
                     return
-                rows = _rows(answer, d.kind, instance)
                 mine.update(i for i in (_id(d, r.get("Id")) for r in rows) if i is not None)
-                if len(rows) < SCAN_PAGE:
+                start += len(rows)
+                if not more or not rows:
                     played.update(mine)
                     complete += 1
                     return
@@ -1306,7 +1367,8 @@ async def _scan(
             query={**query, d.param("startIndex"): read, d.param("limit"): SCAN_PAGE},
         )
         rows = _library_page(d, answer, instance, kind)
-        done = len(rows) < SCAN_PAGE
+        _, more = _window(d, answer, instance, read, len(rows), SCAN_PAGE)
+        done = not more or not rows
         for meta in rows:
             read += 1
             found = _id(d, meta.get("Id"))
@@ -1333,11 +1395,13 @@ async def _scan(
 
 async def _marks_of(
     d: Dialect, client: ServiceClient, instance: str, users: _Users, ids: list[str]
-) -> dict[str, tuple[int, int]]:
-    """For each id, how many users have it marked as played and how many users' marks of it were
-    read, with one read of the ids (at most :data:`IDS_PER_READ` at a time) for each user. A user
-    whose read is refused, or whose answer leaves the item out, is not counted as having read it."""
-    seen: dict[str, list[bool]] = {i: [] for i in ids}
+) -> dict[str, tuple[int, int, int]]:
+    """For each id, how many users have it marked as played, how many users' marks of it were
+    read, and how many are part way through it (a saved position and no mark), with one read of
+    the ids (at most :data:`IDS_PER_READ` at a time) for each user. A user whose read is refused,
+    whose answer leaves the item out (an item the user may not see) or holds no mark or position
+    for it, is not counted as having read it."""
+    seen: dict[str, list[tuple[bool, bool]]] = {i: [] for i in ids}
     stopped = False
     limiter = anyio.CapacityLimiter(PLAYER_READS_AT_ONCE)
 
@@ -1365,14 +1429,18 @@ async def _marks_of(
                 found = _id(d, meta.get("Id"))
                 data = meta.get("UserData")
                 mark = data.get("Played") if isinstance(data, dict) else None
-                if found in seen and isinstance(mark, bool):
-                    seen[found].append(mark)
+                ticks = whole(data.get("PlaybackPositionTicks")) if isinstance(data, dict) else None
+                if found in seen and isinstance(mark, bool) and ticks is not None and ticks >= 0:
+                    seen[found].append((mark, not mark and ticks > 0))
 
     async with anyio.create_task_group() as group:
         for user in users.ids:
             for start in range(0, len(ids), IDS_PER_READ):
                 group.start_soon(read, user, ids[start : start + IDS_PER_READ])
-    return {i: (sum(marks), len(marks)) for i, marks in seen.items()}
+    return {
+        i: (sum(m for m, _ in marks), len(marks), sum(p for _, p in marks))
+        for i, marks in seen.items()
+    }
 
 
 def _verdict(users: _Users, played: int, read: int) -> bool | None:
@@ -1386,7 +1454,12 @@ def _verdict(users: _Users, played: int, read: int) -> bool | None:
 
 
 def _library_item(
-    d: Dialect, meta: Mapping[str, Any], *, other: int | None, other_played: bool | None
+    d: Dialect,
+    meta: Mapping[str, Any],
+    *,
+    other: int | None,
+    other_played: bool | None,
+    place: int,
 ) -> LibraryItem:
     sources = meta.get("MediaSources")
     versions = (
@@ -1400,8 +1473,10 @@ def _library_item(
         height=max(heights) if heights else None,
         versions=len(versions),
         external_ids=_external_ids(meta),
+        position=place,
         played_by_anyone=None,
         users_played=None,
+        users_part_way=None,
         users_read=None,
         other_copies=other,
         other_copy_played=other_played,
@@ -1434,6 +1509,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
     users = _Users([], 0, False)
     scan: _Scan | None = None
     exact = True
+    bound: Literal["at_most", "at_least", "not_known"] = "not_known"
     note: str | None = None
     played_set: set[str] = set()
     complete_users = 0
@@ -1455,16 +1531,13 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
                 "which items nobody has played cannot be told"
             )
         if filtering:
+            # Over the whole server, whatever the filter: a copy in another library counts.
             played_set, complete_users = await _played_ids(
                 d,
                 client,
                 instance,
                 users.ids,
-                {
-                    k: v
-                    for k, v in query.items()
-                    if k in (d.param("includeItemTypes"), d.param("parentId"))
-                },
+                {d.param("includeItemTypes"): kind},
             )
         if scanning:
             scan = await _scan(d, client, instance, kind, query, arguments)
@@ -1473,8 +1546,13 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
                 wanted_in = arguments.played == "somebody"
                 candidates = [i for i in candidates if (i in played_set) == wanted_in]
                 exact = False
-            if not scan.complete:
+                bound = "at_most" if arguments.played == "nobody" else "not_known"
+                if not scan.complete:
+                    bound = "not_known"
+            elif not scan.complete:
                 exact = False
+                bound = "at_least"
+            if not scan.complete:
                 note = (
                     f"Only the first {scan.read} items of the library were read; the filter "
                     "may match more."
@@ -1501,33 +1579,63 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             page_ids = [i for i in (_id(d, m.get("Id")) for m in rows) if i is not None]
             metas = {i: m for i, m in zip(page_ids, rows, strict=False)}
             next_offset = arguments.offset + len(rows) if more and rows else None
-        marks: dict[str, tuple[int, int]] = {}
+        marks: dict[str, tuple[int, int, int]] = {}
+        everywhere: _Scan | None = None
         if arguments.played is not None and users.listed and page_ids:
             marks = await _marks_of(d, client, instance, users, page_ids)
+        if arguments.played is not None and page_ids:
+            # Another copy may be in another library, outside the filter: look at the whole server.
+            narrowed = (
+                wanted is not None
+                or arguments.added_since is not None
+                or arguments.added_before is not None
+            )
+            everywhere = (
+                scan
+                if scan is not None and not narrowed
+                else await _scan(
+                    d,
+                    client,
+                    instance,
+                    kind,
+                    {
+                        d.param("includeItemTypes"): kind,
+                        d.param("sortBy"): _SORTS["title"][0],
+                        d.param("sortOrder"): _SORTS["title"][1],
+                    },
+                    arguments.model_copy(
+                        update={"added_since": None, "added_before": None, "sort": "title"}
+                    ),
+                )
+            )
     finally:
         with anyio.move_on_after(CLOSE_SECONDS, shield=True):
             await client.aclose()
     by_key: dict[str, list[str]] = {}
-    if scan is not None:
-        for found, ext in scan.keys.items():
+    if everywhere is not None and everywhere.complete:
+        for found, ext in everywhere.keys.items():
             for key in ext:
                 by_key.setdefault(key, []).append(found)
     items: list[LibraryItem] = []
-    for position in page_ids:
+    part_way_left_out = 0
+    for place, position in enumerate(page_ids, start=arguments.offset):
         meta = metas.get(position)
         if meta is None:
             continue
         copies: int | None = None
         copy_played: bool | None = None
-        if scan is not None:
-            twins = {o for key in scan.keys.get(position, ()) for o in by_key[key]} - {position}
+        if everywhere is not None and everywhere.complete and position in everywhere.keys:
+            twins = {o for key in everywhere.keys[position] for o in by_key.get(key, ())} - {
+                position
+            }
             copies = len(twins)
             copy_played = True if any(t in played_set for t in twins) else None
-        built = _library_item(d, meta, other=copies, other_played=copy_played)
+        built = _library_item(d, meta, other=copies, other_played=copy_played, place=place)
         if arguments.played is not None:
-            played, read = marks.get(position, (0, 0))
+            played, read, part = marks.get(position, (0, 0, 0))
             verdict = _verdict(users, played, read)
-            if arguments.played == "nobody" and verdict is True:
+            if arguments.played == "nobody" and (verdict is True or part):
+                part_way_left_out += 1 if verdict is not True else 0
                 continue
             if arguments.played == "somebody" and verdict is False:
                 continue
@@ -1535,6 +1643,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
                 update={
                     "played_by_anyone": verdict,
                     "users_played": played if read else None,
+                    "users_part_way": part if read else None,
                     "users_read": read,
                 }
             )
@@ -1542,6 +1651,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
     if arguments.played is not None and not users.listed:
         note = "The list of users could not be read, so no mark was."
         exact = False
+        bound = "not_known"
     read_users = min(
         [complete_users if filtering else len(users.ids), *(i.users_read or 0 for i in items)]
     )
@@ -1549,14 +1659,17 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         instance=instance,
         type=arguments.type,
         library_id=arguments.library_id,
+        played=arguments.played,
         total=total,
         exact_total=exact,
+        total_bound=None if exact else bound,
         offset=arguments.offset,
         returned=len(items),
         truncated=next_offset is not None,
         next_offset=next_offset,
         users_total=users.total if arguments.played is not None else None,
         users_read=read_users if arguments.played is not None else None,
+        left_out_part_way=part_way_left_out if arguments.played == "nobody" else None,
         scanned=scan.read if scan is not None else None,
         items=items,
         note=note,
@@ -2257,7 +2370,9 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 f"What {label} added most recently (films, episodes, albums and home videos), "
                 f"newest first, from all libraries or one (an id {kind}_libraries lists): each "
                 f"item's id (for {kind}_item), title, show, season and episode, and when it "
-                f"was added. {NO_PLAY_DATA} {kind}_item says whether any user has played an item.",
+                f"was added. Items added at the same moment have no fixed order, so reading on may "
+                "repeat or miss one. "
+                f"{NO_PLAY_DATA} {kind}_item says whether any user has played an item.",
             ),
             service=kind,
             input_model=recent_input,

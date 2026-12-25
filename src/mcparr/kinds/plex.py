@@ -189,9 +189,9 @@ def _total_of(
 
     A container that says where it starts (``offset``) at another place than the one asked for is
     refused: a server that ignored the start would send the first page again, and reading on
-    would count its rows twice. The total is Plex's own (``totalSize``, of the whole list), never
-    fewer than what this page reaches. With no ``totalSize``, a page that is full may be followed
-    by more, and says so.
+    would count its rows twice. So is a page that reaches past Plex's own total (``totalSize``, of
+    the whole list), which is the sign of the same fault. With no ``totalSize``, a page that is
+    full may be followed by more, and says so.
     """
     started = _id(container.get("offset"))
     if started is not None and started != arguments.offset:
@@ -201,9 +201,14 @@ def _total_of(
         )
     reported = _id(container.get("totalSize"))
     reached = arguments.offset + len(metadata) if metadata else 0
-    total = max(reported if reported is not None else 0, reached)
-    more = reached < total or (reported is None and len(metadata) >= arguments.limit)
-    return total, more
+    if reported is not None:
+        if reached > reported:
+            raise UnexpectedAnswer(
+                f"{KIND} instance {instance!r}: the page reaches item {reached}, past Plex's own "
+                f"total of {reported}, so the start was not applied"
+            )
+        return reported, reached < reported
+    return reached, len(metadata) >= arguments.limit
 
 
 async def probe(client: ServiceClient) -> Probe:
@@ -854,8 +859,9 @@ TOOLS: Final = (
         title="Plex recently added",
         description=(
             "What Plex added most recently, newest first, from all libraries or one: each item's "
-            "rating key (for plex_item), title, show, season and episode, and when it was added. "
-            + NO_PLAY_DATA
+            "rating key (for plex_item), title, show, season and episode, and when it was added."
+            " Items added at the same moment have no fixed order, so reading on may repeat or "
+            "miss one. " + NO_PLAY_DATA
         ),
         service=KIND,
         input_model=RecentInput,

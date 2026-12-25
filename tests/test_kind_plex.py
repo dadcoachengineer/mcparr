@@ -1199,3 +1199,16 @@ async def test_a_server_that_starts_elsewhere_than_asked_is_an_error() -> None:
             answers(**{"/library/recentlyAdded": answer}),
             {"limit": 5, "offset": 5},
         )
+
+
+async def test_a_page_past_the_total_of_the_server_is_an_error_not_a_larger_total() -> None:
+    """A server that ignores the start and does not say where it starts sends page one again: the
+    page ends past its own total, and the total must not grow to fit it."""
+    answer = container(size=1, totalSize=2, Metadata=[MOVIE, MOVIE, MOVIE])
+    with pytest.raises(ToolError, match="past Plex's own total"):
+        await call(
+            PLEX,
+            "plex_recent",
+            answers(**{"/library/recentlyAdded": answer}),
+            {"limit": 5, "offset": 0},
+        )
