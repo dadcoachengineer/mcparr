@@ -524,7 +524,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "whether MCParr can read the app, not that the app is well: Sonarr, Radarr, Prowlarr "
             "and Bazarr also say how many warnings and errors they report about themselves, with "
             "the first few shortened (reported), and the tool that shows all of them. An app can "
-            "be ok and report warnings. Sends each instance its status request and, for those "
+            "be ok and report warnings. It covers reachability, version and those health checks "
+            "only: it does not read queues, downloads, history, disk space, scheduled jobs or "
+            'whether anything is playing, so "ok" does not say a download is moving or a '
+            "library is up to date: ask the app's own tools for that. Sends each instance its "
+            "status request and, for those "
             "apps, one request for the results of their last health checks, which starts no "
             "check. incomplete lists a tool that is switched on and cannot be used until an "
             "option of its instance is filled in (Calibre-Web's ingest folder, Docker's "

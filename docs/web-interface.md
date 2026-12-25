@@ -391,6 +391,10 @@ reads the value itself.
 | Addresses and some host names, email addresses, user names, IRC nicks, device names | masked |
 | Folder and file paths, tracker and indexer names, display names | shown |
 
+A person's `person` code (`pn-` and nine letters) shows whether display names are masked or shown:
+it is made from the user's media server account id with a secret of the installation, is the same in
+every app, and is not a name or an id (how it is made: docs/services.md, "A person's code").
+
 Credentials are said once, at the top of the page, since no app has a setting for them. A change
 applies when you save it. The page keeps a log of the changes, which can't be edited, with how long
 ago each was made and the exact time on hover. The settings are the `masking` section of

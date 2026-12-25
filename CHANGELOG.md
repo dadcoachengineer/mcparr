@@ -5,6 +5,21 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **One code for a person in every app
+  ([#534](https://github.com/dadcoachengineer/mcparr/issues/534)):** `person` (`pn-` and nine
+  letters) in Seerr's requests, Tracearr's history and violations, Tautulli's activity and history,
+  and the sessions and histories of Plex, Jellyfin and Emby is the same for the same person, made from
+  their media server account id with the installation's secret, so "who asked for this, and did they
+  watch it?" can be matched. No name, email or id is added, and the code shows where names are
+  hidden. `plex_sessions` gives the server's owner none (Plex calls the owner 1), so the owner's
+  requests match Tautulli's and Tracearr's plays and not Plex's sessions. Tracearr's streams have none
+  (no user id), and its history says why when a code is null because its users could not be read. `tracearr_history`, `tracearr_violations` and `tracearr_watched` take `person` as a filter,
+  and read Tracearr's `/users`.
+- **Say what an answer doesn't cover
+  ([#533](https://github.com/dadcoachengineer/mcparr/issues/533)):** `stack_health` says it covers
+  reachability, version and health checks only; Recyclarr and qbit_manage say that their schedule is
+  not known; `tracearr_history` says that a search by TMDB id leaves out unmatched plays and how to
+  find them, and that it answers who played an artist.
 - **The name of a device, hidden by default
   ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
   TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
