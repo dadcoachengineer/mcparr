@@ -26,8 +26,8 @@ tools.
   `autobrr_releases`, `docker_logs`, `docker_containers`, `prowlarr_indexers`, `npm_proxy_hosts`,
   `npm_certificates` and `npm_access_lists`. While a list changes, reading on can repeat or skip an
   entry.
-- **Every tool that reads on says how,** on each page that has a next one: "Ask with offset=N to
-  read on." Before, a page that ended at your own `limit` often did not
+- **Every tool that reads on says how,** on each page that has a next one it can reach: "Ask with
+  offset=N to read on." Before, a page that ended at your own `limit` often did not
   ([#580](https://github.com/dadcoachengineer/mcparr/issues/580)).
 - **`docker_logs` says how many lines it leaves out.** With long lines it said 8 where it was 47
   ([#573](https://github.com/dadcoachengineer/mcparr/issues/573)). A log can be
@@ -37,8 +37,8 @@ tools.
 - **The storage tools no longer contradict themselves.** They said that a root folder is on none of
   the listed disks, also when it was on one
   ([#575](https://github.com/dadcoachengineer/mcparr/issues/575)).
-- **About 20% more torrents fit in one answer,** since the empty parts of a torrent's goal are left
-  out.
+- **More torrents fit in one answer:** 10 to 30% more with made-up torrents, the most where they
+  have no goal limits. The empty parts of a torrent's goal are left out.
 - **A cut answer gives advice that helps.** It no longer names an argument the call already used, or
   tells you to raise `lines` when it is at its most.
 
