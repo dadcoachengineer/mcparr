@@ -618,7 +618,7 @@ def _upstream(value: object, scheme: object) -> tuple[str | None, list[masker.Li
     if not _is_address(bare) and not (_HOST_NAME.fullmatch(host) and len(host) <= 253):
         return None, []
     # The shape passes hide the forms they know; any other that is a number is declared.
-    if _numeric(bare) and masker.mask(bare, masker.Declared(())) == bare:
+    if _numeric(bare) and masker.mask_text(bare) == bare:
         return bare, [masker.Literal(bare, masker.Category.ADDRESS)]
     return bare, address_forms(bare)
 

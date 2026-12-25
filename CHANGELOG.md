@@ -89,7 +89,7 @@ heading to the next, as the notes of that version's GitHub Release.
   `drone` parameter) with a key derived from the installation's secret. The same download has the
   same code in every app, so an assistant that sees a stuck episode in `sonarr_queue` finds it in
   the client by an equal field, and the clients, SABnzbd and NZBGet take `download` as an argument.
-  A torrent's hash is never returned, and a title that holds an id shows the code in its place. An
+  A torrent's hash is never returned, nor is SABnzbd's job id (`sabnzbd_queue` and `sabnzbd_history` have no `id`; a job without a code is told from another of its name by its place in the list), and a title that holds an id shows the code in its place. An
   id under 16 characters (an NZBGet job no arr added, which has only its NZB id, or an NzbVortex job
   with only its number) gets `null` and is not hidden in a title, since a short id could match
   another download. Without the secret, nobody can check a hash against a code, and another
