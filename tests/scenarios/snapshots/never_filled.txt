@@ -126,6 +126,8 @@ prowlarr_indexers.most_recent_failure
 prowlarr_status.health
 qbitmanage_last_run.started
 qbittorrent_categories.sizes_note
+qbittorrent_log.searched
+qbittorrent_log.since
 qbittorrent_torrents.action
 qbittorrent_torrents.note
 radarr_calendar.items

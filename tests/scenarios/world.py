@@ -324,6 +324,8 @@ class World:
     subtitles_found: tuple[Subtitle, ...] = ()
     leaving: tuple[Leaving, ...] = ()
     trouble: Trouble = Trouble()
+    # What qBittorrent holds in its own log: (severity word, when, message), oldest first.
+    qbit_log: tuple[tuple[str, datetime, str], ...] = ()
 
     def person(self, key: str) -> Person:
         return next(p for p in self.people if p.key == key)
@@ -637,6 +639,8 @@ def build_world() -> World:
         indexers=indexers,
         transcodes=transcodes,
         hosts=hosts,
+        # One quiet warning: qBittorrent's log is never empty for long.
+        qbit_log=(("warning", ago(days=1), "Failed to update tracker list. Reason: timed out"),),
         scanned=frozenset(
             [t.key for t in titles if t.key != SECOND]
             + [episode_key(PAPER, (2, n)) for n in range(1, 6)]
@@ -1019,6 +1023,41 @@ def long_log(world: World) -> World:
     )
     containers = tuple(replace(c, log=lines) if c.name == "sonarr" else c for c in world.containers)
     return replace(world, containers=containers)
+
+
+def cannot_listen(world: World) -> World:
+    """qBittorrent could not open its port, though it started and said its address. A login to its
+    web interface failed too, with a name typed in the user field, and an external program ran."""
+    return replace(
+        world,
+        qbit_log=(
+            ("info", ago(hours=5), 'Detected external IP. IP: "203.0.113.9"'),
+            (
+                "warning",
+                ago(hours=3, minutes=1),
+                "WebAPI login failure. Reason: invalid credentials, attempt count: 2, "
+                "IP: 198.51.100.7, username: fake-typed-secret-0001",
+            ),
+            (
+                "normal",
+                ago(hours=2, minutes=30),
+                'Running external program. Torrent: "Paper.Lanterns.S02E05". '
+                "Command: `/scripts/notify.sh --token fake-token-0002`",
+            ),
+            (
+                "critical",
+                ago(hours=2),
+                'Failed to listen on IP. IP: "192.0.2.15". Port: "TCP/6881". '
+                'Reason: "Address already in use"',
+            ),
+            (
+                "warning",
+                ago(hours=1),
+                'Torrent errored. Torrent: "Paper.Lanterns.S02E05". '
+                'Error: "No space left on device"',
+            ),
+        ),
+    )
 
 
 def nothing_downloads(world: World) -> World:
