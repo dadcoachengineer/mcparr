@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from mcparr import person_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import tautulli as tt
+from mcparr.kinds.common import masking
 from mcparr.kinds.tautulli import REQUESTS, TAUTULLI
 from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import ServiceClient
@@ -1120,7 +1121,7 @@ async def test_a_cut_page_says_in_its_notes_how_far_it_read() -> None:
 
 async def test_titles_are_masked_in_the_masking_pool(monkeypatch: pytest.MonkeyPatch) -> None:
     pools: list[object] = []
-    real = tt.masking
+    real = masking
 
     async def spy(pool: Any, func: Any, *args: Any) -> Any:
         pools.append(pool)
