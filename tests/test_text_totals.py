@@ -62,7 +62,8 @@ SAYS_IT = frozenset(
 SILENT: dict[str, str] = {
     "jellyfin_history": "its total is the stops found in one call, and offset counts log entries",
     "emby_history": "its total is the stops found in one call, and offset counts log entries",
-    "tautulli_history": "rows are dropped after paging, so total and offset count other rows",
+    "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
+    "cut cannot be said in matches",
     "docker_logs": "a log has no total",
     "bazarr_history": "entries of one second can swap places between pages, so no walk is exact",
     "calibreweb_recent": "the feed gives no count: the total is known only at the last page",
@@ -70,6 +71,8 @@ SILENT: dict[str, str] = {
     "openaudible_status": "it has no total: the events come from the end of a log",
     "seerr_requests": "with tmdb_id its offset counts requests read, and its rows are the matches",
     "tdarr_missing_video": "its suspects are those judged so far, which grow as calls go on",
+    "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
+    "leads on; the cut note adds no count of its own",
 }
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]

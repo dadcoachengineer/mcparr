@@ -713,13 +713,14 @@ def _requests(world: World) -> list[dict[str, Any]]:
     for request in world.requests:
         title = world.title(request.title)
         person = world.person(request.person)
+        local = person.key in world.local_requesters
         user = {
             "id": 1 + world.people.index(person),
             "displayName": person.seerr,
             "email": person.email,
-            "plexUsername": person.plex,
-            "plexId": person.plex_id,
-            "userType": 1,
+            "plexUsername": None if local else person.plex,
+            "plexId": None if local else person.plex_id,
+            "userType": 2 if local else 1,
         }
         out.append(
             {
