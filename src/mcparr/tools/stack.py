@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from contextvars import ContextVar
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Literal, Self
