@@ -130,6 +130,7 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v3/system/status"),
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
+        ("GET", "/api/v3/queue/status"),
         ("GET", "/api/v3/history"),
         ("GET", "/api/v3/wanted/missing"),
         ("GET", "/api/v3/calendar"),
@@ -438,7 +439,7 @@ async def test_a_queue_with_none_of_them_says_nothing_of_them() -> None:
 async def test_the_flag_that_lists_them_is_a_read_of_the_queue_and_nothing_else() -> None:
     rule = next(r for r in REQUESTS.rules if r.name == "queue")
     assert (rule.method, rule.path) == ("GET", "/api/v3/queue")
-    assert rule.free_query == {"pageSize", "includeUnknownSeriesItems"}
+    assert rule.free_query == {"pageSize", "includeUnknownSeriesItems", "seriesIds"}
     base = BASE + "/api/v3/queue?page=1&includeSeries=true&includeEpisode=true"
     REQUESTS.match(httpx.Request("GET", base + "&includeUnknownSeriesItems=true"))
     for refused in (
