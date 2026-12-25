@@ -25,11 +25,15 @@ URLs, a path). Each result is projected field by field.
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, Any, Final, Self
+from typing import Annotated, Any, Final, Literal, Self
 
+import anyio
 from pydantic import Field, model_validator
 
 from mcparr import download_code
@@ -83,6 +87,7 @@ from mcparr.kinds.servarr import (
     unmatched,
 )
 from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -92,6 +97,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 KIND: Final = "lidarr"
@@ -691,10 +697,23 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
 
 
 class ItemInput(InstanceInput):
-    narrows = ("id", "name")
+    narrows = ("id", "name", "album")
     id: Annotated[int, Field(ge=1, le=2_147_483_647, description="Lidarr's artist id")] | None = (
         None
     )
+    album: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Part of an album title, matched in the albums Lidarr already holds "
+                "(its own library only); gives each matching album with its artist",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
     name: (
         Annotated[
             str,
@@ -713,8 +732,8 @@ class ItemInput(InstanceInput):
 
     @model_validator(mode="after")
     def _one(self) -> Self:
-        if (self.id is None) == (self.name is None):
-            raise ValueError("give either id or name")
+        if sum(v is not None for v in (self.id, self.name, self.album)) != 1:
+            raise ValueError("give either id, name or album")
         if self.albums and self.id is None:
             raise ValueError("albums needs the artist's id")
         return self
@@ -747,21 +766,61 @@ class Artist(ToolItem):
     album_list_total: int | None
 
 
+class AlbumSearchInfo(ToolItem):
+    albums_read: int = Field(description="How many of Lidarr's albums were read for this search")
+    complete: bool = Field(
+        description="True if every album Lidarr listed was read. False means an album not listed "
+        "may still be there: not found is then not proven"
+    )
+    stopped_by: Literal["time", "size"] | None = Field(
+        description="Why the read stopped early: its time limit or its size limit; null if it did "
+        "not"
+    )
+    unreadable: int = Field(description="Albums whose title could not be read, so not matched")
+    read_seconds_ago: int = Field(
+        description="How old the album list is: MCParr keeps one for a minute, so an album added "
+        "since is not in it"
+    )
+
+
 class Items(ToolOutput):
     items_field = "items"
 
     instance: str
-    total: int
+    total: int = Field(description="Artists that match, or with `album` the albums that match")
     returned: int
     truncated: bool
     items: list[Artist]
+    album_search: AlbumSearchInfo | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Only for an `album` search: how much of Lidarr's album list was read",
+    )
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} artists"]
+        if self.album_search is None:
+            lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} artists"]
+        else:
+            lines = [f"{KIND} {self.instance}: {self.total} matching albums"]
+        lines.extend(self.own_notes())
         for a in self.items:
             have = f", {a.tracks_with_files}/{a.tracks} tracks" if a.tracks else ""
             lines.append(f"{a.id}: {a.name}, {a.status}{have}")
+            lines.extend(
+                f"  album {b.id}: {b.title} ({(b.release_date or '?')[:4]}), "
+                f"{b.tracks_with_files}/{b.tracks} tracks with files"
+                for b in a.album_list or []
+                if self.album_search is not None
+            )
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        info = self.album_search
+        if info is None:
+            return []
+        return album_notes(
+            info.albums_read, info.stopped_by, info.unreadable, self.total, info.read_seconds_ago
+        )
 
 
 def _album(item: Mapping[str, Any]) -> AlbumItem:
@@ -812,6 +871,297 @@ def _slim(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {key: entry.get(key) for key in keys}
 
 
+# --- an album by its title ------------------------------------------------------------------------
+
+ALBUM_SECONDS: Final = 8.0
+CLOSE_SECONDS: Final = 5.0
+# What a read of the album list leaves in the process, in memory only, so that the next question
+# about an album does not make Lidarr write the list out again.
+ALBUM_KEEP_SECONDS: Final = 60.0
+MAX_KEPT_ALBUMS: Final = 20_000
+MAX_KEPT_INSTANCES: Final = 4
+
+
+def _clock() -> float:
+    return time.monotonic()
+
+
+def album_bound_note(read: int, stopped_by: str | None, unreadable: int = 0) -> str:
+    if stopped_by is None:
+        why = f"{unreadable} albums had no title MCParr could read"
+    else:
+        why = f"up to its {'time' if stopped_by == 'time' else 'size'} limit"
+    return (
+        f"Only {read} of Lidarr's albums were read ({why}): an album that is not listed "
+        "may still be in Lidarr, so not found is not proven. Use lidarr_item with the artist's "
+        "id and albums true to read one artist's albums."
+    )
+
+
+def album_notes(
+    read: int, stopped_by: str | None, unreadable: int, matched: int, age: float
+) -> list[str]:
+    """What a reader must know to take a missing album as missing."""
+    if stopped_by is not None or unreadable:
+        return [album_bound_note(read, stopped_by, unreadable)]
+    if not matched and age >= 1:
+        return [album_age_note(age)]
+    return []
+
+
+def album_age_note(age: float) -> str:
+    return (
+        f"Lidarr's album list was read {round(age)} s ago: an album added since is not in it, "
+        "so not found holds for that moment."
+    )
+
+
+class _OutOfTime(Exception):
+    """Raised by the album reader past its time limit, to end a read that parses a long answer
+    without waiting for the network."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Row:
+    """What a match needs of one album, as Lidarr sent it: masked when an answer is made."""
+
+    folded: str
+    title: str
+    album_id: int | None
+    artist_id: int | None
+    artist_name: str | None
+    foreign_artist_id: object
+    foreign_album_id: object
+    album_type: object
+    release_date: object
+    monitored: object
+    tracks: int | None
+    with_files: int | None
+    size: object
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    rows: tuple[_Row, ...]
+    read: int
+    unreadable: int
+    stopped_by: Literal["time", "size"] | None
+    at: float
+
+
+@dataclass(frozen=True)
+class AlbumHit:
+    """An album of Lidarr's whose title holds the text, with the artist it belongs to."""
+
+    rank: int
+    album: AlbumItem
+    artist_id: int | None
+    artist_name: str | None
+    foreign_artist_id: str | None
+    foreign_album_id: str | None
+
+
+@dataclass(frozen=True)
+class AlbumSearch:
+    hits: list[AlbumHit]
+    matched: int
+    read: int
+    unreadable: int
+    stopped_by: Literal["time", "size"] | None
+    age: float = 0.0
+
+    @property
+    def complete(self) -> bool:
+        return self.stopped_by is None and self.unreadable == 0
+
+    def notes(self) -> list[str]:
+        return album_notes(self.read, self.stopped_by, self.unreadable, self.matched, self.age)
+
+
+class _Flight:
+    """A read of one instance's album list that is under way, shared by every call that comes
+    while it runs."""
+
+    def __init__(self) -> None:
+        self.done = anyio.Event()
+        self.result: _Snapshot | None = None
+        self.error: Exception | None = None
+
+
+_KEPT: dict[tuple[str, str], _Snapshot] = {}
+_FLIGHTS: dict[tuple[str, str], _Flight] = {}
+
+
+def forget_albums() -> None:
+    """Drop every kept album list: the server calls it when it stops, and tests between tests."""
+    _KEPT.clear()
+
+
+def _keep(key: tuple[str, str], snapshot: _Snapshot) -> None:
+    now = _clock()
+    for old in [k for k, v in _KEPT.items() if k[0] == key[0] or now - v.at >= ALBUM_KEEP_SECONDS]:
+        del _KEPT[old]
+    # A list that stopped early is read again by the next call, which may get further.
+    if snapshot.stopped_by is not None or len(snapshot.rows) > MAX_KEPT_ALBUMS:
+        return
+    while len(_KEPT) >= MAX_KEPT_INSTANCES:
+        del _KEPT[min(_KEPT, key=lambda k: _KEPT[k].at)]
+    _KEPT[key] = snapshot
+
+
+_BRACKETS = re.compile(r"[\(\[][^()\[\]]*[\)\]]")
+
+
+def _rank(title: str, wanted: str) -> int:
+    """0 for the title itself, 1 for it with a bracketed edition, 2 for a title that holds it."""
+    if title.strip() == wanted:
+        return 0
+    if _BRACKETS.sub("", title).strip() == wanted:
+        return 1
+    return 2
+
+
+def _row(entry: Mapping[str, Any]) -> _Row | None:
+    title = entry.get("title")
+    if not isinstance(title, str):
+        return None
+    artist = _object(entry.get("artist")) or {}
+    tracks, with_files = _tracks(entry.get("statistics"))
+    stats = _object(entry.get("statistics")) or {}
+    artist_name = artist.get("artistName")
+    return _Row(
+        folded=fold(title),
+        title=title,
+        album_id=whole(entry.get("id")),
+        artist_id=whole(entry.get("artistId")) or whole(artist.get("id")),
+        artist_name=artist_name if isinstance(artist_name, str) else None,
+        foreign_artist_id=artist.get("foreignArtistId"),
+        foreign_album_id=entry.get("foreignAlbumId"),
+        album_type=entry.get("albumType"),
+        release_date=entry.get("releaseDate"),
+        monitored=entry.get("monitored"),
+        tracks=tracks,
+        with_files=with_files,
+        size=stats.get("sizeOnDisk"),
+    )
+
+
+def _hit(row: _Row, rank: int) -> AlbumHit:
+    return AlbumHit(
+        rank=rank,
+        album=AlbumItem(
+            id=row.album_id,
+            title=text(KIND, "album.title", row.title),
+            album_type=word(row.album_type),
+            release_date=when(row.release_date),
+            monitored=flag(row.monitored),
+            tracks=row.tracks,
+            tracks_with_files=row.with_files,
+            size_on_disk_bytes=number(row.size),
+        ),
+        artist_id=row.artist_id,
+        artist_name=text(KIND, "artist.name", row.artist_name),
+        foreign_artist_id=word(row.foreign_artist_id, identifier=True),
+        foreign_album_id=word(row.foreign_album_id, identifier=True),
+    )
+
+
+def _year(row: _Row) -> int:
+    head = (when(row.release_date) or "")[:4]
+    return int(head) if head.isascii() and head.isdigit() else 0
+
+
+async def _read_albums(client: ServiceClient) -> _Snapshot:
+    """Lidarr's whole album list (``GET /api/v1/album`` with no filter, a database read), read as
+    it arrives, one album at a time. It ends at its time limit or at the client's size limit, and
+    says so: what was not read is not known."""
+    rows: list[_Row] = []
+    read = unreadable = 0
+    due = time.monotonic() + ALBUM_SECONDS
+
+    def take(entry: Any) -> None:
+        nonlocal read, unreadable
+        if time.monotonic() > due:
+            raise _OutOfTime
+        row = _row(entry) if isinstance(entry, dict) else None
+        if row is None or row.album_id is None:
+            unreadable += 1
+            return
+        read += 1
+        rows.append(row)
+
+    stopped: Literal["time", "size"] | None = None
+    with anyio.move_on_after(ALBUM_SECONDS) as scope:
+        try:
+            await client.send_each("albums", take)
+        except ResponseTooLarge:
+            stopped = "size"
+        except _OutOfTime:
+            stopped = "time"
+    if scope.cancelled_caught:
+        stopped = "time"
+    if unreadable and not read:
+        # Not one album could be read: the answer is not what Lidarr sends, and no list at all
+        # must not read as an empty one.
+        raise UnexpectedAnswer("lidarr: the album list is not in the expected shape")
+    return _Snapshot(tuple(rows), read, unreadable, stopped, _clock())
+
+
+async def _snapshot(context: ToolContext, instance: str) -> _Snapshot:
+    """The album list of ``instance``: the one kept for a minute, the read another call has under
+    way, or a read of its own. A kept list belongs to the instance, its address and its
+    credential as they are now (the client's fingerprint)."""
+    client = context.client(instance)
+    try:
+        key = (instance, client.fingerprint())
+        while True:
+            kept = _KEPT.get(key)
+            if kept is not None and _clock() - kept.at < ALBUM_KEEP_SECONDS:
+                return kept
+            flight = _FLIGHTS.get(key)
+            if flight is None:
+                break
+            await flight.done.wait()
+            if flight.error is not None:
+                # A call that waited gets the error of the read it waited for, as it would have
+                # got its own a moment later, and Lidarr, which is failing, is asked once.
+                raise flight.error
+            if flight.result is not None:
+                return flight.result
+            # The call that read it was cancelled: read it here.
+        flight = _FLIGHTS[key] = _Flight()
+        try:
+            flight.result = await _read_albums(client)
+            _keep(key, flight.result)
+            return flight.result
+        except Exception as error:
+            flight.error = error
+            raise
+        finally:
+            del _FLIGHTS[key]
+            flight.done.set()
+    finally:
+        with anyio.move_on_after(CLOSE_SECONDS, shield=True):
+            await client.aclose()
+
+
+async def find_albums(context: ToolContext, instance: str, wanted: str, limit: int) -> AlbumSearch:
+    """The albums Lidarr holds whose title holds ``wanted``: the best ``limit`` of them (by how
+    near the title is, then newest, then id), and how many there were."""
+    folded = fold(wanted)
+    snapshot = await _snapshot(context, instance)
+    found = [(_rank(r.folded, folded), r) for r in snapshot.rows if folded in r.folded]
+    found.sort(key=lambda f: (f[0], -_year(f[1]), f[1].album_id or 0))
+    return AlbumSearch(
+        hits=[_hit(r, rank) for rank, r in found[:limit]],
+        matched=len(found),
+        read=snapshot.read,
+        unreadable=snapshot.unreadable,
+        stopped_by=snapshot.stopped_by,
+        age=_clock() - snapshot.at,
+    )
+
+
 async def item(context: ToolContext, arguments: ItemInput) -> Items:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
@@ -845,6 +1195,8 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
             listed, listed_total = list(every[:MAX_ALBUMS]), len(every)
         projected = [_artist(one, listed, listed_total)]
         matched = 1
+    elif arguments.album is not None:
+        return await _item_by_album(context, instance, arguments.album)
     else:
         wanted = fold(arguments.name or "")
         if not wanted.strip():
@@ -870,6 +1222,51 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         returned=len(projected),
         truncated=matched > len(projected),
         items=projected,
+    )
+
+
+async def _item_by_album(context: ToolContext, instance: str, title: str) -> Items:
+    if not fold(title).strip():
+        raise BadArguments(
+            "album: give at least one letter, digit or other mark that is not a space"
+        )
+    searched = await find_albums(context, instance, title, MAX_ITEMS)
+    # An album with no artist id is its own entry: nothing says which artist it belongs to.
+    grouped: dict[tuple[int | None, int], list[AlbumHit]] = {}
+    for place, hit in enumerate(searched.hits):
+        grouped.setdefault((hit.artist_id, 0 if hit.artist_id else place), []).append(hit)
+    artists = [
+        Artist(
+            id=artist_id,
+            name=hits[0].artist_name,
+            type=None,
+            status=None,
+            monitored=None,
+            foreign_artist_id=hits[0].foreign_artist_id,
+            albums=None,
+            tracks=None,
+            tracks_with_files=None,
+            size_on_disk_bytes=None,
+            added=None,
+            album_list=[h.album for h in hits],
+            album_list_total=len(hits),
+        )
+        for (artist_id, _), hits in grouped.items()
+    ]
+    shown = len(searched.hits)
+    return Items(
+        instance=instance,
+        total=searched.matched,
+        returned=len(artists),
+        truncated=searched.matched > shown,
+        items=artists,
+        album_search=AlbumSearchInfo(
+            albums_read=searched.read,
+            complete=searched.complete,
+            stopped_by=searched.stopped_by,
+            unreadable=searched.unreadable,
+            read_seconds_ago=round(searched.age),
+        ),
     )
 
 
@@ -996,7 +1393,10 @@ TOOLS: Final = (
             "One artist by Lidarr's id, or artists whose name holds the given text, matched in "
             "Lidarr's own library (never a metadata search). With the id, albums true also "
             "lists the artist's albums. A name search reads the whole library, so on a very "
-            "large one (over 128 MiB of JSON) use the id instead. " + PLAYS_ELSEWHERE
+            "large one (over 128 MiB of JSON) use the id instead. `album` (part of a title) "
+            "gives the albums Lidarr holds with that title, each with its artist's id: it reads "
+            "Lidarr's whole album list, which is large, and says if it stopped before the end, "
+            "when an album that is not listed may still be there. " + PLAYS_ELSEWHERE
         ),
         service=KIND,
         input_model=ItemInput,

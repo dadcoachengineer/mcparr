@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+`stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
+whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
+answer says if it stopped early, so that "not found" is only said when everything was read.
+The list is read once at a time and kept in memory for a minute, and an answer that found nothing
+says how old the list is.
+
 - A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
   counts, and only what `offset` can read where the app holds more than MCParr reads.
 - `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
