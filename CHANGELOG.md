@@ -5,6 +5,11 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Over HTTP, one held user name has one numbered marker in every app
+  ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)).** A user name that MCParr holds
+  read `[REDACTED-USER-1]` in Tracearr but plain `[REDACTED]` in Jellyfin, Emby and any other app
+  whose tool declared nothing for the call. Now every app gives it the same number, so two apps can
+  be joined by person; a value that is also held as a password stays plain, and stdio is unchanged.
 - **A Home page (#460):** the page after signing in says whether it is working (figures, what
   needs attention, each app with its version, answer time and state), how to connect an assistant
   (the address of `/mcp`, the bearer token and the commands to copy), the last day's calls and
