@@ -157,6 +157,61 @@ async def test_an_app_that_reports_warnings_stays_ok_but_the_first_line_says_so(
     assert sorted(context.paths) == ["/api/v3/health", "/api/v3/system/status"]
 
 
+async def test_one_warning_and_one_error_are_said_in_the_singular() -> None:
+    items = [check("warning", "Slow"), check("error", "Broken")]
+    output, _ = await health("sonarr", sonarr(items))
+    [one] = output.instances
+    assert one.reported is not None
+    assert "reports 1 warning and 1 error" in output.text()
+    assert "1 warnings" not in output.text()
+    assert "1 errors" not in output.text()
+
+
+@pytest.mark.parametrize(
+    ("count", "words"),
+    [(0, "0 health messages"), (1, "1 health message"), (2, "2 health messages")],
+)
+async def test_the_health_messages_are_counted_in_the_singular_for_one(
+    count: int, words: str
+) -> None:
+    from mcparr.health import HealthMessage, Severity
+
+    context = Context({"main": KINDS["sonarr"]}, {"main": sonarr([])})
+    instances = [
+        Instance(
+            kind="sonarr", name="main", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+        )
+    ]
+    held = [HealthMessage(f"k{n}", Severity.WARNING, f"message {n}") for n in range(count)]
+    spec = stack_health_tool(StackSources(lambda: instances, KINDS, lambda: held, lambda: None))
+    output = await spec.run(context, spec.input_model())
+    assert isinstance(output, StackHealth)
+    first = output.text().splitlines()[0]
+    assert words in first
+    assert "1 health messages" not in first
+
+
+async def test_the_hint_does_not_name_a_tool_that_is_switched_off() -> None:
+    from mcparr.config import ToolDefault, Tools
+
+    context = Context({"main": KINDS["sonarr"]}, {"main": sonarr([check("warning", "Slow")])})
+    instances = [
+        Instance(
+            kind="sonarr", name="main", url=BASE_URL, credential={"api_key": EnvReference(env="K")}
+        )
+    ]
+    off = Tools(overrides={"sonarr_status": ToolDefault.DISABLED})
+    spec = stack_health_tool(
+        StackSources(lambda: instances, KINDS, lambda: [], lambda: None, lambda: off)
+    )
+    output = await spec.run(context, spec.input_model())
+    assert isinstance(output, StackHealth)
+    [one] = output.instances
+    assert one.reported is not None
+    assert "sonarr_status is switched off" in one.reported.see
+    assert "sonarr_status shows them" not in output.text()
+
+
 async def test_lidarr_reports_its_warnings_through_its_v1_health_route() -> None:
     items = [check("error", "Root folder missing: /music"), check("ok", "fine")]
     output, context = await health("lidarr", sonarr(items))

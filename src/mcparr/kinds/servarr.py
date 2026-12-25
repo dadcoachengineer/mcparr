@@ -52,6 +52,7 @@ from mcparr.tools.registry import (
     ToolOutput,
     UnexpectedAnswer,
 )
+from mcparr.words import noun
 
 MAX_STATUS_MESSAGES: Final = 5
 MAX_OFFSET: Final = 10_000
@@ -709,9 +710,9 @@ class Storage(ToolOutput):
         if more := len(unknown) - len(named_unknown):
             parts.append(f"and {more} more with no answer")
         if more := len(known) - len(named_known):
-            parts.append(f"and {more} more root folders, with more free space")
+            parts.append(f"and {more} more {noun(more, 'root folder')}, with more free space")
         if more := self.root_folders_total - len(self.root_folders):
-            parts.append(f"and {more} more root folders not shown")
+            parts.append(f"and {more} more {noun(more, 'root folder')} not shown")
         if not known:
             none = "no root folder is listed; " if not self.root_folders else ""
             if self.disks:

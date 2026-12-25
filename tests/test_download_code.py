@@ -985,3 +985,21 @@ async def test_a_job_with_a_short_id_has_no_code_and_no_id() -> None:
     assert [r["download"] for r in rows] == [None, None]
     assert all("id" not in r for r in rows)
     assert "12" not in out.model_dump()["items"][0]["name"].replace("Same.Name", "")
+
+
+async def test_transmission_names_a_torrent_by_its_hash_until_it_has_metadata() -> None:
+    row = transmission_torrent(0, hashString=HASH.upper(), name=f"{HASH}.part")
+    out, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission([row])})
+    shown = json.dumps(out.model_dump()) + out.text()
+    assert HASH not in shown.lower()
+    # The code stands where the hash stood, in the name itself.
+    assert str(download_code.code(HASH)) in out.model_dump()["items"][0]["name"]
+
+
+async def test_deluge_names_a_torrent_by_its_hash_until_it_has_metadata() -> None:
+    server = Deluge({HASH: deluge_torrent(f"{HASH.upper()}.part")})
+    out, _ = await call(DELUGE, "deluge_torrents", {"/json": server})
+    shown = json.dumps(out.model_dump()) + out.text()
+    assert HASH not in shown.lower()
+    # The code stands where the hash stood, in the name itself.
+    assert str(download_code.code(HASH)) in out.model_dump()["items"][0]["name"]

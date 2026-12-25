@@ -129,6 +129,7 @@ from mcparr.kinds.common import InstanceInput, choose_instance, text, word
 from mcparr.kinds.logtext import lines
 from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec, Unreadable
+from mcparr.words import counted
 
 KIND: Final = "recyclarr"
 TAIL_BYTES: Final = 2 * 1024 * 1024
@@ -386,7 +387,7 @@ class LastRun(ToolOutput):
         state = f"status {sync.status}" if sync.status else f"ended {sync.ended or 'unknown'}"
         out = [
             f"{KIND} {self.instance}: last sync finished {sync.finished} ({state}); "
-            f"{sync.warnings} warnings, {sync.errors} errors"
+            f"{counted(sync.warnings, 'warning')}, {counted(sync.errors, 'error')}"
             + (f"; {sync.skipped_bytes} bytes of its log not read" if sync.skipped_bytes else "")
         ]
         for i in sync.instances:
