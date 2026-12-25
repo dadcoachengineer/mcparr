@@ -5,6 +5,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- `npm_proxy_hosts` matches `search` against the names it shows, and no longer sends it to Nginx
+  Proxy Manager. `%` and `_` in it are plain characters now.
 - `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
 
 ## 0.6.1

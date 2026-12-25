@@ -361,12 +361,6 @@ def test_the_access_list_read_is_pinned_to_the_two_expansions_it_counts() -> Non
         build_request(REQUESTS, "access_lists", BASE, query={"expand": "owner"})
 
 
-def test_the_search_is_one_encoded_query_value() -> None:
-    request = build_request(REQUESTS, "proxy_hosts", BASE, query={"query": "a&expand=owner#x y"})
-    assert dict(request.url.params) == {"query": "a&expand=owner#x y"}
-    assert request.url.raw_path.count(b"expand") == 1
-
-
 def test_the_status_path_keeps_its_trailing_slash() -> None:
     assert build_request(REQUESTS, "status", BASE).url.raw_path == b"/api/"
     assert build_request(REQUESTS, "status", BASE + "/proxy").url.raw_path == b"/proxy/api/"
@@ -1089,25 +1083,12 @@ async def test_the_token_is_masked_in_every_tool_s_text(
     assert "[REDACTED]" in dumped(output)
 
 
-async def test_a_search_is_sent_as_one_query_value() -> None:
-    _, ctx = await call(
-        NPM,
-        "npm_proxy_hosts",
-        answers(),
-        arguments={"search": "tv.example.com"},
-        credentials=CREDENTIALS,
-    )
-    assert dict(ctx.sent[1].url.params) == {"query": "tv.example.com"}
-
-
 @pytest.mark.parametrize(
     "arguments",
     [
         {"search": ""},
         {"search": "a" * 101},
-        {"search": "50%"},
         {"search": "a\nb"},
-        {"search": "a\\b"},
         {"limit": 0},
         {"limit": 501},
         {"instance": "Main"},
@@ -1171,17 +1152,6 @@ async def test_a_list_past_the_rows_read_says_how_many_were_not() -> None:
     small, _ = await call(NPM, "npm_proxy_hosts", answers(), credentials=CREDENTIALS)
     assert small.model_dump()["unread"] == 0
     assert "more rows" not in small.text()
-
-
-async def test_a_search_may_hold_an_underscore() -> None:
-    _, ctx = await call(
-        NPM,
-        "npm_proxy_hosts",
-        answers(),
-        arguments={"search": "my_host"},
-        credentials=CREDENTIALS,
-    )
-    assert dict(ctx.sent[1].url.params) == {"query": "my_host"}
 
 
 @pytest.mark.parametrize(
