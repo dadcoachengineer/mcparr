@@ -140,7 +140,7 @@ class Counts(ToolOutput):
 
 async def request_counts(context: ToolContext, arguments: InstanceInput) -> Counts:
     instance = choose_instance(context, KIND, arguments.instance)
-    data = as_dict(await read(context, instance, "counts"), KIND, instance)
+    data = as_app_dict(await read(context, instance, "counts"), KIND, instance, *_COUNTS)
     found: dict[str, int | None] = {}
     for name in _COUNTS:
         value = whole(data.get(name))
@@ -414,7 +414,7 @@ async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Requ
                         library.append({k: entry.get(k) for k in (*keys, "title")})
 
                 try:
-                    await read_each(context, instance, "library", take)
+                    await read_each(context, instance, "library", take, rows=("id", "title", *keys))
                 except (ToolError, ServiceError):
                     unavailable.append(instance)
                 else:

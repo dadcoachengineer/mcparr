@@ -19,7 +19,7 @@ from typing import Any, Final
 import anyio
 import httpx
 
-from mcparr import reasons
+from mcparr import left_out, reasons
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
@@ -449,6 +449,7 @@ class ServiceClient:
         keep: Collection[str] = (),
         kept: dict[str, Any] | None = None,
         max_element_chars: int | None = None,
+        rows: Collection[str] = (),
     ) -> httpx.Headers:
         """Send ``rule_name``; call ``on_element`` with each element of the JSON array it answers.
 
@@ -462,10 +463,24 @@ class ServiceClient:
         (a whole library, read to match a title). An answer that is not one array is a
         :class:`ServiceError`. ``max_element_chars`` raises the longest element read, for an answer
         whose elements hold lists of their own (:class:`~mcparr.outbound.jsonarray.ArrayReader`
-        has the default). Returns the answer's headers, which a caller may read (a time server's
-        ``Date``); every other caller ignores them.
+        has the default). With ``rows``, the keys of which every row of the app's answer has at
+        least one: an element that is not an object holding one is left out and counted
+        (:mod:`mcparr.left_out`), and an answer with elements of which none can be read is a
+        :class:`ServiceError`, never an empty list. Returns the answer's headers, which a caller
+        may read (a time server's ``Date``); every other caller ignores them.
         """
         request = self._build(rule_name, path=path, query=query)
+        seen = readable = 0
+        if rows:
+            each = on_element
+
+            def on_element(element: Any) -> None:
+                nonlocal seen, readable
+                seen += 1
+                if isinstance(element, dict) and any(key in element for key in rows):
+                    readable += 1
+                    each(element)
+
         reader = (
             ArrayReader(on_element, within=within, keep=keep, kept=kept)
             if max_element_chars is None
@@ -485,18 +500,25 @@ class ServiceClient:
             ):
                 await self._log_in(self._login)
             request.headers.update(self._headers)
-            malformed = False
+            malformed = unreadable = False
             try:
                 answer = await self._read(request, reader=reader)
                 reader.close()
             except NotAnArray:
                 malformed = True
+            if rows and not malformed and seen > 0:
+                if readable == 0:
+                    unreadable = True
+                else:
+                    left_out.note(seen - readable)
             # Raised outside the except block, as every failure here is: no context to carry.
-            if malformed:
+            if malformed or unreadable:
                 raise ServiceError(
                     self.kind,
                     self.instance,
-                    "answer is not a JSON list",
+                    "answer is not a JSON list"
+                    if malformed
+                    else "the answer is not in the expected shape",
                     code=reasons.UNEXPECTED_ANSWER,
                 )
             return answer.headers
