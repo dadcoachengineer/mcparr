@@ -28,10 +28,11 @@ from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds.qbittorrent import QBITTORRENT, REQUESTS, Log
 from mcparr.masking_policy import MaskPolicy
 from mcparr.masking_policy import ValueKind as V
+from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.safety import shown
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.tools.registry import BadArguments, Registry, TooLarge
+from mcparr.tools.registry import BadArguments, NotFound, Refused, Registry, TooLarge
 
 pytestmark = pytest.mark.anyio
 
@@ -175,6 +176,31 @@ async def test_the_default_leaves_out_what_is_below_a_warning_and_counts_what_it
     assert shown_text(everything) == ["i", "w", "c"]
 
 
+@pytest.mark.parametrize(
+    ("level", "shown_levels"),
+    [
+        (None, ["warning", "critical"]),
+        ("warning", ["warning", "critical"]),
+        ("critical", ["critical"]),
+    ],
+)
+async def test_the_severity_is_filtered_here_too_if_qbittorrent_answers_every_one(
+    level: str | None, shown_levels: list[str]
+) -> None:
+    """An app or proxy that ignores a switch changes no answer."""
+    memory = Memory([(INFO, "i"), (WARNING, "w"), (CRITICAL, "c")])
+
+    def everything(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=memory.rows)
+
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_log", {LOG: everything}, {} if level is None else {"level": level}
+    )
+    assert isinstance(output, Log)
+    assert [m.level for m in output.lines] == shown_levels
+    assert output.messages == len(shown_levels)
+
+
 async def test_a_message_of_another_severity_than_the_one_asked_is_left_out_even_if_sent() -> None:
     """A proxy or an old version that ignores a switch changes no count."""
 
@@ -282,6 +308,16 @@ async def test_since_takes_a_time_with_its_zone() -> None:
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600))
     output, _ = await read(memory, {"since": stamp})
     assert shown_text(output) == ["new"]
+
+
+async def test_since_keeps_a_message_written_in_the_very_second_it_names() -> None:
+    now = int(time.time())
+    memory = Memory([(WARNING, "before"), (WARNING, "exactly"), (WARNING, "after")])
+    for row, stamp in zip(memory.rows, [now - 3601, now - 3600, now - 3599], strict=True):
+        row["timestamp"] = stamp
+    named = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600))
+    output, _ = await read(memory, {"since": named})
+    assert shown_text(output) == ["exactly", "after"]
 
 
 @pytest.mark.parametrize("since", ["0s", "400d", "1h-30m", "2099-01-01T00:00:00Z", "1970-01-01"])
@@ -448,6 +484,57 @@ LINES: list[tuple[str, int, str, tuple[str, ...], tuple[str, ...]]] = [
         ("Running external program",),
     ),
     (
+        "bind failure of the web interface",
+        WARNING,
+        "WebUI: Unable to bind to IP: 192.0.2.10, port: 8080. Reason: Address already in use",
+        ("192.0.2.10",),
+        ("Unable to bind to IP", "port: 8080. Reason: Address already in use"),
+    ),
+    (
+        "bind failure of the embedded tracker, IPv6",
+        CRITICAL,
+        "Embedded Tracker: Unable to bind to IP: 2001:db8::10, port: 9000. "
+        "Reason: Address already in use",
+        ("2001:db8::10",),
+        ("Embedded Tracker: Unable to bind to IP", "port: 9000. Reason: Address already in use"),
+    ),
+    (
+        "bind failure in French",
+        WARNING,
+        "IU Web : Impossible de se lier à l'adresse IP : 192.0.2.10, port : 8080. "
+        "Raison : Adresse déjà utilisée",
+        ("192.0.2.10",),
+        ("port : 8080. Raison : Adresse déjà utilisée",),
+    ),
+    (
+        "bind failure in Chinese, full-width stops and no space",
+        WARNING,
+        "Web UI：无法绑定到 IP：192.0.2.10，端口：8080。原因：Address already in use",
+        ("192.0.2.10",),
+        ("端口：8080。原因：Address already in use",),
+    ),
+    (
+        "bind failure in Japanese, a word after the port",
+        WARNING,
+        "IP: 192.0.2.10、ポート番号: 8080にバインドできませんでした。理由: Address already in use",
+        ("192.0.2.10",),
+        ("ポート番号: 8080にバインドできませんでした。理由: Address already in use",),
+    ),
+    (
+        "bind failure in Norwegian, a comma after the port",
+        WARNING,
+        "Klarte ikke binde til IP. 192.0.2.10, port: 8080, fordi: Address already in use",
+        ("192.0.2.10",),
+        ("port: 8080, fordi: Address already in use",),
+    ),
+    (
+        "a warning that names a program in backticks",
+        WARNING,
+        'Failed to find `python3` executable. PATH: "/usr/local/bin:/usr/bin"',
+        (),
+        ("Failed to find `", "executable. PATH:", "/usr/bin"),
+    ),
+    (
         "listening on an address and port",
         INFO,
         'Successfully listening on IP. IP: "192.0.2.15". Port: "TCP/6881"',
@@ -586,6 +673,21 @@ async def test_a_held_user_name_and_key_are_hidden_wherever_a_line_holds_them() 
     assert "fake-api-key-0000" not in dumped(output)
 
 
+@pytest.mark.parametrize("start", [470, 480, 490, 495, 499, qb.MAX_MESSAGE_CHARS - 10])
+async def test_a_held_secret_cut_in_two_by_the_end_of_a_long_message_shows_no_part_of_itself(
+    start: int,
+) -> None:
+    """The text is cut at the length shown, and what is read at the length kept: a value that
+    straddles either cut is hidden whole, with no edge pass of this kind's own."""
+    held = "fake-held-secret-98765"
+    line = "w" * start + held + " tail " * 900
+    with holding(HeldSecrets([held])):
+        output, _ = await read([(WARNING, line)])
+    shown_all = dumped(output)
+    for size in range(4, len(held)):
+        assert held[:size] not in shown_all, f"{held[:size]!r} shows at {start}"
+
+
 @pytest.mark.parametrize(
     "kinds",
     [frozenset(), frozenset({V.ADDRESS}), frozenset({V.ADDRESS, V.USER_NAME, V.EMAIL})],
@@ -682,6 +784,31 @@ async def test_a_message_the_tool_cannot_read_is_left_out_and_counted() -> None:
     assert count.rows == 3
 
 
+@pytest.mark.parametrize(
+    ("status", "error", "words"),
+    [(404, NotFound, "no log route"), (403, Refused, "may not read the log")],
+)
+async def test_a_missing_route_and_a_refused_login_are_said_as_what_they_mean(
+    status: int, error: type[Exception], words: str
+) -> None:
+    with pytest.raises(error, match=words) as raised:
+        await call(
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: lambda _: httpx.Response(status, text="Forbidden")},
+            {},
+        )
+    assert f"HTTP {status}" in str(raised.value)
+    assert "192.0.2" not in str(raised.value)
+
+
+async def test_another_failure_of_the_read_is_left_as_it_is() -> None:
+    with pytest.raises(ServiceError, match="HTTP 500"):
+        await call(
+            QBITTORRENT, "qbittorrent_log", {LOG: lambda _: httpx.Response(500, text="x")}, {}
+        )
+
+
 async def test_a_log_too_large_to_read_says_to_ask_for_a_higher_severity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -775,3 +902,63 @@ async def test_a_message_with_nothing_to_show_has_no_text_and_no_time() -> None:
     [message] = output.lines
     assert (message.text, message.time) == (None, None)
     assert "0001-" not in output.text()
+
+
+# --- a failed login and a failure to bind look alike --------------------------------------------
+
+FRENCH_FAILED = (
+    "Échec d'authentification à l'API Web. Raison : identifiants invalides, "
+    "nombre de tentatives : 1, IP : 198.51.100.7, nom d'utilisateur : {}"
+)
+FRENCH_BANNED = (
+    "Échec d'authentification à l'API Web. Raison : l'IP est bannie, IP : 198.51.100.7, "
+    "nom d'utilisateur : {}"
+)
+CHINESE_FAILED = "WebAPI 登录失败。原因：凭证无效，尝试次数：1，IP：198.51.100.7，用户名：{}"
+JAPANESE_FAILED = (
+    "WebAPIのログインに失敗しました。理由: 無効な資格情報で1回試行しました。"
+    "IP: 198.51.100.7 ユーザー名: {}"
+)
+ENGLISH_FAILED = (
+    "WebAPI login failure. Reason: invalid credentials, attempt count: 1, "
+    "IP: 198.51.100.7, username: {}"
+)
+ENGLISH_BANNED = "WebAPI login failure. Reason: IP has been banned, IP: 198.51.100.7, username: {}"
+BIND_SHAPED = ["8080. Reason: Address already in use", "8080. Reason: x", "8080, why: x"]
+
+
+@pytest.mark.parametrize("typed", ["123456", "8080", "8080.", "8080. Reason", *BIND_SHAPED])
+@pytest.mark.parametrize(
+    "sentence", [ENGLISH_FAILED, ENGLISH_BANNED, FRENCH_FAILED, CHINESE_FAILED, JAPANESE_FAILED]
+)
+async def test_a_typed_name_that_is_a_number_or_looks_like_a_bind_line_is_hidden(
+    sentence: str, typed: str
+) -> None:
+    """Hiding too much is right: a PIN typed as a name, or a name that has the form of a bind
+    line's port and reason, is hidden, in the English sentences and in the translations that say
+    an attempt count, as it is in any other."""
+    output, _ = await read([(WARNING, sentence.format(typed))])
+    [line] = shown_text(output)
+    assert typed not in html.unescape(line), line
+    assert "[REDACTED]" in line
+
+
+async def test_a_typed_name_of_a_bind_line_s_form_shows_only_in_a_translated_banned_sentence() -> (
+    None
+):
+    """The one place the two cannot be told apart: the translations of the banned sentence say no
+    number before the address, as a bind line does, and a name typed in full as a port, a stop, a
+    label, a colon and a text has its form. It shows there, not in English. Said in the docs."""
+    output, _ = await read([(WARNING, FRENCH_BANNED.format("8080. Raison : x"))])
+    [line] = shown_text(output)
+    assert "8080. Raison : x" in html.unescape(line)
+    output, _ = await read([(WARNING, ENGLISH_BANNED.format("8080. Reason: x"))])
+    [line] = shown_text(output)
+    assert "8080" not in line
+
+
+async def test_a_name_that_is_not_the_form_of_a_bind_line_is_hidden_in_a_banned_translation() -> (
+    None
+):
+    output, _ = await read([(WARNING, FRENCH_BANNED.format("123456"))])
+    assert "123456" not in dumped(output)

@@ -94,7 +94,7 @@ from mcparr.kinds.common import (
 from mcparr.kinds.docker import _DURATION_PATTERN, _TIME_PATTERN, since_seconds
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient
+from mcparr.outbound.client import Response, ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginAnswerUnexpected, LoginForm, LoginRejected
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
 from mcparr.safety import masker
@@ -104,6 +104,8 @@ from mcparr.safety.redact import REDACTED
 from mcparr.safety.urls import Budget
 from mcparr.tools.registry import (
     FREE_TEXT,
+    NotFound,
+    Refused,
     TooLarge,
     ToolContext,
     ToolItem,
@@ -998,27 +1000,55 @@ _LOGIN_FAILURE: Final = re.compile(
 )
 
 
+# What follows the address in a line that fails to bind (``Unable to bind to IP: %1, port: %2.
+# Reason: %3``, the web interface's and the embedded tracker's): a port, a stop (Japanese puts a
+# word after the port first, Norwegian has a comma), a label of its own with a colon, and the
+# reason. The login rule above fits it too, since it ends in a label, so this says which lines it
+# is not: they answer "why can't it listen". A name typed into a failed login has this form only
+# if somebody typed it so.
+_BIND_TAIL: Final = re.compile(
+    r"\d{1,5}[^\d:\uff1a]{0,60}?[.,;\u3002\uff0c\uff0e\u06d4\u0964]\s*[^\W\d_][^\d:\uff1a]{0,39}[:\uff1a]\s*\S.*\Z",
+    re.DOTALL,
+)
+
+
+def _is_bind(masked: str, found: re.Match[str]) -> bool:
+    """True if what ``_TRIED_NAME`` found is a failure to bind, not a failed login. By its build:
+    the tail has the form of :data:`_BIND_TAIL`, and no digit stands before the address. A failed
+    login (not a banned one) says its attempt count there, in every translation; a bind line
+    says nothing with a digit. So a typed name shaped like a bind line is hidden in the first
+    form, in any language, and in the English second form (the first rule); it shows only in
+    the translated second form, which a typed name has to match in full to be shown."""
+    if re.search(r"\d", masked[: found.start("head")]):
+        return False
+    return _BIND_TAIL.match(found["tried"]) is not None
+
+
 def _after_masking(masked: str) -> str:
     """A pass over a message the masker has read, which may only put a marker in place of a run.
 
-    - The user name tried at a failed WebAPI login (see :data:`_TRIED_NAME`).
-    - The command line of an external program (``Running external program. Torrent: "x". Command:
-      `...` ``, and its failure) is whatever the owner wrote, in any form: a token or a password
-      after ``-p``, or in a variable before the program's name. No pattern can tell which, and no
-      question this tool serves needs it. Every character from the first backtick to the end is
-      hidden, the closing backtick kept. qBittorrent writes the command between backticks in its
-      English sentence and in most translations, not all (see the docs): a torrent whose name holds
-      a backtick has the rest of its line hidden.
+    - The user name tried at a failed WebAPI login (see :data:`_TRIED_NAME`), not the port and
+      the reason of a line that fails to bind (:func:`_is_bind`).
+    - A command line, as a second guard. qBittorrent logs the command of an external program at
+      its ``normal`` level (``Running external program. Torrent: "x". Command: `...` ``, and its
+      failure), which is never read, so it cannot reach here. A version may log it at another
+      level, and it is whatever the owner wrote: a token or a password after ``-p``, or in a
+      variable before the program's name, which no pattern can tell. So what stands between the
+      first backtick and the last is hidden (the backticks kept), or all to the end if there is
+      one only (a cut line). The words around it show: a warning that names a program in
+      backticks (``Failed to find `python3` executable``) keeps its path.
     """
     for rule in (_LOGIN_FAILURE, _TRIED_NAME):
         found = rule.search(masked)
-        if found is not None:
+        if found is not None and not (rule is _TRIED_NAME and _is_bind(masked, found)):
             masked = masked[: found.start("tried")] + REDACTED
             break
-    tick = masked.find("`")
-    if tick >= 0:
-        tail = "`" if masked.endswith("`") and len(masked) > tick + 1 else ""
-        return masked[: tick + 1] + REDACTED + tail
+    first = masked.find("`")
+    if first >= 0:
+        last = masked.rfind("`")
+        if last > first:
+            return masked[: first + 1] + REDACTED + masked[last:]
+        return masked[: first + 1] + REDACTED
     return masked
 
 
@@ -1035,7 +1065,6 @@ def _searchable(shown: str | None) -> str:
 
 def _message(item: Mapping[str, Any]) -> LogMessage:
     raw = str(item.get("message", ""))
-    cut = len(raw) > MAX_MESSAGE_CHARS
     return LogMessage(
         id=int(item["id"]),
         time=tq.unix_time(item.get("timestamp")),
@@ -1046,8 +1075,6 @@ def _message(item: Mapping[str, Any]) -> LogMessage:
             raw[:MAX_MESSAGE_CHARS],
             max_length=MESSAGE_LENGTH,
             then=_after_masking,
-            edge="end" if cut else None,
-            edge_least=1,
         ),
     )
 
@@ -1108,6 +1135,17 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
             f"{KIND} instance {instance!r}: its log is more than MCParr reads; "
             "ask for a higher severity with `level`"
         ) from None
+    except ServiceError as error:
+        if error.status == 404:
+            raise NotFound(
+                f"{KIND} instance {instance!r}: this qBittorrent has no log route (HTTP 404); "
+                "it may be too old, or a proxy in front of it passes no `log/main`"
+            ) from None
+        if error.status == 403:
+            raise Refused(
+                f"{KIND} instance {instance!r}: this login or key may not read the log (HTTP 403)"
+            ) from None
+        raise
     finally:
         await client.aclose()
     if odd and not rows:  # no message among them: not an empty log
@@ -1199,7 +1237,9 @@ TOOLS: Final = (
             "warnings and critical messages (`level` says more: info holds the address and port "
             "it listens on and its external address). `since`, `contains` (searches the `limit` "
             "newest read, shown text only), `limit` and `offset` (the next_offset of an answer "
-            "reads older messages; `messages` counts every one at that severity). With "
+            "reads older messages; `messages` counts every one at that severity; if qBittorrent "
+            "restarts between two pages its ids begin again at 0 and the pages no longer fit, so "
+            "start anew from offset 0). With "
             "`contains`, `places` says how far from the newest read each message returned stood. "
             "Tracker announce errors are not in this log. A message names a torrent by its name, "
             "never its hash, so it has no `download` code. Never the user name tried at a failed "
