@@ -428,9 +428,10 @@ arguments, never an argument's value or an app's text. It holds, for example, wh
 `sonarr_storage`, `radarr_storage` and `lidarr_storage` are and are not, how far back
 `jellyfin_history` and `emby_history` read and where to continue, that the order of a `*_history`
 is unproven, Tdarr's schedule clock, what a `tdarr_missing_video` suspect is, what to do when
-`tdarr_file` finds no name, and the blank or missing lines of `docker_logs`. A sentence that a
+`tdarr_file` finds no name, and how far back `docker_logs` looked and its blank or missing lines. A sentence that a
 field holds already (`note`, `caution`, `person_note`, `not_checked`, `only`, `not_moving_*`) is
-not said twice. A test (`tests/scenarios/test_notes.py`) reads every tool over the survey worlds
+not said twice. The finished text and structured content are looked at once more for a held
+value after a cut, which builds `notes` anew. A test (`tests/scenarios/test_notes.py`) reads every tool over the survey worlds
 and fails for a sentence of the text that is not in `notes`. (`stack_health`'s `not_shown_well` and
 `not_shown_with_problem` are other fields, the names of the instances not shown.)
 

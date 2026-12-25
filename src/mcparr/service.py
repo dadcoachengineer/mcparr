@@ -1821,12 +1821,53 @@ class McpService:
                 size,
                 count,
             )
+            # A cut builds its sentences anew (``notes``), after the look for held values above:
+            # looked at again, so that a later change to a sentence cannot let one through.
+            again = marker_guard.attempt(
+                "reading a result",
+                _demoted,
+                lambda: marker_guard.plain_markers(structured),
+                structured,
+            )
+            if final and final.appears_in(json.dumps(again)):
+                try:
+                    output = _cleaned_output(
+                        spec,
+                        structured,
+                        again,
+                        final,
+                        call,
+                        self._kinds,
+                        self._own_names(),
+                    )
+                except ValidationError:
+                    _log.warning("%s: a cut result that held a credential was refused", spec.name)
+                    return (
+                        _error_result(
+                            f"{spec.name}: the result could not be returned",
+                            None,
+                            spec.service,
+                            tool=spec.name,
+                            cause="the result could not be returned",
+                        ),
+                        "error",
+                        0,
+                        reasons.INTERNAL,
+                    )
+                structured = output.model_dump(mode="json")
             size = _sizes(output, structured, note)[0]
         text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
             text = f"{line}\n{text}"
         if (line := left_out.line(left)) is not None:
             text = f"{line}\n{text}"
+        # The text writes the sentences of ``notes`` anew (``own_notes()``): each as the structured
+        # part holds it, which the looks above have cleaned, so a held value cannot be in one part.
+        raw = output.own_notes()
+        kept_notes: list[str] = structured.get("notes") or []
+        for said, kept in zip(raw, kept_notes[len(kept_notes) - len(raw) :], strict=False):
+            if said != kept:
+                text = text.replace(said, kept)
         return (
             types.CallToolResult(
                 content=[types.TextContent(type="text", text=text)],

@@ -811,12 +811,11 @@ class Logs(ToolOutput):
                 head += f", since {self.since}"
         if self.truncated:
             head += " (older lines not shown)"
-        if self.reach_limited:
-            head += f" ({self._reach()})"
         body = [f"{ln.time or '?'} {ln.stream or '-'}: {ln.text or ''}" for ln in self.lines]
         return "\n".join([head, *self.own_notes(), *body])
 
     def own_notes(self) -> list[str]:
+        said = [f"({self._reach()})"] if self.reach_limited else []
         notes = []
         if self.blank_lines_left_out:
             notes.append(f"{self.blank_lines_left_out} blank lines left out")
@@ -825,7 +824,7 @@ class Logs(ToolOutput):
                 "fewer lines than asked for: "
                 + ("older ones were not read" if self.older_lines_unread else "the log has no more")
             )
-        return [f"({'; '.join(notes)})"] if notes else []
+        return [*said, *([f"({'; '.join(notes)})"] if notes else [])]
 
     def _reach(self) -> str:
         """How far back the answer looked, for a call with since or contains that did not read

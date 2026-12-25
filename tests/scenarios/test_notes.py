@@ -6,6 +6,13 @@ lines of the text that are neither the first (which counts what the fields hold)
 (they hold an app's text, or start with a space), and they end like a sentence. A line that a field
 of the answer holds already (``note``, ``caution``, ``not_moving_because``) need not be said again.
 A new tool that writes such a line only into its text fails here.
+
+The rule is simple, so it lets some through, which a reader of a new tool must still check: a
+sentence with no final period (or without a closing parenthesis, for one that opens with one), one
+of fewer than three words, one joined to a line of an item or to the middle of the first line
+(``a; b`` where ``b`` is a sentence), and a line that holds a field's text of 30 characters or more
+(``note``, ``caution``), which is taken as that field's. A sentence a tool writes only in a case
+that no survey world reaches is not seen at all.
 """
 
 from __future__ import annotations
@@ -23,7 +30,7 @@ from scenarios.discover import read_everything, survey_worlds
 from scenarios.harness import Reply, Stack
 
 NOT_OWN = ("Kinds shown", "Left out:")
-SHORT = 5  # words: a shorter line is a count or a name, not a sentence
+SHORT = 3  # words: a shorter line is a count or a name, not a sentence
 
 
 def read_worlds() -> list[Reply]:
@@ -53,9 +60,9 @@ def sentences(reply: Reply) -> list[str]:
     fields = {k: v for k, v in reply.data.items() if k != "notes"}
     held = [s for s in strings(fields) if len(s) >= 30]
     found = []
-    for number, line in enumerate(head.splitlines()):
+    for line in head.splitlines():
         words = line.split()
-        if number == 0 or not line or line[0] == " " or "<<untrusted" in line:
+        if not line or line[0] == " " or "<<untrusted" in line:
             continue
         if line.startswith(NOT_OWN) or len(words) < SHORT:
             continue
