@@ -436,3 +436,15 @@ async def test_a_failure_in_showing_the_list_does_not_fail_the_call(
     assert one.state == "ok"
     assert one.reported is not None
     assert not one.reported.read
+
+
+async def test_an_instance_set_up_with_another_apps_address_and_key_is_an_error() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"version": "4.0.20.3014", "appName": "Sonarr"})
+
+    output, _ = await health("radarr", answer)
+    [one] = output.instances
+    assert one.state == "error"
+    assert one.detail == "this is Sonarr, not Radarr: check the address and the key"
+    assert one.version is None
+    assert "this is Sonarr, not Radarr" in output.text()

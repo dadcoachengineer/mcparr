@@ -102,20 +102,24 @@ async def test_mousehole_status_is_the_selected_result_and_its_time() -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        b"",
         b'mousehole_last_x_contact{result="ok"} 1\nmousehole_last_x_contact{result="pending"} 1\n',
         b'mousehole_last_x_contact{result="hacked"} 1\n',
         b"mousehole_last_x_contact_timestamp_seconds 1e400\n",
         b"mousehole_last_x_contact_timestamp_seconds 1\n"
         b"mousehole_last_x_contact_timestamp_seconds 2\n",
         b"mousehole_last_x_contact_timestamp_seconds 99999999999\n",
-        b"<html>login</html>",
     ],
 )
 async def test_odd_metrics_give_no_result_or_time(body: bytes) -> None:
     output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": body})
     data = output.model_dump()
     assert (data["result"], data["last_contact"]) == (None, None)
+
+
+@pytest.mark.parametrize("body", [b"", b"<html>login</html>", b'{"a": 1}'])
+async def test_a_body_that_names_no_mousehole_metric_is_not_mouseholes(body: bytes) -> None:
+    with pytest.raises(ToolError, match="expected shape"):
+        await call(MOUSEHOLE, "mousehole_status", {"/metrics": body})
 
 
 async def test_metrics_that_are_not_text_are_a_tool_error() -> None:
@@ -171,7 +175,11 @@ async def test_the_client_is_closed_when_the_request_fails(
 async def test_the_status_text_names_the_result_and_its_time() -> None:
     output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": METRICS})
     assert output.text() == ("mousehole main: last update throttled at 2026-12-16T08:00:00.500000Z")
-    output, _ = await call(MOUSEHOLE, "mousehole_status", {"/metrics": b""})
+    output, _ = await call(
+        MOUSEHOLE,
+        "mousehole_status",
+        {"/metrics": b"# HELP mousehole_last_update_contact A made-up help line\n"},
+    )
     assert output.text() == "mousehole main: last update unknown"
 
 

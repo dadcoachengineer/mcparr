@@ -5,6 +5,16 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Another app's address and key, and answers that aren't the app's
+  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560),
+  [#559](https://github.com/dadcoachengineer/mcparr/issues/559)):** an instance set up with another
+  app's address and key (Sonarr's in a Radarr instance, and the other pairs of Sonarr, Radarr,
+  Lidarr and Prowlarr, or Jellyfin's in an Emby one) is no longer `ok`: Test, `stack_health`, Home
+  and Instances say "this is Sonarr, not Radarr: check the address and the key". A missing or
+  unknown name is accepted as before. `tracearr_streams`, `flaresolverr_health`,
+  `mousehole_status`, `shelfmark_stats`, `npm_status`, `docker_container`, `autobrr_filters` with
+  an id, and `sonarr_item`, `radarr_item` and `lidarr_item` with an id now refuse an answer that
+  isn't the app's, not "0 streams" or "unknown".
 - **The masker shows no more than the redactor does, also behind a session value with a login
   ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
   `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key

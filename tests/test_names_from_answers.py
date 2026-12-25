@@ -52,7 +52,9 @@ class Net:
         if request.url.host == "192.0.2.11":
             return httpx.Response(200, json=[])
         if request.url.host == "192.0.2.12" and path.endswith("/json"):
-            return httpx.Response(200, json={"Name": "/web", "Config": {"Tty": False}})
+            return httpx.Response(
+                200, json={"Id": "a" * 64, "Name": "/web", "Config": {"Tty": False}}
+            )
         if request.url.host == "192.0.2.12" and path.endswith("/logs"):
             lines = [b"2026-12-16T10:00:00Z saved Tom & Jerry\n", b"2026-12-16T10:00:01Z other\n"]
             return httpx.Response(200, content=b"".join(frame(line) for line in lines))
