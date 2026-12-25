@@ -226,10 +226,6 @@ class Request(ToolOutput):
     )
     created: str | None
     updated: str | None
-    position: int = Field(
-        description="Its place in Seerr's list of requests, counting from 0: the offset that "
-        "reads it"
-    )
     local_account: bool = Field(
         default=False,
         exclude_if=lambda value: not value,
@@ -263,13 +259,24 @@ class Requests(Paged):
         "page, which with tmdb_id is not the number of matches. Absent on the last page",
     )
 
+    places: list[int] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With tmdb_id: each match's place in Seerr's list, counting from 0, so that "
+        "offset can read on from just after any of them",
+    )
+
     def first(self, count: int) -> Self:
         shorter = super().first(count)
+        if self.places is not None:
+            shorter = shorter.model_copy(update={"places": self.places[:count]})
         # Reading on starts after the last request kept, not after the last one read.
         if self.next_offset is not None and 0 < count <= len(self.requests):
-            shorter = shorter.model_copy(
-                update={"next_offset": self.requests[count - 1].position + 1}
-            )
+            known = self.places is not None and count <= len(self.places)
+            after = self.places[count - 1] + 1 if self.places is not None and known else None
+            if after is None:
+                after = self.offset + count
+            shorter = shorter.model_copy(update={"next_offset": after})
         return shorter
 
     def own_notes(self) -> list[str]:
@@ -340,7 +347,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             if isinstance(r.get("requestedBy"), dict)
         ),
     )
-    found = [_request(r, at) for at, r in shown_results]
+    found = [_request(r) for _, r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
     read_to = arguments.offset + len(read_results)
@@ -381,6 +388,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             titles_unavailable=unavailable,
             offset=arguments.offset,
             next_offset=(shown_results[-1][0] + 1) if cut else (read_to if unread else None),
+            places=[at for at, _ in shown_results],
         )
     return output
 
@@ -396,7 +404,7 @@ def _tmdb_of(item: dict[str, Any]) -> int | None:
     return _id(media.get("tmdbId")) if isinstance(media, dict) else None
 
 
-def _request(item: dict[str, Any], position: int) -> Request:
+def _request(item: dict[str, Any]) -> Request:
     media = item.get("media")
     media = media if isinstance(media, dict) else {}
     is_4k = item.get("is4k") is True
@@ -436,7 +444,6 @@ def _request(item: dict[str, Any], position: int) -> Request:
         person=_person(requester),
         created=when(item.get("createdAt")),
         updated=when(item.get("updatedAt")),
-        position=position,
         local_account=_is_local(requester),
     )
 
