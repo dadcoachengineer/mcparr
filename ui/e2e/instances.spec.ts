@@ -743,3 +743,30 @@ test("a saved name that holds a stored password leaves the field empty and says 
   await dialog.getByLabel("Friendly name").fill("Main");
   await expect(dialog.getByText(/contains a stored password or key/)).toHaveCount(0);
 });
+
+// #530: every save that is written and not yet in force says so, on every page, from one place.
+test("an instance saved and not yet in force says so, and the next save in force clears it", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [SAVED];
+  fake.applied = false;
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  fake.applied = true;
+  await (await edit(page)).getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(0);
+});
+
+test("a delete and a confirm not yet in force say so too", async ({ page }) => {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, confirmed: false }];
+  fake.applied = false;
+  await open(page, fake);
+  const dialog = await edit(page);
+  await dialog.getByRole("button", { name: /Confirm address/ }).click();
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+});

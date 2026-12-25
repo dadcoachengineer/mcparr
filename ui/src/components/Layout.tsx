@@ -16,8 +16,9 @@ import {
   Sun,
   Wrench,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useSyncExternalStore } from "react";
 
+import { clearNotApplied, notAppliedNow, watchNotApplied } from "../api";
 import type { Route, Theme } from "../hooks";
 import { Brand } from "./Brand";
 
@@ -182,6 +183,7 @@ export function Layout(props: LayoutProps): ReactNode {
             </button>
           </div>
         )}
+        <NotApplied />
         {children}
       </main>
     </div>
@@ -202,8 +204,15 @@ export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
   );
 }
 
-// A save that is written to config.yaml and not yet applied by the server (#408).
-export function NotAppliedNote({ shown }: { shown: boolean }): ReactNode {
+// The one note for a save that is written and not yet applied by the server (#408, #530), kept
+// by ``request`` for every page: it is in the shell, so a page cannot forget it.
+export function NotApplied(): ReactNode {
+  const shown = useSyncExternalStore(watchNotApplied, notAppliedNow);
+  useEffect(() => {
+    const clear = (): void => clearNotApplied();
+    window.addEventListener("hashchange", clear);
+    return () => window.removeEventListener("hashchange", clear);
+  }, []);
   return shown ? (
     <p className="not-applied" role="status">
       Saved, but not applied yet. The change is in config.yaml and MCParr keeps the old setting for

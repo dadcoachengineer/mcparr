@@ -88,7 +88,39 @@ function apiUrl(path: string): URL {
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
-async function request<T>(method: Method, path: string, body?: object): Promise<T> {
+// Whether the last save was written and is not yet in force (the answer said ``applied: false``,
+// #408, #530). Every save goes through ``request``, so no page has to remember to ask: the shell
+// shows one note for it, and the next save that is in force, or a move to another page, clears it.
+let notApplied = false;
+const notAppliedListeners = new Set<() => void>();
+
+function setNotApplied(value: boolean): void {
+  if (notApplied !== value) {
+    notApplied = value;
+    notAppliedListeners.forEach((listener) => listener());
+  }
+}
+
+export function watchNotApplied(listener: () => void): () => void {
+  notAppliedListeners.add(listener);
+  return () => notAppliedListeners.delete(listener);
+}
+
+export function notAppliedNow(): boolean {
+  return notApplied;
+}
+
+export function clearNotApplied(): void {
+  setNotApplied(false);
+}
+
+// ``notice`` false for a save whose own dialog says it (the token's).
+async function request<T>(
+  method: Method,
+  path: string,
+  body?: object,
+  notice = true,
+): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -124,6 +156,11 @@ async function request<T>(method: Method, path: string, body?: object): Promise<
       Number.isFinite(retry) && retry > 0 ? retry : null,
       named("field"),
       named("suggestion"),
+    );
+  }
+  if (method !== "GET" && notice) {
+    setNotApplied(
+      data !== null && typeof data === "object" && (data as { applied?: unknown }).applied === false,
     );
   }
   return data as T;
@@ -614,7 +651,12 @@ export function saveGeneralSettings(
 
 // ``applied`` is false where the token is made and not yet in force: the old one still works.
 export function newBearerToken(): Promise<{ token: string; tag?: string; applied?: boolean }> {
-  return request<{ token: string; tag?: string; applied?: boolean }>("POST", "settings/token", {});
+  return request<{ token: string; tag?: string; applied?: boolean }>(
+    "POST",
+    "settings/token",
+    {},
+    false,
+  );
 }
 
 // Every other session ends; this one goes on with a new session id and CSRF token.
