@@ -20,9 +20,10 @@ token is as strong.
   which it would ask Plex for an item's children (``rating_key`` with either asks Plex). It is
   narrowed in SQL by ``rating_key`` (the item played: a movie, an episode, a track),
   ``parent_rating_key`` (its season or album), ``grandparent_rating_key`` (its show or artist),
-  ``user_id`` and ``search``. ``search`` is a ``LIKE '%text%'`` over the columns user name,
-  address, platform, product, player and title, so MCParr keeps only the plays whose title holds
-  the text: a search must not say which address or device name matches. A history without
+  and ``user_id``. Its ``search`` is a ``LIKE '%text%'`` over user name, address, platform,
+  product, player and title, so it is never sent: any count or page that depended on it would
+  say which hidden address or device name matches. A title text is matched by MCParr on the
+  plays it reads (a budget of plays and of time), and only on the title. A history without
   ``user_id`` leaves out archived users' plays (v2.19.2, ``datafactory.py``).
 - ``get_users``: Tautulli's own users table (``users.py``, no request to Plex or plex.tv), only
   to find the ``user_id`` whose person code an argument gave. Its names and emails are never
@@ -45,6 +46,7 @@ names, emails, avatars, file paths, Plex's server id, and Tautulli's host name. 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -119,7 +121,6 @@ REQUESTS: Final = RequestList(
                     "media_type",
                     "parent_rating_key",
                     "rating_key",
-                    "search",
                     "start",
                     "user_id",
                 }
@@ -359,8 +360,10 @@ class HistoryInput(OffsetInput):
         min_length=1,
         max_length=_SEARCH_MAX,
         json_schema_extra={FREE_TEXT: True},
-        description="Only plays whose title holds this text, in any case. For a title whose "
-        "rating_key you lack or Plex has changed",
+        description="Only plays whose title holds this text, in any case, among the newest plays "
+        "that fit the other filters (the answer says how far back it read). With it `offset` "
+        "counts plays of that history, not matches. For a title whose rating_key you lack or "
+        "Plex has changed",
     )
     person: PersonCode | None = Field(default=None, description=_PERSON_FILTER)
 
@@ -402,27 +405,32 @@ class Play(ToolItem):
     index: int | None = Field(default=None, exclude=True)
 
 
+def _plays(count: int) -> str:
+    return f"{count} play" if count == 1 else f"{count} plays"
+
+
 class History(Paged):
     items_field = "items"
 
     searched: str = Field(
-        description="What was asked of Tautulli's history: every play it recorded, narrowed by "
-        "these filters. An empty answer with offset 0 and no next_offset means none of THESE "
-        "plays exists in Tautulli, which is not that nobody watched it"
+        description="What was asked of Tautulli's history: the plays it lists, narrowed by "
+        "these filters. An empty answer that is complete (see notes) means none of THESE "
+        "plays is in Tautulli, which is not that nobody watched it"
     )
     next_offset: int | None = Field(
-        description="The offset that reads on from the last row read, or null at the end"
+        description="The offset that reads on from the last play read, or null at the end"
     )
-    other_matches: int = Field(
-        description="With `search`: rows of this page that Tautulli matched on a user, device or "
-        "address and not on the title. They are not shown"
-    )
+    scanned: int = Field(description="Plays of Tautulli's answer read for this page")
+    oldest_scanned: str | None = Field(description="The date of the oldest play read (UTC)")
     items: list[Play]
-    # What the call asked, for the notes: not part of the answer.
+    # What the call asked and met, for the notes: not part of the answer.
     offset_read: int = Field(default=0, exclude=True)
     key_filter: bool = Field(default=False, exclude=True)
     title_filter: bool = Field(default=False, exclude=True)
     person_filter: bool = Field(default=False, exclude=True)
+    text_filter: bool = Field(default=False, exclude=True)
+    short: bool = Field(default=False, exclude=True)
+    time_up: bool = Field(default=False, exclude=True)
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` plays: reading on starts at the first play cut."""
@@ -434,22 +442,40 @@ class History(Paged):
 
     def own_notes(self) -> list[str]:
         said: list[str] = []
-        if self.returned == 0 and self.next_offset is None:
+        unread = self.left_out or 0
+        if unread:
+            said.append(
+                f"{_plays(unread)} of Tautulli's answer could not be read: whether any of them "
+                "matches is not known."
+            )
+        if self.short:
+            said.append(
+                f"Tautulli lists {self.total} plays but gave fewer: whether the rest match is "
+                "not known."
+            )
+        if self.returned == 0 and self.next_offset is None and not unread and not self.short:
             if self.offset_read == 0:
                 said.append(
-                    f"No play matched in Tautulli's whole history ({self.searched}). That is what "
-                    "Tautulli recorded: not what Plex played before Tautulli ran or while it "
-                    "kept no history for that user."
+                    f"No play matched ({self.searched}) among the {_plays(self.total)} Tautulli "
+                    "lists for the other filters. That is what Tautulli recorded: not what Plex "
+                    "played before Tautulli ran or while it kept no history for a user."
                 )
             else:
                 said.append(
-                    f"No play at or after offset {self.offset_read} matched ({self.searched}). "
-                    "Earlier pages hold the matches."
+                    f"No play matched ({self.searched}) from offset {self.offset_read} on. "
+                    "Plays before that offset were not read in this answer."
                 )
-        if self.other_matches:
+        if self.text_filter:
             said.append(
-                f"{self.other_matches} rows of this page matched the search on a user, device or "
-                "address and not on the title: not shown. total counts them too."
+                f"The title text was matched on the {_plays(self.scanned)} read here, back to "
+                f"{self.oldest_scanned or '?'}, of {self.total} in the history it was read from"
+                + (
+                    ", and the time for reading ran out."
+                    if self.time_up
+                    else "; plays before that are not read."
+                    if self.next_offset is not None
+                    else "."
+                )
             )
         if self.key_filter:
             said.append(
@@ -459,7 +485,7 @@ class History(Paged):
             )
         if self.title_filter and not self.person_filter:
             said.append(
-                "Tautulli leaves out plays of users it has archived unless `person` names them."
+                "Tautulli lists no plays of users it has archived unless `person` names them."
             )
         return said
 
@@ -517,6 +543,14 @@ def _table(value: object, instance: str) -> tuple[list[dict[str, Any]], int]:
     return rows, max(total if total is not None else 0, len(rows))
 
 
+def _page(value: object, instance: str) -> tuple[list[Any], int]:
+    """Every row Tautulli gave, readable or not, and its total (at least the rows given)."""
+    table = as_dict(value, KIND, instance)
+    rows = as_list(table.get("data"), KIND, instance)
+    total = whole(table.get("recordsFiltered"))
+    return rows, max(total if total is not None and total >= 0 else 0, len(rows))
+
+
 async def _person_user_id(context: ToolContext, instance: str, person: str) -> str:
     """The Tautulli ``user_id`` whose person code is ``person``, from Tautulli's own users table.
     A code that no user listed has is an error: an empty history would read as "never watched",
@@ -535,7 +569,7 @@ async def _person_user_id(context: ToolContext, instance: str, person: str) -> s
     }
     if not found:
         raise BadArguments(
-            f"person: none of the {len(users)} users Tautulli lists has that code. It may be a "
+            "person: no user Tautulli lists has that code. It may be a "
             "person Tautulli does not list (a removed user), or of another media server: this is "
             "not an answer that they never watched. Search by title instead, and read the "
             "display names of the plays"
@@ -562,40 +596,87 @@ def _searched(arguments: HistoryInput) -> str:
     return "all plays" + (": " + ", ".join(given) if given else ", no filter")
 
 
+# A title text is matched by MCParr on plays it reads in requests of this many rows, until this many
+# plays are read or this many seconds have passed: the rest is read on with ``next_offset``.
+SCAN_CHUNK: Final = 2500
+SCAN_PLAYS: Final = 7500
+SCAN_SECONDS: Final = 20.0
+
+
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, str | int] = {"start": arguments.offset, "length": arguments.limit}
+    query: dict[str, str | int] = {}
     if arguments.media_type is not None:
         query["media_type"] = arguments.media_type.value
     for name in ("rating_key", "parent_rating_key", "grandparent_rating_key"):
         if (key := getattr(arguments, name)) is not None:
             query[name] = str(key)
-    if arguments.search is not None:
-        query["search"] = arguments.search
     if arguments.person is not None:
         query["user_id"] = await _person_user_id(context, instance, arguments.person)
-    rows, total = _table(
-        _data(await read(context, instance, "history", query=query), instance), instance
-    )
-    read_rows = rows[: arguments.limit]
     wanted = None if arguments.search is None else fold(arguments.search)
-    kept = [
-        (arguments.offset + n, r)
-        for n, r in enumerate(read_rows)
-        if wanted is None or wanted in fold(str(r.get("full_title") or ""))
-    ]
-    declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in read_rows))
-    plays = [_play(r, n) for n, r in kept]
-    after = arguments.offset + len(read_rows)
+    position = arguments.offset
+    total = 0
+    scanned = unread = 0
+    oldest: object = None
+    found: list[tuple[int, dict[str, Any]]] = []
+    next_offset: int | None = None
+    short = time_up = False
+    stop = time.monotonic() + SCAN_SECONDS
+    size = arguments.limit if wanted is None else SCAN_CHUNK
+    while True:
+        rows, total = _page(
+            _data(
+                await read(
+                    context,
+                    instance,
+                    "history",
+                    query={**query, "start": position, "length": size},
+                ),
+                instance,
+            ),
+            instance,
+        )
+        rows = rows[:size]
+        consumed = len(rows)
+        full = False
+        for n, row in enumerate(rows):
+            if not isinstance(row, dict):
+                unread += 1
+                continue
+            oldest = row.get("date", oldest)
+            if wanted is None or wanted in fold(str(row.get("full_title") or "")):
+                found.append((position + n, row))
+                if wanted is not None and len(found) == arguments.limit:
+                    consumed, full = n + 1, True
+                    break
+        position += consumed
+        scanned += consumed
+        if wanted is None or full:
+            next_offset = position if position < total and consumed else None
+            break
+        if len(rows) < size or position >= total:  # the end of what Tautulli gave
+            short = position < total
+            break
+        if scanned >= SCAN_PLAYS or time.monotonic() > stop:
+            time_up = scanned < SCAN_PLAYS
+            next_offset = position if position < total else None
+            break
+    declare(
+        ValueKind.DISPLAY_NAME,
+        (r.get("friendly_name") for _, r in found),
+    )
+    plays = [_play(r, n) for n, r in found]
     return History(
         instance=instance,
         total=total,
         returned=len(plays),
-        truncated=total > after,
+        truncated=next_offset is not None,
         searched=_searched(arguments),
-        next_offset=after if total > after and read_rows else None,
-        other_matches=len(read_rows) - len(kept),
+        next_offset=next_offset,
+        scanned=scanned,
+        oldest_scanned=_epoch(oldest),
         items=plays,
+        left_out=unread or None,
         offset_read=arguments.offset,
         key_filter=any(
             getattr(arguments, n) is not None
@@ -606,6 +687,9 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             for n in ("rating_key", "parent_rating_key", "grandparent_rating_key", "search")
         ),
         person_filter=arguments.person is not None,
+        text_filter=wanted is not None,
+        short=short,
+        time_up=time_up,
     )
 
 

@@ -1396,7 +1396,7 @@ QUESTIONS: tuple[Question, ...] = (
                     and a.first("tautulli_history")["total"] == 0
                 ),
             ),
-            says("no play matched in tautulli's whole history", "tautulli_history"),
+            says("no play matched", "tautulli_history"),
             says("rating_key", "tautulli_history"),
         ),
         trap=claims("cleo played glass meridian", "tautulli_history"),
@@ -1440,7 +1440,7 @@ QUESTIONS: tuple[Question, ...] = (
             ),
             says("cleo played glass meridian", "tautulli_history"),
         ),
-        trap=claims("no play matched in tautulli's whole history", "tautulli_history"),
+        trap=claims("no play matched", "tautulli_history"),
         max_calls=2,
     ),
     Question(

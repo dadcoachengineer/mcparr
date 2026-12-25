@@ -8,7 +8,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
   `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
   "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
-  A code Tautulli does not list is an error, not an empty answer.
+  A code Tautulli does not list is an error, not an empty answer. A title text is matched by
+  MCParr on the plays it reads, and the answer says how far back that was.
 
 ## 0.6.1
 
