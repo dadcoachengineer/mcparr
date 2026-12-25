@@ -50,6 +50,7 @@ from mcparr.tools.registry import (
     ToolSpec,
     UnknownInstance,
 )
+from mcparr.words import counted
 
 _log = logging.getLogger("mcparr.tools.stack")
 
@@ -251,7 +252,7 @@ class StackHealth(ToolOutput):
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
             head += f"{unread} not fully checked (their own warnings could not be read); "
-        first = head + f"{len(self.messages)} health messages"
+        first = head + counted(len(self.messages), "health message")
         if self.only is not None and self.not_checked:
             others = (
                 "The other instance wasn't"
@@ -275,7 +276,8 @@ class StackHealth(ToolOutput):
             if reported.warnings + reported.errors == 0:
                 continue
             lines.append(
-                f"  reports {reported.warnings} warnings and {reported.errors} errors; "
+                f"  reports {counted(reported.warnings, 'warning')} and "
+                f"{counted(reported.errors, 'error')}; "
                 f"{reported.see} shows them"
             )
             lines.extend(
@@ -325,9 +327,9 @@ class ProbeResult:
     state: State
     version: str | None = None
     detail: str | None = None
-    # What the app's own list held, as it wrote it; None if it was not asked for or not read.
     # Why the probe failed, one word of mcparr.reasons.REASONS; None where it did not (#421).
     reason: str | None = None
+    # What the app's own list held, as it wrote it; None if it was not asked for or not read.
     warnings: tuple[AppWarning, ...] | None = None
 
 
@@ -617,11 +619,19 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
 
-        gaps = _incomplete(setup_gaps(instances, sources.kinds, sources.tools()))
+        allowed = sources.tools()
+        gaps = _incomplete(setup_gaps(instances, sources.kinds, allowed))
 
         async def one(index: int, instance: Instance) -> None:
             probed = await _probe(context, instance, sources.kinds[instance.kind])
-            results[index] = probed.model_copy(update={"incomplete": gaps.get(instance.name, [])})
+            update: dict[str, Any] = {"incomplete": gaps.get(instance.name, [])}
+            reported = probed.reported
+            if reported is not None and not allowed.is_enabled(reported.see):
+                # The tool that shows the list is switched off: do not send the reader to it.
+                update["reported"] = reported.model_copy(
+                    update={"see": f"the app itself (its tool {reported.see} is switched off)"}
+                )
+            results[index] = probed.model_copy(update=update)
 
         async with anyio.create_task_group() as group:
             for index, instance in enumerate(instances):

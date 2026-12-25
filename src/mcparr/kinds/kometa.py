@@ -57,6 +57,7 @@ from mcparr.kinds.common import InstanceInput, choose_instance, text
 from mcparr.kinds.logtext import RUN_TIME, Record, iso, lines, text_record
 from mcparr.masking_policy import ValueKind
 from mcparr.tools.registry import ToolContext, ToolError, ToolItem, ToolOutput, ToolSpec, Unreadable
+from mcparr.words import counted
 
 KIND: Final = "kometa"
 CURRENT: Final = "meta.log"
@@ -197,7 +198,8 @@ class LastRun(ToolOutput):
             counts = (
                 "counts not read"
                 if run.report_failed
-                else f"{run.warnings} warnings, {run.errors} errors, {run.critical} critical"
+                else f"{counted(run.warnings, 'warning')}, {counted(run.errors, 'error')}, "
+                f"{run.critical} critical"
             )
             lines_ = [
                 f"{KIND} {self.instance}: last {run.type} run finished {run.finished}, "
