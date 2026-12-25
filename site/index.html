@@ -195,18 +195,18 @@
             </div>
             <div class="feature-text">
               <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the request to the plays</h3>
-              <p>The two apps spell the name differently. <!-- needs #543 -->A code for each person lets them match, also when names are hidden.</p>
+              <p>The two apps spell the name differently, but give the same person the same code. The plays match, also when names are hidden.</p>
             </div>
           </article>
           <article class="feature feature-flip">
             <div class="console">
-              <p class="console-ask">Did Tdarr already convert episode 4?</p>
-              <ol class="console-calls"><li>Sonarr: S02E04 Chapter 4, file Paper Lanterns - S02E04 - Chapter 4 WEBDL-1080p.mkv</li><li>Tdarr: found by that file name, health check passed, transcode succeeded on Dec 24 at 09:00</li></ol>
-              <p class="console-answer">Yes, Tdarr converted it this morning.</p>
+              <p class="console-ask">Which release did this file come from, and what did Tdarr do to it?</p>
+              <ol class="console-calls"><li>Radarr: grabbed Dec 21 at 10:00, imported at 12:00 as an .mp4</li><li>autobrr: Copper.Tide.2025.1080p&hellip;-EXAMPLE, filter approved</li><li>qBittorrent: the same download by its code, 100%, ratio 1.2, goal reached</li><li>Tdarr: now an .mkv, transcode succeeded, its report says h264 to hevc</li></ol>
+              <p class="console-answer">It came from that release, and Tdarr turned h264 into hevc.</p>
             </div>
             <div class="feature-text">
-              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the file name to what Tdarr did</h3>
-              <p>Tdarr is searched by the name Sonarr or Radarr gives the file, and finds it even if its ending changed.</p>
+              <h3><svg class="icon icon-title" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg>From the grab to the transcode</h3>
+              <p>Radarr and qBittorrent share one code for the download. Tdarr is searched by file name, and finds the file even if its ending changed.</p>
             </div>
           </article>
           <article class="feature">
@@ -234,8 +234,8 @@
             <li>Eight more apps: Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet and Lidarr.</li>
             <li>One code follows a download from app to app.</li>
             <li>A Home page that says what needs attention.</li>
-            <li>Friendly names for instances. <!-- needs #529 --></li>
-            <li>Choose the containers whose logs may be read from a list. <!-- needs #503 and #547 --></li>
+            <li>Friendly names for instances.</li>
+            <li>Choose the containers whose logs may be read from a list.</li>
             <li>You decide whether names of people and devices are shown.</li>
           </ul>
         </div>
