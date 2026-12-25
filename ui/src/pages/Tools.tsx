@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, FileText } from "lucide-react";
 import { memo, type ReactNode, useState } from "react";
 
 import type { RequestView, Switch, ToolView } from "../api";
+import { useAppNames } from "../names";
 
 // The tools half of an app's drawer on the Tools and Masking page (PRD section 7): each tool with
 // its switch, what it does, and the exact requests it may send (the R1 list its client holds,
@@ -38,6 +39,8 @@ export function isOn(value: Switch | null, defaultSwitch: Switch): boolean {
 
 interface PartProps {
   appTitle: string;
+  // Whether the masking part of the app follows, for the sentence that points to it.
+  maskingBelow: boolean;
   tools: ToolView[];
   // Every tool of the app, whatever a search shows: what the switch for all of them moves.
   total: number;
@@ -72,7 +75,7 @@ function ToolSwitch(props: {
 }
 
 function ToolsPartView(props: PartProps): ReactNode {
-  const { appTitle, tools, total, draft, defaultSwitch, disabled, onTool, onAll, allOn } = props;
+  const { appTitle, maskingBelow, tools, total, draft, defaultSwitch, disabled, onTool, onAll, allOn } = props;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (name: string): void =>
     setExpanded((current) => {
@@ -98,7 +101,7 @@ function ToolsPartView(props: PartProps): ReactNode {
           </span>
         )}
       </div>
-      {total > 1 && (
+      {total > 1 && maskingBelow && (
         <p className="hint part-note">
           This switch changes tools only. What {appTitle} shows to the assistant is set below.
         </p>
@@ -203,6 +206,7 @@ function body(request: RequestView): string {
 }
 
 function RequestList({ requests }: { requests: RequestView[] }): ReactNode {
+  const appName = useAppNames();
   if (requests.length === 0) {
     return <p className="hint">This tool sends no request.</p>;
   }
@@ -221,7 +225,7 @@ function RequestList({ requests }: { requests: RequestView[] }): ReactNode {
         <tbody>
           {requests.map((request) => (
             <tr key={`${request.kind}:${request.name}`}>
-              <td>{request.kind}</td>
+              <td>{appName(request.kind)}</td>
               <td>
                 <code>{request.method}</code>
               </td>

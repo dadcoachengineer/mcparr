@@ -460,3 +460,36 @@ test("the count is for a screen reader only, and the search field lines up with 
   const url = await dialog.getByLabel("URL").boundingBox();
   expect(search !== null && url !== null && Math.abs(search.x - url.x) <= 1).toBe(true);
 });
+
+test("a search is not an edit: closing asks only after something was changed (#463)", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: NAMES };
+  await open(page, fake);
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await edit(page);
+  await group(page).getByLabel("Search the containers").fill("ra");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  // Nor does a search arm the question for leaving the page.
+  await edit(page);
+  await group(page).getByLabel("Search the containers").fill("ra");
+  await page.evaluate(() => {
+    window.location.hash = "#/home";
+  });
+  await expect(page).toHaveURL(/#\/home$/);
+  expect(asked).toEqual([]);
+
+  await page.goto("./#/instances");
+  await edit(page);
+  await group(page).getByLabel("Search the containers").fill("ra");
+  await group(page).getByRole("checkbox", { name: "radarr" }).check();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog").getByText("Discard your changes?")).toBeVisible();
+});
