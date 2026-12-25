@@ -307,7 +307,7 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
           <Lately data={data} configured={configured} labels={labels} appOf={appOf} />
         </div>
         <div className="home-side">
-          <Connect data={data} failed={error !== null && data === null} onMade={() => void load()} />
+          <Connect data={data} onMade={() => void load()} />
           <Sees data={data} />
           <System status={status} data={data} />
         </div>
@@ -859,12 +859,9 @@ function System({
 
 function Connect({
   data,
-  failed,
   onMade,
 }: {
   data: HomeData | null;
-  // The request for Home's data failed: nothing is known of the token.
-  failed: boolean;
   onMade: () => void;
 }): ReactNode {
   const heading = useId();
@@ -872,8 +869,9 @@ function Connect({
   // The address the browser uses, so it works under a URL base and from another machine.
   const address = new URL("mcp", document.baseURI).href;
   const token = tokenState(data?.mcp?.token_set);
-  // A page still loading says nothing of the token yet; one that cannot tell says so.
-  const loading = data === null && !failed;
+  // The sentence is for the one case it is true in: the server answered that config.yaml cannot
+  // be used. While loading, or after a failed request (the error line above says that), nothing.
+  const unreadable = data !== null && data.mcp === undefined;
   return (
     <section className="card side-card" aria-labelledby={heading}>
       <h2 id={heading}>
@@ -891,11 +889,11 @@ function Connect({
         </p>
       )}
       {token === "unknown" ? (
-        loading ? null : (
+        unreadable ? (
           <p className="hint" role="status">
             {TOKEN_UNKNOWN}
           </p>
-        )
+        ) : null
       ) : (
         <div className="token-row">
           <p>{token === "set" ? "A token is set." : "No token is set."}</p>

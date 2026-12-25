@@ -53,10 +53,14 @@ test("a page that is still loading says nothing of the token", async ({ page }) 
   await expect(MAKE(page)).toHaveText("Make a new token");
 });
 
-test("a request that failed says it cannot tell, and offers no token", async ({ page }) => {
+test("a request that failed says nothing of config.yaml or of the token, and offers none", async ({
+  page,
+}) => {
   await home(page, () => ({ error: "boom" }), 500);
   await logIn(page);
-  await expect(page.getByText(SENTENCE)).toBeVisible();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(page.getByText(SENTENCE)).toHaveCount(0);
+  await expect(page.getByText("config.yaml can be read")).toHaveCount(0);
   await expect(NO_TOKEN(page)).toHaveCount(0);
   await expect(MAKE(page)).toHaveCount(0);
 });
