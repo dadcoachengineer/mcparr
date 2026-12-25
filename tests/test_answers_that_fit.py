@@ -275,9 +275,10 @@ def test_a_tool_with_filters_names_them_and_one_without_says_it_cannot() -> None
     assert again is not None
     assert again.note.endswith("The rest cannot be shown here.")
     assert "narrow" not in again.note
-    spec = specs()["prowlarr_indexers"]
+    # A list with no way on and no filter: calibreweb_recent. If it ever reads on, use another.
+    spec = specs()["calibreweb_recent"]
     got = fit(
-        too_big(spec.output_model, "items"),
+        too_big(spec.output_model, "books"),
         spec.input_model.model_construct(),
         _answer_size,
         MAX_RESULT_BYTES,
