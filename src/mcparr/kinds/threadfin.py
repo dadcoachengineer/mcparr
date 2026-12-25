@@ -526,15 +526,18 @@ class Status(ToolOutput):
             if self.api is Api.failed and self.api_http_status is not None:
                 note = f"{note[:-1]}, HTTP {self.api_http_status})"
             line += f"; stream counts unavailable: {note}"
-        line = f"{line}. {SENTENCES[self.finding]}"
+        return "\n".join([line, *self.own_notes()])
+
+    def own_notes(self) -> list[str]:
+        said = [SENTENCES[self.finding]]
         if self.plex_channels_left is not None:
-            line += (
-                f" If the media server is Plex: {self.plex_channels_left} of its {PLEX_LIMIT} "
+            said.append(
+                f"If the media server is Plex: {self.plex_channels_left} of its {PLEX_LIMIT} "
                 "channels are left."
             )
         if self.address_check is not None:
-            line += f" {ADDRESS_SENTENCES[self.address_check]}"
-        return line
+            said.append(ADDRESS_SENTENCES[self.address_check])
+        return said
 
 
 def _shown(count: int | None) -> str:

@@ -425,6 +425,22 @@ text adds a line with how many are not shown and the one way the tool has to get
 - else the arguments the tool names as narrowing its list;
 - else that the rest cannot be shown here.
 
+Claude Code gives its assistant only the structured content, and the Claude desktop app only the
+text, so a sentence that stands in one alone is lost to the other. Every tool therefore has the
+field `notes` (#566): a list of the sentences of MCParr's own that the text writes beside its list,
+the cut's sentence above first (what is not shown and how to get at it). It is absent where there
+is none, it counts toward the limit, and it holds only MCParr's words, numbers and the names of
+arguments, never an argument's value or an app's text. It holds, for example, what the figures of
+`sonarr_storage`, `radarr_storage` and `lidarr_storage` are and are not, how far back
+`jellyfin_history` and `emby_history` read and where to continue, that the order of a `*_history`
+is unproven, Tdarr's schedule clock, what a `tdarr_missing_video` suspect is, what to do when
+`tdarr_file` finds no name, and how far back `docker_logs` looked and its blank or missing lines. A sentence that a
+field holds already (`note`, `caution`, `person_note`, `not_checked`, `only`, `not_moving_*`) is
+not said twice. The finished text and structured content are looked at once more for a held
+value after a cut, which builds `notes` anew. A test (`tests/scenarios/test_notes.py`) reads every tool over the survey worlds
+and fails for a sentence of the text that is not in `notes`. (`stack_health`'s `not_shown_well` and
+`not_shown_with_problem` are other fields, the names of the instances not shown.)
+
 A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
 older lines are not shown. `stack_health` first shortens each app's own warnings (3, 1, then none,
 counted in `more`), then does not show instances that are well, then, only if there are more with a

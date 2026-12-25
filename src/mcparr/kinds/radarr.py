@@ -385,13 +385,17 @@ class History(Paged):
             f"{KIND} {self.instance}: {self.returned} of {count} history events"
             f"{shown_range(self.returned, self.offset)}"
         ]
-        if self.order_unproven:
-            lines.append(
-                "(the app did not say how it sorts and the dates do not show the order, so the "
-                "list is read as newest first without proof)"
-            )
+        lines.extend(self.own_notes())
         lines.extend(f"{h.date} {h.event}: {_ref_text(h.movie)}" for h in self.items)
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        if not self.order_unproven:
+            return []
+        return [
+            "(the app did not say how it sorts and the dates do not show the order, so the "
+            "list is read as newest first without proof)"
+        ]
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:

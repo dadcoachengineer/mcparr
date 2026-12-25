@@ -141,7 +141,7 @@ class Counts(ToolOutput):
 async def request_counts(context: ToolContext, arguments: InstanceInput) -> Counts:
     instance = choose_instance(context, KIND, arguments.instance)
     data = as_app_dict(await read(context, instance, "counts"), KIND, instance, *_COUNTS)
-    found: dict[str, int | None] = {}
+    found: dict[str, Any] = {}
     for name in _COUNTS:
         value = whole(data.get(name))
         found[name] = value if value is not None and value >= 0 else None

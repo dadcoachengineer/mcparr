@@ -1253,23 +1253,27 @@ class History(MediaPage):
         for p in self.items:
             what = _item_text(p.item) if p.item is not None else "(item not named)"
             lines.append(f"{p.date or '?'}: {p.user or '?'} stopped {what}")
+        lines.extend(self.own_notes())
+        return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
         keeps = (
             f"keeps {self.log_days} days of log by default"
             if self.log_days is not None
             else "how long it keeps its log is not known"
         )
-        lines.append(
+        said = [
             f"Read {self.scanned} log entries back to {self.oldest_entry or '?'}; the app {keeps}. "
             "Every stop is logged, also one after a few seconds."
-        )
+        ]
         if self.names_unread:
-            lines.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
+            said.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
         if self.next_offset is not None:
-            lines.append(
+            said.append(
                 f"The log was not read to its end: continue at offset {self.next_offset} "
                 "for older entries."
             )
-        return "\n".join(lines)
+        return said
 
 
 @dataclass(frozen=True)

@@ -79,6 +79,11 @@ def _first(output: ToolOutput, field: str, count: int) -> ToolOutput:
     return shorter
 
 
+def _noted(output: ToolOutput, said: str) -> ToolOutput:
+    """``output`` with the sentence of a cut first in ``notes``, before its own."""
+    return output.model_copy(update={"notes": [said, *output.own_notes()]})
+
+
 def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
     """What is not shown of ``original`` to make ``shorter``, and what the tool really offers to
     get at it, said in one way for every tool:
@@ -138,6 +143,7 @@ def fit(
     base, base_note = output, ""
     while (squeezed := output.squeeze(step)) is not None:
         smaller, said = squeezed
+        smaller = _noted(smaller, said)
         structured = smaller.model_dump(mode="json")
         if measure(smaller, structured, said) <= limit:
             return Fitted(smaller, structured, len(getattr(smaller, field)), said)
@@ -148,10 +154,11 @@ def fit(
     while low <= high:
         count = (low + high) // 2
         shorter = _first(base, field, count)
-        structured = shorter.model_dump(mode="json")
         note = " ".join(
             part for part in (base_note, cut_note(base, shorter, arguments, field)) if part
         )
+        shorter = _noted(shorter, note)
+        structured = shorter.model_dump(mode="json")
         if measure(shorter, structured, note) <= limit:
             best, low = Fitted(shorter, structured, count, note), count + 1
         else:

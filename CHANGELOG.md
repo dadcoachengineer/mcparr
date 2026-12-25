@@ -33,6 +33,10 @@ make it 32 apps and 114 tools, and MCParr is still read-only.
   longer list is cut from the end, and the text says how many are not shown and how to read the
   rest. A log keeps its newest lines. Before, an answer could reach 256 KB, and Claude Code saved
   anything over 50,000 characters to a file that your assistant could not open.
+- **`notes`:** what a tool says about its own answer, such as how to read on or what a figure leaves
+  out, now also stands in the structured part, as a list of sentences. Claude Code gives its
+  assistant only that part
+  ([#566](https://github.com/dadcoachengineer/mcparr/issues/566)).
 - **Device names are hidden by default,** since they often hold a person's name. Show them on the
   Tools and Masking page.
 - **If a client knows the field names of 0.5.0:** comparing the output of all 67 tools of 0.5.0 with
@@ -130,7 +134,8 @@ certificate in Nginx Proxy Manager is still used
 - An instance that points at another app, with that app's address and key, was `ok`, so
   `radarr_missing` could list episodes as movies. Test, `stack_health`, Home and Instances now say
   "this is Sonarr, not Radarr"
-  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560)).
+  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560)). Emby gives no name of its own, so
+  a Jellyfin instance that points at an Emby server is not noticed.
 - An answer that could not be read showed as an empty list in many tools, so "nothing queued" could
   mean "could not read". It now says the answer is not in the expected shape
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)).
