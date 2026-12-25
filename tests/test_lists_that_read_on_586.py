@@ -8,6 +8,7 @@ import httpx
 import pytest
 import test_read_on_every_tool as walks
 from kind_harness import DictMemory, call
+from test_answers_that_fit import specs
 from test_kind_openaudible import install as oa_install
 from test_kind_openaudible import record as oa_record
 from test_kind_openaudible import run as oa_run
@@ -76,7 +77,7 @@ async def test_prowlarr_total_and_truncated_follow_the_filter_and_the_offset() -
     output, _ = await call(
         PROWLARR, "prowlarr_history", answers, {"event": "indexerQuery", "limit": 5, "offset": 20}
     )
-    assert (output.total, output.returned, output.truncated) == (7, 0, False)
+    assert (output.total, output.returned, output.truncated) == (7, 0, False)  # type: ignore[attr-defined]
 
 
 async def test_calibre_web_is_asked_only_for_what_the_page_needs_and_only_at_whole_pages() -> None:
@@ -138,7 +139,7 @@ async def test_no_sentence_about_local_accounts_when_every_requester_has_one() -
     ]  # fmt: skip
     answers = {"/api/v1/request": {"pageInfo": {"results": 1}, "results": rows}}
     output, _ = await call(SEERR, "seerr_requests", answers)
-    assert output.own_notes() == []  # type: ignore[attr-defined]
+    assert output.own_notes() == []
     assert output.requests[0].person is not None  # type: ignore[attr-defined]
 
 
@@ -217,7 +218,7 @@ async def test_a_suspect_tdarr_has_dropped_does_not_move_the_next_page() -> None
 async def test_nzbget_messages_name_no_next_page_past_the_last_entry_it_reads() -> None:
     from mcparr.tools.fit import read_on_note
 
-    spec = walks.specs()["nzbget_messages"]
+    spec = specs()["nzbget_messages"]
     arguments = spec.input_model.model_validate_json('{"limit": 100, "offset": 900}')
     output = await walks.nzbget_messages_run(1_200, {"limit": 100, "offset": 900})
     # 1000 of the 1200 are read: this page ends at the last of them, and nothing follows.
