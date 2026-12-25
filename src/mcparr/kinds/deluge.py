@@ -785,7 +785,8 @@ TOOLS: Final = (
             "every name, label, error and host, and says so in `note`. Deluge does not tell a "
             "torrent that is stalled from one that is downloading (`standing` is never "
             "`stalled`), and this tool gives no speed or peers for a torrent: `last_activity` "
-            "and the overall rate in deluge_transfer are the hints."
+            "and the overall rate in deluge_transfer are the hints. `last_activity` is the last "
+            "transfer in either direction, down or up; null means none yet."
         ),
         service=KIND,
         input_model=TorrentsInput,

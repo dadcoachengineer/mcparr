@@ -309,7 +309,14 @@ export function NameChoices({
       )}
       {instance !== null && (
         <div className="name-choices-add">
-          <button type="button" onClick={() => setRound((n) => n + 1)}>
+          <button
+            type="button"
+            aria-disabled={found.state === "loading"}
+            onClick={() => {
+              // aria-disabled, not disabled: the focus stays, and quick clicks send one request.
+              if (found.state !== "loading") setRound((n) => n + 1);
+            }}
+          >
             <RefreshCw size={14} aria-hidden />
             Read the {nouns} again
           </button>

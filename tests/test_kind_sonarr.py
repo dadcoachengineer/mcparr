@@ -1109,7 +1109,7 @@ async def test_folders_without_an_answer_are_counted_as_such_and_all_five_are_ke
     assert first.count("not accessible, or no answer in time") == 3
     assert "and 2 more with no answer" in first
     assert "root folder 9 has" not in first
-    assert "and 1 more root folders, with more free space" in first
+    assert "and 1 more root folder, with more free space" in first
     # One folder that answers, below three with no answer: it is counted on its own.
     with_more = await _first_line([], [*folders, _root(10, "/ok2", 6 * GB)])
     assert "and 2 more with no answer; and 2 more root folders, with more free space" in with_more

@@ -772,7 +772,8 @@ class Certificate(ToolItem):
     expired: bool | None
     usage: Usage = Field(
         description="used if a host or stream uses it, unused if none of the four kinds does, "
-        "unknown if a kind could not be read and none of the others uses it"
+        "unknown if a kind could not be read and none of the others uses it. Unused is not "
+        "advice to delete: a certificate may be kept for a host not set up yet, or by hand"
     )
     proxy_hosts: int | None = Field(
         description="How many proxy hosts use it, switched off ones too; null if not read"

@@ -328,7 +328,9 @@ test("a host of only media services lists them under one heading", async ({ page
   ).toBeLessThanOrEqual(0);
 });
 
-test("an answer that comes late, after a newer one, is not shown", async ({ page }) => {
+test("quick clicks on Read again while it reads send one request, and the focus stays", async ({
+  page,
+}) => {
   const fake = new FakeInstances();
   fake.instances = [saved()];
   await open(page, fake);
@@ -342,23 +344,30 @@ test("an answer that comes late, after a newer one, is not shown", async ({ page
   await page.route(/\/instances\/box\/choices\/log_containers$/, (route) => {
     reads += 1;
     if (reads === 1) {
-      // The first read hangs, and is answered after the second.
-      held.push(() => route.fulfill({ json: { names: ["old-name"], items: [item("old-name")] } }));
+      held.push(() => route.fulfill({ json: { names: ["first"], items: [item("first")] } }));
       return Promise.resolve();
     }
-    return route.fulfill({ json: { names: ["new-name"], items: [item("new-name")] } });
+    return route.fulfill({ json: { names: ["second"], items: [item("second")] } });
   });
   await edit(page);
   const choices = group(page);
   await expect(choices.getByText("Reading the containers from the app.")).toBeVisible();
-  await choices.getByRole("button", { name: "Read the containers again" }).click();
-  await expect(choices.getByRole("checkbox", { name: "new-name" })).toBeVisible();
+  const again = choices.getByRole("button", { name: "Read the containers again" });
+  await again.focus();
+  // Playwright waits for a button that is aria-disabled, as a person's click would not; force it.
+  await again.click({ force: true });
+  await again.click({ force: true });
+  await expect(again).toHaveAttribute("aria-disabled", "true");
+  await expect(again).toBeFocused();
+  expect(reads).toBe(1);
   for (const answer of held) {
     await answer();
   }
-  await page.waitForTimeout(300);
-  await expect(choices.getByRole("checkbox", { name: "old-name" })).toHaveCount(0);
-  await expect(choices.getByRole("checkbox", { name: "new-name" })).toBeVisible();
+  await expect(choices.getByRole("checkbox", { name: "first" })).toBeVisible();
+  await expect(again).not.toHaveAttribute("aria-disabled", "true");
+  await again.click();
+  await expect(choices.getByRole("checkbox", { name: "second" })).toBeVisible();
+  expect(reads).toBe(2);
 });
 
 test("Read the containers again reads again, and keeps what was checked and not saved", async ({

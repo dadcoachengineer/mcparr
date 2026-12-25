@@ -1033,6 +1033,25 @@ async def test_too_many_matches_for_one_answer_ask_for_more_of_the_name() -> Non
         await call(TDARR, "tdarr_file", answers_, {"file_name": EPISODE_NAME})
 
 
+async def test_a_run_that_matches_too_many_files_is_followed_by_the_next_longest() -> None:
+    name = "Alpha Bravo Charlie-Delta Echo.mkv"
+    tdarr = Tdarr(record(f"/media/{name}", "fp-two"))
+    asked: list[str] = []
+
+    def search(request: httpx.Request) -> httpx.Response:
+        text = json.loads(request.content)["data"]["string"]
+        asked.append(text)
+        if text == "Alpha Bravo Charlie":
+            return httpx.Response(200, content=b"[" + b" " * (17 * 1024 * 1024) + b"]")
+        return tdarr.search(request)
+
+    found, _ = await call(
+        TDARR, "tdarr_file", {CRUD: tdarr.crud, SEARCH: search}, {"file_name": name}
+    )
+    assert asked == ["Alpha Bravo Charlie", "Delta Echo"]
+    assert found.found
+
+
 @pytest.mark.parametrize(
     "content",
     [b"not json", b'{"a": 1}', b'"text"', b"null"],

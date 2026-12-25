@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Small things ([#494](https://github.com/dadcoachengineer/mcparr/issues/494)):** a count of one
+  reads "1 warning" and "1 more root folder", not "1 warnings"; the "Read the containers again"
+  button ignores clicks while it reads, so quick clicks send one request; `tdarr_file` tries the
+  next longest run of the name when the first matches too many files; `seerr_requests` says when a
+  search that read every request was still cut by its limit; `stack_health` does not send you to a
+  tool that is switched off; an instance that is switched off is called disabled in the error;
+  the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
+  is no advice to delete one.
 - **Every answer fits a client
   ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
   more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
