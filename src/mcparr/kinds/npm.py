@@ -117,7 +117,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
-    as_dict,
+    as_app_dict,
     check_cancelled,
     choose_instance,
     flag,
@@ -384,7 +384,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        data = as_dict(await get_json(client, "status"), KIND, instance)
+        data = as_app_dict(await get_json(client, "status"), KIND, instance, "status", "version")
     finally:
         await client.aclose()
     return Status(instance=instance, version=_version(data.get("version")))
