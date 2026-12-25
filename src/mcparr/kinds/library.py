@@ -229,6 +229,8 @@ def select(rows: list[Row], arguments: LibraryInput, *, resolution: int | None =
 class LibraryPage(ToolOutput):
     """The head of every library answer: the totals of the whole filter and where to read on."""
 
+    counts_offset_rows = True
+
     items_field = "items"
 
     instance: str

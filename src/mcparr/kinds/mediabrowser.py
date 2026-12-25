@@ -637,16 +637,18 @@ class Recent(MediaPage):
         description="Set when entries were left out, as '1 entry of another kind left out': a "
         "collection the server put in place of movies it holds, which are then not listed"
     )
-    places: list[int] = Field(default_factory=list, exclude=True)
+    places: list[int] = Field(
+        default_factory=list,
+        description="Internal, and never in an answer: the place in the server's list of each "
+        "item shown, so that a cut leads on from the right one",
+    )
+    hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: the list is read on from the first one left out, whatever
         rows the server sent that this tool does not list lie between."""
         left = self.places[count:]
         shorter = super().first(count)
-        if len(self.places) != len(self.items):
-            # The places were lost (the answer was rebuilt): no offset is better than a wrong one.
-            return shorter.model_copy(update={"next_offset": None})
         if not left:
             return shorter
         return shorter.model_copy(update={"next_offset": left[0], "places": self.places[:count]})
@@ -1106,10 +1108,6 @@ class LibraryItem(Item):
     height: int | None = Field(description="The height in pixels of its tallest video: 2160 is 4K")
     versions: int = Field(description="How many versions (files) of it the server has")
     external_ids: list[str] = Field(description="imdb://, tmdb:// and tvdb:// ids")
-    position: int = Field(
-        description="Its place in the filtered, sorted list (from 0): offset=position+1 reads on "
-        "right after it"
-    )
     played_by_anyone: bool | None = Field(
         description="Whether any user has the item MARKED as played on the server: true if one "
         "has; false only if every user the server lists was read and none has it marked, which "
@@ -1175,15 +1173,31 @@ class LibraryList(MediaOutput):
     )
     items: list[LibraryItem]
     note: str | None = Field(description="What was left out or could not be read, in words")
+    places: list[int] = Field(
+        default_factory=list,
+        description="Internal, and never in an answer: the place in the filtered list of each "
+        "item shown, so that a cut leads on from the right one",
+    )
+    hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: reading on starts right after the last one kept."""
         shorter = super().first(count)
-        if count <= 0 or not self.items:
+        if count <= 0 or not self.items or len(self.places) != len(self.items):
             return shorter
         # Items the check left out of the page lie between the ones kept: read on from the place
         # of the last one kept, not from a count of them.
-        return shorter.model_copy(update={"next_offset": self.items[count - 1].position + 1})
+        return shorter.model_copy(
+            update={"next_offset": self.places[count - 1] + 1, "places": self.places[:count]}
+        )
+
+    def read_on_unsure(self) -> bool:
+        # A page of `nobody` or `somebody` is the page of the filtered list less the items the
+        # check then left out, so it may be empty while the list goes on.
+        return self.next_offset is not None and self.played in ("nobody", "somebody")
+
+    def unsure_words(self) -> str:
+        return "a page may hold no item that fits while the list goes on"
 
     def text(self) -> str:
         said = {
@@ -1459,7 +1473,6 @@ def _library_item(
     *,
     other: int | None,
     other_played: bool | None,
-    place: int,
 ) -> LibraryItem:
     sources = meta.get("MediaSources")
     versions = (
@@ -1473,7 +1486,6 @@ def _library_item(
         height=max(heights) if heights else None,
         versions=len(versions),
         external_ids=_external_ids(meta),
-        position=place,
         played_by_anyone=None,
         users_played=None,
         users_part_way=None,
@@ -1617,6 +1629,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             for key in ext:
                 by_key.setdefault(key, []).append(found)
     items: list[LibraryItem] = []
+    places: list[int] = []
     part_way_left_out = 0
     for place, position in enumerate(page_ids, start=arguments.offset):
         meta = metas.get(position)
@@ -1630,7 +1643,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             }
             copies = len(twins)
             copy_played = True if any(t in played_set for t in twins) else None
-        built = _library_item(d, meta, other=copies, other_played=copy_played, place=place)
+        built = _library_item(d, meta, other=copies, other_played=copy_played)
         if arguments.played is not None:
             played, read, part = marks.get(position, (0, 0, 0))
             verdict = _verdict(users, played, read)
@@ -1648,6 +1661,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
                 }
             )
         items.append(built)
+        places.append(place)
     if arguments.played is not None and not users.listed:
         note = "The list of users could not be read, so no mark was."
         exact = False
@@ -1673,6 +1687,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         scanned=scan.read if scan is not None else None,
         items=items,
         note=note,
+        places=places,
     ).made_by(d)
 
 
@@ -1706,6 +1721,7 @@ class Collection(ToolItem):
 
 class Collections(MediaPage):
     items_field = "collections"
+    counts_offset_rows = True
 
     collections: list[Collection]
 
@@ -1757,6 +1773,7 @@ class CollectionInput(OffsetInput):
 
 class CollectionItems(MediaPage):
     items_field = "items"
+    counts_offset_rows = True
 
     collection_id: str
     items: list[Item]

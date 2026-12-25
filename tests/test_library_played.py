@@ -461,7 +461,7 @@ async def test_a_page_cut_for_size_after_nobody_reads_on_from_the_last_item_show
     server.partway = {USERS[0]: {mid(server, 2)}}  # left out: sits between the shown items
     server.played = {USERS[1]: {mid(server, 4)}}
     output = await run(server, played="nobody", sort="title", limit=10)
-    assert [i.position for i in output.items] == [0, 2, 3, 4]
+    assert output.places == [0, 2, 3, 4]
     cut = output.first(2)
     assert titles(cut) == ["Film 001", "Film 003"]
     assert cut.next_offset == 3
@@ -502,3 +502,22 @@ async def test_a_page_that_reaches_past_the_total_of_the_server_is_refused(emby:
     answers[key] = ignores_the_start
     with pytest.raises(ToolError, match="past the server's own total"):
         await call(server.kind, server.tool, answers, {"limit": 3})
+
+
+async def test_the_places_are_kept_for_the_cut_and_left_out_of_the_answer(emby: bool) -> None:
+    assert mb.LibraryList.hidden_fields == ("places",)
+    server = library(emby)
+    output = await run(server, limit=4)
+    assert output.places == [0, 1, 2, 3]
+    assert not hasattr(output.items[0], "position")
+
+
+async def test_a_page_of_nobody_may_be_empty_while_the_list_goes_on_and_says_so(emby: bool) -> None:
+    server = library(emby, count=6)
+    server.partway = {USERS[0]: {m["Id"] for m in server.movies}}  # every film is part way
+    output = await run(server, played="nobody", limit=4)
+    assert output.returned == 0
+    assert output.next_offset == 4
+    assert output.read_on_unsure()
+    assert "no item that fits while the list goes on" in output.unsure_words()
+    assert not (await run(server, limit=4)).read_on_unsure()

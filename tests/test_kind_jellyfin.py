@@ -2689,17 +2689,5 @@ async def test_a_server_that_starts_elsewhere_than_asked_is_an_error() -> None:
         )
 
 
-async def test_a_recent_list_whose_places_were_lost_gives_no_offset_rather_than_a_wrong_one() -> (
-    None
-):
-    """The places are not in the answer (they are hidden), so an answer rebuilt from what an
-    assistant sees has none: a cut page then names no place to read on from."""
-    rows = [movie(Id=hexid(n), Name=f"Film {n}") for n in range(1, 8)]
-
-    def serve(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"Items": rows, "TotalRecordCount": 20, "StartIndex": 0})
-
-    first, _ = await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": serve}), {"limit": 7})
-    assert isinstance(first, mb.Recent)
-    rebuilt = first.model_copy(update={"places": []})
-    assert rebuilt.first(3).next_offset is None
+async def test_the_places_of_a_recent_list_are_hidden_from_the_answer() -> None:
+    assert mb.Recent.hidden_fields == ("places",)

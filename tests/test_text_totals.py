@@ -51,6 +51,9 @@ SAYS_IT = frozenset(
         "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
+        "radarr_movies", "sonarr_series", "lidarr_artists",
+        "plex_recent", "plex_collections", "plex_collection",
+        "jellyfin_collections", "jellyfin_collection", "emby_collections", "emby_collection",
     }
 )  # fmt: skip
 
@@ -62,6 +65,14 @@ SILENT: dict[str, str] = {
     "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
     "cut cannot be said in matches",
     "docker_logs": "a log has no total",
+    "jellyfin_recent": "it leaves out rows the server sent (a box set among the films), so the "
+    "rows it lists are fewer than the rows offset counts",
+    "emby_recent": "it leaves out rows the server sent (a box set among the films), so the rows "
+    "it lists are fewer than the rows offset counts",
+    "jellyfin_library": "its total is a bound, not a count, when `played` or a date filter is "
+    "set, and offset counts rows of the filtered list that a check then drops",
+    "emby_library": "its total is a bound, not a count, when `played` or a date filter is set, "
+    "and offset counts rows of the filtered list that a check then drops",
     "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
     "leads on; the cut note adds no count of its own",
 }
@@ -136,7 +147,7 @@ async def check(
 @pytest.mark.parametrize("case", [c for c in CASES if c.tool in SAYS_IT], ids=lambda c: c.tool)
 async def test_the_count_of_a_cut_is_what_follows_for_each_tool_that_says_it(case: Case) -> None:
     rows = len(expected(case, case.count))
-    await check(case.run, case.tool, case.count, {}, rows, case.pattern)
+    await check(case.run, case.tool, case.count, dict(case.fixed), rows, case.pattern)
 
 
 def test_every_tool_that_says_it_has_a_walk() -> None:

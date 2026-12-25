@@ -450,6 +450,7 @@ class RecentInput(OffsetInput):
 
 class Recent(Paged):
     items_field = "items"
+    counts_offset_rows = True
 
     section_id: int | None
     items: list[Item]
@@ -633,6 +634,7 @@ class Collection(ToolItem):
 
 class Collections(Paged):
     items_field = "collections"
+    counts_offset_rows = True
 
     section_id: int
     collections: list[Collection]
@@ -706,6 +708,7 @@ class CollectionInput(OffsetInput):
 
 class CollectionItems(Paged):
     items_field = "items"
+    counts_offset_rows = True
 
     rating_key: int
     items: list[Item]
