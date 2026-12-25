@@ -3,6 +3,16 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+`stack_health` now says whether you reached MCParr over HTTP or over `mcparr --stdio`, and how many
+tools of your apps are switched off, so a client that offers fewer tools than another can be told
+apart from a fault. A `--stdio` process has the settings of its own computer, and the upgrade notes in
+`docs/install.md` say to upgrade each such computer by itself. The
+storage tools of Sonarr, Radarr and Lidarr said in their structured result that a root folder is on
+none of the listed disks, even when it was on one. They now say it only when a folder with a known
+free space is on none, and not for a Lidarr folder that gives its own size.
+
 ## 0.6.0
 
 MCParr now answers questions that no single app can: who asked for a film and watched it, why a

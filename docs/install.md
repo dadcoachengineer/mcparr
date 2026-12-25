@@ -71,6 +71,15 @@ configuration it read then, and without any newer tools. Then call `stack_health
 over each stdio client, and check that its `mcparr_version` is the release you installed: that is
 the check for both transports.
 
+Each computer that runs `mcparr --stdio` has a data directory of its own, with its own instances,
+tool switches and masking, so upgrade it by itself, as you upgrade the server. A tool added by a
+release follows the setting New tools of that computer's own configuration: where it is off, the
+tool is not offered, and nothing is wrong with the release. `stack_health` says in `transport`
+whether you reached MCParr over `http` or `stdio`, and in `tools_switched_off` how many tools of the
+apps that have an instance are switched off. After an upgrade, a client that still holds the old
+description of the tools can show "Structured content does not match the tool's output schema".
+That was seen in Claude Code after going from 0.5.0 to 0.6.0, and reconnecting the client ended it.
+
 **After switching a tool on.** MCParr tells its clients that the tool list changed, over stdio as
 well as HTTP. Whether a client then asks for the list again is up to the client: Claude Desktop
 took the new tools up only after it was restarted (observed on 2026-12-24, one install). If a tool
