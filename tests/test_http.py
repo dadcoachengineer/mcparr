@@ -860,7 +860,7 @@ async def test_a_token_replaced_before_the_response_starts_gets_401(harness: Har
 
     headers = [(b"host", b"localhost:9797"), (b"authorization", f"Bearer {harness.token}".encode())]
     scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
-    admitted = harness.runtime
+    admitted = harness.runtime.tokens.tokens[0]
     _rotate(harness)
     with anyio.move_on_after(2) as timer:
         await harness.app._serve_mcp(scope, receive, send, admitted)
@@ -885,7 +885,7 @@ async def test_a_transport_switched_off_before_the_response_starts_gets_404(
 
     headers = [(b"host", b"localhost:9797"), (b"authorization", f"Bearer {harness.token}".encode())]
     scope = {"type": "http", "method": "GET", "path": "/mcp", "headers": headers}
-    admitted = harness.runtime
+    admitted = harness.runtime.tokens.tokens[0]
     write_config(harness.data_dir, {"http_transport": {"enabled": False}})
     harness.runtime = load(harness.data_dir)
     with anyio.move_on_after(2) as timer:

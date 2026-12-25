@@ -64,6 +64,15 @@ MCParr refuses a file that has one, so before going back, remove every `friendly
 friendly name in the Instances form, then save). The instance's name, its credential and its
 settings are not touched by it, so nothing else needs to change.
 
+Release 0.6.2 keeps several named bearer tokens (#464). The token of 0.6.1 stays where it was, in
+`credentials.json`, and is the token named `default`, so an upgrade cuts nobody off and writes
+nothing. The others, and each token's expiry, are in a new `tokens.json` that 0.6.1 never reads or
+writes, and when each was last used is in a new table of the database, which 0.6.1 ignores. After
+going back, `default` works as before and every other token is refused, since 0.6.1 does not know it.
+A `default` that was revoked stays revoked. A token with an expiry is not `default`: 0.6.1 cannot
+see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you upgrade again, and
+the other tokens are all still there.
+
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
 client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,

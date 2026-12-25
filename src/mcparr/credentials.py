@@ -470,6 +470,20 @@ def save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:
     _sync_directory(data_dir)
 
 
+def replace_private_file(data_dir: Path, name: str, content: bytes, *, max_bytes: int) -> None:
+    """Replace ``data_dir/name`` atomically with ``content``, mode ``0600``, as the credential file
+    is replaced: written in full to a private temporary file, then moved into place."""
+    if len(content) > max_bytes:
+        raise CredentialError(f"{name} would be too large")
+    temp = _write_private_temp(data_dir, content)
+    try:
+        os.replace(temp, data_dir / name)
+    except OSError as error:
+        temp.unlink(missing_ok=True)
+        raise CredentialError(f"{name} cannot be replaced: {type(error).__name__}") from None
+    _sync_directory(data_dir)
+
+
 def _dotenv_value(text: str, key: str) -> str | None:
     found: str | None = None
     for line in text.splitlines():
@@ -517,6 +531,8 @@ _OWN_NAMES: Final = frozenset(
         "config.yaml",
         "config.yaml.bak",
         "setup-token",
+        "tokens.json",
+        "tokens.lock",
     }
 )
 _OWN_TEMP: Final = re.compile(

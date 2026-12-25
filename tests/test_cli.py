@@ -33,6 +33,7 @@ from mcparr.credentials import (
 from mcparr.db import Database
 from mcparr.reload import Reloader
 from mcparr.runtime import Runtime
+from mcparr.tokens import TokenSet
 
 
 def test_data_dir_comes_from_the_environment_then_xdg_then_home(tmp_path: Path) -> None:
@@ -272,7 +273,9 @@ async def test_the_prune_loop_takes_old_credential_values_off_the_disk(
         CredentialFile(credentials.install_secret, {}, None, {"main": {"fake-old-0008": 1}}),
     )
     monkeypatch.setattr(cli, "PRUNE_INTERVAL_SECONDS", 3600)
-    runtime = SimpleNamespace(config=Config(instances=(Instance(kind="tdarr", name="main"),)))
+    runtime = SimpleNamespace(
+        config=Config(instances=(Instance(kind="tdarr", name="main"),)), tokens=TokenSet()
+    )
     db = Database(tmp_path / "mcparr.db")
     # What tools keep of an instance that is no longer configured goes too (#118), and only that:
     # a configured instance keeps its own, and a name now of another kind does not.

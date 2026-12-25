@@ -74,6 +74,7 @@ from mcparr.stop import (
     StopGuard,
     watch_uvicorn,
 )
+from mcparr.tokens import WARN_SECONDS
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
@@ -81,6 +82,10 @@ from mcparr.web.states import StateBoard
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
+HTTP_EXPIRING_KEY: Final = "http:token-expiring"
+HTTP_EXPIRED_KEY: Final = "http:token-expired"
+TOKEN_HEALTH_SECONDS: Final = 600.0
+WARN_DAYS: Final = WARN_SECONDS // 86_400
 ADMIN_HEALTH_KEY: Final = "admin"
 PRUNE_INTERVAL_SECONDS: Final = 3600.0
 INSTALL_CHECK_SECONDS: Final = 600.0
@@ -221,9 +226,11 @@ def _load(
     env: Mapping[str, str],
     *,
     first_start: bool = False,
+    http_tokens: bool = True,
 ) -> Runtime:
     """Load the runtime. Only a process's first load may create the credential file, and only in a
-    new data directory; every reload passes ``first_start=False``."""
+    new data directory; every reload passes ``first_start=False``. A process that serves only
+    stdio has no bearer token, so it does not read the token file (``http_tokens=False``)."""
     schemas = {name: kind.schema for name, kind in kinds.items()}
     create = first_start and is_new_data_dir(data_dir)
     return load_runtime(
@@ -233,6 +240,7 @@ def _load(
         env=env,
         create_credentials=create,
         masking=capabilities(kinds),
+        http_tokens=http_tokens,
     )
 
 
@@ -302,6 +310,7 @@ def process_reloader(
     *,
     also: Callable[[Runtime], None] | None = None,
     audit: Audit | None = None,
+    http_tokens: bool = True,
 ) -> Reloader:
     """The reloader of an MCParr process (the server or a stdio one): on a change it serves the
     new runtime, applies its log level, then runs ``also``."""
@@ -314,7 +323,7 @@ def process_reloader(
 
     return Reloader(
         service.runtime,
-        lambda: _load(data_dir, kinds, env),
+        lambda: _load(data_dir, kinds, env, http_tokens=http_tokens),
         use,
         health,
         watch=lambda: watch_candidates(data_dir),
@@ -337,7 +346,7 @@ async def serve_stdio(
 ) -> None:
     before = fingerprint(data_dir / CONFIG_FILE)
     mask_early_records()
-    runtime = _load(data_dir, kinds, env, first_start=True)
+    runtime = _load(data_dir, kinds, env, first_start=True, http_tokens=False)
     # Its log removes held values from its first line (#134); the service keeps them current.
     hold_for_process(HeldSecrets(runtime.held_values()))
     db = Database(data_dir / DATABASE_FILE)
@@ -350,7 +359,7 @@ async def serve_stdio(
         changes,
         runtime,
         before,
-        lambda: _load(data_dir, kinds, env),
+        lambda: _load(data_dir, kinds, env, http_tokens=False),
         data_dir / CONFIG_FILE,
         health,
     )
@@ -361,7 +370,9 @@ async def serve_stdio(
     except (DatabaseError, sqlite3.Error):
         log.exception("tool memory not pruned")
     service = McpService(runtime=runtime, kinds=kinds, db=db, health=health, keep_numbers=False)
-    reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
+    reloader = process_reloader(
+        service, data_dir, kinds, env, health, audit=logged_reload(changes), http_tokens=False
+    )
     if not logged or reloader.missed(before):
         reloader.retry()
     log.info("mcparr %s serving MCP over stdio", __version__)
@@ -379,18 +390,51 @@ async def serve_stdio(
         group.cancel_scope.cancel()
 
 
-def transport_health(runtime: Runtime, health: Health) -> None:
-    """Raise a health message when the HTTP transport is on but has no token to accept."""
+def transport_health(runtime: Runtime, health: Health, now: float | None = None) -> None:
+    """Raise health messages about the HTTP transport's bearer tokens when it is on: that none can
+    be used, and how many expire soon or have expired. ``stack_health`` hands these to the
+    assistant, so they carry counts only, never a name (R7)."""
     server = runtime.config.server
-    if server.http_transport.enabled and runtime.credentials.mcp_token_sha256 is None:
+    when = time.time() if now is None else now
+    tokens = runtime.tokens
+    if not server.http_transport.enabled:
+        for key in (HTTP_HEALTH_KEY, HTTP_EXPIRING_KEY, HTTP_EXPIRED_KEY):
+            health.clear(key)
+        return
+    if tokens.usable(when) == 0:
+        reason = (
+            "has no bearer token"
+            if not tokens.tokens
+            else "has no bearer token that has not expired"
+        )
         health.set(
             HTTP_HEALTH_KEY,
             Severity.ERROR,
-            "the HTTP transport is on but has no bearer token, so it refuses every client: "
+            f"the HTTP transport is on but {reason}, so it refuses every client: "
             "run `mcparr token`",
         )
     else:
         health.clear(HTTP_HEALTH_KEY)
+    expiring, expired = tokens.expiring(when), tokens.expired_count(when)
+    if expiring:
+        word = "bearer token expires" if expiring == 1 else "bearer tokens expire"
+        health.set(
+            HTTP_EXPIRING_KEY, Severity.WARNING, f"{expiring} {word} within {WARN_DAYS} days"
+        )
+    else:
+        health.clear(HTTP_EXPIRING_KEY)
+    if expired and tokens.usable(when) > 0:
+        word = "bearer token has" if expired == 1 else "bearer tokens have"
+        health.set(HTTP_EXPIRED_KEY, Severity.WARNING, f"{expired} {word} expired")
+    else:
+        health.clear(HTTP_EXPIRED_KEY)
+
+
+async def _token_health_forever(health: Health, runtime: Callable[[], Runtime]) -> None:
+    """Keep the token messages true as time passes: an expiry comes with no change of any file."""
+    while True:
+        await anyio.sleep(TOKEN_HEALTH_SECONDS)
+        transport_health(runtime(), health)
 
 
 def prune_old_credentials(data_dir: Path, days: int) -> None:
@@ -415,6 +459,9 @@ async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Run
             )
             await anyio.to_thread.run_sync(auth.prune_sessions, db)
             await anyio.to_thread.run_sync(drop_unconfigured_memory, db, runtime().config)
+            await anyio.to_thread.run_sync(
+                db.prune_token_use, [t.id for t in runtime().tokens.tokens]
+            )
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
         prune_old_credentials(data_dir, server.changed_credentials_held_days)
@@ -539,7 +586,7 @@ async def serve_http(
         service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
         state = web_state(service, db, data_dir, health, kinds, env)
         web = build_api(state)
-        app = HttpApp(service.server, lambda: service.runtime, web)
+        app = HttpApp(service.server, lambda: service.runtime, web, db)
         transport_health(runtime, health)
         has_admin = admin_setup(db, data_dir, health)
 
@@ -613,6 +660,7 @@ async def serve_http(
             group.start_soon(end_calls_in_time)
             group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
             group.start_soon(_check_install_forever, health)
+            group.start_soon(_token_health_forever, health, lambda: service.runtime)
             group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
             if not has_admin:
                 group.start_soon(_wait_for_admin, db, data_dir, health)

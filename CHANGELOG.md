@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
+when each was last used. An expired token gets a clear answer. Revoking works at once, also for an
+open session. The tokens are made in a later change.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log

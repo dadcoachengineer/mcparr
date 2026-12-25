@@ -48,6 +48,7 @@ from mcparr.db import Database
 from mcparr.files import read_regular
 from mcparr.masking_policy import KindMasking, MaskPolicy, Report, log_reports, resolve
 from mcparr.outbound.client import origin_of
+from mcparr.tokens import TOKENS_FILE, TokenSet, load_tokens
 
 # The credential parts that hold a user name, not a secret (#300, #333).
 USER_NAME_PARTS: Final = frozenset({"username"})
@@ -89,6 +90,9 @@ class Runtime:
     policy: MaskPolicy = field(default_factory=MaskPolicy)
     # What in the masking section could not be read, by kind of problem (the change log notes it).
     masking_reports: tuple[Report, ...] = ()
+    # The HTTP transport's bearer tokens (#464): default's hash from the credential file, the rest
+    # from tokens.json. Empty for a process that serves only stdio, which has no token.
+    tokens: TokenSet = field(default_factory=TokenSet, repr=False)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -315,6 +319,7 @@ def load_runtime(
     env: Mapping[str, str],
     create_credentials: bool = False,
     masking: Mapping[str, KindMasking] | None = None,
+    http_tokens: bool = True,
 ) -> Runtime:
     """Load and validate everything. Raises :class:`ConfigError` or :class:`CredentialError`.
 
@@ -356,6 +361,10 @@ def load_runtime(
         name: set(parts.values()) for name, parts in credentials.stored.items()
     }
     watched: list[Path] = [data_dir / CONFIG_FILE, data_dir / CREDENTIAL_FILE]
+    tokens = TokenSet()
+    if http_tokens:
+        tokens = load_tokens(data_dir, credentials.mcp_token_sha256)
+        watched.append(data_dir / TOKENS_FILE)
     for instance in config.instances:
         parts: dict[str, ResolvedCredential] = {}
         for part, source in instance.credential.items():
@@ -393,6 +402,7 @@ def load_runtime(
         allowed_origins=origins,
         bind=bind,
         watched=tuple(dict.fromkeys(watched)),
+        tokens=tokens,
         also_held=tuple(also_held),
         held_by_instance={name: frozenset(values) for name, values in by_instance.items()},
         user_name_values=frozenset().union(*user_names.values()),
