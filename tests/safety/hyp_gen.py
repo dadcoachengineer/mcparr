@@ -475,6 +475,45 @@ def mixed_texts(draw: st.DrawFn) -> tuple[str, list[str]]:
     return "".join(p + g for p, g in zip(pieces, glues, strict=True)).rstrip(), held
 
 
+_SESSION_NAMES = ("sid_1=", "sid=", "session=", "SESSIONID=", "qbt_sid_1234=", "cookie: sid=")
+_SESSION_LOGINS = ("user:hunter2x@", "jsmith:Tok3nValue9@", "u:p@", "admin:Zq7xW9pLmN2vB4@")
+_SESSION_HOSTS = (
+    "192.0.2.1",
+    "198.51.100.9:8080",
+    "[2001:db8::1]",
+    "nas.example.com",
+    "[2001:db8::1]:80",
+)
+_SEPARATORS = (",", ";", "|", "%26", "&", " ", ", ", "%3B", "\u0026")
+_SECRET_NAMES = ("apikey: ", "apikey=", "password=", "token: ", "api_key = ", "secret=", "Bearer ")
+_SECRET_VALUES = (
+    "Zq9xK2mP7vL4",
+    "Zq9xK2mP7vL4&Wy4tRb8nQe3s",
+    "a1B2c3D4e5F6;g7H8",
+    "hunter2x|Tok3nValue9",
+)
+
+
+@st.composite
+def session_texts(draw: st.DrawFn) -> tuple[str, list[str]]:
+    """A session value that holds a login (``sid_1=user:pw@192.0.2.1``), then a separator, then 1
+    to 3 keys or passwords by name whose value may hold a separator (``&``, ``;``, ``|``), also
+    with a login in the value of one of the keys, and the values held while it is read. The form
+    of #550: the masker took the name of the key into the marker of the value before it."""
+    login = draw(st.sampled_from(_SESSION_LOGINS))
+    host = draw(st.sampled_from(_SESSION_HOSTS))
+    pieces = [draw(st.sampled_from(_SESSION_NAMES)) + login + host]
+    for _ in range(draw(st.integers(1, 3))):
+        pieces.append(draw(st.sampled_from(_SEPARATORS)))
+        pieces.append(draw(st.sampled_from(_SECRET_NAMES)))
+        value = draw(st.sampled_from(_SECRET_VALUES))
+        if draw(st.integers(0, 5)) == 0:
+            value = draw(st.sampled_from(_SESSION_LOGINS)) + draw(st.sampled_from(_SESSION_HOSTS))
+        pieces.append(value)
+    held = draw(st.lists(st.sampled_from(MIXED_HELD), max_size=3, unique=True))
+    return "".join(pieces), held
+
+
 # --- links with a key or a login in them (links.py, logins.py, release_names.py) -----------------
 
 _CONSONANTS = "bgjqz"

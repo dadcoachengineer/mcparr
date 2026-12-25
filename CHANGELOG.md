@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The masker shows no more than the redactor does, also behind a session value with a login
+  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
+  `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key
+  after it, and the last step then found no name to read: `&REST` of the key showed, where the
+  redactor hides the key whole. The check that the masker never shows what the redactor hides now
+  holds the redactor's answer with its last step, and runs where no value was found but the
+  passes fell back. 0.5.0 has it too.
 - **An answer that can't be read is no longer shown as an empty list
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)):** when an app answered with JSON
   in another form (a list of rows that aren't objects, or an object where a list belongs), 23 tools
