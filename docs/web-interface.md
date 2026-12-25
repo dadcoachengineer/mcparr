@@ -168,6 +168,31 @@ The Instances page edits `config.yaml` and the credential file for you.
   instance's name and friendly name, and the answer that asks which instance to read lists both (a
   quote or backslash in the name is escaped there), but a tool takes the id only. In `config.yaml`
   it is `friendly_name:` on the instance.
+
+- **A list of names an app can give is chosen with checkboxes** (#503). For a Docker instance, the
+  containers whose logs `docker_logs` may read (`log_containers`) are listed by name, each with a
+  checkbox. All containers on the Docker host are listed, not only media services, and the text at
+  the top says so. The names come from Docker with the request `docker_containers` already sends,
+  so the socket proxy needs no new permission. Nothing is checked in advance, in no group, and
+  there is no "select all", since a log can hold more than its owner expects. They are in three
+  groups, each with its count: **Checked**, **Media services** and **Other containers**, and a
+  group with no entries doesn't show. A media service is a container that runs an app MCParr knows.
+  The server decides from the container's image first, then its Compose service, then its name,
+  using the names of MCParr's own apps (and the image names a few of them declare, such as Plex's
+  `pms-docker`, or the `arch-` and `vpn` of builds named `arch-radarr` or `radarrvpn`), so a new
+  app joins by itself. Only whole names count, so `sonarr-exporter` or
+  `my-plexiglass` is an other container: where it's in doubt, it's an other container, and nothing
+  is lost, since it's listed all the same. The image is used and not shown. More than ten other
+  containers are folded, with their count, and open when a search finds some in them. The search
+  goes over every group, and the checked ones always show. A container that isn't running has a
+  small gray *stopped*. The names are read from the saved address: where the address in the form
+  has been edited and not saved, a sentence says so. The count of the checked is read out to a
+  screen reader, and shown to the eye by the heading. A checked container that Docker doesn't list any more stays, marked *not
+  found*, until it is unchecked, and a save never drops a name unseen. Where the names can't be read
+  (the instance is new and not saved, or the proxy doesn't answer) the page says so and a name can
+  be typed, one at a time. With **Show advanced** the JSON field stays, and follows the boxes.
+  `config.yaml` keeps the same list. Another option that is a list of names can use the same part
+  of the page: a kind names the request that lists them (`choices` on the kind).
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
   Jellyseerr for Seerr).

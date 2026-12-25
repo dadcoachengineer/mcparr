@@ -407,6 +407,7 @@ class TorrentFilter(StrEnum):
 
 
 class TorrentsInput(DownloadInput):
+    pages_by = "offset"
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,

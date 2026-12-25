@@ -113,6 +113,7 @@ from mcparr.safety.encoded import margin
 from mcparr.safety.fence import _cut, fence, one_line
 from mcparr.safety.masker import MARKERS, Span, _laid, held_masker, marked, merged
 from mcparr.safety.redact import HELD_MARK, REDACTED, current_held
+from mcparr.tools import fit
 from mcparr.tools.registry import (
     FREE_TEXT,
     MAX_MEMORY_VALUE,
@@ -258,7 +259,7 @@ MAX_SCANNED_LINES: Final = 5000
 # The report lines of one tdarr_job result, in bytes of JSON: the server refuses a result over
 # 256 KiB, and the rest of it (ten jobs, each with an error line of at most 500 characters) fits
 # in what is left.
-LINES_BUDGET: Final = 160 * 1024
+LINES_BUDGET: Final = fit.LINES_BUDGET
 # tdarr_failed stops reading job reports this long before its call's deadline, so a slow Tdarr
 # still returns the files it listed, with the reports not read counted as unavailable (#65).
 REPORTS_MARGIN_SECONDS: Final = 10.0
@@ -992,6 +993,7 @@ async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
 
 
 class LibraryInput(InstanceInput):
+    narrows = ("library",)
     library: str | None = Field(
         default=None,
         max_length=MAX_STRING_LENGTH,
@@ -1879,6 +1881,7 @@ _TABLES: Final = {
 
 
 class FailedInput(InstanceInput):
+    narrows = ("check",)
     check: Check | None = Field(
         default=None, description="Only failed transcodes, or only failed health checks"
     )
@@ -2242,6 +2245,7 @@ _UNJUDGED: Final = frozenset(reason.value for reason in Unjudged)
 
 
 class MissingVideoInput(InstanceInput):
+    narrows = ("frame_percent_below", "rate_percent_below")
     files: int = Field(
         default=20,
         ge=1,
@@ -2981,6 +2985,7 @@ def _needle(name: str) -> str | None:
 
 
 class FileInput(InstanceInput):
+    narrows = ("file_path", "file_name")
     file_path: str | None = Field(
         default=None,
         min_length=1,

@@ -66,6 +66,30 @@ class ToolNeed:
     given: Callable[[BaseModel], bool]
 
 
+@dataclass(frozen=True)
+class Choice:
+    """One name an option can be chosen from, and what the app says of it that the interface uses
+    to group the names: ``image`` and ``service`` only help to tell a media service from another,
+    and are never shown. ``running`` is False for one that is stopped."""
+
+    name: str
+    image: str | None = None
+    service: str | None = None
+    running: bool = True
+
+
+@dataclass(frozen=True)
+class ChoiceList:
+    """The names an option that is a list of names can be chosen from (#503): what ``tool`` reads
+    with its ``request`` of the app, and how ``names`` takes them from the answer. The interface
+    shows them as checkboxes. It sends only the request the tool already sends, so the app's
+    permissions are as they are."""
+
+    tool: str
+    request: str
+    names: Callable[[object], list[Choice]]
+
+
 type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
 # Reads the app's stored list of its own warnings (never starts a check). It may send only the
 # requests in ``warning_requests``.
@@ -124,6 +148,8 @@ class ServiceKind:
     # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
     # are missing, beside a state that stays what it was.
     needs: tuple[ToolNeed, ...] = ()
+    # The options that are lists of names the app can list (#503), by option name.
+    choices: Mapping[str, ChoiceList] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.request_list is not None and self.request_list.kind != self.schema.name:
@@ -150,6 +176,13 @@ class ServiceKind:
             tool.name for tool in self.tools
         }:
             raise ValueError(f"{self.schema.name}: {self.warnings_tool} is not one of its tools")
+        for option, listing in self.choices.items():
+            if option not in self.schema.options.model_fields:
+                raise ValueError(f"{self.schema.name}: {option} is not one of its options")
+            if listing.request not in self.rule_names:
+                raise ValueError(f"{self.schema.name}: {option}'s request is not on its list")
+            if listing.tool not in {tool.name for tool in self.tools}:
+                raise ValueError(f"{self.schema.name}: {listing.tool} is not one of its tools")
         if self.login is not None and self.login.rule not in self.rule_names:
             raise ValueError(f"{self.schema.name}: the login request is not on the request list")
         if self.request_list is None and (

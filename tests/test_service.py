@@ -32,7 +32,8 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.fence import clean_text, strip_invisible
 from mcparr.safety.redact import REDACTED, HeldSecrets
-from mcparr.service import MAX_RESULT_BYTES, McpService, clean_result, may_hide
+from mcparr.service import MAX_RESULT_BYTES, McpService, _answer_size, clean_result, may_hide
+from mcparr.tools.fit import cut_note
 from mcparr.tools.registry import (
     STRUCTURED_HEADING,
     ToolError,
@@ -611,9 +612,13 @@ async def test_a_list_over_the_size_limit_is_cut_from_the_end_to_fit(setup: Setu
     # The first items, in order, as many as fit and no more.
     assert [r["name"] for r in structured["items"]] == [r.name for r in full.items[:count]]
     assert len(json.dumps(structured)) <= MAX_RESULT_BYTES
-    assert dumped_size(full.first(count + 1)) > MAX_RESULT_BYTES
     text = result.content[0].text  # type: ignore[union-attr]
     assert text.startswith(f"main: {count} of 500 rows\n")
+    assert f"{500 - count} more items not shown" in text
+    bigger = full.first(count + 1)
+    note = cut_note(full, bigger, NoArguments(), "items")
+    assert _answer_size(bigger, bigger.model_dump(mode="json"), note) > MAX_RESULT_BYTES
+    assert len(text) <= MAX_RESULT_BYTES
     [entry] = setup.db.recent_activity()
     assert entry.outcome == "ok"
     assert 0 < entry.result_bytes <= MAX_RESULT_BYTES
@@ -1285,7 +1290,7 @@ async def test_every_error_names_its_tool_and_the_cause_mcparr_wrote(
         (broken, {"tool": tool, "cause": None}),
         (crash, {"tool": tool, "cause": "internal error; see MCParr's log"}),
         (refused, {"tool": tool, "cause": "a request was refused by MCParr's request list"}),
-        (huge, {"tool": tool, "cause": "the result is too large"}),
+        (huge, {"tool": tool, "cause": "the result is too large and has no list to cut"}),
         (pinned, {"tool": tool, "cause": "the result could not be returned"}),
     ]
     async with client(setup) as c:
