@@ -9,6 +9,7 @@ by asking every tool again with the machine in another zone and the real ``time.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import sys
@@ -20,9 +21,11 @@ from typing import Any, Self
 
 import pytest
 
+from scenarios.apps import ALL_APPS
 from scenarios.conftest import Survey
 from scenarios.discover import merged, survey_worlds
-from scenarios.world import build_world, iso
+from scenarios.harness import Stack
+from scenarios.world import NOW, build_world, iso
 
 KINDS = Path(__file__).resolve().parents[2] / "src" / "mcparr" / "kinds"
 YEAR = 366 * 86_400
@@ -87,6 +90,25 @@ def test_no_answer_depends_on_the_zone_or_the_real_clock(
     assert not changed, (
         f"an answer depends on the zone of the machine or on the real clock, in: {changed}"
     )
+
+
+@pytest.mark.anyio
+async def test_a_session_is_kept_by_the_worlds_clock_too(tmp_path: Path) -> None:
+    """An app that says when its session ends is logged in to once. The kind reads the world's
+    clock for that end: were the store that keeps the session to read the machine's, which is past
+    the world's day, every session would have ended as it was given, and every call log in again."""
+    assert time.time() > NOW.timestamp() + 3600, "the machine's date is before the world's"
+    stack = Stack.build(tmp_path, build_world())
+    async with stack.session():
+        await asyncio.gather(*(stack.call("stack_health") for _ in range(5)))
+        await stack.call("stack_health")
+
+    def logins(kind: str, sign: str) -> int:
+        asked = [r for r in stack.sent if r.url.host == ALL_APPS[kind].host]
+        return sum(sign in f"{r.url.path} {r.content.decode()}" for r in asked)
+
+    assert logins("deluge", '"auth.login"') == 1
+    assert logins("npm", "/api/tokens") == 1
 
 
 def test_no_kind_reads_the_clock_in_a_way_the_world_cannot_set() -> None:
