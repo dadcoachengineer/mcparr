@@ -49,7 +49,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 from xml.etree.ElementTree import Element, ParseError
 
 from defusedxml import DefusedXmlException
@@ -197,7 +197,8 @@ def _count(value: object) -> int | None:
 
 async def _stats(context: ToolContext, instance: str) -> Stats:
     data = as_dict(await read(context, instance, "stats"), KIND, instance)
-    return Stats(instance=instance, **{name: _count(data.get(name)) for name in _STATS})
+    counts: dict[str, Any] = {name: _count(data.get(name)) for name in _STATS}
+    return Stats(instance=instance, **counts)
 
 
 async def stats(context: ToolContext, arguments: InstanceInput) -> Stats:

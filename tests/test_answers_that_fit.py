@@ -33,7 +33,7 @@ from mcparr.service import (
     _answer_size,
     build_registry,
 )
-from mcparr.tools.fit import _first, cut_note, fit
+from mcparr.tools.fit import _first, _noted, cut_note, fit
 from mcparr.tools.registry import ToolContext, ToolItem, ToolOutput, UnknownInstance, result_text
 from mcparr.tools.stack import (
     HealthInput,
@@ -104,7 +104,8 @@ def specs() -> dict[str, Any]:
 def too_big(model: type[ToolOutput], field: str) -> ToolOutput:
     """An answer of ``model`` whose list ``field`` is long enough to be three times over the
     limit, though no one item is."""
-    base = {n: sample(f.annotation, 2, n) for n, f in model.model_fields.items()}
+    # ``notes`` is what a cut writes, never a field of an answer that fits.
+    base = {n: sample(f.annotation, 2, n) for n, f in model.model_fields.items() if n != "notes"}
     one = model.model_construct(**{**base, field: base[field][:1]})
     each = max(
         1,
@@ -140,10 +141,15 @@ def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str
     fitted = fit(output, arguments, _answer_size, MAX_RESULT_BYTES)
     assert fitted is not None, f"{name}: not even one item fits"
     assert _answer_size(fitted.output, fitted.structured, fitted.note) <= MAX_RESULT_BYTES
+    # The sentence of the note stands in the structured part too (#566), and was measured there.
+    assert fitted.structured["notes"][0] == fitted.note, name
+    assert "notes" not in structured, name
+    assert len(json.dumps(fitted.structured)) <= MAX_RESULT_BYTES, name
     kept = getattr(fitted.output, field)
     full = getattr(output, field)
     if len(kept) == len(full):
         assert "shortened" in fitted.note  # shortened inside each item, none dropped
+        assert fitted.structured["notes"][0] == fitted.note
         return
     assert 0 < len(kept) < len(full)
     left = len(full) - len(kept)
@@ -161,7 +167,35 @@ def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str
     # The most that fit: one item more, with its own note, is over.
     bigger = _first(output, field, fitted.count + 1)
     note = cut_note(output, bigger, arguments, field)
+    bigger = _noted(bigger, note)
     assert _answer_size(bigger, bigger.model_dump(mode="json"), note) > MAX_RESULT_BYTES
+
+
+@pytest.mark.parametrize("name", LISTED)
+def test_the_sentence_in_the_structured_part_holds_only_mcparrs_own_words(name: str) -> None:
+    """Text from an app, or an argument's value, never gets into ``notes``: they are MCParr's own
+    sentences, so nothing in them needs hiding, and a held value in an argument or in an item
+    cannot be in them."""
+    spec = specs()[name]
+    model = spec.output_model
+    field = (
+        model.items_field
+        or model.cut_field
+        or max(lists_of(model), key=lambda n: len(getattr(too_big(model, n), n)))
+    )
+    output = too_big(model, field)
+    given = {
+        n: "SECRETARGUMENTVALUE"
+        for n, f in spec.input_model.model_fields.items()
+        if f.annotation in (str, str | None)
+    }
+    arguments = spec.input_model.model_construct(**given)
+    fitted = fit(output, arguments, _answer_size, MAX_RESULT_BYTES)
+    assert fitted is not None
+    said = fitted.structured["notes"][0]
+    assert "xxxxxxxxxx" not in said  # the sample's text of every item
+    assert "SECRETARGUMENTVALUE" not in said
+    assert len(said) < 400, said
 
 
 def follow_the_sentence(spec: Any, note: str, kept: int) -> None:
@@ -440,6 +474,7 @@ def test_the_warnings_are_shortened_one_step_at_a_time_to_none() -> None:
     sizes = {}
     for step in (1, 2, 3):
         smaller, said = health.squeeze(step)  # type: ignore[misc]
+        smaller = smaller.model_copy(update={"notes": [said]})  # as fit writes it
         sizes[step] = _answer_size(smaller, smaller.model_dump(mode="json"), said)
         shown = smaller.instances[0].reported
         assert shown is not None
@@ -680,6 +715,37 @@ async def test_rows_that_cannot_be_read_and_a_list_too_long_are_both_said_and_bo
     assert f"{100 - len(shown)} more items not shown" in text  # what the cut hid is not a row
     assert f"Ask with offset={len(shown)} to read on." in text
     assert len(text) <= MAX_RESULT_BYTES + KINDS_LINE_ROOM
+
+
+async def test_the_structured_part_alone_leads_to_every_row(tmp_path: Path) -> None:
+    service = serve_history(tmp_path, 250)
+    seen: list[int] = []
+    asked = 0
+    while len(seen) < 250:
+        page = await ask(service, {"limit": 100, "offset": len(seen)})
+        assert not page.is_error
+        structured = page.structured_content
+        assert structured is not None
+        got = numbers(page)
+        assert got[0] == len(seen)  # no row lost, none twice
+        seen.extend(got)
+        asked += 1
+        assert len(json.dumps(structured)) <= MAX_RESULT_BYTES
+        assert len(page.content[0].text) <= MAX_RESULT_BYTES + KINDS_LINE_ROOM  # type: ignore[union-attr]
+        if len(seen) < 250:
+            # Only the structured part is read: the sentence is there, and its offset is the next.
+            match = re.search(r"Ask with offset=(\d+) to read on", structured["notes"][0])
+            assert match is not None, structured.get("notes")
+            assert int(match.group(1)) == len(seen)
+        else:
+            assert "notes" not in structured  # the last page was not cut
+    assert asked > 2
+
+
+async def test_an_answer_that_fits_has_no_sentence_about_what_is_not_shown(tmp_path: Path) -> None:
+    got = await ask(serve_history(tmp_path, 5), {"limit": 5})
+    assert got.structured_content is not None
+    assert "notes" not in got.structured_content
 
 
 async def test_asking_again_with_the_instance_shows_one_that_was_left_out(

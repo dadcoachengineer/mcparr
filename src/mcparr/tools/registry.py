@@ -121,6 +121,23 @@ class ToolOutput(BaseModel):
         "the rows that could be read, so this result is not the whole answer.",
     )
 
+    notes: list[str] | None = Field(
+        default=None,
+        exclude_if=lambda value: not value,
+        description="Sentences of MCParr's own that say how to read this result, as the lines of "
+        "its text do, for a client that gives the assistant only the structured part: first, "
+        "when the answer was shortened to fit a client, what is not shown and the one way to get "
+        "at it (ask again with offset=N or a smaller limit, or narrow the question with an "
+        "argument); then what the figures are and are not, or what a list does not hold. Absent "
+        "when there is none.",
+    )
+
+    def own_notes(self) -> list[str]:
+        """The sentences of MCParr's own that this result's text writes beside its list, and its
+        ``notes`` holds too (#566): the text shows them from here, so they are said once. Only
+        MCParr's words and numbers, never a value from an app."""
+        return []
+
     items_field: ClassVar[str | None] = None
     """For a list result, the field that holds its items, in order of interest. Beside it, the
     result has ``returned`` and ``truncated``, so the server can cut it to fit its size limit."""

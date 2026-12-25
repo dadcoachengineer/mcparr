@@ -1748,6 +1748,8 @@ class McpService:
             return result, "error", 0, reason
         if left.rows > 0:
             output = output.model_copy(update={"left_out": left.rows})
+        if own := output.own_notes():
+            output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")
         dumped = json.dumps(structured)
         # A numbered result is looked at as it will be written, its sentinels as the markers they

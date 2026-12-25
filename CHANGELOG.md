@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Every sentence of a text stands in the structured part too
+  ([#566](https://github.com/dadcoachengineer/mcparr/issues/566)):** Claude Code gives its assistant
+  only the structured part, so the sentence of a cut answer (ask again with `offset=N` or a smaller
+  `limit`) and the other sentences a text writes beside its list (what storage figures are, how far
+  back a history read, where to continue, Tdarr's clock) were lost to it. Every tool now has
+  `notes`, a list of them, absent where there is none, and counted toward the 40,000 characters.
 - **Another app's address and key, and answers that aren't the app's
   ([#560](https://github.com/dadcoachengineer/mcparr/issues/560),
   [#559](https://github.com/dadcoachengineer/mcparr/issues/559)):** an instance set up with another

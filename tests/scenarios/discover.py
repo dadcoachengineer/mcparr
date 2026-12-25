@@ -30,7 +30,7 @@ from mcparr.kinds import KINDS
 from mcparr.tools.registry import ToolSpec
 from scenarios import links
 from scenarios.apps import ALL_APPS
-from scenarios.harness import Stack
+from scenarios.harness import Reply, Stack
 from scenarios.links import usenet_for_both
 from scenarios.proof import ID_KEY, NAME_KEYS, normal
 from scenarios.questions import bare
@@ -239,10 +239,11 @@ def chained_calls(
 
 
 async def read_everything(
-    stack: Stack,
+    stack: Stack, kept: list[Reply] | None = None
 ) -> tuple[dict[str, list[dict[str, Any]]], set[str]]:
     """Every tool, asked as far as the answers allow: the tools without required arguments and
-    the ends of ``links.py`` first, then each tool whose arguments an answer holds."""
+    the ends of ``links.py`` first, then each tool whose arguments an answer holds. Every reply
+    is also added to ``kept``, with its text, if that is given."""
     answers: dict[str, list[dict[str, Any]]] = defaultdict(list)
     specs = sorted(stack.service.offered(), key=lambda s: s.name)
     asked: set[str] = set()
@@ -254,6 +255,8 @@ async def read_everything(
             replies = await asyncio.gather(*(stack.call(tool, **args) for tool, args in calls))
             asked.update(tool for tool, _ in calls)
             for reply in replies:
+                if kept is not None:
+                    kept.append(reply)
                 if not reply.error:
                     answers[reply.tool].append(reply.data)
             calls = chained_calls(specs, answers, asked)

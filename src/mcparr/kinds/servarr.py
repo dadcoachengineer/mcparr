@@ -733,11 +733,7 @@ class Storage(ToolOutput):
         lines = [self.first_line()]
         if loose and self.note:
             lines.append(self.note)
-        lines.append(
-            "Figures are what the app sees for the disk its folders are on, also over a network "
-            "share where it lists one, and say nothing of snapshots or a recycle bin behind it. "
-            "Another app on the same disk shows the same figures: do not add them up."
-        )
+        lines.extend(self._sentences()[:1])
         lines.extend(self._disk_line(d) for d in self.disks)
         for r in self.root_folders:
             state = (
@@ -747,9 +743,21 @@ class Storage(ToolOutput):
             )
             where = f" on disk {r.disk}" if r.disk is not None else ""
             lines.append(f"root folder {r.id} {r.path or ''}{where}: {state}".replace("  ", " "))
-        if self.truncated:
-            lines.append(f"Only the first {MAX_DISKS} of each list are shown.")
+        lines.extend(self._sentences()[1:])
         return "\n".join(lines)
+
+    def _sentences(self) -> list[str]:
+        said = [
+            "Figures are what the app sees for the disk its folders are on, also over a network "
+            "share where it lists one, and say nothing of snapshots or a recycle bin behind it. "
+            "Another app on the same disk shows the same figures: do not add them up."
+        ]
+        if self.truncated:
+            said.append(f"Only the first {MAX_DISKS} of each list are shown.")
+        return said
+
+    def own_notes(self) -> list[str]:
+        return self._sentences()
 
 
 _WINDOWS: Final = re.compile(r"^(?:[A-Za-z]:[\\/]|[A-Za-z]:$|\\\\)")
