@@ -170,10 +170,10 @@ least-privileged key it needs, and what it never returns are in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
 Tools and Masking page shows each tool's requests.
 
-MCParr has 114 tools across these 32 apps, and your assistant only sees the tools that are switched
+MCParr has 115 tools across these 32 apps, and your assistant only sees the tools that are switched
 on and have an enabled instance of their app. A fresh server with no apps connected offers just
-`stack_health` and `stack_find`, and each app's tools appear when you add and enable an instance
-of it. So an MCP directory that scans an unconfigured server, like Glama, lists 2 tools. The full
+`stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and enable an instance
+of it. So an MCP directory that scans an unconfigured server, like Glama, lists 3 tools. The full
 list is in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md).
 

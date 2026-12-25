@@ -83,7 +83,10 @@ def test_no_answer_depends_on_the_zone_or_the_real_clock(
             return cls.fromtimestamp(real() + YEAR, tz)
 
     for name, module in sys.modules.items():
-        if name.startswith("mcparr.kinds.") and getattr(module, "datetime", None) is datetime:
+        stack_tool = name == "mcparr.tools.timeline"
+        if (name.startswith("mcparr.kinds.") or stack_tool) and (
+            getattr(module, "datetime", None) is datetime
+        ):
             monkeypatch.setattr(module, "datetime", Later)
     again = answers()
     changed = sorted(tool for tool in baseline if baseline[tool] != again.get(tool))

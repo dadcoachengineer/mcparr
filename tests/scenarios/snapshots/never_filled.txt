@@ -177,6 +177,12 @@ stack_health.not_shown_well
 stack_health.not_shown_with_problem
 stack_health.only
 stack_health.reported
+stack_timeline.detail
+stack_timeline.downloads
+stack_timeline.members
+stack_timeline.only
+stack_timeline.reasons
+stack_timeline.why
 tautulli_activity.channel
 tautulli_activity.channel_call_sign
 tautulli_activity.live

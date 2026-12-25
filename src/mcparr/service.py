@@ -89,6 +89,8 @@ from mcparr.tools.registry import (
     result_text,
 )
 from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
+from mcparr.tools.timeline import READS as TIMELINE_READS
+from mcparr.tools.timeline import stack_timeline_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
@@ -403,6 +405,9 @@ def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources
     # stack_find reads the kinds it names; a registry without one of them (a test's) omits it.
     if all(kind in kinds for kind, _ in STACK_FIND.reads):
         specs.append(STACK_FIND)
+    # stack_timeline reads the kinds it names, too.
+    if all(kind in kinds for kind, _ in TIMELINE_READS):
+        specs.append(stack_timeline_tool(stack_sources))
     for kind in kinds.values():
         specs.extend(kind.tools)
     rules = {name: kind.rule_names for name, kind in kinds.items()}

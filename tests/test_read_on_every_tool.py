@@ -61,6 +61,7 @@ from test_read_on import (
     tautulli_answers,
     torrent,
 )
+from test_stack_timeline import timeline_run
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.deluge import DELUGE
@@ -430,6 +431,9 @@ CASES += [
 
 
 # --- the walk -----------------------------------------------------------------------------------
+
+
+CASES += [_case("stack_timeline", r"zq(\d{4})", timeline_run)]
 
 
 def numbers(case: Case, output: ToolOutput) -> list[int]:

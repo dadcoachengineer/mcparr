@@ -36,6 +36,7 @@ from scenarios.world import (
     ago,
     album_stuck,
     crowded,
+    download_failed,
     every_state,
     media_disk_full,
     nzbget_for_both,
@@ -187,6 +188,12 @@ FILTERS: tuple[Filter, ...] = (
     Filter("sabnzbd_queue", "download", world=usenet_for_both),
     Filter("sabnzbd_queue", "category", world=usenet_for_both),
     Filter("stack_health", "kind"),
+    Filter(
+        "stack_timeline",
+        "kind",
+        world=lambda world: download_failed(one_warning_one_stopped(world)),
+        arguments={"since": "3d"},
+    ),
     Filter("seerr_requests", "tmdb_id"),
     Filter("seerr_requests", "media_type", holds="type", values=("movie", "tv")),
     Filter(
@@ -264,6 +271,7 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("lidarr_history", "since"): _WINDOW,
     ("radarr_history", "since"): _WINDOW,
     ("sonarr_history", "since"): _WINDOW,
+    ("stack_timeline", "since"): _WINDOW,
     ("sonarr_history", "series_id"): _ONE_VALUE,
     ("tracearr_history", "since"): _WINDOW,
     ("tracearr_history", "until"): _WINDOW,
