@@ -7,9 +7,10 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped
+from kind_harness import FAKE_KEY, TEST_SECRET, call, dumped
 from pydantic import ValidationError
 
+from mcparr import person_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import tautulli as tt
 from mcparr.kinds.tautulli import REQUESTS, TAUTULLI
@@ -203,6 +204,7 @@ def test_the_request_list_is_exactly_these_commands() -> None:
         ("GET", "/api/v2", "get_tautulli_info"),
         ("GET", "/api/v2", "get_activity"),
         ("GET", "/api/v2", "get_history"),
+        ("GET", "/api/v2", "get_users"),
         ("GET", "/api/v2", "get_libraries_table"),
     }
     assert REQUESTS.auth_query == frozenset()
@@ -221,7 +223,17 @@ def test_the_request_list_is_exactly_these_commands() -> None:
         "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
         "&json_data=%7B%7D",
         "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
-        "&user_id=1",
+        "&user=someone",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&include_archived=1",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&guid=plex%3A%2F%2Fmovie%2Fx",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&section_id=1",
+        "cmd=get_users&include_deleted=1",
+        "cmd=get_users&user_id=1",
+        "cmd=get_user&user_id=1",  # one user's record, which holds more
+        "cmd=get_users_table",
         "cmd=get_history&grouping=1&include_activity=0&order_column=date&order_dir=desc&start=0",
         "cmd=get_libraries_table&order_column=section_name&order_dir=asc&start=0&apikey=x",
         "",
@@ -289,8 +301,12 @@ def test_the_kind_is_registered_with_an_api_key() -> None:
         "tautulli_history",
         "tautulli_libraries",
     ]
-    for spec in TAUTULLI.tools:
-        assert len(spec.requests) == 1
+    # The history also reads the users table, to turn a person code into the id it filters by.
+    assert {t.name: t.requests for t in TAUTULLI.tools} == {
+        "tautulli_activity": ("activity",),
+        "tautulli_history": ("history", "users"),
+        "tautulli_libraries": ("libraries",),
+    }
 
 
 # --- tautulli_activity ---------------------------------------------------------------------------
@@ -443,8 +459,21 @@ async def test_history_of_one_media_type() -> None:
         {"limit": -1},  # all rows
         {"limit": 0},
         {"limit": 501},
-        {"user_id": 1},
-        {"search": "x"},
+        {"user_id": 1},  # an id of Tautulli's: only a person code is taken
+        {"user": "someone"},
+        {"person": "133788"},
+        {"person": "pn-short"},
+        {"person": "PN-k3m9x2pq7"},
+        {"rating_key": 0},
+        {"rating_key": "1,2"},
+        {"rating_key": 1_000_000_000},
+        {"parent_rating_key": -1},
+        {"grandparent_rating_key": "x"},
+        {"search": ""},
+        {"search": "   "},
+        {"search": "two\nlines"},
+        {"search": "x" * 101},
+        {"guid": "plex://movie/x"},
     ],
 )
 async def test_history_arguments_are_closed(arguments: dict[str, Any]) -> None:
@@ -458,6 +487,338 @@ async def test_history_bounds_what_it_returns_to_the_limit() -> None:
     )
     assert isinstance(output, tt.History)
     assert (output.returned, output.total) == (1, 1200)
+
+
+# --- tautulli_history: by title and by person (#584) ----------------------------------------------
+
+OWNER_ID = 133788
+OTHER_ID = 8008135
+USERS = [
+    {
+        "row_id": 1,
+        "user_id": str(OWNER_ID),
+        "username": "example-user",
+        "friendly_name": "Example Viewer",
+        "email": "user@example.com",
+        "thumb": "https://plex.tv/users/0000/avatar",
+        "is_active": 1,
+        "is_archived": 0,
+    },
+    {
+        "row_id": 2,
+        "user_id": OTHER_ID,
+        "username": "other-user",
+        "friendly_name": "Other Viewer",
+        "email": "other@example.com",
+        "is_active": 1,
+        "is_archived": 0,
+    },
+]
+
+
+def code_of(user_id: object) -> str:
+    with person_code.deriving(TEST_SECRET):
+        found = person_code.code("plex", user_id)
+    assert found is not None
+    return found
+
+
+def film(n: int, user: int = OWNER_ID, title: str | None = None) -> dict[str, Any]:
+    return {
+        **PLAY,
+        "id": n,
+        "row_id": n,
+        "media_type": "movie",
+        "full_title": title or f"Example Film {n}",
+        "user_id": user,
+        "friendly_name": "Example Viewer" if user == OWNER_ID else "Other Viewer",
+    }
+
+
+def history_answers(rows: list[dict[str, Any]], total: int | None = None) -> dict[str, Any]:
+    """A history that holds ``rows`` and honors start and length, as Tautulli does."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if params["cmd"] == "get_users":
+            return httpx.Response(200, json=envelope(USERS))
+        start, length = int(params["start"]), int(params["length"])
+        body = {
+            "recordsTotal": len(rows),
+            "recordsFiltered": len(rows) if total is None else total,
+            "data": rows[start:][:length],
+        }
+        return httpx.Response(200, json=envelope(body))
+
+    return {"/api/v2": answer}
+
+
+async def test_each_title_filter_is_sent_as_the_key_tautulli_takes() -> None:
+    _, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"rating_key": 4348, "parent_rating_key": "544", "grandparent_rating_key": 351},
+    )
+    [request] = context.sent
+    params = request.url.params
+    assert (params["rating_key"], params["parent_rating_key"]) == ("4348", "544")
+    assert params["grandparent_rating_key"] == "351"
+    assert "search" not in params
+    assert "user_id" not in params
+
+
+async def test_no_filter_sends_none_of_them_and_does_not_read_the_users() -> None:
+    _, context = await call(TAUTULLI, "tautulli_history", history_answers([film(1)]))
+    assert [r.url.params["cmd"] for r in context.sent] == ["get_history"]
+    assert {"rating_key", "search", "user_id"}.isdisjoint(context.sent[0].url.params)
+
+
+async def test_a_person_is_found_in_the_users_table_and_filters_by_the_id() -> None:
+    output, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"person": code_of(OTHER_ID), "media_type": "movie", "rating_key": 4348},
+    )
+    assert isinstance(output, tt.History)
+    users, history = context.sent
+    assert dict(users.url.params) == {"cmd": "get_users"}
+    # Both id forms Tautulli writes (a string, a number) give the code, and the id goes as text.
+    assert history.url.params["user_id"] == str(OTHER_ID)
+    assert history.url.params["media_type"] == "movie"
+    assert history.url.params["rating_key"] == "4348"
+    # What the users table holds beyond the id is never returned.
+    text = dumped(output)
+    for secret in ("example-user", "other-user", "example.com", "avatar", str(OTHER_ID)):
+        assert secret not in text, secret
+
+
+async def test_the_owner_given_as_a_string_id_is_found_too() -> None:
+    _, context = await call(
+        TAUTULLI, "tautulli_history", history_answers([]), {"person": code_of(OWNER_ID)}
+    )
+    assert context.sent[1].url.params["user_id"] == str(OWNER_ID)
+
+
+async def test_a_code_no_user_has_is_an_error_not_an_empty_answer() -> None:
+    unknown = code_of(777)
+    with pytest.raises(ToolError, match="not an answer that they never watched"):
+        await call(TAUTULLI, "tautulli_history", history_answers([]), {"person": unknown})
+
+
+async def test_a_code_is_never_tried_against_the_history_when_no_user_has_it() -> None:
+    sent: list[str] = []
+    answers = history_answers([film(1)])
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params["cmd"])
+        return answers["/api/v2"](request)  # type: ignore[no-any-return]
+
+    with pytest.raises(ToolError):
+        await call(TAUTULLI, "tautulli_history", {"/api/v2": answer}, {"person": code_of(777)})
+    assert sent == ["get_users"]
+
+
+async def test_users_that_cannot_be_read_is_an_error() -> None:
+    answers = by_cmd({"get_users": envelope(None, "error"), "get_history": HISTORY})
+    with pytest.raises(ToolError, match="answered with an error"):
+        await call(TAUTULLI, "tautulli_history", answers, {"person": code_of(OWNER_ID)})
+
+
+async def test_a_users_answer_of_the_wrong_shape_is_an_error() -> None:
+    answers = by_cmd({"get_users": envelope({"x": 1}), "get_history": HISTORY})
+    with pytest.raises(ToolError):
+        await call(TAUTULLI, "tautulli_history", answers, {"person": code_of(OWNER_ID)})
+
+
+async def test_a_search_keeps_the_plays_whose_title_holds_the_text() -> None:
+    rows = [
+        film(1, title="Glass Meridian"),
+        # Tautulli matched this one on the device, not the title: it must not show.
+        {**film(2, title="Other Film"), "player": "Glass Meridian Room"},
+        film(3, title="The glass meridian, extended"),
+    ]
+    output, context = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "  GLASS meridian "}
+    )
+    assert isinstance(output, tt.History)
+    assert context.sent[0].url.params["search"] == "GLASS meridian"
+    assert [p.index for p in output.items] == [0, 2]
+    assert (output.returned, output.other_matches, output.total) == (2, 1, 3)
+    assert output.next_offset is None
+    assert any("matched the search on a user, device or address" in n for n in output.own_notes())
+    assert "Other Film" not in dumped(output)
+
+
+async def test_a_search_cannot_tell_an_address_or_a_device_name() -> None:
+    rows = [{**film(1, title="Some Film"), "ip_address": "192.0.2.50", "player": "Den TV"}]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "192.0.2"}
+    )
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.other_matches) == (0, 1)
+    assert "Some Film" not in dumped(output)
+
+
+async def test_a_search_page_that_shows_nothing_still_reads_on() -> None:
+    rows = [{**film(n, title="Other"), "player": "Glass"} for n in range(1, 6)]
+    rows.append(film(6, title="Glass Meridian"))
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "Glass", "limit": 3}
+    )
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.truncated, output.next_offset) == (0, True, 3)
+    assert "No play matched" not in " ".join(output.own_notes())
+    later, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"search": "Glass", "limit": 3, "offset": 3},
+    )
+    assert isinstance(later, tt.History)
+    assert [p.index for p in later.items] == [5]
+    assert later.next_offset is None
+
+
+async def test_an_empty_answer_says_what_was_searched() -> None:
+    output, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([]),
+        {"rating_key": 4348, "person": code_of(OWNER_ID), "media_type": "movie"},
+    )
+    assert isinstance(output, tt.History)
+    code = code_of(OWNER_ID)
+    assert output.searched == f"all plays: media_type movie, rating_key 4348, person {code}"
+    assert output.returned == 0
+    said = " ".join(output.own_notes())
+    assert "No play matched in Tautulli's whole history" in said
+    assert output.searched in said
+    assert "not what Plex played before Tautulli ran" in said
+    assert "No play matched in Tautulli's whole history" in output.text()
+
+
+async def test_an_empty_answer_of_a_search_names_the_text() -> None:
+    output, _ = await call(TAUTULLI, "tautulli_history", history_answers([]), {"search": "Nope"})
+    assert isinstance(output, tt.History)
+    assert "title holds 'Nope'" in output.searched
+    assert "whole history" in " ".join(output.own_notes())
+
+
+async def test_a_page_past_the_end_does_not_say_the_whole_history_is_empty() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1), film(2)]), {"offset": 5}
+    )
+    assert isinstance(output, tt.History)
+    said = " ".join(output.own_notes())
+    assert "whole history" not in said
+    assert "offset 5" in said
+
+
+async def test_a_full_answer_does_not_claim_an_empty_history() -> None:
+    output, _ = await call(TAUTULLI, "tautulli_history", history_answers([film(1)]))
+    assert isinstance(output, tt.History)
+    assert "No play matched" not in " ".join(output.own_notes())
+    assert output.searched == "all plays, no filter"
+
+
+async def test_a_key_filter_warns_that_a_new_key_hides_earlier_plays() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"grandparent_rating_key": 351}
+    )
+    assert isinstance(output, tt.History)
+    said = " ".join(output.own_notes())
+    assert "new key when it is added again" in said
+    assert "search by the title" in said
+    assert said in output.text() or "new key when it is added again" in output.text()
+
+
+async def test_a_search_alone_does_not_warn_about_keys() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"search": "Example"}
+    )
+    assert isinstance(output, tt.History)
+    assert "new key" not in " ".join(output.own_notes())
+
+
+async def test_a_title_without_a_person_says_archived_users_may_be_left_out() -> None:
+    plain, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"rating_key": 4348}
+    )
+    named, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"rating_key": 4348, "person": code_of(OWNER_ID)},
+    )
+    assert isinstance(plain, tt.History)
+    assert isinstance(named, tt.History)
+    assert "archived" in " ".join(plain.own_notes())
+    assert "archived" not in " ".join(named.own_notes())
+
+
+async def test_filters_together_page_with_offset_limit_and_total() -> None:
+    rows = [film(n) for n in range(7)]
+    first, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID), "rating_key": 4348, "limit": 3},
+    )
+    assert isinstance(first, tt.History)
+    assert (first.total, first.returned, first.truncated, first.next_offset) == (7, 3, True, 3)
+    assert first.resume_offset(tt.HistoryInput(limit=3)) == 3
+    last, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID), "rating_key": 4348, "limit": 3, "offset": 6},
+    )
+    assert isinstance(last, tt.History)
+    assert (last.total, last.returned, last.truncated, last.next_offset) == (7, 1, False, None)
+    assert context.sent[1].url.params["start"] == "6"
+
+
+async def test_a_cut_page_reads_on_from_the_first_play_cut() -> None:
+    rows = [film(n) for n in range(5)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"offset": 10, "limit": 5}
+    )
+    # An offset past the 5 rows gives an empty page; read from 0 for the cut.
+    first, _ = await call(TAUTULLI, "tautulli_history", history_answers(rows), {"limit": 5})
+    assert isinstance(output, tt.History)
+    assert isinstance(first, tt.History)
+    cut = first.first(2)
+    assert (cut.returned, cut.truncated, cut.next_offset) == (2, True, 2)
+    assert cut.resume_offset(tt.HistoryInput(limit=5)) == 2
+
+
+async def test_a_person_and_a_search_together_filter_in_tautulli_and_by_title() -> None:
+    rows = [film(1, title="Glass Meridian"), film(2, title="Other")]
+    output, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID), "search": "meridian"},
+    )
+    assert isinstance(output, tt.History)
+    assert [r.url.params["cmd"] for r in context.sent] == ["get_users", "get_history"]
+    assert context.sent[1].url.params["search"] == "meridian"
+    assert context.sent[1].url.params["user_id"] == str(OWNER_ID)
+    assert output.returned == 1
+
+
+async def test_user_names_of_the_users_table_are_masked_in_titles() -> None:
+    rows = [film(1, title="Example Film for Other Viewer")]
+    output, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID)},
+    )
+    assert isinstance(output, tt.History)
+    assert FAKE_KEY not in dumped(output)
 
 
 @pytest.mark.parametrize("value", [-1, "x", 32503680001, True, 1.5])

@@ -17,7 +17,16 @@ token is as strong.
   exception PRD R1 names.
 - ``get_history``: Tautulli's own database, newest first, ungrouped, without live sessions. The
   media types it takes are a closed list without ``collection`` and ``playlist``, the two with
-  which it would ask Plex for an item's children.
+  which it would ask Plex for an item's children (``rating_key`` with either asks Plex). It is
+  narrowed in SQL by ``rating_key`` (the item played: a movie, an episode, a track),
+  ``parent_rating_key`` (its season or album), ``grandparent_rating_key`` (its show or artist),
+  ``user_id`` and ``search``. ``search`` is a ``LIKE '%text%'`` over the columns user name,
+  address, platform, product, player and title, so MCParr keeps only the plays whose title holds
+  the text: a search must not say which address or device name matches. A history without
+  ``user_id`` leaves out archived users' plays (v2.19.2, ``datafactory.py``).
+- ``get_users``: Tautulli's own users table (``users.py``, no request to Plex or plex.tv), only
+  to find the ``user_id`` whose person code an argument gave. Its names and emails are never
+  returned.
 - ``get_libraries_table``: Tautulli's own database (its last library refresh), never
   ``get_libraries``, which asks Plex for every library's counts.
 
@@ -39,9 +48,9 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Self
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
@@ -50,10 +59,12 @@ from mcparr.kinds.common import (
     InstanceInput,
     Paged,
     PagedInput,
+    PersonCode,
     as_dict,
     as_list,
     choose_instance,
     device_text,
+    fold,
     get_json,
     marked,
     number,
@@ -63,12 +74,21 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.kinds.plex import RatingKey
 from mcparr.kinds.servarr import OffsetInput, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare, fixed
-from mcparr.tools.registry import AppError, ToolContext, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    AppError,
+    BadArguments,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "tautulli"
 MAX_SESSIONS: Final = 100
@@ -92,8 +112,20 @@ REQUESTS: Final = RequestList(
                 "order_column": "date",
                 "order_dir": "desc",
             },
-            free_query=frozenset({"length", "media_type", "start"}),
+            free_query=frozenset(
+                {
+                    "grandparent_rating_key",
+                    "length",
+                    "media_type",
+                    "parent_rating_key",
+                    "rating_key",
+                    "search",
+                    "start",
+                    "user_id",
+                }
+            ),
         ),
+        RequestRule("users", "GET", _API, fixed_query={"cmd": "get_users"}),
         RequestRule(
             "libraries",
             "GET",
@@ -291,9 +323,56 @@ class Media(StrEnum):
     LIVE = "live"
 
 
+_SEARCH_MAX: Final = 100
+_PERSON_FILTER: Final = (
+    "Only this person's plays, by the `person` code of an earlier answer of any app (never an id "
+    "or a name). A code no user in Tautulli's list has is an error, not an empty answer"
+)
+
+
 class HistoryInput(OffsetInput):
-    narrows = ("media_type",)
+    narrows = (
+        "rating_key",
+        "grandparent_rating_key",
+        "parent_rating_key",
+        "search",
+        "person",
+        "media_type",
+    )
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
+    rating_key: RatingKey | None = Field(
+        default=None,
+        description="Only plays of this item (a movie, an episode, a track), by the rating_key "
+        "that plex_item, Seerr and other tools give, as a number or its text. A play stays "
+        "under the key the item had then",
+    )
+    parent_rating_key: RatingKey | None = Field(
+        default=None, description="Only plays of items in this season or album, by its rating_key"
+    )
+    grandparent_rating_key: RatingKey | None = Field(
+        default=None,
+        description="Only plays of items in this show or by this artist, by its rating_key: "
+        "every episode of a show",
+    )
+    search: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=_SEARCH_MAX,
+        json_schema_extra={FREE_TEXT: True},
+        description="Only plays whose title holds this text, in any case. For a title whose "
+        "rating_key you lack or Plex has changed",
+    )
+    person: PersonCode | None = Field(default=None, description=_PERSON_FILTER)
+
+    @field_validator("search")
+    @classmethod
+    def _plain_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        found = value.strip()
+        if not found or any(ord(c) < 32 or ord(c) == 127 for c in found):
+            raise ValueError("search: give some text of a title, without control characters")
+        return found
 
 
 class Play(ToolItem):
@@ -319,15 +398,73 @@ class Play(ToolItem):
         description="True if the play was live TV. False if Tautulli says 0, which it also does "
         "when Plex did not say. None if Tautulli gives neither"
     )
+    # Where the play stands in Tautulli's list: what ``offset`` counts.
+    index: int | None = Field(default=None, exclude=True)
 
 
 class History(Paged):
     items_field = "items"
 
+    searched: str = Field(
+        description="What was asked of Tautulli's history: every play it recorded, narrowed by "
+        "these filters. An empty answer with offset 0 and no next_offset means none of THESE "
+        "plays exists in Tautulli, which is not that nobody watched it"
+    )
+    next_offset: int | None = Field(
+        description="The offset that reads on from the last row read, or null at the end"
+    )
+    other_matches: int = Field(
+        description="With `search`: rows of this page that Tautulli matched on a user, device or "
+        "address and not on the title. They are not shown"
+    )
     items: list[Play]
+    # What the call asked, for the notes: not part of the answer.
+    offset_read: int = Field(default=0, exclude=True)
+    key_filter: bool = Field(default=False, exclude=True)
+    title_filter: bool = Field(default=False, exclude=True)
+    person_filter: bool = Field(default=False, exclude=True)
+
+    def first(self, count: int) -> Self:
+        """Cut to ``count`` plays: reading on starts at the first play cut."""
+        shorter = super().first(count)
+        places = [p.index for p in self.items[count:]]
+        if not places or any(place is None for place in places):
+            return shorter.model_copy(update={"next_offset": None})
+        return shorter.model_copy(update={"next_offset": min(p for p in places if p is not None)})
+
+    def own_notes(self) -> list[str]:
+        said: list[str] = []
+        if self.returned == 0 and self.next_offset is None:
+            if self.offset_read == 0:
+                said.append(
+                    f"No play matched in Tautulli's whole history ({self.searched}). That is what "
+                    "Tautulli recorded: not what Plex played before Tautulli ran or while it "
+                    "kept no history for that user."
+                )
+            else:
+                said.append(
+                    f"No play at or after offset {self.offset_read} matched ({self.searched}). "
+                    "Earlier pages hold the matches."
+                )
+        if self.other_matches:
+            said.append(
+                f"{self.other_matches} rows of this page matched the search on a user, device or "
+                "address and not on the title: not shown. total counts them too."
+            )
+        if self.key_filter:
+            said.append(
+                "A rating_key finds only plays recorded under that key. Plex gives an item a new "
+                "key when it is added again, and earlier plays stay under the old one: if this "
+                "is empty or short, search by the title as well."
+            )
+        if self.title_filter and not self.person_filter:
+            said.append(
+                "Tautulli leaves out plays of users it has archived unless `person` names them."
+            )
+        return said
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} plays"]
+        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} plays ({self.searched})"]
         for p in self.items:
             how = (
                 "live"
@@ -337,10 +474,11 @@ class History(Paged):
             lines.append(
                 f"{p.date or '?'}: {p.user or '?'} played {p.title or '(unknown)'} ({how})"
             )
+        lines.extend(self.own_notes())
         return "\n".join(lines)
 
 
-def _play(item: Mapping[str, Any]) -> Play:
+def _play(item: Mapping[str, Any], index: int | None = None) -> Play:
     media_type = _media_type(item.get("media_type"))
     numbered = media_type in ("episode", "track")
     watched = number(item.get("watched_status"))
@@ -367,6 +505,7 @@ def _play(item: Mapping[str, Any]) -> Play:
         device=device_text(KIND, "play.device", item.get("player"), max_length=100),
         location=word(item.get("location"), max_length=10),
         live=live,
+        index=index,
     )
 
 
@@ -378,22 +517,95 @@ def _table(value: object, instance: str) -> tuple[list[dict[str, Any]], int]:
     return rows, max(total if total is not None else 0, len(rows))
 
 
+async def _person_user_id(context: ToolContext, instance: str, person: str) -> str:
+    """The Tautulli ``user_id`` whose person code is ``person``, from Tautulli's own users table.
+    A code that no user listed has is an error: an empty history would read as "never watched",
+    and a user Tautulli no longer lists (``get_users`` leaves out removed users) may still have
+    plays."""
+    users = [
+        u
+        for u in as_list(_data(await read(context, instance, "users"), instance), KIND, instance)
+        if isinstance(u, dict)
+    ]
+    declare(ValueKind.DISPLAY_NAME, (u.get("friendly_name") for u in users))
+    found = {
+        str(u["user_id"])
+        for u in users
+        if person_code.code("plex", u.get("user_id")) == person and "user_id" in u
+    }
+    if not found:
+        raise BadArguments(
+            f"person: none of the {len(users)} users Tautulli lists has that code. It may be a "
+            "person Tautulli does not list (a removed user), or of another media server: this is "
+            "not an answer that they never watched. Search by title instead, and read the "
+            "display names of the plays"
+        )
+    if len(found) > 1:
+        raise BadArguments("person: more than one Tautulli user has that code")
+    return found.pop()
+
+
+def _searched(arguments: HistoryInput) -> str:
+    given = [
+        f"{name} {value}"
+        for name, value in (
+            ("media_type", arguments.media_type.value if arguments.media_type else None),
+            ("rating_key", arguments.rating_key),
+            ("parent_rating_key", arguments.parent_rating_key),
+            ("grandparent_rating_key", arguments.grandparent_rating_key),
+            ("person", arguments.person),
+        )
+        if value is not None
+    ]
+    if arguments.search is not None:
+        given.append(f"title holds {arguments.search!r}")
+    return "all plays" + (": " + ", ".join(given) if given else ", no filter")
+
+
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
     query: dict[str, str | int] = {"start": arguments.offset, "length": arguments.limit}
     if arguments.media_type is not None:
         query["media_type"] = arguments.media_type.value
+    for name in ("rating_key", "parent_rating_key", "grandparent_rating_key"):
+        if (key := getattr(arguments, name)) is not None:
+            query[name] = str(key)
+    if arguments.search is not None:
+        query["search"] = arguments.search
+    if arguments.person is not None:
+        query["user_id"] = await _person_user_id(context, instance, arguments.person)
     rows, total = _table(
         _data(await read(context, instance, "history", query=query), instance), instance
     )
-    declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in rows[: arguments.limit]))
-    plays = [_play(r) for r in rows[: arguments.limit]]
+    read_rows = rows[: arguments.limit]
+    wanted = None if arguments.search is None else fold(arguments.search)
+    kept = [
+        (arguments.offset + n, r)
+        for n, r in enumerate(read_rows)
+        if wanted is None or wanted in fold(str(r.get("full_title") or ""))
+    ]
+    declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for r in read_rows))
+    plays = [_play(r, n) for n, r in kept]
+    after = arguments.offset + len(read_rows)
     return History(
         instance=instance,
         total=total,
         returned=len(plays),
-        truncated=total > arguments.offset + len(plays),
+        truncated=total > after,
+        searched=_searched(arguments),
+        next_offset=after if total > after and read_rows else None,
+        other_matches=len(read_rows) - len(kept),
         items=plays,
+        offset_read=arguments.offset,
+        key_filter=any(
+            getattr(arguments, n) is not None
+            for n in ("rating_key", "parent_rating_key", "grandparent_rating_key")
+        ),
+        title_filter=any(
+            getattr(arguments, n) is not None
+            for n in ("rating_key", "parent_rating_key", "grandparent_rating_key", "search")
+        ),
+        person_filter=arguments.person is not None,
     )
 
 
@@ -486,9 +698,13 @@ TOOLS: Final = (
         title="Tautulli history",
         description=(
             "Plex play history from Tautulli's database, newest first: when, who (display name), "
-            "what, for how long and how far, and whether it was live TV, optionally of one media "
-            "type (live included). `offset` reads further back: a play that ends meanwhile "
-            "shifts the rest, so one may come twice. "
+            "what, for how long and how far, and whether it was live TV. To ask whether a title "
+            "was watched, do not read it all: give `rating_key` (a movie or episode, from "
+            "plex_item), `grandparent_rating_key` (a whole show) or `parent_rating_key` (a "
+            "season), or `search` for a title you have no key for or whose key Plex changed; add "
+            "`person` (the code of an earlier answer) for one person, and `media_type`. An empty "
+            "answer says what was searched. `offset` reads further back: a play that ends "
+            "meanwhile shifts the rest, so one may come twice. "
             + NOT_SHOWN_AS_PLAYED
             + " "
             + person_code.SENTENCE
@@ -497,7 +713,7 @@ TOOLS: Final = (
         input_model=HistoryInput,
         output_model=History,
         run=history,
-        requests=("history",),
+        requests=("history", "users"),
     ),
     ToolSpec(
         name="tautulli_libraries",
