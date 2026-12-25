@@ -45,6 +45,8 @@ from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
+    CredentialFile,
+    credential_lock,
     new_mcp_token,
     open_credential_file,
     prune_retired,
@@ -63,6 +65,7 @@ from mcparr.outbound.client import ServiceError
 from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
+from mcparr.token_watch import TokenWatch
 from mcparr.tools.registry import ToolContext, ToolError
 from mcparr.web import apps as apps_page
 from mcparr.web import auth, media_containers
@@ -167,6 +170,9 @@ class WebState:
     # Applies what a save wrote to config.yaml in this process, now and not at the next poll
     # (#408): the server's reloader. None where the process has none.
     apply: Callable[[float], Awaitable[bool]] | None = field(default=None, repr=False)
+    # The bearer tokens in force in this process, read again by a route that changes them before
+    # it answers (#464). None where this process has none (a test, a process with no server).
+    tokens: TokenWatch | None = field(default=None, repr=False)
     # A refused login, setup or password check, once a minute each (#12): the throttle is
     # per client, and a client with many addresses could otherwise write a row per attempt.
     refusals: CoalescedLog = field(default_factory=lambda: CoalescedLog(_log, REFUSAL_LOG_SECONDS))
@@ -635,11 +641,31 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     first every stored value either config needs, then config.yaml, then the bindings, and last
     the stored values the new config no longer needs. If config.yaml is not replaced, the
     credential file is put back as it was, so no stored value is left without its instance (#20)."""
+    # One lock for every writer of the credential file, so a token revoked or replaced meanwhile
+    # (the command line, another request) is not put back by a file read before it (#464).
+    try:
+        with credential_lock(state.data_dir):
+            return _apply_locked(state, ws, change)
+    except CredentialError as error:
+        _log.error("the change could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+
+
+def _carrying_token(state: WebState, credentials: CredentialFile) -> CredentialFile:
+    """``credentials`` with the bearer token's hash the file on disk holds now, which a change
+    to instances never makes and must not undo."""
+    current = open_credential_file(state.data_dir, create=False)
+    return dataclasses.replace(credentials, mcp_token_sha256=current.mcp_token_sha256)
+
+
+def _apply_locked(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     # write_config refuses to replace a config.yaml edited since ws read it (#23).
     interim = change.interim.stored != ws.credentials.stored
     try:
         if interim:
-            save_credential_file(state.data_dir, change.interim)
+            save_credential_file(state.data_dir, _carrying_token(state, change.interim))
         raw = inst.write_config(state.data_dir, change.config, ws.raw)
     except (OSError, CredentialError, inst.InstanceError) as error:
         if interim:
@@ -658,7 +684,7 @@ def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
         # values it holds (#148): an expired value leaves the file at any save of an instance (a
         # delete drops only its own).
         if change.credentials != (change.interim if interim else ws.credentials):
-            save_credential_file(state.data_dir, change.credentials)
+            save_credential_file(state.data_dir, _carrying_token(state, change.credentials))
     except (OSError, CredentialError) as error:
         _log.error("the change could not be written: %s", type(error).__name__)
         raise inst.InstanceError(
@@ -681,7 +707,7 @@ def _restore_credentials(state: WebState, ws: inst.Workspace) -> None:
     written. If that fails too, the interim file stays: a reload accepts it, and it holds each
     value the change replaced (R4)."""
     try:
-        save_credential_file(state.data_dir, ws.credentials)
+        save_credential_file(state.data_dir, _carrying_token(state, ws.credentials))
     except (OSError, CredentialError) as error:
         _log.error("the credential file could not be put back: %s", type(error).__name__)
 
@@ -822,12 +848,15 @@ async def _new_token(request: Request, state: WebState) -> Response:
         # Read fresh, so a change written meanwhile by another process (mcparr token, say) is
         # kept (#25).
         try:
-            current = open_credential_file(state.data_dir, create=False)
-        except CredentialError as error:
-            raise inst.InstanceError(409, f"fix the credential file first: {error}") from None
-        token, updated = new_mcp_token(current)
-        try:
-            save_credential_file(state.data_dir, updated)
+            with credential_lock(state.data_dir):
+                try:
+                    current = open_credential_file(state.data_dir, create=False)
+                except CredentialError as error:
+                    raise inst.InstanceError(
+                        409, f"fix the credential file first: {error}"
+                    ) from None
+                token, updated = new_mcp_token(current)
+                save_credential_file(state.data_dir, updated)
         except (OSError, CredentialError) as error:
             _log.error("the bearer token could not be written: %s", type(error).__name__)
             raise inst.InstanceError(
@@ -835,6 +864,9 @@ async def _new_token(request: Request, state: WebState) -> Response:
             ) from None
     except inst.InstanceError as error:
         return _instance_error(error)
+    if state.tokens is not None:
+        # In force in this process before the answer is given.
+        state.tokens.refresh()
     _log.info("a new bearer token was created for the HTTP transport")
     # Shown this once; only its hash is kept.
     return JSONResponse(

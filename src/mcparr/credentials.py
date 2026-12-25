@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import dataclasses
+import fcntl
 import hashlib
 import hmac
 import json
@@ -28,8 +29,9 @@ import re
 import secrets
 import stat
 import tempfile
+import threading
 import time
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -406,12 +408,13 @@ def prune_retired(data_dir: Path, *, now: float, days: int) -> bool:
     """Rewrite the credential file without the old values :func:`without_expired` drops, so a
     value is not kept on disk past its time (#148). Returns True if the file was rewritten.
     Call it where the interface writes the file, never from another thread, or a write is lost."""
-    credentials = read_credential_file(data_dir / CREDENTIAL_FILE)
-    pruned = without_expired(credentials, now=now, days=days)
-    if pruned.retired == credentials.retired:
-        return False
-    save_credential_file(data_dir, pruned)
-    return True
+    with credential_lock(data_dir):
+        credentials = read_credential_file(data_dir / CREDENTIAL_FILE)
+        pruned = without_expired(credentials, now=now, days=days)
+        if pruned.retired == credentials.retired:
+            return False
+        save_credential_file(data_dir, pruned)
+        return True
 
 
 def without_retired(credentials: CredentialFile, name: str) -> CredentialFile:
@@ -448,10 +451,56 @@ def fits(credentials: CredentialFile) -> bool:
     return len(_serialize(_fitted(credentials)[0])) <= _MAX_FILE_BYTES
 
 
+LOCK_FILE: Final = "tokens.lock"
+LOCK_SECONDS: Final = 5.0
+_LOCKS = threading.local()
+
+
+@contextlib.contextmanager
+def credential_lock(data_dir: Path) -> Iterator[None]:
+    """One writer at a time of the credential file and ``tokens.json``, across the processes of
+    this version (the server and the command line). A thread that holds it may take it again.
+    Only this version takes it: 0.6.1 does not, so a 0.6.1 process writing at the same moment can
+    still lose a change (#464)."""
+    held: set[str] | None = getattr(_LOCKS, "held", None)
+    if held is None:
+        held = _LOCKS.held = set()
+    key = str(data_dir)
+    if key in held:
+        yield
+        return
+    fd = os.open(data_dir / LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise CredentialError(
+                        "the credentials are being changed by another process"
+                    ) from None
+                time.sleep(0.02)
+        held.add(key)
+        try:
+            yield
+        finally:
+            held.discard(key)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:
     """Replace the credential file atomically, keeping mode ``0600``. Old values are dropped,
     those held shortest first, if the file would otherwise be too large to read back; a file
     still too large without them is refused, and the one on disk is kept."""
+    with credential_lock(data_dir):
+        _save_credential_file(data_dir, credentials)
+
+
+def _save_credential_file(data_dir: Path, credentials: CredentialFile) -> None:
     path = data_dir / CREDENTIAL_FILE
     credentials, dropped = _fitted(credentials)
     if dropped:

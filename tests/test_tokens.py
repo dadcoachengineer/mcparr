@@ -20,6 +20,7 @@ from mcparr import tokens as tokens_module
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
+    credential_lock,
     is_own_file,
     new_mcp_token,
     open_credential_file,
@@ -36,6 +37,7 @@ from mcparr.tokens import (
     TokenSet,
     UseClock,
     check_name,
+    current_tokens,
     load_tokens,
     make_token,
     rename_token,
@@ -108,10 +110,11 @@ def test_a_name_is_never_held_as_a_credential(tmp_path: Path) -> None:
     start(tmp_path)
     make_token(tmp_path, "laptop")
     runtime = load(tmp_path)
-    assert [t.name for t in runtime.tokens.tokens] == ["laptop"]
+    tokens = current_tokens(tmp_path).tokens
+    assert [t.name for t in tokens] == ["laptop"]
     held = runtime.held_values()
     assert "laptop" not in held
-    assert not set(held) & {t.sha256 for t in runtime.tokens.tokens}
+    assert not set(held) & {t.sha256 for t in tokens}
 
 
 # --- a data directory with no token, and the upgrade ------------------------------------------
@@ -531,12 +534,16 @@ def test_a_last_use_is_due_once_a_minute_for_each_token() -> None:
     assert clock.due("a", 6)  # forgotten: a gone token's id is no longer kept
 
 
-def test_the_last_use_is_kept_and_never_goes_back(tmp_path: Path) -> None:
+def test_the_last_use_is_the_newest_write_and_never_shown_in_the_future(tmp_path: Path) -> None:
     db = Database(tmp_path / "mcparr.db")
     db.touch_token("abc12345", 200.0)
-    db.touch_token("abc12345", 100.0)
     db.touch_token("default", 150.0)
-    assert db.token_last_used() == {"abc12345": 200.0, "default": 150.0}
+    # A clock set back: the next write replaces the time that has not come.
+    db.touch_token("abc12345", 100.0)
+    assert db.token_last_used() == {"abc12345": 100.0, "default": 150.0}
+    db.touch_token("abc12345", 200.0)
+    assert db.token_last_used(now=120.0) == {"abc12345": 120.0, "default": 120.0}
+    db.touch_token("abc12345", 100.0)
     assert db.prune_token_use(["default"]) == 1
     assert db.token_last_used() == {"default": 150.0}
 
@@ -554,3 +561,112 @@ def test_an_older_database_gains_the_table_and_an_older_release_ignores_it(
     with sqlite3.connect(tmp_path / "mcparr.db") as conn:
         version = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
     assert version == ("2",)
+
+
+# --- a file that is not what the writer wrote ------------------------------------------------
+
+
+def write_entries(data_dir: Path, raw: str) -> None:
+    path = data_dir / TOKENS_FILE
+    path.write_text(raw)
+    path.chmod(0o600)
+
+
+def entry(**fields: object) -> dict[str, object]:
+    return {"id": "abcd1234", "name": "laptop", "sha256": "a" * 64, **fields}
+
+
+@pytest.mark.parametrize(
+    "expires",
+    ["1" + "0" * 400, "NaN", "Infinity", "-Infinity", "true", '"soon"'],
+)
+def test_an_expiry_that_is_not_a_time_is_refused_and_never_a_traceback_or_no_expiry(
+    tmp_path: Path, expires: str
+) -> None:
+    start(tmp_path)
+    raw = json.dumps({"version": 1, "tokens": [entry()]}).replace(
+        "}]", f', "expires": {expires}}}]'
+    )
+    write_entries(tmp_path, raw)
+    with pytest.raises(TokenError, match="token file has an invalid time"):
+        loaded(tmp_path)
+
+
+def test_two_entries_with_one_hash_are_refused(tmp_path: Path) -> None:
+    start(tmp_path)
+    two = [entry(), entry(id="efgh5678", name="phone")]
+    write_entries(tmp_path, json.dumps({"version": 1, "tokens": two}))
+    with pytest.raises(TokenError, match="one token under two names"):
+        loaded(tmp_path)
+
+
+def test_a_named_token_with_the_hash_of_default_is_refused(tmp_path: Path) -> None:
+    start(tmp_path)
+    with_default(tmp_path)
+    stored = open_credential_file(tmp_path, create=False).mcp_token_sha256
+    write_entries(tmp_path, json.dumps({"version": 1, "tokens": [entry(sha256=stored)]}))
+    with pytest.raises(TokenError, match="one token under two names"):
+        loaded(tmp_path)
+
+
+def test_a_symlinked_token_file_is_refused_and_never_written_through(tmp_path: Path) -> None:
+    start(tmp_path)
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps({"version": 1, "tokens": []}))
+    target.chmod(0o600)
+    (tmp_path / TOKENS_FILE).symlink_to(target)
+    with pytest.raises(TokenError, match="not a regular file"):
+        loaded(tmp_path)
+    before = target.read_bytes()
+    with pytest.raises(TokenError, match="not a regular file"):
+        make_token(tmp_path, "laptop")
+    assert target.read_bytes() == before
+    assert (tmp_path / TOKENS_FILE).is_symlink()
+
+
+def test_the_credential_lock_is_one_lock_for_all_writers_and_a_thread_may_take_it_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr import credentials as credentials_module
+
+    start(tmp_path)
+    with credential_lock(tmp_path), credential_lock(tmp_path):
+        # Taken by a writer in this process, it is refused to another one, for a short wait.
+        refused: list[Exception] = []
+
+        def other() -> None:
+            try:
+                with credential_lock(tmp_path):
+                    pass
+            except CredentialError as error:
+                refused.append(error)
+
+        monkeypatch.setattr(credentials_module, "LOCK_SECONDS", 0.1)
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+    assert len(refused) == 1
+    assert "being changed by another process" in str(refused[0])
+    with credential_lock(tmp_path):
+        pass
+
+
+def test_a_save_of_the_credential_file_and_a_revoke_of_default_wait_for_each_other(
+    tmp_path: Path,
+) -> None:
+    start(tmp_path)
+    with_default(tmp_path)
+    done: list[str] = []
+    with credential_lock(tmp_path):
+
+        def revoke() -> None:
+            revoke_token(tmp_path, "default")
+            done.append("x")
+
+        thread = threading.Thread(target=revoke)
+        thread.start()
+        thread.join(0.2)
+        assert done == []
+    thread.join(5)
+    assert done == ["x"]
+    assert open_credential_file(tmp_path, create=False).mcp_token_sha256 is None

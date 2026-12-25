@@ -762,19 +762,29 @@ class Database:
             return True
 
     def touch_token(self, token_id: str, when: float) -> None:
-        """Record a use of a bearer token; a time never goes back."""
+        """Record a use of a bearer token."""
+        self.touch_tokens({token_id: when})
+
+    def touch_tokens(self, uses: Mapping[str, float]) -> None:
+        """Record the use of several bearer tokens in one write. The newest write wins, also if
+        its time is earlier than the stored one: a clock set back would otherwise leave a time in
+        the future for good."""
         with self._connect() as conn:
-            conn.execute(
+            conn.executemany(
                 "INSERT INTO token_use (token_id, last_used) VALUES (?, ?)"
-                " ON CONFLICT (token_id) DO UPDATE SET"
-                " last_used = MAX(last_used, excluded.last_used)",
-                (token_id, when),
+                " ON CONFLICT (token_id) DO UPDATE SET last_used = excluded.last_used",
+                list(uses.items()),
             )
 
-    def token_last_used(self) -> dict[str, float]:
+    def token_last_used(self, now: float | None = None) -> dict[str, float]:
+        """When each token was last used. With ``now``, a time after it (written before the clock
+        was set back) is shown as ``now``, never as a time that has not come."""
         with self._connect() as conn:
             rows = conn.execute("SELECT token_id, last_used FROM token_use").fetchall()
-        return {str(token_id): float(last) for token_id, last in rows}
+        return {
+            str(token_id): float(last) if now is None else min(float(last), now)
+            for token_id, last in rows
+        }
 
     def prune_token_use(self, keep: Collection[str]) -> int:
         """Forget the use of tokens that are no longer on the list; returns how many rows went."""
