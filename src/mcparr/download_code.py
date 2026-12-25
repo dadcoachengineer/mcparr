@@ -88,12 +88,30 @@ _LABEL: Final = b"\x00mcparr download code v1"
 _KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar("download_key", default=None)
 
 
+def derive_key(secret: bytes, label: bytes) -> bytes:
+    """The key for one kind of code, derived from the installation's ``secret`` under ``label``.
+    A code kind with a label of its own cannot be made from another's key (``person_code`` uses
+    this too)."""
+    return hmac.new(secret, label, hashlib.sha256).digest()
+
+
+def letters(key: bytes, message: bytes) -> str:
+    """:data:`LENGTH` letters and digits of :data:`ALPHABET` from an HMAC-SHA256 of ``message``
+    under ``key``: the core of every code."""
+    digest = hmac.new(key, message, hashlib.sha256).digest()
+    number = int.from_bytes(digest[:16], "big")
+    out: list[str] = []
+    for _ in range(LENGTH):
+        number, index = divmod(number, len(ALPHABET))
+        out.append(ALPHABET[index])
+    return "".join(out)
+
+
 @contextlib.contextmanager
 def deriving(secret: bytes) -> Iterator[None]:
     """Within this block :func:`code` derives codes from ``secret``. Only a key made of it is kept,
     and only until the block ends."""
-    key = hmac.new(secret, _LABEL, hashlib.sha256).digest()
-    token = _KEY.set(key)
+    token = _KEY.set(derive_key(secret, _LABEL))
     try:
         yield
     finally:
@@ -112,13 +130,7 @@ def code(identifier: object) -> str | None:
     normal = identifier.strip().casefold()
     if len(normal) < MIN_ID:
         return None
-    digest = hmac.new(key, normal.encode("utf-8"), hashlib.sha256).digest()
-    number = int.from_bytes(digest[:16], "big")
-    letters: list[str] = []
-    for _ in range(LENGTH):
-        number, index = divmod(number, len(ALPHABET))
-        letters.append(ALPHABET[index])
-    return PREFIX + "".join(letters)
+    return PREFIX + letters(key, normal.encode("utf-8"))
 
 
 def hide(text: object, identifier: object) -> object:

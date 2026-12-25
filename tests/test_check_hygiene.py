@@ -3,6 +3,7 @@
 Flagged values are built from fragments, so this file does not trip the check it tests.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -88,6 +89,19 @@ def test_finding_reports_location_not_value() -> None:
     findings = scan_text(f"a\nb {address}\n", "docs/x.md")
     assert [str(f) for f in findings] == ["docs/x.md:2: non-public IPv4 address"]
     assert address not in str(findings[0])
+
+
+@pytest.fixture(autouse=True)
+def _git_without_the_machines_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Git, here and in the script's own ``git ls-files``, reads no settings of the person or the
+    machine: a global ignore file, say, would change what is listed."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg")))
 
 
 def _git_repo(tmp_path: Path) -> Path:

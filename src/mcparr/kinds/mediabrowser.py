@@ -48,6 +48,7 @@ from typing import Any, Final, Self
 import anyio
 from pydantic import Field, PrivateAttr, create_model
 
+from mcparr import person_code
 from mcparr.kinds.base import HeaderFunction, Probe, ProbeFunction, clean_version
 from mcparr.kinds.common import (
     NO_PLAY_DATA,
@@ -58,7 +59,6 @@ from mcparr.kinds.common import (
     TitleIds,
     as_app_dict,
     as_dict,
-    as_list,
     choose_instance,
     device_text,
     flag,
@@ -67,6 +67,7 @@ from mcparr.kinds.common import (
     ids_from_provider,
     number,
     plain_word,
+    read_rows,
     text,
     when,
     whole,
@@ -291,11 +292,17 @@ def request_rules(d: Dialect) -> tuple[RequestRule, ...]:
 # --- reading answers -----------------------------------------------------------------------------
 
 
+_ROW_KEYS: Final = ("Id", "Name", "ItemId", "Type", "Date", "UserName", "Client")
+"""Keys of which every row the app lists has at least one: an item, session, user or task has
+``Id`` and ``Name``, a library (virtual folder) ``Name`` and ``ItemId``, an activity entry ``Id``,
+``Name``, ``Type`` and ``Date``, a session also ``UserName`` and ``Client``."""
+
+
 def _rows(value: object, kind: str, instance: str) -> list[dict[str, Any]]:
     """The objects of a list the app answers as a bare array (Jellyfin's libraries, users and
     sessions) or as ``{"Items": [...]}`` (Emby's, and every ``/Items`` answer)."""
     found = value.get("Items") if isinstance(value, dict) else value
-    return [i for i in as_list(found, kind, instance) if isinstance(i, dict)]
+    return read_rows(found, kind, instance, *_ROW_KEYS)
 
 
 def _total(value: object, shown: int) -> int:
@@ -468,7 +475,7 @@ class Libraries(MediaOutput):
     more_libraries: bool
 
     def text(self) -> str:
-        lines = [f"{self._service} {self.instance}: {len(self.libraries)} libraries"]
+        lines = [f"{self._service} {self.instance}: {len(self.whole().libraries)} libraries"]
         lines.extend(
             f"{lib.library_id or '?'}: {lib.title or '?'} ({lib.type or '?'})"
             for lib in self.libraries
@@ -548,6 +555,7 @@ def _checked_types(
 
 
 class RecentInput(PagedInput):
+    narrows = ("library_id",)
     library_id: str | None = None
 
 
@@ -1045,6 +1053,7 @@ async def collection(
 
 class Session(ToolItem):
     user: str | None = Field(description="The user's name on the server")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     item: Item
     state: str | None = Field(description="playing or paused")
     progress_percent: float | None
@@ -1138,6 +1147,7 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
     )
     return Session(
         user=text(d.kind, "session.user", entry.get("UserName"), max_length=100),
+        person=person_code.code(d.kind, entry.get("UserId")),
         item=_item(d, playing),
         state=None if paused is None else "paused" if paused else "playing",
         progress_percent=(
@@ -1178,6 +1188,7 @@ async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -
 
 
 class HistoryInput(InstanceInput):
+    pages_by = "offset"
     item_id: str | None = Field(default=None, max_length=40, description="Only this item's stops")
     limit: int = Field(default=25, ge=1, le=MAX_HISTORY, description="Most plays (1 to 100)")
     offset: int = Field(
@@ -1193,8 +1204,10 @@ class HistoryInput(InstanceInput):
 class Play(ToolItem):
     date: str | None = Field(description="When the play stopped (UTC)")
     user: str | None = Field(description="The user's name on the server")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     media_type: str | None = Field(description="video or audio, where the log says")
     item: Item | None = Field(description="What was played; null if the log does not name it")
+    index: int | None = Field(default=None, exclude=True)
 
 
 class History(MediaPage):
@@ -1215,6 +1228,19 @@ class History(MediaPage):
         "users by name (a user the server no longer has is not counted)"
     )
     items: list[Play]
+
+    def first(self, count: int) -> Self:
+        """Cut to ``count`` plays: the log is read on from the oldest entry left out, which is
+        the oldest of those cut and of those left out before (a play read twice is better than
+        one never read). A play that does not know its place gives no place to read on from."""
+        places = [p.index for p in self.items[count:]]
+        shorter = super().first(count)
+        if any(place is None for place in places):
+            return shorter.model_copy(update={"next_offset": None})
+        known = [place for place in places if place is not None]
+        if self.next_offset is not None:
+            known.append(self.next_offset)
+        return shorter.model_copy(update={"next_offset": min(known)})
 
     def text(self) -> str:
         lines = [f"{self._service} {self.instance}: {self.returned} of {self.total} stops"]
@@ -1287,12 +1313,15 @@ def _is_number(user: str) -> bool:
 
 async def _names(
     d: Dialect, client: ServiceClient, instance: str, users: Sequence[str]
-) -> tuple[dict[str, str], set[str]]:
+) -> tuple[dict[str, str], set[str], dict[str, str]]:
     """The names of the users the log names, never a user's other fields. A user the log names
     with a whole number is read by that number (at most :data:`MAX_USERS` of them, and one the
     server no longer has has no name); any other id is looked up in the one list of users. The
-    second value is the users that were not read because of the cap."""
+    second value is the users that were not read because of the cap. The third is the account id
+    (the user's ``Id``) of each user that was read by its number, for the person's code: a log
+    that names a user by a number (Emby's) has the GUID only in that read."""
     names: dict[str, str] = {}
+    accounts: dict[str, str] = {}
     unread: set[str] = set()
     distinct = list(dict.fromkeys(users))
     if d.user_path is not None:
@@ -1309,13 +1338,15 @@ async def _names(
                 raise
             if isinstance(answer.get("Name"), str):
                 names[user] = answer["Name"]
+            if isinstance(answer.get("Id"), str):
+                accounts[user] = answer["Id"]
     others = [u for u in distinct if not (d.user_path is not None and _is_number(u))]
     if others and d.users_path is not None:
         for entry in _rows(await get_json(client, "users"), d.kind, instance):
             key, name = entry.get("Id"), entry.get("Name")
             if isinstance(key, str) and isinstance(name, str):
                 names[key.replace("-", "").lower()] = name
-    return names, unread
+    return names, unread, accounts
 
 
 async def _played(
@@ -1388,10 +1419,10 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
         # read. A stop read but not shown is read again by the next call, never skipped.
         left_out = [s.index for s in stops[arguments.limit :]]
         resume = min(left_out) if left_out else received
-        names, unread = (
+        names, unread, accounts = (
             await _names(d, client, instance, [s.user for s in shown if s.user])
             if shown
-            else ({}, set())
+            else ({}, set(), {})
         )
         ids = list(dict.fromkeys(s.item for s in shown if s.item is not None))
         items = await _played(d, client, instance, ids) if ids else {}
@@ -1402,8 +1433,10 @@ async def history(d: Dialect, context: ToolContext, arguments: HistoryInput) -> 
         Play(
             date=s.date,
             user=text(d.kind, "play.user", names.get(s.user or ""), max_length=100),
+            person=person_code.code(d.kind, accounts.get(s.user or "", s.user)),
             media_type=word(s.media_type, max_length=10),
             item=_item(d, items[s.item]) if s.item in items else None,
+            index=s.index,
         )
         for s in shown
     ]
@@ -1617,7 +1650,8 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "paused or playing, progress, how it is played (direct or transcoded), the app, "
                 "and whether it is live TV, with a count of live sessions. A live session has "
                 "no progress. No addresses or user ids; a device's name is hidden unless Masking "
-                "shows it. For the live TV side, pair it with threadfin_status.",
+                "shows it. For the live TV side, pair it with threadfin_status. "
+                + person_code.SENTENCE,
             ),
             service=kind,
             input_model=InstanceInput,
@@ -1638,7 +1672,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "next_offset to read further back. With item_id it keeps one item's stops only. "
                 "The log's own sentences, which name the device, are never read. "
                 f"{NOT_SHOWN_AS_PLAYED} {kind}_item says whether any "
-                "user has an item marked as played.",
+                f"user has an item marked as played. {person_code.SENTENCE}",
             ),
             service=kind,
             input_model=history_input,

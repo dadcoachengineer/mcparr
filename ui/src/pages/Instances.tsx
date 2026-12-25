@@ -34,6 +34,7 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 import { AppIcon } from "../components/AppIcon";
+import { NameChoices } from "../components/NameChoices";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
 import {
@@ -200,7 +201,10 @@ export function InstancesPage(): ReactNode {
       instances
         .filter((instance) => matches(instance, find))
         .sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }),
+          (a.label ?? a.name).localeCompare(b.label ?? b.name, undefined, {
+            numeric: true,
+            sensitivity: "base",
+          }),
         ),
     [instances, find],
   );
@@ -283,8 +287,12 @@ export function InstancesPage(): ReactNode {
               <span className="instance-head">
                 <AppIcon name={kind?.icon} />
                 <span className="instance-text">
-                  <span className="instance-name">{instance.name}</span>
-                  {says(instance) && <span className="instance-kind">{instance.app}</span>}
+                  <span className="instance-name">{instance.label ?? instance.name}</span>
+                  {instance.label ? (
+                    <span className="instance-kind">{`${instance.app} · ${instance.name}`}</span>
+                  ) : (
+                    says(instance) && <span className="instance-kind">{instance.app}</span>
+                  )}
                   <span className="instance-url">
                     {instance.url !== null ? instance.url : "Reads files, no address"}
                   </span>
@@ -337,6 +345,19 @@ export function InstancesPage(): ReactNode {
   );
 }
 
+// An id to offer for a friendly name (`Radarr UHD` gives `radarr-uhd`): letters and digits, in
+// small letters, with hyphens between. The server decides what is allowed; this only offers.
+function idFrom(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[^\x00-\x7f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+}
+
 // A search box from this many instances on.
 const SEARCH_FROM = 12;
 
@@ -347,7 +368,7 @@ function says(instance: Instance): boolean {
 
 function matches(instance: Instance, filter: string): boolean {
   const wanted = searchable(filter);
-  return [instance.name, instance.app, instance.kind, instance.url ?? ""].some((text) =>
+  return [instance.name, instance.label ?? "", instance.app, instance.kind, instance.url ?? ""].some((text) =>
     searchable(text).includes(wanted),
   );
 }
@@ -466,6 +487,10 @@ function InstanceEditor({
 }: EditorProps): ReactNode {
   const fields = useMemo(() => fieldsOf(kind.options), [kind.options]);
   const [name, setName] = useState(instance?.name ?? "");
+  // What its operator calls it (#468). For a new instance the name below follows it until the name
+  // is typed in, and can be changed after.
+  const [friendly, setFriendly] = useState(instance?.friendly_name ?? "");
+  const [nameTyped, setNameTyped] = useState(instance !== null);
   const [url, setUrl] = useState(instance?.url ?? "");
   const [enabled, setEnabled] = useState(instance?.enabled ?? true);
   const [sources, setSources] = useState<Record<string, SourceForm>>(() =>
@@ -484,6 +509,10 @@ function InstanceEditor({
   // The server's refusal of the name, and the allowed name it offers in its place.
   const [nameProblem, setNameProblem] = useState<{ message: string; suggestion: string | null } | null>(null);
   const nameHint = useId();
+  const friendlyHint = useId();
+  const [friendlyTouched, setFriendlyTouched] = useState(false);
+  const friendlyError = useId();
+  const [friendlyProblem, setFriendlyProblem] = useState<string | null>(null);
   const nameError = useId();
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -502,6 +531,7 @@ function InstanceEditor({
     const built: InstanceDraft = {
       kind: kind.name,
       name: name.trim(),
+      friendly_name: friendly.trim(),
       enabled,
       credential,
       options: optionValues(fields, values, instance?.options ?? {}, touched),
@@ -518,6 +548,8 @@ function InstanceEditor({
     } catch (caught) {
       if (caught instanceof ApiError && caught.field === "name") {
         setNameProblem({ message: caught.message, suggestion: caught.suggestion });
+      } else if (caught instanceof ApiError && caught.field === "friendly_name") {
+        setFriendlyProblem(caught.message);
       } else if (caught instanceof FieldError) {
         setError(caught.message);
       } else if (caught instanceof ApiError && caught.status === 409) {
@@ -644,29 +676,64 @@ function InstanceEditor({
 
   return (
     <Modal
-      title={original === null ? `Add ${kind.title}` : `Edit ${original}`}
+      title={original === null ? `Add ${kind.title}` : `Edit ${instance?.label ?? original}`}
       onClose={onClose}
       footer={footer}
       guardEdits
     >
       <form id="instance-form" className="form" onSubmit={save}>
         <label>
-          Name
+          Friendly name
+          <input
+            name="friendly_name"
+            value={friendly}
+            onChange={(event) => {
+              setFriendly(event.target.value);
+              setFriendlyTouched(true);
+              setFriendlyProblem(null);
+              if (!nameTyped) {
+                setName(idFrom(event.target.value));
+                setNameProblem(null);
+              }
+            }}
+            maxLength={200}
+            autoFocus
+            aria-invalid={friendlyProblem !== null}
+            aria-describedby={friendlyProblem !== null ? `${friendlyError} ${friendlyHint}` : friendlyHint}
+          />
+        </label>
+        <p className="hint field-note" id={friendlyHint}>
+          Optional. Shown first, with the id below small beside it. Any letters, spaces and common
+          signs, up to 60 characters.
+        </p>
+        {instance?.friendly_name_hidden === true && !friendlyTouched && (
+          <p className="warn-line" role="status">
+            The saved friendly name contains a stored password or key, so pages show it hidden.
+            Type another name, or leave this empty to have none.
+          </p>
+        )}
+        {friendlyProblem !== null && (
+          <p className="field-error" id={friendlyError} role="alert">
+            {friendlyProblem}
+          </p>
+        )}
+        <label>
+          Id
           <input
             name="name"
             value={name}
             onChange={(event) => {
               setName(event.target.value);
+              setNameTyped(true);
               setNameProblem(null);
             }}
             required
-            autoFocus
             aria-invalid={nameProblem !== null}
             aria-describedby={nameProblem !== null ? `${nameError} ${nameHint}` : nameHint}
           />
         </label>
         <p className="hint field-note" id={nameHint}>
-          {nameRule()}
+          What an assistant uses to name this instance. {nameRule()}
         </p>
         {nameProblem !== null && (
           <p className="field-error" id={nameError} role="alert">
@@ -813,6 +880,15 @@ function InstanceEditor({
                 key={field.name}
                 field={field}
                 value={values[field.name] ?? ""}
+                names={
+                  kind.choices?.includes(field.name) === true
+                    ? {
+                        instance: original,
+                        advanced,
+                        addressChanged: original !== null && url.trim() !== (instance?.url ?? ""),
+                      }
+                    : undefined
+                }
                 onChange={(value) => {
                   setTouched((current) => new Set(current).add(field.name));
                   setValues((current) => ({ ...current, [field.name]: value }));
@@ -870,6 +946,9 @@ interface OptionProps {
   field: Field;
   value: FieldValue;
   onChange: (value: FieldValue) => void;
+  // Set where the option is a list of names the app can list (#503): the saved instance to read
+  // them from (null for a new one), and whether the advanced setting is on.
+  names?: { instance: string | null; advanced: boolean; addressChanged: boolean } | undefined;
 }
 
 // A credential part in Basic mode: one field for a value MCParr stores. A part that comes from an
@@ -921,10 +1000,27 @@ function BasicPart({
   );
 }
 
-function OptionField({ field, value, onChange }: OptionProps): ReactNode {
+function OptionField({ field, value, onChange, names }: OptionProps): ReactNode {
   const label = `${field.label}${field.required ? "" : " (optional)"}`;
   const hint =
     field.description === null ? null : <span className="hint">{field.description}</span>;
+  if (names !== undefined && field.type === "json") {
+    return (
+      <NameChoices
+        label={field.label}
+        noun="container"
+        nouns="containers"
+        intro="All containers on this Docker host are listed below, not only media services. Check only the ones whose logs MCParr may read. A log can hold more than you expect."
+        introTyped="Type the name of each container whose logs MCParr may read. A log can hold more than you expect."
+        option={field.name}
+        instance={names.instance}
+        value={value}
+        onChange={onChange}
+        advanced={names.advanced}
+        addressChanged={names.addressChanged}
+      />
+    );
+  }
   const unset =
     field.required && !field.nullable
       ? null

@@ -50,6 +50,7 @@ from typing import Annotated, Any, Final, Literal
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
+from mcparr import person_code
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind, clean_version
 from mcparr.kinds.common import (
@@ -293,7 +294,7 @@ class Libraries(ToolOutput):
     more_libraries: bool
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.libraries)} libraries"]
+        lines = [f"{KIND} {self.instance}: {len(self.whole().libraries)} libraries"]
         lines.extend(
             f"{lib.section_id}: {lib.title or '?'} ({lib.type or '?'}, {lib.agent or '?'})"
             for lib in self.libraries
@@ -398,6 +399,7 @@ async def find_titles(
 
 
 class RecentInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int | None = Field(
         default=None, ge=1, le=999_999, description="Only this library (from plex_libraries)"
     )
@@ -574,6 +576,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
 
 
 class CollectionsInput(PagedInput):
+    narrows = ("section_id",)
     section_id: int = Field(ge=1, le=999_999, description="The library (from plex_libraries)")
 
 
@@ -714,6 +717,7 @@ async def collection(context: ToolContext, arguments: CollectionInput) -> Collec
 
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name")
+    person: str | None = Field(description=person_code.DESCRIPTION)
     item: Item
     state: str | None = Field(description="playing, paused or buffering")
     progress_percent: float | None
@@ -765,6 +769,7 @@ def _session(meta: Mapping[str, Any]) -> Session:
     live = marked(meta.get("live"))
     return Session(
         user=text(KIND, "session.user", _one(meta.get("User")).get("title"), max_length=100),
+        person=person_code.code("plex", _one(meta.get("User")).get("id")),
         item=_item(meta),
         state=word(player.get("state"), max_length=20),
         # A live stream has no place in a file: its offset and duration say nothing.
@@ -851,7 +856,11 @@ TOOLS: Final = (
             "state and progress, whether it is transcoded, the app, lan or wan, and whether it is "
             "live TV (null if Plex does not say), with a count of live sessions. No addresses "
             "or user ids; a device's name is hidden unless Masking shows it. Needs the server "
-            "owner's token. For the live TV side, pair it with threadfin_status."
+            "owner's token. For the live TV side, pair it with threadfin_status. "
+            + person_code.SENTENCE
+            + " The server's owner has none here (Plex calls "
+            "the owner 1): the owner's requests in Seerr match Tautulli's and Tracearr's plays by "
+            "code, not this tool's sessions."
         ),
         service=KIND,
         input_model=InstanceInput,

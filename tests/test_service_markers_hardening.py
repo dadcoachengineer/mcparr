@@ -19,7 +19,7 @@ import pytest
 
 from mcparr.safety import marker_guard, markers
 from mcparr.safety.masker import Category, Literal
-from mcparr.service import MAX_RESULT_BYTES, NUMBERING_HEALTH_KEY
+from mcparr.service import KINDS_LINE_ROOM, MAX_RESULT_BYTES, NUMBERING_HEALTH_KEY
 
 pytestmark = pytest.mark.anyio
 
@@ -33,6 +33,12 @@ def wire(result: types.CallToolResult) -> int:
     return len(json.dumps(structured_of(result)))
 
 
+def answer(result: types.CallToolResult) -> int:
+    """What the client is given, in characters: the larger of the structured content and the text
+    block (which lists each item in its short form and then holds the content again)."""
+    return max(wire(result), len(ms.text_of(result)))
+
+
 # --- the size limit is measured on the form the client gets ------------------------------------
 
 
@@ -43,13 +49,14 @@ async def test_a_list_that_fits_numbered_is_not_cut_because_its_sentinels_are_lo
     address each, is 4,900 x 50 bytes numbered and 4,900 x 57 as the first stage writes it."""
     service = ms.make(tmp_path)
     one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
-    each = len(json.dumps(structured_of(one)["items"][0])) + 2  # the item and ", "
-    fits = (MAX_RESULT_BYTES - 200) // each
+    two = await ms.call(service, ms.Case(texts=["192.0.2.1"] * 2))
+    each = answer(two) - answer(one)  # the item in the text, in the content, and the separators
+    fits = (MAX_RESULT_BYTES - KINDS_LINE_ROOM - 200) // each
     case = ms.Case(texts=["192.0.2.1"] * fits)
     http = await ms.call(service, case, http=True)
     stdio = await ms.call(service, case, http=False)
-    assert wire(http) <= MAX_RESULT_BYTES
-    assert wire(stdio) <= MAX_RESULT_BYTES
+    assert answer(http) <= MAX_RESULT_BYTES
+    assert answer(stdio) <= MAX_RESULT_BYTES
     # The sentinel form of that result is over the limit, and neither client has it cut.
     assert structured_of(http)["truncated"] is False
     assert structured_of(stdio)["truncated"] is False
@@ -61,14 +68,15 @@ async def test_a_list_that_does_not_fit_is_cut_to_the_most_items_that_do_as_the_
 ) -> None:
     service = ms.make(tmp_path)
     one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
-    each = len(json.dumps(structured_of(one)["items"][0])) + 2
+    two = await ms.call(service, ms.Case(texts=["192.0.2.1"] * 2))
+    each = answer(two) - answer(one)
     count = MAX_RESULT_BYTES // each + 50
     http = await ms.call(service, ms.Case(texts=["192.0.2.1"] * count), http=True)
     out = structured_of(http)
     assert out["truncated"] is True
-    assert wire(http) <= MAX_RESULT_BYTES
-    # One item more would not have fitted.
-    assert wire(http) + each > MAX_RESULT_BYTES
+    assert answer(http) + KINDS_LINE_ROOM <= MAX_RESULT_BYTES
+    # One item more would not have fitted (the note's own digits may be one character shorter).
+    assert answer(http) + KINDS_LINE_ROOM + each + 10 > MAX_RESULT_BYTES
 
 
 async def test_a_new_value_is_measured_with_the_number_it_will_get(tmp_path: Path) -> None:
@@ -80,16 +88,18 @@ async def test_a_new_value_is_measured_with_the_number_it_will_get(tmp_path: Pat
     probe = ms.make(tmp_path / "a")
     probe.markers._counters._values["IP"] = 8
     first = await ms.call(probe, ms.Case(texts=["192.0.2.1", "192.0.2.2"]))
-    each = len(json.dumps(structured_of(first)["items"][1])) + 2  # [REDACTED-IP-10]
+    third = await ms.call(probe, ms.Case(texts=["192.0.2.1", "192.0.2.2", "192.0.2.2"]))
+    each = answer(third) - answer(first)  # [REDACTED-IP-10]
     service = ms.make(tmp_path / "b")
     service.markers._counters._values["IP"] = 8
-    count = (MAX_RESULT_BYTES - 120) // each + 50
+    count = (MAX_RESULT_BYTES - KINDS_LINE_ROOM - 120) // each + 50
     result = await ms.call(service, ms.Case(texts=["192.0.2.1"] + ["192.0.2.2"] * count))
     out = structured_of(result)
     assert out["truncated"] is True
     assert out["items"][0].count("[REDACTED-IP-9]") == 1
     assert out["items"][-1].count("[REDACTED-IP-10]") == 1
-    assert wire(result) <= MAX_RESULT_BYTES < wire(result) + each
+    assert answer(result) + KINDS_LINE_ROOM <= MAX_RESULT_BYTES
+    assert answer(result) + KINDS_LINE_ROOM + each + 10 > MAX_RESULT_BYTES
 
 
 async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never_over_the_limit(
@@ -101,8 +111,9 @@ async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never
     service = ms.make(tmp_path)
     service.markers._counters._values["IP"] = 3
     one = await ms.call(service, ms.Case(texts=["192.0.2.1"]))
-    each = len(json.dumps(structured_of(one)["items"][0])) + 2
-    fits = (MAX_RESULT_BYTES - 400) // each
+    two = await ms.call(service, ms.Case(texts=["192.0.2.1"] * 2))
+    each = answer(two) - answer(one)
+    fits = (MAX_RESULT_BYTES - KINDS_LINE_ROOM - 400) // each
     tree = markers.Finisher.tree
 
     def measured(self: markers.Finisher, value: Any) -> Any:
@@ -119,7 +130,7 @@ async def test_a_number_that_is_wider_than_the_table_gave_when_measured_is_never
     monkeypatch.setattr(markers.Finisher, "tree", measured)
     result = await ms.call(other, ms.Case(texts=["192.0.2.2"] * fits))
     assert not result.is_error
-    assert wire(result) <= MAX_RESULT_BYTES
+    assert answer(result) <= MAX_RESULT_BYTES
     assert structured_of(result)["returned"] == fits  # not cut: it fitted as it was measured
     assert markers.SENTINEL.search(json.dumps(structured_of(result)) + ms.text_of(result)) is None
 

@@ -199,6 +199,8 @@ export type StateName =
 
 export interface StateRow {
   instance: string;
+  // The friendly name as a page shows it (#468), or null.
+  label?: string | null;
   kind: string;
   app: string;
   // A neutral icon's name from the server's one list of apps; the interface draws a box for a
@@ -255,6 +257,8 @@ export function states(refresh: boolean): Promise<States> {
 export interface HomeData {
   error?: string;
   mcp?: { path: string; enabled: boolean; token_set: boolean; token_tag?: string | null };
+  // The friendly names of the instances, by id (#468).
+  labels?: Record<string, string>;
   activity: {
     calls_24h: number;
     failed_24h: number;
@@ -324,6 +328,8 @@ export interface Kind {
   // The ways the credential can be given, each a set of parts; an instance gives exactly one.
   alternatives?: string[][];
   options: JsonSchema;
+  // The options that are lists of names the app can list, chosen from checkboxes (#503).
+  choices?: string[];
   testable: boolean;
 }
 
@@ -340,6 +346,11 @@ export interface Instance {
   // The app's proper name ("Calibre-Web"), from the one list (#463).
   app: string;
   name: string;
+  // What its operator calls it (#468): as written, for the form; and as a page shows it, masked.
+  friendly_name?: string | null;
+  // The saved name holds a stored password or key (written by hand): the form gets none.
+  friendly_name_hidden?: boolean;
+  label?: string | null;
   url: string | null;
   enabled: boolean;
   credential: Record<string, SourceView>;
@@ -362,6 +373,7 @@ export type SourceDraft =
 export interface InstanceDraft {
   kind: string;
   name: string;
+  friendly_name?: string;
   url?: string;
   enabled: boolean;
   credential: Record<string, SourceDraft>;
@@ -415,6 +427,29 @@ export function deleteInstance(name: string, revision: string): Promise<{ revisi
 // credential to an address changed by hand in config.yaml.
 export function confirmInstance(name: string, revision: string): Promise<{ instance: Instance }> {
   return request("POST", `instances/${encodeURIComponent(name)}/confirm`, { revision });
+}
+
+// The names an option of a saved instance can be chosen from, read from the app now (#503). Where
+// they cannot be read, `names` is null and `error` says why.
+export interface ChoiceItem {
+  name: string;
+  // Runs an app MCParr knows (the server decides), and is not running.
+  media: boolean;
+  stopped: boolean;
+}
+
+export interface Choices {
+  names: string[] | null;
+  items?: ChoiceItem[];
+  reason?: string;
+  error?: string;
+}
+
+export function instanceChoices(name: string, option: string): Promise<Choices> {
+  return request<Choices>(
+    "GET",
+    `instances/${encodeURIComponent(name)}/choices/${encodeURIComponent(option)}`,
+  );
 }
 
 export function testInstance(
@@ -505,6 +540,8 @@ export interface ActivityPage {
   entries: ActivityEntry[];
   next_before: number | null;
   values: Record<ActivityFilter, string[]>;
+  // The friendly names of the instances there are now, by id (#468).
+  labels?: Record<string, string>;
 }
 
 export function activity(

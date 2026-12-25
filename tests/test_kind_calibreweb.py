@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import base64
 import dataclasses
-import json
 import os
 import threading
 import time
@@ -32,7 +31,7 @@ from mcparr.outbound.client import (
     ServiceError,
 )
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.service import MAX_RESULT_BYTES, allowed_for
+from mcparr.service import MAX_RESULT_BYTES, _answer_size, allowed_for
 from mcparr.tools.registry import ToolError
 from mcparr.web import instances as inst
 
@@ -709,7 +708,7 @@ async def test_a_listing_stays_inside_the_result_cap(tmp_path: Path) -> None:
         (tmp_path / f"{n:03d}{'\u4e66' * 80}.epub").write_bytes(b"")
     output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, {"limit": 500}, files=[tmp_path])
     assert isinstance(output, cw.Ingest)
-    assert len(json.dumps(output.model_dump(mode="json"))) <= MAX_RESULT_BYTES
+    assert _answer_size(output, output.model_dump(mode="json"), None) <= MAX_RESULT_BYTES
     assert 0 < output.returned < 500
     assert (output.total, output.truncated) == (500, True)
 

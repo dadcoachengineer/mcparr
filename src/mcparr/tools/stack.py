@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Self
 
 import anyio
 from pydantic import Field
@@ -26,8 +26,8 @@ from mcparr.kinds.base import (
     WarningsFunction,
     clean_version,
 )
+from mcparr.kinds.common import InstanceName, word
 from mcparr.kinds.common import text as masked_text
-from mcparr.kinds.common import word
 from mcparr.outbound.client import (
     LoginConfiguration,
     LoginPaused,
@@ -37,7 +37,7 @@ from mcparr.outbound.client import (
 )
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.masker import mask_text
-from mcparr.safety.own import without_own_user_names
+from mcparr.safety.own import quoted_name, without_own_user_names
 from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
@@ -48,6 +48,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnknownInstance,
 )
 
 _log = logging.getLogger("mcparr.tools.stack")
@@ -117,6 +118,8 @@ class InstanceHealth(ToolItem):
     state: State
     version: str | None = None
     detail: str | None = None
+    # What its operator calls it (``Radarr UHD``), beside the id above; null where none is set.
+    friendly_name: str | None = None
     # None for a kind that keeps no such list, or an app that was not reached.
     reported: Reported | None = None
     # Tools that are switched on and cannot work yet for want of an option, whatever the state.
@@ -128,41 +131,140 @@ class Message(ToolItem):
     message: str
 
 
+def _has_problem(item: InstanceHealth) -> bool:
+    """An instance that is not well, or says it is not, or is not set up: the last to go from an
+    answer that is cut to fit (#532)."""
+    reported = item.reported
+    return (
+        item.state not in {"ok", "file_source"}
+        or bool(item.incomplete)
+        or (reported is not None and (not reported.read or reported.warnings + reported.errors > 0))
+    )
+
+
+# How many of an app's own warnings an answer that is too long keeps, by step (see ``squeeze``).
+_KEPT_REPORTED: Final = (3, 1, 0)
+
+
 class StackHealth(ToolOutput):
+    cut_field = "instances"
+
     mcparr_version: str
     installed_version: str | None = None
     instances: list[InstanceHealth]
     messages: list[Message]
+    only: str | None = Field(
+        default=None,
+        description="Set when the call asked for one instance or one kind, as 'instance s03' or "
+        "'kind radarr': the counts then cover only those, and the others were not checked",
+    )
+    not_checked: int = Field(
+        default=0,
+        description="How many other instances were not checked, because the call asked for one "
+        "instance or one kind; 0 for a call with no arguments",
+    )
+    not_shown_with_problem: list[str] = Field(
+        default_factory=list,
+        description="The instances with a problem that are not shown, to keep the answer short "
+        "enough for a client, by kind and name; only where there are more of them than fit. "
+        "The instance's own status tool shows each",
+    )
+    not_shown_well: list[str] = Field(
+        default_factory=list,
+        description="The instances that are well and are not shown, to keep the answer short "
+        "enough for a client, by kind and name. Those with a problem are left until last",
+    )
+
+    def first(self, count: int) -> Self:
+        """Only ``count`` instances, those with a problem first: one that is well is not shown
+        before one that is not, and each one not shown is named, those with a problem apart."""
+        order = sorted(
+            range(len(self.instances)), key=lambda n: (not _has_problem(self.instances[n]), n)
+        )
+        keep = set(order[:count])
+        kept = [item for n, item in enumerate(self.instances) if n in keep]
+        sick: list[str] = []
+        well: list[str] = []
+        for n, item in enumerate(self.instances):
+            if n not in keep:
+                (sick if _has_problem(item) else well).append(f"{item.kind} {item.instance}")
+        shorter = self.model_copy(
+            update={
+                "instances": kept,
+                "not_shown_with_problem": [*self.not_shown_with_problem, *sick],
+                "not_shown_well": [*self.not_shown_well, *well],
+            }
+        )
+        shorter._uncut = self.whole()
+        return shorter
+
+    def squeeze(self, step: int) -> tuple[Self, str] | None:
+        """Fewer of each app's own warnings (3, then 1, then none), counted in ``more``, before an
+        instance is not shown: an app's status tool shows them all."""
+        if step > len(_KEPT_REPORTED):
+            return None
+        keep = _KEPT_REPORTED[step - 1]
+        shortened: list[InstanceHealth] = []
+        for item in self.instances:
+            reported = item.reported
+            if reported is None or len(reported.items) <= keep:
+                shortened.append(item)
+                continue
+            gone = len(reported.items) - keep
+            reported = reported.model_copy(
+                update={"items": reported.items[:keep], "more": reported.more + gone}
+            )
+            shortened.append(item.model_copy(update={"reported": reported}))
+        smaller = self.model_copy(update={"instances": shortened})
+        smaller._uncut = self.whole()
+        words = "none" if keep == 0 else f"at most {keep}"
+        return (
+            smaller,
+            f"Each app's own warnings are shortened to {words} each, to keep the answer short "
+            "enough for a client; the app's status tool shows them all.",
+        )
 
     def text(self) -> str:
+        whole = self.whole()
         # An app's own list is kept only for an app whose state is ok (see ``_probe``).
         reporting = sum(
             1
-            for i in self.instances
+            for i in whole.instances
             if i.reported is not None
             and i.reported.read
             and i.reported.warnings + i.reported.errors
         )
-        unread = sum(1 for i in self.instances if i.reported is not None and not i.reported.read)
+        unread = sum(1 for i in whole.instances if i.reported is not None and not i.reported.read)
         healthy = sum(
             1
-            for i in self.instances
+            for i in whole.instances
             if i.state in {"ok", "file_source"}
             and (
                 i.reported is None
                 or (i.reported.read and not i.reported.warnings + i.reported.errors)
             )
         )
-        head = f"{healthy} of {len(self.instances)} instances healthy; "
+        head = f"{healthy} of {len(whole.instances)} instances healthy; "
+        if self.only is not None:
+            head = f"Only {self.only} was asked for: {head}"
         if reporting:
             head += f"{reporting} ok but reporting warnings or errors of their own; "
         if unread:
             head += f"{unread} not fully checked (their own warnings could not be read); "
-        lines = [head + f"{len(self.messages)} health messages"]
+        first = head + f"{len(self.messages)} health messages"
+        if self.only is not None and self.not_checked:
+            others = (
+                "The other instance wasn't"
+                if self.not_checked == 1
+                else f"The other {self.not_checked} weren't"
+            )
+            first += f". {others} checked."
+        lines = [first]
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
-            lines.append(f"{item.kind} {item.instance}: {item.state}{version}{detail}")
+            friendly = f' ("{quoted_name(item.friendly_name)}")' if item.friendly_name else ""
+            lines.append(f"{item.kind} {item.instance}{friendly}: {item.state}{version}{detail}")
             lines.extend(f"  not set up: {gap.message}" for gap in item.incomplete)
             reported = item.reported
             if reported is None:
@@ -181,12 +283,28 @@ class StackHealth(ToolOutput):
             )
             if reported.more:
                 lines.append(f"  and {reported.more} more")
+        if self.not_shown_with_problem:
+            lines.append(f"not shown, with a problem: {', '.join(self.not_shown_with_problem)}")
+        if self.not_shown_well:
+            lines.append(f"not shown, well: {', '.join(self.not_shown_well)}")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 
 
-class NoArguments(ToolInput):
-    pass
+class HealthInput(ToolInput):
+    narrows = ("instance", "kind")
+
+    instance: InstanceName | None = Field(
+        default=None,
+        description="Only this instance, by its name: how to read one that a long answer "
+        "does not show",
+    )
+    kind: str | None = Field(
+        default=None,
+        pattern=r"^[a-z0-9]{1,32}$",
+        max_length=32,
+        description="Only the instances of this kind, such as sonarr",
+    )
 
 
 @dataclass(frozen=True)
@@ -390,7 +508,11 @@ def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Report
 
 
 async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
-    base: dict[str, Any] = {"instance": instance.name, "kind": instance.kind}
+    base: dict[str, Any] = {
+        "instance": instance.name,
+        "kind": instance.kind,
+        "friendly_name": instance.friendly_name,
+    }
     result = await probe_instance(context, instance, kind, warnings=True)
     return InstanceHealth(
         **base,
@@ -469,8 +591,30 @@ async def check_install(health: Health, read: Callable[[], str | None] = install
 
 
 def stack_health_tool(sources: StackSources) -> ToolSpec:
-    async def run(context: ToolContext, _: NoArguments) -> StackHealth:
+    async def run(context: ToolContext, arguments: HealthInput) -> StackHealth:
         instances = list(sources.instances())
+        everyone = len(instances)
+        if arguments.instance is not None:
+            instances = [i for i in instances if i.name == arguments.instance]
+            if not instances:
+                raise UnknownInstance(f"no enabled instance named {arguments.instance!r}")
+        if arguments.kind is not None:
+            found = [i for i in instances if i.kind == arguments.kind]
+            if not found and arguments.instance is not None:
+                raise UnknownInstance(
+                    f"{arguments.instance!r} is not a {arguments.kind} instance: it is a "
+                    f"{instances[0].kind} instance"
+                )
+            if not found:
+                raise UnknownInstance(f"no enabled instance of the kind {arguments.kind!r}")
+            instances = found
+        only = None
+        if arguments.instance is not None and arguments.kind is not None:
+            only = f"instance {arguments.instance} (kind {arguments.kind})"
+        elif arguments.instance is not None:
+            only = f"instance {arguments.instance}"
+        elif arguments.kind is not None:
+            only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
 
         gaps = _incomplete(setup_gaps(instances, sources.kinds, sources.tools()))
@@ -496,7 +640,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             first = []
         # MCParr writes these messages whole: a held user name that is an instance's name or a
         # kind's hides nothing in them, and every other held value still does (#517).
-        own = {*sources.kinds, *(i.name for i in instances)}
+        own = {
+            *sources.kinds,
+            *(i.name for i in instances),
+            *(i.friendly_name for i in instances if i.friendly_name),
+        }
         current = current_held()
         with (
             holding(without_own_user_names(current, own)) if current is not None else nullcontext()
@@ -508,11 +656,22 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
                 )
                 for m in first + [m for m in held if m.key != INSTALL_HEALTH_KEY]
             ]
+            # A friendly name is the operator's own text, not an app's, so it is not fenced. A
+            # held user name that is the whole of it stays readable, as an instance's name does; one
+            # inside a longer name, and any held password or key, is hidden (#468).
+            named = [
+                r.model_copy(update={"friendly_name": mask_text(r.friendly_name) or REDACTED})
+                if r is not None and r.friendly_name is not None
+                else r
+                for r in results
+            ]
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,
-            instances=[r for r in results if r is not None],
+            instances=[r for r in named if r is not None],
             messages=messages,
+            only=only,
+            not_checked=everyone - len(instances) if only is not None else 0,
         )
 
     return ToolSpec(
@@ -524,7 +683,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "whether MCParr can read the app, not that the app is well: Sonarr, Radarr, Prowlarr "
             "and Bazarr also say how many warnings and errors they report about themselves, with "
             "the first few shortened (reported), and the tool that shows all of them. An app can "
-            "be ok and report warnings. Sends each instance its status request and, for those "
+            "be ok and report warnings. It covers reachability, version and those health checks "
+            "only: it does not read queues, downloads, history, disk space, scheduled jobs or "
+            'whether anything is playing, so "ok" does not say a download is moving or a '
+            "library is up to date: ask the app's own tools for that. Sends each instance its "
+            "status request and, for those "
             "apps, one request for the results of their last health checks, which starts no "
             "check. incomplete lists a tool that is switched on and cannot be used until an "
             "option of its instance is filled in (Calibre-Web's ingest folder, Docker's "
@@ -533,7 +696,7 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "be read, or was not read on this call because another read was in progress."
         ),
         service="stack",
-        input_model=NoArguments,
+        input_model=HealthInput,
         output_model=StackHealth,
         run=run,
     )

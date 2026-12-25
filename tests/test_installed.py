@@ -23,7 +23,7 @@ from mcparr.tools import stack
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import (
     INSTALL_HEALTH_KEY,
-    NoArguments,
+    HealthInput,
     StackHealth,
     StackSources,
     check_install,
@@ -166,7 +166,7 @@ async def health(
 ) -> StackHealth:
     sources = StackSources(instances=tuple, kinds={}, messages=messages, installed_version=read)
     spec = stack_health_tool(sources)
-    result = await spec.run(cast(ToolContext, object()), NoArguments())
+    result = await spec.run(cast(ToolContext, object()), HealthInput())
     assert isinstance(result, StackHealth)
     return result
 
