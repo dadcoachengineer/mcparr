@@ -151,7 +151,9 @@ REQUESTS: Final = RequestList(
             "log",
             "GET",
             "/api/v2/log/main",
-            free_query=frozenset({"normal", "info", "warning", "critical"}),
+            # ``normal`` is pinned off: it never leaves qBittorrent (see LEFT_OUT below).
+            fixed_query={"normal": "false"},
+            free_query=frozenset({"info", "warning", "critical"}),
         ),
     ),
 )
@@ -804,24 +806,33 @@ MEMORY_MESSAGES: Final = 20_000
 # What of one message is kept to be shown (a message is shown to MESSAGE_LENGTH characters).
 MAX_MESSAGE_CHARS: Final = 4096
 LOG_LINES: Final = 500
-_TYPES: Final[Mapping[int, str]] = {1: "normal", 2: "info", 4: "warning", 8: "critical"}
+_TYPES: Final[Mapping[int, str]] = {2: "info", 4: "warning", 8: "critical"}
+# qBittorrent's fourth severity, ``normal`` (type 1), is never asked for. It holds the everyday
+# messages: a torrent added, removed or resumed, and the command line of an external program, which
+# is whatever the owner wrote and can hold a secret. Masking that line by its backticks fails for
+# some of qBittorrent's translations (see the docs), so it is not read at all. Other tools answer
+# what the everyday messages tell.
+NORMAL_TYPE: Final = 1
+LEFT_OUT: Final = (
+    "Everyday messages (qBittorrent's normal level) are left out, so this log is not complete."
+)
 
 
 class LogLevel(StrEnum):
-    """The lowest severity wanted: that one and every severity above it (qBittorrent's four are
-    normal, info, warning and critical)."""
+    """The lowest severity wanted: that one and every severity above it (info, warning and
+    critical). The normal severity cannot be asked for."""
 
-    NORMAL = "normal"
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"
 
 
-_ORDER: Final = (LogLevel.NORMAL, LogLevel.INFO, LogLevel.WARNING, LogLevel.CRITICAL)
+_ORDER: Final = (LogLevel.INFO, LogLevel.WARNING, LogLevel.CRITICAL)
 
 
 def _levels(floor: LogLevel) -> dict[str, bool]:
-    """The four switches of ``log/main`` for a lowest severity."""
+    """The three switches of ``log/main`` a request may set, for a lowest severity. ``normal`` is
+    fixed off by the request rule."""
     at = _ORDER.index(floor)
     return {level.value: _ORDER.index(level) >= at for level in _ORDER}
 
@@ -833,8 +844,8 @@ class LogInput(InstanceInput):
         default=LogLevel.WARNING,
         description="The lowest severity to read, and every one above it: critical, warning "
         "(the default: warnings and critical messages, which hold what went wrong), info (adds "
-        "what qBittorrent reports of itself, such as the address and port it listens on) or "
-        "normal (every message, torrent by torrent)",
+        "what qBittorrent reports of itself, such as the address and port it listens on). "
+        "Everyday messages (normal) cannot be read",
     )
     limit: int = Field(
         default=100,
@@ -872,7 +883,7 @@ class LogInput(InstanceInput):
 class LogMessage(ToolItem):
     id: int = Field(description="qBittorrent's number of the message: counts up while it runs")
     time: str | None
-    level: Literal["normal", "info", "warning", "critical"] | None
+    level: Literal["info", "warning", "critical"] | None
     text: str | None
 
 
@@ -883,9 +894,9 @@ class Log(ToolOutput):
     up are read. Tracker announce errors are not written to it: a torrent's tracker list holds
     them, and MCParr does not read it, since a tracker's address holds a passkey. A user name
     tried at a failed WebAPI login is never shown. The command line of an external program is
-    hidden where qBittorrent writes it between backticks (its English sentence and most of its
-    translations); those sentences are of the lowest severity, `normal`, which is not read by
-    default."""
+    hidden where qBittorrent writes it between backticks, as a second guard: it is a message of the
+    `normal` level, which is never read, so everyday messages (a torrent added, removed or
+    resumed) are left out and the log is not complete."""
 
     cut_field = "lines"
     newest_last = True
@@ -954,7 +965,7 @@ class Log(ToolOutput):
         return "\n".join([head, *self.own_notes(), *body])
 
     def own_notes(self) -> list[str]:
-        return [self.memory_note]
+        return [self.memory_note, LEFT_OUT]
 
 
 MEMORY_NOTE: Final = (
@@ -1086,8 +1097,8 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
                     "message": item["message"][: MAX_MESSAGE_CHARS + 1],
                 }
             )
-        else:
-            odd += 1
+        elif not (isinstance(item, dict) and item.get("type") == NORMAL_TYPE):
+            odd += 1  # a normal message is left out, not odd: it was asked not to come
 
     client = context.client(instance)
     try:
@@ -1192,8 +1203,9 @@ TOOLS: Final = (
             "`contains`, `places` says how far from the newest read each message returned stood. "
             "Tracker announce errors are not in this log. A message names a torrent by its name, "
             "never its hash, so it has no `download` code. Never the user name tried at a failed "
-            "login, whatever the settings. The command line of an external program (a message of "
-            "the `normal` level) is hidden where qBittorrent writes it between backticks. "
+            "login, whatever the settings. Everyday messages (normal: a torrent added, removed or "
+            "resumed, an external program run) are left out, so this log is not complete; as a "
+            "second guard, a command line is hidden where it stands between backticks. "
             "Tracker addresses with a passkey, addresses and a login are hidden as in any text "
             "from an app. Never the list of peers qBittorrent blocked."
         ),

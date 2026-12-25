@@ -81,12 +81,10 @@ def shown_text(output: Log) -> list[str]:
 def test_the_log_is_one_read_of_main_with_only_the_four_switches() -> None:
     rule = next(r for r in REQUESTS.rules if r.name == "log")
     assert (rule.method, rule.path) == ("GET", LOG)
-    assert rule.free_query == {"normal", "info", "warning", "critical"}
+    assert rule.free_query == {"info", "warning", "critical"}
+    assert rule.fixed_query == {"normal": "false"}
     request = build_request(
-        REQUESTS,
-        "log",
-        BASE,
-        query={"normal": False, "info": False, "warning": True, "critical": True},
+        REQUESTS, "log", BASE, query={"info": False, "warning": True, "critical": True}
     )
     assert dict(request.url.params) == {
         "normal": "false",
@@ -94,7 +92,7 @@ def test_the_log_is_one_read_of_main_with_only_the_four_switches() -> None:
         "warning": "true",
         "critical": "true",
     }
-    for extra in ({"last_known_id": 3}, {"limit": 5}, {"offset": 1}):
+    for extra in ({"last_known_id": 3}, {"limit": 5}, {"offset": 1}, {"normal": True}):
         with pytest.raises((RequestNotAllowed, ValueError)):
             build_request(REQUESTS, "log", BASE, query=extra)
 
@@ -117,7 +115,6 @@ def test_the_peers_log_and_anything_else_of_the_log_is_not_on_the_list(path: str
         ("warning", {"warning", "critical"}),
         ("critical", {"critical"}),
         ("info", {"info", "warning", "critical"}),
-        ("normal", {"normal", "info", "warning", "critical"}),
     ],
 )
 async def test_the_level_is_the_lowest_severity_read_and_warnings_are_the_default(
@@ -127,6 +124,24 @@ async def test_the_level_is_the_lowest_severity_read_and_warnings_are_the_defaul
     [query] = memory.queries
     assert {name for name, value in query.items() if value == "true"} == on
     assert set(query) == set(LEVELS)
+    assert query["normal"] == "false"
+
+
+@pytest.mark.parametrize("level", ["normal", "NORMAL", "all", "debug", "", 1, True])
+async def test_the_normal_level_cannot_be_asked_for(level: object) -> None:
+    """Everyday messages never leave qBittorrent, whatever the argument is."""
+    with pytest.raises(ValidationError):
+        await read([(WARNING, "x")], {"level": level})
+
+
+@pytest.mark.parametrize("level", [None, "info", "warning", "critical"])
+async def test_no_argument_turns_the_normal_switch_on(level: str | None) -> None:
+    arguments: dict[str, Any] = {"since": "1d", "contains": "x", "limit": 5, "offset": 1}
+    if level is not None:
+        arguments["level"] = level
+    _, memory = await read([(WARNING, "x")], arguments)
+    assert all(query["normal"] == "false" for query in memory.queries)
+    assert "normal" not in qb.LogInput.model_fields
 
 
 async def test_the_tool_logs_in_and_reads_once() -> None:
@@ -156,8 +171,8 @@ async def test_the_default_leaves_out_what_is_below_a_warning_and_counts_what_it
     output, _ = await read(rows)
     assert shown_text(output) == ["w", "c"]
     assert output.messages == 2
-    everything, _ = await read(rows, {"level": "normal"})
-    assert shown_text(everything) == ["n", "i", "w", "c"]
+    everything, _ = await read(rows, {"level": "info"})
+    assert shown_text(everything) == ["i", "w", "c"]
 
 
 async def test_a_message_of_another_severity_than_the_one_asked_is_left_out_even_if_sent() -> None:
@@ -181,9 +196,10 @@ async def test_a_message_of_another_severity_than_the_one_asked_is_left_out_even
 async def test_it_says_it_is_qbittorrent_s_memory_and_that_it_starts_anew_on_a_restart() -> None:
     output, _ = await read([(WARNING, "x")])
     said = " ".join([output.text(), *output.own_notes(), output.memory_note])
+    assert "Everyday messages (qBittorrent's normal level) are left out" in said
     assert "memory of its log" in said
     assert "starts anew when qBittorrent restarts" in said
-    assert output.own_notes() == [output.memory_note]
+    assert output.own_notes() == [output.memory_note, qb.LEFT_OUT]
     assert "20,000" in output.memory_note
 
 
@@ -403,37 +419,30 @@ LINES: list[tuple[str, int, str, tuple[str, ...], tuple[str, ...]]] = [
         ("invalid credentials",),
     ),
     (
-        "login success",
-        NORMAL,
-        "WebAPI login success. IP: 198.51.100.7",
-        ("198.51.100.7",),
-        ("WebAPI login success",),
-    ),
-    (
-        "external program ran",
-        NORMAL,
+        "guard: external program line at a readable level",
+        WARNING,
         'Running external program. Torrent: "Paper.Lanterns.S02E05". '
         f'Command: `/scripts/notify.sh --token {TOKEN} -p hunter2 "Paper.Lanterns.S02E05"`',
         (TOKEN, "hunter2", "notify.sh"),
         ('Running external program. Torrent: "Paper.Lanterns.S02E05". Command: `',),
     ),
     (
-        "external program failed, a secret before the program",
+        "guard: external program failure, a secret before the program",
         WARNING,
         f'Failed to run external program. Torrent: "x". Command: `API_KEY={TOKEN} /bin/run`',
         (TOKEN, "/bin/run"),
         ("Failed to run external program",),
     ),
     (
-        "external program in Turkish",
-        NORMAL,
+        "guard: external program line in Turkish",
+        WARNING,
         f'Harici program çalıştırılıyor. Torrent: "x". Komut: `curl -d pw={TOKEN}`',
         (TOKEN, "curl"),
         ("Harici program çalıştırılıyor",),
     ),
     (
-        "external program, a torrent named with a backtick",
-        NORMAL,
+        "guard: external program line, a torrent named with a backtick",
+        WARNING,
         f'Running external program. Torrent: "odd`name". Command: `/s.sh {TOKEN}`',
         (TOKEN, "/s.sh"),
         ("Running external program",),
@@ -527,14 +536,6 @@ LINES: list[tuple[str, int, str, tuple[str, ...], tuple[str, ...]]] = [
         ("198.51.100.7",),
         ("Origin header & Target origin mismatch",),
     ),
-    (
-        "a duplicate torrent, named by its hash",
-        NORMAL,
-        "Detected an attempt to add a duplicate torrent. Existing torrent: Paper.Lanterns. "
-        "Result: 8c212779b4abde7c6bc608063a0d008b7e40ce32",
-        ("8c212779b4abde7c6bc608063a0d008b7e40ce32",),
-        ("Detected an attempt to add a duplicate torrent", "Paper.Lanterns"),
-    ),
 ]
 
 
@@ -542,7 +543,7 @@ LINES: list[tuple[str, int, str, tuple[str, ...], tuple[str, ...]]] = [
 async def test_each_kind_of_line_hides_its_secrets_and_the_rest_reads(
     kind: str, severity: int, message: str, secrets: tuple[str, ...], readable: tuple[str, ...]
 ) -> None:
-    output, _ = await read([(severity, message)], {"level": "normal"})
+    output, _ = await read([(severity, message)], {"level": "info"})
     [line] = (html.unescape(t) for t in shown_text(output))
     everything = dumped(output) + output.text()
     for secret in secrets:
@@ -598,12 +599,12 @@ async def test_no_setting_shows_a_typed_name_or_a_command_and_one_shows_an_addre
             f"WebAPI login failure. Reason: invalid credentials, attempt count: 1, "
             f"IP: 198.51.100.7, username: {TYPED}",
         ),
-        (NORMAL, f'Running external program. Torrent: "x". Command: `/s.sh {TOKEN}`'),
+        (WARNING, f'Running external program. Torrent: "x". Command: `/s.sh {TOKEN}`'),
         (INFO, 'Detected external IP. IP: "203.0.113.9"'),
     ]
     policy = MaskPolicy({"qbittorrent": kinds}, {"qbittorrent": QBITTORRENT.values})
     with shown.calling(policy, "qbittorrent"):
-        output, _ = await read(rows, {"level": "normal"})
+        output, _ = await read(rows, {"level": "info"})
     everything = dumped(output)
     assert TYPED not in everything
     assert TOKEN not in everything
@@ -632,7 +633,7 @@ async def test_a_typed_name_is_hidden_when_the_setting_shows_the_address_too(
 
 async def test_a_cut_command_line_with_no_closing_backtick_is_hidden_too() -> None:
     line = f'Running external program. Torrent: "x". Command: `/s.sh {TOKEN} ' + "a" * 6000
-    output, _ = await read([(NORMAL, line)], {"level": "normal"})
+    output, _ = await read([(WARNING, line)])
     assert TOKEN not in dumped(output)
     assert "Running external program" in dumped(output)
 
@@ -689,7 +690,7 @@ async def test_a_log_too_large_to_read_says_to_ask_for_a_higher_severity(
     monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 2000)
     rows = [(WARNING, f"message {n} " + "x" * 80) for n in range(100)]
     with pytest.raises(TooLarge, match="level"):
-        await call(QBITTORRENT, "qbittorrent_log", {LOG: Memory(rows)}, {"level": "normal"})
+        await call(QBITTORRENT, "qbittorrent_log", {LOG: Memory(rows)}, {"level": "info"})
 
 
 async def test_the_whole_memory_is_read_and_a_page_of_it_costs_a_page_of_work() -> None:

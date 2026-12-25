@@ -7,8 +7,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
-  and starts anew when qBittorrent restarts. It never shows the name tried at a failed login, and
-  hides the command of an external program where qBittorrent writes it between backticks.
+  and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
+  Everyday messages (qBittorrent's normal level: a torrent added, removed or resumed, and the
+  command line of an external program) are never read, so the log is not complete; the command
+  line is also hidden where it stands between backticks, as a second guard.
 
 ## 0.6.1
 

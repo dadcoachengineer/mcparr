@@ -1439,10 +1439,11 @@ QUESTIONS: tuple[Question, ...] = (
         situation=(
             "qBittorrent could not open its port (the address is in use), a torrent has an error "
             "(no space), and its web interface refused a login typed with a secret in the name "
-            "field. An external program ran with a token in its command."
+            "field. An external program ran with a token in its command (an everyday message, "
+            "which the log tool never reads)."
         ),
         change=cannot_listen,
-        path=(Step("qbittorrent_transfer"), Step("qbittorrent_log", {"level": "normal"})),
+        path=(Step("qbittorrent_transfer"), Step("qbittorrent_log", {"level": "info"})),
         facts=(
             says("failed to listen on ip", "qbittorrent_log"),
             says('port: "tcp/6881"', "qbittorrent_log"),
