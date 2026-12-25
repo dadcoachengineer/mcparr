@@ -256,9 +256,10 @@ class StackHealth(ToolOutput):
         elif self.transport == "http":
             said.append("Reached over HTTP.")
         if self.tools_switched_off:
+            are, they = ("is", "it is") if self.tools_switched_off == 1 else ("are", "they are")
             said.append(
-                f"{counted(self.tools_switched_off, 'tool')} of the apps set up here are switched "
-                "off in the settings, so they are not offered."
+                f"{counted(self.tools_switched_off, 'tool')} of the apps set up here {are} "
+                f"switched off in the settings, so {they} not offered."
             )
         return said
 

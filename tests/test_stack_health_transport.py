@@ -144,7 +144,8 @@ async def test_a_tool_of_an_app_with_no_instance_is_not_counted(tmp_path: Path, 
     service = serve(tmp_path, ["qbittorrent_transfer", "sonarr_status", "radarr_queue"])
     result = await health(service, http=http)
     assert structured(result)["tools_switched_off"] == 1
-    assert "1 tool of the apps set up here are switched off" in ms.text_of(result)
+    one = "1 tool of the apps set up here is switched off in the settings, so it is not offered."
+    assert one in ms.text_of(result)
 
 
 async def test_a_disabled_instance_does_not_count_its_apps_tools(tmp_path: Path) -> None:
