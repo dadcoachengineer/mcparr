@@ -25,7 +25,8 @@ heading to the next, as the notes of that version's GitHub Release.
   read of queue or history rows declares them in one place. `sonarr_item`, `radarr_item` and
   `lidarr_item` say they have no play data. A health text that names an indexer shows it as the
   app wrote it. The queues are read on with `offset` and declare the arguments that narrow
-  them, so a long one leads to every row once. An episode list that is cut to fit names the
+  them, so a long one leads to every row of the first 500 once, and says where the others can be
+  reached (`series_id`, `movie_id`, `artist_id`), since a queue can change between two pages. An episode list that is cut to fit names the
   episodes not shown that have a queued download with a problem.
   Old answers are as they were, plus these fields.
 - **Every answer fits a client
