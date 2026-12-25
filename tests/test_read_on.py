@@ -470,6 +470,16 @@ async def test_the_log_is_read_back_no_further_than_docker_is_asked_for() -> Non
     assert any(said in note for note in output.own_notes())
 
 
+async def test_the_reach_is_not_said_of_a_log_that_was_read_to_its_first_line() -> None:
+    texts = [f"line {n}" for n in range(1700)]
+    output, engine = await logs(texts, {"lines": 500, "offset": 1600})
+    assert engine.tails == [str(dk.TAIL_LIMIT)]  # as far as MCParr asks, and the log is shorter
+    assert [t.split()[1] for t in shown(output)] == [str(n) for n in range(100)]
+    assert output.next_offset is None
+    assert "may exist" not in output.text()
+    assert not any("may exist" in note for note in output.own_notes())
+
+
 async def test_the_reach_is_not_said_where_the_log_can_be_read_on_or_has_ended() -> None:
     output, _ = await logs([f"line {n}" for n in range(3000)], {"lines": 100, "offset": 10})
     assert output.next_offset == 110
