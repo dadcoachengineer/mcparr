@@ -2,10 +2,10 @@
 as counts and nothing else.
 
 It reads the log by the path ``docker_logs`` does: the same two requests (``inspect`` and
-``logs``), the same parser and the same masking of each line (``docker._line``), so what it counts
+``logs``), the same framing and the same masking of each line (``docker._line``), so what it counts
 is what an assistant would have been given, under the settings in force. It counts the markers the
 masker wrote in those lines. No line, value or name leaves this module: the answer is a handful of
-integers and one flag.
+integers and two flags.
 
 What a marker tells (pinned by ``tests/test_docker_log_check.py``, which sends one line for each):
 
@@ -16,14 +16,20 @@ What a marker tells (pinned by ``tests/test_docker_log_check.py``, which sends o
   it (a key in a query, a token, a cookie, a header, a long hexadecimal run, a password) is not
   in the marker, so it is not told apart: one count, named for what it is.
 
-A link that MCParr leaves as it is is not counted. The text of a marker that the log itself holds
-is subtracted, so a log that says ``[REDACTED]`` does not count. The counts are a help, not a
-promise: a value in a form MCParr does not know is not counted.
+A link that MCParr leaves as it is is not counted. Every marker found is the masker's: before a
+line is masked, the start of any text in it that reads like a marker (or like a numbered marker's
+first form) is changed to ``[REDACTE_D``, which hides nothing and says nothing, so the log cannot
+write a marker of its own, and no count is taken away from what the masker hid. The counts are a
+help, not a promise: a value in a form MCParr does not know is not counted.
+
+The work ends by itself: lines are masked newest first, and it stops at its time or at its budget
+of bytes, saying how far it got. No thread is left working.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import Final
 
@@ -32,12 +38,15 @@ import anyio
 from mcparr.kinds.common import flag
 from mcparr.kinds.docker import (
     KIND,
+    MAX_LINE_BYTES,
     NAME_PATTERN,
     Options,
+    Stream,
     _blank,
     _inspect,
+    _line,
     _marked,
-    _parsed,
+    raw_lines,
 )
 from mcparr.safety.redact import REDACTED, REDACTED_EMAIL, REDACTED_HOST, REDACTED_IP, REDACTED_URL
 from mcparr.tools.registry import BadArguments, NotFound, ToolContext, UnexpectedAnswer
@@ -45,8 +54,13 @@ from mcparr.tools.registry import BadArguments, NotFound, ToolContext, Unexpecte
 # The most lines read, the most `docker_logs` gives in one call. One request, none to make up for
 # blank lines.
 CHECK_LINES: Final = 500
-# What ends the whole check, the read and the work after it.
+# What ends the check: the read and the masking after it. The masking stops by itself at this time
+# (a line at a time); the harder limit is the caller's, for a read that does not end.
 CHECK_SECONDS: Final = 15.0
+HARD_SECONDS: Final = CHECK_SECONDS + 5.0
+# The most bytes of lines masked in one check, past which it stops and says so. 500 lines of the
+# most a line is read to (8 KiB) are 4 MiB; a log of ordinary lines is far under this.
+CHECK_BYTES: Final = 2 * 1024 * 1024
 # The one condition that decides whether a container that is not in the instance's
 # ``log_containers`` may be checked. The owner decides it: True reads the log of any container the
 # administrator names, since reading it is how they decide whether to allow it.
@@ -54,6 +68,8 @@ CHECK_UNTICKED: Final = True
 
 _LOGIN: Final = "://" + REDACTED + "@"
 _NAME: Final = re.compile(NAME_PATTERN)
+_LOOKALIKE: Final = b"[REDACTED"
+_INERT: Final = b"[REDACTE_D"
 
 
 @dataclass(frozen=True)
@@ -64,42 +80,77 @@ class Counts:
     addresses: int = 0
     other_values: int = 0
 
+    def __add__(self, other: Counts) -> Counts:
+        return Counts(
+            self.tracker_links + other.tracker_links,
+            self.links_with_login + other.links_with_login,
+            self.emails + other.emails,
+            self.addresses + other.addresses,
+            self.other_values + other.other_values,
+        )
+
 
 @dataclass(frozen=True)
 class LogCheck:
-    """What a check found. Integers and a flag: nothing from the log."""
+    """What a check found. Integers and flags: nothing from the log."""
 
+    # Lines that show something, among those checked.
     lines_read: int
     lines_asked: int
+    # Lines masked, blank ones too, newest first, and lines the answer held.
+    lines_checked: int
+    lines_available: int
     counts: Counts
     # The container is in the instance's ``log_containers`` now: an assistant can read its log.
     listed: bool
+    # Why it stopped before the oldest line: "time" or "size", else None.
+    stopped: str | None
 
 
-def count_findings(texts: list[str], own: bytes = b"") -> Counts:
-    """The markers in ``texts``, the lines as an assistant reads them (``docker._marked``), by what
-    each marker is. ``own`` is the log's raw bytes: a marker's text in it is the log's own and is
-    not a finding."""
-    joined = "\n".join(texts)
-    raw = own.decode("utf-8", "replace")
-
-    def found(marker: str) -> int:
-        return max(0, joined.count(marker) - raw.count(marker))
-
-    logins = min(joined.count(_LOGIN), found(REDACTED))
+def count_markers(text: str) -> Counts:
+    """The markers in one line as an assistant reads it (``docker._marked``), by what each is."""
+    logins = text.count(_LOGIN)
     return Counts(
-        tracker_links=found(REDACTED_URL),
+        tracker_links=text.count(REDACTED_URL),
         links_with_login=logins,
-        emails=found(REDACTED_EMAIL),
-        addresses=found(REDACTED_IP),
-        other_values=found(REDACTED) - logins + found(REDACTED_HOST),
+        emails=text.count(REDACTED_EMAIL),
+        addresses=text.count(REDACTED_IP),
+        other_values=text.count(REDACTED) - logins + text.count(REDACTED_HOST),
     )
 
 
-async def check_log(context: ToolContext, instance: str, container: str) -> LogCheck:
+def _checked(
+    raws: list[tuple[Stream | None, bytes, bool]], deadline: float
+) -> tuple[Counts, int, int, str | None]:
+    """Mask the lines newest first and count their markers; stop at ``deadline`` or past
+    :data:`CHECK_BYTES`. Runs in a worker thread, and ends by itself."""
+    counts = Counts()
+    shown = checked = 0
+    spent = 0
+    stopped: str | None = None
+    for stream, raw, first in reversed(raws):
+        if time.monotonic() >= deadline:
+            stopped = "time"
+            break
+        if spent >= CHECK_BYTES:
+            stopped = "size"
+            break
+        spent += min(len(raw), MAX_LINE_BYTES)
+        line = _line(stream, raw.replace(_LOOKALIKE, _INERT), first=first)
+        checked += 1
+        if not _blank(line):
+            shown += 1
+            counts += count_markers(_marked(line))
+    return counts, shown, checked, stopped
+
+
+async def check_log(
+    context: ToolContext, instance: str, container: str, *, seconds: float | None = None
+) -> LogCheck:
     """Read the last :data:`CHECK_LINES` lines of ``container``'s log on ``instance`` and count
     what would be hidden. Call it where ``docker_logs`` is called (the held values, the settings
     of the call). Raises :class:`NotFound` for a container Docker does not have."""
+    deadline = time.monotonic() + (CHECK_SECONDS if seconds is None else seconds)
     if _NAME.fullmatch(container) is None:
         raise BadArguments("a container name is letters, digits, dots, dashes and underscores")
     options = context.options(instance)
@@ -121,11 +172,16 @@ async def check_log(context: ToolContext, instance: str, container: str) -> LogC
             )
         response = await client.send("logs", path={"name": container}, query={"tail": CHECK_LINES})
         content = response.content
-        parsed, _ = await anyio.to_thread.run_sync(_parsed, content, tty, CHECK_LINES)
     finally:
         await client.aclose()
-    lines = [line for line in parsed if not _blank(line)]
-    counts = await anyio.to_thread.run_sync(
-        count_findings, [_marked(line) for line in lines], content
+    raws = await anyio.to_thread.run_sync(raw_lines, content, tty, CHECK_LINES)
+    counts, shown, checked, stopped = await anyio.to_thread.run_sync(_checked, raws, deadline)
+    return LogCheck(
+        lines_read=shown,
+        lines_asked=CHECK_LINES,
+        lines_checked=checked,
+        lines_available=len(raws),
+        counts=counts,
+        listed=listed,
+        stopped=stopped,
     )
-    return LogCheck(lines_read=len(lines), lines_asked=CHECK_LINES, counts=counts, listed=listed)

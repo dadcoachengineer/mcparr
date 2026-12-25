@@ -670,33 +670,47 @@ def instance_problems(instance: Instance, schema: KindSchema, where: str) -> lis
             )
     elif instance.url is not None:
         found.append(f"{where}: {instance.kind} is read from files and takes no url")
-    credential = _credential_problem(instance, schema)
-    if credential is not None:
-        found.append(f"{where}: {credential}")
+    found.extend(f"{where}: {text}" for text in _credential_problems(instance, schema))
     try:
         schema.options.model_validate(dict(instance.options))
     except ValidationError as error:
-        found.append(f"{where}: invalid options: {_first_error(error)}")
+        found.extend(f"{where}: invalid options: {text}" for text in _option_problems(error))
     return found
 
 
-def _credential_problem(instance: Instance, schema: KindSchema) -> str | None:
-    """The first fault of an instance's credential parts, as a sentence without its place."""
+def _credential_problems(instance: Instance, schema: KindSchema) -> list[str]:
+    """The faults of an instance's credential parts, as sentences without their place: an unknown
+    part and a missing one are both named, and where neither is, the first other fault."""
+    found: list[str] = []
     unknown = set(instance.credential) - schema.credential_parts
     if unknown:
-        return f"unknown credential parts {sorted(unknown)}"
+        found.append(f"unknown credential parts {sorted(unknown)}")
     missing = schema.required_parts - set(instance.credential)
     if missing:
-        return f"missing credential parts {sorted(missing)}"
+        found.append(f"missing credential parts {sorted(missing)}")
+    if found:
+        return found
     if schema.alternative_parts:
         given = set(instance.credential) & frozenset().union(*schema.alternative_parts)
         if given not in schema.alternative_parts:
-            return f"give exactly one credential: {schema.alternatives_text()}"
+            return [f"give exactly one credential: {schema.alternatives_text()}"]
     if schema.together_parts:
         given_together = set(instance.credential) & schema.together_parts
         if given_together and given_together != schema.together_parts:
-            return f"give all of {sorted(schema.together_parts)} or none of them"
-    return None
+            return [f"give all of {sorted(schema.together_parts)} or none of them"]
+    return []
+
+
+def _option_problems(error: ValidationError) -> list[str]:
+    """The first fault of each option that is wrong, in the order pydantic found them."""
+    seen: set[str] = set()
+    found: list[str] = []
+    for item in error.errors():
+        place = str(item["loc"][0]) if item["loc"] else ""
+        if place not in seen:
+            seen.add(place)
+            found.append(_error_text(item))
+    return found
 
 
 def _valid_url(url: str) -> bool:
@@ -711,7 +725,10 @@ def _valid_url(url: str) -> bool:
 
 
 def _first_error(error: ValidationError) -> str:
-    first = error.errors()[0]
+    return _error_text(error.errors()[0])
+
+
+def _error_text(first: Any) -> str:
     location = ".".join(str(part) for part in first["loc"]) or "(root)"
     if first["type"] == "string_pattern_mismatch":
         pattern = first.get("ctx", {}).get("pattern")

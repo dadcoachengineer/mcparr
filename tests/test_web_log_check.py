@@ -11,13 +11,18 @@ from typing import Any
 import anyio
 import httpx
 import pytest
+import yaml
 from test_instance_choices import DOCKER, _free_slots, made
 from test_kind_docker import frame, inspection
 from test_web_instances import Site
 
 from mcparr import service as service_module
+from mcparr.cli import tool_names
 from mcparr.kinds import KINDS
+from mcparr.masking_policy import capabilities
+from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety import redact
+from mcparr.web import api
 
 pytestmark = pytest.mark.anyio
 
@@ -40,6 +45,9 @@ LOG = b"".join(
 COUNTS = {
     "lines_read": 5,
     "lines_asked": 500,
+    "lines_checked": 5,
+    "lines_available": 5,
+    "stopped": None,
     "tracker_links": 1,
     "links_with_login": 1,
     "emails": 1,
@@ -204,7 +212,7 @@ async def test_the_check_ends_at_its_time_and_the_work_ends_with_it(
         raise AssertionError("unreachable")
 
     monkeypatch.setattr(service_module, "check_log", slow)
-    monkeypatch.setattr(service_module, "CHECK_SECONDS", 0.05)
+    monkeypatch.setattr(service_module, "HARD_SECONDS", 0.05)
     free = _free_slots(site)
     async with site.client() as c:
         found = await c.post(URL, json={"container": "web"})
@@ -247,3 +255,127 @@ def test_no_tool_offers_the_check() -> None:
     for kind in KINDS.values():
         for tool in kind.tools:
             assert "check" not in tool.name or "log" not in tool.name
+
+
+async def test_a_check_that_runs_out_of_time_answers_how_far_it_got(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from mcparr.kinds import docker as dk
+    from mcparr.kinds import docker_check
+
+    real = dk._line
+
+    def slow(stream: Any, raw: bytes, *, first: bool = False) -> Any:
+        time.sleep(0.05)
+        return real(stream, raw, first=first)
+
+    monkeypatch.setattr("mcparr.kinds.docker_check._line", slow)
+    monkeypatch.setattr(docker_check, "CHECK_SECONDS", 0.2)
+    site = made(tmp_path, DOCKER)
+    docker_replies(
+        site,
+        content=b"".join(
+            frame(1, f"2026-12-25T10:00:00Z n{i} a@example.org\n".encode()) for i in range(100)
+        ),
+    )
+    async with site.client() as c:
+        found = await c.post(URL, json={"container": CANARY_CONTAINER})
+    body = found.json()
+    assert found.status_code == 200
+    assert body["stopped"] == "time"
+    assert body["lines_available"] == 100
+    assert 0 < body["lines_checked"] < 100
+    assert body["emails"] == body["lines_checked"]
+
+
+async def test_a_value_mcparr_holds_for_another_instance_is_hidden_and_counted(
+    tmp_path: Path,
+) -> None:
+    held = "held-key-of-another-app-0000"
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "instances": [
+                    DOCKER,
+                    {
+                        "kind": "sonarr",
+                        "name": "tv",
+                        "url": "http://192.0.2.30:8989",
+                        "credential": {"api_key": {"env": "TV_KEY"}},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    site = Site(tmp_path, env={"TV_KEY": held}, kinds=KINDS)
+    docker_replies(
+        site, content=frame(1, f"2026-12-25T10:00:00Z calling with {held} now\n".encode())
+    )
+    async with site.client() as c:
+        body = (await c.post(URL, json={"container": CANARY_CONTAINER})).json()
+    assert body["other_values"] == 1
+    assert held not in json.dumps(body)
+
+
+class MaskedSite(Site):
+    """A site whose runtime knows what each kind lets an administrator show."""
+
+    def runtime(self) -> Runtime:
+        return load_runtime(
+            self.data_dir,
+            kinds={k: v.schema for k, v in self.kinds.items()},
+            tools=tool_names(KINDS),
+            env=self.env,
+            masking=capabilities(KINDS),
+        )
+
+
+async def test_the_counts_follow_the_settings_in_force(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "instances": [DOCKER],
+                "masking": {"services": {"docker": {"email": "show"}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    site = MaskedSite(tmp_path, kinds=KINDS)
+    docker_replies(
+        site, content=frame(1, b"2026-12-25T10:00:00Z mail a@example.org from 192.0.2.44\n")
+    )
+    async with site.client() as c:
+        body = (await c.post(URL, json={"container": CANARY_CONTAINER})).json()
+    # The setting that shows email addresses to an assistant shows them here: nothing to hide.
+    assert (body["emails"], body["addresses"]) == (0, 1)
+
+
+async def test_the_check_is_not_a_save_and_waits_for_no_reload(tmp_path: Path) -> None:
+    assert ("POST", "/instances/{name}/log-check") in api.NOT_SAVES
+    site = made(tmp_path, DOCKER)
+    docker_replies(site)
+    waited: list[float] = []
+
+    async def apply(timeout: float) -> bool:
+        waited.append(timeout)
+        return True
+
+    site.state.apply = apply
+    async with site.client() as c:
+        body = (await c.post(URL, json={"container": CANARY_CONTAINER})).json()
+    assert waited == []
+    assert "applied" not in body
+
+
+async def test_a_process_with_no_mcp_service_says_the_check_is_not_available(
+    tmp_path: Path,
+) -> None:
+    site = made(tmp_path, DOCKER)
+    site.state.log_check = None
+    async with site.client() as c:
+        found = await c.post(URL, json={"container": "web"})
+    assert found.status_code == 503
+    assert site.net.requests == []

@@ -1294,6 +1294,9 @@ async def _check_log(request: Request, state: WebState) -> Response:
         {
             "lines_read": found.lines_read,
             "lines_asked": found.lines_asked,
+            "lines_checked": found.lines_checked,
+            "lines_available": found.lines_available,
+            "stopped": found.stopped,
             "tracker_links": found.counts.tracker_links,
             "links_with_login": found.counts.links_with_login,
             "emails": found.counts.emails,

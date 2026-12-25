@@ -14,7 +14,7 @@ from test_kind_docker import MUXED, frame, inspection
 from mcparr.kinds import docker as dk
 from mcparr.kinds import docker_check as check
 from mcparr.kinds.docker import DOCKER
-from mcparr.kinds.docker_check import Counts, check_log, count_findings
+from mcparr.kinds.docker_check import Counts, check_log, count_markers
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import BadArguments, NotFound
 
@@ -83,8 +83,24 @@ async def test_a_link_that_is_left_as_it_is_is_not_counted_as_a_link() -> None:
 
 async def test_the_text_of_a_marker_the_log_holds_is_not_a_finding() -> None:
     assert await counted("literal [REDACTED] and [REDACTED-IP] and [REDACTED-URL] here") == Counts()
-    both = await counted("literal [REDACTED] and from 192.0.2.44")
-    assert both == Counts(addresses=1)
+    assert await counted("literal [REDACTED] and from 192.0.2.44") == Counts(addresses=1)
+    # Text that reads like a sentinel of the numbering is no marker either.
+    assert await counted("x [REDACTED-IP~0123abcd] y [REDACTED-EMAIL^89abcdef]") == Counts()
+
+
+async def test_a_finding_is_not_cancelled_by_a_marker_the_log_holds() -> None:
+    # The first line's own text beyond the 8 KiB a line is read to, and a hidden password in it.
+    long_line = "password=hunter2 " + "x" * 9000 + " [REDACTED]"
+    found = await counted(long_line, "plain [REDACTED] text", "password=hunter3")
+    assert found == Counts(other_values=2)
+    # Own markers on the same line as a finding, more of them than there are findings.
+    assert await counted("[REDACTED] [REDACTED] [REDACTED] password=hunter2") == Counts(
+        other_values=1
+    )
+
+
+async def test_a_marker_inside_a_value_is_a_value_the_masker_hides() -> None:
+    assert await counted("token=abc[REDACTED]def ok") == Counts(other_values=1)
 
 
 async def test_a_value_held_by_mcparr_is_counted_and_never_returned() -> None:
@@ -118,7 +134,7 @@ async def test_it_counts_by_the_very_path_docker_logs_reads_by() -> None:
         options={"log_containers": ["web"]},
     )
     assert isinstance(output, dk.Logs)
-    from_the_tool = count_findings([dk._marked(ln) for ln in output.lines], content)
+    from_the_tool = sum((count_markers(dk._marked(ln)) for ln in output.lines), Counts())
     assert found.counts == from_the_tool
     assert found.counts == Counts(
         tracker_links=1, links_with_login=1, emails=1, addresses=1, other_values=2
@@ -192,10 +208,68 @@ async def test_the_answer_is_integers_and_a_flag_only() -> None:
     )
     assert canary not in repr(found)
     assert json.dumps(found.counts.__dict__)
-    assert set(vars(found)) == {"lines_read", "lines_asked", "counts", "listed"}
+    assert set(vars(found)) == {
+        "lines_read",
+        "lines_asked",
+        "lines_checked",
+        "lines_available",
+        "counts",
+        "listed",
+        "stopped",
+    }
 
 
 async def test_blank_lines_are_not_lines_read() -> None:
     found = await check_log(context(log("one", "", "   ", "two")), "main", "web")
     assert found.lines_read == 2
     assert found.lines_asked == 500
+
+
+async def test_the_masking_stops_at_its_time_newest_first_and_the_thread_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    real = dk._line
+    calls: list[float] = []
+    seen_threads: set[int] = set()
+
+    def slow(stream: Any, raw: bytes, *, first: bool = False) -> Any:
+        seen_threads.add(threading.get_ident())
+        time.sleep(0.05)
+        calls.append(time.monotonic())
+        return real(stream, raw, first=first)
+
+    monkeypatch.setattr("mcparr.kinds.docker_check._line", slow)
+    lines = [f"line {i}" for i in range(199)] + ["last a@example.org"]
+    started = time.monotonic()
+    found = await check_log(context(log(*lines)), "main", "web", seconds=0.3)
+    took = time.monotonic() - started
+    assert found.stopped == "time"
+    assert found.lines_available == 200
+    assert 0 < found.lines_checked < 200
+    assert found.lines_read == found.lines_checked
+    # Newest first: the one line with something in it is the newest, and was reached.
+    assert found.counts.emails == 1
+    assert took < 2.0
+    # No thread goes on: nothing is masked after the answer.
+    done = len(calls)
+    time.sleep(0.3)
+    assert len(calls) == done
+
+
+async def test_a_log_over_the_byte_budget_stops_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(check, "CHECK_BYTES", 1000)
+    found = await check_log(context(log(*["x" * 100] * 50)), "main", "web")
+    assert found.stopped == "size"
+    assert 0 < found.lines_checked < 15
+    assert found.lines_available == 50
+
+
+async def test_a_check_that_reaches_the_oldest_line_says_it_did() -> None:
+    found = await check_log(context(log("a", "b")), "main", "web")
+    assert found.stopped is None
+    assert found.lines_checked == found.lines_available == 2

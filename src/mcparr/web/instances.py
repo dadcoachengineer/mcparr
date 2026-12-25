@@ -51,6 +51,7 @@ from mcparr.config import (
     EnvReference,
     FileReference,
     Instance,
+    KindSchema,
     StoredCredential,
     clean_friendly_name,
     is_name,
@@ -202,9 +203,19 @@ def _safe(sentence: str, typed: Iterable[str]) -> bool:
 
 
 def _read_message(
-    text: str, typed: Iterable[str] = ()
+    text: str, typed: Iterable[str] = (), schema: KindSchema | None = None
 ) -> tuple[str, str | None, tuple[Problem, ...]]:
-    """One message of a refusal: the sentence, the field it is about, and the problems it names."""
+    """One message of a refusal: the sentence, the field it is about, and the problems it names.
+    A ``key`` is given only for a name that the app's schema has (``schema``, where known): never
+    a piece of what was typed."""
+    parts = None if schema is None else schema.credential_parts
+    options = None if schema is None else frozenset(schema.options.model_fields)
+
+    def known(name: str, names: frozenset[str] | None) -> str | None:
+        if names is not None:
+            return name if name in names else None
+        return name if _typed_key(name, typed) is not None else None
+
     found = _PLACE.fullmatch(text)
     if found is None:
         return plain(ConfigError(text)), None, ()
@@ -215,45 +226,44 @@ def _read_message(
             continue
         if about == "credential" and words is None:
             names = re.findall(r"'([A-Za-z0-9_]+)'", match.group(1))
-            parts = match.group(1).replace("'", "").replace("_", " ")
+            label = match.group(1).replace("'", "").replace("_", " ")
             return (
-                f"Add the missing credential: {parts}.",
+                f"Add the missing credential: {label}.",
                 about,
                 tuple(
-                    Problem(about, name, f"Add the missing credential: {name.replace('_', ' ')}.")
+                    Problem(
+                        about,
+                        known(name, parts),
+                        f"Add the missing credential: {name.replace('_', ' ')}.",
+                    )
                     for name in names
                 ),
             )
         if words is not None:
-            key: str | None = None
-            if about == "credential":
-                keys = re.findall(r"'([^']*)'", rest)
-                named = _typed_key(keys[0], typed) if len(keys) == 1 else None
-                key = named.strip("'") if named is not None else None
             if about is None:
                 return words, None, ()
-            return words, about, (Problem(about, key, words),)
+            return words, about, (Problem(about, None, words),)
         named = _typed_key(match.group(1), typed)
         sentence = (
             "This app has no such option."
             if named is None
             else f"This app has no option called {named}."
         )
-        return sentence, about, (Problem("options", named.strip("'") if named else None, sentence),)
-    options = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
-    if options is not None:
-        path = options.group(1)
+        return sentence, about, (Problem("options", None, sentence),)
+    invalid = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
+    if invalid is not None:
+        path = invalid.group(1)
         label = path.replace("_", " ").capitalize()
-        message = options.group(2)
+        message = invalid.group(2)
         for pattern, words in _BOUNDS:
             message = pattern.sub(words, message)
         sentence = f"{label}: {message}"
-        first = path.split(".")[0]
-        if not _safe(sentence, typed) or _typed_key(first, typed) is None:
+        key = known(path.split(".")[0], options)
+        if not _safe(sentence, typed) or _typed_key(path.split(".")[0], typed) is None:
             # A name from the typed text, or one that looks like a secret: not repeated.
             sentence = "An option is not valid."
             return sentence, "options", (Problem("options", None, sentence),)
-        return sentence, "options", (Problem("options", first, sentence),)
+        return sentence, "options", (Problem("options", key, sentence),)
     return rest[0].upper() + rest[1:], None, ()
 
 
@@ -265,12 +275,16 @@ def form_error(error: ConfigError, typed: Iterable[str] = ()) -> tuple[str, str 
     return sentence, about
 
 
-def form_problems(error: ConfigError, typed: Iterable[str] = ()) -> tuple[Problem, ...]:
+def form_problems(
+    error: ConfigError, typed: Iterable[str] = (), schema: KindSchema | None = None
+) -> tuple[Problem, ...]:
     """Every field a refusal is about, the first fault's first (#558): the faults of the address,
     the credential and the options, each read on its own."""
     found: list[Problem] = []
     for text in (str(error), *error.more):
-        found.extend(_read_message(text, typed)[2])
+        for problem in _read_message(text, typed, schema)[2]:
+            if problem not in found:
+                found.append(problem)
     return tuple(found)
 
 
@@ -764,8 +778,20 @@ def _with_instances(
                 400, "This is the name of another instance.", field="friendly_name"
             ) from None
         sentence, field = form_error(error, typed)
+        at = re.match(r"instances\[(\d+)\]", str(error))
+        kind = (
+            entries[int(at.group(1))].get("kind")
+            if at and int(at.group(1)) < len(entries)
+            else None
+        )
+        schemas = kind_schemas(ws.kinds)
         raise InstanceError(
-            400, sentence, field=field, problems=form_problems(error, typed)
+            400,
+            sentence,
+            field=field,
+            problems=form_problems(
+                error, typed, schemas.get(kind) if isinstance(kind, str) else None
+            ),
         ) from None
 
 

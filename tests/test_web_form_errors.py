@@ -147,7 +147,7 @@ async def test_one_wrong_field_has_one_problem_with_its_key(site: Site) -> None:
     body = await _refused(site, instance)
     assert _problems(body) == [("credential", "api_key", "Add the missing credential: api key.")]
     body = await _refused(site, arr(options={"timeout": 5}))
-    assert _problems(body) == [("options", "timeout", "This app has no option called 'timeout'.")]
+    assert _problems(body) == [("options", None, "This app has no option called 'timeout'.")]
 
 
 async def test_a_refusal_with_no_field_has_no_problems(site: Site) -> None:
@@ -215,3 +215,26 @@ def test_an_option_path_that_is_what_was_typed_in_a_credential_field_is_not_repe
     assert [(p.key, p.message) for p in form_problems(plain, [typed])] == [
         ("page_size", "Page size: must be a whole number")
     ]
+
+
+async def test_an_unknown_part_and_a_missing_one_are_both_marked(site: Site) -> None:
+    instance = arr()
+    instance["credential"] = {"typed_secret_name": {"source": "stored", "value": "x-0000"}}
+    body = await _refused(site, instance)
+    assert [(f, k) for f, k, _ in _problems(body)] == [
+        ("credential", None),
+        ("credential", "api_key"),
+    ]
+    assert "typed_secret_name" not in str(body["problems"])
+
+
+async def test_two_wrong_options_are_both_marked_and_only_a_known_one_has_a_key(
+    site: Site,
+) -> None:
+    body = await _refused(site, arr(options={"page_size": "many", "bogus_option": 1}))
+    assert [(f, k) for f, k, _ in _problems(body)] == [("options", "page_size"), ("options", None)]
+
+
+async def test_a_name_that_is_not_the_apps_is_never_a_key(site: Site) -> None:
+    body = await _refused(site, arr(options={"bogus_option": 1}))
+    assert _problems(body) == [("options", None, "This app has no option called 'bogus_option'.")]

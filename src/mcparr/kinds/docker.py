@@ -996,7 +996,16 @@ class _Partial:
 
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
-    """The last ``count`` lines of a log answer, oldest first.
+    """The last ``count`` lines of a log answer, oldest first, each masked (:func:`_line`)."""
+    return [
+        _line(stream, raw, first=first) for stream, raw, first in raw_lines(content, tty, count)
+    ]
+
+
+def raw_lines(content: bytes, tty: bool, count: int) -> list[tuple[Stream | None, bytes, bool]]:
+    """The last ``count`` lines of a log answer as they were written, oldest first: the stream
+    (None with a TTY), the line's bytes with its time, and whether it is the first of its stream.
+    Nothing is masked here, and the work is bounded by the size of ``content``.
 
     Docker splits a line longer than its 16 KiB buffer (moby daemon/logger/copier.go) into partial
     messages, and writes each on its own, with the line's time and no ``\n``
@@ -1006,7 +1015,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     read of it."""
     if tty:
         raws, firsts = _pieces(content, count)
-        return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
+        return [(None, raw, f) for raw, f in zip(raws, firsts, strict=True)]
     kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
     split: dict[Stream, _Partial] = {}
     seen: set[Stream] = set()
@@ -1030,7 +1039,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
             lines[-1] = split[stream]
         kept.extend((stream, line, f) for line, f in zip(lines, flags, strict=True))
     return [
-        _line(stream, b"".join(line.parts) if isinstance(line, _Partial) else line, first=f)
+        (stream, b"".join(line.parts) if isinstance(line, _Partial) else line, f)
         for stream, line, f in kept
     ]
 
