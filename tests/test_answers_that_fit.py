@@ -128,7 +128,7 @@ def _models_in(annotation: Any) -> list[type[BaseModel]]:
     return out
 
 
-def lists_of(model: type[ToolOutput]) -> list[str]:
+def lists_of(model: type[BaseModel]) -> list[str]:
     """Every field of an answer that holds a list, of whatever, however it is annotated: a list of
     a ``ToolItem``, of any other model (a result that is a row of its own), of text or of numbers,
     also under ``Annotated`` or ``X | None``. ``notes`` is what a cut writes, so it is no list of
