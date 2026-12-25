@@ -27,6 +27,7 @@ from pydantic import Field, model_validator
 from mcparr import download_code
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
+    NO_PLAYS_CLAUSE,
     InstanceInput,
     Paged,
     PagedInput,
@@ -777,7 +778,7 @@ TOOLS: Final = (
             "Radarr's own library (never a TMDB search). A title search reads the whole "
             "library, so on a very large one (over 128 MiB of JSON) use the id instead. Also gives "
             "the movie's file name (never its folders), size and quality; pass that name to "
-            "tdarr_file to find the file in Tdarr."
+            "tdarr_file to find the file in Tdarr. " + NO_PLAYS_CLAUSE
         ),
         service=KIND,
         input_model=ItemInput,
