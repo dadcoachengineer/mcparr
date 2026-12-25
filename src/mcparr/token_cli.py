@@ -1,0 +1,139 @@
+"""``mcparr token``: make, list, revoke and rename the HTTP transport's bearer tokens (#464).
+
+Plain ``mcparr token`` is what scripts have always called: it prints one new token on standard
+output, and nothing else there, and it replaces the token named ``default`` only. Everything
+else goes to standard error. An error never holds a token or a hash.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final, TextIO
+
+from mcparr.credentials import open_credential_file
+from mcparr.db import Database, DatabaseError
+from mcparr.runtime import is_new_data_dir
+from mcparr.tokens import (
+    DEFAULT_NAME,
+    Token,
+    TokenError,
+    current_tokens,
+    make_token,
+    parse_expires,
+    rename_token,
+    replace_default,
+    revoke_token,
+)
+
+DATABASE_FILE: Final = "mcparr.db"
+EXIT_OK: Final = 0
+EXIT_REFUSED: Final = 1
+EXIT_USAGE: Final = 2
+
+ACTIONS: Final = {"make": 1, "list": 0, "revoke": 1, "rename": 2}
+
+
+def _when(moment: float | None) -> str:
+    if moment is None:
+        return "-"
+    return datetime.fromtimestamp(moment, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _last_used(data_dir: Path) -> dict[str, float]:
+    """When each token was last used. The database is opened only where it exists, so listing
+    never makes one."""
+    if not (data_dir / DATABASE_FILE).exists():
+        return {}
+    try:
+        return Database(data_dir / DATABASE_FILE).token_last_used()
+    except DatabaseError:
+        return {}
+
+
+def _row(token: Token, used: dict[str, float], now: float) -> list[str]:
+    return [
+        token.name,
+        _when(token.made),
+        _when(token.expires),
+        _when(used.get(token.id)),
+        token.state(now),
+    ]
+
+
+def _list(data_dir: Path, out: TextIO, tty: bool, now: float) -> None:
+    used = _last_used(data_dir)
+    rows = [_row(t, used, now) for t in current_tokens(data_dir).tokens]
+    header = ["name", "made", "expires", "last used", "state"]
+    if not tty:
+        # For a pipe: one tab-separated line for each token, times in UTC, "-" for none.
+        for row in rows:
+            out.write("\t".join(row) + "\n")
+        return
+    if not rows:
+        out.write("no tokens\n")
+        return
+    widths = [max(len(r[i]) for r in [header, *rows]) for i in range(len(header))]
+    for row in [header, *rows]:
+        out.write(
+            "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
+            + "\n"
+        )
+
+
+def run(
+    data_dir: Path,
+    action: str | None,
+    names: Sequence[str],
+    expires: str,
+    *,
+    out: TextIO,
+    err: TextIO,
+    tty: bool = False,
+    now: float | None = None,
+) -> int:
+    """Run ``mcparr token`` (``action`` None) or one of its actions; returns the exit code: 0, 1
+    for a change that is refused (the message says why, and holds no secret), 2 for a use that is
+    wrong (the caller prints the usage)."""
+    when = time.time() if now is None else now
+    try:
+        open_credential_file(data_dir, create=is_new_data_dir(data_dir))
+        if action is None:
+            value = replace_default(data_dir, now=when)
+            others = len([t for t in current_tokens(data_dir).tokens if t.name != DEFAULT_NAME])
+            out.write(f"{value}\n")
+            err.write(
+                "mcparr: this is the new bearer token named default. It is shown once and stored "
+                "only as a hash; the earlier default token no longer works. "
+                + (
+                    "No other token is changed."
+                    if others == 0
+                    else f"The {others} other tokens are not changed."
+                    if others > 1
+                    else "The 1 other token is not changed."
+                )
+                + "\n"
+            )
+        elif action == "make":
+            value = make_token(data_dir, names[0], parse_expires(expires, when), now=when)
+            out.write(f"{value}\n")
+            err.write(
+                f"mcparr: token {names[0]} made. It is shown once and stored only as a hash.\n"
+            )
+        elif action == "list":
+            _list(data_dir, out, tty, when)
+        elif action == "revoke":
+            revoke_token(data_dir, names[0])
+            err.write(
+                f"mcparr: token {names[0]} revoked. A running server stops accepting it within "
+                "a few seconds, and ends its open sessions.\n"
+            )
+        else:
+            rename_token(data_dir, names[0], names[1])
+            err.write(f"mcparr: token {names[0]} is now named {names[1]}.\n")
+    except TokenError as error:
+        err.write(f"mcparr: {error}\n")
+        return EXIT_REFUSED
+    return EXIT_OK

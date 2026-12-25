@@ -7,7 +7,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
 when each was last used. An expired token gets a clear answer. Revoking works at once, also for an
-open session. The tokens are made in a later change.
+open session.
+
+`mcparr token make NAME`, `list`, `revoke NAME` and `rename OLD NEW` manage them. Plain
+`mcparr token` still prints one new token and replaces only the one named `default`. The web
+interface gets matching routes that refuse a stale page. The old route that replaced the one
+token is gone, so a page left open across the upgrade cannot replace `default` unwarned.
 
 ## 0.6.1
 

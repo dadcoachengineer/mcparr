@@ -291,7 +291,10 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr` | The server: one HTTP port for the web interface and, when switched on, MCP at `/mcp`. |
 | `mcparr --stdio` | MCP over standard input and output, for a client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
-| `mcparr token` | Creates the HTTP transport's bearer token. It's printed once and stored only as a hash. |
+| `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash. |
+| `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
+| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. |
+| `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |
 | `mcparr admin create` | Creates the web interface's administrator. It prompts for the password and never takes it as an argument. |
 
 ## MCP over HTTP

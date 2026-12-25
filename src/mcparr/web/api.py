@@ -41,11 +41,11 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mcparr import __version__, reasons
+from mcparr import tokens as tokens_mod
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import NAME_RULE, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
-    new_mcp_token,
     open_credential_file,
     prune_retired,
     save_credential_file,
@@ -814,33 +814,148 @@ async def _save_general(request: Request, state: WebState) -> Response:
     )
 
 
-async def _new_token(request: Request, state: WebState) -> Response:
-    await _json_object(request, required=frozenset())
+# --- Tokens (#464) ------------------------------------------------------------------------------
+
+# What the page cannot know yet, said as such: last use by a client and open sessions come from
+# Activity, and a null is "not known", never "none".
+_NOT_KNOWN: Final = None
+
+
+def _token_view(token: tokens_mod.Token, used: Mapping[str, float], now: float) -> dict[str, Any]:
+    last = used.get(token.id)
+    return {
+        "id": token.id,
+        "name": token.name,
+        "made": token.made,
+        "expires": token.expires,
+        "last_used": last,
+        "state": token.state(now),
+        "last_client": _NOT_KNOWN,
+        "last_address": _NOT_KNOWN,
+        "open_sessions": _NOT_KNOWN,
+    }
+
+
+def _token_list(state: WebState, now: float | None = None) -> dict[str, Any]:
+    moment = time.time() if now is None else now
     try:
-        # Kept for its checks: a config.yaml or credential file it cannot use is refused (409).
-        _workspace(state)
-        # Read fresh, so a change written meanwhile by another process (mcparr token, say) is
-        # kept (#25).
-        try:
-            current = open_credential_file(state.data_dir, create=False)
-        except CredentialError as error:
-            raise inst.InstanceError(409, f"fix the credential file first: {error}") from None
-        token, updated = new_mcp_token(current)
-        try:
-            save_credential_file(state.data_dir, updated)
-        except (OSError, CredentialError) as error:
-            _log.error("the bearer token could not be written: %s", type(error).__name__)
-            raise inst.InstanceError(
-                500, f"the token could not be written: {type(error).__name__}; see MCParr's log"
-            ) from None
+        current = tokens_mod.current_tokens(state.data_dir)
+    except CredentialError as error:
+        raise inst.InstanceError(409, f"fix the token files first: {error}") from None
+    used = state.db.token_last_used()
+    return {
+        "revision": current.revision,
+        "max": tokens_mod.MAX_TOKENS,
+        "tokens": [_token_view(t, used, moment) for t in current.tokens],
+    }
+
+
+async def _tokens(request: Request, state: WebState) -> Response:
+    try:
+        return JSONResponse(_token_list(state))
     except inst.InstanceError as error:
         return _instance_error(error)
-    _log.info("a new bearer token was created for the HTTP transport")
+
+
+def _token_change(error: tokens_mod.TokenError) -> inst.InstanceError:
+    """A refused change as the page is told. Both 409s are said in words that name no secret."""
+    if isinstance(error, tokens_mod.StaleTokens):
+        return _StaleTokens(409, "the tokens changed since this page loaded: reload and try again")
+    if isinstance(error, tokens_mod.TokenConflict):
+        return inst.InstanceError(409, str(error))
+    if isinstance(error, tokens_mod.TokenInvalid):
+        return inst.InstanceError(400, str(error))
+    return inst.InstanceError(409, f"fix the token files first: {error}")
+
+
+class _StaleTokens(inst.InstanceError):
+    """A change drawn from an older list, so the page can tell it from a name in use."""
+
+
+def _token_error(error: inst.InstanceError) -> Response:
+    body: dict[str, Any] = {"error": error.message}
+    if isinstance(error, _StaleTokens):
+        body["code"] = "stale"
+    return JSONResponse(body, status_code=error.status)
+
+
+def _token_write(action: Callable[[], str | None]) -> str | None:
+    try:
+        return action()
+    except tokens_mod.TokenError as error:
+        raise _token_change(error) from None
+    except (OSError, CredentialError) as error:
+        _log.error("the token files could not be written: %s", type(error).__name__)
+        raise inst.InstanceError(
+            500, f"the tokens could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+
+
+def _revision_of(body: Mapping[str, Any]) -> str:
+    revision = body["revision"]
+    if not isinstance(revision, str):
+        raise _Refused(400, "revision must be text")
+    return revision
+
+
+async def _make_token(request: Request, state: WebState) -> Response:
+    """Make a token beside the others and show it once. It never replaces one."""
+    body = await _json_object(
+        request, required=frozenset({"name", "revision"}), optional=frozenset({"expires"})
+    )
+    name, expires = body["name"], body.get("expires", "never")
+    if not isinstance(name, str) or not isinstance(expires, str | None):
+        raise _Refused(400, "name and expires must be text")
+    try:
+        when = time.time()
+        value = _token_write(
+            lambda: tokens_mod.make_token(
+                state.data_dir,
+                name,
+                tokens_mod.parse_expires("never" if expires is None else expires, when),
+                now=when,
+                expected=_revision_of(body),
+            )
+        )
+        listed = _token_list(state, when)
+    except inst.InstanceError as error:
+        return _token_error(error)
+    _log.info("a bearer token was made for the HTTP transport")
     # Shown this once; only its hash is kept.
     return JSONResponse(
-        {"token": token, "tag": (updated.mcp_token_sha256 or "")[:8]},
-        headers={"Cache-Control": "no-store"},
+        {**listed, "token": value, "name": name}, headers={"Cache-Control": "no-store"}
     )
+
+
+async def _rename_token(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"name", "revision"}))
+    new = body["name"]
+    if not isinstance(new, str):
+        raise _Refused(400, "name must be text")
+    old = request.path_params["name"]
+    try:
+        _token_write(
+            lambda: tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body))
+        )
+        listed = _token_list(state)
+    except inst.InstanceError as error:
+        return _token_error(error)
+    _log.info("a bearer token was renamed")
+    return JSONResponse(listed)
+
+
+async def _revoke_token(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"revision"}))
+    name = request.path_params["name"]
+    try:
+        _token_write(
+            lambda: tokens_mod.revoke_token(state.data_dir, name, expected=_revision_of(body))
+        )
+        listed = _token_list(state)
+    except inst.InstanceError as error:
+        return _token_error(error)
+    _log.info("a bearer token was revoked")
+    return JSONResponse(listed)
 
 
 async def _change_login(request: Request, state: WebState) -> Response:
@@ -1336,7 +1451,10 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/tools/drop-unknown", _drop_unknown_overrides, ["POST"]),
             route("/settings/general", _general, ["GET"]),
             route("/settings/general", _save_general, ["PUT"]),
-            route("/settings/token", _new_token, ["POST"]),
+            route("/settings/tokens", _tokens, ["GET"]),
+            route("/settings/tokens", _make_token, ["POST"]),
+            route("/settings/tokens/{name}", _rename_token, ["PUT"]),
+            route("/settings/tokens/{name}", _revoke_token, ["DELETE"]),
             route("/settings/login", _change_login, ["PUT"]),
             route("/settings/logging", _logging, ["GET"]),
             route("/settings/logging", _save_logging, ["PUT"]),
