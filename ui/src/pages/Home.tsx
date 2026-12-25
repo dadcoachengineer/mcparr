@@ -19,6 +19,7 @@ import { ClientPicker } from "../components/ClientPicker";
 import { CopyButton } from "../components/CopyButton";
 import { Instructions, TokenDialog } from "../components/Token";
 import { formatTime, useStates } from "../hooks";
+import { TOKEN_UNKNOWN, tokenState } from "../token";
 
 // Home (#460): is it working, what may the assistant see, and how do I connect it. Everything but
 // the apps' states comes from MCParr's own data, so the page is there at once and the states fill
@@ -230,6 +231,17 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
     void load();
   }, []);
 
+  // Home's own data is missing while config.yaml cannot be read, and after a failed request. It is
+  // asked for again on the status poll the page already has, as "Needs attention" is, until it
+  // comes: no timer of its own, and nothing asked while it is whole (#569).
+  const incomplete = data === null ? error !== null : data.mcp === undefined;
+  useEffect(() => {
+    if (incomplete && status !== null) {
+      void load();
+    }
+    // Only a new status answer asks again.
+  }, [status]);
+
   const rows = useMemo(() => states.answer?.instances ?? [], [states.answer]);
   const warnings = states.answer?.warnings ?? [];
   const setup = states.answer?.setup ?? [];
@@ -295,7 +307,7 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
           <Lately data={data} configured={configured} labels={labels} appOf={appOf} />
         </div>
         <div className="home-side">
-          <Connect data={data} onMade={() => void load()} />
+          <Connect data={data} failed={error !== null && data === null} onMade={() => void load()} />
           <Sees data={data} />
           <System status={status} data={data} />
         </div>
@@ -618,7 +630,7 @@ function AppsTable({
 
 function FirstSteps({ data }: { data: HomeData | null }): ReactNode {
   const heading = useId();
-  const tokenSet = data?.mcp?.token_set === true;
+  const token = tokenState(data?.mcp?.token_set);
   return (
     <section className="card first-steps" aria-labelledby={heading}>
       <h2 id={heading}>Welcome to MCParr</h2>
@@ -635,10 +647,14 @@ function FirstSteps({ data }: { data: HomeData | null }): ReactNode {
             Add an app
           </a>
         </li>
-        <li className={tokenSet ? "done" : ""}>
+        <li className={token === "set" ? "done" : ""}>
           <strong>Make a token.</strong>{" "}
-          {tokenSet ? "A token is set." : "Your assistant needs one to reach MCParr over HTTP."}{" "}
-          It is on the right.
+          {token === "set"
+            ? "A token is set."
+            : token === "none"
+              ? "Your assistant needs one to reach MCParr over HTTP."
+              : "Whether one is set is not known yet."}{" "}
+          {token === "unknown" ? "" : "It is on the right."}
         </li>
         <li>
           <strong>Connect your assistant.</strong> Copy the command for it from the right, then ask:
@@ -751,7 +767,7 @@ function Sees({ data }: { data: HomeData | null }): ReactNode {
   return (
     <section className="card side-card" aria-labelledby={heading}>
       <h2 id={heading}>What may it see?</h2>
-      {data?.tools === undefined ? (
+      {data?.tools === undefined || data.masking === undefined ? (
         <p className="hint">Loading…</p>
       ) : (
         <>
@@ -761,7 +777,7 @@ function Sees({ data }: { data: HomeData | null }): ReactNode {
             </a>{" "}
             are on.
           </p>
-          {data.masking === undefined || data.masking.length === 0 ? (
+          {data.masking.length === 0 ? (
             <p>
               Every app shows what it shows by default.{" "}
               <a href="#/settings/masking">Tools and Masking</a>
@@ -843,16 +859,21 @@ function System({
 
 function Connect({
   data,
+  failed,
   onMade,
 }: {
   data: HomeData | null;
+  // The request for Home's data failed: nothing is known of the token.
+  failed: boolean;
   onMade: () => void;
 }): ReactNode {
   const heading = useId();
   const [making, setMaking] = useState(false);
   // The address the browser uses, so it works under a URL base and from another machine.
   const address = new URL("mcp", document.baseURI).href;
-  const tokenSet = data?.mcp?.token_set === true;
+  const token = tokenState(data?.mcp?.token_set);
+  // A page still loading says nothing of the token yet; one that cannot tell says so.
+  const loading = data === null && !failed;
   return (
     <section className="card side-card" aria-labelledby={heading}>
       <h2 id={heading}>
@@ -869,18 +890,26 @@ function Connect({
           <a href="#/settings/general">General</a>.
         </p>
       )}
-      <div className="token-row">
-        <p>{tokenSet ? "A token is set." : "No token is set."}</p>
-        <button type="button" onClick={() => setMaking(true)}>
-          <KeyRound size={16} aria-hidden />
-          {tokenSet ? "Make a new token" : "Make a token"}
-        </button>
-      </div>
+      {token === "unknown" ? (
+        loading ? null : (
+          <p className="hint" role="status">
+            {TOKEN_UNKNOWN}
+          </p>
+        )
+      ) : (
+        <div className="token-row">
+          <p>{token === "set" ? "A token is set." : "No token is set."}</p>
+          <button type="button" onClick={() => setMaking(true)}>
+            <KeyRound size={16} aria-hidden />
+            {token === "set" ? "Make a new token" : "Make a token"}
+          </button>
+        </div>
+      )}
       <ClientPicker address={address} token={null} />
       {data?.instructions !== undefined && <Instructions text={data.instructions} />}
       {making && (
         <TokenDialog
-          tokenSet={tokenSet}
+          tokenState={token}
           address={address}
           instructions={data?.instructions}
           onMade={onMade}

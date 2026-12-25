@@ -233,6 +233,13 @@ export function NameChoices({
             value={search}
             autoComplete="off"
             onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              // A search is no save: Enter would otherwise submit the whole form (#570). An input
+              // method's Enter ends its composition, and the browser submits nothing for it.
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+              }
+            }}
           />
         </label>
       )}
@@ -292,7 +299,7 @@ export function NameChoices({
               setTypedProblem(null);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter") {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 add();
               }

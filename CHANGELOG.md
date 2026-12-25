@@ -5,6 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **Unknown is not "no", and Enter in a search saves nothing
+  ([#569](https://github.com/dadcoachengineer/mcparr/issues/569),
+  [#570](https://github.com/dadcoachengineer/mcparr/issues/570)):** while `config.yaml` cannot be
+  read, Home and General no longer say "No token is set." or offer "Make a token": they say that
+  MCParr can't tell until the file can be read, as they do while loading or after a failed request.
+  Home asks again on the status poll it already has, so a repaired file shows without Refresh. The
+  token dialog warns whenever a token is set or might be, and reads the state again when the button
+  is pressed: if another session set one meanwhile, it shows the warning and sends nothing until
+  the button is pressed again. Enter in the container search no longer saves the form, and the two
+  notes for a save that is not in force now say where the reason is: on Home, under "Needs
+  attention".
 - **Every sentence of a text stands in the structured part too
   ([#566](https://github.com/dadcoachengineer/mcparr/issues/566)):** Claude Code gives its assistant
   only the structured part, so the sentence of a cut answer (ask again with `offset=N` or a smaller

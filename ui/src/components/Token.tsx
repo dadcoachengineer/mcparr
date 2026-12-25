@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
 import { ago, useLeaveGuard } from "../hooks";
+import { type TokenState, tokenState as stateOf } from "../token";
 import { ClientPicker } from "./ClientPicker";
 import { CopyButton, selectContents } from "./CopyButton";
 import { ErrorNote } from "./Layout";
@@ -76,13 +77,14 @@ function useFirstCall(
 }
 
 export function TokenDialog({
-  tokenSet,
+  tokenState,
   address,
   instructions,
   onMade,
   onClose,
 }: {
-  tokenSet: boolean;
+  // What the page knew when the dialog was opened. It is read again when the button is pressed.
+  tokenState: TokenState;
   address: string;
   instructions: string | undefined;
   // Told once a token is made, so the page can say a token is set.
@@ -97,6 +99,10 @@ export function TokenDialog({
   const copyToken = useRef<HTMLButtonElement>(null);
   const [tag, setTag] = useState<string | null>(null);
   const [notInForce, setNotInForce] = useState(false);
+  // The warning is shown when a token is set or might be: judged at the opening, and again at the
+  // press (#569). One that turns out to be set at the press is warned of, and nothing is sent until
+  // the button is pressed again.
+  const [warning, setWarning] = useState<TokenState>(tokenState);
   const { seen: first, replaced } = useFirstCall(token !== null, tag);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
@@ -110,6 +116,16 @@ export function TokenDialog({
     setBusy(true);
     setError(null);
     try {
+      if (warning === "none") {
+        const now = await loadHome().then(
+          (fresh) => stateOf(fresh.mcp?.token_set),
+          () => "unknown" as const,
+        );
+        if (now !== "none") {
+          setWarning(now);
+          return;
+        }
+      }
       const made = await newBearerToken();
       setTag(made.tag ?? null);
       setNotInForce(made.applied === false);
@@ -152,7 +168,7 @@ export function TokenDialog({
             </button>
             <button type="submit" form="token-start" disabled={busy}>
               <KeyRound size={16} aria-hidden />
-              {tokenSet ? "Replace the token" : "Make the token"}
+              {warning === "none" ? "Make the token" : "Replace the token"}
             </button>
           </>
         ) : (
@@ -175,10 +191,11 @@ export function TokenDialog({
             Your assistant sends a bearer token to reach MCParr over HTTP. The token is shown once,
             and only its hash is kept.
           </p>
-          {tokenSet && (
+          {warning !== "none" && (
             <p role="note" className="warn-line">
-              A token is set already. Replacing it ends the old one: every client that uses it stops
-              working until it has the new token.
+              {warning === "set" ? "A token is set already." : "A token may be set already."}{" "}
+              Replacing it ends the old one: every client that uses it stops working until it has
+              the new token.
             </p>
           )}
           <ErrorNote message={error} />
@@ -200,7 +217,7 @@ export function TokenDialog({
             {notInForce && !replaced && (
               <p role="alert" className="warn-line">
                 Saved, but not in force yet. The old token still works until MCParr applies the
-                new one, within a few seconds. System says why if it does not.
+                new one, within a few seconds. The reason is on Home, under Needs attention, if it does not.
               </p>
             )}
             <div className="copy-line">
