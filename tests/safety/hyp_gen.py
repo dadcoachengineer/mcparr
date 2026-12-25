@@ -32,20 +32,25 @@ from hypothesis import HealthCheck, settings
 from hypothesis import strategies as st
 
 from mcparr.safety.fence import strip_invisible
+from mcparr.safety.redact import HELD_MARK, TRUNCATED, _prepared
 
 # --- settings ------------------------------------------------------------------------------------
 
 
-def tuned(examples: int) -> settings:
-    """The settings of one test: ``examples`` in CI, or what ``MCPARR_HYPOTHESIS_EXAMPLES`` says."""
+def tuned(examples: int, *, most: int | None = None) -> settings:
+    """The settings of one test: ``examples`` in CI, or what ``MCPARR_HYPOTHESIS_EXAMPLES`` says
+    (at most ``most``, for a test that is run many times over). ``MCPARR_HYPOTHESIS_RANDOM=1``
+    turns ``derandomize`` off, so that each run draws other texts (for a long run)."""
     given = os.environ.get("MCPARR_HYPOTHESIS_EXAMPLES")
     return settings(
-        max_examples=int(given) if given else examples,
-        derandomize=True,
+        max_examples=min(int(given), most or int(given)) if given else examples,
+        derandomize=os.environ.get("MCPARR_HYPOTHESIS_RANDOM") != "1",
         deadline=None,
         database=None,
         print_blob=True,
-        suppress_health_check=list(HealthCheck),
+        # Only the speed check is off (a machine under load). The others stay on, so that a
+        # strategy which throws most examples away, or draws too much, is noticed.
+        suppress_health_check=[HealthCheck.too_slow],
     )
 
 
@@ -220,12 +225,6 @@ def forms_of(secret: str) -> set[str]:
     return {f for form in plain for f in (form, form.upper(), form.lower())}
 
 
-def least_for(secret: str) -> int:
-    """The shortest piece to count: 2, or 6 for a secret of hex digits alone, whose pieces are
-    also the numbers and the escapes (``%2F0``) of the text around it."""
-    return 6 if set(secret.casefold()) <= set("0123456789abcdef") else 2
-
-
 @functools.cache
 def _vocabulary() -> tuple[re.Pattern[str], re.Pattern[str], tuple[str, ...]]:
     """What the text around a secret is made of: its escapes (``%2F``, ``&amp;``, ``\\u0026``), and
@@ -239,37 +238,76 @@ def _vocabulary() -> tuple[re.Pattern[str], re.Pattern[str], tuple[str, ...]]:
     return escapes, names, words
 
 
-def explained(answer: str) -> str:
+# How far before its limit a text may be cut: the fence's wrapper and a mark kept whole take room.
+_SLACK = 64
+
+
+def words_at_cut(value: str, limit: int) -> tuple[str, ...]:
+    """The words that a cut of ``value`` to about ``limit`` characters may have ended in, each
+    whole (the end of the cut text and what follows it in ``value``). A way that fences its answer
+    cuts a little before ``limit``, so the places up to :data:`_SLACK` characters before are
+    tried. Call it where :func:`answers` does, with the held values
+    in place."""
+    full = _prepared(value, len(value) + len(TRUNCATED))
+    found: list[str] = []
+    for end in range(max(1, limit - _SLACK), min(limit + _SLACK, len(full) - 1) + 1):
+        head = re.search(r"[A-Za-z0-9]+\Z", full[:end])
+        goes_on = re.match(r"[A-Za-z0-9]*", full[end:])
+        if head and goes_on:
+            # A held value's mark is no part of a word: the parts around it are the words.
+            found.extend(w for w in (head.group(0) + goes_on.group(0)).split(HELD_MARK) if w)
+    return tuple(dict.fromkeys(found))
+
+
+def explained(answer: str, words_cut: tuple[str, ...] = ()) -> str:
     """``answer`` in lower case with what the text around a secret explains taken out (each
-    escape, each whole word of the vocabulary, and the start of a word that a cut left at the end
-    of the text) and a ``\\x00`` in its place, so that two pieces never join into a new one."""
+    escape, each whole word of the vocabulary and, when the text was cut, the start of a word that
+    the cut may have ended in, which ``words_cut`` gives whole: see :func:`words_at_cut`) and a
+    ``\\x00`` in its place, so that two pieces never join into a new one. Nothing else is
+    excused: not the start of a word that the text does not hold there."""
     escapes, names, words = _vocabulary()
-    # The escapes go first: a cut word may start with the letters that end one (``%253B`` + ``l``).
-    low = escapes.sub("\x00", answer.casefold())
-    # A word the text was cut in: its start, before the notice of the cut or at the end.
+    low = answer.casefold()
+    # An escape that the cut split (``%255`` of ``%255B``, ``&am``, ``\\u00``): its start only.
+    low = re.sub(
+        r"(?:%(?:25)*[2-5]?|&(?:a(?:mp?)?|lt?|gt?|q(?:u(?:ot?)?)?|#(?:x(?:2)?|3)?)?"
+        r"|\\+u(?:0(?:0[0-9a-f]?)?)?)(?=…\[truncated|<</>>|\Z)",
+        "\x00",
+        low,
+    )
     tail = re.search(r"([a-z0-9]+)(?=…\[truncated|<</>>|\Z)", low)
     if tail:
-        # The longest end of the run that starts a word (``252ftor`` ends in ``tor``).
-        for start in range(tail.start(1), tail.end(1)):
-            if any(word.startswith(low[start : tail.end(1)]) for word in words):
-                low = low[:start] + "\x00" + low[tail.end(1) :]
-                break
-    return names.sub("\x00", low)
+        run = tail.group(1)
+        # The word may start after an escape (``%252Ftorrent``: ``torrent``).
+        for whole in (w.casefold() for w in words_cut):
+            if not whole.startswith(run):
+                continue
+            for k in range(len(run)):
+                before = low[: tail.start(1) + k]
+                if whole[k:] in words and (k == 0 or re.search(escapes.pattern + r"\Z", before)):
+                    return names.sub(
+                        "\x00",
+                        escapes.sub("\x00", low[: tail.start(1) + k] + "\x00" + low[tail.end(1) :]),
+                    )
+    return names.sub("\x00", escapes.sub("\x00", low))
 
 
-def leaked(secrets: list[str], answer: str, *, least: int = 2) -> str | None:
-    """A piece of ``least`` or more characters of one of ``secrets``, in a form that
+def leaked(
+    secrets: list[str], answer: str, *, least: int = 2, words_cut: tuple[str, ...] = ()
+) -> str | None:
+    """A piece of ``least`` or more characters (one of them a letter or a digit: a piece of signs
+    alone, such as ``__`` or ``//``, is in the text around a secret by chance, which gave false
+    alarms at 20,000 examples) of one of ``secrets``, in a form that
     :func:`forms_of` writes, that ``answer`` holds once :func:`explained` has taken out what the
     text around the secret explains; None if there is none. The piece may be any part of the
-    secret."""
-    seen = explained(answer)
+    secret. ``words_cut`` are the words a cut may have ended in, if the text was cut."""
+    seen = explained(answer, words_cut)
     for secret in secrets:
         for form in forms_of(secret):
             low = form.casefold()
             for start in range(len(low) - least + 1):
                 for end in range(start + least, min(len(low), start + 14) + 1):
                     piece = low[start:end]
-                    if piece in seen and sum(c.isalnum() for c in piece) >= least:
+                    if piece in seen and any(c.isalnum() for c in piece):
                         return piece
             if len(low) > 14 and low in seen:
                 return low
@@ -356,6 +394,14 @@ BENIGN += " " + " ".join(
 )
 # The fence writes ``&``, ``<`` and ``>`` as HTML.
 BENIGN += " " + html.escape(BENIGN)
+
+
+def add_vocabulary(*phrases: str) -> None:
+    """Add the words of ``phrases`` to what the oracle explains (a module that writes more names
+    around its secrets than this one does)."""
+    global BENIGN
+    BENIGN += " " + " ".join(phrases).casefold()
+    _vocabulary.cache_clear()
 
 
 @st.composite

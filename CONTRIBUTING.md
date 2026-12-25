@@ -2,8 +2,8 @@
 
 Thank you for helping. MCParr reads the state of people's media stacks, some of them on private
 trackers, so a few rules matter more here than in most projects. They are in
-[`AGENTS.md`](AGENTS.md), written for AI agents and followed by everyone who contributes; the product contract is
-[`docs/PRD.md`](docs/PRD.md). This file is the short version.
+[`AGENTS.md`](AGENTS.md), written for AI agents and followed by everyone who contributes; the
+product contract is [`docs/PRD.md`](docs/PRD.md). This file is the short version.
 
 ## Before you start
 
@@ -24,8 +24,8 @@ trackers, so a few rules matter more here than in most projects. They are in
 - **No requests to trackers or indexers,** directly or by making another app send one: no indexer
   search or test in Prowlarr, no filter or indexer test in autobrr, no search command in Sonarr or
   Radarr.
-- **Fixtures only.** Tests and scripts run against hand-built or recorded fixtures. None calls a live
-  service.
+- **Fixtures only.** Tests and scripts run against hand-built or recorded fixtures. None calls a
+  live service.
 - **Nothing from your own installation** goes into the repository, an issue or a pull request: no
   real addresses, hostnames, container names, tracker names, account names, keys or tokens. Fixtures
   use obviously fake values (`fake-api-key-0000`) and documentation addresses (`192.0.2.0/24`,
@@ -121,18 +121,24 @@ or pushes.
 Two more, for a change to how text is masked (`AGENTS.md` says when). Both run by hand and none is
 a gate.
 
-- **Hypothesis** (a development dependency, MPL-2.0, so nothing of it is in the package) makes up
-  texts and shrinks a failure to a short one. `uv run pytest tests/safety/test_hyp_*.py` runs a
-  fixed number of examples that are the same on every run (`derandomize`), and takes about 10
-  seconds. `MCPARR_HYPOTHESIS_EXAMPLES=100000 nice uv run pytest tests/safety/test_hyp_*.py --no-cov`
-  runs each test that long. A pass means that no text of the kinds in `tests/safety/hyp_gen.py`
-  showed a planted secret, not that none can: each strategy says what it does not make.
-- **`scripts/break_changed_lines.py`** breaks, one at a time, each place on the lines your branch
-  changes in `src/` (comparisons, `and` and `or`, numbers, `return`, a dropped call, a branch
-  taken or never, and parts of a regular expression), runs only the tests that run that line (it first runs the suite once under coverage to learn
-  which; `--tests` names fewer files), and lists each break that all of them passed. It works in a copy and writes nothing in your tree. A
-  listed break is a test you may lack, or a break that changes nothing (read each). An empty list
-  does not show that the lines are right.
+- **Hypothesis** (a development dependency, MPL-2.0, so nothing of it is in the package) makes
+  up texts and shrinks a failure to a short one. `uv run pytest tests/safety/test_hyp_*.py` runs
+  a fixed number of examples that are the same on every run (`derandomize`) and takes about 20
+  seconds. For a long run by hand:
+  `MCPARR_HYPOTHESIS_EXAMPLES=100000 nice uv run pytest tests/safety/test_hyp_*.py --no-cov`,
+  and add `MCPARR_HYPOTHESIS_RANDOM=1` to draw other texts each time.
+  The tests plant fake secrets that MCParr holds (`test_hyp_held`, `test_hyp_base64`), secrets
+  that only a key's name or a shape can tell (`test_hyp_unheld`), links and logins
+  (`test_hyp_links`), and compare the masker with `redact()` (`test_hyp_masker`). A pass means
+  that no text of the kinds in `tests/safety/hyp_gen.py` and `hyp_unheld.py` showed a planted
+  secret, not that none can: each strategy says what it does not make.
+- **`scripts/break_changed_lines.py`** breaks, one at a time, each place on the lines your
+  branch changes in `src/` (comparisons, `and` and `or`, numbers, `return`, a dropped call, a
+  branch taken or never, and parts of a regular expression). It runs the suite once under
+  coverage to learn which tests run each line (`--tests` names fewer files), runs only those
+  for each break, and lists each break that all of them passed. It works in a copy and writes
+  nothing in your tree. A listed break is a test you may lack, or a break that changes nothing
+  (read each). An empty list does not show that the lines are right.
 
 ## Pull requests
 

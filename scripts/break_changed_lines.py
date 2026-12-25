@@ -47,6 +47,7 @@ import sys
 import tempfile
 import time
 import tokenize
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -298,18 +299,17 @@ def regex_variants(body: str) -> list[tuple[str, str]]:
         elif c == ")":
             depth -= 1
             if stack_open:
-                stack_open.pop()
+                opened = stack_open.pop()
+                if re.match(r"\(\?<?[=!]", body[opened:]):
+                    out.append(("look-around removed", body[:opened] + body[i + 1 :]))
         elif c == "|":
             bars.append((i, depth))
-        elif (
-            c in "+*?" and i > 0 and body[i - 1] != "(" and not (c == "?" and body[i - 1] in "+*?")
-        ):
-            width = 2 if body[i + 1 : i + 2] in ("+", "?") and c in "+*?" else 1
-            out.append((f"quantifier {body[i : i + width]} dropped", body[:i] + body[i + width :]))
-            if c == "+":
-                out.append(("+ to *", body[:i] + "*" + body[i + 1 :]))
-            elif c == "*":
-                out.append(("* to +", body[:i] + "+" + body[i + 1 :]))
+        elif c in "+*?" and i > 0 and body[i - 1] != "(":
+            # A quantifier and its suffix (``+``, ``++``, ``+?``, ``*+``, ``??``) are one thing.
+            token = c + (body[i + 1] if body[i + 1 : i + 2] in ("+", "?") else "")
+            out.extend(_quantifier_variants(body, i, token))
+            i += len(token)
+            continue
         elif c == "{":
             found = re.match(r"\{(\d+)(?:,(\d*))?\}", body[i:])
             if found:
@@ -325,7 +325,19 @@ def regex_variants(body: str) -> list[tuple[str, str]]:
                 else:
                     new = f"{{{low + 1},{high}}}"
                 out.append((f"bound {text} to {new}", body[:i] + new + body[i + len(text) :]))
+                if low > 0:
+                    out.append(
+                        (
+                            f"bound {text} to {{{low - 1}}}",
+                            body[:i] + f"{{{low - 1}}}" + body[i + len(text) :],
+                        )
+                    )
                 i += len(text)
+                suffix = body[i : i + 1]
+                if suffix in ("+", "?"):
+                    kind = "possessive to greedy" if suffix == "+" else "lazy to greedy"
+                    out.append((f"{text}{suffix}: {kind}", body[:i] + body[i + 1 :]))
+                    i += 1
                 continue
         elif c in "^$" and depth >= 0 and body[i - 1 : i] != "[":
             out.append((f"anchor {c} dropped", body[:i] + body[i + 1 :]))
@@ -338,6 +350,21 @@ def regex_variants(body: str) -> list[tuple[str, str]]:
             seen.add(new)
             unique.append((kind, new))
     return unique
+
+
+def _quantifier_variants(body: str, at: int, token: str) -> list[tuple[str, str]]:
+    """The breaks of the quantifier ``token`` at ``body[at]`` that still compile: it dropped, its
+    count changed (``+`` and ``*``), and its suffix taken off (possessive or lazy to greedy)."""
+    end = at + len(token)
+    out = [(f"quantifier {token} dropped", body[:at] + body[end:])]
+    base, suffix = token[0], token[1:]
+    other = {"+": "*", "*": "+"}.get(base)
+    if other:
+        out.append((f"{base} to {other}", body[:at] + other + suffix + body[end:]))
+    if suffix:
+        kind = "possessive to greedy" if suffix == "+" else "lazy to greedy"
+        out.append((f"{token}: {kind}", body[:at] + base + body[end:]))
+    return out
 
 
 def _class_variants(body: str, start: int, end: int) -> list[tuple[str, str]]:
@@ -538,6 +565,13 @@ def _pytest(
 Covering = dict[tuple[str, int], list[str]]
 
 
+def _test_id(context: str) -> str:
+    """The test id of a coverage context (``id|run``, ``id|setup``): a parameter may hold a ``|``
+    itself, so only the phase at the end is taken off."""
+    head, _, phase = context.rpartition("|")
+    return head if phase in ("run", "setup", "teardown") else context
+
+
 def covering_tests(
     python: str, tree: Path, paths: Sequence[str], tests: Sequence[str], jobs: int, timeout: int
 ) -> Covering:
@@ -576,9 +610,9 @@ def covering_tests(
             by_line = data.contexts_by_lineno(
                 str((tree / path).resolve())
             ) or data.contexts_by_lineno(str(tree / path))
-            every = sorted({c.split("|")[0] for cs in by_line.values() for c in cs if c})
+            every = sorted({_test_id(c) for cs in by_line.values() for c in cs if c})
             for line, contexts in by_line.items():
-                ids = sorted({c.split("|")[0] for c in contexts if c})
+                ids = sorted({_test_id(c) for c in contexts if c})
                 # A line that ran only while the module was imported (a pattern, a table) is read
                 # by any test that runs the module's code: those are the tests it can change.
                 found[(path, line)] = ids or every
@@ -689,6 +723,17 @@ def _check_import(python: str, tree: Path) -> None:
         )
 
 
+def _blind_lines(outcomes: list[Outcome]) -> dict[str, tuple[int, int]]:
+    """The lines where more than a third of the breaks are invalid: ``path:line`` to
+    ``(invalid, all)``."""
+    totals: dict[str, list[int]] = {}
+    for item in outcomes:
+        entry = totals.setdefault(f"{item.broken.path}:{item.broken.line}", [0, 0])
+        entry[0] += item.status == "invalid"
+        entry[1] += 1
+    return {k: (v[0], v[1]) for k, v in sorted(totals.items()) if v[0] * 3 > v[1]}
+
+
 def _report(
     stream: TextIO,
     base: str,
@@ -706,9 +751,26 @@ def _report(
         f"{count['invalid']} (does not import, not counted), not noticed {count['not noticed']}, "
         f"no test runs the line {count['not run']}.\n"
     )
+    blind = _blind_lines(outcomes)
+    if count["invalid"]:
+        by_kind = Counter(
+            " ".join(o.broken.kind.split()[:2]) for o in outcomes if o.status == "invalid"
+        )
+        shown = ", ".join(f"{kind} {n}" for kind, n in by_kind.most_common(6))
+        stream.write(f"invalid by kind: {shown}\n")
+    if outcomes and count["invalid"] * 3 > len(outcomes):
+        stream.write(
+            f"\nWARNING: {count['invalid']} of {len(outcomes)} breaks did not compile or import, "
+            "more than a third. This run looked at too little to say that the lines are covered: "
+            "do not read the list below, or an empty one, as good news.\n"
+        )
+    for where, (bad, total) in blind.items():
+        stream.write(f"WARNING: {where}: {bad} of {total} breaks on this line are invalid.\n")
     missed = [o for o in outcomes if o.status in ("not noticed", "not run")]
     if not missed:
-        stream.write("Every break was noticed. That is not a proof that the lines are right.\n")
+        stream.write(
+            "No break that ran was missed. That is not a proof that the lines are right.\n"
+        )
         return
     stream.write(
         "\nNot noticed (read each: a test that is missing, or a break that changes nothing):\n"
