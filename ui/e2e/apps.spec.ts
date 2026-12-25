@@ -171,7 +171,7 @@ test.describe("saving against the real server", () => {
     await qbit.getByRole("group", { name: "qBittorrent addresses" }).getByLabel("Shown").check();
     await page.getByRole("switch", { name: "Offer stack_health" }).click();
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+    await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
     await expect.poll(configText).toMatch(/stack_health: disabled/);
     await expect.poll(configText).toMatch(/address: show/);
   });
@@ -601,7 +601,7 @@ test.describe("the page with made-up apps", () => {
     await page.route("**/api/v1/tools/drop-unknown", async (route) => {
       sent.push(route.request().postDataJSON());
       fixed = true;
-      await route.fulfill({ json: {} });
+      await route.fulfill({ json: { applied: false } });
     });
     await logIn(page);
     await page.goto("./#/tools");
@@ -618,6 +618,8 @@ test.describe("the page with made-up apps", () => {
     await card.getByRole("button", { name: "Yes, remove" }).click();
     await expect(card).toBeHidden();
     await expect(drawer(page, "Sonarr")).toBeVisible();
+    // #530: removed from config.yaml, not yet in force: the shell says so.
+    await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
     expect(sent).toEqual([{ revision: "rev-1", names: ["gone_tool", "old_tool"] }]);
   });
 

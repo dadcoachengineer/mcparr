@@ -2476,7 +2476,7 @@ async def test_the_users_are_read_four_at_a_time() -> None:
     )
     assert isinstance(output, mb.ItemDetail)
     assert len(context.sent) == 2 + 12
-    assert 1 < peak <= mb.PLAYER_READS_AT_ONCE
+    assert peak == 4  # the literal: a changed constant must change this test too
 
 
 async def test_a_failure_stops_the_reads_not_yet_started() -> None:

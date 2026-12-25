@@ -1008,9 +1008,8 @@ async def test_a_listed_account_without_a_code_ends_the_search_and_is_not_called
 
 def test_the_marker_and_the_code_are_told_apart_in_the_sentence_every_tool_carries() -> None:
     sentence = person_code.SENTENCE
-    assert "the same marker means the same name" in sentence
-    assert "the same code means the same account on a media server" in sentence
-    assert "one marker and two codes" in sentence
+    assert "The same marker means the same name, the same code means the same account." in sentence
+    assert len(sentence) < 250
 
 
 def test_the_owner_is_said_to_be_missing_in_plexs_sessions_only() -> None:

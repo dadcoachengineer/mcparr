@@ -404,7 +404,7 @@ async def test_a_call_in_flight_at_a_stop_is_ended_and_recorded_as_stopped(
         with anyio.fail_after(30):
             while not service.calls_in_flight():
                 await anyio.sleep(0.001)
-        assert service.interrupt_calls() == ["sonarr_status"]
+        assert service.interrupt_calls().names == ["sonarr_status"]
     [result] = results
     assert result.is_error
     assert "interrupted: MCParr is stopping" in str(result.content)
@@ -423,12 +423,38 @@ async def test_a_call_after_the_stop_began_is_refused_without_reaching_the_app(
         return httpx.Response(200, content=b"{}")
 
     service = serve(tmp_path, answer)
-    assert service.interrupt_calls() == []
+    assert service.interrupt_calls().names == []
     result = await call(service, "sonarr_status", {"instance": "tv"})
     assert result.is_error
     assert requests == []
     [entry] = service._db.recent_activity()
     assert (entry.outcome, entry.reason) == ("error", "stopped")
+
+
+async def test_a_call_refused_after_the_stop_began_adds_its_answer_to_those_waited_for(
+    tmp_path: Path,
+) -> None:
+    # #552: the refusal is an answer too, and the stop lets the server go only when it is written.
+    service = serve(tmp_path, answering(200))
+    interrupted = service.interrupt_calls()
+    spec = next(s for s in service.offered() if s.name == "sonarr_status")
+    event = anyio.Event()
+    token = service_module._answered.set(event)
+    try:
+        result, outcome, _, reason = await service._run_called(spec, {"instance": "tv"}, set())
+    finally:
+        service_module._answered.reset(token)
+    assert (result.is_error, outcome, reason) == (True, "error", "stopped")
+    assert interrupted.answers == [event]
+
+
+async def test_a_call_without_a_request_of_its_own_has_no_answer_to_wait_for(
+    tmp_path: Path,
+) -> None:
+    service = serve(tmp_path, answering(200))
+    interrupted = service.interrupt_calls()
+    await call(service, "sonarr_status", {"instance": "tv"})
+    assert interrupted.answers == []
 
 
 async def test_a_credential_not_yet_confirmed_is_not_confirmed(tmp_path: Path) -> None:
@@ -578,3 +604,9 @@ async def test_a_full_quota_is_too_large(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(ToolError, match="keeps no more") as raised:
         await memory.write({"b": 2})
     assert type(raised.value) is TooLarge
+
+
+def test_every_word_the_reasons_module_names_is_in_the_list_once() -> None:
+    named = [v for k, v in vars(reasons).items() if k.isupper() and k != "REASONS"]
+    assert sorted(named) == sorted(reasons.REASONS)
+    assert len(set(reasons.REASONS)) == len(reasons.REASONS)

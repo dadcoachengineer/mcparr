@@ -205,7 +205,9 @@ is also what lets a stop end when a client has stopped sending.
 A tool call still running when a stop begins is ended at once and answered with an error result
 (`interrupted: MCParr is stopping`), and Activity shows it as an error with the reason `stopped`;
 the log line then names the tool and never its arguments. A call that arrives after the stop began
-is refused the same way. A request that is cut off before it was answered gets HTTP 503, with
+is refused the same way. MCParr lets the server go on once each of those answers is written, for
+at most 2 seconds, which come before the 3 seconds that open requests get; if an answer was not
+written in time, the log line says how many (#552). A request that is cut off before it was answered gets HTTP 503, with
 `Connection: close`, and not a 500.
 
 **Over stdio.** The MCP specification has a client end a stdio server by closing the server's

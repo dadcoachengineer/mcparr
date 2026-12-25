@@ -2964,6 +2964,24 @@ def _stem(name: str, container: object = None) -> str:
     return stem if dot and stem and known else name
 
 
+def _needles(name: str) -> list[str]:
+    """The runs a search for ``name`` may send, the longest first and at most two (the second is
+    tried when the first finds no file: a name stored in another spelling, ``STRASSE-Film`` for
+    ``Straße-Film``, still holds its other run). See :func:`_needle`."""
+    composed = unicodedata.normalize("NFC", _stem(name))
+    marked = "".join(
+        "\n" if i + 1 < len(composed) and unicodedata.combining(composed[i + 1]) else c
+        for i, c in enumerate(composed)
+    )
+    runs = sorted(dict.fromkeys(_PLAIN_RUN.findall(marked)), key=len, reverse=True)
+    fit = [
+        r
+        for r in runs
+        if len(r) >= MIN_NEEDLE and sum(c.isalnum() for c in r) >= MIN_NEEDLE_CHARACTERS
+    ]
+    return fit[:2]
+
+
 def _needle(name: str) -> str | None:
     """What a search for ``name`` sends: the longest run of ASCII characters in its stem that
     JSON does not escape, with at least :data:`MIN_NEEDLE` characters, of which at least
@@ -2972,16 +2990,10 @@ def _needle(name: str) -> str | None:
     record, whichever form its name is stored in, so the run is cut from the name in its composed
     form, and ends before a letter that carries a mark and before an apostrophe, a quote or a
     hyphen. None when no run is long enough."""
-    composed = unicodedata.normalize("NFC", _stem(name))
     # A letter that carries a mark that has no composed form, or whose mark follows it, ends the
     # run before it: stored composed or decomposed, the run is in both.
-    marked = "".join(
-        "\n" if i + 1 < len(composed) and unicodedata.combining(composed[i + 1]) else c
-        for i, c in enumerate(composed)
-    )
-    best = max(_PLAIN_RUN.findall(marked), key=len, default="")
-    letters = sum(1 for c in best if c.isalnum())
-    return best if len(best) >= MIN_NEEDLE and letters >= MIN_NEEDLE_CHARACTERS else None
+    found = _needles(name)
+    return found[0] if found else None
 
 
 class FileInput(InstanceInput):
@@ -3225,24 +3237,30 @@ async def tdarr_file(context: ToolContext, arguments: FileInput) -> TdarrFile:
         names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
         path = arguments.file_path
         if arguments.file_name is not None:
-            needle = _needle(arguments.file_name)
-            if needle is None:
+            needles = _needles(arguments.file_name)
+            if not needles:
                 raise BadArguments("file_name: too few plain characters to search for")
-            try:
-                found = await client.send("search", body={"data.string": needle})
-            except ResponseTooLarge:
-                raise BadArguments(
-                    "file_name: too many files hold those words for one answer; "
-                    "give the full path as file_path"
-                ) from None
-            try:
-                matching, matched_by, other_endings = _named(
-                    _records(found.content), arguments.file_name
-                )
-            except _NotARecord:
-                raise UnexpectedAnswer(
-                    f"{instance}: Tdarr's answer is not a list of files"
-                ) from None
+            matching: list[dict[str, Any]] = []
+            for needle in needles:
+                try:
+                    found = await client.send("search", body={"data.string": needle})
+                except ResponseTooLarge:
+                    if needle != needles[-1]:
+                        continue  # a narrower run of the name may hold fewer files
+                    raise BadArguments(
+                        "file_name: too many files hold those words for one answer; "
+                        "give the full path as file_path"
+                    ) from None
+                try:
+                    matching, matched_by, other_endings = _named(
+                        _records(found.content), arguments.file_name
+                    )
+                except _NotARecord:
+                    raise UnexpectedAnswer(
+                        f"{instance}: Tdarr's answer is not a list of files"
+                    ) from None
+                if matching:
+                    break
             total = len(matching)
             if total == 0:
                 return _no_file(instance, total=0)

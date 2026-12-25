@@ -251,7 +251,8 @@ class Requests(Paged):
                     "older ones not searched)"
                 )
             else:
-                lines[0] += f" (searched all {self.searched} requests)"
+                cut = ", and more matches than the limit shows" if self.truncated else ""
+                lines[0] += f" (searched all {self.searched} requests{cut})"
         for r in self.requests:
             name = r.title or f"tmdb {r.tmdb_id} tvdb {r.tvdb_id}"
             lines.append(f"{r.created or '?'}: {r.type} {name} ({r.status}), by {r.requester}")

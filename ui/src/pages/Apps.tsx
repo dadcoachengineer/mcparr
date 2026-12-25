@@ -32,7 +32,7 @@ import {
   type Switch,
   type ToolView,
 } from "../api";
-import { ErrorNote, NotAppliedNote, PageToolbar } from "../components/Layout";
+import { ErrorNote, PageToolbar } from "../components/Layout";
 import { readStored, useLeaveGuard, writeStored } from "../hooks";
 import {
   ChangeLog,
@@ -138,7 +138,6 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [error, setError] = useState<string | null>(null);
-  const [notApplied, setNotApplied] = useState(false);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDrop, setConfirmDrop] = useState(false);
@@ -184,7 +183,6 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
   }, []);
 
   const load = useCallback(async (): Promise<void> => {
-    setNotApplied(false);
     setSaved(false);
     try {
       show(await loadApps());
@@ -246,7 +244,6 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
       return;
     }
     setError(null);
-    setNotApplied(false);
     setSaved(false);
     const parts: AppsSave = {};
     if (toolsMoved) {
@@ -270,7 +267,6 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
     try {
       const answer = await saveApps(revision, parts);
       show(answer);
-      setNotApplied(answer.applied === false);
       setSaved(true);
       await loadChanges();
     } catch (caught) {
@@ -445,7 +441,6 @@ export function AppsPage({ focus }: { focus?: "masking" }): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
-      <NotAppliedNote shown={notApplied} />
       {dropNames.length > 0 && configRevision !== undefined && (
         <section className="card" aria-label="Unknown tools">
           <p className="measure">

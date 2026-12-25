@@ -5,6 +5,38 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The masker shows no more than the redactor does, also behind a session value with a login
+  ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
+  `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key
+  after it, and the last step then found no name to read: `&REST` of the key showed, where the
+  redactor hides the key whole. The check that the masker never shows what the redactor hides now
+  holds the redactor's answer with its last step, and runs where no value was found but the
+  passes fell back. 0.5.0 has it too.
+- **Home over plain http, and a new token ([#530](https://github.com/dadcoachengineer/mcparr/issues/530)):**
+  the Copy buttons now work where the browser gives a page no clipboard (plain http): a selected
+  field and the browser's copy command, which says "Copied" only if it worked, and where neither
+  works the text is selected with a line that says how to copy it. An app that accepts the
+  connection and never answers reads "Didn't answer in time" and no longer "Can't be reached". A
+  new bearer token is in force when the dialog shows it: it was refused for up to 2 seconds, and
+  the token it replaced still worked for as long. Every save waits the same way, so a transport
+  switched off, an allowed host or an instance changed is in force when the page says it is saved,
+  and the answer says `applied: false` where it is not yet (a token made then says so, and that the
+  old one still works). A copy the browser refuses selects the text for a copy by hand.
+- **A stop waits for the answers of the calls it ended
+  ([#552](https://github.com/dadcoachengineer/mcparr/issues/552)):** on a very busy machine a
+  client could get an empty answer, because the server was let go a fixed 0.1 seconds after the
+  call ended, and the call's entry in Activity or the writing of its answer could take longer. The
+  server now goes on when each answer is written, for at most 2 seconds (3 more are for open
+  requests, within the 7 of the whole stop), and the log line says how many answers were not
+  written in time. A stop with no call running is as fast as before.
+- **Small things ([#494](https://github.com/dadcoachengineer/mcparr/issues/494)):** a count of one
+  reads "1 warning" and "1 more root folder", not "1 warnings"; the "Read the containers again"
+  button ignores clicks while it reads, so quick clicks send one request; `tdarr_file` tries the
+  next longest run of the name when the first matches too many files; `seerr_requests` says when a
+  search that read every request was still cut by its limit; `stack_health` does not send you to a
+  tool that is switched off; an instance that is switched off is called disabled in the error;
+  the person-code sentence in tool descriptions is shorter; `npm_certificates` says that "unused"
+  is no advice to delete one.
 - **Why a download failed, and one title's downloads, in Sonarr, Radarr and Lidarr
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** a history event of a failed or
   ignored download, or of a deleted file, gives `reason`, the app's own words ("Manually marked as
