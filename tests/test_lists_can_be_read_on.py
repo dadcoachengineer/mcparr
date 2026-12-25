@@ -251,8 +251,18 @@ def test_a_page_that_is_not_the_last_names_the_next_one_and_the_last_names_none(
         assert read_on_note(output, arguments) is None
         return
     # A log's sample searched for nothing: a search may find no match on the next page (#585).
-    more: dict[str, Any] = {"truncated": True, "returned": 2, "lines_searched": None}
-    last: dict[str, Any] = {"truncated": False, "returned": 2, "lines_searched": None}
+    more: dict[str, Any] = {
+        "truncated": True,
+        "returned": 2,
+        "lines_searched": None,
+        "searched": None,
+    }
+    last: dict[str, Any] = {
+        "truncated": False,
+        "returned": 2,
+        "lines_searched": None,
+        "searched": None,
+    }
     if "next_offset" in fields:
         more["next_offset"], last["next_offset"] = 7, None
     assert "truncated" in fields or "next_offset" in fields, f"{name}: no way to tell"
