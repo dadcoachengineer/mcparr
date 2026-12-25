@@ -6,21 +6,35 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import pytest
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
+from fake_transmission import FakeTransmission
+from fake_transmission import torrent as transmission_torrent
 from kind_harness import call
 from sabnzbd_fixtures import FakeSab, hist, slot
 from test_answers_that_fit import specs
 from test_kind_lidarr import ALBUM as LIDARR_ALBUM
+from test_kind_npm import CREDENTIALS as NPM_CREDENTIALS
+from test_kind_npm import HOSTS as NPM_HOSTS
+from test_kind_npm import answers as npm_answers
+from test_kind_npm import host as npm_host
 from test_kind_nzbget import entry as nzbget_entry
+from test_kind_nzbget import group as nzbget_group
 from test_kind_nzbget import run as nzbget_run
 from test_kind_sonarr import EPISODE
 from test_read_on_every_tool import CASES, PAGE, Case, expected, keys_in, paged, token
 
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.lidarr import LIDARR
+from mcparr.kinds.npm import NPM
 from mcparr.kinds.sabnzbd import SABNZBD
 from mcparr.kinds.sonarr import SONARR
+from mcparr.kinds.transmission import TRANSMISSION
 from mcparr.tools.fit import _following
 from mcparr.tools.registry import ToolOutput
 
@@ -34,9 +48,20 @@ SAYS_IT = frozenset(
         "sonarr_missing", "radarr_missing", "lidarr_missing",
         "sonarr_history", "radarr_history", "lidarr_history",
         "sabnzbd_queue", "sabnzbd_history", "nzbget_queue", "nzbget_history",
-        "docker_containers",
+        "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
+        "deluge_torrents", "transmission_torrents", "autobrr_releases",
+        "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
     }
 )  # fmt: skip
+
+# The tools that page by offset and say nothing of what follows a cut, and why. A tool that is in
+# neither list fails the test below: someone has to decide.
+SILENT: dict[str, str] = {
+    "jellyfin_history": "its total is the stops found in one call, and offset counts log entries",
+    "emby_history": "its total is the stops found in one call, and offset counts log entries",
+    "tautulli_history": "rows are dropped after paging, so total and offset count other rows",
+    "docker_logs": "a log has no total",
+}
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]
 
@@ -51,8 +76,12 @@ def says_it() -> frozenset[str]:
 
 def test_only_the_tools_that_were_walked_say_how_many_follow() -> None:
     assert says_it() == SAYS_IT
-    for name in ("jellyfin_history", "emby_history", "tautulli_history", "docker_logs"):
-        assert name not in says_it()
+    assert not SAYS_IT & SILENT.keys()
+
+
+def test_every_tool_that_pages_by_offset_says_it_or_has_a_reason_to_be_silent() -> None:
+    paged_by_offset = {n for n, s in specs().items() if s.input_model.pages_by == "offset"}
+    assert paged_by_offset == SAYS_IT | SILENT.keys()
 
 
 async def walked(
@@ -82,12 +111,21 @@ async def walked(
 
 
 async def check(
-    run: Run, tool: str, count: int, extra: dict[str, Any], rows: int, pattern: str = r"Zq(\d{4})"
+    run: Run,
+    tool: str,
+    count: int,
+    extra: dict[str, Any],
+    rows: int,
+    pattern: str = r"Zq(\d{4})",
+    *,
+    may_be_silent: bool = False,
 ) -> None:
     found = await walked(run, tool, count, extra, pattern)
     assert found, tool
     assert sum(1 for _ in found) >= 2
     for start, said, really in found:
+        if said is None and may_be_silent:
+            continue  # an unknown total (a filter the app does not count) is not said
         assert said == really, f"{tool} {extra}: at {start} it says {said}, {really} follow"
     assert found[0][2] == rows - 1, f"{tool} {extra}: the walk read {found[0][2] + 1} rows"
 
@@ -99,7 +137,7 @@ async def test_the_count_of_a_cut_is_what_follows_for_each_tool_that_says_it(cas
 
 
 def test_every_tool_that_says_it_has_a_walk() -> None:
-    walked_here = {c.tool for c in CASES} | {name for name, *_ in FILTERED}
+    walked_here = {c.tool for c in CASES} | {f.tool for f in FILTERS}
     assert walked_here >= SAYS_IT
 
 
@@ -177,19 +215,121 @@ def nzbget_history_run(count: int, arguments: dict[str, Any]) -> Awaitable[ToolO
     return go()
 
 
-# tool, run, the filter, and how many of 20 rows it keeps.
-FILTERED: list[tuple[str, Run, dict[str, Any], int]] = [
-    ("sonarr_missing", sonarr_missing_run, {"series_id": 7}, 10),
-    ("lidarr_missing", lidarr_missing_run, {"artist_id": 7}, 7),
-    ("sabnzbd_queue", sab_queue_run, {"category": "tv"}, 10),
-    ("sabnzbd_history", sab_history_run, {"category": "movies"}, 10),
-    ("nzbget_history", nzbget_history_run, {"outcome": "FAILURE"}, 10),
+async def deluge_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    items = [
+        deluge_torrent(token(n), time_added=1_765_000_000 - n, label="tv" if n % 2 else "movies")
+        for n in range(count)
+    ]
+    server = Deluge({f"{n:040x}": item for n, item in enumerate(items, 1)})
+    output, _ = await call(DELUGE, "deluge_torrents", {"/json": server}, arguments)
+    return output
+
+
+async def transmission_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    net = FakeTransmission(
+        [
+            transmission_torrent(
+                n,
+                name=token(n),
+                addedDate=1_765_000_000 - n,
+                labels=["tv"] if n % 2 else ["movies"],
+            )
+            for n in range(count)
+        ]
+    )
+    output, _ = await call(
+        TRANSMISSION, "transmission_torrents", {"/transmission/rpc": net}, arguments
+    )
+    return output
+
+
+async def npm_hosts_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [
+        npm_host(n + 1, [f"{'odd' if n % 2 else 'even'}-{token(n)}.example.com"])
+        for n in range(count)
+    ]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        wanted = request.url.params.get("query")
+        found = [r for r in rows if wanted is None or wanted in r["domain_names"][0]]
+        return httpx.Response(200, json=found)
+
+    output, _ = await call(
+        NPM,
+        "npm_proxy_hosts",
+        npm_answers(**{NPM_HOSTS: serve}),
+        arguments,
+        credentials=NPM_CREDENTIALS,
+    )
+    return output
+
+
+async def nzbget_queue_filtered_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    """Half of the downloads share one download id; the filter asks for that one's code, read
+    from an unfiltered call as the assistant would."""
+    groups = [
+        nzbget_group(
+            n + 1,
+            token(n),
+            Parameters=[{"Name": "drone", "Value": "a" * 40 if n % 2 == 0 else f"{n:040x}"}],
+        )
+        for n in range(count)
+    ]
+    if arguments.get("download") == "dl-aaaaaaaaa":
+        whole: Any = await nzbget_run(
+            "nzbget_queue", {"limit": 500}, results={"listgroups": groups}
+        )
+        arguments = {**arguments, "download": whole.items[0].download}
+    output: ToolOutput = await nzbget_run("nzbget_queue", arguments, results={"listgroups": groups})
+    return output
+
+
+@dataclass(frozen=True)
+class Filter:
+    tool: str
+    run: Run
+    extra: dict[str, Any]
+    rows: int  # how many of the 20 rows the filter keeps
+    pattern: str = r"Zq(\d{4})"
+    may_be_silent: bool = False  # the tool does not count what a filter keeps, and says so
+
+
+def by_case(tool: str) -> Run:
+    return next(c.run for c in CASES if c.tool == tool)
+
+
+FILTERS: list[Filter] = [
+    Filter("sonarr_missing", sonarr_missing_run, {"series_id": 7}, 10),
+    Filter("lidarr_missing", lidarr_missing_run, {"artist_id": 7}, 7),
+    Filter("sabnzbd_queue", sab_queue_run, {"category": "tv"}, 10),
+    Filter("sabnzbd_history", sab_history_run, {"category": "movies"}, 10),
+    Filter("nzbget_history", nzbget_history_run, {"outcome": "FAILURE"}, 10),
+    Filter("nzbget_queue", nzbget_queue_filtered_run, {"download": "dl-aaaaaaaaa"}, 10),
+    Filter("kuma_status", by_case("kuma_status"), {"status": "up"}, 8, r"Monitor (\d{4})"),
+    Filter(
+        "qbittorrent_torrents",
+        by_case("qbittorrent_torrents"),
+        {"category": "movies"},
+        7,
+        r"S01E(\d{4})",
+        may_be_silent=True,
+    ),
+    Filter(
+        "autobrr_releases",
+        by_case("autobrr_releases"),
+        {"push_status": "approved"},
+        20,
+        r"S02E(\d{4})",
+        may_be_silent=True,
+    ),
+    Filter("deluge_torrents", deluge_run, {"category": "movies"}, 10),
+    Filter("transmission_torrents", transmission_run, {"category": "movies"}, 10),
+    Filter("npm_proxy_hosts", npm_hosts_run, {"search": "odd"}, 10),
 ]
 
 
-@pytest.mark.parametrize("filtered", FILTERED, ids=lambda f: f"{f[0]} {f[2]}")
-async def test_the_count_of_a_cut_is_right_with_a_filter(
-    filtered: tuple[str, Run, dict[str, Any], int],
-) -> None:
-    tool, run, extra, rows = filtered
-    await check(run, tool, 20, extra, rows)
+@pytest.mark.parametrize("one", FILTERS, ids=lambda f: f"{f.tool} {f.extra}")
+async def test_the_count_of_a_cut_is_right_with_a_filter(one: Filter) -> None:
+    await check(
+        one.run, one.tool, 20, one.extra, one.rows, one.pattern, may_be_silent=one.may_be_silent
+    )
