@@ -15,6 +15,12 @@ heading to the next, as the notes of that version's GitHub Release.
   `serial:S3Z9NB0K123456@bay1`, `commit:3f2a9bc1@main` or `Mode:1920x1080@60`. With a space after
   the colon, or a dot in the value, they show.
 
+- `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
+  `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
+  "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
+  A code Tautulli does not list is an error, not an empty answer. A title text is matched by
+  MCParr on the plays it reads, and the answer says how far back that was.
+
 `stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
 whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
 answer says if it stopped early, so that "not found" is only said when everything was read.

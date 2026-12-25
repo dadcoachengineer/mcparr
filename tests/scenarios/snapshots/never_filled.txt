@@ -186,6 +186,7 @@ tautulli_activity.show
 tautulli_activity.video_resolution
 tautulli_history.live
 tautulli_history.location
+tautulli_history.next_offset
 tautulli_history.paused_seconds
 tautulli_libraries.child_count
 tautulli_libraries.last_accessed

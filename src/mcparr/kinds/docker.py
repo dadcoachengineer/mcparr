@@ -61,6 +61,7 @@ from mcparr.kinds.common import (
     message,
     read_rows,
     redacted,
+    searchable,
     text,
     text_keeping,
     unfenced,
@@ -73,7 +74,6 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
-from mcparr.safety.markers import SENTINEL
 from mcparr.safety.masker import Edge
 from mcparr.safety.redact import REDACTED, held_values
 from mcparr.tools.registry import (
@@ -1068,15 +1068,8 @@ def _blank(line: LogLine) -> bool:
 
 
 def _searchable(line: LogLine) -> str:
-    """The text of ``line`` as an assistant reads it, for a search: the masked text, escapes
-    undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
-    shown = _shown(line).removesuffix(TRUNCATION_MARKER)
-    # A sentinel is what a numbered marker is written as until the call's last step (see
-    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
-    shown = SENTINEL.sub(
-        lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
-    )
-    return shown.casefold()
+    """The text of ``line`` as an assistant reads it, for a search (see :func:`searchable`)."""
+    return searchable(line.text)
 
 
 def _wanted(read: int, kept: int, lines: int) -> int:

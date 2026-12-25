@@ -59,7 +59,8 @@ SAYS_IT = frozenset(
 SILENT: dict[str, str] = {
     "jellyfin_history": "its total is the stops found in one call, and offset counts log entries",
     "emby_history": "its total is the stops found in one call, and offset counts log entries",
-    "tautulli_history": "rows are dropped after paging, so total and offset count other rows",
+    "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
+    "cut cannot be said in matches",
     "docker_logs": "a log has no total",
 }
 
