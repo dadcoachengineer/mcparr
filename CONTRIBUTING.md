@@ -116,6 +116,24 @@ or pushes.
    measured against. A merge that changes what code means while its lines stay as they were is not
    seen. Git runs without your own configuration.
 
+## Tools for changes to masking
+
+Two more, for a change to how text is masked (`AGENTS.md` says when). Both run by hand and none is
+a gate.
+
+- **Hypothesis** (a development dependency, MPL-2.0, so nothing of it is in the package) makes up
+  texts and shrinks a failure to a short one. `uv run pytest tests/safety/test_hyp_*.py` runs a
+  fixed number of examples that are the same on every run (`derandomize`), and takes about 10
+  seconds. `MCPARR_HYPOTHESIS_EXAMPLES=100000 nice uv run pytest tests/safety/test_hyp_*.py --no-cov`
+  runs each test that long. A pass means that no text of the kinds in `tests/safety/hyp_gen.py`
+  showed a planted secret, not that none can: each strategy says what it does not make.
+- **`scripts/break_changed_lines.py`** breaks, one at a time, each place on the lines your branch
+  changes in `src/` (comparisons, `and` and `or`, numbers, `return`, a dropped call, a branch
+  taken or never, and parts of a regular expression), runs only the tests that run that line (it first runs the suite once under coverage to learn
+  which; `--tests` names fewer files), and lists each break that all of them passed. It works in a copy and writes nothing in your tree. A
+  listed break is a test you may lack, or a break that changes nothing (read each). An empty list
+  does not show that the lines are right.
+
 ## Pull requests
 
 - Work on a branch (`feat/...`, `fix/issue-N-...`, `docs/...`, `test/...`); keep each pull request
