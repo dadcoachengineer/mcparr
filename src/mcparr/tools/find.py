@@ -66,6 +66,7 @@ from mcparr.tools.registry import (
     ToolItem,
     ToolOutput,
     ToolSpec,
+    UnexpectedAnswer,
 )
 
 _log = logging.getLogger("mcparr.tools.find")
@@ -319,7 +320,7 @@ async def _lidarr(context: ToolContext, instance: str, wanted: str, limit: int) 
         group.start_soon(read_albums)
         group.start_soon(read_artists)
     if not isinstance(found, lidarr.Items):
-        raise found if found is not None else ToolError("Lidarr's artists were not read")
+        raise found if found is not None else UnexpectedAnswer("Lidarr's artists were not read")
     matches = []
     for a in found.items[:limit]:
         counted = (
