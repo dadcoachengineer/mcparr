@@ -785,9 +785,6 @@ class Releases(ToolOutput):
     )
     items: list[Release]
 
-    def read_on_unsure(self) -> bool:
-        return self.total is None and self.truncated
-
     def text(self) -> str:
         shown = f"{self.returned} of {self.total}" if self.total is not None else f"{self.returned}"
         lines = [f"{KIND} {self.instance}: {shown} releases"]

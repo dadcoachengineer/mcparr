@@ -841,6 +841,10 @@ class Logs(ToolOutput):
             }
         )
 
+    def read_on_unsure(self) -> bool:
+        # Docker gave the lines asked for and no more is known: older ones may not exist.
+        return self.next_offset is not None and self.older_lines_cut == 0
+
     def text(self) -> str:
         if self.lines_searched is None and self.since is None:
             head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
@@ -890,7 +894,7 @@ class Logs(ToolOutput):
         if self.truncated:
             return said  # the sentence of the cut says how to read on
         if self.next_offset is not None:
-            return f"{said}, ask with offset={self.next_offset} to read on"
+            return said  # the sentence that says how to read on follows
         if self.lines_wanted < MAX_LINES:
             return f"{said}, raise lines (max {MAX_LINES}) for more"
         return said

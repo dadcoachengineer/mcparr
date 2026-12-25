@@ -1269,10 +1269,7 @@ class History(MediaPage):
         if self.names_unread:
             said.append(f"{self.names_unread} plays have no user name: the cap on names was met.")
         if self.next_offset is not None:
-            said.append(
-                f"The log was not read to its end: continue at offset {self.next_offset} "
-                "for older entries."
-            )
+            said.append("The log was not read to its end: older entries follow.")
         return said
 
 

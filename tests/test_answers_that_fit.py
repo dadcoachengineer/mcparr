@@ -106,6 +106,8 @@ def too_big(model: type[ToolOutput], field: str) -> ToolOutput:
     limit, though no one item is."""
     # ``notes`` is what a cut writes, never a field of an answer that fits.
     base = {n: sample(f.annotation, 2, n) for n, f in model.model_fields.items() if n != "notes"}
+    # What a tool says it did not read stays true to the list: all of it was read.
+    base.update({n: v for n, v in {"read_rows": None, "unread": 0}.items() if n in base})
     one = model.model_construct(**{**base, field: base[field][:1]})
     each = max(
         1,
@@ -114,7 +116,8 @@ def too_big(model: type[ToolOutput], field: str) -> ToolOutput:
     )
     count = min(5000, 3 * MAX_RESULT_BYTES // each + 2)
     item = base[field][0]
-    return model.model_construct(**{**base, field: [item] * count})
+    counted = {"total": count} if isinstance(base.get("total"), int) else {}
+    return model.model_construct(**{**base, field: [item] * count, **counted})
 
 
 LISTED = sorted(name for name, spec in specs().items() if lists_of(spec.output_model))

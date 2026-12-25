@@ -22,7 +22,10 @@ lines may exist. An answer no longer tells you to narrow the question with an ar
 already used, nor to raise `lines` when it is at its most.
 
 A page of a list that you ended with `limit` now says how to read on, in its text and its notes:
-"Ask with offset=N to read on." The last page, and a page past the end, say nothing.
+"Ask with offset=N to read on." The last page, and a page past the end, say nothing. It never
+names an `offset` that MCParr cannot reach: a queue is read to 500 rows (`read_rows` says so), an
+NPM list to 2,000 and a log to 2,000 lines. Where the next page may be empty (Tracearr, a log, a
+full page of `autobrr_releases` with `push_status`), the sentence says so.
 
 `autobrr_releases` gives `total` only where it is the number of releases, and null otherwise (past
 the end its count is 0, and with `push_status` it counts pushes). A full page with `push_status`

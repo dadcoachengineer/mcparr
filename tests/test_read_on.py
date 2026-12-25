@@ -724,10 +724,14 @@ def hint_for(output: ToolOutput, arguments: dict[str, Any]) -> str | None:
 async def test_a_page_of_a_log_ended_by_lines_names_the_next_offset() -> None:
     arguments = {"lines": 100}
     output, _ = await logs([f"line {n}" for n in range(300)], arguments)
-    assert hint_for(output, arguments) == "Ask with offset=100 to read on."
+    assert (
+        hint_for(output, arguments) == "Ask with offset=100 to read on; the next page may be empty."
+    )
     arguments = {"lines": 100, "offset": 100}
     output, _ = await logs([f"line {n}" for n in range(300)], arguments)
-    assert hint_for(output, arguments) == "Ask with offset=200 to read on."
+    assert (
+        hint_for(output, arguments) == "Ask with offset=200 to read on; the next page may be empty."
+    )
 
 
 async def test_the_last_page_of_a_log_names_none() -> None:
@@ -743,8 +747,13 @@ async def test_a_log_that_reached_its_limit_has_its_own_sentence_and_no_hint() -
     assert "may exist" in output.text()
 
 
-async def test_a_sentence_of_the_log_that_names_the_offset_is_not_said_twice() -> None:
+async def test_no_sentence_of_the_log_names_an_offset_of_its_own() -> None:
+    """The one sentence that names it is the shared one, so it is never said twice, and an app's
+    text (a log line that says ``offset=50``) cannot hide it."""
     arguments = {"lines": 50, "contains": "line"}
-    output, _ = await logs([f"line {n}" for n in range(300)], arguments)
-    assert "ask with offset=50 to read on" in output.text()
-    assert hint_for(output, arguments) is None
+    output, _ = await logs([f"line offset=50 {n}" for n in range(300)], arguments)
+    assert "ask with offset" not in output.text()
+    assert not any("offset" in note for note in output.own_notes())
+    assert (
+        hint_for(output, arguments) == "Ask with offset=50 to read on; the next page may be empty."
+    )

@@ -2585,14 +2585,15 @@ async def test_a_log_not_read_to_its_end_says_where_to_continue_in_the_text_too(
     assert output.returned == 0
     assert output.next_offset == 2000
     assert "0 of 0 stops" in output.text()
-    assert "continue at offset 2000" in output.text()
+    assert "not read to its end" in output.text()
+    assert "offset" not in output.text()  # the shared hint names it
     finished, _ = await call(
         JELLYFIN,
         "jellyfin_history",
         answers(**{"/System/ActivityLog/Entries": _served(entries[:30])}),
         {"item_id": hexid(0x999)},
     )
-    assert "continue at offset" not in finished.text()
+    assert "not read to its end" not in finished.text()
 
 
 async def test_the_offset_to_continue_at_counts_from_where_the_read_began() -> None:
@@ -2606,5 +2607,4 @@ async def test_the_offset_to_continue_at_counts_from_where_the_read_began() -> N
     assert isinstance(output, mb.History)
     assert output.scanned == 2000
     assert output.next_offset == 2300
-    assert "continue at offset 2300 for older entries" in output.text()
-    assert "continue at offset 2000" not in output.text()
+    assert "not read to its end" in output.text()
