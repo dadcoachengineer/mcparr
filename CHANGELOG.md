@@ -22,8 +22,9 @@ make it 32 apps and 114 tools, and MCParr is still read-only.
 
 - **New tools:** for the apps you run, only `sonarr_storage` and `radarr_storage` are new, and they
   follow the setting New tools, which is on unless you turned it off. The other 45 belong to the
-  eight new apps, and your assistant is offered them only once you add an instance of one. Each
-  app's drawer on the Tools and Masking page has **All tools of this app**, to switch them together.
+  eight new apps, and your assistant is offered them only once you add an instance of one, and, if
+  New tools is off, once you switch them on. Each app's drawer on the Tools and Masking page has
+  **All tools of this app**, to switch them together.
 - **Going back:** 0.5.0 refuses a `config.yaml` with a `friendly_name`, with an instance of one of
   the eight new apps, or with a switch under `tools: overrides` for a new tool. Remove those first.
   It ignores a Masking entry for device names and says so in its log. `docs/install.md` has the
