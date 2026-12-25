@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./test";
 
 import { logIn } from "./fake-api";
 
@@ -22,7 +23,13 @@ interface Collector {
 
 async function collector(): Promise<Collector> {
   let text = "";
+  // MCParr keeps its connection to a saved destination open, and a server waits for its
+  // connections to end before it closes: they are ended with it, or a test that leaves a
+  // destination saved waits for its timeout.
+  const open = new Set<Socket>();
   const server: Server = createServer((socket) => {
+    open.add(socket);
+    socket.on("close", () => open.delete(socket));
     socket.on("data", (chunk: Buffer) => {
       text += chunk.toString("utf8");
     });
@@ -38,6 +45,7 @@ async function collector(): Promise<Collector> {
       new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.unref();
+        open.forEach((socket) => socket.destroy());
       }),
   };
 }
@@ -212,6 +220,10 @@ test("a destination saved and not yet in force says so, and a Test keeps the not
     await editor(page).getByRole("button", { name: "Test" }).click();
     await expect(editor(page).getByRole("status")).toHaveText("Test message sent");
     await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
+    // The destination is removed again, so that the next test starts as this one did.
+    await editor(page).getByRole("button", { name: "Delete" }).click();
+    await editor(page).getByRole("button", { name: "Yes, delete" }).click();
+    await expect(page.getByText("No log export destinations")).toBeVisible();
   } finally {
     await collected.close();
   }

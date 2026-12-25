@@ -202,6 +202,10 @@ class Stack:
             health=Health(),
             transport=httpx.MockTransport(stack._route),
         )
+        # The kinds say when a session ends by the world's clock, so the store that keeps it reads
+        # that clock too, as both read one in real use. By the machine's clock every session would
+        # have ended an hour after NOW, and each call would log in again.
+        stack.service.login_locks.sessions._clock = NOW.timestamp
         return stack
 
     async def _route(self, request: httpx.Request) -> httpx.Response:

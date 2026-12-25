@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, type Locator, type Page, type Request, test } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
+import { expect, test } from "./test";
 
 import { type Fake, makeFake, serve, type Served } from "./apps-fixture";
 import { logIn } from "./fake-api";

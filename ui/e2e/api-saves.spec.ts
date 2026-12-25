@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 // #530: a save that is written and not yet in force is told on every page, from one place, so a
 // page added later cannot forget it. Every save of the interface goes through ``request`` in

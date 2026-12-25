@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./test";
 
 // One server, one data directory: the tests run in order, from first-run setup onwards.
 test.describe.configure({ mode: "serial" });
