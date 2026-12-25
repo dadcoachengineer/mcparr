@@ -669,7 +669,20 @@ def lidarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v1/diskspace": lambda: ok(_disks(world)),
             "/api/v1/rootfolder": lambda: ok(_roots(world, "music")),
             "/api/v1/artist": lambda: ok([artist]),
-            "/api/v1/album": lambda: ok(albums),
+            "/api/v1/album": lambda: ok(
+                [
+                    {
+                        **a,
+                        "foreignAlbumId": ARTIST["mbid"],
+                        "artist": {
+                            "id": artist["id"],
+                            "artistName": ARTIST["name"],
+                            "foreignArtistId": ARTIST["mbid"],
+                        },
+                    }
+                    for a in albums
+                ]
+            ),
         },
     )
 

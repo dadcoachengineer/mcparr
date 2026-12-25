@@ -25,11 +25,15 @@ URLs, a path). Each result is projected field by field.
 
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, Any, Final, Self
+from typing import Annotated, Any, Final, Literal, Self
 
+import anyio
 from pydantic import Field, model_validator
 
 from mcparr import download_code
@@ -83,6 +87,7 @@ from mcparr.kinds.servarr import (
     unmatched,
 )
 from mcparr.masking_policy import ValueKind
+from mcparr.outbound.client import ResponseTooLarge
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.tools.registry import (
     FREE_TEXT,
@@ -689,10 +694,23 @@ async def calendar(context: ToolContext, arguments: CalendarInput) -> Calendar:
 
 
 class ItemInput(InstanceInput):
-    narrows = ("id", "name")
+    narrows = ("id", "name", "album")
     id: Annotated[int, Field(ge=1, le=2_147_483_647, description="Lidarr's artist id")] | None = (
         None
     )
+    album: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=MAX_STRING_LENGTH,
+                description="Part of an album title, matched in the albums Lidarr already holds "
+                "(its own library only); gives each matching album with its artist",
+                json_schema_extra={FREE_TEXT: True},
+            ),
+        ]
+        | None
+    ) = None
     name: (
         Annotated[
             str,
@@ -711,8 +729,8 @@ class ItemInput(InstanceInput):
 
     @model_validator(mode="after")
     def _one(self) -> Self:
-        if (self.id is None) == (self.name is None):
-            raise ValueError("give either id or name")
+        if sum(v is not None for v in (self.id, self.name, self.album)) != 1:
+            raise ValueError("give either id, name or album")
         if self.albums and self.id is None:
             raise ValueError("albums needs the artist's id")
         return self
@@ -745,21 +763,54 @@ class Artist(ToolItem):
     album_list_total: int | None
 
 
+class AlbumSearchInfo(ToolItem):
+    albums_read: int = Field(description="How many of Lidarr's albums were read for this search")
+    complete: bool = Field(
+        description="True if every album Lidarr listed was read. False means an album not listed "
+        "may still be there: not found is then not proven"
+    )
+    stopped_by: Literal["time", "size"] | None = Field(
+        description="Why the read stopped early: its time limit or its size limit; null if it did "
+        "not"
+    )
+
+
 class Items(ToolOutput):
     items_field = "items"
 
     instance: str
-    total: int
+    total: int = Field(description="Artists that match, or with `album` the albums that match")
     returned: int
     truncated: bool
     items: list[Artist]
+    album_search: AlbumSearchInfo | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Only for an `album` search: how much of Lidarr's album list was read",
+    )
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} artists"]
+        if self.album_search is None:
+            lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} artists"]
+        else:
+            lines = [f"{KIND} {self.instance}: {self.total} matching albums"]
+        lines.extend(self.own_notes())
         for a in self.items:
             have = f", {a.tracks_with_files}/{a.tracks} tracks" if a.tracks else ""
             lines.append(f"{a.id}: {a.name}, {a.status}{have}")
+            lines.extend(
+                f"  album {b.id}: {b.title} ({(b.release_date or '?')[:4]}), "
+                f"{b.tracks_with_files}/{b.tracks} tracks with files"
+                for b in a.album_list or []
+                if self.album_search is not None
+            )
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        info = self.album_search
+        if info is None or info.complete:
+            return []
+        return [album_bound_note(info.albums_read, info.stopped_by)]
 
 
 def _album(item: Mapping[str, Any]) -> AlbumItem:
@@ -810,6 +861,125 @@ def _slim(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {key: entry.get(key) for key in keys}
 
 
+# --- an album by its title ------------------------------------------------------------------------
+
+ALBUM_SECONDS: Final = 8.0
+CLOSE_SECONDS: Final = 5.0
+
+
+def album_bound_note(read: int, stopped_by: str | None) -> str:
+    limit = "its time limit" if stopped_by == "time" else "its size limit"
+    return (
+        f"Only {read} of Lidarr's albums were read, up to {limit}: an album that is not listed "
+        "may still be in Lidarr, so not found is not proven. Use lidarr_item with the artist's "
+        "id and albums true to read one artist's albums."
+    )
+
+
+class _OutOfTime(Exception):
+    """Raised by the album reader past its time limit, to end a read that parses a long answer
+    without waiting for the network."""
+
+
+@dataclass(frozen=True)
+class AlbumHit:
+    """An album of Lidarr's whose title holds the text, with the artist it belongs to."""
+
+    rank: int
+    album: AlbumItem
+    artist_id: int | None
+    artist_name: str | None
+    foreign_artist_id: str | None
+    foreign_album_id: str | None
+
+
+@dataclass(frozen=True)
+class AlbumSearch:
+    hits: list[AlbumHit]
+    matched: int
+    read: int
+    stopped_by: Literal["time", "size"] | None
+
+    @property
+    def complete(self) -> bool:
+        return self.stopped_by is None
+
+
+_BRACKETS = re.compile(r"[\(\[][^()\[\]]*[\)\]]")
+
+
+def _rank(title: str, wanted: str) -> int:
+    """0 for the title itself, 1 for it with a bracketed edition, 2 for a title that holds it."""
+    if title.strip() == wanted:
+        return 0
+    if _BRACKETS.sub("", title).strip() == wanted:
+        return 1
+    return 2
+
+
+def _release_year(album: AlbumItem) -> int:
+    head = (album.release_date or "")[:4]
+    return int(head) if head.isascii() and head.isdigit() else 0
+
+
+async def find_albums(context: ToolContext, instance: str, wanted: str, limit: int) -> AlbumSearch:
+    """The albums Lidarr holds whose title holds ``wanted``: its whole album list
+    (``GET /api/v1/album`` with no filter, a database read), read as it arrives, one album at a
+    time, keeping the best ``limit`` matches and counting the rest. The read ends at its time
+    limit or at the client's size limit, and says so: what was not read is not known."""
+    folded = fold(wanted)
+    kept: list[AlbumHit] = []
+    matched = read = 0
+
+    due = time.monotonic() + ALBUM_SECONDS
+
+    def take(entry: Any) -> None:
+        nonlocal matched, read
+        if time.monotonic() > due:
+            raise _OutOfTime
+        read += 1
+        title = entry.get("title") if isinstance(entry, dict) else None
+        if not isinstance(title, str):
+            return
+        shown = fold(title)
+        if folded not in shown:
+            return
+        matched += 1
+        rank = _rank(shown, folded)
+        if len(kept) >= limit and rank >= kept[-1].rank:
+            return
+        artist = _object(entry.get("artist")) or {}
+        kept.append(
+            AlbumHit(
+                rank=rank,
+                album=_album(entry),
+                artist_id=whole(entry.get("artistId")) or whole(artist.get("id")),
+                artist_name=text(KIND, "artist.name", artist.get("artistName")),
+                foreign_artist_id=word(artist.get("foreignArtistId"), identifier=True),
+                foreign_album_id=word(entry.get("foreignAlbumId"), identifier=True),
+            )
+        )
+        kept.sort(key=lambda h: (h.rank, -_release_year(h.album), h.album.id or 0))
+        del kept[limit:]
+
+    stopped: Literal["time", "size"] | None = None
+    client = context.client(instance)
+    try:
+        with anyio.move_on_after(ALBUM_SECONDS) as scope:
+            try:
+                await client.send_each("albums", take, rows=("id", "title"))
+            except ResponseTooLarge:
+                stopped = "size"
+            except _OutOfTime:
+                stopped = "time"
+        if scope.cancelled_caught:
+            stopped = "time"
+    finally:
+        with anyio.move_on_after(CLOSE_SECONDS, shield=True):
+            await client.aclose()
+    return AlbumSearch(hits=kept, matched=matched, read=read, stopped_by=stopped)
+
+
 async def item(context: ToolContext, arguments: ItemInput) -> Items:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
@@ -843,6 +1013,8 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
             listed, listed_total = list(every[:MAX_ALBUMS]), len(every)
         projected = [_artist(one, listed, listed_total)]
         matched = 1
+    elif arguments.album is not None:
+        return await _item_by_album(context, instance, arguments.album)
     else:
         wanted = fold(arguments.name or "")
         if not wanted.strip():
@@ -868,6 +1040,46 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         returned=len(projected),
         truncated=matched > len(projected),
         items=projected,
+    )
+
+
+async def _item_by_album(context: ToolContext, instance: str, title: str) -> Items:
+    if not fold(title).strip():
+        raise BadArguments(
+            "album: give at least one letter, digit or other mark that is not a space"
+        )
+    searched = await find_albums(context, instance, title, MAX_ITEMS)
+    grouped: dict[int | None, list[AlbumHit]] = {}
+    for hit in searched.hits:
+        grouped.setdefault(hit.artist_id, []).append(hit)
+    artists = [
+        Artist(
+            id=artist_id,
+            name=hits[0].artist_name,
+            type=None,
+            status=None,
+            monitored=None,
+            foreign_artist_id=hits[0].foreign_artist_id,
+            albums=None,
+            tracks=None,
+            tracks_with_files=None,
+            size_on_disk_bytes=None,
+            added=None,
+            album_list=[h.album for h in hits],
+            album_list_total=len(hits),
+        )
+        for artist_id, hits in grouped.items()
+    ]
+    shown = len(searched.hits)
+    return Items(
+        instance=instance,
+        total=searched.matched,
+        returned=len(artists),
+        truncated=searched.matched > shown,
+        items=artists,
+        album_search=AlbumSearchInfo(
+            albums_read=searched.read, complete=searched.complete, stopped_by=searched.stopped_by
+        ),
     )
 
 
@@ -994,7 +1206,10 @@ TOOLS: Final = (
             "One artist by Lidarr's id, or artists whose name holds the given text, matched in "
             "Lidarr's own library (never a metadata search). With the id, albums true also "
             "lists the artist's albums. A name search reads the whole library, so on a very "
-            "large one (over 128 MiB of JSON) use the id instead. " + PLAYS_ELSEWHERE
+            "large one (over 128 MiB of JSON) use the id instead. `album` (part of a title) "
+            "gives the albums Lidarr holds with that title, each with its artist's id: it reads "
+            "Lidarr's whole album list, which is large, and says if it stopped before the end, "
+            "when an album that is not listed may still be there. " + PLAYS_ELSEWHERE
         ),
         service=KIND,
         input_model=ItemInput,

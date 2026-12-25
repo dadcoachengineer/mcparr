@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+`stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
+whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
+answer says if it stopped early, so that "not found" is only said when everything was read.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
