@@ -500,10 +500,10 @@ test("the endpoint and the hosts saved and not yet in force say so, across pages
   const form = await general(page);
   await form.getByLabel("Log level").selectOption("debug");
   await saveServer(form);
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   // It stays across pages until a save says it is in force: nothing changed what is in force.
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" }).click();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Instances" }).click();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
 });

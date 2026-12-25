@@ -755,15 +755,15 @@ test("an instance saved and not yet in force says so, and the next save in force
   const dialog = await edit(page);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   // A Test changes nothing that is in force, so the note stays.
   const again = await edit(page);
   await again.getByRole("button", { name: "Test" }).click();
   await expect(again.getByRole("status")).toContainText("Test:");
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   fake.applied = true;
   await again.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(0);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(0);
 });
 
 test("a delete and a confirm not yet in force say so too", async ({ page }) => {
@@ -773,5 +773,5 @@ test("a delete and a confirm not yet in force say so too", async ({ page }) => {
   await open(page, fake);
   const dialog = await edit(page);
   await dialog.getByRole("button", { name: /Confirm address/ }).click();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
 });

@@ -207,11 +207,11 @@ test("a destination saved and not yet in force says so, and a Test keeps the not
     await form.getByLabel("Port", { exact: true }).fill(String(collected.port));
     await form.getByRole("button", { name: "Save" }).click();
     await expect(editor(page)).toBeHidden();
-    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+    await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
     await page.getByRole("button", { name: /collector/ }).click();
     await editor(page).getByRole("button", { name: "Test" }).click();
     await expect(editor(page).getByRole("status")).toHaveText("Test message sent");
-    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+    await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   } finally {
     await collected.close();
   }
