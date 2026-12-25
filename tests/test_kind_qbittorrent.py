@@ -477,6 +477,7 @@ async def test_torrents_project_each_field() -> None:
         "name": "<<untrusted:qbittorrent.torrent.name>>Show.S01E02.1080p<</>>",
         "category": "<<untrusted:qbittorrent.torrent.category>>tv<</>>",
         "state": "stalledUP",
+        "standing": "seeding",
         "progress": 1.0,
         "ratio": 1.52,
         "size": 1073741824,
@@ -828,3 +829,45 @@ async def test_a_tracker_user_name_is_shown_when_the_setting_shows_it() -> None:
             output, _ = await call(QBITTORRENT, "qbittorrent_torrents", listing([item]))
         assert isinstance(output, Torrents)
         assert output.items[0].name == f"<<untrusted:qbittorrent.torrent.name>>{text}<</>>", kinds
+
+
+# --- where each torrent stands, in the words every download client shares (#531) ----------------
+
+
+@pytest.mark.parametrize(
+    ("state", "word"),
+    [
+        ("error", "failed"),
+        ("missingFiles", "failed"),
+        ("uploading", "seeding"),
+        ("forcedUP", "seeding"),
+        ("stalledUP", "seeding"),
+        ("pausedUP", "paused"),
+        ("stoppedUP", "paused"),
+        ("pausedDL", "paused"),
+        ("stoppedDL", "paused"),
+        ("queuedUP", "queued"),
+        ("queuedDL", "queued"),
+        ("checkingUP", "checking"),
+        ("checkingDL", "checking"),
+        ("checkingResumeData", "checking"),
+        ("allocating", "waiting"),
+        ("metaDL", "waiting"),
+        ("forcedMetaDL", "waiting"),
+        ("downloading", "downloading"),
+        ("forcedDL", "downloading"),
+        ("stalledDL", "stalled"),
+        ("moving", "moving"),
+        ("unknown", None),
+        ("somethingNew", None),
+    ],
+)
+async def test_a_torrent_stands_in_the_words_every_download_client_shares(
+    state: str, word: str | None
+) -> None:
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", listing([torrent("T", state=state)], b"1")
+    )
+    assert isinstance(output, Torrents)
+    assert output.items[0].standing == word
+    assert output.items[0].state == state
