@@ -465,6 +465,42 @@ async def test_the_log_is_read_back_no_further_than_docker_is_asked_for() -> Non
     assert engine.tails == [str(dk.TAIL_LIMIT)]
     assert len(output.lines) == 1
     assert output.next_offset is None
+    said = f"MCParr reads at most the last {dk.TAIL_LIMIT} lines, and older ones may exist"
+    assert said in output.text()
+    assert any(said in note for note in output.own_notes())
+
+
+async def test_the_reach_is_not_said_where_the_log_can_be_read_on_or_has_ended() -> None:
+    output, _ = await logs([f"line {n}" for n in range(3000)], {"lines": 100, "offset": 10})
+    assert output.next_offset == 110
+    assert "may exist" not in output.text()
+    output, _ = await logs([f"line {n}" for n in range(30)], {"lines": 100})
+    assert output.next_offset is None
+    assert "may exist" not in output.text()
+
+
+async def test_a_match_keeps_its_place_through_a_rebuild_of_the_result_before_the_cut() -> None:
+    """The server may rebuild a result from its fields (``_cleaned_output``) before it cuts it:
+    the places of matching lines, which are not one after another, must be in them."""
+    texts = [f"{n:04d} {'match' if n % 3 == 0 else 'other'} " + "x" * 600 for n in range(900)]
+    arguments = {"lines": 500, "contains": "match"}
+    output, _ = await logs(texts, arguments)
+    rebuilt = dk.Logs.model_validate_json(json.dumps(output.model_dump(mode="json")))
+    spec = tool(DOCKER, "docker_logs")
+    model = spec.input_model.model_validate_json(json.dumps({**arguments, "container": "web"}))
+    a = fit(output, model, _answer_size, MAX_RESULT_BYTES)
+    b = fit(rebuilt, model, _answer_size, MAX_RESULT_BYTES)
+    assert a is not None
+    assert b is not None
+    assert a.count == b.count < len(output.lines)
+    assert isinstance(a.output, dk.Logs)
+    assert isinstance(b.output, dk.Logs)
+    assert a.output.next_offset == b.output.next_offset
+    # The newest match stands 2 lines from the newest read, each older one 3 more: the oldest kept
+    # stood at 2 + 3 * (kept - 1), so the next page
+    # starts just past it.
+    assert b.output.next_offset == 3 * (b.count - 1) + 3
+    assert [n.text for n in b.output.lines] == [n.text for n in a.output.lines]
 
 
 def test_offset_is_a_whole_number_inside_what_docker_may_be_asked_for() -> None:
@@ -533,3 +569,68 @@ async def test_npm_certificates_and_access_lists_are_read_on_to_the_end_once_eac
         credentials=CREDENTIALS,
     )
     assert len(seen) == len(set(seen)) == MANY
+
+
+# --- an offset past the end, and positions that must line up -----------------------------------
+
+
+async def beyond(
+    kind: ServiceKind, name: str, answered: Mapping[str, Any], **more: Any
+) -> dict[str, Any]:
+    """The answer to a page that starts far past the end of a list of 10, 5 asked for."""
+    output, _ = await call(kind, name, answered, {"offset": 100, "limit": 5}, **more)
+    structured: dict[str, Any] = output.model_dump(mode="json")
+    assert structured[output.items_field or output.cut_field or ""] == []
+    return structured
+
+
+async def test_a_page_past_the_end_keeps_the_total_the_app_gave_and_is_not_cut() -> None:
+    page = await beyond(TAUTULLI, "tautulli_history", tautulli_answers(10))
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    page = await beyond(AUTOBRR, "autobrr_releases", autobrr_answers(10))
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    page = await beyond(KUMA, "kuma_status", {METRICS: kuma_body(10)})
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    rows = [summary(f"c{n}", "running") for n in range(10)]
+    page = await beyond(DOCKER, "docker_containers", {LIST: rows}, options=ALLOWED)
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    hosts = [host(n + 1, [f"h{n}.example.com"]) for n in range(10)]
+    page = await beyond(NPM, "npm_proxy_hosts", answers(**{HOSTS: hosts}), credentials=CREDENTIALS)
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    from test_kind_npm import CERTIFICATES
+    from test_kind_prowlarr import INDEXERS, STATUS
+
+    certificates = [{**CERTIFICATES[0], "id": n + 1} for n in range(10)]
+    page = await beyond(
+        NPM, "npm_certificates", answers(**{CERTS: certificates}), credentials=CREDENTIALS
+    )
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    lists = [{**ACCESS[0], "id": n + 1} for n in range(10)]
+    page = await beyond(NPM, "npm_access_lists", answers(**{LISTS: lists}), credentials=CREDENTIALS)
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+    from mcparr.kinds.prowlarr import PROWLARR
+
+    page = await beyond(
+        PROWLARR,
+        "prowlarr_indexers",
+        {
+            "/api/v1/indexer": [{**INDEXERS[0], "id": n + 1} for n in range(10)],
+            "/api/v1/indexerstatus": STATUS,
+        },
+    )
+    assert (page["total"], page["returned"], page["truncated"]) == (10, 0, False)
+
+
+async def test_a_page_of_proxy_hosts_after_the_first_gives_each_host_its_own_upstream() -> None:
+    rows = [host(n + 1, [f"h{n}.example.com"], forward_host=f"app-{n}.internal") for n in range(30)]
+    output, _ = await call(
+        NPM,
+        "npm_proxy_hosts",
+        answers(**{HOSTS: rows}),
+        {"offset": 20, "limit": 5},
+        credentials=CREDENTIALS,
+    )
+    shown_hosts = output.model_dump(mode="json")["hosts"]
+    assert [h["id"] for h in shown_hosts] == [21, 22, 23, 24, 25]
+    for entry in shown_hosts:
+        assert f"app-{entry['id'] - 1}.internal" in entry["forward_host"]

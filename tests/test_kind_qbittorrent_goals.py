@@ -459,6 +459,25 @@ async def test_a_torrent_shows_its_goal_in_the_text_with_units_a_reader_knows() 
     assert "inactive time no limit" in text
 
 
+async def test_a_torrent_with_no_limit_at_all_says_no_limits_once() -> None:
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: [seed()], "/api/v2/torrents/count": b"1"}
+    )
+    text = output.text()
+    assert "; no limits" in text
+    assert "no limit," not in text
+    assert "ratio no limit" not in text
+
+
+async def test_one_limit_that_is_set_or_unknown_keeps_every_limit_in_the_text() -> None:
+    one = seed(max_ratio=2.0, ratio=1.0)
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_torrents", {INFO: [one], "/api/v2/torrents/count": b"1"}
+    )
+    assert "no limits" not in output.text()
+    assert "seeding time no limit, inactive time no limit" in output.text()
+
+
 async def test_the_text_of_a_torrent_past_its_goal_says_it_may_only_stop() -> None:
     past, _ = await call(
         QBITTORRENT,
