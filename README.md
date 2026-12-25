@@ -144,7 +144,7 @@ data.
 
 *Instances: every app and how it is doing.*
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools and Masking page in the dark theme: a list of apps with their tools on or off, and autobrr open, showing its three tools with switches, how many requests each sends, and below them what the assistant sees, with Masked and Shown choices for addresses and email addresses." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools and Masking page in the dark theme: a search for Sonarr that lists the apps it finds, with Sonarr open: its tools with an on switch each, a description, and how many requests each sends." width="720">
 
 *Tools and Masking: what each app may do.*
 

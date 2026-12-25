@@ -78,6 +78,11 @@ interface KindInfo {
 // The server's own list of apps (titles, icons, groups), read once after signing in.
 let kinds: Record<string, KindInfo> = {};
 
+// The browser knows the page by a name; a request MCParr makes for itself goes to the address.
+function loopback(url: string): string {
+  return url.replace("//mcparr.example:", "//127.0.0.1:");
+}
+
 function instances(): Json[] {
   return STACK.map(([kind, name, friendly, url, enabled, parts]) => ({
     kind,
@@ -94,6 +99,30 @@ function instances(): Json[] {
   }));
 }
 
+// Each app's version as that app writes it. Made up, and not the newest ones.
+const VERSIONS: Record<string, string> = {
+  sonarr: "4.0.9.2244",
+  radarr: "5.8.3.8933",
+  lidarr: "2.4.3.4248",
+  bazarr: "1.4.3",
+  prowlarr: "1.21.2.4649",
+  autobrr: "v1.45.1",
+  qbittorrent: "v5.0.1",
+  transmission: "4.0.5 (a6fe2de)",
+  deluge: "2.1.1",
+  sabnzbd: "4.3.2",
+  nzbget: "24.2",
+  plex: "1.40.3.8555-fef15d30c",
+  jellyfin: "10.9.6",
+  emby: "4.8.3.0",
+  tautulli: "v2.14.2",
+  tracearr: "1.2.0",
+  seerr: "2.5.1",
+  tdarr: "2.24.01",
+  kuma: "1.23.13",
+  docker: "26.1.4",
+};
+
 function states(): Json {
   const rows = STACK.map(([kind, name, friendly, , enabled]) => {
     const info = kinds[kind];
@@ -107,7 +136,7 @@ function states(): Json {
       group: info?.group ?? "Other",
       group_rank: info?.group_rank ?? 5,
       state: !enabled ? "disabled" : broken ? "unreachable" : "ok",
-      version: !enabled || broken ? null : "4.0.1",
+      version: !enabled || broken ? null : (VERSIONS[kind] ?? "1.0.0"),
       detail: null,
       ms: !enabled ? null : broken ? 10_000 : 20 + ((name.length * 37) % 180),
       reports: enabled && !broken ? { read: true, errors: 0, warnings: name === "hd" ? 1 : 0 } : null,
@@ -183,7 +212,7 @@ async function fakeStack(page: Page): Promise<void> {
     if (Object.keys(kinds).length > 0) {
       return;
     }
-    const answer = (await (await page.request.get(new URL("api/v1/kinds", page.url()).href)).json()) as {
+    const answer = (await page.evaluate(async () => (await fetch("api/v1/kinds")).json())) as {
       kinds: KindInfo[];
     };
     kinds = Object.fromEntries(answer.kinds.map((kind) => [kind.name, kind]));
@@ -201,7 +230,7 @@ async function fakeStack(page: Page): Promise<void> {
   });
   // The real answer, with this stack's calls, clients and counts in place of this machine's.
   await page.route(/\/api\/v1\/home$/, async (route) => {
-    const real = (await (await route.fetch()).json()) as Json;
+    const real = (await (await route.fetch({ url: loopback(route.request().url()) })).json()) as Json;
     await route.fulfill({
       json: {
         ...real,
@@ -238,7 +267,7 @@ async function fakeStack(page: Page): Promise<void> {
   });
   // The real tools and kinds of value, with an instance for each app this stack has.
   await page.route(/\/api\/v1\/apps$/, async (route) => {
-    const real = (await (await route.fetch()).json()) as { apps: Json[] };
+    const real = (await (await route.fetch({ url: loopback(route.request().url()) })).json()) as { apps: Json[] };
     const apps = real.apps.map((app) => {
       const here = KINDS_WITH_INSTANCES.has(app["kind"] as string);
       const count = STACK.filter((row) => row[0] === app["kind"]).length;
@@ -331,9 +360,10 @@ test("the containers whose logs may be read", async ({ page }) => {
 
 test("tools and masking, with one app's drawer open", async ({ page }) => {
   await open(page, "dark", "#/tools", "Tools and Masking");
-  const drawer = page.locator("details.drawer").filter({ has: page.locator(".app-name", { hasText: /^autobrr$/ }) });
+  await page.getByPlaceholder("Find an app or a tool").fill("Sonarr");
+  const drawer = page.locator("details.drawer").filter({ has: page.locator(".app-name", { hasText: /^Sonarr$/ }) });
   await drawer.locator("summary").click();
-  await expect(drawer.getByText("autobrr_filters")).toBeVisible();
+  await expect(drawer.getByText("sonarr_queue", { exact: true })).toBeVisible();
   const how = page.locator("details", { hasText: "How this works" }).first();
   if ((await how.getAttribute("open")) !== null) {
     await how.locator("summary").first().click();
