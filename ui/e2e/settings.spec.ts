@@ -364,6 +364,9 @@ test("a token that is made and not yet in force says so, and that the old one st
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("not in force yet");
   await expect(dialog.getByRole("alert")).toContainText("The old token still works");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The reason is on Home, under Needs attention",
+  );
 });
 
 test("a token that is in force says nothing of it", async ({ page }) => {

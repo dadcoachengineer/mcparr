@@ -99,6 +99,10 @@ code {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* A note that takes the focus by script has a ring only for the keyboard, as elsewhere. */
+.warn-line:focus:not(:focus-visible) {
+  outline: none;
+}
 
 .visually-hidden {
   position: absolute;

@@ -213,8 +213,8 @@ export function NotApplied(): ReactNode {
   return shown ? (
     <p className="not-applied" role="status">
       Saved, but it was not applied right away: the old setting held a little longer. MCParr applies
-      it by itself, usually within a few seconds. If it can't, System says why, and the old setting
-      stays.
+      it by itself, usually within a few seconds. If it can't, the reason is on Home, under Needs
+      attention, and the old setting stays.
     </p>
   ) : null;
 }

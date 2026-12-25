@@ -494,3 +494,41 @@ test("a search is not an edit: closing asks only after something was changed (#4
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog").getByText("Discard your changes?")).toBeVisible();
 });
+
+test("Enter in the search saves nothing, and Enter in the typed name only adds (#570)", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { names: NAMES };
+  await open(page, fake);
+  await edit(page);
+  const choices = group(page);
+  await choices.getByRole("checkbox", { name: "radarr" }).check();
+  const search = choices.getByLabel("Search the containers");
+  await search.fill("pl");
+  await search.press("Enter");
+  // Half chosen: the form is still open, nothing was sent, and the choice stands.
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(fake.writes()).toEqual([]);
+  await expect(choices.getByRole("checkbox", { name: "radarr" })).toBeChecked();
+  await expect(search).toHaveValue("pl");
+});
+
+test("Enter in the typed name does not save the form, and an input method's Enter adds nothing (#570)", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.instances = [saved()];
+  fake.choices["box"] = { error: "no answer" };
+  await open(page, fake);
+  await edit(page);
+  const typed = page.getByRole("dialog").getByLabel(/name$/i).last();
+  await typed.fill("nginx");
+  await typed.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(page.getByRole("dialog").getByText(/Checked \(/)).toHaveCount(0);
+  await typed.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(fake.writes()).toEqual([]);
+  await expect(page.getByRole("dialog").getByRole("checkbox", { name: "nginx" })).toBeChecked();
+});

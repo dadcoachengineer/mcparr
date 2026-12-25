@@ -21,6 +21,7 @@ import {
   type Session,
 } from "../api";
 import { ErrorNote, PageToolbar } from "../components/Layout";
+import { TOKEN_UNKNOWN, tokenState } from "../token";
 import {
   type DateFormat,
   formatTime,
@@ -226,8 +227,12 @@ export function GeneralSettingsPage({
           <section className="card">
             <h2>Bearer token</h2>
             <p>
-              {loaded.token_set === true ? "A token is set." : "No token is set."} An assistant
-              that connects over HTTP needs one. It is made, and replaced, on{" "}
+              {tokenState(loaded.token_set) === "unknown"
+                ? TOKEN_UNKNOWN
+                : tokenState(loaded.token_set) === "set"
+                  ? "A token is set."
+                  : "No token is set."}{" "}
+              An assistant that connects over HTTP needs one. It is made, and replaced, on{" "}
               <a href="#/home">Home</a>, where the commands to connect are.
             </p>
           </section>
