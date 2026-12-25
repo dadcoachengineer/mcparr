@@ -124,7 +124,20 @@ test("a token set by another session before the press is warned of, and nothing 
   await expect(dialog.getByRole("note")).toContainText("A token is set already.");
   await expect(dialog.getByRole("button", { name: "Replace the token" })).toBeVisible();
   expect(made).toBe(0);
-  await dialog.getByRole("button", { name: "Replace the token" }).click();
+  // The focus is on the warning itself, not on the button: a second Enter right away sends nothing.
+  await expect(dialog.getByRole("note")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  expect(made).toBe(0);
+  await expect(dialog.getByRole("button", { name: "Replace the token" })).toHaveAccessibleDescription(
+    /A token is set already\./,
+  );
+  // Tab from there reaches the button (after Cancel), and a press on it then sends.
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Replace the token" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("New bearer token")).toBeVisible();
   expect(made).toBe(1);
 });
@@ -231,4 +244,38 @@ test("a refused reload is on Home under Needs attention, where the notes say it 
   await logIn(page);
   const attention = page.getByRole("region", { name: "Needs attention" });
   await expect(attention).toContainText("configuration not reloaded, the running one is kept");
+});
+
+// A late answer from before a token was made must not put "No token is set." back.
+test("only the answer to the newest request counts on Home", async ({ page }) => {
+  let asked = 0;
+  let releaseFirst: () => void = () => undefined;
+  const first = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let tokenSet = false;
+  await page.route(/\/api\/v1\/home$/, async (route) => {
+    asked += 1;
+    // The first answer is the old one (no token), held until the newer one has come.
+    if (asked === 1) {
+      const old = WHOLE(false);
+      await first;
+      await route.fulfill({ json: old });
+      return;
+    }
+    await route.fulfill({ json: WHOLE(tokenSet) });
+  });
+  await page.route(/\/api\/v1\/settings\/token$/, (route) =>
+    route.fulfill({ json: { token: "t".repeat(40), tag: "aaaaaaaa", applied: true } }),
+  );
+  await logIn(page);
+  // The page has the first request in flight. A Refresh is a newer request, answered at once.
+  tokenSet = true;
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".token-row")).toContainText("A token is set.");
+  // The old answer comes late, in the wrong order, and changes nothing.
+  releaseFirst();
+  await page.waitForTimeout(300);
+  await expect(page.locator(".token-row")).toContainText("A token is set.");
+  await expect(NO_TOKEN(page)).toHaveCount(0);
 });

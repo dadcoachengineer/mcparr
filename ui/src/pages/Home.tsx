@@ -218,12 +218,22 @@ export function HomePage({ status, statusError, onRefreshStatus }: HomeProps): R
   const [error, setError] = useState<string | null>(null);
   const attention = useRef<HTMLElement>(null);
 
+  // Only the answer to the newest request counts: a late one from before a token was made must not
+  // put "No token is set." back (#569).
+  const newest = useRef(0);
   async function load(): Promise<void> {
+    newest.current += 1;
+    const mine = newest.current;
     try {
-      setData(await loadHome());
-      setError(null);
+      const answer = await loadHome();
+      if (mine === newest.current) {
+        setData(answer);
+        setError(null);
+      }
     } catch (caught) {
-      setError(describeError(caught));
+      if (mine === newest.current) {
+        setError(describeError(caught));
+      }
     }
   }
 

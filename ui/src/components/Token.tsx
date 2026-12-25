@@ -1,5 +1,5 @@
 import { KeyRound } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
 import { ago, useLeaveGuard } from "../hooks";
@@ -103,6 +103,17 @@ export function TokenDialog({
   // press (#569). One that turns out to be set at the press is warned of, and nothing is sent until
   // the button is pressed again.
   const [warning, setWarning] = useState<TokenState>(tokenState);
+  // A warning that appears at the press takes the focus itself, so it is read and heard before
+  // anything is sent: not the button, where a second Enter would replace the token unread.
+  const warningId = useId();
+  const warningText = useRef<HTMLParagraphElement>(null);
+  const warnedAtPress = useRef(false);
+  useEffect(() => {
+    if (warnedAtPress.current && warning !== "none") {
+      warnedAtPress.current = false;
+      warningText.current?.focus();
+    }
+  }, [warning]);
   const { seen: first, replaced } = useFirstCall(token !== null, tag);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
@@ -122,6 +133,7 @@ export function TokenDialog({
           () => "unknown" as const,
         );
         if (now !== "none") {
+          warnedAtPress.current = true;
           setWarning(now);
           return;
         }
@@ -166,7 +178,12 @@ export function TokenDialog({
             <button type="button" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" form="token-start" disabled={busy}>
+            <button
+              type="submit"
+              form="token-start"
+              disabled={busy}
+              aria-describedby={warning !== "none" ? warningId : undefined}
+            >
               <KeyRound size={16} aria-hidden />
               {warning === "none" ? "Make the token" : "Replace the token"}
             </button>
@@ -192,7 +209,7 @@ export function TokenDialog({
             and only its hash is kept.
           </p>
           {warning !== "none" && (
-            <p role="note" className="warn-line">
+            <p role="note" className="warn-line" id={warningId} ref={warningText} tabIndex={-1}>
               {warning === "set" ? "A token is set already." : "A token may be set already."}{" "}
               Replacing it ends the old one: every client that uses it stops working until it has
               the new token.
@@ -217,7 +234,8 @@ export function TokenDialog({
             {notInForce && !replaced && (
               <p role="alert" className="warn-line">
                 Saved, but not in force yet. The old token still works until MCParr applies the
-                new one, within a few seconds. The reason is on Home, under Needs attention, if it does not.
+                new one, within a few seconds. The reason is on Home, under Needs attention, if it
+                does not.
               </p>
             )}
             <div className="copy-line">
@@ -228,7 +246,11 @@ export function TokenDialog({
               >
                 {token}
               </code>
-              <CopyButtonFocus text={token} buttonRef={copyToken} onCopied={() => setCopied(true)} />
+              <CopyButtonFocus
+                text={token}
+                buttonRef={copyToken}
+                onCopied={() => setCopied(true)}
+              />
             </div>
             <label className="check inline">
               <input
