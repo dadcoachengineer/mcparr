@@ -12,6 +12,18 @@ heading to the next, as the notes of that version's GitHub Release.
   command line of an external program) are never read, so the log is not complete; the command
   line is also hidden where it stands between backticks, as a second guard.
 
+`stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
+whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
+answer says if it stopped early, so that "not found" is only said when everything was read.
+The list is read once at a time and kept in memory for a minute, and an answer that found nothing
+says how old the list is.
+
+- A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
+  counts, and only what `offset` can read where the app holds more than MCParr reads.
+- `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
+  Its internal `places` list is left out of the answer.
+- A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row
+  past the first 500: rows the app matched to nothing can't be reached.
 - `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
 
 ## 0.6.1

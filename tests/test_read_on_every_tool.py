@@ -477,16 +477,14 @@ async def walk(case: Case, count: int, page: int = PAGE) -> tuple[list[int], int
         hint = read_on_note(output, model)
         if hint is None:
             return seen, step, output
-        promised = "may be empty" not in hint
+        promised = ";" not in hint
         if case.cursor:
             cursor = getattr(output, "next_cursor", None)
             assert cursor, f"{case.tool}: a hint with no cursor to go with it"
             assert cursor != arguments.get("cursor"), f"{case.tool}: the same cursor again"
             arguments["cursor"] = cursor
             continue
-        found = re.fullmatch(
-            r"Ask with offset=(\d+) to read on(?:; the next page may be empty)?\.", hint
-        )
+        found = re.fullmatch(r"Ask with offset=(\d+) to read on(?:; [a-z ]+)?\.", hint)
         assert found, f"{case.tool}: {hint}"
         following = int(found[1])
         assert following > arguments.get("offset", 0), f"{case.tool}: {hint} goes nowhere"

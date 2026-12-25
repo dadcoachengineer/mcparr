@@ -271,6 +271,7 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("tracearr_history", "since"): _WINDOW,
     ("tracearr_history", "until"): _WINDOW,
     ("lidarr_item", "albums"): "adds the albums to one artist's answer: a shape, not a cut",
+    ("lidarr_item", "album"): _PICKS_ONE,
     ("lidarr_item", "id"): _PICKS_ONE,
     ("lidarr_item", "name"): _PICKS_ONE,
     ("radarr_item", "id"): _PICKS_ONE,
