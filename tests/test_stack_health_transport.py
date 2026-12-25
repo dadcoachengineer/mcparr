@@ -20,6 +20,7 @@ from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.runtime import load_runtime
 from mcparr.service import McpService
+from mcparr.tools.stack import StackHealth
 
 pytestmark = pytest.mark.anyio
 
@@ -27,30 +28,58 @@ URL = "http://192.0.2.10:8080"
 HTTP = pytest.mark.parametrize("http", [True, False], ids=["http", "stdio"])
 
 
-def serve(tmp_path: Path, off: list[str], *, enabled: bool = True) -> McpService:
-    config: dict[str, Any] = {
-        "instances": [
+def login() -> dict[str, Any]:
+    return {"username": {"env": "ARR_USER"}, "password": {"env": "ARR_PASS"}}
+
+
+def serve(
+    tmp_path: Path,
+    off: list[str],
+    *,
+    enabled: bool = True,
+    default: str = "enabled",
+    on: tuple[str, ...] = (),
+    others: tuple[str, ...] = (),
+    sonarr: bool = False,
+) -> McpService:
+    """qBittorrent instances (``main`` and any ``others``), and a Sonarr one if asked. ``off`` and
+    ``on`` are tool overrides; ``default`` is the setting New tools."""
+    instances: list[dict[str, Any]] = [
+        {"kind": "qbittorrent", "name": name, "url": URL, "enabled": enabled, "credential": login()}
+        for name in ("main", *others)
+    ]
+    if sonarr:
+        instances.append(
             {
-                "kind": "qbittorrent",
-                "name": "main",
+                "kind": "sonarr",
+                "name": "tv",
                 "url": URL,
-                "enabled": enabled,
-                "credential": {"username": {"env": "ARR_USER"}, "password": {"env": "ARR_PASS"}},
+                "credential": {"api_key": {"env": "ARR_KEY"}},
             }
-        ],
-        "tools": {"overrides": dict.fromkeys(off, "disabled")},
+        )
+    config: dict[str, Any] = {
+        "instances": instances,
+        "tools": {
+            "default": default,
+            "overrides": {**dict.fromkeys(off, "disabled"), **dict.fromkeys(on, "enabled")},
+        },
     }
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
     runtime = load_runtime(
         tmp_path,
         kinds={k: v.schema for k, v in KINDS.items()},
         tools=tool_names(KINDS),
-        env={"ARR_USER": "fake-user-0000", "ARR_PASS": "fake-pass-0000"},
+        env={
+            "ARR_USER": "fake-user-0000",
+            "ARR_PASS": "fake-pass-0000",
+            "ARR_KEY": "fake-key-0000",
+        },
         create_credentials=True,
     )
     db = Database(tmp_path / "mcparr.db")
     db.confirm_binding("env:ARR_USER", URL)
     db.confirm_binding("env:ARR_PASS", URL)
+    db.confirm_binding("env:ARR_KEY", URL)
     return McpService(
         runtime=runtime,
         kinds=KINDS,
@@ -60,9 +89,12 @@ def serve(tmp_path: Path, off: list[str], *, enabled: bool = True) -> McpService
     )
 
 
-async def health(service: McpService, *, http: bool) -> types.CallToolResult:
+async def health(
+    service: McpService, *, http: bool, arguments: dict[str, Any] | None = None
+) -> types.CallToolResult:
     return await service._call_tool(
-        ms.context(http=http), types.CallToolRequestParams(name="stack_health", arguments={})
+        ms.context(http=http),
+        types.CallToolRequestParams(name="stack_health", arguments=arguments or {}),
     )
 
 
@@ -100,9 +132,11 @@ async def test_the_tools_switched_off_are_counted_in_both(tmp_path: Path, http: 
     service = serve(tmp_path, ["qbittorrent_transfer", "qbittorrent_torrents"])
     result = await health(service, http=http)
     assert structured(result)["tools_switched_off"] == 2
-    assert "2 tools of these apps switched off in the settings, so not offered." in (
-        ms.text_of(result)
+    sentence = (
+        "2 tools of the apps set up here are switched off in the settings, so they are not offered."
     )
+    assert sentence in ms.text_of(result)
+    assert sentence in structured(result)["notes"]
 
 
 @HTTP
@@ -110,7 +144,7 @@ async def test_a_tool_of_an_app_with_no_instance_is_not_counted(tmp_path: Path, 
     service = serve(tmp_path, ["qbittorrent_transfer", "sonarr_status", "radarr_queue"])
     result = await health(service, http=http)
     assert structured(result)["tools_switched_off"] == 1
-    assert "1 tool of these apps" in ms.text_of(result)
+    assert "1 tool of the apps set up here are switched off" in ms.text_of(result)
 
 
 async def test_a_disabled_instance_does_not_count_its_apps_tools(tmp_path: Path) -> None:
@@ -137,3 +171,34 @@ async def test_the_answer_shows_no_path_host_address_or_user_name(
     seen = json.dumps(structured(result)) + ms.text_of(result)
     for private in (str(tmp_path), "192.0.2.10", "fake-user-0000", "fake-pass-0000"):
         assert private not in seen
+
+
+@HTTP
+@pytest.mark.parametrize("narrow", [{"kind": "qbittorrent"}, {"instance": "main"}])
+async def test_the_count_covers_every_app_also_when_the_call_is_narrowed(
+    tmp_path: Path, http: bool, narrow: dict[str, str]
+) -> None:
+    service = serve(tmp_path, ["qbittorrent_transfer", "sonarr_status"], sonarr=True)
+    result = await health(service, http=http, arguments=narrow)
+    assert [i["instance"] for i in structured(result)["instances"]] == ["main"]
+    assert structured(result)["tools_switched_off"] == 2
+    assert "2 tools of the apps set up here are switched off" in ms.text_of(result)
+
+
+@HTTP
+async def test_new_tools_off_counts_every_tool_not_switched_on_once_per_app(
+    tmp_path: Path, http: bool
+) -> None:
+    kept_on = ("qbittorrent_transfer", "qbittorrent_torrents")  # and stack_health itself
+    service = serve(
+        tmp_path, [], default="disabled", on=(*kept_on, "stack_health"), others=("second",)
+    )
+    result = await health(service, http=http)
+    assert structured(result)["tools_switched_off"] == len(KINDS["qbittorrent"].tools) - 2
+
+
+async def test_outside_a_call_the_transport_is_left_out() -> None:
+    output = StackHealth(mcparr_version="0.0.0", instances=[], messages=[])
+    assert output.transport is None
+    assert "transport" not in output.model_dump()
+    assert "Reached" not in output.text()

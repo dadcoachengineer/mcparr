@@ -257,8 +257,8 @@ class StackHealth(ToolOutput):
             said.append("Reached over HTTP.")
         if self.tools_switched_off:
             said.append(
-                f"{counted(self.tools_switched_off, 'tool')} of these apps switched off in the "
-                "settings, so not offered."
+                f"{counted(self.tools_switched_off, 'tool')} of the apps set up here are switched "
+                "off in the settings, so they are not offered."
             )
         return said
 

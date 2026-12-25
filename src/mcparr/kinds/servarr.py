@@ -867,20 +867,27 @@ async def read_storage(
             d.disk,
         )
     )
-    built = [
-        _sized(
-            RootFolder(
-                id=whole(entry.get("id")),
-                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
-                accessible=flag(entry.get("accessible")),
-                free_bytes=number(entry.get("freeSpace")),
-                free=readable(number(entry.get("freeSpace"))),
-                disk=None if index is None or index >= MAX_DISKS else index + 1,
+    pairs = [
+        (
+            _sized(
+                RootFolder(
+                    id=whole(entry.get("id")),
+                    path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+                    accessible=flag(entry.get("accessible")),
+                    free_bytes=number(entry.get("freeSpace")),
+                    free=readable(number(entry.get("freeSpace"))),
+                    disk=None if index is None or index >= MAX_DISKS else index + 1,
+                ),
+                entry.get("totalSpace"),
             ),
-            entry.get("totalSpace"),
+            index is None,
         )
         for entry, index in roots
     ]
+    built = [folder for folder, _ in pairs]
+    # The folders that no disk the app lists holds. A folder on a listed disk beyond the limit of
+    # disks shown has no ``disk`` either, and is not one of these.
+    on_none = {id(folder) for folder, none in pairs if none}
     # Those without an answer first, then the least free space, so that the fullest are among the
     # first few and are never cut off by the limit.
     built.sort(
@@ -891,9 +898,13 @@ async def read_storage(
         )
     )
     kept = built[:MAX_DISKS]
-    # A folder with a known free space that is on no listed disk and brings no size of its own
-    # (Lidarr's ``totalSpace``): its size is not known. One that has its size is not "unlisted".
-    loose = any(r.disk is None and r.free is not None and r.size is None for r in kept)
+    # A folder that is on no listed disk, answered, with a free space and no size of its own
+    # (Lidarr's ``totalSpace``): its size is not known. One that has its size, one that did not
+    # answer, and one on a disk beyond the limit are not "unlisted".
+    loose = any(
+        id(r) in on_none and r.accessible is not False and r.free is not None and r.size is None
+        for r in kept
+    )
     return Storage(
         instance=instance,
         disks=disks,

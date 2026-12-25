@@ -80,3 +80,52 @@ async def test_a_sized_folder_beside_one_with_no_size_still_has_the_note() -> No
     sized = {**OFF_DISK, "id": 3, "freeSpace": 2 * TB, "totalSpace": 10 * TB}
     output = await storage(LIDARR, "lidarr_storage", "v1", [sized, OFF_DISK])
     assert says_note(output)
+
+
+@pytest.mark.parametrize(("kind", "name", "version"), APPS)
+async def test_a_folder_that_did_not_answer_does_not_get_the_note(
+    kind: Any, name: str, version: str
+) -> None:
+    gone = {"id": 4, "path": "/gone", "accessible": False, "freeSpace": 7}
+    silent = {"id": 5, "path": "/silent", "accessible": True, "freeSpace": None}
+    output = await storage(kind, name, version, [gone, silent])
+    assert not says_note(output)
+
+
+@pytest.mark.parametrize(("kind", "name", "version"), APPS)
+async def test_a_folder_on_a_disk_beyond_the_limit_does_not_get_the_note(
+    kind: Any, name: str, version: str
+) -> None:
+    disks = [
+        {"path": f"/d{n}", "label": "", "freeSpace": 1000 + n, "totalSpace": 10**6}
+        for n in range(65)
+    ]
+    folder = {"id": 1, "path": "/d64/media", "accessible": True, "freeSpace": 1064}
+    answers = {f"/api/{version}/diskspace": disks, f"/api/{version}/rootfolder": [folder]}
+    output, _ = await call(kind, name, answers)
+    [shown] = output.model_dump()["root_folders"]
+    assert shown["disk"] is None
+    assert not says_note(output)
+
+
+@pytest.mark.parametrize(("kind", "name", "version"), APPS)
+async def test_a_loose_folder_that_is_cut_from_the_list_does_not_get_the_note(
+    kind: Any, name: str, version: str
+) -> None:
+    folders = [
+        {"id": n, "path": f"/media/f{n}", "accessible": True, "freeSpace": 2 * TB}
+        for n in range(1, 65)
+    ]
+    loose = {"id": 99, "path": "/elsewhere", "accessible": True, "freeSpace": 20 * TB}
+    output = await storage(kind, name, version, [*folders, loose])
+    data = output.model_dump()
+    assert data["root_folders_total"] == 65
+    assert 99 not in [r["id"] for r in data["root_folders"]]
+    assert not says_note(output)
+
+
+async def test_the_note_says_a_root_folder_not_the_folder() -> None:
+    output = await storage(RADARR, "radarr_storage", "v3", [ON_DISK, OFF_DISK])
+    assert output.model_dump()["note"].startswith("A root folder is on none of the disks")
+    output = await storage(LIDARR, "lidarr_storage", "v1", [ON_DISK, OFF_DISK])
+    assert output.model_dump()["note"].startswith("A root folder is on none of the disks")

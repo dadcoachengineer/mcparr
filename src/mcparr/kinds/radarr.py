@@ -730,7 +730,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
 
 
 UNLISTED: Final = (
-    "The folder is on none of the disks Radarr lists, so its size is not known here; "
+    "A root folder is on none of the disks Radarr lists, so its size is not known here; "
     "another arr's storage tool may have it."
 )
 
