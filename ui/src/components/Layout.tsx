@@ -16,8 +16,9 @@ import {
   Sun,
   Wrench,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
+import { notAppliedNow, watchNotApplied } from "../api";
 import type { Route, Theme } from "../hooks";
 import { Brand } from "./Brand";
 
@@ -182,6 +183,7 @@ export function Layout(props: LayoutProps): ReactNode {
             </button>
           </div>
         )}
+        <NotApplied />
         {children}
       </main>
     </div>
@@ -202,13 +204,17 @@ export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
   );
 }
 
-// A save that is written to config.yaml and not yet applied by the server (#408).
-export function NotAppliedNote({ shown }: { shown: boolean }): ReactNode {
+// The one note for a save that is written and not yet applied by the server (#408, #530), kept
+// by ``request`` for every page: it is in the shell, so a page cannot forget it.
+// It speaks of the moment of the save and says what comes next, since a change that was only slow
+// is applied by itself later, and the page is not told: so the note is never untrue.
+export function NotApplied(): ReactNode {
+  const shown = useSyncExternalStore(watchNotApplied, notAppliedNow);
   return shown ? (
     <p className="not-applied" role="status">
-      Saved, but not applied yet. The change is in config.yaml and MCParr keeps the old setting for
-      now. System says why. Unless the file itself is the cause, MCParr applies it by itself within
-      a few seconds.
+      Saved, but it was not applied right away: the old setting held a little longer. MCParr applies
+      it by itself, usually within a few seconds. If it can't, System says why, and the old setting
+      stays.
     </p>
   ) : null;
 }

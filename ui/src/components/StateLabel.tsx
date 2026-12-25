@@ -44,6 +44,20 @@ const LOOKS: Readonly<Record<StateName, Look>> = {
   checking: { word: "Checking", icon: <Hourglass size={13} aria-hidden />, tone: "calm" },
 };
 
+// An app that accepted the connection and never answered is unreachable to the server, with
+// "timed out" as its detail. "Can't be reached" says that wrongly (#530).
+const TIMED_OUT = "timed out";
+
+export function noAnswer(state: StateName, detail: string | null | undefined): boolean {
+  return state === "unreachable" && detail === TIMED_OUT;
+}
+
+const NO_ANSWER: Look = {
+  word: "Didn't answer in time",
+  icon: <TriangleExclamationPoint size={13} aria-hidden />,
+  tone: "bad",
+};
+
 export function stateWord(state: StateName): string {
   return LOOKS[state].word;
 }
@@ -63,14 +77,16 @@ export function reportsWord(reports: StateRow["reports"] | undefined): string | 
 
 export function StateLabel({
   state,
+  detail,
   reports,
   before,
 }: {
   state: StateName;
+  detail?: string | null | undefined;
   reports?: StateRow["reports"] | undefined;
   before?: StateRow["before"] | undefined;
 }): ReactNode {
-  const look = LOOKS[state] ?? { word: state, icon: <CircleQuestionMark size={13} aria-hidden />, tone: "calm" };
+  const look = noAnswer(state, detail) ? NO_ANSWER : LOOKS[state] ?? { word: state, icon: <CircleQuestionMark size={13} aria-hidden />, tone: "calm" };
   return (
     <span className={`state state-${look.tone}`}>
       {look.icon}

@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
 import { ago, useLeaveGuard } from "../hooks";
 import { ClientPicker } from "./ClientPicker";
-import { CopyButton } from "./CopyButton";
+import { CopyButton, selectContents } from "./CopyButton";
 import { ErrorNote } from "./Layout";
 import { Modal } from "./Modal";
 
@@ -96,6 +96,7 @@ export function TokenDialog({
   const [saved, setSaved] = useState(false);
   const copyToken = useRef<HTMLButtonElement>(null);
   const [tag, setTag] = useState<string | null>(null);
+  const [notInForce, setNotInForce] = useState(false);
   const { seen: first, replaced } = useFirstCall(token !== null, tag);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
@@ -111,6 +112,7 @@ export function TokenDialog({
     try {
       const made = await newBearerToken();
       setTag(made.tag ?? null);
+      setNotInForce(made.applied === false);
       setToken(made.token);
       onMade();
     } catch (caught) {
@@ -191,10 +193,22 @@ export function TokenDialog({
                 and use the newer one.
               </p>
             ) : (
-              <p role="status">Copy it now. It is not shown again.</p>
+              <p role="status">
+                Copy it now. It is not shown again. A token made later replaces this one.
+              </p>
+            )}
+            {notInForce && !replaced && (
+              <p role="alert" className="warn-line">
+                Saved, but not in force yet. The old token still works until MCParr applies the
+                new one, within a few seconds. System says why if it does not.
+              </p>
             )}
             <div className="copy-line">
-              <code tabIndex={0} aria-label="New bearer token">
+              <code
+                tabIndex={0}
+                aria-label="New bearer token"
+                onClick={(event) => selectContents(event.currentTarget)}
+              >
                 {token}
               </code>
               <CopyButtonFocus text={token} buttonRef={copyToken} onCopied={() => setCopied(true)} />
@@ -262,7 +276,11 @@ export function Instructions({ text }: { text: string }): ReactNode {
         MCParr sends the main points to a client by itself when it connects. This is the longer
         form, for the client's system or project prompt.
       </p>
-      <pre tabIndex={0} aria-label="Recommended instructions">
+      <pre
+        tabIndex={0}
+        aria-label="Recommended instructions"
+        onClick={(event) => selectContents(event.currentTarget)}
+      >
         {text}
       </pre>
       <CopyButton text={text} label="Copy the text for the prompt" />

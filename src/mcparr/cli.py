@@ -68,9 +68,8 @@ from mcparr.safety.redact import HeldSecrets, hold_for_process
 from mcparr.service import McpService, build_registry
 from mcparr.stdio_drain import serve_until_answered
 from mcparr.stop import (
-    CALLS_ENDED_SECONDS,
+    ANSWERS_SECONDS,
     GRACE_SECONDS,
-    WRITTEN_SECONDS,
     Server,
     StopGuard,
     watch_uvicorn,
@@ -592,13 +591,14 @@ async def serve_http(
             try:
                 while not guard.begun:
                     await anyio.sleep(0.02)
-                names = service.interrupt_calls()
-                guard.calls_cut(names)
-                if names:
-                    with anyio.move_on_after(CALLS_ENDED_SECONDS):
-                        while service.calls_in_flight():
-                            await anyio.sleep(0.01)
-                        await anyio.sleep(WRITTEN_SECONDS)
+                interrupted = service.interrupt_calls()
+                guard.calls_cut(interrupted.names)
+                # Let the server go when each answer is written, or when the time for it is up
+                # (#552).
+                with anyio.move_on_after(ANSWERS_SECONDS):
+                    for answer in interrupted.answers:
+                        await answer.wait()
+                guard.answers_unwritten(sum(not answer.is_set() for answer in interrupted.answers))
             finally:
                 server.calls_ended = True
 

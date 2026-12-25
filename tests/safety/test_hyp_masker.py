@@ -13,13 +13,25 @@ from hypothesis import given
 from mcparr.safety.fence import one_line, strip_invisible
 from mcparr.safety.masker import Declared, mask
 from mcparr.safety.redact import HeldSecrets, holding, redact
-from safety.hyp_gen import mixed_texts, tuned
+from safety.hyp_gen import mixed_texts, session_texts, tuned
 from safety.test_masker_redactor import shows_what_redact_hides
 
 
 @tuned(400)
 @given(mixed_texts())
 def test_the_masker_shows_nothing_the_redactor_hides(case: tuple[str, list[str]]) -> None:
+    _check(case)
+
+
+@tuned(400)
+@given(session_texts())
+def test_the_masker_shows_nothing_the_redactor_hides_behind_a_session_value(
+    case: tuple[str, list[str]],
+) -> None:
+    _check(case)
+
+
+def _check(case: tuple[str, list[str]]) -> None:
     value, held = case
     line = one_line(value)
     with holding(HeldSecrets(held)):

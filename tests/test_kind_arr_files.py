@@ -150,6 +150,9 @@ SERIES: dict[str, Any] = {
 }
 
 
+NO_QUEUE = {"totalRecords": 0, "records": []}
+
+
 def episode(number: int, **fields: Any) -> dict[str, Any]:
     has_file = number != 6
     return {
@@ -191,9 +194,18 @@ def season_answer(numbers: list[int]) -> Any:
 
 
 async def test_an_episode_gives_its_id_number_file_and_tvdb_id() -> None:
-    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": [episode(5), episode(6)]}
+    answers_ = {
+        "/api/v3/series/7": SERIES,
+        "/api/v3/episode": [episode(5), episode(6)],
+        "/api/v3/queue": NO_QUEUE,
+    }
     output, context = await call(SONARR, "sonarr_item", answers_, {"id": 7, "episodes": True})
-    assert [r.url.path for r in context.sent] == ["/api/v3/series/7", "/api/v3/episode"]
+    # Episode 6 has no file, so the series' queue is read once more (#531).
+    assert [r.url.path for r in context.sent] == [
+        "/api/v3/series/7",
+        "/api/v3/episode",
+        "/api/v3/queue",
+    ]
     # One request for the season, the newest (2), with the pinned flag and no other parameter.
     assert dict(context.sent[1].url.params) == {
         "seriesId": "7",
@@ -324,7 +336,7 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
         )
         for n in range(1, 1001)
     ]
-    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many}
+    answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many, "/api/v3/queue": NO_QUEUE}
     output, _ = await call(
         SONARR, "sonarr_item", answers_, {"id": 7, "episodes": True, "limit": 100}
     )
@@ -339,7 +351,7 @@ async def test_a_season_of_a_thousand_episodes_stays_within_the_size_limits() ->
     output, _ = await call(
         SONARR,
         "sonarr_item",
-        {"/api/v3/series/7": SERIES, "/api/v3/episode": plain},
+        {"/api/v3/series/7": SERIES, "/api/v3/episode": plain, "/api/v3/queue": NO_QUEUE},
         {"id": 7, "episodes": True},
     )
     dump = output.model_dump(mode="json")["season_episodes"]
@@ -497,7 +509,7 @@ def test_no_other_tdarr_search_or_file_request_is_allowed(method: str, path: str
 
 
 def test_each_tool_names_only_the_requests_it_sends() -> None:
-    assert set(tool(SONARR, "sonarr_item").requests) == {"library", "series", "episodes"}
+    assert set(tool(SONARR, "sonarr_item").requests) == {"library", "series", "episodes", "queue"}
     assert set(tool(RADARR, "radarr_item").requests) == {"library", "movie"}
     assert set(tool(TDARR, "tdarr_file").requests) == {"libraries", "file", "search"}
 
@@ -665,6 +677,7 @@ async def test_the_name_the_arrs_give_finds_the_file_in_tdarr() -> None:
     movie, _ = await call(RADARR, "radarr_item", {"/api/v3/movie/3": MOVIE}, {"id": 3})
     name = re.sub(r"<<[^>]*>>", "", movie.model_dump()["items"][0]["file_name"])
     found = await by_name(tdarr, name)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-movie"
     assert found.file == fenced("tdarr", "file", MOVIE_NAME)
@@ -759,6 +772,7 @@ async def test_a_name_with_marks_or_another_unicode_form_is_found_not_missed(
     # The record's JSON holds a double quote escaped and a name in whichever form it was written.
     tdarr = Tdarr(record(f"/media/shows/{stored}", "fp-odd"))
     found = await by_name(tdarr, given)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-odd"
 
@@ -774,6 +788,7 @@ async def test_an_accented_name_is_found_in_all_four_forms_of_disk_and_question(
 ) -> None:
     tdarr = Tdarr(record(f"/media/{on_disk}", "fp-accent"))
     found = await by_name(tdarr, asked)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-accent"
     # The search text is in both stored forms: it holds no letter that carries a mark.
@@ -823,6 +838,7 @@ async def test_a_mark_on_the_first_or_last_letter_or_with_no_composed_form_is_fo
 async def test_curly_signs_and_straight_ones_are_the_same_name(stored: str, asked: str) -> None:
     tdarr = Tdarr(record(f"/media/{stored}", "fp-sign"))
     found = await by_name(tdarr, asked)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.matched_by == "name"
     # No sign that may differ is sent.
@@ -896,6 +912,7 @@ async def test_the_same_record_twice_is_one_match() -> None:
     twice = record(EPISODE_PATH, "fp-a")
     tdarr = Tdarr(twice, dict(twice))
     found = await by_name(tdarr, EPISODE_NAME)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert (found.match_total, found.matches) == (1, [])
 
@@ -904,6 +921,7 @@ async def test_an_ending_changed_by_a_transcode_still_finds_the_file_and_says_so
     changed = EPISODE_PATH.replace(".mkv", ".mp4")
     tdarr = Tdarr(record(changed, "fp-episode"))
     found = await by_name(tdarr, EPISODE_NAME)
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert found.footprint_id == "fp-episode"
     assert found.matched_by == "name without its ending"
@@ -1033,6 +1051,26 @@ async def test_too_many_matches_for_one_answer_ask_for_more_of_the_name() -> Non
         await call(TDARR, "tdarr_file", answers_, {"file_name": EPISODE_NAME})
 
 
+async def test_a_run_that_matches_too_many_files_is_followed_by_the_next_longest() -> None:
+    name = "Alpha Bravo Charlie-Delta Echo.mkv"
+    tdarr = Tdarr(record(f"/media/{name}", "fp-two"))
+    asked: list[str] = []
+
+    def search(request: httpx.Request) -> httpx.Response:
+        text = json.loads(request.content)["data"]["string"]
+        asked.append(text)
+        if text == "Alpha Bravo Charlie":
+            return httpx.Response(200, content=b"[" + b" " * (17 * 1024 * 1024) + b"]")
+        return tdarr.search(request)
+
+    found, _ = await call(
+        TDARR, "tdarr_file", {CRUD: tdarr.crud, SEARCH: search}, {"file_name": name}
+    )
+    assert asked == ["Alpha Bravo Charlie", "Delta Echo"]
+    assert isinstance(found, td.TdarrFile)
+    assert found.found
+
+
 @pytest.mark.parametrize(
     "content",
     [b"not json", b'{"a": 1}', b'"text"', b"null"],
@@ -1055,6 +1093,7 @@ async def test_a_held_value_in_a_matched_name_is_hidden() -> None:
     tdarr = Tdarr(record(path, "fp-a"))
     with holding(HeldSecrets(["Tom Cruise"])):
         found = await by_name(tdarr, "Tom Cruise S02E05 Pilot.mkv")
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert "Tom Cruise" not in dumped(found) + found.text()
 
@@ -1125,6 +1164,7 @@ async def test_the_tdarr_name_is_the_arr_name_the_same_way_for_a_name_with_odd_c
     assert arr == odd
     tdarr = Tdarr(record(f"/media/movies/{odd}", "fp-odd"))
     found = await by_name(tdarr, arr or "")
+    assert isinstance(found, td.TdarrFile)
     assert found.found
     assert inner(found.file) == odd
 
