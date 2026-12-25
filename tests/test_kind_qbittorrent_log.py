@@ -21,6 +21,7 @@ import httpx
 import pytest
 from kind_harness import call, dumped, tool
 from pydantic import ValidationError
+from test_service import Setup, client, setup, swap  # noqa: F401
 
 from mcparr import left_out
 from mcparr.config import ToolDefault, Tools
@@ -834,8 +835,9 @@ def test_the_output_is_json_with_every_hint_in_the_notes_and_the_text() -> None:
     spec = tool(QBITTORRENT, "qbittorrent_log")
     properties = spec.output_model.model_json_schema()["properties"]
     assert "memory_note" in properties
-    assert "stood" in properties["places"]["description"]
-    assert "places" in spec.description
+    assert "never in an answer" in properties["places"]["description"]
+    assert qb.Log.hidden_fields == ("places",)
+    assert "places" not in spec.description
 
 
 def offered(default: ToolDefault, overrides: dict[str, ToolDefault] | None = None) -> bool:
@@ -914,6 +916,11 @@ FRENCH_BANNED = (
     "Échec d'authentification à l'API Web. Raison : l'IP est bannie, IP : 198.51.100.7, "
     "nom d'utilisateur : {}"
 )
+CHINESE_BANNED = "WebAPI 登录失败。原因: IP 被封禁，IP：198.51.100.7，用户名：{}"
+JAPANESE_BANNED = (
+    "WebAPIのログインに失敗しました。理由: IPがアクセス禁止にされています。"
+    "IP: 198.51.100.7, ユーザー名: {}"
+)
 CHINESE_FAILED = "WebAPI 登录失败。原因：凭证无效，尝试次数：1，IP：198.51.100.7，用户名：{}"
 JAPANESE_FAILED = (
     "WebAPIのログインに失敗しました。理由: 無効な資格情報で1回試行しました。"
@@ -957,8 +964,72 @@ async def test_a_typed_name_of_a_bind_line_s_form_shows_only_in_a_translated_ban
     assert "8080" not in line
 
 
-async def test_a_name_that_is_not_the_form_of_a_bind_line_is_hidden_in_a_banned_translation() -> (
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "123456",
+        "2024, summer",
+        "8080. pw",
+        "8080, my pass",
+        "summer. pw: x",
+        "pw: 8080. x",
+        "8080: x",
+    ],
+)
+@pytest.mark.parametrize("sentence", [FRENCH_BANNED, CHINESE_BANNED, JAPANESE_BANNED])
+async def test_a_name_that_is_not_the_whole_form_of_a_bind_line_is_hidden_in_a_banned_translation(
+    sentence: str, typed: str
+) -> None:
+    """A port needs its stop, a label with a colon and a reason, and a number to start: without
+    the label ("2024, summer"), or without the number ("summer. pw: x"), the name is hidden."""
+    output, _ = await read([(WARNING, sentence.format(typed))])
+    [line] = shown_text(output)
+    assert typed not in html.unescape(line)
+    assert "[REDACTED]" in line
+
+
+async def test_the_places_of_a_search_are_never_in_an_answer(setup: Setup) -> None:  # noqa: F811
+    lines = [qb.LogMessage(id=n, time=None, level="warning", text=f"hit {n}") for n in range(3)]
+
+    async def answer(context: Any, arguments: Any) -> qb.Log:
+        return qb.Log.model_construct(
+            instance="main",
+            level=qb.LogLevel.WARNING,
+            lines=lines,
+            truncated=False,
+            offset=0,
+            messages=3,
+            next_offset=None,
+            since=None,
+            searched=3,
+            places=[2, 1, 0],
+            memory_note=qb.MEMORY_NOTE,
+        )
+
+    swap(setup, "fakearr_status", run=answer, output_model=qb.Log)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main"})
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert "places" not in result.structured_content
+    assert '"places"' not in result.content[0].text  # type: ignore[union-attr]
+
+
+async def test_a_page_of_a_search_says_the_next_may_hold_no_match_and_a_plain_page_does_not() -> (
     None
 ):
-    output, _ = await read([(WARNING, FRENCH_BANNED.format("123456"))])
-    assert "123456" not in dumped(output)
+    from mcparr.tools.fit import read_on_note
+
+    rows = [(WARNING, f"line {n}") for n in range(10)]
+    searched, _ = await read(rows, {"limit": 4, "contains": "line"})
+    asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate(
+        {"limit": 4, "contains": "line"}
+    )
+    note = read_on_note(searched, asked)
+    assert note is not None
+    assert "the next page may hold no match" in note
+    plain, _ = await read(rows, {"limit": 4})
+    plain_asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate({"limit": 4})
+    note = read_on_note(plain, plain_asked)
+    assert note is not None
+    assert "may" not in note

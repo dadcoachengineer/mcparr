@@ -61,6 +61,8 @@ SILENT: dict[str, str] = {
     "emby_history": "its total is the stops found in one call, and offset counts log entries",
     "tautulli_history": "rows are dropped after paging, so total and offset count other rows",
     "docker_logs": "a log has no total",
+    "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
+    "leads on; the cut note adds no count of its own",
 }
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]

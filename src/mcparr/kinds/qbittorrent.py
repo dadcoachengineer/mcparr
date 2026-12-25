@@ -929,9 +929,11 @@ class Log(ToolOutput):
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With contains: how far from the newest message read (0) each message "
-        "returned stood, so that a cut leads on from the right one. Absent without it",
+        description="Internal, and never in an answer: with contains, how far from the newest "
+        "message read (0) each message returned stood, so that a cut leads on from the right one",
     )
+    # Dropped from the answer last, so the size check still counts it (as docker_logs does).
+    hidden_fields = ("places",)
     memory_note: str = Field(
         description="What this log is: qBittorrent's memory of it, not its log file"
     )
@@ -950,6 +952,14 @@ class Log(ToolOutput):
                 "places": ranks if self.places is not None else None,
             }
         )
+
+    def read_on_unsure(self) -> bool:
+        # ``messages`` is exact, so a page that has an older one says so. Only a search may find
+        # nothing in the next page: it reads the ``limit`` messages before it and keeps the matches.
+        return self.next_offset is not None and self.searched is not None
+
+    def unsure_words(self) -> str:
+        return "the next page may hold no match"
 
     def text(self) -> str:
         what = "matching messages" if self.searched is not None else "messages"
@@ -1240,7 +1250,6 @@ TOOLS: Final = (
             "reads older messages; `messages` counts every one at that severity; if qBittorrent "
             "restarts between two pages its ids begin again at 0 and the pages no longer fit, so "
             "start anew from offset 0). With "
-            "`contains`, `places` says how far from the newest read each message returned stood. "
             "Tracker announce errors are not in this log. A message names a torrent by its name, "
             "never its hash, so it has no `download` code. Never the user name tried at a failed "
             "login, whatever the settings. Everyday messages (normal: a torrent added, removed or "
