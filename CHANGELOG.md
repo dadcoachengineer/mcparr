@@ -5,6 +5,26 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **The name of a device, hidden by default
+  ([#535](https://github.com/dadcoachengineer/mcparr/issues/535)):** a device's name ("Living Room
+  TV") is a kind of value of its own, `device_name`, which the Tools and Masking page lists for
+  Plex, Jellyfin, Emby, Tautulli and Tracearr. It is in the new `device` field of their sessions
+  (Plex, Jellyfin, Emby, Tautulli, Tracearr) and of the Tautulli and Tracearr histories; the
+  Jellyfin and Emby activity log has no device field, so their histories have none. It is the name the player
+  reports: what a person called the device or, if nobody did, its model or browser. The separate
+  model, id and address fields are not returned. It is hidden unless you show it, for
+  all apps or for one, and it often holds a person's name. Hidden, it reads `[REDACTED-DEVICE-1]`
+  over HTTP, so two plays on one device can be told from plays on two (and Lookup finds it), and
+  `[REDACTED]` over stdio. Only the `device` field is hidden: the same word in another field (a browser the app calls
+  "Chrome", a title) stays readable. An existing
+  `config.yaml` needs no change: without an entry, the name is hidden.
+- **`item_id` for the history of Jellyfin and Emby
+  ([#531](https://github.com/dadcoachengineer/mcparr/issues/531)):** `jellyfin_history` and
+  `emby_history` can be asked for one item, by the id `jellyfin_item` or `emby_item` takes. The log
+  has no such filter, so MCParr reads up to 10 pages of 200 entries (3 without `item_id`) and keeps
+  that item's stops; `oldest_entry` and `scanned` say how far back it looked, and `next_offset`
+  where to go on.
+
 - **Why a download does not move, in one set of words
   ([#531](https://github.com/dadcoachengineer/mcparr/issues/531), part 1):** every job and torrent
   of SABnzbd, NZBGet, qBittorrent, Transmission and Deluge has `standing`, from one list shared by

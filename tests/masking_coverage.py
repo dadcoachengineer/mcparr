@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from types import ModuleType
 
 NOT_A_CONSTANT = "<not a constant>"
-CALLS = frozenset({"text", "message"})
+CALLS = frozenset({"text", "message", "device_text"})
 
 
 def _calls(module: ModuleType) -> list[tuple[ast.expr | None, ast.expr | None]]:
