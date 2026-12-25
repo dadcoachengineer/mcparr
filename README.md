@@ -132,20 +132,25 @@ Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every 
 
 ## The web interface
 
-MCParr's web interface is where you connect your apps, see exactly what each tool may request,
-and check every call your assistant made. These show example data.
+MCParr's web interface is where you connect your apps, see how each one is doing, choose what each
+tool may request and what it shows, and check every call your assistant made. These show example
+data.
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/home-dark.png" alt="Home in the dark theme: four figures (19 of 20 apps answer, 1 warning, 38 calls in 24 hours, 112 of 114 tools on), a Needs attention table with an error for qBittorrent, which can't be reached, and a warning for Radarr HD, then the apps by group with their state, and the steps to connect an assistant." width="720">
 
-*Instances: every app you've connected.*
+*Home: what needs attention.*
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/instances-dark.png" alt="The Instances page in the dark theme: cards for example instances, among them Sonarr, Radarr HD, Lidarr, Transmission, Deluge, SABnzbd, NZBGet, Jellyfin, Emby and Tracearr, each with a state: Working, Radarr HD with one report, Radarr 4K switched off, and qBittorrent that can't be reached. Some have a friendly name, such as Docker host." width="720">
 
-*Tools: what each one is allowed to request.*
+*Instances: every app and how it is doing.*
 
-<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find." width="720">
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/tools-dark.png" alt="The Tools and Masking page in the dark theme: a list of apps with their tools on or off, and autobrr open, showing its three tools with switches, how many requests each sends, and below them what the assistant sees, with Masked and Shown choices for addresses and email addresses." width="720">
 
-*Activity: every call your assistant made.*
+*Tools and Masking: what each app may do.*
+
+<img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/activity-dark.png" alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size. A failed qbittorrent_torrents call shows the reason unreachable under its error." width="720">
+
+*Activity: every call, and why one failed.*
 
 ## Services
 

@@ -72,68 +72,78 @@
           </div>
           <div class="carousel" aria-label="Screenshots of the web interface">
             <ol class="slides">
+            <li class="slide" id="shot-home">
+              <figure>
+                <figcaption>Home: what needs attention.</figcaption>
+                <a href="assets/screenshots/home-dark.png"><img src="assets/screenshots/home-dark.png" width="1440" height="900"
+                  alt="Home in the dark theme: four figures (19 of 20 apps answer, 1 warning, 38 calls in 24 hours, 112 of 114 tools on), a Needs attention table with an error for qBittorrent, which can't be reached, and a warning for Radarr HD, then the apps by group with their state, and the steps to connect an assistant."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-light-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
             <li class="slide" id="shot-instances">
               <figure>
-                <figcaption>Instances: every app you've connected.</figcaption>
-                <a href="assets/screenshots/instances-dark.png"><img src="assets/screenshots/instances-dark.png" width="1440" height="900"
-                  alt="The Instances page in the dark theme: cards for sixteen example instances, among them two Sonarr, two Radarr (one disabled), Prowlarr, qBittorrent, Plex, Tdarr and Uptime Kuma, with made-up example addresses."></a>
+                <figcaption>Instances: every app and how it is doing.</figcaption>
+                <a href="assets/screenshots/instances-dark.png"><img src="assets/screenshots/instances-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The Instances page in the dark theme: cards for example instances, among them Sonarr, Radarr HD, Lidarr, Transmission, Deluge, SABnzbd, NZBGet, Jellyfin, Emby and Tracearr, each with a state: Working, Radarr HD with one report, Radarr 4K switched off, and qBittorrent that can't be reached. Some have a friendly name, such as Docker host."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-light" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-home" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-containers" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-containers">
+              <figure>
+                <figcaption>Docker: pick which logs may be read.</figcaption>
+                <a href="assets/screenshots/containers-dark.png"><img src="assets/screenshots/containers-dark.png" width="1440" height="900" loading="lazy"
+                  alt="The edit dialog of an example Docker instance named Docker host: a friendly name, the id, the address, and a list of checkboxes for its containers, with qBittorrent (stopped), Radarr and Sonarr checked and a search box above the list."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-tools" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-tools">
               <figure>
-                <figcaption>Tools: what each one is allowed to request.</figcaption>
+                <figcaption>Tools and Masking: what each app may do.</figcaption>
                 <a href="assets/screenshots/tools-dark.png"><img src="assets/screenshots/tools-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Tools page: autobrr's and Bazarr's tools with their on switches and descriptions; autobrr_filters is open, listing its two GET requests, /api/filters and /api/filters/{id:int}."></a>
+                  alt="The Tools and Masking page in the dark theme: a list of apps with their tools on or off, and autobrr open, showing its three tools with switches, how many requests each sends, and below them what the assistant sees, with Masked and Shown choices for addresses and email addresses."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-instances" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-containers" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-activity" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-activity">
               <figure>
-                <figcaption>Activity: every call your assistant made.</figcaption>
+                <figcaption>Activity: every call, and why one failed.</figcaption>
                 <a href="assets/screenshots/activity-dark.png"><img src="assets/screenshots/activity-dark.png" width="1440" height="900" loading="lazy"
-                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size, such as sonarr_queue, qbittorrent_torrents and stack_find."></a>
+                  alt="The Activity page: a table of example tool calls with time, tool, instance, client, arguments, outcome, duration and result size. A failed qbittorrent_torrents call shows the reason unreachable under its error."></a>
               </figure>
               <a class="arrow arrow-prev" href="#shot-tools" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-status" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
-            </li>
-            <li class="slide" id="shot-status">
-              <figure>
-                <figcaption>MCParr's own health checks, now listed on Home under Needs attention.</figcaption>
-                <a href="assets/screenshots/status-dark.png"><img src="assets/screenshots/status-dark.png" width="1440" height="900" loading="lazy"
-                  alt="MCParr's health messages, which Home now lists under Needs attention, as an earlier version's Status page showed them: two health messages, a warning that an instance's credential is not confirmed for its URL and an error that a log export fails, then the version, platform and data directory."></a>
-              </figure>
-              <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-logging" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
-            </li>
-            <li class="slide" id="shot-logging">
-              <figure>
-                <figcaption>Log export: send logs to your syslog collector.</figcaption>
-                <a href="assets/screenshots/logging-dark.png"><img src="assets/screenshots/logging-dark.png" width="1440" height="900" loading="lazy"
-                  alt="Settings, Logging: two example syslog destinations, one over TLS showing an export error, one over UDP that is disabled."></a>
-              </figure>
-              <a class="arrow arrow-prev" href="#shot-status" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
               <a class="arrow arrow-next" href="#shot-light" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             <li class="slide" id="shot-light">
               <figure>
-                <figcaption>A light theme, too.</figcaption>
+                <figcaption>Home, in a light theme.</figcaption>
+                <a href="assets/screenshots/home-light.png"><img src="assets/screenshots/home-light.png" width="1440" height="900" loading="lazy"
+                  alt="Home in the light theme, with the same example stack: the four figures, the Needs attention table and the apps by group."></a>
+              </figure>
+              <a class="arrow arrow-prev" href="#shot-activity" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-light-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+            </li>
+            <li class="slide" id="shot-light-instances">
+              <figure>
+                <figcaption>Instances, in a light theme.</figcaption>
                 <a href="assets/screenshots/instances-light.png"><img src="assets/screenshots/instances-light.png" width="1440" height="900" loading="lazy"
                   alt="The Instances page in the light theme, with the same example instances."></a>
               </figure>
-              <a class="arrow arrow-prev" href="#shot-logging" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
-              <a class="arrow arrow-next" href="#shot-instances" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
+              <a class="arrow arrow-prev" href="#shot-light" aria-label="Previous screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-left"></use></svg></a>
+              <a class="arrow arrow-next" href="#shot-home" aria-label="Next screenshot"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron-right"></use></svg></a>
             </li>
             </ol>
             <ol class="dots">
-            <li><a href="#shot-instances" aria-label="Screenshot 1: Instances: every app you've connected"></a></li>
-            <li><a href="#shot-tools" aria-label="Screenshot 2: Tools: what each one is allowed to request"></a></li>
-            <li><a href="#shot-activity" aria-label="Screenshot 3: Activity: every call your assistant made"></a></li>
-            <li><a href="#shot-status" aria-label="Screenshot 4: MCParr's own health checks"></a></li>
-            <li><a href="#shot-logging" aria-label="Screenshot 5: Log export: send logs to your syslog collector"></a></li>
-            <li><a href="#shot-light" aria-label="Screenshot 6: A light theme, too"></a></li>
+            <li><a href="#shot-home" aria-label="Screenshot 1: Home: what needs attention"></a></li>
+            <li><a href="#shot-instances" aria-label="Screenshot 2: Instances: every app and how it is doing"></a></li>
+            <li><a href="#shot-containers" aria-label="Screenshot 3: Docker: pick which logs may be read"></a></li>
+            <li><a href="#shot-tools" aria-label="Screenshot 4: Tools and Masking: what each app may do"></a></li>
+            <li><a href="#shot-activity" aria-label="Screenshot 5: Activity: every call, and why one failed"></a></li>
+            <li><a href="#shot-light" aria-label="Screenshot 6: Home, in a light theme"></a></li>
+            <li><a href="#shot-light-instances" aria-label="Screenshot 7: Instances, in a light theme"></a></li>
             </ol>
           </div>
         </div>
