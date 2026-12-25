@@ -86,14 +86,50 @@ def sample(annotation: Any, items: int, name: str = "") -> Any:
     raise AssertionError(f"no sample for {annotation!r}")
 
 
+def _element(annotation: Any) -> Any:
+    """What a list field holds, seen through ``Annotated``, ``X | None`` and a type alias."""
+    if isinstance(annotation, typing.TypeAliasType):
+        return _element(annotation.__value__)
+    origin = get_origin(annotation)
+    if origin is typing.Annotated:
+        return _element(get_args(annotation)[0])
+    if origin in (typing.Union, pytypes.UnionType):
+        options = [a for a in get_args(annotation) if a is not type(None)]
+        return _element(options[0]) if len(options) == 1 else None
+    if origin is list:
+        return get_args(annotation)[0] if get_args(annotation) else None
+    return None
+
+
 def lists_of(model: type[ToolOutput]) -> list[str]:
-    return [
-        name
-        for name, field in model.model_fields.items()
-        if get_origin(field.annotation) is list
-        and isinstance(get_args(field.annotation)[0], type)
-        and issubclass(get_args(field.annotation)[0], ToolItem)
+    """Every field of an answer that holds a list, of whatever, however it is annotated: a list of
+    a ``ToolItem``, of any other model (a result that is a row of its own), of text or of numbers,
+    also under ``Annotated`` or ``X | None``. ``notes`` is what a cut writes, so it is no list of
+    the answer's. Seven tools were missed (#586) because only a list of ``ToolItem`` counted."""
+    found: list[str] = []
+    for name, field in model.model_fields.items():
+        if name == "notes":
+            continue
+        if _element(field.annotation) is not None:
+            found.append(name)
+    return found
+
+
+def cut_list(model: type[ToolOutput]) -> str:
+    """The field the server cuts: the one the result names, else the list of records (models)
+    that takes most, as ``mcparr.tools.fit`` picks it, else any list. A tool whose only list is of
+    text and names none is not cut at all, and fails the tests that follow."""
+    named = model.items_field or model.cut_field
+    if named is not None:
+        return named
+    every = lists_of(model)
+    records = [
+        n
+        for n in every
+        if isinstance(_element(model.model_fields[n].annotation), type)
+        and issubclass(_element(model.model_fields[n].annotation), BaseModel)
     ]
+    return max(records or every, key=lambda n: len(getattr(too_big(model, n), n)))
 
 
 def specs() -> dict[str, Any]:
@@ -128,15 +164,50 @@ def test_every_tool_with_a_list_is_covered() -> None:
     assert len(LISTED) > 90
 
 
+def test_no_tool_with_a_list_is_missed_whatever_its_list_holds() -> None:
+    """#586: seven tools were not seen, as their lists held models that were no ``ToolItem`` or
+    text. The yardstick is the plain look at each field's annotation, apart from ``lists_of``."""
+    seen = {
+        name
+        for name, spec in specs().items()
+        for field_name, field in spec.output_model.model_fields.items()
+        if field_name != "notes" and "list[" in repr(field.annotation)
+    }
+    assert seen == set(LISTED), sorted(seen ^ set(LISTED))
+    for name in (
+        "seerr_requests",
+        "maintainerr_collections",
+        "maintainerr_pending",
+        "deluge_categories",
+        "nzbget_categories",
+        "sabnzbd_categories",
+        "transmission_categories",
+    ):
+        assert name in LISTED, name
+
+
+def test_lists_of_sees_a_list_however_it_is_annotated() -> None:
+    class Row(ToolOutput):
+        x: int = 1
+
+    class Wrapped(ToolOutput):
+        a: typing.Annotated[list[Row], "x"]
+        b: list[str] | None
+        c: list[int]
+        d: int
+
+    class Plain(ToolOutput):
+        d: int
+
+    assert lists_of(Wrapped) == ["a", "b", "c"]
+    assert lists_of(Plain) == []
+
+
 @pytest.mark.parametrize("name", LISTED)
 def test_the_largest_answer_of_a_tool_with_a_list_stays_under_the_size(name: str) -> None:
     spec = specs()[name]
     model = spec.output_model
-    field = (
-        model.items_field
-        or model.cut_field
-        or max(lists_of(model), key=lambda n: len(getattr(too_big(model, n), n)))
-    )
+    field = cut_list(model)
     output = too_big(model, field)
     arguments = spec.input_model.model_construct()
     structured = output.model_dump(mode="json")
@@ -181,11 +252,7 @@ def test_the_sentence_in_the_structured_part_holds_only_mcparrs_own_words(name: 
     cannot be in them."""
     spec = specs()[name]
     model = spec.output_model
-    field = (
-        model.items_field
-        or model.cut_field
-        or max(lists_of(model), key=lambda n: len(getattr(too_big(model, n), n)))
-    )
+    field = cut_list(model)
     output = too_big(model, field)
     given = {
         n: "SECRETARGUMENTVALUE"
@@ -278,10 +345,10 @@ def test_a_tool_with_filters_names_them_and_one_without_says_it_cannot() -> None
     assert again is not None
     assert again.note.endswith("The rest cannot be shown here.")
     assert "narrow" not in again.note
-    # A list with no way on and no filter: calibreweb_recent. If it ever reads on, use another.
-    spec = specs()["calibreweb_recent"]
+    # A list with no way on and no filter: sabnzbd_categories. If it ever reads on, use another.
+    spec = specs()["sabnzbd_categories"]
     got = fit(
-        too_big(spec.output_model, "books"),
+        too_big(spec.output_model, "categories"),
         spec.input_model.model_construct(),
         _answer_size,
         MAX_RESULT_BYTES,

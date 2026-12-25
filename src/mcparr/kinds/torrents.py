@@ -127,6 +127,7 @@ class Categories(ToolOutput):
     """A client's category names (its labels). A kind subclasses it and names itself in ``kind``."""
 
     kind: ClassVar[str]
+    cut_field = "categories"
 
     instance: str
     categories: list[str]

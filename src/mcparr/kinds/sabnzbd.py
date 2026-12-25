@@ -1588,6 +1588,8 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
 class Categories(ToolOutput):
     """SABnzbd's category names; ``*`` is the default category."""
 
+    cut_field = "categories"
+
     instance: str
     categories: list[str]
 
