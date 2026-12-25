@@ -28,16 +28,22 @@ def _assert_hidden(secret: str, value: str, limit: int) -> None:
         assert leak([secret], answer) is None, (name, value, limit, answer.text)
 
 
-@tuned(400)
-@given(keyed(), st.data())
-def test_a_secret_after_a_name_shows_at_no_cut(case: KeyedCase, data: st.DataObject) -> None:
+def _cuts(case: KeyedCase) -> list[int]:
+    """The cuts a case allows: anywhere, or only where the redactor reads the form as it is
+    written (a whole value, or all of a login or none of it)."""
     value, secret, where = case
     cuts = list(range(1, len(value) + 9))
     if where == "whole":
-        cuts = places_outside(value, secret)
-    elif where == "all or none":
-        cuts = [n for n in cuts if n <= value.find(secret) or n >= len(value)]
-    _assert_hidden(secret, value, data.draw(st.sampled_from(cuts)))
+        return places_outside(value, secret)
+    if where == "all or none":
+        return [n for n in cuts if n <= value.find(secret) or n >= len(value)]
+    return cuts
+
+
+@tuned(400)
+@given(keyed(), st.data())
+def test_a_secret_after_a_name_shows_at_no_cut(case: KeyedCase, data: st.DataObject) -> None:
+    _assert_hidden(case[1], case[0], data.draw(st.sampled_from(_cuts(case))))
 
 
 @tuned(400)
@@ -65,7 +71,6 @@ def test_each_name_the_redactor_knows_hides_its_value(suffix: str) -> None:
     @tuned(40, most=4000)
     @given(keyed(suffix), st.data())
     def run(case: KeyedCase, data: st.DataObject) -> None:
-        value, secret, _ = case
-        _assert_hidden(secret, value, data.draw(st.integers(1, len(value) + 8)))
+        _assert_hidden(case[1], case[0], data.draw(st.sampled_from(_cuts(case))))
 
     run()
