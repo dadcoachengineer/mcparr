@@ -717,8 +717,24 @@ _TRR_KEY: Final = re.compile(
 )
 
 
+# One of MCParr's own bearer tokens: ``mcp_``, an id of 8 lower-case letters and digits, ``_`` and
+# 43 characters of letters, digits, ``_`` and ``-``. Found by that prefix as the Tracearr key is,
+# with 20 or more characters after the id, or with any number where the text was cut (#464). A
+# token made before tokens had names is 43 plain characters with no prefix, so it is not told
+# apart here.
+_MCP_TOKEN: Final = re.compile(
+    r"(?<![A-Za-z0-9])mcp_[a-z0-9]{8}_(?:[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*(?="
+    + re.escape(TRUNCATED)
+    + r"))|(?<![A-Za-z0-9])mcp_[a-z0-9]{0,8}(?="
+    + re.escape(TRUNCATED)
+    + ")"
+)
+
+
 def _prefixed_keys(text: str) -> str:
-    return _TRR_KEY.sub(REDACTED, text) if "trr_pub_" in text else text
+    if "trr_pub_" in text:
+        text = _TRR_KEY.sub(REDACTED, text)
+    return _MCP_TOKEN.sub(REDACTED, text) if "mcp_" in text else text
 
 
 def _link_logins(text: str) -> str:
