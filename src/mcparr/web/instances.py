@@ -95,6 +95,18 @@ PATH_CHECK_SECONDS: Final = 15.0
 _FILE_FORMATS: Final = ("raw", "dotenv", "yaml")
 
 
+@dataclass(frozen=True)
+class Problem:
+    """One field of the form that a refusal is about (#558): ``field`` is ``name``,
+    ``friendly_name``, ``url``, ``credential`` or ``options``; ``key`` is the credential part or the
+    option, where the server knows it and it is a plain word that holds nothing typed into a
+    credential field; ``message`` is the sentence for the field."""
+
+    field: str
+    key: str | None
+    message: str
+
+
 class InstanceError(Exception):
     """A change or a Test the interface refuses. The message never holds a credential value."""
 
@@ -105,6 +117,7 @@ class InstanceError(Exception):
         *,
         field: str | None = None,
         suggestion: str | None = None,
+        problems: tuple[Problem, ...] = (),
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -112,6 +125,9 @@ class InstanceError(Exception):
         # The form field the message is about, and a value to offer in its place (#463).
         self.field = field
         self.suggestion = suggestion
+        # Every field a refusal is about, each with its own sentence (#558). ``message`` and
+        # ``field`` stay the first one, as they were, for a page that was loaded before an upgrade.
+        self.problems = problems or ((Problem(field, None, message),) if field is not None else ())
 
 
 _LOCATED = re.compile(r"config\.yaml: ([A-Za-z0-9_.]+): (.*)", re.DOTALL)
@@ -179,36 +195,83 @@ def _typed_key(key: str, typed: Iterable[str] = ()) -> str | None:
     return f"'{key}'"
 
 
-def form_error(error: ConfigError, typed: Iterable[str] = ()) -> tuple[str, str | None]:
-    """A refusal of an instance form as a sentence for the field, and the field it is about.
-    No place in ``config.yaml`` and no library wording (#463): the rules are the schema's, and
-    the page repeats none of them."""
-    text = str(error)
+def _safe(sentence: str, typed: Iterable[str]) -> bool:
+    """False if the sentence holds a value MCParr holds or one just typed into a credential field,
+    or something the masker would hide."""
+    return not holds_a_credential(sentence, typed) and mask_text(sentence) == sentence
+
+
+def _read_message(
+    text: str, typed: Iterable[str] = ()
+) -> tuple[str, str | None, tuple[Problem, ...]]:
+    """One message of a refusal: the sentence, the field it is about, and the problems it names."""
     found = _PLACE.fullmatch(text)
     if found is None:
-        return plain(error), None
+        return plain(ConfigError(text)), None, ()
     rest = found.group(1)
     for pattern, words, about in _FORM_WORDS:
         match = pattern.fullmatch(rest)
         if match is None:
             continue
-        if words is not None:
-            return words, about
-        if about == "credential":
+        if about == "credential" and words is None:
+            names = re.findall(r"'([A-Za-z0-9_]+)'", match.group(1))
             parts = match.group(1).replace("'", "").replace("_", " ")
-            return f"Add the missing credential: {parts}.", about
+            return (
+                f"Add the missing credential: {parts}.",
+                about,
+                tuple(
+                    Problem(about, name, f"Add the missing credential: {name.replace('_', ' ')}.")
+                    for name in names
+                ),
+            )
+        if words is not None:
+            key: str | None = None
+            if about == "credential":
+                keys = re.findall(r"'([^']*)'", rest)
+                named = _typed_key(keys[0], typed) if len(keys) == 1 else None
+                key = named.strip("'") if named is not None else None
+            if about is None:
+                return words, None, ()
+            return words, about, (Problem(about, key, words),)
         named = _typed_key(match.group(1), typed)
-        if named is None:
-            return "This app has no such option.", about
-        return f"This app has no option called {named}.", about
+        sentence = (
+            "This app has no such option."
+            if named is None
+            else f"This app has no option called {named}."
+        )
+        return sentence, about, (Problem("options", named.strip("'") if named else None, sentence),)
     options = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
     if options is not None:
-        label = options.group(1).replace("_", " ").capitalize()
+        path = options.group(1)
+        label = path.replace("_", " ").capitalize()
         message = options.group(2)
         for pattern, words in _BOUNDS:
             message = pattern.sub(words, message)
-        return f"{label}: {message}", "options"
-    return rest[0].upper() + rest[1:], None
+        sentence = f"{label}: {message}"
+        first = path.split(".")[0]
+        if not _safe(sentence, typed) or _typed_key(first, typed) is None:
+            # A name from the typed text, or one that looks like a secret: not repeated.
+            sentence = "An option is not valid."
+            return sentence, "options", (Problem("options", None, sentence),)
+        return sentence, "options", (Problem("options", first, sentence),)
+    return rest[0].upper() + rest[1:], None, ()
+
+
+def form_error(error: ConfigError, typed: Iterable[str] = ()) -> tuple[str, str | None]:
+    """A refusal of an instance form as a sentence for the field, and the field it is about.
+    No place in ``config.yaml`` and no library wording (#463): the rules are the schema's, and
+    the page repeats none of them."""
+    sentence, about, _ = _read_message(str(error), typed)
+    return sentence, about
+
+
+def form_problems(error: ConfigError, typed: Iterable[str] = ()) -> tuple[Problem, ...]:
+    """Every field a refusal is about, the first fault's first (#558): the faults of the address,
+    the credential and the options, each read on its own."""
+    found: list[Problem] = []
+    for text in (str(error), *error.more):
+        found.extend(_read_message(text, typed)[2])
+    return tuple(found)
 
 
 # --- reading and writing config.yaml --------------------------------------------------------------
@@ -701,7 +764,9 @@ def _with_instances(
                 400, "This is the name of another instance.", field="friendly_name"
             ) from None
         sentence, field = form_error(error, typed)
-        raise InstanceError(400, sentence, field=field) from None
+        raise InstanceError(
+            400, sentence, field=field, problems=form_problems(error, typed)
+        ) from None
 
 
 def _pairs(instance: Instance) -> list[tuple[str, str]]:

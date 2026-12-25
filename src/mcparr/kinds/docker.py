@@ -1051,16 +1051,20 @@ def _blank(line: LogLine) -> bool:
     return _shown(line).strip() == ""
 
 
-def _searchable(line: LogLine) -> str:
-    """The text of ``line`` as an assistant reads it, for a search: the masked text, escapes
-    undone, the cut notice and a marker's number left out, in one letter case. Never raw text."""
+def _marked(line: LogLine) -> str:
+    """The text of ``line`` as an assistant reads it: the masked text, escapes undone, the cut
+    notice and a marker's number left out. Never raw text."""
     shown = _shown(line).removesuffix(TRUNCATION_MARKER)
     # A sentinel is what a numbered marker is written as until the call's last step (see
-    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
-    shown = SENTINEL.sub(
+    # :mod:`mcparr.safety.markers`): read as the marker the call has without numbers.
+    return SENTINEL.sub(
         lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
     )
-    return shown.casefold()
+
+
+def _searchable(line: LogLine) -> str:
+    """The text of ``line`` as an assistant reads it, for a search, in one letter case."""
+    return _marked(line).casefold()
 
 
 def _wanted(read: int, kept: int, lines: int) -> int:

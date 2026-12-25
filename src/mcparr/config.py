@@ -78,7 +78,15 @@ _ENV_NAME = r"^[A-Za-z_][A-Za-z0-9_]*$"
 
 
 class ConfigError(Exception):
-    """The configuration is invalid; the message says where and why, never a credential value."""
+    """The configuration is invalid; the message says where and why, never a credential value.
+
+    ``more`` holds the messages of the other faults of one instance's address, credential and
+    options, which are checked independently, so that the interface can mark each field (#558).
+    The first one is the message; a reader that knows only the message reads what it always did."""
+
+    def __init__(self, message: str, more: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.more = more
 
 
 class _Strict(BaseModel):
@@ -642,38 +650,53 @@ def _validate_instances(config: Config, kinds: Mapping[str, KindSchema]) -> None
         schema = kinds.get(instance.kind)
         if schema is None:
             raise ConfigError(f"{where}: unknown kind {instance.kind!r}")
-        if schema.url_required:
-            if instance.url is None:
-                raise ConfigError(f"{where}: url is required for {instance.kind}")
-            if not _valid_url(instance.url):
-                raise ConfigError(
-                    f"{where}: url must be http(s)://host[:port][/base], with a valid host and "
-                    "port and no user, query or backslash"
-                )
-        elif instance.url is not None:
-            raise ConfigError(f"{where}: {instance.kind} is read from files and takes no url")
-        unknown = set(instance.credential) - schema.credential_parts
-        if unknown:
-            raise ConfigError(f"{where}: unknown credential parts {sorted(unknown)}")
-        missing = schema.required_parts - set(instance.credential)
-        if missing:
-            raise ConfigError(f"{where}: missing credential parts {sorted(missing)}")
-        if schema.alternative_parts:
-            given = set(instance.credential) & frozenset().union(*schema.alternative_parts)
-            if given not in schema.alternative_parts:
-                raise ConfigError(
-                    f"{where}: give exactly one credential: {schema.alternatives_text()}"
-                )
-        if schema.together_parts:
-            given_together = set(instance.credential) & schema.together_parts
-            if given_together and given_together != schema.together_parts:
-                raise ConfigError(
-                    f"{where}: give all of {sorted(schema.together_parts)} or none of them"
-                )
-        try:
-            schema.options.model_validate(dict(instance.options))
-        except ValidationError as error:
-            raise ConfigError(f"{where}: invalid options: {_first_error(error)}") from None
+        problems = instance_problems(instance, schema, where)
+        if problems:
+            raise ConfigError(problems[0], tuple(problems[1:]))
+
+
+def instance_problems(instance: Instance, schema: KindSchema, where: str) -> list[str]:
+    """What is wrong with an instance's address, credential and options, each checked on its own
+    and in this order: at most one message each. The first is what a refusal says; the page marks
+    every field (#558)."""
+    found: list[str] = []
+    if schema.url_required:
+        if instance.url is None:
+            found.append(f"{where}: url is required for {instance.kind}")
+        elif not _valid_url(instance.url):
+            found.append(
+                f"{where}: url must be http(s)://host[:port][/base], with a valid host and "
+                "port and no user, query or backslash"
+            )
+    elif instance.url is not None:
+        found.append(f"{where}: {instance.kind} is read from files and takes no url")
+    credential = _credential_problem(instance, schema)
+    if credential is not None:
+        found.append(f"{where}: {credential}")
+    try:
+        schema.options.model_validate(dict(instance.options))
+    except ValidationError as error:
+        found.append(f"{where}: invalid options: {_first_error(error)}")
+    return found
+
+
+def _credential_problem(instance: Instance, schema: KindSchema) -> str | None:
+    """The first fault of an instance's credential parts, as a sentence without its place."""
+    unknown = set(instance.credential) - schema.credential_parts
+    if unknown:
+        return f"unknown credential parts {sorted(unknown)}"
+    missing = schema.required_parts - set(instance.credential)
+    if missing:
+        return f"missing credential parts {sorted(missing)}"
+    if schema.alternative_parts:
+        given = set(instance.credential) & frozenset().union(*schema.alternative_parts)
+        if given not in schema.alternative_parts:
+            return f"give exactly one credential: {schema.alternatives_text()}"
+    if schema.together_parts:
+        given_together = set(instance.credential) & schema.together_parts
+        if given_together and given_together != schema.together_parts:
+            return f"give all of {sorted(schema.together_parts)} or none of them"
+    return None
 
 
 def _valid_url(url: str) -> bool:

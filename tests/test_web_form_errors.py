@@ -8,7 +8,7 @@ from test_web_instances import SECRET, Site, arr, create, site
 
 from mcparr.config import ConfigError
 from mcparr.safety import redact
-from mcparr.web.instances import form_error
+from mcparr.web.instances import form_error, form_problems
 
 pytestmark = pytest.mark.anyio
 
@@ -110,3 +110,108 @@ def test_a_text_that_has_no_place_is_not_given_one() -> None:
         "config.yaml is not valid YAML (line 3)",
         None,
     )
+
+
+# --- every wrong field at once, each with its key (#558) ----------------------------------------
+
+
+def _problems(body: dict[str, object]) -> list[tuple[object, object, object]]:
+    found = body["problems"]
+    assert isinstance(found, list)
+    return [(p["field"], p["key"], p["message"]) for p in found]
+
+
+async def test_a_wrong_address_and_a_wrong_option_are_both_marked(site: Site) -> None:
+    body = await _refused(site, arr(url="ftp://192.0.2.9", options={"page_size": "many"}))
+    # What a page loaded before an upgrade reads stays the first problem.
+    assert body["field"] == "url"
+    assert str(body["error"]).startswith("The URL must start with http:// or https://")
+    assert [(f, k) for f, k, _ in _problems(body)] == [("url", None), ("options", "page_size")]
+    assert _problems(body)[1][2] == "Page size: must be a whole number"
+
+
+async def test_an_address_a_missing_credential_and_an_option_are_all_marked(site: Site) -> None:
+    instance = arr(url="not a url", options={"page_size": "many"})
+    instance["credential"] = {}
+    body = await _refused(site, instance)
+    assert [(f, k) for f, k, _ in _problems(body)] == [
+        ("url", None),
+        ("credential", "api_key"),
+        ("options", "page_size"),
+    ]
+
+
+async def test_one_wrong_field_has_one_problem_with_its_key(site: Site) -> None:
+    instance = arr()
+    instance["credential"] = {}
+    body = await _refused(site, instance)
+    assert _problems(body) == [("credential", "api_key", "Add the missing credential: api key.")]
+    body = await _refused(site, arr(options={"timeout": 5}))
+    assert _problems(body) == [("options", "timeout", "This app has no option called 'timeout'.")]
+
+
+async def test_a_refusal_with_no_field_has_no_problems(site: Site) -> None:
+    body = await _refused(site, {**arr(), "kind": "nokind"})
+    assert body.get("field") is None
+    assert "problems" not in body
+
+
+async def test_the_name_and_the_friendly_name_are_problems_too(site: Site) -> None:
+    body = await _refused(site, arr(name="Not A Name"))
+    assert body["field"] == "name"
+    assert [(f, k) for f, k, _ in _problems(body)] == [("name", None)]
+
+
+async def test_what_was_typed_in_a_credential_field_is_in_no_problem(site: Site) -> None:
+    # The value typed as a credential is also, by a slip, an option's name and the address.
+    body = await _refused(site, arr(url="ftp://192.0.2.9", options={SECRET: 1}))
+    assert SECRET not in str(body)
+    assert [(f, k) for f, k, _ in _problems(body)] == [("url", None), ("options", None)]
+
+
+async def test_an_option_path_that_holds_the_typed_value_is_not_repeated(site: Site) -> None:
+    body = await _refused(site, arr(options={"page_size": {SECRET: 1}}))
+    assert SECRET not in str(body)
+    assert body["field"] == "options"
+
+
+def test_each_fault_of_an_instance_is_read_on_its_own() -> None:
+    error = ConfigError(
+        "instances[0] (a): url is required for fakearr",
+        ("instances[0] (a): missing credential parts ['api_key', 'user']",),
+    )
+    assert [(p.field, p.key) for p in form_problems(error)] == [
+        ("url", None),
+        ("credential", "api_key"),
+        ("credential", "user"),
+    ]
+    assert form_error(error) == ("A URL is required for this app.", "url")
+
+
+async def test_an_address_the_server_refuses_is_sent_nowhere(site: Site) -> None:
+    instance = arr(url="ftp://192.0.2.9", options={"page_size": "many"})
+    async with site.client() as c:
+        answer = await c.post("/api/v1/instances/test", json={"instance": instance})
+        saved = await create(c, instance)
+    assert answer.status_code == 400
+    assert saved.status_code == 400
+    assert site.net.requests == []
+
+
+def test_an_option_path_that_is_what_was_typed_in_a_credential_field_is_not_repeated() -> None:
+    typed = "typed_credential_value_0000"
+    error = ConfigError(
+        f"instances[0] (a): invalid options: {typed}: Input should be a valid integer"
+    )
+    sentence, field = form_error(error, [typed])
+    assert (sentence, field) == ("An option is not valid.", "options")
+    assert [(p.field, p.key, p.message) for p in form_problems(error, [typed])] == [
+        ("options", None, "An option is not valid.")
+    ]
+    # A plain option name is kept, with its key.
+    plain = ConfigError(
+        "instances[0] (a): invalid options: page_size: Input should be a valid integer"
+    )
+    assert [(p.key, p.message) for p in form_problems(plain, [typed])] == [
+        ("page_size", "Page size: must be a whole number")
+    ]

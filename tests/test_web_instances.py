@@ -98,6 +98,7 @@ class Site:
             transport=httpx.MockTransport(self.net.handler),
         )
         self.state.choices = service.choices_context
+        self.state.log_check = service.check_log
         self.app = HttpApp(service.server, lambda: runtime, build_api(self.state))
         auth.create_admin(self.db, data_dir, "admin", PASSWORD)
 

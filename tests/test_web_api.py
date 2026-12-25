@@ -429,6 +429,7 @@ def test_the_route_list_covers_the_changes_this_interface_makes() -> None:
     assert {
         "POST /api/v1/instances/main/confirm",
         "POST /api/v1/instances/test",
+        "POST /api/v1/instances/main/log-check",
         "POST /api/v1/settings/token",
         "PUT /api/v1/settings/login",
         "PUT /api/v1/settings/general",
