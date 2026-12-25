@@ -27,8 +27,8 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, Scalar
 from mcparr.safety import marker_guard
-from mcparr.safety.fence import FENCE_CLOSE, fence
-from mcparr.safety.markers import mark_runs_within
+from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER, fence
+from mcparr.safety.markers import SENTINEL, mark_runs_within
 from mcparr.safety.masker import (
     EDGE_LEAST,
     MARKERS,
@@ -625,6 +625,21 @@ def unfenced(fenced: str | None) -> str:
     if fenced is None:
         return ""
     return _FENCE_OPEN.sub("", fenced, count=1).removesuffix(FENCE_CLOSE)
+
+
+def searchable(fenced: str | None) -> str:
+    """A kind's fenced text as an assistant reads it, for a search by text the caller gives: the
+    masked text, escapes undone, the cut notice and a marker's number left out, in one letter
+    case. Never raw text, so a text that matches only what is hidden matches nothing."""
+    shown = (
+        unfenced(fenced).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    ).removesuffix(TRUNCATION_MARKER)
+    # A sentinel is what a numbered marker is written as until the call's last step (see
+    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
+    shown = SENTINEL.sub(
+        lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
+    )
+    return shown.casefold()
 
 
 # A fence's opening markup, as fence() writes it.
