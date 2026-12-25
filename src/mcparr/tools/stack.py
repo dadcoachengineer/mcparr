@@ -246,20 +246,21 @@ class StackHealth(ToolOutput):
             "enough for a client; the app's status tool shows them all.",
         )
 
-    def _reach(self) -> str:
-        """How MCParr was reached and how many tools are switched off, as the structured result
-        says it; empty where there is nothing to say."""
-        parts: list[str] = []
+    def own_notes(self) -> list[str]:
+        """How MCParr was reached and how many tools are switched off, as the text writes it and
+        ``notes`` holds it for a client that reads the structured part alone; empty where there is
+        nothing to say."""
+        said: list[str] = []
         if self.transport == "stdio":
-            parts.append("Reached over stdio, with the settings of the computer it runs on.")
+            said.append("Reached over stdio, with the settings of the computer it runs on.")
         elif self.transport == "http":
-            parts.append("Reached over HTTP.")
+            said.append("Reached over HTTP.")
         if self.tools_switched_off:
-            parts.append(
+            said.append(
                 f"{counted(self.tools_switched_off, 'tool')} of these apps switched off in the "
                 "settings, so not offered."
             )
-        return " ".join(parts)
+        return said
 
     def text(self) -> str:
         whole = self.whole()
@@ -297,9 +298,7 @@ class StackHealth(ToolOutput):
             )
             first += f". {others} checked."
         lines = [first]
-        reach = self._reach()
-        if reach:
-            lines.append(reach)
+        lines.extend(self.own_notes())
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""

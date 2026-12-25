@@ -78,6 +78,8 @@ async def test_the_transport_is_in_the_structured_result_and_the_text(
     result = await health(serve(tmp_path, []), http=http)
     assert structured(result)["transport"] == ("http" if http else "stdio")
     text = ms.text_of(result)
+    said = "Reached over HTTP." if http else "Reached over stdio, with the settings"
+    assert any(n.startswith(said) for n in structured(result)["notes"])
     assert ("Reached over HTTP." in text) == http
     assert ("Reached over stdio, with the settings of the computer it runs on." in text) == (
         not http
