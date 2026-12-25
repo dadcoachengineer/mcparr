@@ -15,6 +15,14 @@ heading to the next, as the notes of that version's GitHub Release.
   `mousehole_status`, `shelfmark_stats`, `npm_status`, `docker_container`, `autobrr_filters` with
   an id, and `sonarr_item`, `radarr_item` and `lidarr_item` with an id now refuse an answer that
   isn't the app's, not "0 streams" or "unknown".
+- **A failed request's error keeps the kind and the instance's name readable
+  ([#561](https://github.com/dadcoachengineer/mcparr/issues/561)):** where a login name is the
+  same as an instance's name or its kind (NZBGet's default is `nzbget`), `nzbget_queue: [REDACTED]
+  instance '[REDACTED]': unreachable` is now `nzbget_queue: nzbget instance 'nzbget': unreachable`,
+  as #517 did for results. Only what MCParr writes is kept, found by where it stands in the message
+  (the kind and the name at its start). The reason after them, which can hold an app's words, and a
+  tool name or an instance that a caller sent are masked as before. A password with the same text
+  still hides it.
 - **The masker shows no more than the redactor does, also behind a session value with a login
   ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)):** in
   `sid_1=user:pw@192.0.2.1,apikey: KEY&REST` the masker hid the login with the name of the key
