@@ -127,12 +127,22 @@ def test_what_is_inside_a_class_or_after_a_backslash_is_not_a_quantifier_or_a_gr
     assert all(new != r"[+*?(|]\+\?(?:a|b)" for new in kinds.values())
 
 
+def _compiles(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
 @pytest.mark.parametrize(
     "body",
     [
         r"(?<![A-Za-z0-9.-])(?:(?!-)[A-Za-z0-9-]{1,63}(?<!-)\.)+[A-Za-z]{2,63}(?![A-Za-z0-9-])",
         r"(?i)download|torrent|^rss|rss$|(?<![a-z])dl(?![a-z])|^d$",
         r"https?://[^\s\"']++(?:/\S*)?",
+        r"(?<![A-Za-z0-9_-])[0-9A-Za-z_-]{20,}+(?![0-9A-Za-z_-])\d++[a-f]*+x?+y*?z{2,}+w{1,3}?",
+        r"(?:[^\s&;,\"'#%]|%(?!26|3[Bb])[0-9A-Fa-f]{2}){1,4096}+",
     ],
 )
 def test_most_of_the_breaks_of_a_valid_expression_are_valid_ones(body: str) -> None:
@@ -147,6 +157,8 @@ def test_most_of_the_breaks_of_a_valid_expression_are_valid_ones(body: str) -> N
             continue
         valid += 1
     assert valid >= len(variants) * 0.8
+    if "+" in body.replace("[+", ""):
+        assert valid == len(variants), [n for _, n in variants if not _compiles(n)]
 
 
 def test_a_raw_string_and_the_pieces_of_an_f_string_are_broken_in_the_source_text() -> None:
@@ -355,3 +367,36 @@ def test_the_copy_holds_the_files_git_lists_and_nothing_it_ignores(
     assert (target / "src" / "mcparr" / "tiny.py").read_text() == MODULE
     assert not (target / "secret.txt").exists()
     assert not (target / "src" / "mcparr" / "__pycache__").exists()
+
+
+def test_a_quantifier_and_its_suffix_are_broken_as_one_thing() -> None:
+    kinds = _by_kind(r"a++b*+c?+d+?")
+    assert kinds["+ to *"] in (r"a*+b*+c?+d+?", r"a++b*+c?+d*?")
+    assert kinds["++: possessive to greedy"] == r"a+b*+c?+d+?"
+    assert kinds["*+: possessive to greedy"] == r"a++b*c?+d+?"
+    assert kinds["+?: lazy to greedy"] == r"a++b*+c?+d+"
+    assert not [n for n in kinds.values() if not _compiles(n)]
+
+
+def test_a_run_where_most_breaks_are_invalid_says_so_instead_of_reporting_good_news() -> None:
+    def outcome(line: int, status: str) -> bcl.Outcome:
+        return bcl.Outcome(Break("src/a.py", line, line, "k", 0, 1, "x", "y"), status, 0.0)
+
+    out = io.StringIO()
+    outcomes = [outcome(3, "invalid"), outcome(3, "invalid"), outcome(3, "noticed")]
+    outcomes += [outcome(4, "noticed")] * 3
+    bcl._report(out, "base", {"src/a.py": {3, 4}}, outcomes, False, 1.0)
+    text = out.getvalue()
+    assert "src/a.py:3: 2 of 3 breaks on this line are invalid" in text
+    assert "src/a.py:4" not in text
+    assert "WARNING" in text
+    assert "more than a third" not in text  # 2 of 6 is a third, not more
+    out = io.StringIO()
+    bcl._report(out, "base", {"src/a.py": {3}}, [outcome(3, "invalid")] * 2, False, 1.0)
+    assert "more than a third" in out.getvalue()
+
+
+def test_a_test_id_with_a_bar_in_a_parameter_keeps_it() -> None:
+    assert bcl._test_id("tests/a.py::test_x[a|b]|run") == "tests/a.py::test_x[a|b]"
+    assert bcl._test_id("tests/a.py::test_x|setup") == "tests/a.py::test_x"
+    assert bcl._test_id("") == ""

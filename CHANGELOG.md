@@ -111,7 +111,8 @@ certificate in Nginx Proxy Manager is still used
 - A user name that MCParr holds has one number in every app
   ([#514](https://github.com/dadcoachengineer/mcparr/issues/514)), and no longer hides MCParr's own
   words, such as NZBGet's default login `nzbget`
-  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517)).
+  ([#517](https://github.com/dadcoachengineer/mcparr/issues/517),
+  [#561](https://github.com/dadcoachengineer/mcparr/issues/561)).
 - A key written after a login in one line could show its second half
   ([#550](https://github.com/dadcoachengineer/mcparr/issues/550)). It is hidden now, and 0.5.0 shows
   it.
@@ -126,6 +127,10 @@ certificate in Nginx Proxy Manager is still used
 
 - `stack_health` called any answer `ok`, also a page of another service. Now the answer must be the
   app's ([#506](https://github.com/dadcoachengineer/mcparr/issues/506)).
+- An instance that points at another app, with that app's address and key, was `ok`, so
+  `radarr_missing` could list episodes as movies. Test, `stack_health`, Home and Instances now say
+  "this is Sonarr, not Radarr"
+  ([#560](https://github.com/dadcoachengineer/mcparr/issues/560)).
 - An answer that could not be read showed as an empty list in many tools, so "nothing queued" could
   mean "could not read". It now says the answer is not in the expected shape
   ([#540](https://github.com/dadcoachengineer/mcparr/issues/540)).

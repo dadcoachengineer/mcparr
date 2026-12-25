@@ -689,8 +689,12 @@ def _filter(item: Mapping[str, Any], *, detail: bool) -> Filter:
 async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
     instance = choose_instance(context, KIND, arguments.instance)
     if arguments.id is not None:
-        one = as_dict(
-            await read(context, instance, "filter", path={"id": arguments.id}), KIND, instance
+        one = as_app_dict(
+            await read(context, instance, "filter", path={"id": arguments.id}),
+            KIND,
+            instance,
+            "id",
+            "name",
         )
         declare(ValueKind.TRACKER_NAME, _indexer_names([one]))
         return Filters(

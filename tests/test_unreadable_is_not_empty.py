@@ -177,6 +177,36 @@ async def test_a_tool_refuses_an_answer_it_cannot_read_or_shows_no_empty_list(
         pytest.skip(f"stopped before it read the answer: {stopped[0]}")
 
 
+# An answer that is an object but not the app's: no tool may take it for the app's own answer.
+UNRELATED: list[Any] = [{}, {"message": "hello"}]
+# What an app's own answer may be, as `{}`: Tdarr's `get-nodes` with no node connected.
+OWN_EMPTY = {("tdarr_nodes", "{}")}
+
+
+@pytest.mark.parametrize(("kind", "spec"), list(cases()))
+@pytest.mark.parametrize("body", UNRELATED, ids=["empty object", "unrelated object"])
+async def test_an_object_that_is_not_the_apps_is_refused_not_read_as_nothing(
+    kind: ServiceKind, spec: ToolSpec, body: object
+) -> None:
+    inputs = arguments_of(spec)
+    stopped: list[str] = []
+    for parsed in inputs:
+        done = await run(kind, spec, parsed, body)
+        if isinstance(done, str):
+            if any(why in done for why in NOT_REACHED):
+                stopped.append(done)
+                continue
+            assert REFUSAL in done or "not a JSON list" in done, (
+                f"{spec.name} {parsed!r} refused, but not as an answer of the wrong shape: {done}"
+            )
+            continue
+        assert (spec.name, json.dumps(body)) in OWN_EMPTY, (
+            f"{spec.name} {parsed!r} read {body!r} as an answer: {done[0].text()}"
+        )
+    if len(stopped) == len(inputs):
+        pytest.skip(f"stopped before it read the answer: {stopped[0]}")
+
+
 # --- what a tool does with an answer that holds some rows it can read ---------------------------
 
 SERIES = {"id": 7, "title": "Example Show", "tvdbId": 1}

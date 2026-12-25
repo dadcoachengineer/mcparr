@@ -17,7 +17,7 @@ from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mcparr import download_code, left_out
+from mcparr import download_code, left_out, reasons
 from mcparr.config import KindSchema
 from mcparr.kinds.base import AppWarning, Probe, clean_version
 from mcparr.kinds.common import (
@@ -33,6 +33,7 @@ from mcparr.kinds.common import (
     masked_plain,
     message,
     number,
+    other_app,
     read,
     read_rows,
     records,
@@ -79,6 +80,8 @@ def headers(credentials: Mapping[str, str]) -> Mapping[str, str]:
 
 async def probe(client: ServiceClient) -> Probe:
     data = as_app_dict(await get_json(client, "status"), client.kind, client.instance, "version")
+    if (wrong := other_app(data.get("appName"), client.kind)) is not None:
+        return Probe(version=None, problem=wrong, reason=reasons.UNEXPECTED_ANSWER)
     return Probe(version=clean_version(data.get("version")))
 
 

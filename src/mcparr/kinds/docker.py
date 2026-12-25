@@ -621,7 +621,9 @@ def _mounts(value: object) -> list[Mount]:
 
 
 async def _inspect(client: ServiceClient, name: str) -> dict[str, Any]:
-    return as_dict(await get_json(client, "inspect", path={"name": name}), KIND, client.instance)
+    return as_app_dict(
+        await get_json(client, "inspect", path={"name": name}), KIND, client.instance, "Id", "State"
+    )
 
 
 def _detail(instance: str, found: Mapping[str, Any]) -> Detail:
