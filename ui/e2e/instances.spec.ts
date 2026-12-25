@@ -756,8 +756,13 @@ test("an instance saved and not yet in force says so, and the next save in force
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  // A Test changes nothing that is in force, so the note stays.
+  const again = await edit(page);
+  await again.getByRole("button", { name: "Test" }).click();
+  await expect(again.getByRole("status")).toContainText("Test:");
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
   fake.applied = true;
-  await (await edit(page)).getByRole("button", { name: "Save" }).click();
+  await again.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved, but not applied yet")).toHaveCount(0);
 });
 

@@ -90,7 +90,7 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 // Whether the last save was written and is not yet in force (the answer said ``applied: false``,
 // #408, #530). Every save goes through ``request``, so no page has to remember to ask: the shell
-// shows one note for it, and the next save that is in force, or a move to another page, clears it.
+// shows one note for it, and only a later save that is in force clears it.
 let notApplied = false;
 const notAppliedListeners = new Set<() => void>();
 
@@ -108,10 +108,6 @@ export function watchNotApplied(listener: () => void): () => void {
 
 export function notAppliedNow(): boolean {
   return notApplied;
-}
-
-export function clearNotApplied(): void {
-  setNotApplied(false);
 }
 
 // ``notice`` false for a save whose own dialog says it (the token's).
@@ -159,9 +155,14 @@ async function request<T>(
     );
   }
   if (method !== "GET" && notice) {
-    setNotApplied(
-      data !== null && typeof data === "object" && (data as { applied?: unknown }).applied === false,
-    );
+    // Kept until an answer says ``applied: true``: a Test, a read or a move to another page does
+    // not change what is in force. After a reload of the browser the page cannot know, and the
+    // server's own health message for a refused reload says it (#408).
+    const applied =
+      data !== null && typeof data === "object" ? (data as { applied?: unknown }).applied : undefined;
+    if (typeof applied === "boolean") {
+      setNotApplied(!applied);
+    }
   }
   return data as T;
 }

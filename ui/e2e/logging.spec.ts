@@ -183,3 +183,36 @@ test("TLS always uses octet counting and offers the certificate settings", async
   await form.getByRole("button", { name: "Cancel" }).click();
   await expect(editor(page)).toBeHidden();
 });
+
+test("a destination saved and not yet in force says so, and a Test keeps the note", async ({
+  page,
+}) => {
+  // #530: the answer of the save says it is written and not in force.
+  await page.route(/\/api\/v1\/settings\/logging$/, async (route) => {
+    if (route.request().method() !== "PUT") {
+      await route.fallback();
+      return;
+    }
+    const real = await route.fetch();
+    await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
+  });
+  const collected = await collector();
+  try {
+    await logging(page);
+    await page.getByRole("button", { name: "Add destination" }).click();
+    const form = editor(page);
+    await form.getByLabel("Name", { exact: true }).fill("collector");
+    await form.getByLabel("Host", { exact: true }).fill("127.0.0.1");
+    await form.getByLabel("Transport").selectOption("tcp");
+    await form.getByLabel("Port", { exact: true }).fill(String(collected.port));
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(editor(page)).toBeHidden();
+    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+    await page.getByRole("button", { name: /collector/ }).click();
+    await editor(page).getByRole("button", { name: "Test" }).click();
+    await expect(editor(page).getByRole("status")).toHaveText("Test message sent");
+    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  } finally {
+    await collected.close();
+  }
+});

@@ -488,7 +488,7 @@ test("the address on Home has a Copy button over plain http, too", async ({ page
   await expect(page.getByRole("button", { name: "Copy the address" })).toContainText("Copied");
 });
 
-test("the endpoint and the hosts saved and not yet in force say so", async ({ page }) => {
+test("the endpoint and the hosts saved and not yet in force say so, across pages", async ({ page }) => {
   await page.route(/\/api\/v1\/settings\/general$/, async (route) => {
     if (route.request().method() !== "PUT") {
       await route.fallback();
@@ -501,7 +501,9 @@ test("the endpoint and the hosts saved and not yet in force say so", async ({ pa
   await form.getByLabel("Log level").selectOption("debug");
   await saveServer(form);
   await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
-  // Going to another page clears it: it was about that save.
+  // It stays across pages until a save says it is in force: nothing changed what is in force.
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" }).click();
-  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(0);
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Instances" }).click();
+  await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
 });

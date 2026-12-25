@@ -16,9 +16,9 @@ import {
   Sun,
   Wrench,
 } from "lucide-react";
-import { type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
-import { clearNotApplied, notAppliedNow, watchNotApplied } from "../api";
+import { notAppliedNow, watchNotApplied } from "../api";
 import type { Route, Theme } from "../hooks";
 import { Brand } from "./Brand";
 
@@ -208,11 +208,6 @@ export function PageToolbar({ title, children }: ToolbarProps): ReactNode {
 // by ``request`` for every page: it is in the shell, so a page cannot forget it.
 export function NotApplied(): ReactNode {
   const shown = useSyncExternalStore(watchNotApplied, notAppliedNow);
-  useEffect(() => {
-    const clear = (): void => clearNotApplied();
-    window.addEventListener("hashchange", clear);
-    return () => window.removeEventListener("hashchange", clear);
-  }, []);
   return shown ? (
     <p className="not-applied" role="status">
       Saved, but not applied yet. The change is in config.yaml and MCParr keeps the old setting for

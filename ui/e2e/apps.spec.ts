@@ -570,7 +570,7 @@ test.describe("the page with made-up apps", () => {
     await page.route("**/api/v1/tools/drop-unknown", async (route) => {
       sent.push(route.request().postDataJSON());
       fixed = true;
-      await route.fulfill({ json: {} });
+      await route.fulfill({ json: { applied: false } });
     });
     await logIn(page);
     await page.goto("./#/tools");
@@ -587,6 +587,8 @@ test.describe("the page with made-up apps", () => {
     await card.getByRole("button", { name: "Yes, remove" }).click();
     await expect(card).toBeHidden();
     await expect(drawer(page, "Sonarr")).toBeVisible();
+    // #530: removed from config.yaml, not yet in force: the shell says so.
+    await expect(page.getByText("Saved, but not applied yet")).toHaveCount(1);
     expect(sent).toEqual([{ revision: "rev-1", names: ["gone_tool", "old_tool"] }]);
   });
 

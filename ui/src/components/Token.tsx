@@ -193,7 +193,9 @@ export function TokenDialog({
                 and use the newer one.
               </p>
             ) : (
-              <p role="status">Copy it now. It is not shown again.</p>
+              <p role="status">
+                Copy it now. It is not shown again. A token made later replaces this one.
+              </p>
             )}
             {notInForce && !replaced && (
               <p role="alert" className="warn-line">
