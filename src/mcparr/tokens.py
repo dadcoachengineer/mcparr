@@ -73,8 +73,16 @@ _DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 EXPIRES_HELP: Final = "never, 30d, 90d, 1y or a date as YYYY-MM-DD (the end of that day, UTC)"
 
 
-def parse_expires(text: str, now: float) -> float | None:
-    """The time a ``--expires`` value says, or None for ``never``. Raises TokenError."""
+def _expires_help(for_page: bool) -> str:
+    return (
+        "never, 30 days, 90 days, 1 year or a date" if for_page else f"--expires is {EXPIRES_HELP}"
+    )
+
+
+def parse_expires(text: str, now: float, *, for_page: bool = False) -> float | None:
+    """The time an expiry value says, or None for ``never``. Raises TokenInvalid, with words for
+    the command line, or for the page where ``for_page`` is set. A date at the edge of what a
+    time can hold is refused as too far away, never a traceback."""
     if text == "never":
         return None
     days = _DAYS.fullmatch(text)
@@ -84,11 +92,15 @@ def parse_expires(text: str, now: float) -> float | None:
     if _DATE.fullmatch(text):
         try:
             day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
+            return (day + timedelta(days=1)).timestamp()
+        except OverflowError:
+            # 9999-12-31 and the days beside it: the end of that day is past what a date holds.
+            raise TokenInvalid("the expiry is more than ten years away") from None
         except ValueError:
             pass
-        else:
-            return (day + timedelta(days=1)).timestamp()
-    raise TokenInvalid(f"--expires is {EXPIRES_HELP}")
+    raise TokenInvalid(
+        f"choose an expiry: {_expires_help(True)}" if for_page else _expires_help(False)
+    )
 
 
 class TokenInvalid(TokenError):

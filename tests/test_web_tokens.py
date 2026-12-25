@@ -424,3 +424,97 @@ async def test_a_token_route_waits_for_no_reload_of_the_configuration(site: Site
         ("PUT", "/settings/tokens/{name}"),
         ("DELETE", "/settings/tokens/{name}"),
     } <= NOT_SAVES
+
+
+# --- what the earlier route's tests guarded, for these routes -----------------------------------
+
+
+async def test_the_token_tag_is_eight_characters_and_never_the_whole_hash(site: Site) -> None:
+    value = replace_default(site.data_dir)
+    async with site.client() as c:
+        made = await make(c, "laptop")
+        home = await c.get("/api/v1/home")
+        body = await listed(c)
+    stored = read_credential_file(site.data_dir / "credentials.json").mcp_token_sha256
+    assert stored is not None
+    tag = home.json()["mcp"]["token_tag"]
+    assert len(tag) == 8
+    assert stored.startswith(tag)
+    for text in (made.text, home.text, str(body)):
+        assert stored not in text
+        assert stored[:9] not in text
+        assert value not in text
+
+
+@pytest.mark.parametrize("day", ["9999-12-31", "9999-12-30", "2100-01-01"])
+async def test_a_far_expiry_is_a_400_in_words_for_the_page_and_never_a_500(
+    site: Site, day: str
+) -> None:
+    async with site.client() as c:
+        refused = await make(c, "laptop", expires=day)
+        after = await listed(c)
+    assert refused.status_code == 400
+    assert "ten years" in refused.json()["error"]
+    assert after["tokens"] == []
+
+
+async def test_a_bad_expiry_is_told_in_words_for_the_page(site: Site) -> None:
+    async with site.client() as c:
+        refused = await make(c, "laptop", expires="tomorrow")
+    assert refused.status_code == 400
+    assert "--" not in refused.json()["error"]
+    assert "30d" not in refused.json()["error"]
+
+
+async def test_a_made_token_is_given_even_when_the_list_cannot_be_read_after(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.web import api
+    from mcparr.web.instances import InstanceError
+
+    async with site.client() as c:
+        revision = (await listed(c))["revision"]
+
+        def broken(*args: Any, **kwargs: Any) -> Any:
+            raise InstanceError(409, "fix the token files first: broken")
+
+        monkeypatch.setattr(api, "_token_list", broken)
+        made = await make(c, "laptop", revision)
+    assert made.status_code == 200
+    body = made.json()
+    assert body["list_unavailable"] is True
+    assert "tokens" not in body
+    assert made.headers["cache-control"] == "no-store"
+    # It is on the list, so it must be given: it works.
+    assert current_tokens(site.data_dir).match(body["token"], time.time()).token is not None
+
+
+async def test_a_token_made_on_a_folder_whose_credential_file_is_gone_makes_no_install(
+    site: Site,
+) -> None:
+    async with site.client() as c:
+        revision = (await listed(c))["revision"]
+        (site.data_dir / "credentials.json").unlink()
+        refused = await make(c, "laptop", revision)
+    assert refused.status_code == 409
+    assert not (site.data_dir / "credentials.json").exists()
+
+
+async def test_a_last_use_that_cannot_be_read_is_not_known_and_never_never_used(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.db import DatabaseError
+
+    make_token(site.data_dir, "laptop", None)
+    async with site.client() as c:
+        known = (await listed(c))["tokens"][0]
+
+        def broken(*args: Any, **kwargs: Any) -> Any:
+            raise DatabaseError("database error: OperationalError")
+
+        monkeypatch.setattr(site.db, "token_last_used", broken)
+        unknown = (await listed(c))["tokens"][0]
+    assert known["last_used"] is None
+    assert known["last_used_known"] is True
+    assert unknown["last_used"] is None
+    assert unknown["last_used_known"] is False

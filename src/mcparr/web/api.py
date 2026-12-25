@@ -852,14 +852,19 @@ async def _save_general(request: Request, state: WebState) -> Response:
 _NOT_KNOWN: Final = None
 
 
-def _token_view(token: tokens_mod.Token, used: Mapping[str, float], now: float) -> dict[str, Any]:
-    last = used.get(token.id)
+def _token_view(
+    token: tokens_mod.Token, used: Mapping[str, float] | None, now: float
+) -> dict[str, Any]:
+    # ``used`` is None where the database could not be read: then "never used" is not known, and
+    # ``last_used_known`` is false, which a page must not show as a token nobody used.
+    last = None if used is None else used.get(token.id)
     return {
         "id": token.id,
         "name": token.name,
         "made": token.made,
         "expires": token.expires,
         "last_used": last,
+        "last_used_known": used is not None,
         "state": token.state(now),
         "last_client": _NOT_KNOWN,
         "last_address": _NOT_KNOWN,
@@ -873,7 +878,11 @@ def _token_list(state: WebState, now: float | None = None) -> dict[str, Any]:
         current = tokens_mod.current_tokens(state.data_dir)
     except CredentialError as error:
         raise inst.InstanceError(409, f"fix the token files first: {error}") from None
-    used = state.db.token_last_used()
+    used: dict[str, float] | None
+    try:
+        used = state.db.token_last_used()
+    except DatabaseError:
+        used = None
     return {
         "revision": current.revision,
         "max": tokens_mod.MAX_TOKENS,
@@ -953,19 +962,31 @@ async def _make_token(request: Request, state: WebState) -> Response:
             lambda: tokens_mod.make_token(
                 state.data_dir,
                 name,
-                tokens_mod.parse_expires("never" if expires is None else expires, when),
+                tokens_mod.parse_expires(
+                    "never" if expires is None else expires, when, for_page=True
+                ),
                 now=when,
                 expected=_revision_of(body),
             ),
         )
-        listed = _token_list(state, when)
     except inst.InstanceError as error:
         return _token_error(error)
     _log.info("a bearer token was made for the HTTP transport")
-    # Shown this once; only its hash is kept.
+    # The token is on the list now, and this answer is the only place its value is shown. A list
+    # that cannot be read after the write must not take the value away: it is given without the
+    # list, and the page loads the list again.
+    try:
+        shown: dict[str, Any] = _in_force(state, _token_list(state, when))
+    except (inst.InstanceError, OSError, CredentialError, DatabaseError) as error:
+        _log.warning(
+            "the list of tokens could not be read after one was made: %s", type(error).__name__
+        )
+        shown = {
+            "list_unavailable": True,
+            "notes": ["The token is made. The list could not be read: load it again."],
+        }
     return JSONResponse(
-        {**_in_force(state, listed), "token": value, "name": name},
-        headers={"Cache-Control": "no-store"},
+        {**shown, "token": value, "name": name}, headers={"Cache-Control": "no-store"}
     )
 
 
