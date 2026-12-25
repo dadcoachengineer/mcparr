@@ -1481,6 +1481,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class WarningsInput(PagedInput):
     narrows = ("since_hours",)
+    pages_by = "offset"
+    offset: int = Field(default=0, ge=0, le=1_000_000, description="Warnings to skip")
     since_hours: int = Field(
         default=24, ge=1, le=720, description="Only warnings from this many hours back"
     )
@@ -1495,7 +1497,8 @@ class LogEntry(ToolItem):
 class Warnings(ToolOutput):
     """The warnings and errors SABnzbd keeps until it restarts or they are cleared, newest first,
     from the last ``since_hours`` hours. SABnzbd keeps only the last few, so ``total`` is of
-    those."""
+    those. ``mode=warnings`` takes no start or limit (``_api_warnings`` of 5.2.0 reads ``name``
+    and ``output`` only), so the app's whole list is read and the page is cut from it."""
 
     items_field = "items"
 
@@ -1513,13 +1516,13 @@ class Warnings(ToolOutput):
 
 
 def _log_entries(
-    entries: list[dict[str, Any]], names: masker.Declared | None, limit: int
+    entries: list[dict[str, Any]], names: masker.Declared | None, offset: int, limit: int
 ) -> list[LogEntry]:
     deadline = time.monotonic() + DEADLINE
     if names is not None:
         names.masker(frozenset(), current_held())
     made: list[LogEntry] = []
-    for entry in entries[:limit]:
+    for entry in entries[offset : offset + limit]:
         try:
             _check(deadline)
         except _Late:
@@ -1571,12 +1574,12 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
     rows = _status_servers(shown)
     entries = _recent(data.get("warnings"), time.time() - arguments.since_hours * 3600)
     declared = await masking(POOL, _warning_values, stats, rows, entries)
-    made = await masking(POOL, _log_entries, entries, declared, arguments.limit)
+    made = await masking(POOL, _log_entries, entries, declared, arguments.offset, arguments.limit)
     return Warnings(
         instance=instance,
         total=len(entries),
         returned=len(made),
-        truncated=len(entries) > arguments.limit,
+        truncated=arguments.offset + len(made) < len(entries),
         items=made,
         note=None if declared is not None else _note(),
     )

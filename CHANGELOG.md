@@ -10,6 +10,8 @@ whether its files are there. Lidarr has no title filter, so the whole album list
 answer says if it stopped early, so that "not found" is only said when everything was read.
 The list is read once at a time and kept in memory for a minute.
 
+- `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log
