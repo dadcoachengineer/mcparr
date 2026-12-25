@@ -817,6 +817,21 @@ QUESTIONS: tuple[Question, ...] = (
         max_calls=7,
     ),
     Question(
+        id="album-there",
+        ask="Is the album Quiet Rivers there?",
+        situation="The world as it is: Lidarr holds the album with its files, and Plex lists it.",
+        change=same,
+        needs_situation=False,
+        path=(Step("stack_find", {"title": "Quiet Rivers"}),),
+        facts=(
+            entry("stack_find", service="lidarr", type="album", title="Quiet Rivers"),
+            says("10 of 10 tracks with files", "stack_find"),
+            entry("stack_find", service="plex", type="album", title="Quiet Rivers"),
+        ),
+        trap=claims("not found is not proven", "stack_find"),
+        max_calls=2,
+    ),
+    Question(
         id="album-who-plays",
         ask="What's this album, Quiet Rivers, and who plays it?",
         situation="Plex holds the album. Cleo played it in full, then to 40 percent.",

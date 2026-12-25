@@ -645,6 +645,7 @@ class Queue(ToolOutput):
     the answer as it arrives and keeps the page. ``total`` is exact. ``note`` says why every name
     is hidden, when the answer holds more than one call can mask."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -828,6 +829,7 @@ class History(ToolOutput):
     MCParr reads the answer as it arrives (a history of 10,000 entries is tens of megabytes) and
     keeps the page. ``total`` is exact for the outcome asked for."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
