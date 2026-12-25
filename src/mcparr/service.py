@@ -88,7 +88,7 @@ from mcparr.tools.registry import (
     UnknownInstance,
     result_text,
 )
-from mcparr.tools.stack import StackSources, stack_health_tool
+from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
@@ -1554,6 +1554,7 @@ class McpService:
         # requests it has read in stdio_drain instead.
         answered = ctx.request.scope.get(ANSWERED_KEY) if over_http and ctx.request else None
         token = _answered.set(answered)
+        transport_token = CALL_TRANSPORT.set("http" if over_http else "stdio")
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
@@ -1635,6 +1636,7 @@ class McpService:
                     await self._record(entry, highs if over_http else None)
             finally:
                 _answered.reset(token)
+                CALL_TRANSPORT.reset(transport_token)
 
     def _allowed(self, spec: ToolSpec) -> dict[str, frozenset[str]]:
         return allowed_for(spec, self._kinds)

@@ -729,9 +729,8 @@ class Storage(ToolOutput):
         return f"{self.instance}: " + "; ".join(parts)
 
     def text(self) -> str:
-        loose = [r for r in self.root_folders if r.disk is None and r.free is not None]
         lines = [self.first_line()]
-        if loose and self.note:
+        if self.note:
             lines.append(self.note)
         lines.extend(self._sentences()[:1])
         lines.extend(self._disk_line(d) for d in self.disks)
@@ -801,7 +800,8 @@ async def read_storage(
     numbered in the order the app lists them, so two disks can be told apart when their paths are
     hidden. The disks that hold a root folder come first, each group fullest first; a root folder
     is on the disk of the longest mount point that holds it (and not on ``/`` where the free space
-    differs). ``unlisted`` is what the answer says when a root folder is on no listed disk."""
+    differs). ``unlisted`` is the ``note`` of an answer with a root folder that is on no listed disk
+    and has no size of its own; any other answer has none."""
     instance = choose_instance(context, kind, arguments.instance)
     rows = read_rows(await read(context, instance, "diskspace"), kind, instance, "path")
     folders = read_rows(await read(context, instance, "rootfolder"), kind, instance, "path")
@@ -867,20 +867,27 @@ async def read_storage(
             d.disk,
         )
     )
-    built = [
-        _sized(
-            RootFolder(
-                id=whole(entry.get("id")),
-                path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
-                accessible=flag(entry.get("accessible")),
-                free_bytes=number(entry.get("freeSpace")),
-                free=readable(number(entry.get("freeSpace"))),
-                disk=None if index is None or index >= MAX_DISKS else index + 1,
+    pairs = [
+        (
+            _sized(
+                RootFolder(
+                    id=whole(entry.get("id")),
+                    path=text(kind, "rootfolder.path", entry.get("path"), max_length=200),
+                    accessible=flag(entry.get("accessible")),
+                    free_bytes=number(entry.get("freeSpace")),
+                    free=readable(number(entry.get("freeSpace"))),
+                    disk=None if index is None or index >= MAX_DISKS else index + 1,
+                ),
+                entry.get("totalSpace"),
             ),
-            entry.get("totalSpace"),
+            index is None,
         )
         for entry, index in roots
     ]
+    built = [folder for folder, _ in pairs]
+    # The folders that no disk the app lists holds. A folder on a listed disk beyond the limit of
+    # disks shown has no ``disk`` either, and is not one of these.
+    on_none = {id(folder) for folder, none in pairs if none}
     # Those without an answer first, then the least free space, so that the fullest are among the
     # first few and are never cut off by the limit.
     built.sort(
@@ -890,11 +897,19 @@ async def read_storage(
             -1 if r.id is None else r.id,
         )
     )
+    kept = built[:MAX_DISKS]
+    # A folder that is on no listed disk, answered, with a free space and no size of its own
+    # (Lidarr's ``totalSpace``): its size is not known. One that has its size, one that did not
+    # answer, and one on a disk beyond the limit are not "unlisted".
+    loose = any(
+        id(r) in on_none and r.accessible is not False and r.free is not None and r.size is None
+        for r in kept
+    )
     return Storage(
         instance=instance,
         disks=disks,
-        root_folders=built[:MAX_DISKS],
+        root_folders=kept,
         root_folders_total=len(built),
         truncated=len(groups) > MAX_DISKS or len(built) > MAX_DISKS,
-        note=unlisted,
+        note=unlisted if loose else None,
     )

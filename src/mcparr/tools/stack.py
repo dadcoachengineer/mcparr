@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Final, Literal, Self
@@ -70,6 +71,12 @@ REPORTED_LENGTH: Final = 200
 INSTALL_READ_SECONDS = 2.0
 # Held while a read of the installed version runs, an abandoned one included (#315).
 _install_read = threading.Lock()
+# How the call being run came: ``http`` or ``stdio``. The service sets it for each call; it is None
+# where a tool runs outside a call (the interface's own checks), and ``stack_health`` then says
+# nothing of it.
+CALL_TRANSPORT: Final[ContextVar[Literal["http", "stdio"] | None]] = ContextVar(
+    "mcparr_call_transport", default=None
+)
 # The health message that says the MCParr installed on disk is not the one running (#319).
 INSTALL_HEALTH_KEY: Final = "install"
 
@@ -152,6 +159,20 @@ class StackHealth(ToolOutput):
 
     mcparr_version: str
     installed_version: str | None = None
+    transport: Literal["http", "stdio"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="How this MCParr was reached: http, or stdio, a process the client started "
+        "on its own computer, which reads the instances, tool switches and masking of that "
+        "computer's own data directory. Another MCParr, reached the other way, may offer other "
+        "tools",
+    )
+    tools_switched_off: int = Field(
+        default=0,
+        description="How many tools of the apps that have an enabled instance are switched off "
+        "in the settings, so they are not offered; a tool of an app with no instance is not "
+        "counted. Counted over every instance, also when the call asked for one",
+    )
     instances: list[InstanceHealth]
     messages: list[Message]
     only: str | None = Field(
@@ -225,6 +246,23 @@ class StackHealth(ToolOutput):
             "enough for a client; the app's status tool shows them all.",
         )
 
+    def own_notes(self) -> list[str]:
+        """How MCParr was reached and how many tools are switched off, as the text writes it and
+        ``notes`` holds it for a client that reads the structured part alone; empty where there is
+        nothing to say."""
+        said: list[str] = []
+        if self.transport == "stdio":
+            said.append("Reached over stdio, with the settings of the computer it runs on.")
+        elif self.transport == "http":
+            said.append("Reached over HTTP.")
+        if self.tools_switched_off:
+            are, they = ("is", "it is") if self.tools_switched_off == 1 else ("are", "they are")
+            said.append(
+                f"{counted(self.tools_switched_off, 'tool')} of the apps set up here {are} "
+                f"switched off in the settings, so {they} not offered."
+            )
+        return said
+
     def text(self) -> str:
         whole = self.whole()
         # An app's own list is kept only for an app whose state is ok (see ``_probe``).
@@ -261,6 +299,7 @@ class StackHealth(ToolOutput):
             )
             first += f". {others} checked."
         lines = [first]
+        lines.extend(self.own_notes())
         for item in self.instances:
             version = f" {item.version}" if item.version else ""
             detail = f" ({item.detail})" if item.detail else ""
@@ -675,9 +714,19 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
                 else r
                 for r in results
             ]
+        enabled_kinds = {i.kind for i in sources.instances() if i.enabled}
+        switched_off = sum(
+            1
+            for name, kind in sources.kinds.items()
+            if name in enabled_kinds
+            for spec in kind.tools
+            if not allowed.is_enabled(spec.name)
+        )
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,
+            transport=CALL_TRANSPORT.get(),
+            tools_switched_off=switched_off,
             instances=[r for r in named if r is not None],
             messages=messages,
             only=only,
@@ -703,7 +752,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "option of its instance is filled in (Calibre-Web's ingest folder, Docker's "
             "log_containers): the instance works, and its state and its own warnings are "
             "not affected. installed_version is null when the install can't "
-            "be read, or was not read on this call because another read was in progress."
+            "be read, or was not read on this call because another read was in progress. "
+            "transport says whether this MCParr was reached over http or stdio (a stdio process "
+            "has the settings of its own computer, so another MCParr may offer other tools), and "
+            "tools_switched_off counts the tools of apps that have an instance that are switched "
+            "off in the settings, so not offered."
         ),
         service="stack",
         input_model=HealthInput,

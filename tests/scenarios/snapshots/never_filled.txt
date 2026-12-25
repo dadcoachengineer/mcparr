@@ -74,6 +74,7 @@ lidarr_queue.messages
 lidarr_queue.tracks
 lidarr_queue.tracks_with_files
 lidarr_status.health
+lidarr_storage.note
 maintainerr_pending.tvdb_id
 npm_access_lists.access_lists
 npm_proxy_hosts.access_list_id
@@ -137,6 +138,7 @@ radarr_missing.items
 radarr_queue.error
 radarr_queue.messages
 radarr_status.health
+radarr_storage.note
 sabnzbd_history.note
 sabnzbd_queue.labels
 sabnzbd_queue.not_moving_unchecked
@@ -162,6 +164,7 @@ sonarr_item.previous_airing
 sonarr_missing.last_search
 sonarr_queue.error
 sonarr_status.health
+sonarr_storage.note
 stack_find.asin
 stack_find.audio_types
 stack_find.musicbrainz_id

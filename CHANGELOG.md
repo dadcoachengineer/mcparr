@@ -21,6 +21,15 @@ were not shown where 47 were. It now says one true number, in the text and in th
 lines may exist. An answer no longer tells you to narrow the question with an argument you
 already used, nor to raise `lines` when it is at its most.
 
+`stack_health` now says whether you reached MCParr over HTTP or over `mcparr --stdio`, and how many
+tools of your apps are switched off, so a client that offers fewer tools than another can be told
+apart from a fault. A `--stdio` process has the settings of its own computer, and the upgrade notes
+in `docs/install.md` say to upgrade each such computer by itself.
+
+The storage tools of Sonarr, Radarr and Lidarr said in their structured result that a root folder is
+on none of the listed disks, even when it was on one. They now say it only when a folder that
+answered, with a known free space, is on none, and not for a Lidarr folder that gives its own size.
+
 ## 0.6.0
 
 MCParr now answers questions that no single app can: who asked for a film and watched it, why a
