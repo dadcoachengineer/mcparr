@@ -209,6 +209,8 @@ class HttpApp:
                             token="", client_id=f"{token.id}:{token.sha256[:16]}", scopes=[]
                         )
                     )
+                    # What Activity records for the call: the id, and the name it has now.
+                    scope["mcparr.token"] = (token.id, token.name)
                     self._note_use(token)
                     await self._serve_mcp(scope, receive, send, token)
                     return

@@ -72,7 +72,8 @@ async def test_the_list_shows_each_token_with_what_is_known_and_what_is_not(site
     replace_default(site.data_dir)
     make_token(site.data_dir, "laptop", time.time() + 5 * 86_400)
     laptop = next(t for t in current_tokens(site.data_dir).tokens if t.name == "laptop")
-    site.db.touch_token(laptop.id, 1_800_000_000.0)
+    used = time.time() - 100
+    site.db.touch_token(laptop.id, used)
     async with site.client() as c:
         body = await listed(c)
     default, laptop_view = body["tokens"]
@@ -81,7 +82,7 @@ async def test_the_list_shows_each_token_with_what_is_known_and_what_is_not(site
     assert default["state"] == "active"
     assert default["last_used"] is None
     assert laptop_view["state"] == "expiring"
-    assert laptop_view["last_used"] == 1_800_000_000.0
+    assert laptop_view["last_used"] == used
     # Not known is null, never zero or "none": Activity holds these from part 3 on.
     assert [laptop_view[k] for k in ("last_client", "last_address", "open_sessions")] == [None] * 3
 

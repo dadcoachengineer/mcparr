@@ -531,6 +531,19 @@ def _labels(state: WebState) -> dict[str, str]:
         return {}
 
 
+def _token_labels(state: WebState) -> dict[str, str]:
+    """What Activity calls each token it has seen: its name now while it is on the list (a rename
+    follows the history), else its last name and ``(revoked)``. Where the list cannot be read the
+    last name stands alone: not known is not revoked."""
+    last = state.db.token_names()
+    try:
+        live = {t.id: t.name for t in tokens_mod.current_tokens(state.data_dir).tokens}
+    except CredentialError:
+        return dict(last)
+    labels = {i: f"{name} (revoked)" for i, name in last.items()}
+    return {**labels, **live}
+
+
 async def _activity(request: Request, state: WebState) -> Response:
     filters: dict[str, str] = {}
     for name in ACTIVITY_FILTERS:
@@ -559,12 +572,15 @@ async def _activity(request: Request, state: WebState) -> Response:
                     "address": r.entry.address,
                     "masking_shown": r.entry.masking_shown,
                     "reason": r.entry.reason,
+                    "token": r.entry.token_id,
+                    "token_name": r.entry.token_name,
                 }
                 for r in records
             ],
             "next_before": records[-1].id if len(records) == limit else None,
             "values": state.db.activity_values(),
             "labels": _labels(state),
+            "token_labels": _token_labels(state),
         }
     )
 
@@ -847,13 +863,18 @@ async def _save_general(request: Request, state: WebState) -> Response:
 
 # --- Tokens (#464) ------------------------------------------------------------------------------
 
-# What the page cannot know yet, said as such: last use by a client and open sessions come from
-# Activity, and a null is "not known", never "none".
+# What the page cannot know, said as such: a null is "not known", never "none".
 _NOT_KNOWN: Final = None
 
 
-def _token_view(token: tokens_mod.Token, used: Mapping[str, float], now: float) -> dict[str, Any]:
+def _token_view(
+    token: tokens_mod.Token,
+    used: Mapping[str, float],
+    calls: Mapping[str, tuple[str, str | None]],
+    now: float,
+) -> dict[str, Any]:
     last = used.get(token.id)
+    client, address = calls.get(token.id, (None, None))
     return {
         "id": token.id,
         "name": token.name,
@@ -861,8 +882,11 @@ def _token_view(token: tokens_mod.Token, used: Mapping[str, float], now: float) 
         "expires": token.expires,
         "last_used": last,
         "state": token.state(now),
-        "last_client": _NOT_KNOWN,
-        "last_address": _NOT_KNOWN,
+        # From Activity: the latest recorded tool call of the token. None is not known, not none: a
+        # token that connected and listed tools only, or was used before 0.6.2, has no call.
+        "last_client": client,
+        "last_address": address,
+        # The MCP library keeps the sessions, and MCParr has no count of them.
         "open_sessions": _NOT_KNOWN,
     }
 
@@ -873,11 +897,12 @@ def _token_list(state: WebState, now: float | None = None) -> dict[str, Any]:
         current = tokens_mod.current_tokens(state.data_dir)
     except CredentialError as error:
         raise inst.InstanceError(409, f"fix the token files first: {error}") from None
-    used = state.db.token_last_used()
+    used = state.db.token_last_used(moment)
+    calls = state.db.token_last_calls()
     return {
         "revision": current.revision,
         "max": tokens_mod.MAX_TOKENS,
-        "tokens": [_token_view(t, used, moment) for t in current.tokens],
+        "tokens": [_token_view(t, used, calls, moment) for t in current.tokens],
     }
 
 

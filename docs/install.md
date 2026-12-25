@@ -71,7 +71,9 @@ writes, and when each was last used is in a new table of the database, which 0.6
 going back, `default` works as before and every other token is refused, since 0.6.1 does not know it.
 A `default` that was revoked stays revoked. A token with an expiry is not `default`: 0.6.1 cannot
 see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you upgrade again, and
-the other tokens are all still there.
+the other tokens are all still there. The activity table gains two columns, the token's id and its
+name at the call, with an index, keeping the schema version. 0.6.1 names the columns it uses, so it
+writes its rows with no token, and Activity shows none for them.
 
 How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
 a configuration that fails to reload cannot keep a revoked token alive. The server compares the
