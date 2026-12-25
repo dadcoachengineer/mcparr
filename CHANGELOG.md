@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
+  counts, and only what `offset` can read where the app holds more than MCParr reads.
+- `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
+  Its internal `places` list is left out of the answer.
+- A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row
+  past the first 500: rows the app matched to nothing can't be reached.
 - `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
 
 ## 0.6.1

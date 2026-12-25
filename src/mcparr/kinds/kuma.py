@@ -207,6 +207,7 @@ class Counts(ToolItem):
 
 
 class Monitors(Paged):
+    counts_offset_rows = True
     items_field = "monitors"
 
     counts: Counts = Field(
