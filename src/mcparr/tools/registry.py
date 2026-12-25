@@ -171,9 +171,21 @@ class ToolOutput(BaseModel):
         return following
 
     def read_on_unsure(self) -> bool:
-        """True where the tool cannot tell, from its page, that more follows it (its ``total`` is
-        null): the sentence that says how to read on then adds that the next page may be empty."""
-        return getattr(self, "total", 0) is None and getattr(self, "truncated", False) is True
+        """True where the tool cannot tell, from its page, that more follows it: its ``total`` is
+        null, or the page holds no row of the list although the reading goes on (a scan of a log
+        that found nothing to show, #585). The sentence that says how to read on then adds
+        :meth:`unsure_words`."""
+        if getattr(self, "total", 0) is None and getattr(self, "truncated", False) is True:
+            return True
+        return getattr(self, "returned", None) == 0 and "next_offset" in type(self).model_fields
+
+    def unsure_words(self) -> str:
+        """What the sentence that says how to read on adds where :meth:`read_on_unsure`."""
+        return "the next page may be empty"
+
+    hidden_fields: ClassVar[tuple[str, ...]] = ()
+    """Fields that a result keeps for MCParr's own use while it is read and cut, and that the
+    answer leaves out: the server removes them last, from the text and the structured part."""
 
     def own_notes(self) -> list[str]:
         """The sentences of MCParr's own that this result's text writes beside its list, and its

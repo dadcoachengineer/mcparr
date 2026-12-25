@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- A cut list now says how many rows follow in all, when the total is known, and only what `offset`
+  can reach where the app holds more than MCParr reads.
+- `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
+  Its internal `places` list is left out of the answer.
+- A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row
+  past the first 500: rows the app matched to nothing can't be reached.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log

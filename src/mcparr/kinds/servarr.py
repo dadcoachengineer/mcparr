@@ -306,7 +306,14 @@ def queue_note(
     if total <= read:
         return None
     other = total - read
-    how = "cannot be reached" if given else f"can be reached with `{native}`"
+    # The app may have matched some rows to no series, movie or artist, and no filter returns
+    # those; MCParr cannot tell which of the rows it did not read are such.
+    owner = native.removesuffix("_id")
+    how = (
+        "cannot be reached"
+        if given
+        else f"can be reached with `{native}`, except any the app has matched to no {owner}"
+    )
     return BEYOND_NOTE.format(rows=read, other=other, how=how)
 
 

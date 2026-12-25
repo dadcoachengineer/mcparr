@@ -820,10 +820,10 @@ class Logs(ToolOutput):
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With contains: how far from the newest line read (0) each line returned "
-        "stood, so that a cut leads on from the right one. Absent without it, when the lines "
-        "follow one another",
+        description="Internal, and never in an answer: with contains, how far from the newest "
+        "line read (0) each line returned stood, so that a cut leads on from the right one",
     )
+    hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
         """The newest ``count`` lines: ``next_offset`` leads on from the oldest of them, so that
@@ -842,8 +842,18 @@ class Logs(ToolOutput):
         )
 
     def read_on_unsure(self) -> bool:
-        # Docker gave the lines asked for and no more is known: older ones may not exist.
-        return self.next_offset is not None and self.older_lines_cut == 0
+        # Docker gave the lines asked for and no more is known: the log may end right there. With
+        # contains, older lines may exist and hold no match.
+        if self.next_offset is None:
+            return False
+        return self.older_lines_cut == 0 or self.lines_searched is not None
+
+    def unsure_words(self) -> str:
+        if self.lines_searched is not None:
+            return "the next page may hold no match"
+        # Said so that an empty page is read for what it is: the end, not a fault. It is not
+        # said to be likely, since Docker's answer does not say.
+        return "an empty page means the log ended"
 
     def text(self) -> str:
         if self.lines_searched is None and self.since is None:
