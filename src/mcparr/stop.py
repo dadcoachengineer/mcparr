@@ -34,10 +34,13 @@ import uvicorn
 
 GRACE_SECONDS: Final = 3
 BUDGET_SECONDS: Final = 7.0
-# After a stop begins, the calls in flight get this long to end, and their results this long to be
-# written, before the server stops taking more of its streams down.
-CALLS_ENDED_SECONDS: Final = 0.5
-WRITTEN_SECONDS: Final = 0.1
+# After a stop begins, the calls in flight get this long to end and have their answers written,
+# before the server stops taking more of its streams down. It comes before the GRACE_SECONDS that
+# uvicorn then gives open requests, so the two together, 5 seconds, leave 2 of the BUDGET_SECONDS.
+ANSWERS_SECONDS: Final = 2.0
+# The key in an HTTP request's scope of the event that is set once the request has been answered
+# (the last of its response written) or is over (#552).
+ANSWERED_KEY: Final = "mcparr.answered"
 EXIT_CUT: Final = 1
 # How long the line that says what was cut may take to be written before the process ends anyway.
 _SAY_SECONDS: Final = 1.0
@@ -117,6 +120,7 @@ class StopGuard:
         self._claim = itertools.count()
         self._requests_cut = 0
         self._calls_cut: list[str] = []
+        self._answers_unwritten = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         self._watchdog: threading.Thread | None = None
 
@@ -151,9 +155,15 @@ class StopGuard:
         """Tool calls in flight were ended by the stop: ``names`` are the tools' names."""
         self._calls_cut = names
 
+    def answers_unwritten(self, count: int) -> None:
+        """``count`` answers of the calls ended were not written when the time for them was up."""
+        self._answers_unwritten = count
+
     def finish(self) -> None:
         """The stop got as far as the end of the server: say what it cut, if it cut anything."""
-        if (self._requests_cut or self._calls_cut) and next(self._claim) == 0:
+        if (self._requests_cut or self._calls_cut or self._answers_unwritten) and next(
+            self._claim
+        ) == 0:
             _log.warning("%s", self._line(forced=False))
 
     def _line(self, *, forced: bool) -> str:
@@ -164,6 +174,10 @@ class StopGuard:
             )
         if self._calls_cut:
             parts.append(f"{len(self._calls_cut)} tool calls ended: {', '.join(self._calls_cut)}")
+        if self._answers_unwritten:
+            parts.append(
+                f"{self._answers_unwritten} answers not written within {ANSWERS_SECONDS:g} seconds"
+            )
         if forced:
             tasks = _running_tasks(self._loop)
             if tasks:

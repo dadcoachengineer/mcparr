@@ -404,7 +404,7 @@ async def test_a_call_in_flight_at_a_stop_is_ended_and_recorded_as_stopped(
         with anyio.fail_after(30):
             while not service.calls_in_flight():
                 await anyio.sleep(0.001)
-        assert service.interrupt_calls() == ["sonarr_status"]
+        assert service.interrupt_calls().names == ["sonarr_status"]
     [result] = results
     assert result.is_error
     assert "interrupted: MCParr is stopping" in str(result.content)
@@ -423,7 +423,7 @@ async def test_a_call_after_the_stop_began_is_refused_without_reaching_the_app(
         return httpx.Response(200, content=b"{}")
 
     service = serve(tmp_path, answer)
-    assert service.interrupt_calls() == []
+    assert service.interrupt_calls().names == []
     result = await call(service, "sonarr_status", {"instance": "tv"})
     assert result.is_error
     assert requests == []

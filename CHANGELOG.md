@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **A stop waits for the answers of the calls it ended
+  ([#552](https://github.com/dadcoachengineer/mcparr/issues/552)):** on a very busy machine a
+  client could get an empty answer, because the server was let go a fixed 0.1 seconds after the
+  call ended, and the call's entry in Activity or the writing of its answer could take longer. The
+  server now goes on when each answer is written, for at most 2 seconds (3 more are for open
+  requests, within the 7 of the whole stop), and the log line says how many answers were not
+  written in time. A stop with no call running is as fast as before.
 - **Every answer fits a client
   ([#532](https://github.com/dadcoachengineer/mcparr/issues/532)):** an answer of about 64 KB and
   more (`tracearr_history` at 100, `sonarr_queue`, the histories of both media servers) was too
