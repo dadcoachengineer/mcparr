@@ -260,20 +260,25 @@ def test_a_tool_that_pages_by_a_place_in_a_log_gives_that_place() -> None:
 
 
 def test_a_tool_with_filters_names_them_and_one_without_says_it_cannot() -> None:
-    spec = specs()["qbittorrent_torrents"]
+    spec = specs()["tdarr_failed"]
     got = fit(
-        too_big(spec.output_model, "items"),
+        too_big(spec.output_model, "files"),
         spec.input_model.model_construct(),
         _answer_size,
         MAX_RESULT_BYTES,
     )
     assert got is not None
-    assert got.note.endswith(
-        "To get at them, narrow the question with `download`, `filter`, `category`, `past_goal`."
-    )
-    spec = specs()["prowlarr_indexers"]
+    assert got.note.endswith("To get at them, narrow the question with `check`.")
+    # Never advice for what the call has set already: `check` is used, so nothing is left to say.
+    used = spec.input_model.model_construct(check="stuck")
+    again = fit(too_big(spec.output_model, "files"), used, _answer_size, MAX_RESULT_BYTES)
+    assert again is not None
+    assert again.note.endswith("The rest cannot be shown here.")
+    assert "narrow" not in again.note
+    # A list with no way on and no filter: calibreweb_recent. If it ever reads on, use another.
+    spec = specs()["calibreweb_recent"]
     got = fit(
-        too_big(spec.output_model, "items"),
+        too_big(spec.output_model, "books"),
         spec.input_model.model_construct(),
         _answer_size,
         MAX_RESULT_BYTES,
@@ -354,7 +359,7 @@ def test_a_log_is_cut_from_its_old_end_and_says_so() -> None:
     spec = specs()["docker_logs"]
     base = {n: sample(f.annotation, 2, n) for n, f in Logs.model_fields.items()}
     full = Logs.model_construct(
-        **{**base, "lines": [log_line(n) for n in range(600)], "truncated": False}
+        **{**base, "lines": [log_line(n) for n in range(600)], "truncated": False, "offset": 0}
     )
     got = fit(full, spec.input_model.model_construct(), _answer_size, MAX_RESULT_BYTES)
     assert got is not None
@@ -364,7 +369,8 @@ def test_a_log_is_cut_from_its_old_end_and_says_so() -> None:
     assert [ln["text"][:4] for ln in lines] == [f"{n:04d}" for n in range(600 - len(lines), 600)]
     assert got.structured["truncated"] is True
     assert got.note.startswith(f"{600 - len(lines)} older lines not shown ")
-    assert "narrow the question with `contains`" in got.note
+    assert f"Ask with offset={len(lines)} to read on." in got.note
+    assert got.structured["next_offset"] == len(lines)
 
 
 # --- numbers describe the whole list, not what is left of it ------------------------------------

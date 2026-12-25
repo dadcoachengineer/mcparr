@@ -264,6 +264,8 @@ class TorrentFilter(StrEnum):
 
 class TorrentsInput(DownloadInput):
     narrows = ("download", "filter", "category", "past_goal")
+    pages_by = "offset"
+    offset: int = Field(default=0, ge=0, le=1_000_000, description="Torrents to skip")
     filter: TorrentFilter = Field(default=TorrentFilter.ALL, description="Which torrents")
     category: str | None = Field(
         default=None,
@@ -277,7 +279,8 @@ class TorrentsInput(DownloadInput):
         description=(
             "Only torrents past their goal (goal.status reached). qBittorrent cannot filter by "
             "goal, so every torrent that matches the other arguments is read and the first "
-            "`limit` that are past their goal are shown; `total` is not given."
+            "`limit` that are past their goal, from the `offset`-th, are shown; `total` is not "
+            "given."
         ),
     )
 
@@ -590,7 +593,10 @@ def _text(field: str, value: object, declared: masker.Declared | None) -> str | 
 
 
 def _project(
-    listed: list[Any], limit: int, keep: Callable[[Mapping[str, Any]], bool] | None = None
+    listed: list[Any],
+    limit: int,
+    keep: Callable[[Mapping[str, Any]], bool] | None = None,
+    start: int = 0,
 ) -> tuple[list[Torrent], str | None]:
     """The torrents shown, and the note if they are hidden (:func:`mcparr.kinds.torrents.project`).
     Runs in a worker thread."""
@@ -602,25 +608,32 @@ def _project(
         build=_torrent,
         texts=lambda item: (item.get("name"), item.get("category")),
         keep=keep,
+        start=start,
     )
 
 
-def _project_past_goal(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None, int]:
+def _project_past_goal(
+    listed: list[Any], limit: int, start: int
+) -> tuple[list[Torrent], str | None, int]:
     """:func:`_project` for only the torrents past their goal, and how many there are in all.
     Runs in a worker thread."""
     clock = _CLOCK.get()
     reached = {id(i): _goal(i, clock).status == "reached" for i in listed if isinstance(i, dict)}
-    shown, note = _project(listed, limit, lambda item: reached.get(id(item), False))
+    shown, note = _project(listed, limit, lambda item: reached.get(id(item), False), start)
     return shown, note, sum(reached.values())
 
 
 async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     instance = choose_instance(context, KIND, arguments.instance)
     # One more than asked for tells whether some were left, without reading every torrent. To pick
-    # those past their goal, or the one that has a download code, every torrent is read, so no
-    # limit is sent.
+    # those past their goal, or the one that has a download code, or to start later than the
+    # first, every torrent is read, so no limit is sent, and the page is cut here. qBittorrent
+    # has an ``offset`` of its own (``torrents/info``, in the WebUI API pages for 4.1 and 5.0),
+    # but in the source of 5.1.2 one of the list's size or more starts again at the first
+    # torrent, and a filtered list has no count to tell where its end is. So it is not sent, and
+    # no page past the end repeats the first (docs/services.md).
     query: dict[str, str | int] = {"filter": arguments.filter.value}
-    read_all = arguments.past_goal or arguments.download is not None
+    read_all = arguments.past_goal or arguments.download is not None or arguments.offset > 0
     if not read_all:
         query["limit"] = arguments.limit + 1
     if arguments.category is not None:
@@ -649,20 +662,22 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     try:
         if arguments.past_goal:
             projected, note, matched = await masking(
-                POOL, _project_past_goal, listed, arguments.limit
+                POOL, _project_past_goal, listed, arguments.limit, arguments.offset
             )
         else:
-            projected, note = await masking(POOL, _project, listed, arguments.limit)
+            projected, note = await masking(
+                POOL, _project, listed, arguments.limit, None, arguments.offset
+            )
     finally:
         _CLOCK.reset(reset)
     return Torrents(
         instance=instance,
-        # With a download code every torrent was read, so the number that has it is exact.
-        total=len(listed)
-        if arguments.download is not None and not arguments.past_goal
-        else whole(counted),
+        # With a download code, or past the first page, every torrent was read, so the number that
+        # has it is exact.
+        total=len(listed) if read_all and not arguments.past_goal else whole(counted),
         returned=len(projected),
-        truncated=(matched if matched is not None else len(listed)) > arguments.limit,
+        truncated=(matched if matched is not None else len(listed))
+        > (arguments.offset + arguments.limit if read_all else arguments.limit),
         items=projected,
         note=note,
     )
@@ -781,8 +796,10 @@ TOOLS: Final = (
             "torrent. A limit that cannot be measured says why, and the goal is not called "
             'reached then. A torrent that qbit_manage holds at "no limit" until its own rules '
             "are met has no goal in qBittorrent. `past_goal` shows only torrents "
-            "past their goal. The total is given only without a filter, category, past_goal or "
-            "download. `download` is a code for the torrent (not its hash): the same code in a "
+            "past their goal. The total is given without a filter, category or past_goal, and "
+            "with `download` or an `offset`. `offset` skips that many torrents, newest first, to "
+            "read on; a torrent added meanwhile shifts the rest by one, so one may come twice or "
+            "be missed. `download` is a code for the torrent (not its hash): the same code in a "
             "queue or history of Sonarr or Radarr means the same download, and the `download` "
             "argument lists that one, with its total. "
             "Never a tracker URL, magnet link, hash or path. An answer that is more than one call "
