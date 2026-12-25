@@ -21,10 +21,16 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from scenarios.apps_clients import QBIT_FILTERS, QBIT_STATE
+from scenarios.apps_media import EMBY, JELLYFIN
 from scenarios.links import usenet_for_both
 from scenarios.world import (
+    ANNA,
     BEN,
+    DARA,
+    GLASS,
+    LANTERN,
     UNSEEN,
+    Play,
     Request,
     World,
     ago,
@@ -121,6 +127,26 @@ def mixed_categories(world: World) -> World:
     return replace(world, downloads=tuple(downloads))
 
 
+def watched_on_both(world: World) -> World:
+    """The crowded world, and a second film played on Jellyfin and two films on Emby."""
+    plays = (
+        Play(LANTERN, ANNA, "jellyfin", ago(days=3), 100),
+        Play(GLASS, ANNA, "emby", ago(days=6), 100),
+        Play(LANTERN, DARA, "emby", ago(days=2), 100),
+    )
+    world = crowded(world)
+    return replace(world, plays=(*world.plays, *plays))
+
+
+def _media_item(world: World, row: dict[str, Any], value: Any) -> bool:
+    """A stop of the item whose id on its server is ``value``."""
+    for dialect in (JELLYFIN, EMBY):
+        for index, title in enumerate(world.titles):
+            if dialect.ident(index + 1) == value:
+                return _plain(title.name) in _plain(row.get("item"))
+    return False
+
+
 def with_a_pending_request(world: World) -> World:
     """Someone asked for a film that nobody approved yet."""
     pending = Request(105, UNSEEN, BEN, "pending", ago(days=1))
@@ -171,6 +197,20 @@ FILTERS: tuple[Filter, ...] = (
     Filter("tracearr_history", "imdb_id"),
     Filter("tracearr_history", "tvdb_id"),
     Filter("tracearr_history", "user_id"),
+    Filter(
+        "jellyfin_history",
+        "item_id",
+        fits=_media_item,
+        values=(JELLYFIN.ident(1), JELLYFIN.ident(5)),
+        world=watched_on_both,
+    ),
+    Filter(
+        "emby_history",
+        "item_id",
+        fits=_media_item,
+        values=(EMBY.ident(1), EMBY.ident(4)),
+        world=watched_on_both,
+    ),
     Filter("tracearr_history", "media_type"),
     Filter("tracearr_history", "watched"),
     Filter("tracearr_history", "rating_key"),
@@ -262,9 +302,15 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("tracearr_violations", "severity"): _NONE_HERE,
     ("tracearr_violations", "since"): _NONE_HERE,
     ("tracearr_violations", "until"): _NONE_HERE,
+    (
+        "tracearr_history",
+        "person",
+    ): "it gives all of the Tracearr user's plays, other accounts too: test_people.py judges it",
+    ("tracearr_violations", "person"): _NONE_HERE,
     ("tracearr_violations", "user_id"): _NONE_HERE,
     ("tracearr_violations", "violation_id"): _NONE_HERE,
     ("tracearr_watched", "days"): _WINDOW,
+    ("tracearr_watched", "person"): _ONE_VALUE,
     ("tracearr_watched", "user_id"): _ONE_VALUE,
     ("tracearr_watched", "min_state"): _ONE_VALUE,
     ("tracearr_watched", "sort"): "an order, not a cut",

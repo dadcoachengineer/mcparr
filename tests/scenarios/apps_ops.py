@@ -57,6 +57,14 @@ def _pies(world: World, library: str) -> dict[str, Any]:
     }
 
 
+def _footprint(path: str) -> str:
+    return f"fp-{crc32(path.encode()) % 10**6}"
+
+
+def _job_id(path: str) -> str:
+    return f"job-{crc32(path.encode()) % 10**6}"
+
+
 def _file_row(world: World, t: Any) -> dict[str, Any]:
     decision = {
         "done": "Transcode success",
@@ -68,7 +76,7 @@ def _file_row(world: World, t: Any) -> dict[str, Any]:
         "_id": t.path,
         "file": t.path,
         "DB": _library_of(world, t.path),
-        "footprintId": f"fp-{crc32(t.path.encode()) % 10**6}",
+        "footprintId": _footprint(t.path),
         "TranscodeDecisionMaker": decision,
         "HealthCheck": "Success",
         "lastTranscodeDate": epoch(ago(hours=3)) * 1000,
@@ -145,6 +153,37 @@ def tdarr(world: World, request: httpx.Request) -> httpx.Response:
         rows = failed if table == "table3" else []
         return ok({"array": rows, "totalCount": len(rows)})
 
+    def reports() -> httpx.Response:
+        wanted = json.loads(request.content)["data"]["footprintId"]
+        return ok(
+            [
+                f"{wanted}()2.30.01()Transcode(){_job_id(t.path)}()"
+                f"{epoch(ago(days=3, hours=1)) * 1000}.txt"
+                for t in world.transcodes
+                if t.report and _footprint(t.path) == wanted
+            ]
+        )
+
+    def report() -> httpx.Response:
+        found = [
+            t for t in world.transcodes if t.report and request.url.path.endswith(_job_id(t.path))
+        ]
+        if not found:
+            return missing()
+        return ok(
+            {
+                "text": "\n".join(found[0].report),
+                "isJobRunning": False,
+                "jobRecord": {
+                    "status": "Transcode success",
+                    "start": epoch(ago(days=3, hours=1)) * 1000,
+                    "end": epoch(ago(days=3)) * 1000,
+                },
+            }
+        )
+
+    if request.url.path.startswith("/api/v2/job-reports/"):
+        return report()
     return route(
         request,
         {
@@ -156,7 +195,7 @@ def tdarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v2/search-db": search,
             "/api/v2/stats/get-pies": pies,
             "/api/v2/client/status-tables": tables,
-            "/api/v2/list-footprintId-reports": lambda: ok([]),
+            "/api/v2/list-footprintId-reports": reports,
         },
     )
 

@@ -251,7 +251,12 @@ def _plex_session(world: World, stream: Stream) -> dict[str, Any]:
         sessionKey="27",
         viewOffset=600_000,
         duration=7_200_000,
-        User={"id": "1", "title": person_name(world, stream.person, "plex")},
+        User={
+            "id": "1"
+            if world.people[0].key == stream.person
+            else str(world.person(stream.person).plex_id),
+            "title": person_name(world, stream.person, "plex"),
+        },
         Player={
             "title": "Living Room TV",
             "product": "Plex for Roku",
@@ -534,7 +539,10 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                         f"{title.name}",
                         "Type": "VideoPlaybackStopped",
                         "Date": iso(play.when),
-                        "UserId": d.ident(300 + world.people.index(person)),
+                        # Emby's log names a user by a whole number, Jellyfin's by the user's GUID.
+                        "UserId": str(300 + world.people.index(person))
+                        if d.name == "emby"
+                        else user_guid(d, world.people.index(person)),
                         "ItemId": d.ident(world.titles.index(title) + 1),
                     }
                 )
@@ -603,7 +611,7 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                 ok(
                     {
                         "Name": person_name(world, world.people[number - 300].key, "emby"),
-                        "Id": str(number),
+                        "Id": user_guid(d, number - 300),
                     }
                 )
                 if 300 <= number < 304
@@ -636,7 +644,7 @@ def _play_row(world: World, number: int, play: Play) -> dict[str, Any]:
         "duration": 3000,
         "friendly_name": person.tautulli,
         "user": person.tautulli.lower().replace(" ", "-"),
-        "user_id": 100 + world.people.index(person),
+        "user_id": person.plex_id,
         "platform": "Roku",
         "product": "Plex for Roku",
         "player": "Living Room TV",
@@ -745,16 +753,46 @@ def _uuid(group: int, number: int) -> str:
     return f"00000000-0000-4000-8000-{group:04d}{number:08d}"
 
 
+# The group of the ids Tracearr gives a person's account on each kind of media server.
+ACCOUNT_GROUP = {"plex": 2, "jellyfin": 8, "emby": 9}
+
+
+def _tracearr_users(world: World) -> list[dict[str, Any]]:
+    """Tracearr's users: each has an account on every media server, with the id the server itself
+    gives the person (plex.tv's number for Plex, the user's GUID for Jellyfin and Emby)."""
+    out = []
+    for number, person in enumerate(world.people):
+        accounts = [
+            {
+                "server_type": "plex",
+                "server_user_id": _uuid(ACCOUNT_GROUP["plex"], number),
+                "external_user_id": str(person.plex_id),
+            },
+            {
+                "server_type": "jellyfin",
+                "server_user_id": _uuid(ACCOUNT_GROUP["jellyfin"], number),
+                "external_user_id": user_guid(JELLYFIN, number),
+            },
+            {
+                "server_type": "emby",
+                "server_user_id": _uuid(ACCOUNT_GROUP["emby"], number),
+                "external_user_id": user_guid(EMBY, number),
+            },
+        ]
+        out.append({"id": _uuid(1, number), "username": person.tracearr, "accounts": accounts})
+    return out
+
+
 def tracearr(world: World, request: httpx.Request) -> httpx.Response:
     api = "/api/v2/public"
     params = request.url.params
 
-    def user(person_key: str) -> dict[str, Any]:
+    def user(person_key: str, server: str = "plex") -> dict[str, Any]:
         person = world.person(person_key)
         number = world.people.index(person)
         return {
             "id": _uuid(1, number),
-            "server_user_id": _uuid(2, number),
+            "server_user_id": _uuid(ACCOUNT_GROUP[server], number),
             "username": person.tracearr,
             "thumb_url": None,
             "avatar_url": None,
@@ -800,7 +838,8 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
                     "audio_decision": "directplay",
                     **ids(title),
                     **keys(play.server, play.title, play.episode),
-                    "user": user(play.person),
+                    "user": user(play.person, play.server),
+                    "player": "Living Room TV",
                 }
             )
         for key in ("tmdb_id", "imdb_id", "tvdb_id"):
@@ -851,6 +890,7 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
                     else None,
                     **ids(title),
                     **keys(stream.server, stream.title, None),
+                    "player": "Living Room TV",
                 }
             )
         total = len(data)
@@ -922,6 +962,9 @@ def tracearr(world: World, request: httpx.Request) -> httpx.Response:
             ),
             f"{api}/streams": streams,  # type: ignore[dict-item]
             f"{api}/history": history,
+            f"{api}/users": lambda: ok(
+                {"data": _tracearr_users(world), "meta": {"nextCursor": None, "pageSize": 100}}
+            ),
             f"{api}/watched-media": watched,
             f"{api}/top-media": lambda: ok(
                 {"data": [], "meta": {"nextCursor": None, "pageSize": 100}}

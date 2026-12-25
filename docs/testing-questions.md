@@ -40,6 +40,13 @@ What is in it:
   that could not be read, a pause with and without a timer, a failed read) and expects exactly the
   reasons MCParr names, no more and no fewer. The same shared `standing` word is read for every
   state of every torrent client. The question `nothing-downloads` walks the case.
+- `test_people.py`: one person, one code, in every app (#543), a device's name hidden until the
+  owner shows it (#542) and an instance's own name (#529). The questions `who-asked-did-they-watch`
+  and `which-radarr-is-4k` walk the main cases. The harness now runs with the masking defaults a
+  real install has, so a name that is hidden by default is hidden here too.
+- The question `release-to-converted-file` follows one film (Copper Tide, `traced_title`) from
+  Radarr's grab through autobrr, qBittorrent and Radarr's import (`.mp4`) to Tdarr's file (`.mkv`)
+  and the job that converted it.
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.
@@ -70,9 +77,9 @@ an id. The table is written by `links.py`, and a test fails if this copy is not 
 | library to request | `radarr_item (hd): tmdb_id, imdb_id, title` | `seerr_requests (tmdb_id asked): tmdb_id, title` | **id** | tmdb_id: seerr_requests takes it as an argument and finds the title's requests | none needed |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `plex_item: external_ids, title, show` | **id**: glass, lantern; **name**: paper | rating_key for a film; for a show Seerr holds the show's key, and plex_item is asked for an episode, which has a key of its own | return the show's key (grandparent_rating_key) in plex_item for an episode |
 | request to library item | `seerr_requests: tmdb_id, tvdb_id, rating_key, jellyfin_media_id, title` | `jellyfin_item: external_ids, title` | **id** | jellyfin_media_id | none needed |
-| request to viewer | `seerr_requests: requester` | `plex_sessions: user` | **name**: ben, cleo; **none**: anna, dara | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
-| request to viewer | `seerr_requests: requester` | `tautulli_history: user` | **name**: ben, cleo; **none**: anna | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
-| request to viewer | `seerr_requests: requester` | `tracearr_history: user` | **name**: ben, cleo; **none**: anna | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
+| request to viewer | `seerr_requests: requester` | `plex_sessions: user` | **id**: ben, cleo, dara; **none**: anna | the person code, except for the server's owner: Plex's own sessions give the owner the local id 1, which is no person, so the owner's code is null there and Seerr's, Tautulli's and Tracearr's is not | give the owner's plex.tv account id in Plex's sessions, which Plex does not do |
+| request to viewer | `seerr_requests: requester` | `tautulli_history: user` | **id** | the person code (pn-...), made from the account id of the media server | none needed |
+| request to viewer | `seerr_requests: requester` | `tracearr_history: user` | **id** | the person code (pn-...), made from the account id of the media server | none needed |
 | request to viewer | `seerr_requests: requester` | `jellyfin_history: user` | **name**: ben, cleo | the display name; Seerr shows a person's email when they have no display name, and MCParr hides emails (Jellyfin's user names are lower case) | return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) and the id of the media server's own user in Tautulli, Tracearr and the session lists |
 | search to grab | `prowlarr_history: release` | `sonarr_history: release` | **name** | release name | return the download id (the torrent hash) in both histories: each app holds it |
 | search to grab | `prowlarr_history: release` | `radarr_history: release` | **name** | release name | return the download id (the torrent hash) in both histories: each app holds it |

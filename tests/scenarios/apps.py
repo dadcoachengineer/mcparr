@@ -47,6 +47,7 @@ ALL_APPS: dict[str, App] = {
             7878,
             stateless(radarr("hd", "5.14.0.9383")),
             container="radarr-hd",
+            friendly="Movies in HD",
         ),
         App(
             "radarr",
@@ -55,6 +56,7 @@ ALL_APPS: dict[str, App] = {
             7878,
             stateless(radarr("uhd", "5.14.0.9383")),
             container="radarr-uhd",
+            friendly="Movies in 4K",
         ),
         App("lidarr", "music", "192.0.2.16", 8686, stateless(lidarr)),
         App("bazarr", "subtitles", "192.0.2.17", 6767, stateless(bazarr)),

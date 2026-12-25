@@ -131,7 +131,7 @@ def _show_copies(world: World) -> list[Copy]:
 
 
 # A file that Tdarr transcoded ends differently in the arr, which stored the file it imported.
-IMPORTED_AS = {UNSEEN: "avi"}
+IMPORTED_AS = {UNSEEN: "avi", "copper": "mp4"}
 
 
 def _movie_file(world: World, copy: Any) -> dict[str, Any]:
@@ -621,6 +621,7 @@ def _requests(world: World) -> list[dict[str, Any]]:
             "displayName": person.seerr,
             "email": person.email,
             "plexUsername": person.plex,
+            "plexId": person.plex_id,
             "userType": 1,
         }
         out.append(

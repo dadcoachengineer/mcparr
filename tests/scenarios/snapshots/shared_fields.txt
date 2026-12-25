@@ -11,6 +11,7 @@ emby_item.width == jellyfin_item.width == plex_item.width
 emby_item.year == emby_recent.year == jellyfin_item.year == jellyfin_recent.year == plex_item.year == plex_recent.year == radarr_history.year == radarr_item.year == radarr_queue.year == stack_find.year == tautulli_history.year == tracearr_history.year == tracearr_watched.year
 emby_tasks.key == jellyfin_tasks.key
 emby_tasks.name == jellyfin_tasks.name
+jellyfin_history.person == jellyfin_sessions.person == plex_sessions.person == seerr_requests.person == tautulli_history.person == tracearr_history.person
 jellyfin_history.user == jellyfin_sessions.user == plex_sessions.user == seerr_requests.requester == tautulli_activity.user == tautulli_history.user == tracearr_history.user == tracearr_streams.user
 jellyfin_recent.type == plex_item.type == plex_libraries.type == plex_recent.type == tautulli_history.media_type == tautulli_libraries.type == tracearr_history.media_type
 kuma_status.monitor_id == npm_proxy_hosts.certificate_id == plex_collections.section_id == plex_libraries.section_id == radarr_history.movie_id == tautulli_libraries.section_id

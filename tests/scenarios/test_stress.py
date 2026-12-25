@@ -564,42 +564,11 @@ def every_tool_of_each_app(stack: Stack) -> list[tuple[str, str, dict[str, Any]]
     return found
 
 
-# A tool of these shows an answer of the wrong shape as an answer with no values ("None requests"),
-# the fault of #506, and #540 (a fix is under way). Each is named, so another tool that starts to
-# do it fails the test, and so does one of these that gets fixed: take it out of the list then.
-SILENT_FOR_A_SHAPE: dict[str, frozenset[str]] = {
-    "json of another shape": frozenset(
-        {
-            "autobrr_filters",
-            "autobrr_irc",
-            "docker_containers",
-            "emby_history",
-            "emby_libraries",
-            "emby_sessions",
-            "emby_tasks",
-            "jellyfin_history",
-            "jellyfin_libraries",
-            "jellyfin_sessions",
-            "jellyfin_tasks",
-            "lidarr_calendar",
-            "lidarr_storage",
-            "prowlarr_indexers",
-            "qbittorrent_torrents",
-            "radarr_calendar",
-            "radarr_storage",
-            "sonarr_calendar",
-            "sonarr_storage",
-            "tdarr_stats",
-        }
-    ),
-    "right json, wrong shape": frozenset(
-        {
-            "qbittorrent_transfer",
-            "seerr_request_counts",
-            "tdarr_nodes",
-        }
-    ),
-}
+# A tool of a label here shows an answer of the wrong shape as an answer with no values ("None
+# requests"), the fault of #506 and #540. Both are fixed: no tool does it, and the list is empty. A
+# tool that starts to do it again fails the test; if one cannot be fixed at once, name it here with
+# its label and the issue.
+SILENT_FOR_A_SHAPE: dict[str, frozenset[str]] = {}
 
 
 @pytest.mark.parametrize("label", sorted(MISBEHAVIORS))

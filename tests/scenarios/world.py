@@ -42,6 +42,8 @@ class Person:
     jellyfin: str
     tautulli: str
     tracearr: str
+    # The plex.tv account id: Seerr, Tautulli, Tracearr and Plex's sessions all know it.
+    plex_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -206,6 +208,8 @@ class Transcode:
     codec_from: str = ""
     codec_to: str = ""
     error: str = ""
+    # The lines of the report of the job that did it (none: Tdarr kept no report).
+    report: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -336,11 +340,22 @@ SECOND = "second"
 
 def build_world() -> World:
     people = (
-        Person(ANNA, "Anna", "anna@example.com", "Anna R", "anna", "Anna R", "Anna R"),
-        Person(BEN, "Ben", "ben@example.com", "Ben", "ben", "Ben", "Ben"),
-        Person(CLEO, "Cleo", "cleo@example.com", "Cleo", "cleo", "Cleo", "Cleo"),
+        Person(
+            ANNA, "Anna", "anna@example.com", "Anna R", "anna", "Anna R", "Anna R", plex_id=43100001
+        ),
+        Person(BEN, "Ben", "ben@example.com", "Ben", "ben", "Ben", "Ben", plex_id=43100002),
+        Person(CLEO, "Cleo", "cleo@example.com", "Cleo", "cleo", "Cleo", "Cleo", plex_id=43100003),
         # Seerr shows the email when a person has no display name: MCParr hides emails.
-        Person(DARA, "dara@example.com", "dara@example.com", "Dara", "dara", "Dara", "Dara"),
+        Person(
+            DARA,
+            "dara@example.com",
+            "dara@example.com",
+            "Dara",
+            "dara",
+            "Dara",
+            "Dara",
+            plex_id=43100004,
+        ),
     )
     titles = (
         Title(
@@ -802,6 +817,67 @@ def nzbget_history_filled(world: World) -> World:
         ago(days=2), "d2" * 20, error="Health 40 percent",
     )  # fmt: skip
     return replace(world, downloads=(*world.downloads, done, failed))
+
+
+COPPER = "copper"
+COPPER_PATH = "/media/movies/Copper Tide (2025)/Copper Tide (2025) WEBDL-1080p.mkv"
+
+
+def traced_title(world: World) -> World:
+    """One new film that went all the way through: Radarr grabbed it from an indexer, autobrr saw
+    its release, qBittorrent holds the torrent (the same download code as Radarr's history),
+    Radarr imported the file as .mp4, and Tdarr converted it to .mkv in a job that kept its
+    report."""
+    title = Title(
+        COPPER,
+        "movie",
+        "Copper Tide",
+        2025,
+        tmdb=910005,
+        imdb="tt9100051",
+        release="Copper.Tide.2025.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+        size_gb=11.0,
+    )
+    when = ago(days=3, hours=2)
+    return replace(
+        world,
+        titles=(*world.titles, title),
+        copies=(*world.copies, Copy(COPPER, HD, 61, "WEBDL-1080p", 11.0, ago(days=3))),
+        grabs=(
+            *world.grabs,
+            Grab(COPPER, HD, title.release, when, "Example Indexer", "qbittorrent"),
+        ),
+        downloads=(
+            *world.downloads,
+            Download(
+                title.release,
+                COPPER,
+                "qbittorrent",
+                "seeding",
+                1.0,
+                11.0,
+                "movies",
+                when,
+                "f5" * 20,
+            ),
+        ),
+        transcodes=(
+            *world.transcodes,
+            Transcode(
+                COPPER,
+                COPPER_PATH,
+                "done",
+                "h264",
+                "hevc",
+                report=(
+                    "Job started: Transcode",
+                    "Input: Copper Tide (2025) WEBDL-1080p.mp4 (container mp4, codec h264)",
+                    "Output: Copper Tide (2025) WEBDL-1080p.mkv (container mkv, codec hevc)",
+                    "Transcode succeeded",
+                ),
+            ),
+        ),
+    )
 
 
 STUCK_SHOW = "Stuck.Show.S01.1080p.WEB-DL-EXAMPLE"

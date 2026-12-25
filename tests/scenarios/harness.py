@@ -30,6 +30,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.kinds import qbittorrent as qbittorrent_kind
+from mcparr.masking_policy import capabilities
 from mcparr.runtime import load_runtime
 from mcparr.service import McpService
 from scenarios.apps import ALL_APPS
@@ -142,7 +143,13 @@ class Stack:
     _open: Client | None = field(default=None, repr=False)
 
     @classmethod
-    def build(cls, tmp_path: Path, world: World, apps: Mapping[str, App] | None = None) -> Stack:
+    def build(
+        cls,
+        tmp_path: Path,
+        world: World,
+        apps: Mapping[str, App] | None = None,
+        masking: Mapping[str, Any] | None = None,
+    ) -> Stack:
         chosen = dict(ALL_APPS if apps is None else apps)
         instances: list[dict[str, Any]] = []
         env: dict[str, str] = {}
@@ -151,6 +158,8 @@ class Stack:
             entry: dict[str, Any] = {"kind": app.kind, "name": app.instance}
             if app.url:
                 entry["url"] = app.url
+            if app.friendly:
+                entry["friendly_name"] = app.friendly
             credential: dict[str, Any] = {}
             for part, value in app.credential.items():
                 name = f"{app.kind}_{app.instance}_{part}".upper()
@@ -165,7 +174,14 @@ class Stack:
                 entry["options"] = options
             instances.append(entry)
         (tmp_path / "config.yaml").write_text(
-            yaml.safe_dump(json.loads(json.dumps({"instances": instances}))), encoding="utf-8"
+            yaml.safe_dump(
+                json.loads(
+                    json.dumps(
+                        {"instances": instances, **({"masking": masking} if masking else {})}
+                    )
+                )
+            ),
+            encoding="utf-8",
         )
         # The installation's secret is the same in every stack, so a download code is too.
         with mock.patch("mcparr.credentials.secrets.token_bytes", lambda n: b"\x2a" * n):
@@ -175,6 +191,7 @@ class Stack:
                 tools=tool_names(KINDS),
                 env=env,
                 create_credentials=True,
+                masking=capabilities(KINDS),
             )
         stack = cls(world, None, db, chosen)  # type: ignore[arg-type]
         stack.servers = {app.host: app.serve(world) for app in chosen.values()}

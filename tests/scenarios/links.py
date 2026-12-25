@@ -103,7 +103,8 @@ def titled(items: str) -> Callable[[World, dict[str, Any], dict[str, Any]], list
         for row in data[items]:
             subject = title_of(world, row)
             if subject is not None:
-                out.append((subject, row))
+                # A person's code is about the person, not the title they watched.
+                out.append((subject, {k: v for k, v in row.items() if k != "person"}))
         return out
 
     return rows
@@ -139,7 +140,7 @@ def request_person(world: World, _: dict[str, Any], data: dict[str, Any]) -> lis
     """Only what the request says of the person: their name (nothing else is about them)."""
     by_id = {r.id: r for r in world.requests}
     return [
-        (by_id[row["request_id"]].person, {"requester": row["requester"]})
+        (by_id[row["request_id"]].person, {"requester": row["requester"], "person": row["person"]})
         for row in data["requests"]
     ]
 
@@ -152,7 +153,9 @@ def person_rows(field_name: str, names: Callable[[Any], str]) -> Callable[..., l
             who = by_name.get(plain(row.get("user", "")))
             if who is not None:
                 # Only the fields that are about the person, not the title they watched.
-                out.append((who, {k: v for k, v in row.items() if k in ("user", "user_id")}))
+                out.append(
+                    (who, {k: v for k, v in row.items() if k in ("user", "user_id", "person")})
+                )
         return out
 
     return rows
@@ -519,6 +522,13 @@ USER_NOTE = (
     "the display name; Seerr shows a person's email when they have no display name, "
     "and MCParr hides emails"
 )
+PERSON_CODE = "the person code (pn-...), made from the account id of the media server"
+OWNER_NOTE = (
+    "the person code, except for the server's owner: Plex's own sessions give the owner the local "
+    "id 1, which is no person, so the owner's code is null there and Seerr's, Tautulli's and "
+    "Tracearr's is not"
+)
+OWNER_FIX = "give the owner's plex.tv account id in Plex's sessions, which Plex does not do"
 USER_FIX = (
     "return the account id Seerr holds for the person (plexId or jellyfinUserId, not secret) "
     "and the "
@@ -611,9 +621,9 @@ LINKS: list[Link] = [
         "request to viewer",
         SEERR_PEOPLE,
         PLEX_PEOPLE,
-        {"anna": "none", "ben": "name", "cleo": "name", "dara": "none"},
-        USER_NOTE,
-        USER_FIX,
+        {"anna": "none", "ben": "id", "cleo": "id", "dara": "id"},
+        OWNER_NOTE,
+        OWNER_FIX,
         everyone_streams,
     ),
     Link(
@@ -621,18 +631,18 @@ LINKS: list[Link] = [
         "request to viewer",
         SEERR_PEOPLE,
         TAUTULLI_PEOPLE,
-        {"anna": "none", "ben": "name", "cleo": "name"},
-        USER_NOTE,
-        USER_FIX,
+        "id",
+        PERSON_CODE,
+        "",
     ),
     Link(
         "seerr-tracearr-user",
         "request to viewer",
         SEERR_PEOPLE,
         TRACEARR_PEOPLE,
-        {"anna": "none", "ben": "name", "cleo": "name"},
-        USER_NOTE,
-        USER_FIX,
+        "id",
+        PERSON_CODE,
+        "",
     ),
     Link(
         "seerr-jellyfin-user",

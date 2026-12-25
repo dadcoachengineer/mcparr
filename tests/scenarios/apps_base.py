@@ -45,6 +45,7 @@ class App:
     container: str = (
         ""  # the container that runs it: the app does not answer when it is not running
     )
+    friendly: str = ""  # the name the owner gave this instance in MCParr's settings (#529)
 
     @property
     def url(self) -> str | None:

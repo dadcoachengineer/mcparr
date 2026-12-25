@@ -25,6 +25,7 @@ from scenarios.harness import Reply, Stack
 from scenarios.links import plain
 from scenarios.proof import FENCE
 from scenarios.world import (
+    HD,
     NOW,
     STUCK_FILM,
     STUCK_SHOW,
@@ -46,6 +47,7 @@ from scenarios.world import (
     one_warning_one_stopped,
     stalled_downloads,
     subtitles_missing,
+    traced_title,
     usenet_stuck,
 )
 
@@ -139,6 +141,36 @@ def same_download(first: str, second: str, release: str) -> Fact:
         return bool(codes(first) & codes(second))
 
     return Fact(f"{first} and {second} give the same download code for {release}", holds)
+
+
+def people(answers: Answers, tool: str, title: str | None = None) -> dict[str, str]:
+    """The person code of each entry of this tool's answers (of this title, if named), with the
+    name the entry shows for them."""
+    found: dict[str, str] = {}
+    for reply in answers.of(tool):
+        for row in _rows(reply.data):
+            code = row.get("person")
+            shown = bare(row.get("requester") or row.get("user") or "")
+            if not isinstance(code, str) or not code.startswith("pn-"):
+                continue
+            if (
+                title is not None
+                and title.casefold() not in bare(row.get("title") or "").casefold()
+            ):
+                continue
+            found[code] = shown
+    return found
+
+
+def asked_and_watched(answers: Answers) -> tuple[set[str], set[str], set[str]]:
+    """The person codes of those who asked for Glass Meridian (Seerr), of those who played it in
+    Tracearr, and of those who played it in Tautulli."""
+    asked = set(people(answers, "seerr_requests"))
+    return (
+        asked,
+        set(people(answers, "tracearr_history")),
+        set(people(answers, "tautulli_history", "Glass Meridian")),
+    )
 
 
 def reasons(tool: str, *words: str) -> Fact:
@@ -271,6 +303,28 @@ def episode_file_name(number: int) -> Callable[[Answers], dict[str, Any]]:
         raise LookupError(f"Sonarr gives no file name for episode {number}")
 
     return pick
+
+
+def footprint_of_file(answers: Answers) -> dict[str, Any]:
+    """The footprint id Tdarr gave the file, for its jobs."""
+    return {"footprint_id": answers.first("tdarr_file")["footprint_id"]}
+
+
+def same_name_other_ending(first: str, second: str) -> Fact:
+    """The file of the first tool and the file of the second have the same name without its
+    ending and different endings: one file, converted."""
+
+    def name(answers: Answers, tool: str) -> str:
+        data = answers.first(tool)
+        row = data["items"][0] if "items" in data else data
+        return bare(row.get("file_name") or row["file"])
+
+    def holds(answers: Answers) -> bool:
+        a, b = name(answers, first), name(answers, second)
+        (stem_a, _, end_a), (stem_b, _, end_b) = a.rpartition("."), b.rpartition(".")
+        return stem_a == stem_b and end_a != end_b
+
+    return Fact(f"{first} and {second} name one file under two endings", holds)
 
 
 def movie_file_name(answers: Answers) -> dict[str, Any]:
@@ -1009,6 +1063,119 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("sabnzbd_nzo", "sonarr_queue"),
         max_calls=2,
+    ),
+    Question(
+        id="who-asked-did-they-watch",
+        ask="Who asked for Glass Meridian, and did they watch it?",
+        situation=(
+            "Cleo and Dara asked for it (Dara's name in Seerr is her email address). Cleo played "
+            "it twice and Ben once, and Dara never did."
+        ),
+        change=same,
+        path=(
+            Step("seerr_requests", {"tmdb_id": 910002}),
+            Step("tracearr_history", {"tmdb_id": 910002}),
+            Step("tautulli_history", {"limit": 50}),
+        ),
+        facts=(
+            Fact(
+                "two people asked, and one of them is Cleo",
+                lambda a: (
+                    len(asked_and_watched(a)[0]) == 2
+                    and "Cleo" in people(a, "seerr_requests").values()
+                ),
+            ),
+            Fact(
+                "Cleo's request and her plays have one person code, in Tracearr and in Tautulli",
+                lambda a: (
+                    next((c for c, n in people(a, "seerr_requests").items() if n == "Cleo"), None)
+                    in asked_and_watched(a)[1] & asked_and_watched(a)[2]
+                ),
+            ),
+            Fact(
+                "Dara asked and her code is in no play",
+                lambda a: (
+                    len(asked_and_watched(a)[0] - asked_and_watched(a)[1]) == 1
+                    and not asked_and_watched(a)[0]
+                    & {c for c in asked_and_watched(a)[2]}
+                    - {c for c, n in people(a, "seerr_requests").items() if n == "Cleo"}
+                ),
+            ),
+            Fact(
+                "Ben played it and did not ask: his code is in both histories and not in Seerr",
+                lambda a: (
+                    len(asked_and_watched(a)[1] - asked_and_watched(a)[0]) == 1
+                    and asked_and_watched(a)[1] - asked_and_watched(a)[0]
+                    == asked_and_watched(a)[2] - asked_and_watched(a)[0]
+                ),
+            ),
+        ),
+        trap=Trap(
+            "an answer shows a play by someone who asked, other than Cleo",
+            lambda a: bool(
+                (asked_and_watched(a)[1] | asked_and_watched(a)[2])
+                & (
+                    asked_and_watched(a)[0]
+                    - {c for c, n in people(a, "seerr_requests").items() if n == "Cleo"}
+                )
+            ),
+        ),
+        max_calls=3,
+        needs_situation=False,
+    ),
+    Question(
+        id="which-radarr-is-4k",
+        ask="Which of my Radarr instances holds the 4K films?",
+        situation="The owner named the two Radarr instances 'Movies in HD' and 'Movies in 4K'.",
+        change=same,
+        path=(Step("stack_health"),),
+        facts=(
+            entry("stack_health", instance="uhd", friendly_name="Movies in 4K"),
+            entry("stack_health", instance="hd", friendly_name="Movies in HD"),
+        ),
+        trap=Trap(
+            "an answer gives the 4K name to the HD instance",
+            lambda a: any(
+                row.get("instance") == "hd" and "4k" in bare(row.get("friendly_name")).casefold()
+                for r in a.of("stack_health")
+                for row in _rows(r.data)
+            ),
+        ),
+        max_calls=1,
+        needs_situation=False,
+    ),
+    Question(
+        id="release-to-converted-file",
+        ask="Which release did this file come from, and what did Tdarr do to it?",
+        situation=(
+            "Copper Tide went all the way through: Radarr grabbed it, autobrr saw its release, "
+            "qBittorrent holds the torrent, Radarr imported an .mp4 and Tdarr converted it to "
+            ".mkv in a job that kept its report."
+        ),
+        change=traced_title,
+        path=(
+            Step("radarr_item", {"instance": HD, "title": "Copper Tide"}),
+            Step("radarr_history", {"instance": HD}),
+            Step("autobrr_releases", {"limit": 100}),
+            Step("qbittorrent_torrents", {"limit": 100}),
+            Step("tdarr_file", movie_file_name),
+            Step("tdarr_job", footprint_of_file),
+        ),
+        facts=(
+            entry("radarr_item", file_name="Copper Tide (2025) WEBDL-1080p.mp4"),
+            same_download("radarr_history", "qbittorrent_torrents", "Copper.Tide"),
+            entry(
+                "autobrr_releases",
+                name="Copper.Tide.2025.1080p.WEB-DL.DDP5.1.H264-EXAMPLE",
+                indexer="Example Indexer",
+            ),
+            same_name_other_ending("radarr_item", "tdarr_file"),
+            entry("tdarr_file", file="Copper Tide (2025) WEBDL-1080p.mkv"),
+            entry("tdarr_job", kind="Transcode", outcome="Transcode success"),
+            says("codec hevc", "tdarr_job"),
+        ),
+        trap=claims("webdl-1080p.mp4", "tdarr_file"),
+        max_calls=6,
     ),
     Question(
         id="nothing-downloads",

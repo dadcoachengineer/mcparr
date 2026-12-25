@@ -47,6 +47,7 @@ from scenarios.world import (
     one_host_off,
     stalled_downloads,
     subtitles_missing,
+    traced_title,
 )
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
@@ -314,7 +315,7 @@ def survey_worlds() -> list[World]:
     """Worlds that together hold one of everything: live streams and a job in NZBGet, jobs in
     SABnzbd and Lidarr, torrents that stall. Each has long lists."""
     return [
-        nzbget_history_filled(busy_evening(nzbget_for_both(crowded(build_world())))),
+        traced_title(nzbget_history_filled(busy_evening(nzbget_for_both(crowded(build_world()))))),
         leaving_soon(subtitles_missing(album_searched(usenet_for_both(crowded(build_world()))))),
         nothing_downloads(one_host_off(stalled_downloads(crowded(build_world())))),
     ]
