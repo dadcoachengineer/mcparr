@@ -49,7 +49,7 @@ import anyio
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Probe, ServiceKind, ToolNeed, clean_version
+from mcparr.kinds.base import Choice, ChoiceList, Probe, ServiceKind, ToolNeed, clean_version
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
@@ -126,6 +126,35 @@ class Options(BaseModel):
             ),
         ),
     ] = []
+
+
+def container_choices(listed: object) -> list[Choice]:
+    """The containers a container list gives, each by the name Docker reports for it without its
+    slash, that a ``log_containers`` entry can be (an entry has to fit :data:`NAME_PATTERN`), in
+    order, once each. With each, its image and Compose service, which only help to group it (the
+    page never shows them), and whether it runs. Not masked: the page that offers them is the
+    administrator's, and a name is stored as it is. (#503)"""
+    found: dict[str, Choice] = {}
+    for item in _items(listed):
+        if not isinstance(item, dict):
+            continue
+        name = _primary(_items(item.get("Names")))
+        if not isinstance(name, str) or not re.fullmatch(NAME_PATTERN, name.removeprefix("/")):
+            continue
+        name = name.removeprefix("/")
+        labels = item.get("Labels")
+        service = labels.get(COMPOSE_SERVICE) if isinstance(labels, dict) else None
+        image = item.get("Image")
+        found.setdefault(
+            name,
+            Choice(
+                name,
+                image if isinstance(image, str) else None,
+                service if isinstance(service, str) else None,
+                not isinstance(item.get("State"), str) or item.get("State") == "running",
+            ),
+        )
+    return sorted(found.values(), key=lambda c: (c.name.casefold(), c.name))
 
 
 def _has_log_containers(options: BaseModel) -> bool:
@@ -1157,4 +1186,5 @@ DOCKER: Final = ServiceKind(
     probe_requests=("version",),
     tools=TOOLS,
     needs=(ToolNeed("docker_logs", "log_containers", _has_log_containers),),
+    choices={"log_containers": ChoiceList("docker_containers", "containers", container_choices)},
 )
