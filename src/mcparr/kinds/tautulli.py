@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Final, Self
 
+import anyio
 from pydantic import Field, field_validator
 
 from mcparr import person_code
@@ -66,12 +67,12 @@ from mcparr.kinds.common import (
     as_list,
     choose_instance,
     device_text,
-    fold,
     get_json,
     marked,
     number,
     plain_word,
     read,
+    searchable,
     text,
     whole,
     word,
@@ -412,6 +413,11 @@ def _plays(count: int) -> str:
 class History(Paged):
     items_field = "items"
 
+    total: int = Field(
+        description="Plays in Tautulli's history for the filters other than a title text. With a "
+        "title text it is NOT the number of matches: those are `returned` (of the `scanned` plays "
+        "read for this page)"
+    )
     searched: str = Field(
         description="What was asked of Tautulli's history: the plays it lists, narrowed by "
         "these filters. An empty answer that is complete (see notes) means none of THESE "
@@ -490,7 +496,13 @@ class History(Paged):
         return said
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} plays ({self.searched})"]
+        head = (
+            f"{self.returned} matches in the {self.scanned} plays read, of {self.total} in the "
+            "history"
+            if self.text_filter
+            else f"{self.returned} of {self.total} plays"
+        )
+        lines = [f"{KIND} {self.instance}: {head} ({self.searched})"]
         for p in self.items:
             how = (
                 "live"
@@ -601,6 +613,20 @@ def _searched(arguments: HistoryInput) -> str:
 SCAN_CHUNK: Final = 2500
 SCAN_PLAYS: Final = 7500
 SCAN_SECONDS: Final = 20.0
+# Titles are masked, to match what the answer shows, in a thread and in batches of this many, so
+# that the time is checked between them. A single request is bounded by the client's own timeout.
+MASK_BATCH: Final = 250
+
+
+def _shown_titles(rows: list[Any]) -> list[str | None]:
+    """Each row's title as the answer would show it (masked), in one case: None for a row that is
+    not readable or has no title text."""
+    return [
+        searchable(text(KIND, "play.title", row.get("full_title")))
+        if isinstance(row, dict) and isinstance(row.get("full_title"), str)
+        else None
+        for row in rows
+    ]
 
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
@@ -613,7 +639,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             query[name] = str(key)
     if arguments.person is not None:
         query["user_id"] = await _person_user_id(context, instance, arguments.person)
-    wanted = None if arguments.search is None else fold(arguments.search)
+    wanted = None if arguments.search is None else arguments.search.casefold()
     position = arguments.offset
     total = 0
     scanned = unread = 0
@@ -639,20 +665,45 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         rows = rows[:size]
         consumed = len(rows)
         full = False
-        for n, row in enumerate(rows):
-            if not isinstance(row, dict):
-                unread += 1
-                continue
-            oldest = row.get("date", oldest)
-            if wanted is None or wanted in fold(str(row.get("full_title") or "")):
-                found.append((position + n, row))
-                if wanted is not None and len(found) == arguments.limit:
-                    consumed, full = n + 1, True
+        if wanted is None:
+            for n, row in enumerate(rows):
+                if isinstance(row, dict):
+                    oldest = row.get("date", oldest)
+                    found.append((position + n, row))
+                else:
+                    unread += 1
+        else:
+            declare(
+                ValueKind.DISPLAY_NAME,
+                (r.get("friendly_name") for r in rows if isinstance(r, dict)),
+            )
+            consumed = 0
+            for start in range(0, len(rows), MASK_BATCH):
+                batch = rows[start : start + MASK_BATCH]
+                shown = await anyio.to_thread.run_sync(_shown_titles, batch)
+                for n, (row, title) in enumerate(zip(batch, shown, strict=True), start):
+                    consumed = n + 1
+                    if not isinstance(row, dict) or title is None:
+                        unread += 1  # a play with no title text is not a no
+                        continue
+                    oldest = row.get("date", oldest)
+                    if wanted in title:
+                        found.append((position + n, row))
+                        if len(found) == arguments.limit:
+                            full = True
+                            break
+                if full:
+                    break
+                if time.monotonic() > stop and consumed < len(rows):
+                    time_up = True
                     break
         position += consumed
         scanned += consumed
         if wanted is None or full:
             next_offset = position if position < total and consumed else None
+            break
+        if time_up:
+            next_offset = position if position < total else None
             break
         if len(rows) < size or position >= total:  # the end of what Tautulli gave
             short = position < total
@@ -661,10 +712,7 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
             time_up = scanned < SCAN_PLAYS
             next_offset = position if position < total else None
             break
-    declare(
-        ValueKind.DISPLAY_NAME,
-        (r.get("friendly_name") for _, r in found),
-    )
+    declare(ValueKind.DISPLAY_NAME, (r.get("friendly_name") for _, r in found))
     plays = [_play(r, n) for n, r in found]
     return History(
         instance=instance,

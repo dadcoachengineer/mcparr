@@ -15,9 +15,12 @@ from mcparr import person_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import tautulli as tt
 from mcparr.kinds.tautulli import REQUESTS, TAUTULLI
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety import shown
 from mcparr.safety.fence import TRUNCATION_MARKER
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -845,7 +848,8 @@ async def test_the_time_budget_stops_a_read_and_says_so(monkeypatch: pytest.Monk
         TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
     )
     assert isinstance(output, tt.History)
-    assert (output.scanned, output.next_offset) == (tt.SCAN_CHUNK, tt.SCAN_CHUNK)
+    # The time is checked between batches of titles, not only between requests.
+    assert (output.scanned, output.next_offset) == (tt.MASK_BATCH, tt.MASK_BATCH)
     assert "time for reading ran out" in " ".join(output.own_notes())
 
 
@@ -970,6 +974,114 @@ def test_the_users_rule_takes_no_parameter_and_the_history_exactly_these() -> No
         "grandparent_rating_key",
         "user_id",
     }
+
+
+async def _search(title: str, text: str) -> tuple[tt.History, str]:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1, title=title)]), {"search": text}
+    )
+    assert isinstance(output, tt.History)
+    return output, dumped(output) + output.text()
+
+
+@pytest.mark.parametrize("text", ["192.0.2.7", "192.0.2.77", "[REDACTED-IP"])
+async def test_a_text_is_matched_on_the_title_as_shown_not_on_an_address_in_it(text: str) -> None:
+    raw = "Wedding of 192.0.2.77 and Co"
+    found, said = await _search(raw, "wedding of")
+    assert found.returned == 1
+    assert "192.0.2" not in said
+    hit, _ = await _search(raw, text)
+    other, _ = await _search(raw, "192.0.2.99")
+    # What shows is the marker: a part of the address finds nothing.
+    assert (hit.returned == 1) == text.startswith("[REDACTED")
+    assert other.returned == 0
+
+
+async def test_the_answer_to_two_addresses_in_a_title_is_the_same() -> None:
+    one, a = await _search("Wedding of 192.0.2.77 and Co", "192.0.2.7")
+    two, b = await _search("Wedding of 192.0.2.77 and Co", "192.0.2.99")
+    assert a.replace("192.0.2.7", "X") == b.replace("192.0.2.99", "X")
+    assert one.returned == two.returned == 0
+
+
+HELD_NAME = "held-login-name"
+
+
+async def test_a_held_user_name_in_a_title_is_matched_as_hidden() -> None:
+    title = f"Movie night at {HELD_NAME} house"
+    with holding(HeldSecrets([HELD_NAME], user_names=[HELD_NAME])):
+        found, said = await _search(title, "movie night at")
+        hidden, _ = await _search(title, HELD_NAME)
+        part, _ = await _search(title, HELD_NAME[:8])
+    assert found.returned == 1
+    assert HELD_NAME not in said
+    assert hidden.returned == part.returned == 0
+
+
+async def test_a_name_the_operator_hides_is_matched_as_hidden() -> None:
+    offered = TAUTULLI.values
+    hiding = MaskPolicy(
+        {"tautulli": (DEFAULT_SHOWN - {ValueKind.DISPLAY_NAME}) & offered}, {"tautulli": offered}
+    )
+    title = "Example Viewer's Birthday"
+    # Each in a call of its own: a name declared by one call must not be what hides it in the next.
+    with shown.calling(hiding, "tautulli"):
+        hidden, _ = await _search(title, "example viewer")
+    with shown.calling(hiding, "tautulli"):
+        found, said = await _search(title, "birthday")
+    assert found.returned == 1
+    assert "Example Viewer" not in said
+    assert hidden.returned == 0
+    # Shown by default, the name is in the title and so is found.
+    visible, _ = await _search(title, "example viewer")
+    assert visible.returned == 1
+
+
+@pytest.mark.parametrize("title", [None, 5, ["x"], {"a": 1}])
+async def test_a_play_without_a_title_text_is_unread_not_a_no(title: object) -> None:
+    rows = [film(n, title="Other") for n in range(3)] + [{**film(9), "full_title": title}]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.left_out) == (0, 1)
+    said = " ".join(output.own_notes())
+    assert "not known" in said
+    assert "No play matched" not in said
+
+
+async def test_a_search_says_how_many_plays_it_read_not_only_the_total() -> None:
+    rows = [film(n, title=f"Plain {n}") for n in range(40)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "plain 3"}
+    )
+    assert isinstance(output, tt.History)
+    head = output.text().splitlines()[0]
+    assert head.startswith("tautulli main: 11 matches in the 40 plays read, of 40 in the history")
+    assert "NOT the number of matches" in (tt.History.model_fields["total"].description or "")
+
+
+async def test_the_total_is_the_number_of_rows_when_tautulli_gives_none_or_a_bad_one() -> None:
+    for count in (None, -4, "x"):
+        body = {"data": [film(1), film(2)]}
+        if count is not None:
+            body["recordsFiltered"] = count  # type: ignore[assignment]
+        output, _ = await call(
+            TAUTULLI, "tautulli_history", by_cmd({"get_history": envelope(body)})
+        )
+        assert isinstance(output, tt.History)
+        assert (output.total, output.returned, output.next_offset) == (2, 2, None)
+
+
+async def test_the_oldest_play_read_is_the_last_readable_one() -> None:
+    rows = [{**film(n, title="Other"), "date": 1765900800 + n * 1000} for n in (5, 4, 3)]
+    rows.append("junk")  # type: ignore[arg-type]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    assert output.oldest_scanned == tt._epoch(1765900800 + 3000 * 1)
+    assert output.scanned == 4
 
 
 @pytest.mark.parametrize("value", [-1, "x", 32503680001, True, 1.5])
