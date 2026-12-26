@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **One Save or Test marks every wrong field** of a form (#619). In Settings, General, a number not
+  written in digits no longer hides a wrong bind address or URL base, and a port out of range no
+  longer hides allowed hosts or origins that leave you out. In the instance form, a wrong address,
+  id, credential or value the page cannot read no longer hides another, and a taken id is marked at
+  the id field.
+
 **New:**
 - **Narrow `seerr_requests` by title or by person**
   ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
