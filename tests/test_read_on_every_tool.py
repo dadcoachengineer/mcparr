@@ -14,10 +14,13 @@ the test instead of looping. What it requires:
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -26,7 +29,7 @@ from deluge_server import Deluge
 from deluge_server import torrent as deluge_torrent
 from fake_transmission import FakeTransmission
 from fake_transmission import torrent as transmission_torrent
-from kind_harness import call
+from kind_harness import DictMemory, call
 from sabnzbd_fixtures import FakeSab, hist, recent, slot
 from test_answers_that_fit import specs
 from test_kind_docker import ALLOWED, LIST, summary
@@ -43,6 +46,9 @@ from test_kind_npm import CERTS, CREDENTIALS, HOSTS, LISTS, answers, host
 from test_kind_nzbget import entry as nzbget_entry
 from test_kind_nzbget import group as nzbget_group
 from test_kind_nzbget import run as nzbget_run
+from test_kind_openaudible import install as oa_install
+from test_kind_openaudible import record as oa_record
+from test_kind_openaudible import run as oa_run
 from test_kind_prowlarr import INDEXERS, STATUS
 from test_kind_radarr import HISTORY as RADARR_HISTORY
 from test_kind_radarr import MOVIE
@@ -50,6 +56,8 @@ from test_kind_radarr import QUEUE as RADARR_QUEUE
 from test_kind_sonarr import EPISODE
 from test_kind_sonarr import HISTORY as SONARR_HISTORY
 from test_kind_sonarr import QUEUE as SONARR_QUEUE
+from test_kind_tdarr_missing import CRUD, REPORTS, TABLES, TAGGED, FakeTdarr
+from test_kind_tdarr_missing import ok as tdarr_ok
 from test_kind_tracearr import API as TRACEARR_API
 from test_kind_tracearr import HISTORY as TRACEARR_HISTORY
 from test_kind_tracearr import VIOLATION, WATCHED
@@ -61,21 +69,28 @@ from test_read_on import (
     tautulli_answers,
     torrent,
 )
+from test_stack_timeline import timeline_run
 
 from mcparr.kinds.autobrr import AUTOBRR
+from mcparr.kinds.bazarr import BAZARR
+from mcparr.kinds.calibreweb import CALIBREWEB
 from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.docker import DOCKER
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.lidarr import LIDARR
+from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.npm import NPM
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
+from mcparr.kinds.readmeabook import READMEABOOK
 from mcparr.kinds.sabnzbd import SABNZBD
+from mcparr.kinds.seerr import SEERR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.tautulli import TAUTULLI
+from mcparr.kinds.tdarr import TDARR
 from mcparr.kinds.tracearr import TRACEARR
 from mcparr.kinds.transmission import TRANSMISSION
 from mcparr.tools.fit import read_on_note
@@ -117,7 +132,7 @@ class Case:
     keys: Callable[[ToolOutput], list[int]] | None = None
     # The argument that sets the size of a page, and what a call needs besides.
     size: str = "limit"
-    fixed: tuple[tuple[str, str], ...] = ()
+    fixed: tuple[tuple[str, Any], ...] = ()
 
 
 # --- the servarr apps ---------------------------------------------------------------------------
@@ -237,6 +252,14 @@ async def logs_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
     return output
 
 
+async def qbittorrent_log_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    from test_kind_qbittorrent_log import LOG, WARNING, Memory
+
+    memory = Memory([(WARNING, f"{token(n)} line") for n in range(count)])
+    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: memory}, arguments)
+    return output
+
+
 def npm_case(tool: str, route: str, row: Callable[[int], dict[str, Any]], rest: str) -> Case:
     async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
         rows = [row(n) for n in range(count)]
@@ -255,6 +278,7 @@ CASES += [
     _case("tautulli_history", r"Example Film (\d{4})", tautulli_run),
     _case("kuma_status", r"Monitor (\d{4})", kuma_run),
     _case("docker_containers", r"container-(\d{4})", containers_run),
+    _case("qbittorrent_log", r"Zq(\d{4})", qbittorrent_log_run),
     Case(
         "docker_logs",
         logs_run,
@@ -437,7 +461,429 @@ CASES += [
 ]
 
 
+# --- the lists of 0.6.2 (#586): the app's own start, or a page cut from what is read ------------
+
+
+def uuid_of(n: int) -> str:
+    return f"{n + 1:08x}-0000-4000-8000-000000000000"
+
+
+async def autobrr_filters_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [
+        {"id": n + 1, "name": token(n), "enabled": True, "priority": 0, "indexers": []}
+        for n in range(count)
+    ]
+    output, _ = await call(AUTOBRR, "autobrr_filters", {"/api/filters": rows}, arguments)
+    return output
+
+
+def bazarr_case(tool_name: str, route: str, row: Callable[[int], dict[str, Any]]) -> Case:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [row(n) for n in range(count)]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            start, length = int(request.url.params["start"]), int(request.url.params["length"])
+            assert length > 0  # 0 or less would answer every row
+            return httpx.Response(200, json={"data": rows[start : start + length], "total": count})
+
+        output, _ = await call(BAZARR, tool_name, {route: serve}, arguments)
+        return output
+
+    return Case(tool_name, run)
+
+
+LANGUAGE = {"name": "English", "code2": "en", "forced": False, "hi": False}
+CASES += [
+    _case("autobrr_filters", r"Zq(\d{4})", autobrr_filters_run),
+    bazarr_case(
+        "bazarr_wanted",
+        "/api/episodes/wanted",
+        lambda n: {
+            "seriesTitle": token(n),
+            "episode_number": "1x1",
+            "episodeTitle": "x",
+            "missing_subtitles": [LANGUAGE],
+            "sonarrEpisodeId": n + 1,
+        },
+    ),
+    bazarr_case(
+        "bazarr_history",
+        "/api/episodes/history",
+        lambda n: {
+            "id": n + 1,
+            "seriesTitle": token(n),
+            "episode_number": "1x1",
+            "episodeTitle": "x",
+            "timestamp": "an hour ago",
+            "description": "d",
+            "action": 1,
+            "language": LANGUAGE,
+        },
+    ),
+]
+
+
+def prowlarr_history_run(size_seen: list[int]) -> Run:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [
+            {
+                "id": n + 1,
+                "eventType": "indexerQuery",
+                "date": "2026-12-20T10:00:00Z",
+                "indexerId": 1,
+                "successful": True,
+                "data": {"query": token(n)},
+            }
+            for n in range(count)
+        ]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+            size_seen.append(size)
+            body = {"totalRecords": count, "records": rows[(page - 1) * size : page * size]}
+            return httpx.Response(200, json=body)
+
+        answered = {"/api/v1/history": serve, "/api/v1/indexer": [{"id": 1, "name": "Indexer"}]}
+        output, _ = await call(PROWLARR, "prowlarr_history", answered, arguments)
+        return output
+
+    return run
+
+
+PROWLARR_PAGES: list[int] = []
+CASES.append(_case("prowlarr_history", r"Zq(\d{4})", prowlarr_history_run(PROWLARR_PAGES)))
+
+CALIBRE_PAGE = 7  # books a page holds in the made-up Calibre-Web, which no `limit` below matches
+
+
+def book_feed(rows: list[str], offset: int, size: int = CALIBRE_PAGE) -> bytes:
+    more = offset + size < len(rows)
+    link = f'<link rel="next" href="/opds/new?offset={offset + size}"/>' if more else ""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom">'
+        f"<id>urn:uuid:2853dacf-ed79-42f5-8e8a-a7bb3d1ae6a2</id>{link}"
+        f"{''.join(rows[offset : offset + size])}</feed>"
+    ).encode()
+
+
+def book(n: int) -> str:
+    return (
+        f"<entry><title>{token(n)}</title><id>urn:uuid:0b6f1c2e-6a59-4c1d-9b0e-{n:012d}</id>"
+        "<updated>2026-12-10T08:00:00+00:00</updated></entry>"
+    )
+
+
+CALIBRE_ASKED: list[int] = []
+
+
+async def calibre_recent_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    rows = [book(n) for n in range(count)]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params.get("offset", "0"))
+        # Like Calibre-Web, which skips or repeats at any other place.
+        assert offset % CALIBRE_PAGE == 0, offset
+        CALIBRE_ASKED.append(offset)
+        return httpx.Response(200, content=book_feed(rows, offset))
+
+    answered = {"/opds/stats": {"books": count, "authors": 1, "categories": 1, "series": 1}}
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_recent", {**answered, "/opds/new": serve}, arguments
+    )
+    return output
+
+
+async def calibre_find_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    # Every match in one feed, with no paging, as ``feed_search`` answers.
+    body = book_feed([book(n) for n in range(count)], 0, size=max(count, 1))
+    answered = {"/opds/search": body}
+    output, _ = await call(CALIBREWEB, "calibreweb_find", answered, {"words": "Zq", **arguments})
+    return output
+
+
+INGEST_ROOT = Path(tempfile.mkdtemp(prefix="mcparr-ingest-"))
+
+
+async def calibre_ingest_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    folder = INGEST_ROOT / f"files-{count}"
+    if not folder.exists():
+        folder.mkdir()
+        for n in range(count):
+            path = folder / f"{token(n)}.epub"
+            path.write_bytes(b"x")
+            os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))  # the longest unchanged first
+    output, _ = await call(CALIBREWEB, "calibreweb_ingest", {}, arguments, files=[folder])
+    return output
+
+
+CASES += [
+    _case("calibreweb_recent", r"Zq(\d{4})", calibre_recent_run, count=20),
+    Case(
+        "calibreweb_find",
+        calibre_find_run,
+        pattern=r"Zq(\d{4})",
+        fixed=(("words", "Zq"),),
+    ),
+    _case("calibreweb_ingest", r"Zq(\d{4})", calibre_ingest_run),
+]
+
+
+async def nzbget_messages_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    # NZBGet answers the last 1000 entries of its screen log, whatever its length.
+    log = [
+        {"ID": n + 1, "Kind": "WARNING", "Time": 1_766_000_000 + n, "Text": token(n)}
+        for n in range(count)
+    ][-1000:]
+    output: ToolOutput = await nzbget_run("nzbget_messages", arguments, results={"log": log})
+    return output
+
+
+def openaudible_run(root: Path) -> Run:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        records = "".join(
+            oa_record(n, n, "AudibleGUI", "idle", "x", level="WARNING") for n in range(count)
+        )
+        folder = root / f"log-{count}"
+        folder.mkdir(exist_ok=True)
+        status_path, log_path = oa_install(folder, oa_header() + records)
+        output = await oa_run(status_path, log_path, **arguments)
+        return output
+
+    return run
+
+
+def oa_header() -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n'
+        '<!DOCTYPE log SYSTEM "logger.dtd">\n<log>\n'
+    )
+
+
+def oa_second(output: ToolOutput) -> list[int]:
+    """The rows of the made-up log by the second of their time, which counts them."""
+    found = output.model_dump(mode="json")["events"]
+    return [int(e["time"][14:16]) * 60 + int(e["time"][17:19]) for e in found]
+
+
+OPENAUDIBLE_ROOT = Path(tempfile.mkdtemp(prefix="mcparr-oa-"))
+CASES += [
+    _case(
+        "nzbget_messages",
+        r"Zq(\d{4})",
+        nzbget_messages_run,
+        long=1_200,
+        rest="not reached",
+        wanted=lambda count: list(range(max(0, count - 1_000), count)),
+    ),
+    _case(
+        "openaudible_status",
+        r"",
+        openaudible_run(OPENAUDIBLE_ROOT),
+        size="limit",
+        keys=oa_second,
+    ),
+]
+
+
+def maintainerr_case(tool_name: str, row: Callable[[int], dict[str, Any]], pattern: str) -> Case:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        output, _ = await call(
+            MAINTAINERR,
+            tool_name,
+            {"/api/collections/overlay-data": row_list(count, row)},
+            arguments,
+        )
+        return output
+
+    return _case(tool_name, pattern, run)
+
+
+def row_list(count: int, row: Callable[[int], dict[str, Any]]) -> list[dict[str, Any]]:
+    return [row(n) for n in range(count)]
+
+
+CASES += [
+    maintainerr_case(
+        "maintainerr_collections",
+        lambda n: {
+            "id": n + 1,
+            "title": token(n),
+            "type": "movie",
+            "libraryId": "1",
+            "isActive": True,
+            "arrAction": 0,
+            "deleteAfterDays": 7,
+            "media": [],
+        },
+        r"Zq(\d{4})",
+    ),
+]
+
+
+async def maintainerr_pending_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    collection = {
+        "id": 1,
+        "title": "Old",
+        "type": "movie",
+        "libraryId": "1",
+        "isActive": True,
+        "arrAction": 0,
+        "deleteAfterDays": 7,
+        "media": [
+            {"tmdbId": 1000 + n, "addDate": f"2026-01-{n // 24 + 1:02d}T{n % 24:02d}:00:00Z"}
+            for n in range(count)
+        ],
+    }
+    answered = {"/api/collections/overlay-data": [collection]}
+    output, _ = await call(MAINTAINERR, "maintainerr_pending", answered, arguments)
+    return output
+
+
+CASES.append(
+    _case(
+        "maintainerr_pending",
+        r'"tmdb_id": (\d{4})',
+        maintainerr_pending_run,
+        wanted=lambda count: list(range(1000, 1000 + count)),
+    )
+)
+
+
+def readmeabook_run(count: int, arguments: dict[str, Any]) -> Awaitable[ToolOutput]:
+    rows = [
+        {
+            "id": uuid_of(n),
+            "type": "audiobook",
+            "status": "pending",
+            "audiobook": {"title": token(n), "author": "Author"},
+            "createdAt": "2026-12-01T00:00:00Z",
+        }
+        for n in range(count)
+    ]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        take = int(params["take"])
+        start = 0
+        if "cursor" in params:
+            ids = [r["id"] for r in rows]
+            start = ids.index(params["cursor"]) + 1 if params["cursor"] in ids else len(rows)
+        page = rows[start : start + take]
+        more = start + take < len(rows)
+        counts = {"all": count, "active": count, "waiting": 0, "completed": 0, "failed": 0}
+        body = {
+            "success": True,
+            "requests": page,
+            "nextCursor": page[-1]["id"] if more else None,
+            "counts": {**counts, "cancelled": 0},
+        }
+        return httpx.Response(200, json=body)
+
+    async def go() -> ToolOutput:
+        output, _ = await call(
+            READMEABOOK, "readmeabook_requests", {"/api/requests": serve}, arguments
+        )
+        return output
+
+    return go()
+
+
+async def readmeabook_requests_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    return await readmeabook_run(count, arguments)
+
+
+CASES.append(_case("readmeabook_requests", r"Zq(\d{4})", readmeabook_requests_run, cursor=True))
+
+
+def seerr_run(tmdb: bool) -> Run:
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        rows = [
+            {
+                "id": 1000 + n,
+                "type": "movie",
+                "status": 2,
+                "media": {"tmdbId": 7 if n % 2 == 0 or not tmdb else 8},
+                "requestedBy": {"displayName": "Ann", "userType": 2},
+                "createdAt": "2026-12-01T00:00:00Z",
+            }
+            for n in range(count)
+        ]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            take, skip = int(request.url.params["take"]), int(request.url.params["skip"])
+            body = {
+                "pageInfo": {"results": count, "pageSize": take},
+                "results": rows[skip : skip + take],
+            }
+            return httpx.Response(200, json=body)
+
+        given = {**arguments, **({"tmdb_id": 7} if tmdb else {})}
+        output, _ = await call(SEERR, "seerr_requests", {"/api/v1/request": serve}, given)
+        return output
+
+    return run
+
+
+CASES += [
+    _case(
+        "seerr_requests",
+        r'"request_id": (\d{4})',
+        seerr_run(False),
+        wanted=lambda c: list(range(1000, 1000 + c)),
+    ),
+    Case(
+        "seerr_requests",
+        seerr_run(True),
+        pattern=r'"request_id": (\d{4})',
+        count=600,
+        fixed=(("tmdb_id", 7),),
+        wanted=lambda count: list(range(1000, 1000 + count, 2)),
+        reach=lambda count: count,
+    ),
+]
+
+TDARR_WORLDS: dict[int, tuple[Any, DictMemory]] = {}
+
+
+async def tdarr_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    if "offset" not in arguments:  # the first call of a walk: a table not judged yet
+        world = FakeTdarr()
+        for n in range(count):
+            world.file(
+                f"fp-{n:04d}",
+                1_766_000_000_000 - n,
+                tdarr_ok(5000 + n * 100, 1306.0),
+                streams=TAGGED,
+            )
+        TDARR_WORLDS[count] = (world, DictMemory())
+    world, memory = TDARR_WORLDS[count]
+    output, _ = await call(
+        TDARR,
+        "tdarr_missing_video",
+        {
+            CRUD: world.handle,
+            TABLES: world.handle,
+            REPORTS: world.handle,
+            **{
+                f"/api/v2/job-reports/{fp}-{n}": world.handle
+                for fp, jobs in world.jobs.items()
+                for n in range(len(jobs))
+            },
+        },
+        arguments,
+        memory=memory,
+    )
+    return output
+
+
+CASES.append(_case("tdarr_missing_video", r"fp-(\d{4})", tdarr_run))
+
+
 # --- the walk -----------------------------------------------------------------------------------
+
+
+CASES += [_case("stack_timeline", r"zq(\d{4})", timeline_run)]
 
 
 def numbers(case: Case, output: ToolOutput) -> list[int]:

@@ -32,6 +32,7 @@ from test_read_on_every_tool import CASES, PAGE, Case, expected, keys_in, paged,
 from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.npm import NPM
+from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.sabnzbd import SABNZBD
 from mcparr.kinds.sonarr import SONARR
 from mcparr.kinds.transmission import TRANSMISSION
@@ -50,7 +51,10 @@ SAYS_IT = frozenset(
         "sabnzbd_queue", "sabnzbd_history", "sabnzbd_warnings", "nzbget_queue", "nzbget_history",
         "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
+        "stack_timeline",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
+        "autobrr_filters", "bazarr_wanted", "prowlarr_history", "maintainerr_collections",
+        "maintainerr_pending", "calibreweb_find", "calibreweb_ingest",
     }
 )  # fmt: skip
 
@@ -62,6 +66,14 @@ SILENT: dict[str, str] = {
     "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
     "cut cannot be said in matches",
     "docker_logs": "a log has no total",
+    "bazarr_history": "its total is counted without the join its rows have, so they may differ",
+    "calibreweb_recent": "the feed gives no count: the total is known only at the last page",
+    "nzbget_messages": "no total once the log holds 1000 entries, where offset stops",
+    "openaudible_status": "it has no total: the events come from the end of a log",
+    "seerr_requests": "with tmdb_id, offset counts the requests read and the rows are the matches",
+    "tdarr_missing_video": "its suspects are those judged so far, which grow as calls go on",
+    "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
+    "leads on; the cut note adds no count of its own",
 }
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]
@@ -134,7 +146,7 @@ async def check(
 @pytest.mark.parametrize("case", [c for c in CASES if c.tool in SAYS_IT], ids=lambda c: c.tool)
 async def test_the_count_of_a_cut_is_what_follows_for_each_tool_that_says_it(case: Case) -> None:
     rows = len(expected(case, case.count))
-    await check(case.run, case.tool, case.count, {}, rows, case.pattern)
+    await check(case.run, case.tool, case.count, dict(case.fixed), rows, case.pattern)
 
 
 def test_every_tool_that_says_it_has_a_walk() -> None:
@@ -285,6 +297,32 @@ async def nzbget_queue_filtered_run(count: int, arguments: dict[str, Any]) -> To
     return output
 
 
+async def prowlarr_event_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+    """Every other event is a query; Prowlarr counts and pages the rows of the type asked for."""
+    rows = [
+        {
+            "id": n + 1,
+            "eventType": "indexerQuery" if n % 2 == 0 else "releaseGrabbed",
+            "date": "2026-12-20T10:00:00Z",
+            "indexerId": 1,
+            "successful": True,
+            "data": {"query": token(n)},
+        }
+        for n in range(count)
+    ]
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        wanted = request.url.params.get("eventType")
+        kept = [r for r in rows if wanted is None or r["eventType"] == "indexerQuery"]
+        page, size = int(request.url.params["page"]), int(request.url.params["pageSize"])
+        body = {"totalRecords": len(kept), "records": kept[(page - 1) * size : page * size]}
+        return httpx.Response(200, json=body)
+
+    answered = {"/api/v1/history": serve, "/api/v1/indexer": [{"id": 1, "name": "Indexer"}]}
+    output, _ = await call(PROWLARR, "prowlarr_history", answered, arguments)
+    return output
+
+
 @dataclass(frozen=True)
 class Filter:
     tool: str
@@ -326,6 +364,7 @@ FILTERS: list[Filter] = [
     Filter("deluge_torrents", deluge_run, {"category": "movies"}, 10),
     Filter("transmission_torrents", transmission_run, {"category": "movies"}, 10),
     Filter("npm_proxy_hosts", npm_hosts_run, {"search": "odd"}, 10),
+    Filter("prowlarr_history", prowlarr_event_run, {"event": "indexerQuery"}, 10),
 ]
 
 
