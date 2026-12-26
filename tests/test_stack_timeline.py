@@ -1306,6 +1306,20 @@ async def test_the_description_is_short_and_has_the_words_a_question_uses() -> N
         assert word in text
 
 
+async def test_it_says_that_a_removed_container_cannot_be_seen() -> None:
+    output, _ = await run()
+    assert tl.REMOVED_NOTE in output.text()
+    assert tl.REMOVED_NOTE in output.own_notes()
+    assert "not removed ones" in stack_timeline_tool(sources()).description
+    tier = StackTimeline.model_json_schema()["$defs"]["Group"]["properties"]["tier"]
+    assert "removed" not in tier["description"]
+
+
+async def test_nothing_is_said_of_removed_containers_where_docker_was_not_read() -> None:
+    output, _ = await run({"kind": "sonarr"})
+    assert tl.REMOVED_NOTE not in output.text()
+
+
 # --- privacy --------------------------------------------------------------------------------------
 
 

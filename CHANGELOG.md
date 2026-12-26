@@ -8,6 +8,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
   keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
   the note about unread containers says to ask again only where that can help (#618).
+- `stack_timeline` now says that it can't see a removed container: Docker lists only those that
+  exist (#623).
 
 ## 0.6.2
 

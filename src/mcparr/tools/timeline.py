@@ -116,6 +116,10 @@ _CHANGE_WORDS: Final[Mapping[str, str]] = {
     "version_changed": "version changed",
 }
 _CHANGE_ORDER: Final = tuple(_CHANGE_WORDS)
+REMOVED_NOTE: Final = (
+    "A container that was removed is not shown: Docker lists only the containers that exist, so "
+    "its removal can't be seen here."
+)
 APPROXIMATE_NOTE: Final = (
     "A time marked about comes from Docker's rounded text ('Up 3 hours'), not from the container's "
     "own start or stop time."
@@ -274,7 +278,7 @@ class Member(ToolItem):
 class Group(ToolItem):
     tier: Tier = Field(
         description="trouble (something failed or stopped), changed (recreated, restarted, "
-        "removed) or routine (ordinary successes, counted)"
+        "a file deleted) or routine (ordinary successes, counted)"
     )
     what: What
     kind: str
@@ -530,6 +534,8 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
+        if any(s.kind == "docker" and s.state != "not_read" for s in whole.sources.values()):
+            said.append(REMOVED_NOTE)
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -1769,12 +1775,13 @@ def stack_timeline_tool(
         title="What happened since",
         description=(
             "What happened since a time (default 24 hours): failed downloads and imports, "
-            "stopped or restarted containers, and ordinary successes as counts. Trouble comes "
-            "first, oldest first, since the first failure is the likelier cause; one group per "
-            "app and reason. Reads Docker and the history of Sonarr, Radarr, Lidarr and SABnzbd. "
-            "A changed or older version, new or gone warnings and an app that stopped answering "
-            "come from snapshots stack_health keeps (`app_changes`, `looks`). `sources` and "
-            "`not_asked` say what was not read. For how it is now, use stack_health."
+            "stopped or restarted containers (not removed ones), successes as counts. Trouble "
+            "comes first, oldest first, since the first failure is the likelier cause; one group "
+            "per app and reason. Reads Docker and the history of Sonarr, Radarr, Lidarr and "
+            "SABnzbd. A changed or older version, new or gone warnings and an app that stopped "
+            "answering come from snapshots stack_health keeps (`app_changes`, `looks`). "
+            "`sources` and `not_asked` say what was not read. For how it is now, use "
+            "stack_health."
         ),
         service="stack",
         input_model=TimelineInput,

@@ -336,6 +336,9 @@ and also the start of an id that only one container has
 answer shows a name other than the one Docker has, the pointer to `docker_container` gives the
 first 12 digits of the id, which say nothing of the name.
 
+A removed container can't be seen: `GET /containers/json?all=true` lists the containers that
+exist, and the answer says so (#623).
+
 ## A user name for a service account
 
 MCParr removes every credential value it holds from what it returns and logs, a user name
