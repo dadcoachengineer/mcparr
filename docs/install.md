@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.6.1`), its minor version (`0.6`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.6.2`), its minor version (`0.6`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.1 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.2 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
@@ -74,6 +74,11 @@ see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you 
 the other tokens are all still there. The activity table gains two columns, the token's id and its
 name at the call, with an index, keeping the schema version. 0.6.1 names the columns it uses, so it
 writes its rows with no token, and Activity shows none for them.
+
+Release 0.6.2 also keeps small snapshots of the apps (#537), in a new table that 0.6.1 ignores, and
+adds the setting `server.keep_snapshots`. It's on by default and then not written to `config.yaml`.
+Once you turn it off, the file has the line `keep_snapshots: false`, and 0.6.1 refuses a file with
+it. So before going back, turn the snapshots on again in Settings, General, or delete that line.
 
 How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
 a configuration that fails to reload cannot keep a revoked token alive. The server compares the

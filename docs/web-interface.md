@@ -215,7 +215,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   one line at the foot says "The form has changed since: save again." The browser's own checks are off on this form, so its
   bubble never stands in for a sentence of ours. A wrong id does not hide the other wrong fields.
   Settings, General marks each wrong field the same way, a text field as well as a number, and names
-  it as the page labels it. A credential that comes from an environment
+  it as the page labels it. Some checks run only after others pass, so another field can be marked
+  at the next Save. A credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
   sentence of a credential field never holds what was typed in it.
@@ -563,7 +564,8 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   itself is not named: the line names the storage tool that shows it;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
-- the instance's kind and name, as you set them.
+- the instance's kind and name, as you set them;
+- for an app that didn't answer in time, only that, with the time and the address code.
 
 A keyed code is an HMAC-SHA256 under a key derived from the installation's secret (the way person
 and download codes are made, with a label of its own). Reading the database file does not let anyone
@@ -575,10 +577,12 @@ file to check. At most one snapshot per app in 6 hours for 30 days is 120 rows e
 490 KB to the database file.
 
 Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
-hourly prune, and turning the setting off in Settings deletes all of them when you save. If you
+hourly prune, and turning the setting off in Settings deletes all of them when you save, their
+codes in the database file included. If another process is reading the database at that moment, the
+codes can stay in its write-ahead log until the next hourly prune. If you
 switch it off by editing `config.yaml`, they go at the next hourly prune, and none are taken after
 the change is read. An app's snapshot is a note of how it was at the time of a call, not a record
-between calls: a stack nobody asks `stack_health` about gets no snapshots, and `stack_timeline` then
+between calls: a stack nobody asks `stack_health` or `stack_timeline` about gets no snapshots, and `stack_timeline` then
 says which apps it could not compare.
 
 ### Access
