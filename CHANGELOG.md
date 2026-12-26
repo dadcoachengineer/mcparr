@@ -5,6 +5,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- An instance form that is refused marks each wrong field where it is, with its sentence under it,
+  and puts the focus on the first. A Docker instance has a "Check a log" box: it reads the last 500
+  lines of a container and shows only counts of what MCParr would hide, never a line or a value.
 - A page asked for past the end of a list now says so, and `docker_logs` says how many lines the
   log has.
 - The lists of recently added items and of collections, and the items of a collection, in Plex,

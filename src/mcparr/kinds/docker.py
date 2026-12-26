@@ -38,7 +38,7 @@ import math
 import re
 import struct
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -996,13 +996,20 @@ def _whole_words(decoded: str, next_byte: bytes) -> str:
     return decoded[:end]
 
 
-def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
+def _line(
+    stream: Stream | None,
+    raw: bytes,
+    *,
+    first: bool = False,
+    prepare: Callable[[str], str] | None = None,
+) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
     of each stream may go on from a line split before it, and a line cut at ``MAX_LINE_BYTES``
     ends where it was cut: the part of a held value at that edge is masked too, and with values
     held a word the cut is in is not shown, which a form the masker does not read (a Base64
     run, half a character) could still be. A first line that is also cut has both edges, which the
-    masker takes one at a time: with values held, it is not shown."""
+    masker takes one at a time: with values held, it is not shown. ``prepare``, given by the log
+    check, is the last step on the text before the masker gets it."""
     cut = len(raw) > MAX_LINE_BYTES
     held = cut and bool(held_values())
     decoded = _decoded(raw)
@@ -1011,6 +1018,8 @@ def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
     shown = rest if moment is not None else decoded
+    if prepare is not None:
+        shown = prepare(shown)
     if held and first:
         return LogLine(time=moment, stream=stream, text=redacted(KIND, "log.line", shown))
     edge: Edge | None = "start" if first else "end" if cut else None
@@ -1043,7 +1052,16 @@ class _Partial:
 
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
-    """The last ``count`` lines of a log answer, oldest first.
+    """The last ``count`` lines of a log answer, oldest first, each masked (:func:`_line`)."""
+    return [
+        _line(stream, raw, first=first) for stream, raw, first in raw_lines(content, tty, count)
+    ]
+
+
+def raw_lines(content: bytes, tty: bool, count: int) -> list[tuple[Stream | None, bytes, bool]]:
+    """The last ``count`` lines of a log answer as they were written, oldest first: the stream
+    (None with a TTY), the line's bytes with its time, and whether it is the first of its stream.
+    Nothing is masked here, and the work is bounded by the size of ``content``.
 
     Docker splits a line longer than its 16 KiB buffer (moby daemon/logger/copier.go) into partial
     messages, and writes each on its own, with the line's time and no ``\n``
@@ -1053,7 +1071,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     read of it."""
     if tty:
         raws, firsts = _pieces(content, count)
-        return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
+        return [(None, raw, f) for raw, f in zip(raws, firsts, strict=True)]
     kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
     split: dict[Stream, _Partial] = {}
     seen: set[Stream] = set()
@@ -1077,7 +1095,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
             lines[-1] = split[stream]
         kept.extend((stream, line, f) for line, f in zip(lines, flags, strict=True))
     return [
-        _line(stream, b"".join(line.parts) if isinstance(line, _Partial) else line, first=f)
+        (stream, b"".join(line.parts) if isinstance(line, _Partial) else line, f)
         for stream, line, f in kept
     ]
 
