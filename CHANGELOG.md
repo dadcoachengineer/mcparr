@@ -3,167 +3,88 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.6.2
 
-- `npm_proxy_hosts` matches `search` itself: `%` and `_` in it are plain characters now.
-- Every wrong field of an instance form is marked at once, a wrong id included, and the browser no
-  longer stops Save with its own bubble. Messages about options are plain ("must be a path that
-  starts with /"), and Settings, General marks each wrong field, named as on the page (#613).
+A token for each assistant, "what happened last night?" in one call, and lists of your whole
+library. MCParr is still read-only, with the same 32 apps and seven new tools.
 
-- An instance form that is refused marks each wrong field where it is, with its sentence under it,
-  and puts the focus on the first. A Docker instance has a "Check a log" box: it reads the last 500
-  lines of a container and shows only counts of what MCParr would hide, never a line or a value.
-- A page asked for past the end of a list now says so, and `docker_logs` says how many lines the
-  log has.
-- The lists of recently added items and of collections, and the items of a collection, in Plex,
-  Jellyfin and Emby take `offset` and can be read to their end.
-- New tools list a whole library with filters, a sort and the totals of the whole filter:
-  `radarr_movies`, `sonarr_series`, `lidarr_artists`, `jellyfin_library` and `emby_library`. They
-  answer what is in 4K, what takes the most space and what was added lately.
-- `jellyfin_library` and `emby_library` can say whether any user has played each item, and list
-  the items nobody has played. They say "nobody" only when every user was read, leave out a film a
-  user is part way through, and count other copies of a title over the whole server.
-- `jellyfin_library` and `emby_library` keep the ids they read for a minute (never a mark), say
-  when an item has no external id so that other copies are not known, and say whose view they give.
-- The Plex, Jellyfin and Emby lists refuse a page only when it contradicts the server's own total
-  (more rows than the total). A page past the end has no rows, the list's own total (Emby says 0
-  there, so MCParr asks for the first row) and no word of more to read.
-- `jellyfin_library` and `emby_library` leave an item out of `nobody` or `somebody` when not every
-  user could be read for it, and count those. The arr lists count entries that sent no statistics.
-- The recent lists say that items added at the same moment have no fixed order.
-- Lists and histories, `tautulli_history` among them, can be read to the end however long they
-  are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
-  tools). No answer names a next page that its tool then refuses: where a limit of `offset`
-  stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
-- `stack_timeline`: a container created inside the window and then restarted by Docker (or ended
-  badly) is one piece of trouble that says both ("created 01:02Z, then restarted by Docker 21
-  times"), not only a creation. What ended badly or restarts is inspected before what was only
-  created. A group says why it "may have begun before": the same seen in the hour before, older
-  entries not read, or Docker's restart count (`began_before_because`); a failure from more than
-  an hour before the window no longer marks it.
+**Upgrading from 0.6.1:**
 
-The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
-when each was last used. An expired token gets a clear answer. The tokens are read apart from
-`config.yaml`: a revoke is in force at the next request (changes from the command line, which the
-server also reads every 2 seconds), before the answer in the web interface, and for an open response
-at its next message, so within about 15 seconds when quiet. A damaged `tokens.json` leaves `default`
-alone in force and the server running. A named token is hidden by its `mcp_` prefix in text, also
-right after a percent escape, and a file name such as `mcp_settings_backup_2024_final.json` is
-left alone. A stop no longer waits for a locked database to record a last use.
+- Pull the image again and recreate the container: the tag `0.6` now means 0.6.2. Then reconnect
+  every client. One that keeps 0.6.1's description of the tools can say "Structured content does not
+  match the tool's output schema" until it reconnects, and doesn't know the new tools.
+- Upgrade each computer that runs `mcparr --stdio` by itself.
+- **Your token keeps working.** It's called `default` now, and the upgrade changes nothing about it.
+- **MCParr keeps small snapshots of your apps now,** for 30 days, so that it can say what has
+  changed. The switch is in Settings, General, and turning it off deletes them.
+- **Going back to 0.6.1:** `default` works, and 0.6.1 refuses the other tokens. If you turned the
+  snapshots off, turn them on again first, or take the line `keep_snapshots` out of `config.yaml`:
+  0.6.1 refuses a file that has it. [The upgrade guide](docs/install.md) has the details.
 
-`mcparr token make NAME`, `list`, `revoke NAME` and `rename OLD NEW` manage them. Plain
-`mcparr token` still prints one new token and replaces only the one named `default`. The web
-interface gets matching routes that refuse a stale page. The old route that replaced the one
-token is gone, so a page left open across the upgrade cannot replace `default` unwarned.
+**New:**
 
-Activity records which token a call came with and can filter by it. A renamed token keeps its
-history under the new name, and a revoked one shows as `name (revoked)`. The log export adds
-`token`, the name at the call. A token renamed and then revoked with no call between still
-shows under its last name (#607).
-
-The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
-password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
-
-- Turning the snapshots off deletes them for good: a call under way cannot write one after the
-  delete (the database refuses it in the same transaction), the freed space is overwritten, and
-  the write-ahead log is truncated, so no code is left in the bytes of the database files.
-- `stack_timeline` gives its own looks 4 seconds, not 8. An app that did not answer in them is noted
-  as not given and asked for again after an hour, so one hanging app costs one call, not every
-  call; it is never reported as having stopped answering. The notes count what was read at both
-  looks by field and name the apps down at both. A look dated after now is due and deleted. Reading
-  and keeping looks gets one second in all from the database. A cut at 20 says how many more, what
-  stopped answering comes first, and apps whose free space fell alike are "probably one disk".
-- `stack_timeline` reads the detail of up to 100 containers that started or ended in the window
-  (it was 10), eight at a time, in 3 seconds in all, so a container that Docker keeps restarting
-  is not lost among those restarted by an update. What was not read is the first note. A version
-  with a leading "v" is kept as the version without it (v2.19.2 and 2.19.2 are one), and the first
-  look at an app says so and that a comparison is possible from the next one on.
-- `stack_timeline` also reads the containers created in the window, so one killed and restarted
-  minutes after it was made is said to be. It reads all of an instance's container details with one
-  client (100 took 1.3 s with a client each, 0.23 s with one, on a local fake). A first look is one
-  with no look before it at all, and a version that was kept as a code by an unreleased build is
-  not a change.
-New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
-14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
-history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
-successes as counts. It says which apps it read, which in part and which not at all, and it does
-also compares versions, warnings and whether an app answered (see the next paragraph). A container
-that Docker keeps restarting is trouble, not a change.
-
-MCParr now keeps small snapshots of the apps, on by default, so `stack_timeline` can say that a
-version changed or went back, that warnings are new or gone, or that an app stopped answering. A
-call of `stack_health` or `stack_timeline` takes one of each app it probes, at most once in 6 hours
-for each, from the probe and the app's own warnings list `stack_health` already sends, and for
-Sonarr, Radarr and Lidarr one more request, their root folders. `stack_timeline` probes an app
-itself only when its last snapshot is 6 hours old or more, beside its other reads and in a time
-limit of its own, and says how many looks it took; with a younger snapshot, or with the setting
-off, it asks the apps for nothing more. A snapshot holds the time, whether the app answered, its
-version (a keyed code if it does not look like a version), how many warnings and errors it
-reported, one keyed code for each warning and, for those three, a keyed code of each root folder
-and its free bytes. No title, name, path or message. `stack_timeline` says "free space down by 1.2
-TB (to 3.4 TB)" where a place lost at least 50 GB and a tenth of its room; apps on one disk are one
-line. Snapshots stay 30 days, go when an
-instance is removed or renamed, and the ones of an instance whose address changes go too, since it
-may be another server. The setting is `server.keep_snapshots` (Settings, General): turning it off
-deletes every snapshot when you save. `stack_timeline` compares the nearest snapshot at or before the
-start of the window with the latest (the look it has just taken, where it took one), says both times, and names the apps it could not compare and
-why. It says nothing is different only for the apps it compared.
-
-More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
-autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
-collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook
-requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
-The category lists and the answers that were not seen as lists are cut to fit like the others.
-A Seerr request by a local account says why its person is empty.
-Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
-in its title or its authors as shown, ignoring case, accents and punctuation, and count only
-those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
-With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
-
-- New tool `qbittorrent_log`: qBittorrent's own log (a port it cannot open for torrents or for the
-  embedded tracker, a torrent in error, a failed login), warnings and critical messages by default.
-  It is qBittorrent's memory of its log and starts anew when qBittorrent restarts. It never shows
-  the name tried at a failed login. Everyday messages (qBittorrent's normal level: a torrent added,
-  removed or resumed, and the command line of an external program) are never read, so the log is not
-  complete; the command line is also hidden where it stands between backticks, as a second guard.
-  With its web port taken qBittorrent has no web interface, so this tool cannot reach it: the reason
-  (`WebUI: Unable to bind ... port`) stands in `docker_logs`, which the description and the error
-  say. `contains` searches every message read, not only the `limit` newest: up to 10,000 a call, to
-  the `limit`-th match, and `next_offset` is the place in the log where it stopped, so a page never
-  searches a message twice. The answer says how many it searched and why it stopped (the page was
-  full, or the 10,000 limit). The search gives way to other calls between messages: with a small
-  call beside a search of 10,000 messages, the event loop lagged 1.3 ms on average (24 ms at most
-  before, 3 ms after) and the search took 2.0 s in place of 1.4 s (#598).
+- **A token for each assistant** ([#464](https://github.com/dadcoachengineer/mcparr/issues/464)).
+  Settings, Access lists the tokens with their expiry and last use, and makes, renames and revokes
+  them. A revoked token is refused at the next request. Activity shows which token made a call.
+  "Connect an assistant" on Home adds a token beside the others; before, it replaced the only one.
+  On the command line there are `mcparr token make`, `list`, `rename` and `revoke`. `mcparr token`
+  alone still prints a new token and replaces only `default`.
+- **`stack_timeline` says what has happened since a time** ([#537](https://github.com/dadcoachengineer/mcparr/issues/537), [#612](https://github.com/dadcoachengineer/mcparr/issues/612)):
+  24 hours unless you ask for more, up to 14 days. It reads Docker, Sonarr, Radarr, Lidarr and
+  SABnzbd. Trouble comes first, then what was restarted or made anew, then ordinary successes as
+  counts. A container that keeps crashing is told from one that was restarted by hand, also after an
+  update that restarted everything. It says which apps it read and which not.
+- **It also says what has changed** in your apps: another version, new or gone warnings, an app that
+  stopped answering, and free space that fell by at least 50 GB and a tenth. For that,
+  `stack_health` and `stack_timeline` take a snapshot of each app, at most every 6 hours. It holds
+  no title, path or message, and a stack of 25 apps needs about 500 KB.
+- **List a whole library** ([#536](https://github.com/dadcoachengineer/mcparr/issues/536)), with
+  filters, a sort and totals: `radarr_movies`, `sonarr_series`, `lidarr_artists`,
+  `jellyfin_library` and `emby_library`. They answer what is in 4K, what takes the most space, and
+  what was added lately.
+- **What has nobody watched?** `jellyfin_library` and `emby_library` answer it over all users. They
+  say "nobody" only when every user could be read, and leave out a film somebody is part way
+  through.
+- **`qbittorrent_log`** reads qBittorrent's own warnings and errors, with a search
+  ([#481](https://github.com/dadcoachengineer/mcparr/issues/481), [#598](https://github.com/dadcoachengineer/mcparr/issues/598)). Everyday messages are never read,
+  and the name tried at a failed login is never shown.
+- **An album in Lidarr is found by its title,** in `stack_find` and `lidarr_item`
+  ([#538](https://github.com/dadcoachengineer/mcparr/issues/538)).
+- **"Did they watch it?"** `tautulli_history` can be narrowed by title and by person
+  ([#584](https://github.com/dadcoachengineer/mcparr/issues/584)).
+- **A log check for a Docker instance** ([#480](https://github.com/dadcoachengineer/mcparr/issues/480)):
+  it reads the last 500 lines of a container's log and shows how many values MCParr would hide in
+  it. Only counts leave the server.
+- **Forms mark every wrong field at once,** each with its own sentence
+  ([#558](https://github.com/dadcoachengineer/mcparr/issues/558), [#613](https://github.com/dadcoachengineer/mcparr/issues/613)).
 
 **Fixed:**
-- **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at
-  `user:Zq9xK3mV@192` showed the password
-  ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It is hidden now when it has
-  8 characters or more, no dot, a letter, and a digit or a mark. A shorter password, one of one
-  kind of character, or one with a dot, a colon or an `@` in it can still show, unless MCParr holds
-  it. The price: a label and a value written like a login are hidden as well, such as
-  `serial:S3Z9NB0K123456@bay1`, `commit:3f2a9bc1@main` or `Mode:1920x1080@60`. With a space after
-  the colon, or a dot in the value, they show.
 
-- `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
-  `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
-  "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
-  A code Tautulli does not list is an error, not an empty answer. A title text is matched by
-  MCParr on the plays it reads, and the answer says how far back that was.
-
-`stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
-whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
-answer says if it stopped early, so that "not found" is only said when everything was read.
-The list is read once at a time and kept in memory for a minute, and an answer that found nothing
-says how old the list is.
-
-- A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
-  counts, and only what `offset` can read where the app holds more than MCParr reads.
-- `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
-  Its internal `places` list is left out of the answer.
-- A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row
-  past the first 500: rows the app matched to nothing can't be reached.
-- `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
+- **`npm_proxy_hosts` matches `search` itself.** Before, it sent the text to Nginx Proxy Manager,
+  which also searches values that MCParr hides. An assistant could so find out a hidden address
+  piece by piece, by which hosts came back. This was found in our own review, and only a proxy host
+  whose domain name is itself an IP address was open to it.
+- **A password before a host with no dot is hidden too,** such as `user:Zq9xK3mV@nas`
+  ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It has to have 8 characters or
+  more, no dot, a letter, and a digit or a mark. A shorter or simpler one can still show, unless
+  MCParr holds it. The price: a label and a value written the same way are hidden as well, such as
+  `commit:3f2a9bc1@main`.
+- **Every list can be read to its end** ([#519](https://github.com/dadcoachengineer/mcparr/issues/519), [#586](https://github.com/dadcoachengineer/mcparr/issues/586), [#597](https://github.com/dadcoachengineer/mcparr/issues/597)).
+  The notes of 0.6.1 said that 21 lists could still be cut without a way to read on. There were
+  more: the test that counted them had overlooked seven tools. None is left. `offset` goes up to
+  1,000,000. Two smaller limits stay: Docker's last 2,000 lines, and the 20,000 messages that
+  qBittorrent keeps.
+- **A page past the end says so,** in every list
+  ([#599](https://github.com/dadcoachengineer/mcparr/issues/599), [#614](https://github.com/dadcoachengineer/mcparr/issues/614)). Before, the answer was empty without
+  a word.
+- **A cut list says how many rows follow,** where the app gives the number
+  ([#582](https://github.com/dadcoachengineer/mcparr/issues/582)).
+- **A Seerr request by a local account says why its `person` is empty.**
+- **Calibre-Web's search returns a book only if its title or authors match as shown.** One that
+  Calibre-Web finds only by its series or a tag is not returned.
+- **The notes of the queues promise less** ([#585](https://github.com/dadcoachengineer/mcparr/issues/585)):
+  a row that the app matched to nothing can't be reached with `series_id`, `movie_id` or
+  `artist_id`.
 
 ## 0.6.1
 

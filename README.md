@@ -37,10 +37,9 @@ puts the answers together.
 Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
 indexer down?
 
-**New in 0.6.0:** eight more apps (Tracearr, Transmission, Deluge, Jellyfin, Emby, SABnzbd, NZBGet
-and Lidarr), one code that follows a download from app to app, a Home page that says what needs
-attention, friendly names for instances, a list to choose the containers whose logs may be read, and
-a setting for whether names of people and devices are shown.
+**New in 0.6.2:** a token for each assistant, `stack_timeline` for what happened last night and what
+has changed since, lists of a whole library ("what has nobody watched?", "what takes the most
+space?"), qBittorrent's own log, and forms that mark every wrong field.
 
 ## Quickstart
 
