@@ -1,11 +1,11 @@
 """Small snapshots of the apps, so ``stack_timeline`` can say what changed (#537).
 
-A look at an app is taken only by a call of ``stack_health``, which makes the requests it needs
-anyway, and at most once in six hours for each instance. It holds a time, whether the app answered,
-its version (as it is if it has the form of a version, else a keyed code), how many warnings and
-errors it reported, and one keyed code for each warning. Never a title, a name, a path or a
-message of an app, and no free space or other number of the app's: no request that a call does
-not make anyway gives one.
+A look at an app is taken by a call of ``stack_health`` or ``stack_timeline``, at most once in six
+hours for each instance. It holds a time, whether the app answered, its version (as it is if it has
+the form of a version, else a keyed code), how many warnings and errors it reported, and one keyed
+code for each warning; for the arrs' root folders a keyed code of each path with its free bytes,
+and for Docker two keyed codes for each container, of its name and its id (#623). Never a title, a
+name, a path, an id or a message of an app.
 
 A code is an HMAC-SHA256 under a key derived from the installation's secret with a label of its own,
 as :mod:`mcparr.person_code` makes a person's code. Nobody who reads the database file can test a

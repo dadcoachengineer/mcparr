@@ -338,8 +338,14 @@ and also the start of an id that only one container has
 answer shows a name other than the one Docker has, the pointer to `docker_container` gives the
 first 12 digits of the id, which say nothing of the name.
 
-A removed container can't be seen: `GET /containers/json?all=true` lists the containers that
-exist, and the answer says so (#623).
+`GET /containers/json?all=true` lists only the containers that exist, so a removed one is found by
+comparing the lists of two snapshots (#623; [what a snapshot holds](web-interface.md)). When a
+snapshot of a Docker is due, that list is asked for once more, beside the probe and in a limit of 3
+seconds. While Compose replaces a container, one of the two is named after the first 12 digits of
+the old id and the name
+([`recreateContainer`](https://github.com/docker/compose/blob/v2.29.0/pkg/compose/convergence.go));
+both count as the name. A Swarm task or a `compose run` container has a new name each time, so
+each one that goes is a removal.
 
 ## A user name for a service account
 

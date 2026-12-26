@@ -22,7 +22,8 @@ processes can write to it at once. It holds:
 - ``export_lease``: which server process exports logs, until when (section 8);
 - ``export_cursor``: per log export destination and stream, the last record sent;
 - ``app_snapshot``: a small look at each app (time, answered, version, counts, keyed codes of its
-  warnings), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537);
+  warnings, root folders' paths and containers' names and ids, with the free bytes of each root
+  folder), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537, #623);
 - ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
   service shows, and the policy last logged (#333).
 
