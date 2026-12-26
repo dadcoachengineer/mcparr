@@ -555,7 +555,8 @@ def _change_line(change: AppChange) -> str:
     if change.before is not None and change.after is not None:
         words += f": {change.before} to {change.after}"
     elif change.count is not None:
-        words = f"{change.count} {words}"
+        noun = counted(change.count, "warning")
+        words = f"{noun} new" if change.what == "warnings_new" else f"{noun} gone"
     return (
         f"Between looks  {change.kind} {change.instance}: {words} (looks at "
         f"{_short(change.earlier)}, {change.earlier_minutes_before_since} min before the "

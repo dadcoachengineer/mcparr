@@ -469,8 +469,8 @@ async def test_new_and_gone_warnings_are_counted_never_worded(db: Database) -> N
     assert by["warnings_new"].count == 2
     assert by["warnings_cleared"].count == 1
     text = said(output)
-    assert "2 new warnings" in text
-    assert "1 warnings gone" in text
+    assert "2 warnings new" in text
+    assert "1 warning gone" in text
     assert "sc-" not in text
     assert "sc-" not in str(output.model_dump())
 

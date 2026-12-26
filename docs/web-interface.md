@@ -533,6 +533,8 @@ and download codes are made, with a label of its own). Reading the database file
 test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
 match, so every warning looks new once. No title, name, path or message of an app, and no free disk
 space, channel count or other number of an app, is kept, and a test reads the database file to check.
+At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with 25 apps and two
+warnings each, 3,000 rows added about 320 KB to the database file.
 
 Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
 hourly prune, and turning the setting off in Settings deletes all of them when you save. If you
