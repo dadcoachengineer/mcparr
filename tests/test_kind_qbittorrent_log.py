@@ -387,7 +387,7 @@ async def test_the_matches_are_paged_by_limit_and_a_place_in_the_log_with_no_gap
         searched += page.searched or 0
         if page.next_offset is None:
             break
-        assert page.next_offset == offset + page.searched
+        assert page.next_offset == offset + (page.searched or 0)
         offset = page.next_offset
     assert ids == list(range(0, 300, 3))
     assert searched == 300  # no message is masked twice for one search
@@ -430,11 +430,11 @@ async def test_the_search_is_bound_and_says_so_and_the_next_page_goes_on(
     assert "the most one call searches" in note
     assert "Only the newest" not in note
     found: list[list[int]] = [[m.id for m in output.lines]]
-    offset = output.next_offset
-    while offset is not None:
-        onwards, _ = await read(rows, {"contains": "needle", "offset": offset})
+    following: int | None = output.next_offset
+    while following is not None:
+        onwards, _ = await read(rows, {"contains": "needle", "offset": following})
         found.append([m.id for m in onwards.lines])
-        offset = onwards.next_offset
+        following = onwards.next_offset
     assert found == [[80], [], [3]]
     plain, _ = await read(rows)
     assert plain.search_stopped is None
@@ -1201,7 +1201,7 @@ def test_a_long_search_gives_way_to_others_between_messages(
     """After SEARCH_WORK of work the thread sleeps for SEARCH_REST, so the event loop and other
     calls are not kept waiting for the interpreter (measured in the source's comment)."""
     slept: list[float] = []
-    monkeypatch.setattr(qb.time, "sleep", slept.append)
+    monkeypatch.setattr("time.sleep", slept.append)
     monkeypatch.setattr(qb, "SEARCH_WORK", 0.0)
     rows = [
         {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(20)
