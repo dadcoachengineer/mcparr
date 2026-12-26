@@ -869,7 +869,7 @@ textarea {
   color: var(--muted);
   font-size: 13px;
 }
-.records-body p {
+.form .records-body p.field-error {
   margin: 4px 0 0;
 }
 @media (width <= 768px) {
