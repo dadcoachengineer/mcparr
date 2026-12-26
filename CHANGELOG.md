@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**New:**
+
+- `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
+  lines ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). As `contains`, it is a
+  plain text in any letter case, compared with each line as it is shown, and `lines_excluded` says
+  how many lines were left out.
+
 **Fixed:**
 
 - A search that matches nothing says so, and no longer reads like an empty app

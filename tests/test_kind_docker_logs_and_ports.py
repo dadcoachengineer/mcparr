@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 import pytest
-from kind_harness import call
+from kind_harness import call, tool
 from pydantic import ValidationError
 from test_kind_docker import ALLOWED, LIST, LOGS, frame, inspection, summary
 
@@ -22,7 +22,7 @@ from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER, REQUESTS, LogsInput
 from mcparr.safety import markers
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.tools.fit import fit
+from mcparr.tools.fit import fit, read_on_note
 from mcparr.tools.registry import BadArguments
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
@@ -757,3 +757,197 @@ async def test_at_the_most_lines_of_the_longest_text_the_answer_fits_a_client() 
     assert fitted.structured["truncated"] is True
     assert 0 < fitted.count < dk.MAX_LINES
     assert _answer_size(fitted.output, fitted.structured, fitted.note) <= MAX_RESULT_BYTES
+
+
+# --- exclude --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unwanted", "left"),
+    [
+        ("sync", 2),
+        ("SYNC STARTED", 1),
+        ("<gettorrents>", 1),
+        ("& rising", 1),
+        ("[REDACTED]", 1),
+        ("[redacted-ip]", 1),
+        ("nothing like it", 0),
+        (".*", 0),
+        ("^\\[Info", 0),
+        ("(Sync|Fetch)", 0),
+    ],
+)
+async def test_exclude_leaves_out_a_plain_text_in_any_case_over_the_text_as_shown(
+    unwanted: str, left: int
+) -> None:
+    with holding(HeldSecrets([SECRET])):
+        every = shown(await found({}))
+        output = await found({"exclude": unwanted})
+    needle = unwanted.casefold()
+    expected = [
+        t
+        for t in every
+        if needle
+        not in t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").casefold()
+    ]
+    assert shown(output) == expected
+    assert (output.lines_excluded, len(expected)) == (left, 6 - left)
+    assert output.lines_searched is None  # that is contains' own count
+    assert output.blank_lines_left_out == 1
+    said = "line that holds" if left == 1 else "lines that hold"
+    assert f"{left} {said} the `exclude` text left out" in output.text()
+    assert output.text().splitlines()[0] == f"docker main: {6 - left} lines of web"
+
+
+async def test_without_exclude_the_answer_says_nothing_of_it() -> None:
+    output = await found({"contains": "sync"})
+    assert "lines_excluded" not in output.model_dump()
+    assert "exclude" not in output.text()
+
+
+async def test_exclude_beside_contains_counts_the_matches_it_left_out() -> None:
+    output = await found({"contains": "sync", "exclude": "finished"})
+    assert shown(output) == ["[Info] Sync started"]
+    assert (output.lines_excluded, output.lines_searched) == (1, 6)
+    assert output.text().splitlines()[0] == "docker main: 1 matching lines of web, of 6 searched"
+    nothing = await found({"contains": "sync", "exclude": "sync"})
+    assert (nothing.lines, nothing.lines_excluded) == ([], 2)
+
+
+async def test_exclude_changes_no_request() -> None:
+    texts = [f"line {i}" if i % 2 else "" for i in range(400)]
+    with_it, engine_a = await logs(texts, {"lines": 100, "exclude": "line 3"})
+    without, engine_b = await logs(texts, {"lines": 100})
+    assert engine_a.queries == engine_b.queries
+    assert len(with_it.lines) + (with_it.lines_excluded or 0) == len(without.lines)
+
+
+async def test_a_marker_s_number_and_the_cut_notice_are_not_left_out_by() -> None:
+    long = "x" * 600
+    output = await found({"exclude": "truncated"}, [long, "a truncated line"])
+    assert output.lines_excluded == 1
+    texts = ["from 192.0.2.50", "from 198.51.100.7", "plain"]
+    with markers.numbering(markers.Table()):
+        output, _ = await logs(texts, {"exclude": "[redacted-ip]"})
+        assert (shown(output), output.lines_excluded) == (["plain"], 2)
+        for needle in ("~", "[redacted-ip~", "-1]"):
+            none, _ = await logs(texts, {"exclude": needle})
+            assert none.lines_excluded == 0
+
+
+ARGUMENTS_WITH_EXCLUDE: list[dict[str, Any]] = [
+    {"lines": 100},
+    {"lines": 100, "contains": "user"},
+    {"lines": 100, "contains": "o"},
+    {"lines": 1, "offset": 1},
+    {"lines": 2, "offset": 1, "contains": "logged"},
+    {"lines": 100, "since": "2026-12-24T06:01:00Z"},
+    {"lines": 2, "offset": 1, "since": "2026-12-24T06:01:00Z", "contains": "e"},
+]
+
+
+@pytest.mark.parametrize("beside", ARGUMENTS_WITH_EXCLUDE)
+@pytest.mark.parametrize(("value", "marker", "held"), HIDDEN)
+async def test_nothing_of_a_hidden_value_can_be_found_out_by_what_exclude_leaves_out(
+    value: str, marker: str, held: HeldSecrets | None, beside: dict[str, Any]
+) -> None:
+    """The answer, its count of lines left out included, is that of a log that only ever held the
+    marker: whatever is asked, the hidden value plays no part in it."""
+    hidden = world(value, held)
+    plain = world(marker, None)
+    tried = [value, value.lower(), value.upper(), *pieces(value)]
+    for needle in [*tried, marker, marker.lower()]:
+        a = await hidden({**beside, "exclude": needle})
+        b = await plain({**beside, "exclude": needle})
+        assert a.model_dump() == b.model_dump(), needle
+        assert a.text() == b.text(), needle
+
+
+async def test_reading_on_with_exclude_skips_no_line_and_repeats_none() -> None:
+    texts = [
+        "" if i % 7 == 0 else f"progress {i}" if 20 <= i < 60 or i % 3 == 0 else f"kept {i:03d}"
+        for i in range(120)
+    ]
+    seen: list[str] = []
+    excluded = 0
+    offset: int | None = 0
+    empty_pages = 0
+    for _ in range(len(texts)):
+        if offset is None:
+            break
+        output, _ = await logs(texts, {"lines": 10, "offset": offset, "exclude": "PROGRESS"})
+        seen = [*shown(output), *seen]
+        excluded += output.lines_excluded or 0
+        empty_pages += not output.lines
+        offset = output.next_offset
+    assert offset is None
+    assert seen == [t for t in texts if t.startswith("kept")]
+    assert excluded == sum(t.startswith("progress") for t in texts)
+    assert empty_pages  # a page where every line was left out still leads on
+
+
+@pytest.mark.parametrize("contains", [None, "kept"])
+async def test_a_page_cut_for_size_with_exclude_is_read_on_from_the_right_line(
+    contains: str | None,
+) -> None:
+    texts = [f"progress {i}" if i % 3 else f"kept {i:03d}" for i in range(90)]
+    asked: dict[str, Any] = {"lines": 30, "exclude": "progress"}
+    if contains:
+        asked["contains"] = contains
+    seen: list[str] = []
+    offset: int | None = 0
+    for _ in range(len(texts)):
+        if offset is None:
+            break
+        arguments = {**asked, "offset": offset}
+        output, _ = await logs(texts, arguments)
+        spec = tool(DOCKER, "docker_logs")
+        fitted = fit(
+            output,
+            spec.input_model.model_validate({"container": "web", **arguments}),
+            lambda out, structured, note: len(structured["lines"]) * 100,
+            300,
+        )
+        if fitted is not None and len(output.lines) > 3:
+            assert isinstance(fitted.output, dk.Logs)
+            output = fitted.output
+        seen = [*shown(output), *seen]
+        offset = output.next_offset
+    assert offset is None
+    assert seen == [t for t in texts if t.startswith("kept")]
+
+
+async def test_exclude_says_how_far_back_it_looked_and_what_the_next_page_may_hold() -> None:
+    texts = [f"progress {i}" for i in range(300)]
+    output, _ = await logs(texts, {"lines": 50, "exclude": "progress"})
+    assert output.reach_limited
+    assert "looked back to" in output.text()
+    assert output.lines_excluded == 50
+    assert output.next_offset == 50
+    asked = tool(DOCKER, "docker_logs").input_model.model_validate(
+        {"container": "web", "lines": 50, "exclude": "progress"}
+    )
+    assert read_on_note(output, asked) == (
+        "Ask with offset=50 to read on; the next page may show no line."
+    )
+
+
+def test_exclude_is_free_text_of_a_bounded_length() -> None:
+    schema = dk.LogsInput.model_json_schema()["properties"]["exclude"]
+    assert schema["x-mcparr-free-text"] is True
+    assert schema["anyOf"][0] == {"maxLength": 100, "minLength": 1, "type": "string"}
+    for bad in ("", "x" * 101, ["a"]):
+        with pytest.raises(ValidationError):
+            dk.LogsInput.model_validate({"container": "web", "exclude": bad})
+
+
+async def test_with_since_and_older_lines_cut_an_exclude_page_still_says_it_may_show_none() -> None:
+    arguments = {"lines": 10, "exclude": "progress", "since": "2026-12-24T06:00:00Z"}
+    output, _ = await logs([f"progress {i}" for i in range(40)], arguments)
+    assert (output.older_lines_cut, output.lines, output.next_offset) == (30, [], 10)
+    asked = tool(DOCKER, "docker_logs").input_model.model_validate(
+        {"container": "web", **arguments}
+    )
+    assert read_on_note(output, asked) == (
+        "Ask with offset=10 to read on; the next page may show no line."
+    )

@@ -737,7 +737,7 @@ def since_seconds(value: str, now: datetime) -> int:
 
 
 class LogsInput(InstanceInput):
-    narrows = ("contains",)
+    narrows = ("contains", "exclude")
     pages_by = "offset"
     container: str = Field(
         pattern=NAME_PATTERN,
@@ -776,6 +776,16 @@ class LogsInput(InstanceInput):
         "text, in any letter case. A plain text, no pattern. A value that is hidden can't be "
         "found by it: [REDACTED] can. lines_searched says how many lines were searched",
     )
+    exclude: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+        json_schema_extra={FREE_TEXT: True},
+        description="Leaves out the lines of those read whose text, as it is shown here, holds "
+        "this text, in any letter case, such as a progress line's words. A plain text, no "
+        "pattern, compared as contains is. lines_excluded says how many were left out. It does "
+        "not read further back for more: raise lines, or read on with next_offset",
+    )
 
 
 class LogLine(ToolItem):
@@ -808,7 +818,8 @@ class Logs(ToolOutput):
     )
     blank_lines_left_out: int = Field(
         description="Blank lines (nothing but spaces, or nothing that shows) among the lines "
-        "read, back to the oldest one returned or searched, which are not returned"
+        "read, back to the oldest one returned or looked at by contains or exclude, which are not "
+        "returned"
     )
     lines_read: int = Field(description="How many lines Docker's last answer held, blank included")
     count_reached: bool = Field(
@@ -826,6 +837,13 @@ class Logs(ToolOutput):
         description="With contains, how many lines were searched: the lines read, blank ones "
         "not counted. Null without it"
     )
+    lines_excluded: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With exclude, how many lines this call left out because they hold that "
+        "text, of the lines read (with contains, of those that hold its text). After a page cut "
+        "to fit, the next page reads the older of them again. Absent without exclude",
+    )
     older_lines_cut: int = Field(
         description="Lines that were read, not blank, and older than the newest `lines`: with "
         "since, Docker is asked for up to "
@@ -833,11 +851,12 @@ class Logs(ToolOutput):
         "not searched"
     )
     looked_back_to: str | None = Field(
-        description="The time of the oldest line returned, or searched with contains"
+        description="The time of the oldest line returned, or looked at by contains or exclude"
     )
     reach_limited: bool = Field(
-        description="True if since or contains was asked for, and older lines were not read or "
-        "were cut: the answer does not reach back to the time asked for, or does not search it"
+        description="True if since, contains or exclude was asked for, and older lines were not "
+        "read or were cut: the answer does not reach back to the time asked for, or does not "
+        "look at them"
     )
 
     lines_held: int | None = Field(
@@ -856,11 +875,11 @@ class Logs(ToolOutput):
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="Internal, and never in an answer: with contains, how far from the newest "
-        "line read (0) each line returned stood, so that a cut leads on from the right one",
+        description="Internal, and never in an answer: with contains or exclude, how far from the "
+        "newest line read (0) each line returned stood, so that a cut leads on from the right one",
     )
     # Dropped from the answer last, so the size check still counts it: it is a few numbers a line
-    # and only with ``contains``, so the cut may be a line short, never too long.
+    # and only with ``contains`` or ``exclude``, so the cut may be a line short, never too long.
     hidden_fields = ("places",)
 
     def first(self, count: int) -> Self:
@@ -879,12 +898,16 @@ class Logs(ToolOutput):
             }
         )
 
+    def _filtered(self) -> bool:
+        """Whether ``contains`` or ``exclude`` chose among the lines read."""
+        return self.lines_searched is not None or self.lines_excluded is not None
+
     def read_on_unsure(self) -> bool:
         # Docker gave the lines asked for and no more is known: the log may end right there. With
-        # contains, older lines may exist and hold no match.
+        # contains or exclude, older lines may exist and none of them be returned.
         if self.next_offset is None:
             return False
-        return self.older_lines_cut == 0 or self.lines_searched is not None
+        return self.older_lines_cut == 0 or self._filtered()
 
     def past_end_note(self, arguments: ToolInput) -> str | None:
         if self.lines_held is None:
@@ -906,6 +929,8 @@ class Logs(ToolOutput):
     def unsure_words(self) -> str:
         if self.lines_searched is not None:
             return "the next page may hold no match"
+        if self.lines_excluded is not None:
+            return "the next page may show no line"
         # Said so that an empty page is read for what it is: the end, not a fault. It is not
         # said to be likely, since Docker's answer does not say. With ``since``, the end of the
         # part since that time, which is not the log's.
@@ -914,7 +939,7 @@ class Logs(ToolOutput):
         return "an empty page means the log ended"
 
     def text(self) -> str:
-        if self.lines_searched is None and self.since is None:
+        if not self._filtered() and self.since is None:
             head = f"{KIND} {self.instance}: the last {len(self.lines)} lines of {self.container}"
         else:
             what = "matching " if self.lines_searched is not None else ""
@@ -925,7 +950,7 @@ class Logs(ToolOutput):
                 head += f", after the newest {self.offset}"
             if self.since:
                 head += f", since {self.since}"
-        if self.offset and self.lines_searched is None and self.since is None:
+        if self.offset and not self._filtered() and self.since is None:
             head += f", after the newest {self.offset}"
         if self.truncated:
             head += " (older lines not shown)"
@@ -937,6 +962,9 @@ class Logs(ToolOutput):
         notes = []
         if self.blank_lines_left_out:
             notes.append(f"{self.blank_lines_left_out} blank lines left out")
+        if self.lines_excluded is not None:
+            held = "line that holds" if self.lines_excluded == 1 else "lines that hold"
+            notes.append(f"{self.lines_excluded} {held} the `exclude` text left out")
         if not self.count_reached and (self.blank_lines_left_out or self.since):
             notes.append(
                 "fewer lines than asked for: "
@@ -949,8 +977,8 @@ class Logs(ToolOutput):
         return [*said, *([f"({'; '.join(notes)})"] if notes else [])]
 
     def _reach(self) -> str:
-        """How far back the answer looked, for a call with since or contains that did not read
-        or search all the way."""
+        """How far back the answer looked, for a call with since, contains or exclude that did
+        not read or look all the way."""
         back = self.looked_back_to or ""
         said = (
             f"looked back to {back[:10]} {back[11:16]} only" if back else "looked back no further"
@@ -1185,8 +1213,10 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
     """The last ``lines`` lines of a container's log that are not blank. Docker's ``tail`` counts
     blank lines, so when the answer to ``tail=lines`` holds some and Docker gave every line asked
     for, one more request asks for as many as the share of blank lines says, within
-    :data:`TAIL_LIMIT`: never a third. What is searched for (``contains``) changes nothing that is
-    asked, and is looked for in the lines as they are shown, masked and cut."""
+    :data:`TAIL_LIMIT`: never a third. What is searched for (``contains``) or left out
+    (``exclude``) changes nothing that is asked, and is looked for in the lines as they are shown,
+    masked and cut: which lines come back, and the count of those left out, follow from the shown
+    texts alone, so neither can tell what a hidden value is."""
     instance = choose_instance(context, KIND, arguments.instance)
     options = context.options(instance)
     if not isinstance(options, Options) or arguments.container not in options.log_containers:
@@ -1248,6 +1278,8 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
     read = len(shown_lines)
     looked_back = shown_lines[0].time if shown_lines else None
     searching = arguments.contains is not None
+    filtering = searching or arguments.exclude is not None
+    excluded: int | None = None
     # Each line's place among the lines read, from the newest (0): where a cut reads on from.
     ranks = list(range(len(shown_lines) - 1, -1, -1))
     if arguments.contains is not None:
@@ -1256,6 +1288,15 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             (r, ln) for r, ln in zip(ranks, shown_lines, strict=True) if needle in _searchable(ln)
         ]
         ranks, shown_lines = [r for r, _ in matching], [ln for _, ln in matching]
+    if arguments.exclude is not None:
+        unwanted = arguments.exclude.casefold()
+        others = [
+            (r, ln)
+            for r, ln in zip(ranks, shown_lines, strict=True)
+            if unwanted not in _searchable(ln)
+        ]
+        excluded = len(shown_lines) - len(others)
+        ranks, shown_lines = [r for r, _ in others], [ln for _, ln in others]
     unread = messages >= asked
     # Older lines that Docker can be asked for: some are in the answer before the window, or the
     # answer ran out at what was asked for, which is under what may be.
@@ -1268,7 +1309,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         offset=arguments.offset,
         lines_wanted=wanted,
         next_offset=arguments.offset + read if more else None,
-        places=ranks if searching else None,
+        places=ranks if filtering else None,
         lines_held=skipped if read == 0 and arguments.offset > 0 else None,
         blank_lines_read=sum(_blank(line) for line in parsed)
         if read == 0 and arguments.offset > 0
@@ -1282,9 +1323,10 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         lines_searched=read if searching else None,
+        lines_excluded=excluded,
         older_lines_cut=older_cut,
         looked_back_to=looked_back,
-        reach_limited=(since is not None or searching) and (unread or older_cut > 0),
+        reach_limited=(since is not None or filtering) and (unread or older_cut > 0),
     )
     return result
 
@@ -1321,7 +1363,8 @@ TOOLS: Final = (
         description="The last lines of a container's log, with times and streams, redacted. "
         "Blank lines are left out and counted, and older lines take their place. since (a "
         "duration or a time) keeps lines from then on; contains searches the lines read, as "
-        "they are shown, so a hidden value can't be found. Only for a container its "
+        "they are shown, so a hidden value can't be found, and exclude leaves out the lines that "
+        "hold a text, compared the same way, and counts them. Only for a container its "
         "administrator listed in the instance's log_containers.",
         service=KIND,
         input_model=LogsInput,

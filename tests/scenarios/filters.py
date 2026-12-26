@@ -289,6 +289,7 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("autobrr_filters", "id"): "the made-up autobrr has no route for one filter",
     ("autobrr_releases", "push_status"): _ONE_VALUE,
     ("docker_logs", "contains"): _TEXT,
+    ("docker_logs", "exclude"): _TEXT,
     ("docker_logs", "lines"): _TEXT,
     ("docker_logs", "since"): _TEXT,
     ("qbittorrent_log", "contains"): _TEXT,
