@@ -1145,9 +1145,6 @@ def _add_activity_transport(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS activity_reason ON activity (reason)")
     conn.execute("CREATE INDEX IF NOT EXISTS activity_token ON activity (token_id)")
-    # token_name was made without its time by the first build of #607.
-    if "time" not in {row[1] for row in conn.execute("PRAGMA table_info(token_name)")}:
-        conn.execute("ALTER TABLE token_name ADD COLUMN time REAL NOT NULL DEFAULT 0")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:

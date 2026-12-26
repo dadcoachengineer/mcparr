@@ -27,8 +27,9 @@ from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.logexport.format import activity_entry, record
 from mcparr.tokens import (
+    Renamed,
     current_tokens,
-    keep_renamed_names,
+    keep_renamed_name,
     make_token,
     rename_token,
     revoke_token,
@@ -145,7 +146,7 @@ async def test_a_token_renamed_and_revoked_with_no_call_between_stands_under_its
     make_token(tmp_path, "laptop")
     old = current_tokens(tmp_path).tokens[0].id
     site.db.add_activity(call(token_id=old, token_name="laptop"))
-    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "work-desktop"))
+    keep_renamed_name(tmp_path, rename_token(tmp_path, "laptop", "work-desktop"))
     revoke_token(tmp_path, "work-desktop")
     make_token(tmp_path, "work-desktop")
     new = current_tokens(tmp_path).tokens[0].id
@@ -162,7 +163,7 @@ def test_a_rename_with_the_server_off_is_kept_for_a_later_revoke(tmp_path: Path)
     db = Database(tmp_path / "mcparr.db")
     old = current_tokens(tmp_path).tokens[0].id
     db.add_activity(call(token_id=old, token_name="laptop"))
-    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
+    keep_renamed_name(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     revoke_token(tmp_path, "phone")
     assert db.token_names() == {old: "phone"}
 
@@ -170,7 +171,7 @@ def test_a_rename_with_the_server_off_is_kept_for_a_later_revoke(tmp_path: Path)
 def test_a_rename_makes_no_database_where_there_is_none(tmp_path: Path) -> None:
     open_credential_file(tmp_path, create=True)
     make_token(tmp_path, "laptop")
-    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
+    keep_renamed_name(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     assert not (tmp_path / "mcparr.db").exists()
 
 
@@ -180,7 +181,7 @@ def test_a_database_that_cannot_be_written_never_stops_a_rename_or_a_revoke(
     open_credential_file(tmp_path, create=True)
     make_token(tmp_path, "laptop")
     (tmp_path / "mcparr.db").write_text("this is not a database")
-    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
+    keep_renamed_name(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     revoke_token(tmp_path, "phone")
     assert current_tokens(tmp_path).tokens == ()
     assert "phone" not in caplog.text
@@ -209,17 +210,6 @@ def test_the_newer_of_a_rename_and_a_call_gives_the_last_name(tmp_path: Path) ->
     assert db.token_names() == {"aaaaaaaa": "d"}
 
 
-def test_a_database_of_the_first_build_gains_the_time_of_a_name(tmp_path: Path) -> None:
-    path = tmp_path / "mcparr.db"
-    Database(path)
-    with sqlite3.connect(path) as conn:
-        conn.execute("DROP TABLE token_name")
-        conn.execute("CREATE TABLE token_name (token_id TEXT PRIMARY KEY, name TEXT NOT NULL)")
-        conn.execute("INSERT INTO token_name VALUES ('aaaaaaaa', 'b')")
-    db = Database(path)
-    assert db.token_names() == {"aaaaaaaa": "b"}
-
-
 def test_a_locked_database_never_holds_the_tokens_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -234,9 +224,9 @@ def test_a_locked_database_never_holds_the_tokens_lock(
     blocker.execute("BEGIN EXCLUSIVE")
     try:
         started = time.monotonic()
-        names = rename_token(tmp_path, "laptop", "work-desktop")
+        renamed = rename_token(tmp_path, "laptop", "work-desktop")
         assert time.monotonic() - started < 0.5
-        waiting = threading.Thread(target=keep_renamed_names, args=(tmp_path, names))
+        waiting = threading.Thread(target=keep_renamed_name, args=(tmp_path, renamed))
         waiting.start()
         time.sleep(0.2)
         started = time.monotonic()
@@ -249,16 +239,27 @@ def test_a_locked_database_never_holds_the_tokens_lock(
     assert [t.name for t in current_tokens(tmp_path).tokens] == ["work-desktop"]
 
 
+def test_of_two_renames_kept_late_and_out_of_order_the_last_one_wins(tmp_path: Path) -> None:
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop")
+    db = Database(tmp_path / "mcparr.db")
+    first = rename_token(tmp_path, "laptop", "phone")
+    second = rename_token(tmp_path, "phone", "tablet")
+    keep_renamed_name(tmp_path, second)
+    keep_renamed_name(tmp_path, first)  # its thread waited longer for the database
+    assert db.token_names() == {first.token_id: "tablet"}
+
+
 async def test_the_web_rename_does_not_stop_the_loop_nor_wait_long_for_its_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     where: list[str] = []
 
-    def slow(data_dir: Path, names: dict[str, str]) -> None:
+    def slow(data_dir: Path, renamed: Renamed) -> None:
         where.append(threading.current_thread().name)
         time.sleep(1.5)
 
-    monkeypatch.setattr("mcparr.tokens.keep_renamed_names", slow)
+    monkeypatch.setattr("mcparr.tokens.keep_renamed_name", slow)
     monkeypatch.setattr("mcparr.web.api.RENAME_NOTE_SECONDS", 0.2)
     site = Site(tmp_path)
     make_token(tmp_path, "laptop")

@@ -1032,11 +1032,11 @@ async def _rename_token(request: Request, state: WebState) -> Response:
     if not isinstance(new, str):
         raise _Refused(400, "name must be text")
     old = request.path_params["name"]
-    renamed: dict[str, str] = {}
+    renamed: list[tokens_mod.Renamed] = []
     try:
         _token_write(
             state,
-            lambda: renamed.update(
+            lambda: renamed.append(
                 tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body))
             ),
         )
@@ -1048,7 +1048,7 @@ async def _rename_token(request: Request, state: WebState) -> Response:
     # wait for it.
     with anyio.move_on_after(RENAME_NOTE_SECONDS):
         await anyio.to_thread.run_sync(
-            functools.partial(tokens_mod.keep_renamed_names, state.data_dir, renamed),
+            functools.partial(tokens_mod.keep_renamed_name, state.data_dir, renamed[0]),
             abandon_on_cancel=True,
         )
     _log.info("a bearer token was renamed")

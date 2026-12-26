@@ -22,7 +22,7 @@ from mcparr.tokens import (
     TokenConflict,
     TokenError,
     current_tokens,
-    keep_renamed_names,
+    keep_renamed_name,
     make_token,
     parse_expires,
     rename_token,
@@ -157,7 +157,7 @@ def run(
                     "0.6.1 now leaves it with no token until you run mcparr token.\n"
                 )
         else:
-            keep_renamed_names(data_dir, rename_token(data_dir, names[0], names[1]))
+            keep_renamed_name(data_dir, rename_token(data_dir, names[0], names[1]))
             err.write(f"mcparr: token {names[0]} is now named {names[1]}.\n")
     except TokenError as error:
         err.write(f"mcparr: {error}\n")
