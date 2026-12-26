@@ -20,6 +20,14 @@ the first administrator: neither has a read-only or scoped key.
   its quality profiles as they answer this (``request.ts``, cached for an hour): a read, which
   searches nothing.
 
+The request list filters by the requester (``requestedBy``, a Seerr user id: ``request.ts`` in
+both, and both specifications list it) and by nothing a caller could give for a title or a TMDB
+id. So a ``person`` is filtered by Seerr, and a title text by MCParr:
+
+- ``GET /api/v1/user`` (``server/routes/user/index.ts``; ``take`` and ``skip``) lists the users with
+  ``userType``, ``plexId`` and ``jellyfinUserId``. It is read only to find the user that a
+  ``person`` code stands for. It holds emails too, which are never projected.
+
 No search, discovery, movie, TV or media endpoint is used: those can look titles up at TMDB. A
 request's title comes from stored data only: the title Sonarr or Radarr holds for its TVDB or TMDB
 id, read from each enabled instance's library (PRD section 5).
@@ -27,25 +35,31 @@ id, read from each enabled instance's library (PRD section 5).
 
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final, Self
 
 import anyio
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from mcparr import person_code
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
+    PersonCode,
     as_app_dict,
     as_dict,
     as_list,
+    check_cancelled,
     choose_instance,
     get_json,
     library_item_key,
+    masking,
     read,
     read_each,
+    searchable,
     text,
     when,
     whole,
@@ -55,7 +69,15 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
-from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    BadArguments,
+    ToolContext,
+    ToolError,
+    ToolInput,
+    ToolOutput,
+    ToolSpec,
+)
 
 KIND: Final = "seerr"
 
@@ -69,8 +91,9 @@ REQUESTS: Final = RequestList(
             "requests",
             "GET",
             "/api/v1/request",
-            free_query=frozenset({"skip", "take", "filter", "mediaType"}),
+            free_query=frozenset({"skip", "take", "filter", "mediaType", "requestedBy"}),
         ),
+        RequestRule("users", "GET", "/api/v1/user", free_query=frozenset({"skip", "take"})),
     ),
 )
 
@@ -80,6 +103,17 @@ MAX_SEASONS: Final = 100
 # Seerr's list has no filter for a TMDB id, and no route that finds stored media by one answers
 # without asking TMDB (see the module note).
 SEARCH_TAKE: Final = 250
+# A title text is matched by MCParr, on requests it reads this many at a time, newest first, until
+# the limit is matched, this many are read or this many seconds have passed: at most four reads of
+# the request list. The rest is read on with ``next_offset``.
+SCAN_TAKE: Final = 500
+SCAN_REQUESTS: Final = 2000
+SCAN_SECONDS: Final = 20.0
+# Seerr's users are read this many pages of this size at most, for a person code.
+USERS_TAKE: Final = 100
+MAX_USER_PAGES: Final = 5
+_SEARCH_MAX: Final = 100
+POOL: Final = anyio.CapacityLimiter(2)  # the threads that mask titles
 # How long the title lookups, all of them together, may take: a slow library costs its titles, and
 # the requests are still returned.
 TITLES_DEADLINE_SECONDS: Final = 30.0
@@ -168,6 +202,23 @@ class MediaType(StrEnum):
 
 
 class RequestsInput(OffsetInput):
+    narrows = ("filter", "media_type", "tmdb_id", "search", "person")
+    search: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=_SEARCH_MAX,
+        json_schema_extra={FREE_TEXT: True},
+        description="Only requests whose title holds this text, in any case. The titles are "
+        "Sonarr's and Radarr's, as shown here: a request neither library holds has none and "
+        f"cannot match. MCParr reads up to {SCAN_REQUESTS} requests from `offset` (the newest, "
+        "with none); the answer says how many, and `next_offset` reads on",
+    )
+    person: PersonCode | None = Field(
+        default=None,
+        description="Only this person's requests, by the `person` code of an earlier answer of "
+        "any app (never an id or a name). A code no user in Seerr's list has is an error, not an "
+        "empty answer",
+    )
     filter: Filter | None = Field(
         default=None,
         description="Which requests: pending; approved (or processing: approved, not yet "
@@ -186,8 +237,19 @@ class RequestsInput(OffsetInput):
         description="Only requests for this TMDB id (a movie and a show can share one: see type). "
         f"Seerr cannot filter by it, so MCParr reads {SEARCH_TAKE} requests from `offset` (the "
         "newest, with none) and picks the matches. Older requests are searched by reading on with "
-        "the offset the answer gives (see searched and total)",
+        "the offset the answer gives (see searched and total). With `search` too, both are "
+        "matched on what `search` reads",
     )
+
+    @field_validator("search")
+    @classmethod
+    def _plain_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        found = value.strip()
+        if not found or any(ord(c) < 32 or ord(c) == 127 for c in found):
+            raise ValueError("search: give some text of a title, without control characters")
+        return found
 
 
 class Request(ToolOutput):
@@ -249,8 +311,15 @@ class Requests(Paged):
     total: int | None  # type: ignore[assignment]
     requests: list[Request]
     searched: int | None = Field(
-        description="With tmdb_id: how many requests were read to find the matches, from offset "
-        "on, of total. A request outside them is not searched. Empty without tmdb_id"
+        description="With tmdb_id or search: how many requests were read to find the matches, "
+        "from offset on, of total (with person, of that person's). A request outside them is not "
+        "searched. Empty without tmdb_id and search"
+    )
+    untitled: int | None = Field(
+        default=None,
+        exclude_if=lambda value: not value,
+        description="With search: how many of the requests read could not be matched, because no "
+        "Sonarr or Radarr library that was read holds a title for them",
     )
     titles_unavailable: list[str] = Field(
         description="Sonarr and Radarr instances whose library could not be read for titles"
@@ -260,14 +329,14 @@ class Requests(Paged):
         default=None,
         exclude_if=lambda value: value is None,
         description="The offset that reads on: the position after the last request read for this "
-        "page, which with tmdb_id is not the number of matches. Absent on the last page",
+        "page, which with tmdb_id or search is not the number of matches. Absent on the last page",
     )
 
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With tmdb_id: each match's place in Seerr's list, counting from 0, so that "
-        "offset can read on from just after any of them",
+        description="With tmdb_id or search: each match's place in Seerr's list, counting from 0, "
+        "so that offset can read on from just after any of them",
     )
 
     def first(self, count: int) -> Self:
@@ -287,6 +356,10 @@ class Requests(Paged):
     empty_page_is_the_end = True
 
     counted: bool = Field(default=True, exclude=True)
+    # What the call asked and met, for the notes: not part of the answer.
+    person_asked: str | None = Field(default=None, exclude=True)
+    text_asked: bool = Field(default=False, exclude=True)
+    time_up: bool = Field(default=False, exclude=True)
 
     def past_end_note(self, arguments: ToolInput) -> str | None:
         """What an empty page is, by Seerr's own count: past the end from that count on. Below it,
@@ -312,7 +385,34 @@ class Requests(Paged):
         )
 
     def own_notes(self) -> list[str]:
-        return [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
+        said = [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
+        if self.text_asked:
+            said.extend(self._title_notes())
+        if self.person_asked is not None and not self.returned:
+            said.append(
+                "Seerr lists only what was requested under this account: a request made under "
+                "another one (a local Seerr account, or another media server's) is not counted."
+            )
+        return said
+
+    def _title_notes(self) -> list[str]:
+        """What a title search could not match, so that no match is not read as no request."""
+        said: list[str] = []
+        if self.untitled:
+            said.append(
+                f"{self.untitled} of the requests read have no title in the Sonarr and Radarr "
+                "libraries read, so whether their titles hold the text is not known."
+            )
+        if self.titles_unavailable:
+            said.append(
+                f"Not read for titles: {', '.join(self.titles_unavailable)}. A request only it "
+                "holds a title for cannot match."
+            )
+        if self.time_up:
+            said.append("The time for reading ran out.")
+        if not self.returned and (self.truncated or self.untitled or self.titles_unavailable):
+            said.append("No match here does not mean that it was never requested.")
+        return said
 
     def _searched(self) -> str:
         """Which requests a search read: the newest, or those from the offset on."""
@@ -340,8 +440,9 @@ class Requests(Paged):
 
     def text(self) -> str:
         shown = "?" if self.total is None else self.total
+        by = "" if self.person_asked is None else f" by {self.person_asked}"
         lines = [
-            f"{KIND} {self.instance}: {self.returned} of {shown} requests"
+            f"{KIND} {self.instance}: {self.returned} of {shown} requests{by}"
             f"{'' if self.searched is not None else shown_range(self.returned, self.offset)}"
         ]
         if self.searched is not None:
@@ -353,39 +454,200 @@ class Requests(Paged):
         return "\n".join(lines)
 
 
-async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
-    instance = choose_instance(context, KIND, arguments.instance)
-    searching = arguments.tmdb_id is not None
-    query: dict[str, str | int] = {
-        "take": SEARCH_TAKE if searching else arguments.limit,
-        "skip": arguments.offset,
-    }
-    if arguments.filter is not None:
-        query["filter"] = arguments.filter.value
-    if arguments.media_type is not None:
-        query["mediaType"] = arguments.media_type.value
+async def _person_user(context: ToolContext, instance: str, person: str) -> int:
+    """The Seerr user id whose person code is ``person``, from Seerr's own list of users: what
+    ``requestedBy`` takes. A code that no user listed has is an error: an empty list would read
+    as "never requested"."""
+    found: set[int] = set()
+    read_users = 0
+    counted: int | None = None
+    ended = False
+    for _ in range(MAX_USER_PAGES):
+        data = as_dict(
+            await read(context, instance, "users", query={"take": USERS_TAKE, "skip": read_users}),
+            KIND,
+            instance,
+        )
+        users = as_list(data.get("results"), KIND, instance)
+        counted = whole(as_dict(data.get("pageInfo"), KIND, instance).get("results"))
+        read_users += len(users)
+        declare(
+            ValueKind.DISPLAY_NAME,
+            (u.get("displayName") for u in users if isinstance(u, dict)),
+        )
+        found.update(
+            key
+            for user in users
+            if _person(user) == person and (key := _id(user.get("id"))) is not None
+        )
+        ended = len(users) < USERS_TAKE or (counted is not None and read_users >= counted)
+        if ended:
+            break
+    if len(found) > 1:
+        raise BadArguments("person: more than one Seerr user has that code")
+    if found:
+        return found.pop()
+    if not ended or (counted is not None and read_users < counted):
+        raise BadArguments(
+            f"person: not among the {read_users} Seerr users read, and not all were read: this "
+            "is not an answer that they never requested. Narrow by title with search, and read "
+            "the requesters"
+        )
+    raise BadArguments(
+        "person: no user Seerr lists has that code. It may be a removed user, or a person of "
+        "another media server: this is not an answer that they never requested. A local Seerr "
+        "account has no code. Narrow by title with search, and read the requesters"
+    )
+
+
+async def _read_requests(
+    context: ToolContext, instance: str, query: dict[str, str | int]
+) -> tuple[list[dict[str, Any]], int | None]:
+    """A page of Seerr's request list, and Seerr's count of the whole list."""
     data = as_dict(await read(context, instance, "requests", query=query), KIND, instance)
     results = as_list(data.get("results"), KIND, instance)
     page = as_dict(data.get("pageInfo"), KIND, instance)
-    read_results = [as_dict(r, KIND, instance) for r in results]
-    # Each request that can be shown, with its place among the requests Seerr lists.
-    candidates = [
-        (arguments.offset + at, r)
-        for at, r in enumerate(read_results)
-        if arguments.tmdb_id is None or _tmdb_of(r) == arguments.tmdb_id
-    ]
-    shown_results = candidates[: arguments.limit]
+    return [as_dict(r, KIND, instance) for r in results], whole(page.get("results"))
+
+
+def _declare_requesters(results: list[dict[str, Any]]) -> None:
     declare(
         ValueKind.DISPLAY_NAME,
         (
             r["requestedBy"].get("displayName")
-            for _, r in shown_results
+            for r in results
             if isinstance(r.get("requestedBy"), dict)
         ),
     )
-    found = [_request(r) for _, r in shown_results]
-    found, unavailable = await _titles(context, found)
-    reported = whole(page.get("results"))
+
+
+def _placed(
+    results: list[dict[str, Any]], arguments: RequestsInput
+) -> list[tuple[int, dict[str, Any]]]:
+    """Each request that fits ``tmdb_id``, with its place among the requests Seerr lists."""
+    return [
+        (arguments.offset + at, r)
+        for at, r in enumerate(results)
+        if arguments.tmdb_id is None or _tmdb_of(r) == arguments.tmdb_id
+    ]
+
+
+@dataclass(frozen=True)
+class _Scan:
+    """What a title search read and met."""
+
+    results: list[dict[str, Any]]
+    reported: int | None
+    matches: list[tuple[int, Request]]
+    untitled: int
+    time_up: bool
+
+
+def _matching(
+    candidates: list[tuple[int, dict[str, Any]]], libraries: _Libraries, wanted: str
+) -> tuple[list[tuple[int, Request]], int]:
+    """The candidates whose title, as the answer shows it, holds ``wanted``, and how many have no
+    title to compare. A request listed twice, as one is when another is made while the pages are
+    read, is matched once. Run in a worker thread: it masks every title."""
+    matches: list[tuple[int, Request]] = []
+    seen: set[int] = set()
+    untitled = 0
+    for at, raw in candidates:
+        check_cancelled()  # a cancelled call frees its thread at the next request
+        request = _request(raw)
+        if request.request_id is not None:
+            if request.request_id in seen:
+                continue
+            seen.add(request.request_id)
+        request = libraries.titled(request)
+        if request.title is None:
+            untitled += 1
+        elif wanted in searchable(request.title):
+            matches.append((at, request))
+    return matches, untitled
+
+
+async def _scan(
+    context: ToolContext,
+    instance: str,
+    arguments: RequestsInput,
+    query: dict[str, str | int],
+    libraries: _Libraries,
+    wanted: str,
+) -> _Scan:
+    """Seerr's list from ``offset`` on, read until ``limit`` titles match, the list ends, or the
+    bound on requests or time is reached."""
+    results: list[dict[str, Any]] = []
+    stop = time.monotonic() + SCAN_SECONDS
+    time_up = False
+    while True:
+        rows, reported = await _read_requests(
+            context,
+            instance,
+            {**query, "take": SCAN_TAKE, "skip": arguments.offset + len(results)},
+        )
+        rows = rows[:SCAN_TAKE]
+        # After the read, so that an answer that is not Seerr's is said to be that.
+        if not any(context.instances(kind) for kind, _, _ in _LIBRARIES):
+            raise BadArguments(
+                "search: a request's title comes from Sonarr or Radarr, and neither is set up, so "
+                "no title can be searched. This says nothing of what was requested"
+            )
+        results.extend(rows)
+        # Every name read is declared before any title is compared, so that no title is matched
+        # on a name that the answer hides.
+        _declare_requesters(results)
+        candidates = _placed(results, arguments)
+        await libraries.load({r.get("type") for _, r in candidates})
+        matches, untitled = await masking(POOL, _matching, candidates, libraries, wanted)
+        read_to = arguments.offset + len(results)
+        if (
+            len(matches) >= arguments.limit
+            or len(rows) < SCAN_TAKE
+            or len(results) >= SCAN_REQUESTS
+            or (reported is not None and read_to >= reported)
+        ):
+            break
+        if time.monotonic() > stop:
+            time_up = True
+            break
+    return _Scan(results, reported, matches, untitled, time_up)
+
+
+async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
+    instance = choose_instance(context, KIND, arguments.instance)
+    wanted = None if arguments.search is None else arguments.search.casefold()
+    searching = wanted is not None or arguments.tmdb_id is not None
+    query: dict[str, str | int] = {}
+    if arguments.filter is not None:
+        query["filter"] = arguments.filter.value
+    if arguments.media_type is not None:
+        query["mediaType"] = arguments.media_type.value
+    if arguments.person is not None:
+        query["requestedBy"] = await _person_user(context, instance, arguments.person)
+    libraries = _Libraries(context)
+    untitled = None
+    time_up = False
+    if wanted is None:
+        take = SEARCH_TAKE if searching else arguments.limit
+        read_results, reported = await _read_requests(
+            context, instance, {**query, "take": take, "skip": arguments.offset}
+        )
+        candidates = _placed(read_results, arguments)
+        shown_results = candidates[: arguments.limit]
+        matched = len(candidates)
+        _declare_requesters([r for _, r in shown_results])
+        found = [_request(r) for _, r in shown_results]
+        await libraries.load({r.type for r in found})
+        found = [libraries.titled(r) for r in found]
+        places = [at for at, _ in shown_results]
+    else:
+        scan = await _scan(context, instance, arguments, query, libraries, wanted)
+        read_results, reported, time_up = scan.results, scan.reported, scan.time_up
+        matched = len(scan.matches)
+        untitled = scan.untitled
+        found = [r for _, r in scan.matches[: arguments.limit]]
+        places = [at for at, _ in scan.matches[: arguments.limit]]
     read_to = arguments.offset + len(read_results)
     if not searching:
         shown_to = arguments.offset + len(found)
@@ -399,11 +661,12 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             truncated=more,
             requests=found,
             searched=None,
-            titles_unavailable=unavailable,
+            titles_unavailable=libraries.unavailable,
             offset=arguments.offset,
             # An empty page leads nowhere, even where Seerr counts more than it gives.
             next_offset=shown_to if more and found else None,
             counted=reported is not None,
+            person_asked=arguments.person,
         )
     else:
         # Searching, only Seerr's own count says whether every request was read, and only a whole
@@ -415,7 +678,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
         past_end = not read_results
         total = reported if reported is not None and (reported >= read_to or past_end) else None
         unread = not past_end and (total is None or total > read_to)
-        cut = len(found) < len(candidates)
+        cut = len(found) < matched
         output = Requests(
             instance=instance,
             total=total,
@@ -423,10 +686,14 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             truncated=unread or cut,
             requests=found,
             searched=len(read_results),
-            titles_unavailable=unavailable,
+            untitled=untitled,
+            titles_unavailable=libraries.unavailable,
             offset=arguments.offset,
-            next_offset=(shown_results[-1][0] + 1) if cut else (read_to if unread else None),
-            places=[at for at, _ in shown_results],
+            next_offset=(places[-1] + 1) if cut else (read_to if unread else None),
+            places=places,
+            person_asked=arguments.person,
+            text_asked=wanted is not None,
+            time_up=time_up,
         )
     return output
 
@@ -508,25 +775,36 @@ def _person(user: object) -> str | None:
 _LIBRARIES: Final = (("sonarr", "tv", ("tvdbId", "tmdbId")), ("radarr", "movie", ("tmdbId",)))
 
 
-async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Request], list[str]]:
-    """Each request with the title Sonarr's or Radarr's stored library holds for its id, and the
-    instances whose library could not be read, in time or at all. A library is read only when a
-    request needs it, and all of them within TITLES_DEADLINE_SECONDS: past that, the libraries not
-    yet read are named and the requests keep the titles found."""
-    titled = list(found)
-    unavailable: list[str] = []
-    deadline = anyio.current_time() + TITLES_DEADLINE_SECONDS
-    for kind, media, keys in _LIBRARIES:
-        if not any(r.type == media for r in titled):
-            continue
-        libraries: list[tuple[str, list[Any]]] = []
-        names = context.instances(kind)
+class _Libraries:
+    """The titles Sonarr's and Radarr's stored libraries hold, for one call. A library is read
+    once, when a request first needs it, and all of them within TITLES_DEADLINE_SECONDS of
+    reading: past that, the libraries not yet read are named in ``unavailable`` and the requests
+    keep the titles found."""
+
+    def __init__(self, context: ToolContext) -> None:
+        self._context = context
+        self._left = TITLES_DEADLINE_SECONDS
+        # By kind: each instance read, and its titles by each id.
+        self._titles: dict[str, list[tuple[str, dict[str, dict[int, object]]]]] = {}
+        self.unavailable: list[str] = []
+
+    async def load(self, media: set[Any]) -> None:
+        """Read the libraries that hold titles of these types (``movie``, ``tv``)."""
+        for kind, held, keys in _LIBRARIES:
+            if held in media and kind not in self._titles:
+                self._titles[kind] = await self._load(kind, keys)
+
+    async def _load(
+        self, kind: str, keys: tuple[str, ...]
+    ) -> list[tuple[str, dict[str, dict[int, object]]]]:
+        libraries: list[tuple[str, dict[str, dict[int, object]]]] = []
+        names = self._context.instances(kind)
         done: set[str] = set()
-        remaining = deadline - anyio.current_time()
-        if remaining <= 0:
-            unavailable.extend(names)
-            continue
-        with anyio.move_on_after(remaining) as scope:
+        if self._left <= 0:
+            self.unavailable.extend(names)
+            return libraries
+        began = anyio.current_time()
+        with anyio.move_on_after(self._left) as scope:
             for instance in names:
                 # Of each entry, only its ids and title are kept: a library can be tens of
                 # megabytes.
@@ -539,20 +817,28 @@ async def _titles(context: ToolContext, found: list[Request]) -> tuple[list[Requ
                         library.append({k: entry.get(k) for k in (*keys, "title")})
 
                 try:
-                    await read_each(context, instance, "library", take, rows=("id", "title", *keys))
+                    await read_each(
+                        self._context, instance, "library", take, rows=("id", "title", *keys)
+                    )
                 except (ToolError, ServiceError):
-                    unavailable.append(instance)
+                    self.unavailable.append(instance)
                 else:
-                    libraries.append((instance, library))
+                    libraries.append((instance, {key: _by_id(library, key) for key in keys}))
                 done.add(instance)
+        self._left -= anyio.current_time() - began
         if scope.cancelled_caught:
-            unavailable.extend(n for n in names if n not in done)
-        # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
-        for key in keys:
-            for instance, library in libraries:
-                titles = _by_id(library, key)
-                titled = [_titled(r, media, key, titles, kind, instance) for r in titled]
-    return titled, unavailable
+            self._left = 0
+            self.unavailable.extend(n for n in names if n not in done)
+        return libraries
+
+    def titled(self, request: Request) -> Request:
+        """``request`` with the title a loaded library holds for its id, if one does."""
+        for kind, media, keys in _LIBRARIES:
+            # Each id in turn across every instance: a TVDB match anywhere beats a TMDB one.
+            for key in keys:
+                for instance, titles in self._titles.get(kind, []):
+                    request = _titled(request, media, key, titles[key], kind, instance)
+        return request
 
 
 def _by_id(library: list[Any], key: str) -> dict[int, object]:
@@ -588,12 +874,13 @@ TOOLS: Final = (
         "A title is given only where Sonarr's or Radarr's stored library holds that id; nothing "
         f"is looked up at TMDB. With tmdb_id, {SEARCH_TAKE} requests from offset (the newest, with "
         "none) are searched for it (Seerr has no filter for it): read on with next_offset to "
-        "search older ones. " + person_code.SENTENCE,
+        "search older ones. search narrows by a title's text and person by a person code. "
+        + person_code.SENTENCE,
         service=KIND,
         input_model=RequestsInput,
         output_model=Requests,
         run=requests,
-        requests=("requests",),
+        requests=("requests", "users"),
         reads=(("sonarr", ("library",)), ("radarr", ("library",))),
     ),
     ToolSpec(

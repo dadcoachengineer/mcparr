@@ -3,22 +3,25 @@ titles from Sonarr's and Radarr's stored libraries only."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 import anyio
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, FakeContext, call, dumped, tool
+from kind_harness import FAKE_KEY, TEST_SECRET, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
+from mcparr import person_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import seerr as se
 from mcparr.kinds.common import read_each as read_each_of_common
 from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.seerr import REQUESTS, SEERR, RequestsInput
 from mcparr.kinds.sonarr import SONARR
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety import shown
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.service import _answer_size, _sizes, allowed_for
 from mcparr.tools.fit import MAX_RESULT_BYTES, fit
@@ -158,7 +161,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         for r in REQUESTS.rules
     } == {
         ("GET", "/api/v1/request/count", (), ()),
-        ("GET", "/api/v1/request", (), ("filter", "mediaType", "skip", "take")),
+        ("GET", "/api/v1/request", (), ("filter", "mediaType", "requestedBy", "skip", "take")),
+        ("GET", "/api/v1/user", (), ("skip", "take")),
     }
 
 
@@ -180,12 +184,12 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/api/v1/settings/main",
         "/api/v1/settings/plex/users",
         "/api/v1/auth/me",
-        "/api/v1/user",
+        "/api/v1/user/1",
+        "/api/v1/user?take=5&q=ann",
+        "/api/v1/user?take=5&includeIds=1",
         "/api/v1/request?skip=10&take=5&page=2",
         "/api/v1/request?skip=0&take=5&sortDirection=asc",
-        "/api/v1/request?skip=0&take=5&requestedBy=1",
         "/api/v1/request?skip=0&take=5&sort=modified",
-        "/api/v1/request?take=5&requestedBy=2",
         "/api/v1/request/count?x=1",
         "/api/v1/request?skip=0&apikey=x",
     ],
@@ -221,7 +225,7 @@ def test_the_kind_is_registered() -> None:
 def test_requests_reads_only_sonarrs_and_radarrs_libraries() -> None:
     spec = tool(SEERR, "seerr_requests")
     assert allowed_for(spec, KINDS) == {
-        "seerr": frozenset({"requests"}),
+        "seerr": frozenset({"requests", "users"}),
         "sonarr": frozenset({"library"}),
         "radarr": frozenset({"library"}),
     }
@@ -231,6 +235,7 @@ def test_requests_reads_only_sonarrs_and_radarrs_libraries() -> None:
     listed = [(r["kind"], r["method"], r["path"]) for r in requests_of(spec, KINDS)]
     assert listed == [
         ("seerr", "GET", "/api/v1/request"),
+        ("seerr", "GET", "/api/v1/user"),
         ("sonarr", "GET", "/api/v3/series"),
         ("radarr", "GET", "/api/v3/movie"),
     ]
@@ -983,9 +988,263 @@ async def test_a_last_page_cut_for_size_is_read_on_by_its_offsets_alone() -> Non
             fitted = fit(output, model, _answer_size, MAX_RESULT_BYTES)
             assert fitted is not None
             page = fitted.output
-        seen.extend(r.request_id for r in page.requests)  # type: ignore[attr-defined]
+        seen.extend(r.request_id for r in page.requests)
         following = page.resume_offset(model)
         if following is None:
             break
         arguments = {"limit": 500, "offset": following}
     assert seen == list(range(1, 656))
+
+
+# --- narrowing by title and by person (#627) ------------------------------------------------------
+
+USERS: Final = "/api/v1/user"
+
+
+def _person_of(plex_id: int) -> str:
+    """The code a request of this account is given."""
+    with person_code.deriving(TEST_SECRET):
+        found = person_code.code("plex", plex_id)
+    assert found is not None
+    return found
+
+
+def _world(
+    count: int, *, titles: dict[int, str] | None = None, users: object = None, films: object = None
+) -> tuple[dict[str, object], dict[str, Any], list[httpx.QueryParams]]:
+    """``count`` movie requests, newest first, request ``n`` for TMDB id ``n``; Radarr holds the
+    titles given. Requests of even ``n`` are Ann's (plex 501), of odd ``n`` Bea's (plex 502)."""
+    asked: list[httpx.QueryParams] = []
+    people = [
+        user(id=1, displayName="Ann", plexId=501, userType=1),
+        user(id=2, displayName="Bea", plexId=502, userType=1),
+    ]
+    rows = [
+        request(
+            id=n,
+            media=media(tmdbId=n),
+            requestedBy=people[n % 2],
+        )
+        for n in range(1, count + 1)
+    ]
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        params = sent.url.params
+        asked.append(params)
+        mine = [
+            r
+            for r in rows
+            if "requestedBy" not in params or r["requestedBy"]["id"] == int(params["requestedBy"])
+        ]
+        take, skip = int(params["take"]), int(params["skip"])
+        body = {"pageInfo": {"results": len(mine)}, "results": mine[skip : skip + take]}
+        return httpx.Response(200, json=body)
+
+    movies = [{"id": n, "title": t, "tmdbId": n} for n, t in (titles or {}).items()]
+    listed = {"pageInfo": {"results": len(people)}, "results": people}
+    served = answers(**{LIST: listing, USERS: listed if users is None else users})
+    return served, libraries(movies=movies if films is None else films), asked
+
+
+async def asked_of(*args: Any, **more: Any) -> tuple[Any, FakeContext]:
+    """:func:`call`, with the answer's own fields left to the test to read."""
+    return await call(*args, **more)
+
+
+def _ids(output: Any) -> list[int]:
+    return [r.request_id for r in output.requests]
+
+
+async def test_a_title_search_reads_until_it_matches_and_says_how_much_it_read() -> None:
+    served, others, asked = _world(
+        1200, titles={3: "Wanted Film", 700: "The wanted One", 4: "Other"}
+    )
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": "WANTED"}, others=others)
+    assert _ids(output) == [3, 700]
+    assert [p["take"] for p in asked] == ["500", "500", "500"]
+    assert [p["skip"] for p in asked] == ["0", "500", "1000"]
+    assert (output.searched, output.total, output.next_offset) == (1200, 1200, None)
+    assert output.untitled == 1197
+    assert "searched all 1200 requests" in output.text()
+
+
+async def test_a_title_search_stops_at_four_reads_and_never_says_never_requested() -> None:
+    served, others, asked = _world(2600, titles={2500: "Late Film", 1: "Other"})
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": "late"}, others=others)
+    assert len(asked) == 4
+    assert (_ids(output), output.searched, output.next_offset) == ([], 2000, 2000)
+    assert output.truncated
+    said = output.text()
+    assert "searched the newest 2000 of 2600 requests, older ones not searched" in said
+    assert "does not mean that it was never requested" in said
+    onward, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        served,
+        {"search": "late", "offset": output.next_offset},
+        others=others,
+    )
+    assert _ids(onward) == [2500]
+
+
+async def test_a_title_search_ends_its_reads_when_its_time_is_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(se, "SCAN_SECONDS", -1.0)
+    served, others, asked = _world(1200, titles={1: "Film"})
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": "zzz"}, others=others)
+    assert (len(asked), output.next_offset) == (1, 500)
+    assert "The time for reading ran out." in output.own_notes()
+
+
+async def test_a_title_search_reads_on_from_the_last_match_shown() -> None:
+    served, others, _ = _world(9, titles={n: f"Film {n}" for n in range(1, 10)})
+    first, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "film", "limit": 4}, others=others
+    )
+    second, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "film", "limit": 9, "offset": 4}, others=others
+    )
+    assert (_ids(first), first.next_offset) == ([1, 2, 3, 4], 4)
+    assert (_ids(second), second.next_offset) == ([5, 6, 7, 8, 9], None)
+
+
+async def test_a_title_search_says_which_library_it_could_not_read() -> None:
+    served, others, _ = _world(2, titles={}, films=lambda _: httpx.Response(500))
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": "film"}, others=others)
+    assert output.titles_unavailable == ["films"]
+    said = output.own_notes()
+    assert any("Not read for titles: films." in line for line in said)
+    assert "No match here does not mean that it was never requested." in said
+
+
+async def test_a_title_search_with_no_library_set_up_is_an_error_not_an_empty_answer() -> None:
+    served, _others, asked = _world(2)
+    with pytest.raises(ToolError, match="neither is set up"):
+        await asked_of(SEERR, "seerr_requests", served, {"search": "film"}, others={})
+    assert len(asked) == 1
+
+
+async def test_a_title_search_compares_the_title_as_it_is_shown() -> None:
+    hidden = "Film 192.0.2.77"
+    served, others, _ = _world(1, titles={1: hidden})
+    found, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "192.0.2.77"}, others=others
+    )
+    assert _ids(found) == []
+    shown, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "film [redacted"}, others=others
+    )
+    assert _ids(shown) == [1]
+
+
+async def test_a_request_listed_twice_while_reading_is_matched_once() -> None:
+    rows = [request(id=n, media=media(tmdbId=n)) for n in range(1, 502)]
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        skip = int(sent.url.params["skip"])
+        # One request was made between the reads: the second page starts a row earlier.
+        page = rows[:500] if skip == 0 else [rows[499], rows[500]]
+        return httpx.Response(200, json={"pageInfo": {"results": 502}, "results": page})
+
+    movies = [{"id": n, "title": "Film", "tmdbId": n} for n in (500, 501)]
+    served = answers(**{LIST: listing})
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "film"}, others=libraries(movies=movies)
+    )
+    assert _ids(output) == [500, 501]
+
+
+async def test_person_is_filtered_by_seerr_by_the_users_own_id() -> None:
+    served, others, asked = _world(6)
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"person": _person_of(502)}, others=others
+    )
+    assert _ids(output) == [1, 3, 5]
+    assert [p["requestedBy"] for p in asked] == ["2"]
+    assert (output.total, output.searched) == (3, None)
+    assert f"3 of 3 requests by {_person_of(502)}" in output.text()
+    assert "user@example.com" not in dumped(output)
+
+
+async def test_person_and_search_together_search_that_persons_requests() -> None:
+    served, others, asked = _world(6, titles={n: "Film" for n in range(1, 7)})
+    output, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        served,
+        {"person": _person_of(501), "search": "film"},
+        others=others,
+    )
+    assert (_ids(output), output.searched, output.total) == ([2, 4, 6], 3, 3)
+    assert asked[0]["requestedBy"] == "1"
+
+
+async def test_a_person_no_seerr_user_has_is_an_error_not_an_empty_answer() -> None:
+    served, others, asked = _world(6)
+    with pytest.raises(ToolError, match="not an answer that they never requested"):
+        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(999)}, others=others)
+    assert asked == []
+
+
+async def test_a_person_beyond_the_users_read_is_said_to_be_unread() -> None:
+    pages: list[int] = []
+
+    def many(sent: httpx.Request) -> httpx.Response:
+        skip = int(sent.url.params["skip"])
+        pages.append(skip)
+        found = [user(id=skip + n + 1, plexId=1000 + skip + n) for n in range(100)]
+        return httpx.Response(200, json={"pageInfo": {"results": 900}, "results": found})
+
+    served, others, asked = _world(6, users=many)
+    with pytest.raises(ToolError, match="not among the 500 Seerr users read"):
+        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(999)}, others=others)
+    assert pages == [0, 100, 200, 300, 400]
+    assert asked == []
+
+
+async def test_two_seerr_users_with_one_code_are_an_error() -> None:
+    twins = [user(id=1, plexId=501), user(id=2, plexId=501)]
+    served, others, _ = _world(6, users={"pageInfo": {"results": 2}, "results": twins})
+    with pytest.raises(ToolError, match="more than one Seerr user"):
+        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"person": "Ann"}, {"person": 1}, {"search": ""}, {"search": "  "}, {"search": "a\x00"}],
+)
+async def test_the_new_arguments_are_closed(arguments: dict[str, Any]) -> None:
+    served, _others, asked = _world(1)
+    with pytest.raises(ValidationError):
+        await asked_of(SEERR, "seerr_requests", served, arguments)
+    assert asked == []
+
+
+async def test_a_name_the_operator_hides_is_matched_as_hidden_even_if_read_later() -> None:
+    offered = SEERR.values
+    hiding = MaskPolicy(
+        {"seerr": (DEFAULT_SHOWN - {ValueKind.DISPLAY_NAME}) & offered}, {"seerr": offered}
+    )
+    # The title is in the first read, and the requester whose name it holds only in the second.
+    rows = [request(id=n, media=media(tmdbId=n)) for n in range(1, 601)]
+    rows[550] = request(id=551, media=media(tmdbId=551), requestedBy=user(displayName="Zelda"))
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        take, skip = int(sent.url.params["take"]), int(sent.url.params["skip"])
+        body = {"pageInfo": {"results": 600}, "results": rows[skip : skip + take]}
+        return httpx.Response(200, json=body)
+
+    served = answers(**{LIST: listing})
+    others = libraries(movies=[{"id": 1, "title": "Zelda's Film", "tmdbId": 1}])
+    with shown.calling(hiding, "seerr"):
+        hidden, _ = await asked_of(
+            SEERR, "seerr_requests", served, {"search": "zelda"}, others=others
+        )
+    with shown.calling(hiding, "seerr"):
+        found, _ = await asked_of(
+            SEERR, "seerr_requests", served, {"search": "film"}, others=others
+        )
+    assert _ids(hidden) == []
+    assert _ids(found) == [1]
+    assert "Zelda" not in dumped(found)

@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**New:**
+
+- **Narrow `seerr_requests` by title or by person**
+  ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
+  and Radarr hold, among up to 2,000 requests a call, and says how many it read. `person` takes the
+  code an earlier answer gave, and Seerr filters by that user. For `person`, MCParr now reads Seerr's
+  user list (`GET /api/v1/user`).
+
 **Fixed:**
 
 - **`seerr_requests` names the next `offset` on a last page that is cut for size**
