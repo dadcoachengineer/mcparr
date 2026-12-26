@@ -5,10 +5,27 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- The lists of recently added items and of collections, and the items of a collection, in Plex,
+  Jellyfin and Emby take `offset` and can be read to their end.
+- New tools list a whole library with filters, a sort and the totals of the whole filter:
+  `radarr_movies`, `sonarr_series`, `lidarr_artists`, `jellyfin_library` and `emby_library`. They
+  answer what is in 4K, what takes the most space and what was added lately.
+- `jellyfin_library` and `emby_library` can say whether any user has played each item, and list
+  the items nobody has played. They say "nobody" only when every user was read, leave out a film a
+  user is part way through, and count other copies of a title over the whole server.
+- `jellyfin_library` and `emby_library` keep the ids they read for a minute (never a mark), say
+  when an item has no external id so that other copies are not known, and say whose view they give.
+- The Plex, Jellyfin and Emby lists refuse a page only when it contradicts the server's own total
+  (more rows than the total). A page past the end has no rows, the list's own total (Emby says 0
+  there, so MCParr asks for the first row) and no word of more to read.
+- `jellyfin_library` and `emby_library` leave an item out of `nobody` or `somebody` when not every
+  user could be read for it, and count those. The arr lists count entries that sent no statistics.
+- The recent lists say that items added at the same moment have no fixed order.
 - Lists and histories, `tautulli_history` among them, can be read to the end however long they
   are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`
   stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
+
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

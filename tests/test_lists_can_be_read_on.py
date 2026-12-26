@@ -86,17 +86,7 @@ REACHED_ANOTHER_WAY: dict[str, tuple[str, str]] = {
 
 # Lists that can be cut, and have no way on yet: each needs the app's own paging confirmed from its
 # source, or a place to keep the rest. The test fails if one of these gets a way on: take it out.
-NOT_YET: dict[str, str] = {
-    "emby_collection": "`startIndex` of the items request is not allowed yet",
-    "emby_collections": "`startIndex` of the items request is not allowed yet",
-    "emby_recent": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_collection": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_collections": "`startIndex` of the items request is not allowed yet",
-    "jellyfin_recent": "`startIndex` of the items request is not allowed yet",
-    "plex_collection": "`X-Plex-Container-Start` is not allowed yet",
-    "plex_collections": "`X-Plex-Container-Start` is not allowed yet",
-    "plex_recent": "`X-Plex-Container-Start` is not allowed yet",
-}
+NOT_YET: dict[str, str] = {}
 
 
 def list_of(model: type[ToolOutput]) -> str:
@@ -224,7 +214,7 @@ def test_the_reasons_are_given_in_words() -> None:
 
 
 def test_the_list_of_gaps_only_gets_shorter() -> None:
-    assert len(NOT_YET) <= 10, "a gap is to be closed, not added"
+    assert len(NOT_YET) == 0, "a gap is to be closed, not added"
 
 
 # --- every tool that reads on says how, whatever ended its page (#580) ------------------------

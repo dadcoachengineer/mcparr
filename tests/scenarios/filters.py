@@ -267,7 +267,25 @@ _ONE_VALUE = "every entry the world has holds one value, so a filter can leave n
 _MEASURE = "a threshold of a measure, not a field of the entries"
 _TEXT = "the answer is lines of text, not entries with fields"
 
+_LIBRARY = "judged on its own in tests/test_library_lists.py and tests/test_library_played.py"
+_ADDED_ONE_DAY = "the made-up world adds every title on one day, so a window of dates cannot cut"
+_ARR_LIBRARY = ("radarr_movies", "sonarr_series", "lidarr_artists")
+_MEDIA_LIBRARY = ("emby_library", "jellyfin_library")
+
 UNJUDGED: dict[tuple[str, str], str] = {
+    **{
+        (t, a): _ADDED_ONE_DAY
+        for t in (*_ARR_LIBRARY, *_MEDIA_LIBRARY)
+        for a in ("added_since", "added_before")
+    },
+    **{(t, "min_size_gb"): _MEASURE for t in _ARR_LIBRARY},
+    ("radarr_movies", "resolution"): _MEASURE,
+    **{(t, a): _LIBRARY for t in _ARR_LIBRARY for a in ("has_file", "sort", "order")},
+    **{(t, a): _LIBRARY for t in _MEDIA_LIBRARY for a in ("played", "sort", "type")},
+    **{
+        (t, "library_id"): "the made-up server has one library, so a filter cannot cut"
+        for t in _MEDIA_LIBRARY
+    },
     ("autobrr_filters", "id"): "the made-up autobrr has no route for one filter",
     ("autobrr_releases", "push_status"): _ONE_VALUE,
     ("docker_logs", "contains"): _TEXT,
