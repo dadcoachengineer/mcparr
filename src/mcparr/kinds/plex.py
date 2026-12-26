@@ -864,7 +864,10 @@ TOOLS: Final = (
             "What Plex added most recently, newest first, from all libraries or one: each item's "
             "rating key (for plex_item), title, show, season and episode, and when it was added."
             " Items added at the same moment have no fixed order, so reading on may repeat or "
-            "miss one. " + NO_PLAY_DATA
+            "miss one."
+            + " Read as the owner of the token: only what that user may see."
+            + " "
+            + NO_PLAY_DATA
         ),
         service=KIND,
         input_model=RecentInput,
@@ -914,6 +917,7 @@ TOOLS: Final = (
         description=(
             "The collections in one Plex library: each one's rating key (for plex_collection), "
             "title, what it holds, how many items, whether it is smart, and when it was updated."
+            + " Read as the owner of the token: only what that user may see."
         ),
         service=KIND,
         input_model=CollectionsInput,
@@ -927,6 +931,7 @@ TOOLS: Final = (
         description=(
             "The items in one Plex collection, by its rating key: each one's rating key (for "
             "plex_item), type, title, show, season and episode, and year. No file paths."
+            + " Read as the owner of the token: only what that user may see."
         ),
         service=KIND,
         input_model=CollectionInput,

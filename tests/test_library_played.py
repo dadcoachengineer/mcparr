@@ -44,6 +44,7 @@ class Server:
     stale: dict[str, set[str]] = field(default_factory=dict)  # in a user's played list, no mark
     refuse: dict[str, int] = field(default_factory=dict)  # a user's read answers this status
     users: list[str] = field(default_factory=lambda: list(USERS))
+    folders: dict[str, str] = field(default_factory=dict)  # a library's id and its name
     sent: list[httpx.Request] = field(default_factory=list)
 
     @property
@@ -62,6 +63,17 @@ class Server:
             f"{prefix}/Items": self.items,
         }
         roster = [{"Name": f"User {n}", "Id": u} for n, u in enumerate(self.users)]
+        shown = [
+            {"Name": name, "CollectionType": "movies", "ItemId": ident}
+            for ident, name in self.folders.items()
+        ]
+        if self.emby:
+            found["/emby/Library/VirtualFolders/Query"] = {
+                "Items": shown,
+                "TotalRecordCount": len(shown),
+            }
+        else:
+            found["/Library/VirtualFolders"] = shown
         if self.emby:
             found["/emby/Users/Query"] = {"Items": roster, "TotalRecordCount": len(roster)}
             for user in self.users:
@@ -80,6 +92,12 @@ class Server:
         if user is not None and user in self.refuse:
             return httpx.Response(self.refuse[user])
         rows = [dict(m) for m in self.movies]
+        if "parentid" in params:
+            rows = [
+                m
+                for m in rows
+                if params["parentid"] in (m.get("ParentId"), *m.get("ParentIds", ()))
+            ]
         if "includeitemtypes" in params:
             rows = [m for m in rows if m["Type"] in params["includeitemtypes"].split(",")]
         if user is not None and user in self.hidden:
@@ -521,3 +539,185 @@ async def test_a_page_of_nobody_may_be_empty_while_the_list_goes_on_and_says_so(
     assert output.read_on_unsure()
     assert "no item that fits while the list goes on" in output.unsure_words()
     assert not (await run(server, limit=4)).read_on_unsure()
+
+
+def with_libraries(server: Server) -> tuple[str, str]:
+    """Two libraries: the first six films... are in the first, any that are added later in the
+    second. Returns their ids."""
+    first, second = ("9001", "9002") if server.emby else (f"{0xF1:032x}", f"{0xF2:032x}")
+    server.folders = {first: "Films", second: "More films"}
+    for m in server.movies:
+        m["ParentId"] = first
+    return first, second
+
+
+async def test_a_copy_in_another_library_is_found_when_the_list_is_of_one_library(
+    emby: bool,
+) -> None:
+    """The scan narrowed by library_id must not be the one that looks for copies."""
+    server = library(emby)
+    first, second = with_libraries(server)
+    twin = movie(7, day=1, ProviderIds={"Tmdb": "9006"})
+    twin["Id"] = str(700) if emby else f"{700:032x}"
+    twin["MediaSources"][0]["Id"] = twin["Id"]
+    twin["ParentId"] = second
+    server.movies.append(twin)
+    output = await run(server, played="nobody", library_id=first, sort="title", limit=20)
+    six = next(i for i in output.items if "Film 006" in i.title)
+    assert (six.other_copies, six.other_copy_played) == (1, None)
+    assert all(i.item_id != twin["Id"] for i in output.items)
+
+
+async def test_an_item_with_no_external_id_has_copies_not_known_never_none_found(
+    emby: bool,
+) -> None:
+    server = library(emby)
+    server.movies[0]["ProviderIds"] = {}
+    output = await run(server, played="nobody", sort="title", limit=20)
+    bare = next(i for i in output.items if "Film 001" in i.title)
+    other = next(i for i in output.items if "Film 002" in i.title)
+    assert bare.other_copies is None
+    assert other.other_copies == 0
+    assert "other copies not known" in output.text()
+    assert "no external id to match a copy by" in " ".join(output.own_notes())
+
+
+async def test_show_does_not_look_for_copies_and_reads_no_scan(emby: bool) -> None:
+    server = library(emby)
+    output = await run(server, played="show", limit=3)
+    assert all(i.other_copies is None for i in output.items)
+    ids_reads = [
+        r for r in server.sent if "DateCreated,ProviderIds" in str(r.url).replace("%2C", ",")
+    ]
+    assert not ids_reads
+
+
+async def test_a_nobody_scan_that_is_not_complete_is_not_known_not_at_most(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "MAX_SCAN", 3)
+    monkeypatch.setattr(mb, "SCAN_PAGE", 3)
+    server = library(emby, count=8)
+    output = await run(server, played="nobody", limit=5)
+    assert (output.exact_total, output.total_bound) == (False, "not_known")
+
+
+async def test_a_copy_found_in_a_scan_cut_at_its_limit_is_still_not_known(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "MAX_SCAN", 3)
+    monkeypatch.setattr(mb, "SCAN_PAGE", 3)
+    server = library(emby, count=8)
+    server.movies[1]["ProviderIds"] = server.movies[0]["ProviderIds"]  # a copy in the first page
+    output = await run(server, played="nobody", sort="title", limit=5)
+    assert output.items
+    assert all(i.other_copies is None for i in output.items)
+
+
+async def test_an_item_a_user_played_and_has_a_saved_position_in_is_not_part_way(
+    emby: bool,
+) -> None:
+    server = library(emby)
+    server.played = {USERS[0]: {mid(server, 3)}}
+    server.partway = {USERS[0]: {mid(server, 3)}, USERS[1]: {mid(server, 3)}}
+    output = await run(server, played="show", sort="title")
+    row = next(i for i in output.items if "Film 003" in i.title)
+    assert (row.users_played, row.users_part_way) == (1, 1)  # the other user only
+
+
+async def test_the_scan_is_kept_for_a_minute_and_the_marks_are_not(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = library(emby, count=30)
+    now = [1000.0]
+    monkeypatch.setattr(mb, "_clock", lambda: now[0])
+
+    def scans() -> int:
+        return len(
+            [r for r in server.sent if "DateCreated,ProviderIds" in str(r.url).replace("%2C", ",")]
+        )
+
+    first = await run(server, played="nobody", sort="title", limit=10)
+    assert first.list_seconds_ago is None
+    made = scans()
+    assert made == 1  # one scan is the list and the whole server for the copies
+    now[0] += 20
+    server.played = {USERS[0]: {mid(server, 1)}}  # a film watched since: the marks are read anew
+    second = await run(server, played="nobody", sort="title", limit=10, offset=first.next_offset)
+    assert scans() == made
+    assert second.list_seconds_ago == 20
+    assert "20 seconds ago" in " ".join(second.own_notes())
+    again = await run(server, played="nobody", sort="title", limit=10)
+    assert "Film 001" not in titles(again)  # not in the page: the mark of now
+    now[0] += 61
+    await run(server, played="nobody", sort="title", limit=10)
+    assert scans() == made + 1  # a minute later it is read again
+
+
+async def test_the_kept_scans_are_dropped_at_a_stop_and_by_another_credential(emby: bool) -> None:
+    server = library(emby, count=6)
+    await run(server, played="nobody")
+    assert mb._KEPT_SCANS
+    mb.forget_scans()
+    assert not mb._KEPT_SCANS
+
+
+async def test_a_scan_cut_at_its_limit_is_not_kept(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mb, "MAX_SCAN", 3)
+    monkeypatch.setattr(mb, "SCAN_PAGE", 3)
+    server = library(emby, count=8)
+    await run(server, played="nobody", limit=5)
+    assert not mb._KEPT_SCANS
+
+
+async def test_a_file_in_a_folder_of_two_libraries_is_one_item_counted_once(emby: bool) -> None:
+    server = library(emby)
+    first, second = with_libraries(server)
+    server.movies[2]["ParentIds"] = [second]  # the folder of Film 003 belongs to both libraries
+    in_first = await run(server, played="nobody", library_id=first, sort="title", limit=20)
+    in_second = await run(server, played="nobody", library_id=second, sort="title", limit=20)
+    both = await run(server, played="nobody", sort="title", limit=20)
+    assert titles(in_second) == ["Film 003"]
+    assert titles(both).count("Film 003") == 1
+    assert titles(in_first) == titles(both)
+    row = in_second.items[0]
+    assert (row.other_copies, row.other_copy_played) == (0, None)  # not a copy of itself
+
+
+async def test_a_hidden_library_and_a_copy_some_users_cannot_see(emby: bool) -> None:
+    server = library(emby)
+    owner, other, third = USERS
+    server.played = {owner: {mid(server, 1)}}  # a film only the owner watched, hidden from the rest
+    server.hidden = {other: {mid(server, 1), mid(server, 2)}, third: {mid(server, 1)}}
+    output = await run(server, played="show", sort="title", limit=20)
+    by_title = {re.sub(r"<<[^>]*>>|<</>>", "", i.title): i for i in output.items}
+    assert by_title["Film 001"].played_by_anyone is True  # one mark is enough
+    assert by_title["Film 002"].played_by_anyone is None  # two users cannot see it: not known
+    assert by_title["Film 003"].played_by_anyone is False
+    nobody = await run(server, played="nobody", sort="title", limit=20)
+    assert "Film 002" in titles(nobody)  # listed, as not known
+    assert next(i for i in nobody.items if "Film 002" in i.title).played_by_anyone is None
+
+
+async def test_a_film_half_watched_by_one_user_and_watched_by_another(emby: bool) -> None:
+    server = library(emby)
+    server.played = {USERS[0]: {mid(server, 4)}}
+    server.partway = {USERS[1]: {mid(server, 4)}}
+    output = await run(server, played="show", sort="title", limit=20)
+    row = next(i for i in output.items if "Film 004" in i.title)
+    assert (row.played_by_anyone, row.users_played, row.users_part_way) == (True, 1, 1)
+
+
+async def test_the_episodes_of_a_show_each_have_a_mark_of_their_own(emby: bool) -> None:
+    server = library(emby, count=3)
+    for m in server.movies:
+        m["Type"] = "Episode"
+    server.played = {USERS[0]: {mid(server, 1)}}
+    server.partway = {USERS[0]: {mid(server, 2)}}  # 30 percent in; the third is not begun
+    output = await run(server, type="episode", played="show", sort="title")
+    marks = [(i.played_by_anyone, i.users_played, i.users_part_way) for i in output.items]
+    assert marks == [(True, 1, 0), (False, 0, 1), (False, 0, 0)]
+    nobody = await run(server, type="episode", played="nobody", sort="title")
+    assert titles(nobody) == ["Film 003"]  # the one not begun, and not the one at 30 percent

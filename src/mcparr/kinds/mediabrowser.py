@@ -39,6 +39,7 @@ names no progress, as ``plex_sessions`` does not.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -1127,7 +1128,8 @@ class LibraryItem(Item):
     other_copies: int | None = Field(
         description="How many other items of this type, anywhere on the server, share an "
         "external id with it (another copy of the same title); null where not looked for (set "
-        "only with `played`) or not known (the server was too large to read to the end)"
+        "only with `played` nobody or somebody), not known (the server was too large to read to "
+        "the end) or not knowable (the item has no external id)"
     )
     other_copy_played: bool | None = Field(
         description="True if a user has marked another copy as played (only with nobody or "
@@ -1163,6 +1165,10 @@ class LibraryList(MediaOutput):
     )
     users_total: int | None = Field(description="Users the server lists, when `played` was asked")
     users_read: int | None = Field(description="Users whose played items were read to the end")
+    list_seconds_ago: int | None = Field(
+        description="How old the list of items is, in seconds, where MCParr kept it from an "
+        "earlier call (for a minute): an item added since is not in it. Marks are always read now"
+    )
     left_out_part_way: int | None = Field(
         description="`nobody`: items of the page left out because a user is part way through "
         "them, which are not items nobody watched"
@@ -1221,6 +1227,11 @@ class LibraryList(MediaOutput):
                 mark = ", marked played: not known"
             if i.users_part_way:
                 mark += f", {i.users_part_way} part way through"
+            if self.played in ("nobody", "somebody"):
+                if i.other_copies is None:
+                    mark += ", other copies not known"
+                elif i.other_copies:
+                    mark += f", {i.other_copies} other copies"
             lines.append(
                 f"{i.item_id or '?'}: {_item_text(i)} ({i.year or '?'}), {high}, {size}, "
                 f"added {(i.added or '?')[:10]}{mark}"
@@ -1242,7 +1253,8 @@ class LibraryList(MediaOutput):
                 said.append(
                     f"Marks were read for {self.users_read} of {self.users_total} users: "
                     "no item is said to be played by nobody, since an unread user may have "
-                    "played it."
+                    "played it. A user counts as unread for an item the server sends no mark "
+                    "or no saved position for."
                 )
         if self.played == "nobody":
             said.append(
@@ -1251,6 +1263,24 @@ class LibraryList(MediaOutput):
                 f"{'' if self.left_out_part_way is None else f' ({self.left_out_part_way} here)'}"
                 ", but a play that left no mark (a few seconds, a device that did not report), "
                 "a user not read, and a film watched somewhere else are not seen."
+            )
+        if self.played in ("nobody", "somebody") and any(
+            i.other_copies is None for i in self.items
+        ):
+            said.append(
+                "Whether another copy of a title exists is not known for the items marked "
+                "`other_copies` null: they have no external id to match a copy by, or the "
+                "server was not read to its end."
+            )
+        if self.played == "nobody" and self.items:
+            said.append(
+                "A copy of a title in another folder is another item: if somebody is part way "
+                "through a copy, it is not seen here."
+            )
+        if self.list_seconds_ago:
+            said.append(
+                f"The list of items was read {self.list_seconds_ago} seconds ago and is kept "
+                "for a minute: an item added since is not in it. The marks were read now."
             )
         if self.total_bound == "at_most":
             said.append(
@@ -1353,6 +1383,7 @@ class _Scan:
     keys: dict[str, tuple[str, ...]]
     read: int
     complete: bool
+    at: float = 0.0
 
 
 async def _scan(
@@ -1404,7 +1435,78 @@ async def _scan(
         if done:
             complete = True
             break
-    return _Scan(ids, keys, read, complete)
+    return _Scan(ids, keys, read, complete, _clock())
+
+
+# What a read of the library's ids leaves in the process, in memory only, for a minute: ids and
+# external ids, never a mark (marks are read anew for each answer, so a film watched a minute ago
+# counts). A scan that was cut at its limit is not kept, so the next call may get further.
+SCAN_KEEP_SECONDS: Final = 60.0
+MAX_KEPT_SCANS: Final = 4
+_KEPT_SCANS: dict[tuple[object, ...], _Scan] = {}
+_SCAN_FLIGHTS: dict[tuple[object, ...], anyio.Event] = {}
+
+
+def _clock() -> float:
+    return time.monotonic()
+
+
+def forget_scans() -> None:
+    """Drop every kept scan: the server calls it when it stops, and tests between tests."""
+    _KEPT_SCANS.clear()
+
+
+def _keep_scan(key: tuple[object, ...], found: _Scan) -> None:
+    now = _clock()
+    for old in [
+        k
+        for k, v in _KEPT_SCANS.items()
+        if now - v.at >= SCAN_KEEP_SECONDS or (k[0] == key[0] and k[1] != key[1])
+    ]:
+        del _KEPT_SCANS[old]
+    if not found.complete:
+        return
+    while len(_KEPT_SCANS) >= MAX_KEPT_SCANS:
+        del _KEPT_SCANS[min(_KEPT_SCANS, key=lambda k: _KEPT_SCANS[k].at)]
+    _KEPT_SCANS[key] = found
+
+
+async def _kept_scan(
+    d: Dialect,
+    client: ServiceClient,
+    instance: str,
+    kind: str,
+    query: Mapping[str, str | int],
+    arguments: LibraryInput,
+) -> _Scan:
+    """:func:`_scan`, or the one kept for a minute for the same instance (its address and
+    credential as they are now), type, query and dates; or the read another call has under way."""
+    key: tuple[object, ...] = (
+        instance,
+        client.fingerprint(),
+        d.kind,
+        kind,
+        tuple(sorted(query.items())),
+        arguments.added_since,
+        arguments.added_before,
+        arguments.sort,
+    )
+    while True:
+        kept = _KEPT_SCANS.get(key)
+        if kept is not None and _clock() - kept.at < SCAN_KEEP_SECONDS:
+            return kept
+        flight = _SCAN_FLIGHTS.get(key)
+        if flight is None:
+            break
+        await flight.wait()  # another call reads it: take what it kept, or read it here
+    flight = _SCAN_FLIGHTS[key] = anyio.Event()
+    try:
+        found = await _scan(d, client, instance, kind, query, arguments)
+        _keep_scan(key, found)
+        return found
+    finally:
+        del _SCAN_FLIGHTS[key]
+        flight.set()
 
 
 async def _marks_of(
@@ -1495,6 +1597,22 @@ def _library_item(
     )
 
 
+def whose_view(kind: str) -> str:
+    """What an API key, which has no user, sees: said in the descriptions of the lists (#536)."""
+    base = " Every item of the server, also those some users cannot see: the key has no user."
+    if kind == "emby":
+        return base + " (Emby's reference does not say this; it is read so, and not confirmed.)"
+    return base
+
+
+def _age(scan: _Scan | None) -> int | None:
+    """Whole seconds since a kept scan was read, or None for one read for this call."""
+    if scan is None:
+        return None
+    seconds = int(_clock() - scan.at)
+    return seconds if seconds >= 1 else None
+
+
 async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput) -> LibraryList:
     instance = choose_instance(context, d.kind, arguments.instance)
     kind = LIBRARY_TYPES[arguments.type]
@@ -1552,7 +1670,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
                 {d.param("includeItemTypes"): kind},
             )
         if scanning:
-            scan = await _scan(d, client, instance, kind, query, arguments)
+            scan = await _kept_scan(d, client, instance, kind, query, arguments)
             candidates = scan.ids
             if filtering:
                 wanted_in = arguments.played == "somebody"
@@ -1595,7 +1713,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         everywhere: _Scan | None = None
         if arguments.played is not None and users.listed and page_ids:
             marks = await _marks_of(d, client, instance, users, page_ids)
-        if arguments.played is not None and page_ids:
+        if filtering and page_ids:
             # Another copy may be in another library, outside the filter: look at the whole server.
             narrowed = (
                 wanted is not None
@@ -1605,7 +1723,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             everywhere = (
                 scan
                 if scan is not None and not narrowed
-                else await _scan(
+                else await _kept_scan(
                     d,
                     client,
                     instance,
@@ -1637,10 +1755,10 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             continue
         copies: int | None = None
         copy_played: bool | None = None
-        if everywhere is not None and everywhere.complete and position in everywhere.keys:
-            twins = {o for key in everywhere.keys[position] for o in by_key.get(key, ())} - {
-                position
-            }
+        own_keys = everywhere.keys.get(position, ()) if everywhere is not None else ()
+        if everywhere is not None and everywhere.complete and own_keys:
+            # An item with no external id cannot be matched to a copy: that is not "no copy".
+            twins = {o for key in own_keys for o in by_key.get(key, ())} - {position}
             copies = len(twins)
             copy_played = True if any(t in played_set for t in twins) else None
         built = _library_item(d, meta, other=copies, other_played=copy_played)
@@ -1685,6 +1803,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         users_read=read_users if arguments.played is not None else None,
         left_out_part_way=part_way_left_out if arguments.played == "nobody" else None,
         scanned=scan.read if scan is not None else None,
+        list_seconds_ago=_age(scan),
         items=items,
         note=note,
         places=places,
@@ -2388,7 +2507,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 f"newest first, from all libraries or one (an id {kind}_libraries lists): each "
                 f"item's id (for {kind}_item), title, show, season and episode, and when it "
                 f"was added. Items added at the same moment have no fixed order, so reading on may "
-                "repeat or miss one. "
+                "repeat or miss one." + whose_view(kind) + " "
                 f"{NO_PLAY_DATA} {kind}_item says whether any user has played an item.",
             ),
             service=kind,
@@ -2414,7 +2533,8 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
                 "unplayed, and another copy of a title in another folder is another item with its "
                 "own mark (`other_copies` counts those). Without `played` the list says nothing of "
                 "plays: never call something unwatched from it. No file paths. "
-                "A mark set by hand counts as played; a play of a few seconds leaves none.",
+                "A mark set by hand counts as played; a play of a few seconds leaves none, and a "
+                "film somebody is part way through is left out of `nobody`." + whose_view(kind),
             ),
             service=kind,
             input_model=library_inputs(d),
@@ -2452,7 +2572,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             description=described(
                 "collections",
                 f"{label}'s collections (box sets): each one's id (for {kind}_collection), "
-                "title and how many items it holds.",
+                "title and how many items it holds." + whose_view(kind),
             ),
             service=kind,
             input_model=OffsetInput,
@@ -2466,7 +2586,7 @@ def tools(d: Dialect, *, extra: Mapping[str, str] | None = None) -> tuple[ToolSp
             description=described(
                 "collection",
                 f"The items in one {label} collection, by its id: each one's id, type, title, "
-                "show, season and episode, and year. No file paths.",
+                "show, season and episode, and year. No file paths." + whose_view(kind),
             ),
             service=kind,
             input_model=collection_input,
