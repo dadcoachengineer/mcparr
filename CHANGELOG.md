@@ -11,8 +11,8 @@ heading to the next, as the notes of that version's GitHub Release.
   containers whose details a call reads, it points to `docker_container` (#618).
 - `stack_timeline` now says that it can't see a removed container: Docker lists only those that
   exist (#623).
-- `stack_timeline` says how much space was free on each disk of Sonarr, Radarr and Lidarr at the
-  latest snapshot, with the time of that snapshot, and no request of its own (#627).
+- `stack_timeline` says how much space was free where Sonarr, Radarr and Lidarr keep their media at
+  the latest snapshot, with the time of that snapshot, and no request of its own (#627).
 
 ## 0.6.2
 

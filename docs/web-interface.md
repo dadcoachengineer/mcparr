@@ -565,12 +565,18 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
 
   `stack_timeline` also says how much was free at each app's latest snapshot, with the time of that
   snapshot ("3.4 TB free at 2026-12-25 02:00Z"): a stored figure, at times hours old, for which
-  nothing is asked of an app. One line a disk (figures within half a percent are one disk, and the
-  line has the newest snapshot's figure and time), the fullest first, at most ten. An app has no
-  line if its latest snapshot holds no free space, if it did not answer when last asked, or if its
-  address has changed since, or if its storage tool is switched off (on a shared disk, the line
-  names only the apps whose tool is on). The line about a fall names a storage tool only if one of
-  its apps' tools is on;
+  nothing is asked of an app. Figures within half a percent of each other, of one app or of
+  several, are probably one disk and make one line, which has the newest snapshot's figure and
+  time; the line with the least free space comes first, at most ten lines. An app has no line if
+  its latest snapshot holds no free space, if this call asked it for something and the read failed
+  or timed out, if it did not give a snapshot that was due in the time a call had (which is noted
+  until it gives one), if its address has changed since, or if its storage tool is switched off. An
+  app that failed to answer while its snapshot was less than 6 hours old leaves nothing stored: if
+  this call does not ask it anything that fails, its line shows the snapshot's figure and time.
+
+  An app whose storage tool is switched off shows no free space figure anywhere in the answer:
+  neither here nor in the line about a fall, and a shared disk names only the apps whose tool is
+  on;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;
