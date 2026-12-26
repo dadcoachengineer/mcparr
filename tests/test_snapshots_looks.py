@@ -29,7 +29,7 @@ from test_stack_health_warnings import check, sonarr
 from test_stack_timeline import NOW, paged
 
 from mcparr import download_code, person_code, snapshots
-from mcparr.config import Instance
+from mcparr.config import Instance, Tools
 from mcparr.db import Database
 from mcparr.kinds import KINDS
 from mcparr.kinds.kuma import KUMA
@@ -93,10 +93,14 @@ async def look_around(
     *,
     now: float = T0,
     arguments: dict[str, Any] | None = None,
+    tools: Tools | None = None,
 ) -> tuple[StackTimeline, FakeContext]:
     store = Snapshots(db, clock=lambda: now) if db is not None else None
     spec = stack_timeline_tool(
-        StackSources(lambda: listed, KINDS, list, snapshots=lambda: store), clock=lambda: NOW
+        StackSources(
+            lambda: listed, KINDS, list, tools=lambda: tools or Tools(), snapshots=lambda: store
+        ),
+        clock=lambda: NOW,
     )
     context = FakeContext(
         KUMA, spec, {}, instances=(), others={n: (SONARR, a) for n, a in world.items()}

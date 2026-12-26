@@ -1099,6 +1099,13 @@ class Database:
                 found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
         return found
 
+    def snapshot_unanswered(self, instances: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+        """The (kind, instance) pairs that did not answer when last asked for a look: a look that
+        was not given is kept only until one is."""
+        with self._connect() as conn:
+            marked = conn.execute("SELECT DISTINCT kind, instance FROM app_snapshot WHERE cut = 1")
+            return {(kind, instance) for kind, instance in marked} & set(instances)
+
     def snapshot_due(
         self, instances: Collection[tuple[str, str]], now: float
     ) -> set[tuple[str, str]]:

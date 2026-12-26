@@ -25,8 +25,8 @@ import contextvars
 import logging
 import re
 import time
-from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
 import anyio
@@ -199,6 +199,13 @@ class Snapshots:
 
         return await self._within(ask, set(), "read")
 
+    async def unanswered(
+        self, instances: Collection[tuple[str, str]]
+    ) -> set[tuple[str, str]] | None:
+        """The instances that did not answer when last asked for a look; None if the database
+        cannot be read in time."""
+        return await self._within(lambda: self._db.snapshot_unanswered(instances), None, "read")
+
     async def looks(
         self, instances: Collection[tuple[str, str]], at: float
     ) -> dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]] | None:
@@ -365,6 +372,34 @@ def _one_line_a_disk(drops: list[SpaceChange]) -> list[SpaceChange]:
         else:
             lines.append(drop)
     return lines
+
+
+@dataclass(frozen=True)
+class SpaceFree:
+    """The room left at one place at a look: ``apps`` are the (kind, instance) that report it, and
+    ``taken`` is the time of the look that ``free`` is from."""
+
+    apps: tuple[tuple[str, str], ...]
+    free: int
+    taken: float
+
+
+def free_space(latest: Mapping[tuple[str, str], SnapshotRow]) -> list[SpaceFree]:
+    """The free space at each place of the latest look of each instance, the least first. Places
+    whose figures agree are one disk (:data:`SAME_DISK`): one line, with the newest look's figure
+    and time."""
+    found = [
+        (row.taken, free, key) for key, row in latest.items() for free in _places(row).values()
+    ]
+    lines: list[SpaceFree] = []
+    for taken, free, key in sorted(found, key=lambda f: (-f[0], f[1], f[2])):
+        for index, line in enumerate(lines):
+            if abs(line.free - free) <= SAME_DISK * max(line.free, free):
+                lines[index] = replace(line, apps=tuple(sorted({*line.apps, key})))
+                break
+        else:
+            lines.append(SpaceFree((key,), free, taken))
+    return sorted(lines, key=lambda line: (line.free, line.apps))
 
 
 def _differences(key: tuple[str, str], earlier: SnapshotRow, latest: SnapshotRow) -> list[Change]:

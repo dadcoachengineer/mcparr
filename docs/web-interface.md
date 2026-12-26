@@ -561,7 +561,15 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   stack's ordinary downloads move tens of gigabytes, so a smaller fall is noise on a big disk, and
   50 GB alone would call every download on a small disk a trend, so both must hold. Apps whose
   figures agree within half a percent at both looks are on one disk and make one line. The place
-  itself is not named: the line names the storage tool that shows it;
+  itself is not named: the line names the storage tool that shows it.
+
+  `stack_timeline` also says how much was free at each app's latest snapshot, with the time of that
+  snapshot ("3.4 TB free at 2026-12-25 02:00Z"): a stored figure, at times hours old, for which
+  nothing is asked of an app. One line a disk (figures within half a percent are one disk, and the
+  line has the newest snapshot's figure and time), the fullest first, at most ten. An app has no
+  line if its latest snapshot holds no free space, if it did not answer when last asked, or if its
+  address has changed since. The storage tool named for the current figure is one that is switched
+  on;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;
