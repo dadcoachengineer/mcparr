@@ -742,7 +742,90 @@ def _error_text(first: Any) -> str:
                 f"{location}: An environment variable's name has letters, digits and underscores "
                 "and does not start with a digit."
             )
-    return f"{location}: {first['msg']}"
+    return f"{location}: {in_words(first)}"
+
+
+# What a pattern of a setting or an option allows, for a person. A pattern with no entry here (and
+# that is not one of the two names above) is said as "has a form that is not allowed", which tells
+# nobody what to type: tests/test_web_option_words.py fails for any such pattern of config.yaml or
+# of a kind's options, so a new one is given words when it is first used.
+_PATH_PATTERN: Final = r"^/[^\x00-\x1f\x7f]*$"
+PATTERN_WORDS: Final = {
+    _PATH_PATTERN: "must be a path that starts with /",
+    r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$": (
+        "must be a container's name: at most 128 letters, digits, underscores, dots and hyphens, "
+        "starting with a letter or a digit"
+    ),
+    r"^[A-Za-z0-9_+-]{1,32}(?:/[A-Za-z0-9_+-]{1,32}){0,2}$": (
+        "must be a time zone name such as America/Chicago"
+    ),
+}
+# Types whose message the page rewrites itself (a bound, a whole number) or reads as a form word
+# (an unknown option): left as pydantic words them here.
+_LEFT_AS_WORDED: Final = frozenset(
+    {
+        "int_parsing",
+        "int_from_float",
+        "less_than_equal",
+        "greater_than_equal",
+        "extra_forbidden",
+        "value_error",
+        "assertion_error",
+    }
+)
+
+
+_OWN_TYPES: Final = frozenset({"credential_source"})
+
+
+def _characters(count: object) -> str:
+    return f"{count} character" + ("" if count == 1 else "s")
+
+
+def in_words(item: Any) -> str:
+    """The message of one validation error for a person: no library wording of the form
+    ``String should ...`` or ``Input should ...``."""
+    kind = item["type"]
+    if kind in _LEFT_AS_WORDED:
+        return str(item["msg"])
+    ctx = item.get("ctx") or {}
+    words: dict[str, str] = {
+        "string_type": "must be text",
+        "string_too_short": f"must be at least {_characters(ctx.get('min_length'))}",
+        "string_too_long": f"must be at most {_characters(ctx.get('max_length'))}",
+        "list_type": "must be a list",
+        "set_type": "must be a list",
+        "tuple_type": "must be a list",
+        "dict_type": "must be a set of named values",
+        "model_type": "must be a set of named values",
+        "bool_type": "must be true or false",
+        "bool_parsing": "must be true or false",
+        "int_type": "must be a whole number",
+        "float_type": "must be a number",
+        "float_parsing": "must be a number",
+        "missing": "is required",
+        "none_required": "must be left empty",
+        "too_short": f"must hold at least {ctx.get('min_length')} entries",
+        "too_long": f"must hold at most {ctx.get('max_length')} entries",
+        "greater_than": f"must be more than {ctx.get('gt')}",
+        "less_than": f"must be less than {ctx.get('lt')}",
+        "multiple_of": f"must be a multiple of {ctx.get('multiple_of')}",
+        "finite_number": "must be a finite number",
+    }
+    if kind == "string_pattern_mismatch":
+        pattern = str(ctx.get("pattern"))
+        # A path that starts as it should fails on what it holds further on.
+        if pattern == _PATH_PATTERN and str(item.get("input", "")).startswith("/"):
+            return "must not hold control characters, such as a line break"
+        return PATTERN_WORDS.get(pattern, "has a form that is not allowed")
+    if kind in ("literal_error", "enum"):
+        expected = str(ctx.get("expected", "")).replace("'", "")
+        return f"must be one of {expected}" if expected else "is not one of the allowed values"
+    if kind in words:
+        return words[kind]
+    # A type of the project's own (``PydanticCustomError``) has its own sentence; a type of the
+    # library that is not worded above is said plainly.
+    return str(item["msg"]) if kind in _OWN_TYPES else "is not valid"
 
 
 def parse_config(data: object, *, kinds: Mapping[str, KindSchema], tools: frozenset[str]) -> Config:

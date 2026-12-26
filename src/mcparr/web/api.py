@@ -1371,8 +1371,7 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        draft = inst.parse_draft(body["instance"])
-        inst.refuse_secret_name(draft)
+        draft = inst.read_draft(ws, body["instance"], previous, saving=True)
         change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
@@ -1546,7 +1545,7 @@ async def _test_instance(request: Request, state: WebState) -> Response:
         raise _Refused(400, "retry_login must be true or false")
     try:
         ws = _workspace(state)
-        plan = inst.plan_test(ws, inst.parse_draft(body["instance"]), original)
+        plan = inst.plan_test(ws, inst.read_draft(ws, body["instance"], original), original)
         # A retry sends a credential the app refused once already, so it is its own request, and
         # a Test without it never sends one (R1, #46). The mark is taken here: this retry may
         # claim no rejection, or other retry's claim, made after it.
