@@ -58,6 +58,8 @@ library. MCParr is still read-only, with the same 32 apps and seven new tools.
   it. Only counts leave the server.
 - **Forms mark every wrong field at once,** each with its own sentence
   ([#558](https://github.com/dadcoachengineer/mcparr/issues/558), [#613](https://github.com/dadcoachengineer/mcparr/issues/613)).
+  One exception: in Settings, General a number that isn't written in digits is marked first, and
+  the other wrong fields at the next Save.
 
 **Fixed:**
 
