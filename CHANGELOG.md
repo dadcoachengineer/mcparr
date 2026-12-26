@@ -72,6 +72,16 @@ password. "Connect an assistant" on Home adds a token beside the others, never r
   looks by field and name the apps down at both. A look dated after now is due and deleted. Reading
   and keeping looks gets one second in all from the database. A cut at 20 says how many more, what
   stopped answering comes first, and apps whose free space fell alike are "probably one disk".
+- `stack_timeline` reads the detail of up to 100 containers that started or ended in the window
+  (it was 10), eight at a time, in 3 seconds in all, so a container that Docker keeps restarting
+  is not lost among those restarted by an update. What was not read is the first note. A version
+  with a leading "v" is kept as the version without it (v2.19.2 and 2.19.2 are one), and the first
+  look at an app says so and that a comparison is possible from the next one on.
+- `stack_timeline` also reads the containers created in the window, so one killed and restarted
+  minutes after it was made is said to be. It reads all of an instance's container details with one
+  client (100 took 1.3 s with a client each, 0.23 s with one, on a local fake). A first look is one
+  with no look before it at all, and a version that was kept as a code by an unreleased build is
+  not a change.
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

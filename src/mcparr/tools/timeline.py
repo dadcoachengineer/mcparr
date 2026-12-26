@@ -9,9 +9,9 @@ could not be compared and why. ``not_compared`` says what is not compared at all
 
 What it reads, each through the kind's own reader and its own R1 rules, one request a page:
 
-- Docker: the list of containers (one request) and, for the few whose "Up 3 hours" or "Exited ...
-  ago" says they started or stopped inside the window, the container's own detail (at most
-  :data:`MAX_INSPECTED`, four at once), which gives the exact times. A container whose detail was
+- Docker: the list of containers (one request) and, for each whose "Up 3 hours" or "Exited ...
+  ago" says it started or stopped inside the window, the container's own detail (at most
+  :data:`MAX_INSPECTED`, eight at once), which gives the exact times. A container whose detail was
   not read keeps the approximate time of Docker's text, marked as such. Docker's wording is
   ``units.HumanDuration`` of go-units (``duration.go``) and ``State.String`` of moby
   (``daemon/container/state.go``), read 2026-12-25.
@@ -31,7 +31,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, Self
 
@@ -65,8 +65,11 @@ _log = logging.getLogger("mcparr.tools.timeline")
 # One source may take this long, and Docker's detail requests the last part of it.
 SOURCE_SECONDS: Final = 6.0
 INSPECT_SECONDS: Final = 3.0
-INSPECT_AT_ONCE: Final = 4
-MAX_INSPECTED: Final = 10
+# A host after a reboot or a round of updates restarts most of its containers at once, and a
+# loop among them can only be told from a restart by its own detail, so nearly all are read. The
+# numbers are measured (see docs/services.md): 100 details, 8 at a time, in 3 seconds in all.
+INSPECT_AT_ONCE: Final = 8
+MAX_INSPECTED: Final = 100
 # A history is read at most this many pages of this many events, then said to hold at least that.
 PAGE: Final = 100
 MAX_PAGES: Final = 2
@@ -419,6 +422,11 @@ class Looks(ToolItem):
         description="How many changes of each kind the comparison found, by `what` of "
         "app_changes: also those that app_changes leaves out",
     )
+    first_looks: int = Field(
+        default=0,
+        description="Of `taken`, the apps that had no look at all before this call's: their "
+        "first. Nothing is compared for them yet; a comparison is possible from the next look",
+    )
     not_taken: list[str] = Field(
         default_factory=list,
         description="Apps due for a look that did not answer within the call's 4 seconds (not a "
@@ -484,6 +492,18 @@ class StackTimeline(ToolOutput):
         numbers and the names of its own instances, never a value from an app."""
         whole = self.whole()
         said: list[str] = []
+        # First, since a container Docker keeps restarting may be among them.
+        blind = sum(s.not_inspected for s in whole.sources.values())
+        if blind:
+            said.append(
+                f"{counted(blind, 'container')} listed as restarted or new had no restart count "
+                "read "
+                f"(the details of at most {MAX_INSPECTED} containers are read, in "
+                f"{INSPECT_SECONDS:g} seconds in all, and one may fail): one that Docker keeps "
+                "restarting can't be told from one restarted by hand or only just made there. "
+                "Ask again, or look at "
+                "docker_containers."
+            )
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
         if not whole.groups and not skipped:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
@@ -515,14 +535,6 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
-        blind = sum(s.not_inspected for s in whole.sources.values())
-        if blind:
-            said.append(
-                f"{counted(blind, 'container')} listed as restarted had no restart count read "
-                f"(only the {MAX_INSPECTED} most telling containers of a Docker instance are "
-                f"inspected, in {INSPECT_SECONDS:g} seconds, and a detail may fail): one that "
-                "Docker keeps restarting can't be told from a restart by hand there."
-            )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -574,10 +586,15 @@ class StackTimeline(ToolOutput):
                 f"Free space compared for {counted(looks.space_compared, 'app')}: none fell by "
                 "50 GB and a tenth."
             )
-        if looks.taken:
+        if looks.taken and looks.first_looks:
             said.append(
-                f"Took {counted(looks.taken, 'look')} at the apps just now, as their last look "
-                "was 6 hours old or more."
+                f"First look at {counted(looks.first_looks, 'app')}: nothing is compared for "
+                "them yet, and a comparison is possible from the next look on."
+            )
+        if looks.taken > looks.first_looks:
+            said.append(
+                f"Took {counted(looks.taken - looks.first_looks, 'look')} at the apps just now, "
+                "as their last look was 6 hours old or more."
             )
         if looks.not_taken:
             said.append(
@@ -1032,6 +1049,8 @@ _PRIORITY: Final = {
     "container_restarting": 0,
     "container_restarted": 1,
     "container_finished": 2,
+    # Made in the window: read after what ended badly or restarted.
+    "container_new": 4,
 }
 # A container is started within seconds of its creation: more than this between the two, past
 # the rounding of Docker's text, says it was started again.
@@ -1066,14 +1085,12 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
         if c.state == "running" and (up := _UP.fullmatch(text)):
             span = docker_span(up["words"])
             if span and span[0] <= window:
-                # One created inside the window is a candidate only where its own uptime is shorter
-                # than its age by more than any rounding: it was started again after it was made.
-                # What merely was created is not asked about.
+                # One created inside the window whose uptime is about its age was only made, or
+                # was restarted within minutes: its detail tells, and it is read after the rest.
+                what = "container_restarted"
                 if new is not None and span[1] + _CREATION_SLACK >= (now - new).total_seconds():
-                    continue
-                found.append(
-                    _Seen(c.name, unfenced(c.name), "container_restarted", *span, created=new)
-                )
+                    what = "container_new"
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, created=new))
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
@@ -1089,8 +1106,8 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                     else:
                         what = "container_stopped"
                 found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code, created=new))
-    # The most telling first, since few get inspected: what ended badly, then what was restarted
-    # (whether Docker did it), then the rest; the most recent first within each.
+    # The most telling first, in case not all are inspected: what ended badly, then what was
+    # restarted (whether Docker did it), then the rest; the most recent first within each.
     found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
     return found
 
@@ -1159,24 +1176,36 @@ async def _docker(
         [(i, s) for i, s in enumerate(candidates[:MAX_INSPECTED]) if s.raw] if exact_times else []
     )
 
-    async def inspect(index: int, seen: _Seen) -> None:
+    async def inspect(index: int, seen: _Seen, ask: Callable[[str], Awaitable[Any]]) -> None:
         async with limiter:
             found.requests += 1  # a failed or cut-off request was sent as well
             try:
-                detail = await docker.container(
-                    context, docker.ContainerInput(instance=instance, container=seen.raw or "")
-                )
+                detail = await ask(seen.raw or "")
             except (ToolError, ServiceError, ValueError):
                 return
             exact[index] = detail
 
-    with anyio.move_on_after(INSPECT_SECONDS):
-        async with anyio.create_task_group() as group:
-            for index, seen in inspected:
-                group.start_soon(inspect, index, seen)
+    if inspected:
+        try:
+            async with docker.inspecting(context, instance) as ask:
+                with anyio.move_on_after(INSPECT_SECONDS):
+                    async with anyio.create_task_group() as group:
+                        for index, seen in inspected:
+                            group.start_soon(inspect, index, seen, ask)
+        except (ToolError, ServiceError, ValueError):
+            _log.warning("stack_timeline read no container detail of %s", instance, exc_info=True)
     merged: set[str | None] = set()
     for index, seen in enumerate(candidates):
         detail = exact.get(index)
+        if seen.what == "container_new":
+            # Made in the window, and its uptime is about its age: only its restart count says
+            # whether it was restarted since. One that was not is only the creation above.
+            if detail is None or detail.restart_count is None:
+                found.not_inspected += 1
+                continue
+            if detail.restart_count == 0:
+                continue
+            seen = replace(seen, what="container_restarted")
         exact_at = None
         if detail is not None:
             exact_at = moment(
@@ -1477,6 +1506,14 @@ async def _compare(
         )
         for c in sorted(result.changes, key=lambda c: _CHANGE_ORDER.index(c.what))
     ]
+    # A first look is one with none before it at all: one inside the window is a look already.
+    fresh = [
+        key
+        for key, (earlier, latest) in found.items()
+        if earlier is None and latest is not None and latest.taken >= now.timestamp() - 60
+    ]
+    older = await store.looks(fresh, now.timestamp() - 60) if fresh else {}
+    first = sum(1 for key in fresh if older is not None and older[key][0] is None)
     looks = Looks(
         state="compared",
         compared=len(result.compared),
@@ -1485,6 +1522,7 @@ async def _compare(
         warnings_compared=result.warnings_compared,
         down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
         taken=taken[0],
+        first_looks=min(first, taken[0]),
         changes=dict(Counter(c.what for c in changes)),
         not_taken=[f"{name}" for name in taken[1]],
         skipped=[

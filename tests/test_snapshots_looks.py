@@ -250,7 +250,10 @@ async def test_a_first_call_ever_takes_a_look_of_each_app_and_says_how_many(db: 
     assert asked(context, "/api/v3/health") == ["tv", "tv4k"]
     assert asked(context, "/api/v3/rootfolder") == ["tv", "tv4k"]
     text = said(output)
-    assert "Took 2 looks at the apps just now" in text
+    assert output.looks.first_looks == 2
+    assert "First look at 2 apps: nothing is compared for them yet" in text
+    assert "from the next look on" in text
+    assert "Took 2 looks" not in text
     # a first look is nothing to compare with: no app is called unchanged
     assert output.looks.compared == 0
     assert "no version, warning or answering differs" not in text
@@ -699,3 +702,14 @@ async def test_a_cut_of_the_falls_in_free_space_says_how_many_more(
     assert len(output.space_drops) == tl.MAX_CHANGES
     assert output.space_drops_not_shown == 5
     assert "5 more falls in free space not shown" in said(output)
+
+
+async def test_a_look_inside_the_window_is_a_look_so_the_next_one_is_not_the_first(
+    db: Database,
+) -> None:
+    seeded(db, with_space("tv", T0 - 7 * HOUR, TV_PATH, 5 * TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    assert output.looks.taken == 1
+    assert output.looks.first_looks == 0
+    assert "First look" not in said(output)
+    assert "Took 1 look" in said(output)
