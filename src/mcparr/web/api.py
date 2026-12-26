@@ -857,7 +857,7 @@ async def _save_general(request: Request, state: WebState) -> Response:
         # Turned off: the snapshots of the apps are deleted now, not at the next hourly prune.
         if not config.server.keep_snapshots:
             try:
-                state.db.snapshot_clear()
+                await anyio.to_thread.run_sync(state.db.snapshot_clear)
             except DatabaseError as error:
                 _log.error("the snapshots could not be deleted: %s", error)
                 raise inst.InstanceError(

@@ -58,6 +58,9 @@ history under the new name, and a revoked one shows as `name (revoked)`. The log
 The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
 password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
 
+- Turning the snapshots off deletes them for good: a call under way cannot write one after the
+  delete (the database refuses it in the same transaction), the freed space is overwritten, and
+  the write-ahead log is truncated, so no code is left in the bytes of the database files.
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

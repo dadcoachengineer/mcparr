@@ -135,6 +135,14 @@ class Snapshots:
         self._db = db
         # Read at each call, so a test that sets the world's clock for a module sets it here too.
         self._clock = clock if clock is not None else lambda: time.time()
+        # What every deletion of the looks raises, as read when this store first asked the
+        # database; a deletion after that stops this store's write (in the database's transaction).
+        self._epoch: int | None = None
+
+    def _read_epoch(self) -> int | None:
+        if self._epoch is None:
+            self._epoch = self._db.snapshot_epoch()
+        return self._epoch
 
     async def take(self, looks: Sequence[Look], *, now: float | None = None) -> int:
         """Keep a look of each instance not looked at within six hours; never raises. Returns how
@@ -144,7 +152,11 @@ class Snapshots:
         moment = self._clock() if now is None else now
         try:
             rows = [row(look, moment) for look in looks]
-            return await anyio.to_thread.run_sync(lambda: self._db.snapshot_take(rows, now=moment))
+
+            def write() -> int:
+                return self._db.snapshot_take(rows, now=moment, epoch=self._read_epoch())
+
+            return await anyio.to_thread.run_sync(write)
         except (DatabaseError, RuntimeError, ValueError, OSError):
             _log.warning("snapshots were not taken", exc_info=True)
             return 0
@@ -153,9 +165,12 @@ class Snapshots:
         """The instances with no look in the last six hours; none if the database cannot be read
         (then nothing is asked of an app for a look that could not be kept)."""
         try:
-            return await anyio.to_thread.run_sync(
-                lambda: self._db.snapshot_due(instances, self._clock())
-            )
+
+            def ask() -> set[tuple[str, str]]:
+                self._read_epoch()
+                return self._db.snapshot_due(instances, self._clock())
+
+            return await anyio.to_thread.run_sync(ask)
         except DatabaseError:
             _log.warning("snapshots were not read", exc_info=True)
             return set()

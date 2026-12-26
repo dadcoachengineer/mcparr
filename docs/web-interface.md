@@ -565,7 +565,7 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
 A keyed code is an HMAC-SHA256 under a key derived from the installation's secret (the way person
 and download codes are made, with a label of its own). Reading the database file does not let anyone
 test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
-match, so every warning looks new once. No title, name, path or message of an app, and no free disk
+match, and so does the address code: the older looks are deleted when the first look under the new secret is kept, and an app is not compared again until it has two looks under it. No title, name, path or message of an app, and no free disk
 space (but the root folders') or other number of an app, is kept, and a test reads the database
 file to check. At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with
 25 apps, each with two warnings and two root folders (the most it keeps), 3,000 rows added about

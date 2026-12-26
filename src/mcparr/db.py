@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import sqlite3
 import stat
@@ -45,6 +46,7 @@ from typing import Final
 
 DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
+_log = logging.getLogger("mcparr.db")
 SCHEMA_VERSION: Final = 2
 MAX_LOG_LABEL: Final = 100
 # The masking log is kept for good, so a file that flips without end must not fill the disk. At
@@ -960,13 +962,24 @@ class Database:
 
     # --- snapshots of the apps (#537) -----------------------------------------------------------
 
-    def snapshot_take(self, rows: Sequence[SnapshotRow], *, now: float) -> int:
+    def snapshot_epoch(self) -> int:
+        """The number that every deletion of all the looks raises. A store that took it before a
+        deletion cannot write after it (``snapshot_take``)."""
+        with self._connect() as conn:
+            return _epoch_of(conn)
+
+    def snapshot_take(
+        self, rows: Sequence[SnapshotRow], *, now: float, epoch: int | None = None
+    ) -> int:
         """Keep each of ``rows`` unless its instance was looked at within the last six hours, in
         one transaction, so two calls at once keep one. A look of an instance at another address
         replaces the older looks: they were of another server. Looks past 30 days go. Returns how
-        many were kept."""
+        many were kept. With ``epoch``, nothing is kept if all the looks were deleted since that
+        number was read, decided in the same transaction as the write."""
         kept = 0
         with self._connect() as conn:
+            if epoch is not None and _epoch_of(conn) != epoch:
+                return 0
             conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
             for row in rows:
                 conn.execute(
@@ -1036,17 +1049,48 @@ class Database:
         return due
 
     def snapshot_clear(self) -> None:
-        """Delete every look."""
+        """Delete every look, for good: the epoch is raised in the same transaction (a call under
+        way cannot write one after it), the freed space is overwritten, and the write-ahead log is
+        truncated, so the codes are not left in the bytes of the files. Where the log cannot be
+        truncated now (another reader holds it), the hourly prune does it."""
         with self._connect() as conn:
-            conn.execute("DELETE FROM app_snapshot")
+            self._erase_looks(conn)
+        self._truncate_log()
+
+    def _erase_looks(self, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA secure_delete=ON")
+        conn.execute("DELETE FROM app_snapshot")
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('snapshot_epoch', '1')"
+            " ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+        )
+
+    def _truncate_log(self) -> None:
+        """Checkpoint the log and cut it to nothing; a refusal is not an error."""
+        try:
+            conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        except sqlite3.Error:
+            return
+        try:
+            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.Error:
+            _log.warning("the write-ahead log was not truncated; the next prune will try")
+        finally:
+            conn.close()
 
     def snapshot_keep(self, keep: set[tuple[str, str]], *, now: float, enabled: bool) -> None:
         """Delete every look when ``enabled`` is False, else those past 30 days and those of an
         instance that is not in ``keep``: one that was removed, or renamed, starts again."""
+        if not enabled:
+            with self._connect() as conn:
+                (left,) = conn.execute("SELECT COUNT(*) FROM app_snapshot").fetchone()
+                if left:
+                    self._erase_looks(conn)
+            # Also when nothing is left: an earlier truncation may have been refused.
+            self._truncate_log()
+            return
         with self._connect() as conn:
-            if not enabled:
-                conn.execute("DELETE FROM app_snapshot")
-                return
             conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
             rows = conn.execute("SELECT DISTINCT kind, instance FROM app_snapshot").fetchall()
             for kind, instance in rows:
@@ -1137,6 +1181,11 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM activity WHERE time < ?", (current - activity_days * _DAY,))
             conn.execute("DELETE FROM app_log WHERE time < ?", (current - log_days * _DAY,))
+
+
+def _epoch_of(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'snapshot_epoch'").fetchone()
+    return int(row[0]) if row is not None else 0
 
 
 def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:

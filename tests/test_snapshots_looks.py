@@ -475,3 +475,82 @@ async def test_the_text_and_the_notes_carry_the_same_sentences(db: Database) -> 
     for note in output.own_notes():
         assert note in output.text()
     assert count(db) >= 1
+
+
+# --- the switch, for good (#537) -------------------------------------------------------------
+
+
+async def test_a_look_taken_by_a_call_under_way_when_the_looks_are_deleted_is_not_kept(
+    db: Database,
+) -> None:
+    store = Snapshots(db, clock=lambda: T0)
+    assert await store.due([("sonarr", "tv")]) == {("sonarr", "tv")}  # the call has begun
+    db.snapshot_clear()  # the switch goes off while it runs
+    look = snapshots.Look("sonarr", "tv", ADDRESS, True, "4.0.9", 0, 0, (), ())
+    with snapshots.deriving(TEST_SECRET):
+        assert await store.take([look], now=T0) == 0
+    assert count(db) == 0
+    # A call that begins after the deletion (the switch back on) keeps its looks.
+    fresh = Snapshots(db, clock=lambda: T0)
+    await fresh.due([("sonarr", "tv")])
+    with snapshots.deriving(TEST_SECRET):
+        assert await fresh.take([look], now=T0) == 1
+
+
+def test_a_clear_by_the_prune_stops_a_store_taken_before_it_too(db: Database) -> None:
+    epoch = db.snapshot_epoch()
+    db.snapshot_keep(set(), now=T0, enabled=False)
+    assert db.snapshot_take([row(at=T0)], now=T0, epoch=epoch) == 1  # nothing was there: no bump
+    db.snapshot_keep(set(), now=T0, enabled=False)
+    assert db.snapshot_take([row("film", at=T0 + 7 * HOUR)], now=T0 + 7 * HOUR, epoch=epoch) == 0
+
+
+def test_the_codes_are_not_left_in_the_bytes_of_the_database_or_its_log(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    marker = "sc-zzmarkerqqqqzzmarker"
+    db.snapshot_take([row(at=T0, codes=(marker,), space=(f"{marker}:123",))], now=T0)
+
+    def everything() -> bytes:
+        return b"".join(p.read_bytes() for p in tmp_path.glob("mcparr.db*") if p.is_file())
+
+    assert marker.encode() in everything()
+    db.snapshot_clear()
+    assert marker.encode() not in everything()
+    wal = tmp_path / "mcparr.db-wal"
+    assert not wal.exists() or wal.stat().st_size == 0
+
+
+def test_the_prune_with_the_setting_off_leaves_no_codes_either(tmp_path: Path) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    marker = "sc-yymarkerqqqqyymarker"
+    db.snapshot_take([row(at=T0, codes=(marker,))], now=T0)
+    db.snapshot_keep(set(), now=T0, enabled=False)
+    data = b"".join(p.read_bytes() for p in tmp_path.glob("mcparr.db*") if p.is_file())
+    assert marker.encode() not in data
+
+
+def test_a_refused_truncation_does_not_fail_the_clear(db: Database, monkeypatch: Any) -> None:
+    import sqlite3
+
+    real = sqlite3.connect
+
+    class Refusing:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self.conn = conn
+
+        def execute(self, sql: str, *rest: Any) -> Any:
+            if "wal_checkpoint" in sql:
+                raise sqlite3.OperationalError("database is locked")
+            return self.conn.execute(sql, *rest)
+
+        def close(self) -> None:
+            self.conn.close()
+
+    db.snapshot_take([row(at=T0)], now=T0)
+    monkeypatch.setattr(
+        "mcparr.db.sqlite3.connect",
+        lambda *a, **k: Refusing(real(*a, **k)),
+    )
+    db.snapshot_clear()
+    monkeypatch.undo()
+    assert count(db) == 0
