@@ -1285,6 +1285,11 @@ class LibraryList(MediaOutput):
                     "mark belongs to one item: another copy of a title in another folder has "
                     "its own."
                 )
+            elif not self.items and self.users_read != self.users_total:
+                said.append(
+                    f"Marks were read for {self.users_read} of {self.users_total} users: no item "
+                    "is shown, since for each the mark of a user was missing."
+                )
             elif any(i.users_read != self.users_total for i in self.items):
                 said.append(
                     "For some items the marks of not every user could be read (`users_read` is "

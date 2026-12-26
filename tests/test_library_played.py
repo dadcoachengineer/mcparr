@@ -23,6 +23,7 @@ from test_kind_emby import PUBLIC as EMBY_PUBLIC
 from test_kind_jellyfin import INFO as JF_INFO
 from test_kind_jellyfin import PUBLIC as JF_PUBLIC
 
+from mcparr.kinds import common
 from mcparr.kinds import mediabrowser as mb
 from mcparr.kinds.emby import EMBY
 from mcparr.kinds.jellyfin import JELLYFIN
@@ -292,6 +293,7 @@ async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: boo
     nobody = await run(server, played="nobody", sort="title", limit=10)
     assert nobody.items == []  # every item is unread for one user: none is called nobody's
     assert nobody.left_out_unread == 5
+    assert "Marks were read for 2 of 3 users" in " ".join(nobody.own_notes())
     shown = await run(server, played="show", sort="title", limit=10)
     assert all(i.played_by_anyone in (None, True) for i in shown.items)
     assert all(i.users_read == 2 for i in shown.items)
@@ -785,30 +787,50 @@ async def test_two_calls_at_once_share_one_read_of_the_scan(
     assert scan_reads(server) == 1
 
 
-async def test_five_calls_at_once_read_the_users_four_reads_at_a_time_in_all(emby: bool) -> None:
+async def test_five_calls_at_once_read_the_users_four_reads_at_a_time_in_all(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     server = library(emby, count=6)
-    answers = server.answers()
-    most = [0]
-    inner = server.items
+    part = next(iter(server.kind.schema.credential_parts))
+    under_way: dict[object, int] = {}
+    most: dict[object, int] = {}
+    most_in_all = [0]
+    real = common.get_json
 
-    def watch(request: httpx.Request) -> httpx.Response:
-        for limiter in mb._LIMITERS.values():
-            most[0] = max(most[0], limiter.statistics().borrowed_tokens)
-        return inner(request)
+    async def slow(client: Any, rule: str, **kwargs: Any) -> Any:
+        if rule not in ("played_list", "played"):
+            return await real(client, rule, **kwargs)
+        key = client.fingerprint()
+        under_way[key] = under_way.get(key, 0) + 1
+        most[key] = max(most.get(key, 0), under_way[key])
+        most_in_all[0] = max(most_in_all[0], sum(under_way.values()))
+        try:
+            await anyio.sleep(0.02)  # the read takes a while, so that reads overlap
+            return await real(client, rule, **kwargs)
+        finally:
+            under_way[key] -= 1
 
-    key = ("/emby" if emby else "") + "/Items"
-    answers[key] = watch
-    if emby:
-        for user in server.users:
-            answers[f"/emby/Users/{user}/Items"] = watch
+    monkeypatch.setattr(mb, "get_json", slow)
 
-    async def one() -> None:
-        await call(server.kind, server.tool, answers, {"played": "nobody"})
+    async def one(credentials: dict[str, str] | None) -> None:
+        await call(
+            server.kind,
+            server.tool,
+            server.answers(),
+            {"played": "nobody"},
+            credentials=credentials,
+        )
 
     async with anyio.create_task_group() as group:
         for _ in range(5):
-            group.start_soon(one)
-    assert 2 <= most[0] <= mb.PLAYER_READS_AT_ONCE
+            group.start_soon(one, None)
+        for _ in range(5):
+            group.start_soon(one, {part: "another-key-0123456789"})
+    # Five calls with one key share four reads (a limit for each call would let 15 through) ...
+    assert len(most) == 2
+    assert all(2 <= n <= mb.PLAYER_READS_AT_ONCE for n in most.values())
+    # ... and a second key is another server's limit, not the same one.
+    assert most_in_all[0] > mb.PLAYER_READS_AT_ONCE
 
 
 async def test_a_page_past_the_end_has_the_lists_own_total_and_nothing_after_it(emby: bool) -> None:
@@ -831,3 +853,27 @@ async def test_a_page_past_the_end_has_the_lists_own_total_and_nothing_after_it(
     )
     assert isinstance(collections, mb.Collections)
     assert collections.truncated is False
+
+
+async def test_the_count_past_the_end_is_the_count_of_the_same_filter(emby: bool) -> None:
+    """The list's own count is asked for with the library and the type of the page: an extra film
+    in another library and an item of another type must not be in it."""
+    server = library(emby, count=6)
+    first, second = with_libraries(server)
+    other = movie(7, day=1)
+    other["Id"] = "700" if emby else f"{700:032x}"
+    other["ParentId"] = second
+    show = movie(8, day=1, Type="Series")
+    show["Id"] = "800" if emby else f"{800:032x}"
+    show["ParentId"] = first
+    server.movies.extend([other, show])
+    output = await run(server, library_id=first, offset=40)
+    assert (output.returned, output.total, output.truncated) == (0, 6, False)
+    recent, _ = await call(
+        server.kind,
+        f"{server.tool.split('_')[0]}_recent",
+        server.answers(),
+        {"offset": 40, "library_id": first},
+    )
+    assert isinstance(recent, mb.Recent)
+    assert (recent.returned, recent.total, recent.truncated) == (0, 6, False)
