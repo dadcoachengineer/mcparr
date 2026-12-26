@@ -109,6 +109,7 @@ from mcparr.tools.registry import (
     Refused,
     TooLarge,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -977,6 +978,16 @@ class Log(ToolOutput):
                 "next_offset": self.offset + ranks[0] + 1 if ranks else None,
                 "places": ranks if self.places is not None else None,
             }
+        )
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        # ``messages`` is exact and counts what ``offset`` counts, a search or not (#599).
+        if self.offset <= 0 or self.lines or self.offset < self.messages:
+            return None
+        since = f", since {self.since}" if self.since else ""
+        return (
+            f"No message is at offset={self.offset} or after: there are {self.messages} at "
+            f"{self.level.value} and above{since}."
         )
 
     def read_on_unsure(self) -> bool:

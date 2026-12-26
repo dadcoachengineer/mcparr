@@ -205,6 +205,10 @@ def _media_type(value: object) -> str | None:
 # --- tautulli_activity ---------------------------------------------------------------------------
 
 
+# What ``searched`` ends with when no filter narrowed the history.
+NO_FILTER: Final = ", no filter"
+
+
 class Session(ToolItem):
     user: str | None = Field(description="The user's display name in Tautulli")
     person: str | None = Field(description=person_code.DESCRIPTION)
@@ -495,6 +499,19 @@ class History(Paged):
                     "lists for the other filters. That is what Tautulli recorded: not what Plex "
                     "played before Tautulli ran or while it kept no history for a user."
                 )
+            elif self.searched.endswith(NO_FILTER):
+                # Nothing was matched: the offset is simply past the plays Tautulli lists, or
+                # Tautulli counts more plays than it gives.
+                if self.offset_read >= (self.total or 0):
+                    said.append(
+                        f"No play is at offset={self.offset_read} or after: Tautulli lists "
+                        f"{self.total}."
+                    )
+                else:
+                    said.append(
+                        f"Tautulli gave no play from offset={self.offset_read} on, though it "
+                        f"counts {self.total}."
+                    )
             else:
                 said.append(
                     f"No play matched ({self.searched}) from offset {self.offset_read} on. "
@@ -634,7 +651,7 @@ def _searched(arguments: HistoryInput) -> str:
     ]
     if arguments.search is not None:
         given.append(f"title holds {arguments.search!r}")
-    return "all plays" + (": " + ", ".join(given) if given else ", no filter")
+    return "all plays" + (": " + ", ".join(given) if given else NO_FILTER)
 
 
 # A title text is matched by MCParr on plays it reads in requests of this many rows, until this many

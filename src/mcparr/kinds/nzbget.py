@@ -1107,6 +1107,8 @@ class Messages(ToolOutput):
     addresses, login names and paths in it, masked as any text from a service is."""
 
     items_field = "items"
+    # Past the rows read there is none, and ``reach`` is where a longer log is spoken for.
+    empty_page_is_the_end = True
 
     instance: str
     total: int | None

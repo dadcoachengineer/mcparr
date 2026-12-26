@@ -208,12 +208,15 @@ class ToolOutput(BaseModel):
         start = getattr(arguments, "offset", 0)
         if not isinstance(start, int) or start <= 0 or getattr(self, "returned", None) != 0:
             return None
+        total = getattr(self, "total", None)
+        counted = total if isinstance(total, int) and not isinstance(total, bool) else None
         if not (type(self).counts_offset_rows or type(self).empty_page_is_the_end):
+            if type(self).total_bounds_rows and counted is not None and start >= counted:
+                # An offset that is not below the most rows there can be is past the end.
+                return f"No row is at offset={start} or after: the app counts {counted}."
             return None
         if self.resume_offset(arguments) is not None:
             return None
-        total = getattr(self, "total", None)
-        counted = total if isinstance(total, int) and not isinstance(total, bool) else None
         reach = self.reach(arguments)
         if reach is not None and start >= reach and (counted is None or reach < counted):
             # The rows are there and ``offset`` cannot get at them: what the tool says of its
@@ -233,6 +236,11 @@ class ToolOutput(BaseModel):
     though the tool's ``total`` does not count what ``offset`` counts (#599). False where rows are
     matches among the rows ``offset`` counts (a search, a filter applied after paging): an empty
     page may then hold plays that did not match. The tools that say neither say nothing."""
+
+    total_bounds_rows: ClassVar[bool] = False
+    """True where ``total`` is at least the rows ``offset`` counts but may be more (a count made
+    without a join its rows have): an empty page need not be the end, but an ``offset`` that is not
+    below the total surely is (#599)."""
 
     counts_offset_rows: ClassVar[bool] = False
     """True where this result's ``total`` counts the same rows as ``offset`` does, for the whole

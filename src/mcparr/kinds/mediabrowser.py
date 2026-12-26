@@ -1263,7 +1263,7 @@ class LibraryList(MediaOutput):
         }.get(self.total_bound or "", "")
         lines = [
             f"{self._service} {self.instance}: {self.returned} of{said} {self.total} "
-            f"{self.type} items (from {self.offset + 1 if self.returned else 0})"
+            f"{self.type} items" + (f" (from {self.offset + 1})" if self.returned else "")
         ]
         for i in self.items:
             size = f"{i.size_bytes / 1024**3:.1f} GiB" if i.size_bytes else "size ?"
@@ -2205,6 +2205,11 @@ class History(MediaPage):
     items_field = "items"
     # No next_offset means the scan reached the log's end, whatever the stops it found.
     empty_page_is_the_end = True
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        # ``offset`` counts log entries here, so it is plays that this page lacks, not rows.
+        said = super().past_end_note(arguments)
+        return said.replace("No row is", "No play is", 1) if said else None
 
     scanned: int = Field(description="Log entries read, newest first, of every kind")
     oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")

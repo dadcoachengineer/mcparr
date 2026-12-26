@@ -352,6 +352,8 @@ class Found(Books):
 
 class Recent(Books):
     counts_offset_rows = False
+    # Past the end the feed holds no entry and no next link (``feed_new``).
+    empty_page_is_the_end = True
 
     def read_on_unsure(self) -> bool:
         # The feed names a next page, so one exists: only its length is not known.

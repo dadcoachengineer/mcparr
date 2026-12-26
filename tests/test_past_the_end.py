@@ -4,6 +4,7 @@ pages by offset, and docker_logs says how many lines the log has."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -12,6 +13,10 @@ from test_kind_docker_logs_and_ports import logs
 from test_read_on_every_tool import CASES, PAGE, Case
 from test_service import Setup, client, setup, swap  # noqa: F401
 
+from mcparr.kinds.mediabrowser import History as JellyfinHistory
+from mcparr.kinds.mediabrowser import Recent
+from mcparr.kinds.qbittorrent import Log as QbitLog
+from mcparr.kinds.qbittorrent import LogLevel
 from mcparr.tools.registry import ToolInput, ToolItem, ToolOutput
 
 pytestmark = pytest.mark.anyio
@@ -21,12 +26,13 @@ pytestmark = pytest.mark.anyio
 SILENT: dict[str, str] = {
     "tautulli_history": "plays are matched against a search after paging; its own sentence speaks",
     "seerr_requests": "requests are matched against tmdb_id after paging",
-    "bazarr_history": "not shown to count the rows offset counts",
-    "calibreweb_recent": "the feed is not the library: its count is of another list",
-    "nzbget_messages": "not shown to count the rows offset counts",
     "openaudible_status": "a status with a log section, not a list",
     "tdarr_missing_video": "files judged by earlier calls; its own sentence speaks",
 }
+
+
+# Tools that say it in a sentence of their own, since what they count is not rows.
+OWN = {"qbittorrent_log"}
 
 
 def far(case: Case) -> dict[str, Any]:
@@ -42,19 +48,29 @@ async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(
     output = await case.run(case.count, dict(arguments))
     model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
     said = output.past_end_note(model)
-    if getattr(output, "returned", None) != 0:
+    returned = getattr(output, "returned", None)
+    if returned is None:  # a log is a list of lines, not rows
+        returned = len(getattr(output, "lines", [1]))
+    if returned != 0:
         # A tool whose page is not a list of rows (a count of monitors) is not asked for one.
         assert said is None
         return
-    if not (type(output).counts_offset_rows or type(output).empty_page_is_the_end):
+    # No range of rows on the head line of a page with none: "(items 0 to 5000)", "(from 0)".
+    head = output.text().splitlines()[0]
+    assert not re.search(r"\(items \d+ to \d+\)|\(from \d+\)|\bplays \d+ to \d+", head), head
+    cls = type(output)
+    if not (cls.counts_offset_rows or cls.empty_page_is_the_end or cls.total_bounds_rows):
+        if case.tool in OWN:
+            assert said is not None, case.tool
+            return
         assert said is None, f"{case.tool}: an empty page may only be a page with no match"
         assert case.tool in SILENT, f"{case.tool}: silent with no reason written down"
         return
     assert said is not None, f"{case.tool}: an empty page past the end says nothing"
-    assert f"offset={arguments['offset']}" in said
+    assert f"offset={arguments['offset']}" in said or f"offset {arguments['offset']}" in said
     # One sentence of the end, not two: no sentence of the tool's own names the offset.
     assert not any("offset" in own.lower() for own in output.own_notes()), case.tool
-    if type(output).counts_offset_rows and isinstance(getattr(output, "total", None), int):
+    if cls.counts_offset_rows and isinstance(getattr(output, "total", None), int):
         assert said.endswith(f": the list has {output.total}."), said  # type: ignore[attr-defined]
 
 
@@ -192,6 +208,11 @@ def test_an_empty_page_that_is_not_past_the_end_says_nothing_of_it() -> None:
     assert done.past_end_note(Page(offset=50)) == "No row is at offset=50 or after."
 
 
+class BoundedRows(Rows):
+    empty_page_is_the_end = False
+    total_bounds_rows = True
+
+
 class Matches(Rows):
     empty_page_is_the_end = False
 
@@ -199,3 +220,57 @@ class Matches(Rows):
 def test_a_tool_whose_rows_are_matches_among_what_offset_counts_says_nothing() -> None:
     matched = Matches(total=10, returned=0, truncated=False, items=[])
     assert matched.past_end_note(Page(offset=5)) is None
+
+
+# --- what a review found ------------------------------------------------------------------
+
+
+def test_a_media_server_page_of_entries_all_left_out_is_not_past_the_end() -> None:
+    recent = Recent.model_construct(total=0, returned=0, truncated=False, note=None)
+    asked = specs()["jellyfin_recent"].input_model.model_validate({"offset": 5})
+    assert recent.past_end_note(asked) == "No row is at offset=5 or after."
+    left_out = recent.model_copy(update={"note": "1 entry of another kind left out"})
+    assert left_out.past_end_note(asked) is None
+
+
+def test_the_history_of_a_media_server_says_play_for_what_offset_counts_as_log_entries() -> None:
+    history = JellyfinHistory.model_construct(
+        returned=0, total=0, truncated=False, next_offset=None
+    )
+    asked = specs()["jellyfin_history"].input_model.model_validate({"offset": 3})
+    assert history.past_end_note(asked) == "No play is at offset=3 or after."
+    reading_on = history.model_copy(update={"next_offset": 40})
+    assert reading_on.past_end_note(asked) is None
+
+
+def test_a_count_made_without_a_join_makes_only_an_offset_beyond_it_the_end() -> None:
+    page = Rows(total=47, returned=0, truncated=False, items=[])
+    bounded = BoundedRows.model_validate(page.model_dump())
+    assert bounded.past_end_note(Page(offset=47)) == (
+        "No row is at offset=47 or after: the app counts 47."
+    )
+    assert bounded.past_end_note(Page(offset=20)) is None
+
+
+async def test_a_log_of_qbittorrent_says_how_many_messages_it_has_past_its_end() -> None:
+    case = next(c for c in CASES if c.tool == "qbittorrent_log")
+    far_off = {case.size: PAGE, "offset": 40, **dict(case.fixed)}
+    output = await case.run(case.count, far_off)
+    asked = specs()["qbittorrent_log"].input_model.model_validate(far_off)
+    said = output.past_end_note(asked)
+    assert said is not None
+    assert said.startswith("No message is at offset=40 or after: there are ")
+    inside = await case.run(case.count, {case.size: PAGE, "offset": 1, **dict(case.fixed)})
+    assert inside.past_end_note(asked.model_copy(update={"offset": 1})) is None
+
+
+def test_a_search_that_found_nothing_inside_the_log_is_not_past_its_end() -> None:
+    found_none = QbitLog.model_construct(
+        offset=2, lines=[], messages=10, level=LogLevel.WARNING, since=None
+    )
+    asked = specs()["qbittorrent_log"].input_model.model_validate({"offset": 2})
+    assert found_none.past_end_note(asked) is None
+    past = found_none.model_copy(update={"offset": 10})
+    assert past.past_end_note(asked) == (
+        "No message is at offset=10 or after: there are 10 at warning and above."
+    )

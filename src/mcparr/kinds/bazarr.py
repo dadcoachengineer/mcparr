@@ -307,6 +307,7 @@ class HistoryItem(ToolItem):
 
 class History(Paged):
     items_field = "items"
+    total_bounds_rows = True
 
     media: Media
     items: list[HistoryItem]
