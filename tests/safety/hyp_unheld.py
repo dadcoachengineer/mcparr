@@ -151,6 +151,14 @@ def passwords() -> st.SearchStrategy[str]:
     return st.text(_LETTERS, min_size=4, max_size=16)
 
 
+def strong_passwords() -> st.SearchStrategy[str]:
+    """A password the rule for a host of one word reads (#562): 8 to 16 letters and digits with at
+    least one of each. A shorter one, or one of letters alone, is left shown there on purpose."""
+    return st.text(_LETTERS, min_size=8, max_size=16).filter(
+        lambda v: any(c.isdigit() for c in v) and any(c.isalpha() for c in v)
+    )
+
+
 def bearer_values() -> st.SearchStrategy[str]:
     """What ``Bearer`` takes whole: 8 characters or more with a digit in them. Makes no value of
     letters alone under 24, which the redactor says it leaves."""
@@ -236,15 +244,31 @@ def _userinfo_case(draw: st.DrawFn, suffix: str | None) -> Case:
     return f"{start}user:{secret}{at}{where}{port}{after}", secret
 
 
+BARE_HOSTS = ("nas", "intranet", "192", "irc", "db1", "my-host_2")
+
+
+def _bare_case(draw: st.DrawFn, suffix: str | None) -> Case:
+    """A login whose host is one word with no port, which a cut may end anywhere."""
+    secret = draw(strong_passwords())
+    host = draw(st.sampled_from(BARE_HOSTS))
+    at = draw(st.sampled_from(("@", "@", "%40")))
+    start = draw(st.sampled_from(("", "remote=", "dial ", "server=", "proxy=")))
+    after = draw(st.sampled_from(("", "/", " refused", ".", ":6697")))
+    return f"{start}user:{secret}{at}{host}{after}", secret
+
+
 @st.composite
 def keyed(draw: st.DrawFn, suffix: str | None = None) -> KeyedCase:
     """A secret of 4 to 19 characters after a key's name, written as a log, a query, a header, a
     cookie, YAML, an environment variable, JSON, a URL's user part or ``Bearer`` writes it, once
     as it is and once percent-encoded where a plain place takes that. The last item says where a
     text may be cut: ``anywhere``, ``whole`` (not inside the secret), ``open quote`` (not inside
-    it or right after it) or ``all or none`` (before the secret, or not at all)."""
+    it or right after it), ``all or none`` (before the secret, or not at all) or ``from the at``
+    (before the secret, or once its ``@`` is whole)."""
     kinds = (
-        ("plain", "plain", "rich") if suffix else ("plain", "plain", "rich", "bearer", "userinfo")
+        ("plain", "plain", "rich")
+        if suffix
+        else ("plain", "plain", "rich", "bearer", "userinfo", "bare")
     )
     kind = draw(st.sampled_from(kinds))
     value, secret = {
@@ -252,12 +276,15 @@ def keyed(draw: st.DrawFn, suffix: str | None = None) -> KeyedCase:
         "rich": _rich_case,
         "bearer": _bearer_case,
         "userinfo": _userinfo_case,
+        "bare": _bare_case,
     }[kind](draw, suffix)
     # A name tells a value whatever its length. A ``Bearer`` value needs its 8 characters and a
     # digit, and a user part its ``@`` and a host, so a text cut inside a ``Bearer`` value, or
-    # anywhere inside a URL's user part and host, is not one the redactor reads. Cuts inside the
-    # host of a login with no scheme are the known gap of #562, listed in ``test_hyp_unheld``.
-    where = {"bearer": "whole", "userinfo": "all or none"}.get(kind, "anywhere")
+    # anywhere inside a URL's user part and host, is not one the redactor reads. A login with no
+    # scheme and a host of one word is read from the end of its ``@`` (#562).
+    where = {"bearer": "whole", "userinfo": "all or none", "bare": "from the at"}.get(
+        kind, "anywhere"
+    )
     if f"'{secret}" in value:
         # An apostrophe before small letters is read as one in a word (``'tis``), not as a quote
         # (``quoted_values``), so a single-quoted value that a cut leaves open is not read, and

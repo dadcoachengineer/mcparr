@@ -31,6 +31,7 @@ from mcparr.outbound.client import (
     ServiceError,
 )
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.service import MAX_RESULT_BYTES, _answer_size, allowed_for
 from mcparr.tools.registry import ToolError
 from mcparr.web import instances as inst
@@ -127,7 +128,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         for r in REQUESTS.rules
     } == {
         ("GET", "/opds/stats", (), ()),
-        ("GET", "/opds/new", (), ()),
+        ("GET", "/opds/new", (), ("offset",)),
         ("GET", "/opds/search", (), ("query",)),
     }
 
@@ -140,7 +141,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/opds/cover/42",  # Calibre-Web Automated renders and caches a thumbnail
         "/opds/thumb_240_240/42",
         "/opds/search/x",
-        "/opds/new?offset=60",
+        "/opds/new?page=2",
+        "/opds/new?offset=60&x=1",
         "/opds/search?query=x&offset=60",
         "/opds/stats?x=1",
         "/opds",
@@ -315,7 +317,7 @@ async def test_recent_books_are_projected_without_comments_tags_or_links() -> No
         assert secret not in out, secret
     assert (
         output.text().splitlines()[0]
-        == "calibreweb main: 2 of 2 books on the feed's first page, 120 in the library"
+        == "calibreweb main: 2 of 2 books on the feed, 120 in the library"
     )
 
 
@@ -323,33 +325,41 @@ async def test_recent_is_cut_to_the_limit_and_marks_a_next_page() -> None:
     page = feed(*(entry(uuid=UUID1) for _ in range(5)), next_page=True)
     output, _ = await call(CALIBREWEB, "calibreweb_recent", answers(**{RECENT: page}), {"limit": 3})
     assert isinstance(output, cw.Recent)
-    assert (output.total, output.returned, output.truncated) == (5, 3, True)
-    head = "calibreweb main: 3 of 5 books on the feed's first page, 120 in the library"
+    # The feed has more pages and gives no count: the total is not known.
+    assert (output.total, output.returned, output.truncated) == (None, 3, True)
+    head = "calibreweb main: 3 books on the feed, 120 in the library; the feed has more"
     assert output.text().splitlines()[0] == head
 
 
-FIRST_PAGE = "calibreweb main: 2 of 2 books on the feed's first page"
+FEED = "calibreweb main: 2 of 2 books on the feed"
 
 
 @pytest.mark.parametrize(
-    ("page", "books", "truncated", "head"),
+    ("page", "books", "total", "truncated", "head"),
     [
-        (feed(FIRST, SECOND), 2, False, f"{FIRST_PAGE}, 2 in the library"),  # the whole library
-        # A count below what Calibre-Web has: the next page says so.
+        (feed(FIRST, SECOND), 2, 2, False, f"{FEED}, 2 in the library"),  # the whole library
+        # The next page says there is more, and the feed gives no count.
         (
             feed(FIRST, SECOND, next_page=True),
             2,
+            None,
             True,
-            f"{FIRST_PAGE}, 2 in the library; the feed has more",
+            "calibreweb main: 2 books on the feed, 2 in the library; the feed has more",
         ),
-        (feed(FIRST, SECOND, next_page=True), None, True, f"{FIRST_PAGE}; the feed has more"),
-        (feed(FIRST, SECOND), None, False, FIRST_PAGE),  # no count
+        (
+            feed(FIRST, SECOND, next_page=True),
+            None,
+            None,
+            True,
+            "calibreweb main: 2 books on the feed; the feed has more",
+        ),
+        (feed(FIRST, SECOND), None, 2, False, FEED),  # no count of the library
         # #70: a restricted user sees every book the feed holds for them, of a larger library.
-        (feed(FIRST, SECOND), 120, False, f"{FIRST_PAGE}, 120 in the library"),
+        (feed(FIRST, SECOND), 120, 2, False, f"{FEED}, 120 in the library"),
     ],
 )
 async def test_only_the_feed_says_whether_books_were_left_out(
-    page: bytes, books: int | None, truncated: bool, head: str
+    page: bytes, books: int | None, total: int | None, truncated: bool, head: str
 ) -> None:
     output, _ = await call(
         CALIBREWEB,
@@ -357,7 +367,7 @@ async def test_only_the_feed_says_whether_books_were_left_out(
         answers(**{RECENT: page, STATS: {**COUNTED, "books": books}}),
     )
     assert isinstance(output, cw.Recent)
-    assert (output.total, output.returned, output.truncated) == (2, 2, truncated)
+    assert (output.total, output.returned, output.truncated) == (total, 2, truncated)
     assert output.library_total == books
     assert output.text().splitlines()[0] == head
 
@@ -391,13 +401,14 @@ async def test_search_sends_only_the_query() -> None:
     [sent] = context.sent
     assert sent.url.path == SEARCH
     assert dict(sent.url.params) == {"query": "example / ? & book"}
-    assert (output.total, output.returned, output.truncated) == (2, 2, False)
+    # Of the feed's two books only the one whose title shows "example" and "book" stays.
+    assert (output.total, output.returned, output.truncated) == (1, 1, False)
 
 
 async def test_search_counts_every_match_and_returns_the_limit() -> None:
     many = feed(*(entry() for _ in range(7)))
     output, _ = await call(
-        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: many}), {"words": "x", "limit": 5}
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: many}), {"words": "book", "limit": 5}
     )
     assert isinstance(output, cw.Books)
     assert (output.total, output.returned, output.truncated) == (7, 5, True)
@@ -418,7 +429,8 @@ async def test_no_match_is_an_empty_list() -> None:
         {"words": ""},
         {"words": "x" * 201},
         {"words": "x", "limit": 0},
-        {"words": "x", "offset": 60},
+        {"words": "x", "offset": -1},
+        {"words": "x", "offset": 10_001},
         {"words": "x", "instance": "Main"},
     ],
 )
@@ -483,10 +495,10 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     )
     bare = "<entry><id>urn:uuid:" + UUID1 + "x</id></entry>"
     output, _ = await call(
-        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd, bare)}), {"words": "x"}
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed(odd, bare)}), {"words": "author"}
     )
     assert isinstance(output, cw.Books)
-    first, second = output.books
+    [first] = output.books  # the bare entry shows nothing a search word could match
     assert first.title is None
     assert first.uuid is None
     assert first.authors == [
@@ -494,15 +506,6 @@ async def test_odd_entries_keep_only_what_is_well_formed() -> None:
     ]
     assert (first.updated, first.published) == (None, None)
     assert (first.book_id, first.formats) == (9, ["azw3"])
-    assert second.model_dump() == {
-        "book_id": None,
-        "uuid": None,
-        "title": None,
-        "authors": [],
-        "updated": None,
-        "published": None,
-        "formats": [],
-    }
 
 
 async def test_a_prefixed_install_keeps_its_ids() -> None:
@@ -814,3 +817,126 @@ async def test_too_many_stuck_reads_is_an_error(
     files._reads.acquire()
     with pytest.raises(ToolError, match="FileReadsStuckError"):
         await call(CALIBREWEB, "calibreweb_ingest", {}, files=[tmp_path])
+
+
+async def test_only_a_book_that_shows_each_word_is_returned_and_counted() -> None:
+    books = feed(
+        entry(title="Dune", authors=("Frank Herbert",)),
+        entry(title="Dune Messiah", authors=("Frank Herbert",)),
+        entry(title="Emma", authors=("Jane Austen",), extra="<category term='Dune' label='Dune'/>"),
+        entry(title="Other", authors=("A. Writer",)),
+    )
+
+    async def ask(words: str, **more: object) -> cw.Books:
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: books}), {"words": words, **more}
+        )
+        assert isinstance(output, cw.Books)
+        return output
+
+    # "Emma" matches Dune only through a tag the answer does not show: it is not a match.
+    found = await ask("dune")
+    assert [b.title for b in found.books] == [
+        "<<untrusted:calibreweb.book.title>>Dune<</>>",
+        "<<untrusted:calibreweb.book.title>>Dune Messiah<</>>",
+    ]
+    # The words of a fence are not in the book: "untrusted" finds nothing.
+    assert (await ask("untrusted")).total == 0
+    assert (found.total, found.returned, found.truncated) == (2, 2, False)
+    # A word in the title and another in the authors both count, in any case.
+    assert (await ask("HERBERT dune messiah")).total == 1
+    # A word found only in a hidden field gives the answer of a word found nowhere.
+    hidden, nowhere = await ask("austen jane tag-only"), await ask("zzz")
+    assert hidden.model_dump() == nowhere.model_dump() | {"instance": hidden.instance}
+    paged = await ask("dune", limit=1, offset=1)
+    assert (paged.total, paged.returned, paged.truncated) == (2, 1, False)
+
+
+@pytest.mark.parametrize(
+    ("title", "authors", "words"),
+    [
+        ("Dvořák: A Life", ("Someone",), "dvorak"),
+        ("Jane Eyre", ("Charlotte Brontë",), "bronte"),
+        ("It's a Wonderful Life", ("Someone",), "its"),
+        ("Jean-Paul", ("Someone",), "jean paul"),
+        ("Jean-Paul", ("Someone",), "JEANPAUL"),
+        ("Война и мир", ("Толстой",), "война"),
+    ],
+)
+async def test_accents_case_and_punctuation_do_not_hide_a_book(
+    title: str, authors: tuple[str, ...], words: str
+) -> None:
+    page = feed(entry(title=title, authors=authors))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+    )
+    assert isinstance(output, cw.Books)
+    assert output.total == 1
+
+
+async def test_a_book_found_only_by_transliteration_is_not_returned() -> None:
+    page = feed(entry(title="Война и мир", authors=("Толстой",)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "voina"}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.total, output.returned) == (0, 0)
+
+
+async def test_a_held_word_in_a_title_matches_what_is_shown_and_not_what_is_held() -> None:
+    held = "Zq7-fake-password-0000"
+    page = feed(entry(title=f"Notes {held} here"))
+    with holding(HeldSecrets([held])):
+        by_value, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": held}
+        )
+        by_notes, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "notes"}
+        )
+    assert isinstance(by_value, cw.Books)
+    assert isinstance(by_notes, cw.Books)
+    assert (by_value.total, by_value.returned) == (0, 0)
+    assert by_notes.total == 1
+    assert held not in dumped(by_notes)
+
+
+async def test_far_past_the_end_a_search_has_the_same_total_and_no_book() -> None:
+    page = feed(*(entry() for _ in range(3)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "book", "offset": 9000}
+    )
+    assert isinstance(output, cw.Books)
+    assert (output.total, output.returned, output.truncated) == (3, 0, False)
+
+
+async def test_aesop_finds_the_book_whose_title_starts_with_a_ligature() -> None:
+    page = feed(entry(title="Æsop's Fables"), entry(title="Łódź Stories", authors=("Đorđe",)))
+    for words, total in (("aesop", 1), ("lodz", 1), ("djordje", 0), ("dorde", 1)):
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+        )
+        assert isinstance(output, cw.Books)
+        assert output.total == total, words
+
+
+@pytest.mark.parametrize(("matches", "said"), [(0, True), (1, True), (2, True), (3, False)])
+async def test_a_search_with_few_books_says_what_it_does_not_look_at(
+    matches: int, said: bool
+) -> None:
+    page = feed(*(entry() for _ in range(matches)))
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": "book"}
+    )
+    assert isinstance(output, cw.Found)
+    assert (cw.NOT_FOUND_BY in output.own_notes()) is said
+    assert (cw.NOT_FOUND_BY in output.text()) is said
+
+
+async def test_the_cut_notice_of_a_long_title_is_not_something_to_search_for() -> None:
+    page = feed(entry(title="Ab " * 200))
+    for words, total in (("truncated", 0), ("ab", 1)):
+        output, _ = await call(
+            CALIBREWEB, "calibreweb_find", answers(**{SEARCH: page}), {"words": words}
+        )
+        assert isinstance(output, cw.Books)
+        assert output.total == total, words

@@ -2006,9 +2006,10 @@ _AFTER_LINE: Final = (
 # Where a login's password starts, kept as it is: after the ``:`` (not of a package URL or a line
 # number, and not a path or an address and a path), or after the marker for an address that its
 # name ended in.
-_LOGIN_START: Final = (
-    rf"((?<!pkg){_AFTER_LINE}:(?![/\\]|[0-9A-Fa-f.]{{1,16}}/)|\[REDACTED-IP\](?![/\\]))"
+_LOGIN_START_FORMS: Final = (
+    rf"(?<!pkg){_AFTER_LINE}:(?![/\\]|[0-9A-Fa-f.]{{1,16}}/)|\[REDACTED-IP\](?![/\\])"
 )
+_LOGIN_START: Final = rf"({_LOGIN_START_FORMS})"
 _BEFORE_ADDRESS: Final = re.compile(
     rf"{_LOGIN_START}(?:{_LOGIN_CHAR}|{_MARK}){{0,256}}\[REDACTED-EMAIL\]"
 )
@@ -2019,6 +2020,28 @@ _BEFORE_WORD_HOST: Final = re.compile(
     r"(?:(?i:localhost)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])"
     r"|(?!(?i:sha-?\d|md\d|blake))(?=[0-9_-]{0,62}[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
     r"(?=:\d{1,5}(?![A-Za-z0-9])))"
+)
+# One word with no dot and no port (``user:Zq9xK3mV@nas``), a host that a cut ends (``@192``,
+# ``@irc``) or nothing after the ``@`` is the form of ordinary text as often as of a login (a
+# label and its value, a release, a package and its version, a digest), so the password must look
+# like one (#562). On 204 made-up lines of ordinary text any password changed 112 and this shape 4,
+# and of 38 logins it hid 26. The 12 it leaves have 7 characters or fewer, one kind of character,
+# or a dot. The shape: 8 to 256 characters with no dot (a dot ends a word in a title or a
+# version), a letter, and a digit or a mark that no word is written with (a held value's mark
+# counts as both). The word is no digest's name or an interface's alias (``eth0@if5``), and no
+# digest follows it. A host that another pass made a mark of is not read.
+_BARE_LOGIN_CHAR: Final = r"[^\s\"'`@:,;&=|<>()\[\]{}.]"
+_BARE_PASSWORD: Final = rf"(?:{_BARE_LOGIN_CHAR}|{_MARK})"
+_BEFORE_BARE_HOST: Final = re.compile(
+    rf"({_LOGIN_START_FORMS}|%3[Aa](?!%2[Ff]|%5[Cc]))"
+    rf"(?={_BARE_PASSWORD}{{8,256}}{_AT})"
+    rf"(?={_BARE_PASSWORD}{{0,256}}?(?:[A-Za-z]|{_MARK}))"
+    rf"(?={_BARE_PASSWORD}{{0,256}}?(?:[0-9!#$%^*?~\\]|{_MARK}))"
+    rf"{_BARE_PASSWORD}{{8,256}}{_AT}"
+    r"(?:(?!(?i:sha-?\d|md\d|blake)|if[0-9]++(?![A-Za-z0-9_-]))"
+    r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}"
+    r"(?![A-Za-z0-9_@-]|:(?:[0-9A-Fa-f]{16}|\[REDACTED\]))"
+    r"|\Z)"
 )
 # A password that ends in a mark an address's local part cannot hold (``user:hunter2x!@host``) has
 # no local part for the passes above: they read no address, and show it, and the host. The host is a
@@ -2155,10 +2178,12 @@ def _widened(text: str) -> Iterator[tuple[int, int, str]]:
         done = tail.end()
 
 
-def _logins(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int, str]]:
+def _logins(
+    pattern: re.Pattern[str], text: str, marker: str = REDACTED_EMAIL
+) -> Iterator[tuple[int, int, str]]:
     # What starts the password stays, and the password is the marker.
     for match in pattern.finditer(text):
-        yield match.end(1), match.end(), REDACTED_EMAIL
+        yield match.end(1), match.end(), marker
 
 
 def _last_step(text: str) -> str:
@@ -2180,6 +2205,9 @@ def _stepped(text: str, at: int) -> tuple[str, int]:
     if "@" in body or "%40" in body or "%[REDACTED-HOST]" in body:
         for pattern in (_BEFORE_HOST, _BEFORE_MARKED_HOST, _BEFORE_WORD_HOST):
             body, at = _replaced(body, at, _logins(pattern, body))
+        # A word is no address a number may stand for, and what the shape reads is a password: the
+        # marker of a credential, which numbering leaves as it is and stores nowhere (#562).
+        body, at = _replaced(body, at, _logins(_BEFORE_BARE_HOST, body, REDACTED))
     body, at = rare_forms.apply(body, at)
     return body + notice, at
 
