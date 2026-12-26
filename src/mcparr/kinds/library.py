@@ -237,7 +237,7 @@ class LibraryPage(ToolOutput):
     library_total: int
     total: int
     matching_size_bytes: float
-    offset: int
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     returned: int
     truncated: bool
     next_offset: int | None

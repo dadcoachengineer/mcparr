@@ -1157,7 +1157,7 @@ class LibraryList(MediaOutput):
         "end); not_known: it may be larger or smaller (`somebody`, which misses what a user "
         "cannot see or was not read for, and counts what the check then drops). Null if exact"
     )
-    offset: int
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     returned: int
     truncated: bool
     next_offset: int | None = Field(
