@@ -130,6 +130,7 @@ type What = Literal[
     "import_incomplete",
     "container_stopped",
     "container_restarting",
+    "container_restarted_by_docker",
     "container_created",
     "container_restarted",
     "container_finished",
@@ -149,6 +150,7 @@ TIERS: Final[Mapping[str, Tier]] = {
     "import_incomplete": "trouble",
     "container_stopped": "trouble",
     "container_restarting": "trouble",
+    "container_restarted_by_docker": "trouble",
     "container_created": "changed",
     "container_restarted": "changed",
     "container_finished": "changed",
@@ -216,7 +218,12 @@ class Member(ToolItem):
         "and Docker says so), killed (137 otherwise), asked to stop (143)"
     )
     restarts: int | None = Field(
-        description="How many times Docker has restarted it, from the container's own detail"
+        description="How many times Docker has restarted it after it ended, since it was last "
+        "started by hand, from the container's own detail"
+    )
+    down_seconds: int | None = Field(
+        description="For a restart: how long it was down, from the end of its last run to its "
+        "start, where the container's own detail gives both"
     )
 
 
@@ -309,7 +316,8 @@ class StackTimeline(ToolOutput):
         "reads_too_much (reading it costs more than this tool spends), not_read"
     )
     now: dict[str, list[str]] = Field(
-        description="Containers unhealthy now, by Docker instance: the list gives no time"
+        description="Containers unhealthy now, or stopped with an error from before the window, "
+        "by Docker instance, each with what is wrong; the list gives no time for the first"
     )
     now_not_shown: int
     only: str | None = Field(description="What the question was narrowed to, if it was")
@@ -360,6 +368,11 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
+        if any(g.what == "container_restarted_by_docker" for g in whole.groups):
+            said.append(
+                "A container Docker restarted keeps only its last exit, which may not be the one "
+                "that mattered: its log may tell why (docker_logs, if it is on that tool's list)."
+            )
         if any(g.began_before for g in whole.groups):
             said.append(
                 'A group marked "may have begun before" was seen in the hour before the window, '
@@ -392,11 +405,9 @@ class StackTimeline(ToolOutput):
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
         if whole.now:
-            shown = _names(
-                f"{name} ({where})" for where, names in whole.now.items() for name in names
-            )
+            shown = "; ".join(f"{where}: {_names(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
-            lines.append(f"Unhealthy now, no time known: {shown}{more}.")
+            lines.append(f"Down or unhealthy now, whenever it began: {shown}{more}.")
         lines.extend(self.own_notes())
         return "\n".join(lines)
 
@@ -409,6 +420,10 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "import_incomplete": ("import incomplete", "imports incomplete"),
     "container_stopped": ("container stopped", "containers stopped"),
     "container_restarting": ("container restarting", "containers restarting"),
+    "container_restarted_by_docker": (
+        "container ended by itself, restarted by Docker",
+        "containers ended by themselves, restarted by Docker",
+    ),
     "container_created": ("container created", "containers created"),
     "container_restarted": ("container restarted", "containers restarted"),
     "container_finished": ("container finished", "containers finished"),
@@ -481,10 +496,12 @@ def _group_lines(group: Group, since: str) -> str:
                 extra.append(f"exit {m.exit_code}")
             if m.meaning:
                 extra.append(m.meaning)
-            if group.what == "container_restarted":
+            if group.what in ("container_restarted", "container_restarted_by_docker"):
                 extra.append("last restart")
+                if m.down_seconds:
+                    extra.append(f"was down {_span_words(m.down_seconds)}")
                 if m.restarts:
-                    extra.append(f"{m.restarts} restarts in all")
+                    extra.append(f"{m.restarts} restarts by Docker in all")
             parts.append(f"{m.name or '?'}" + (f" ({', '.join(extra)})" if extra else ""))
         more = f", and {group.members_not_shown} more" if group.members_not_shown else ""
         lines.append(f"  {', '.join(parts)}{more}")
@@ -504,6 +521,7 @@ class _Event:
     reason: str | None = None
     download: str | None = None
     member: Member | None = None
+    early: bool = False  # trouble that may have begun before the window (see ``_group``)
 
 
 @dataclass
@@ -512,7 +530,7 @@ class _Read:
     checked: int = 0
     requests: int = 0
     why: str | None = None
-    unhealthy: list[str | None] = field(default_factory=list)
+    unhealthy: list[str] = field(default_factory=list)
     more: bool = False
     undated: int = 0
     after_now: int = 0
@@ -686,6 +704,25 @@ _KEPT_UP: Final = frozenset({"always", "unless-stopped"})  # Docker's restart po
 _ENDED: Final = frozenset({"container_stopped", "container_finished"})
 
 
+def _down(detail: docker.Detail) -> int | None:
+    """Seconds from the end of a container's last run to its start, where both are known and the
+    end came first."""
+    ended, started = moment(detail.finished), moment(detail.started)
+    if ended is None or started is None or ended >= started:
+        return None
+    return int((started - ended).total_seconds())
+
+
+def _span_words(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds} s"
+    if seconds < 3600:
+        return f"{seconds // 60} min {seconds % 60} s"
+    if seconds < 86_400:
+        return f"{seconds // 3600} h {seconds % 3600 // 60} min"
+    return f"{seconds // 86_400} days {seconds % 86_400 // 3600} h"
+
+
 def _meaning(code: int | None, out_of_memory: bool | None) -> str | None:
     """What an exit code means where that is certain: a memory kill whenever Docker says so (the
     code can be 1 as well as 137), else 137 is a kill; 143 is the stop signal."""
@@ -771,11 +808,19 @@ async def _docker(
                         out_of_memory=None,
                         meaning=None,
                         restarts=None,
+                        down_seconds=None,
                     ),
                 )
             )
         if c.health == "unhealthy" and c.state == "running":
-            found.unhealthy.append(c.name)
+            found.unhealthy.append(f"{c.name or '?'} (unhealthy)")
+        elif c.state in ("exited", "dead") and (ago := _AGO.fullmatch(unfenced(c.status))):
+            span = docker_span(ago["words"])
+            # Down with an error from before the window: no event of it here, and nobody else says.
+            if span and span[0] > (now - since).total_seconds() and int(ago["code"]) != 0:
+                found.unhealthy.append(
+                    f"{c.name or '?'} (exit {int(ago['code'])}, {ago['words']} ago)"
+                )
     candidates = _timed(listing.containers, now, since)
     exact: dict[int, docker.Detail] = {}
     limiter = anyio.CapacityLimiter(INSPECT_AT_ONCE)
@@ -813,6 +858,15 @@ async def _docker(
             if what == "container_finished" and unfenced(detail.restart_policy) in _KEPT_UP:
                 # Exit 0 is no trouble for a job, but a service that should be running is down.
                 what = "container_stopped"
+            restarted_by_docker = (
+                what == "container_restarted"
+                and detail.restart_count is not None
+                and detail.restart_count > 0
+            )
+            if restarted_by_docker:
+                # Docker counts a restart only when it restarted a container that had ended (a
+                # start by hand sets the count back): that is trouble, not a change.
+                what = "container_restarted_by_docker"
             ended = seen.what in _ENDED
             member = Member(
                 name=seen.name,
@@ -822,8 +876,11 @@ async def _docker(
                 out_of_memory=detail.oom_killed if ended else None,
                 meaning=_meaning(detail.exit_code, detail.oom_killed) if ended else None,
                 restarts=detail.restart_count if seen.what == "container_restarted" else None,
+                down_seconds=_down(detail) if seen.what == "container_restarted" else None,
             )
-            found.events.append(_Event("docker", instance, what, exact_at, member=member))
+            found.events.append(
+                _Event("docker", instance, what, exact_at, member=member, early=restarted_by_docker)
+            )
             continue
         # No detail, or one with no time (Docker writes 0001-01-01 for one that never was): the
         # time of the text stands, marked about.
@@ -837,6 +894,7 @@ async def _docker(
             out_of_memory=None,
             meaning=_meaning(seen.code, None) if seen.what in _ENDED else None,
             restarts=None,
+            down_seconds=None,
         )
         found.events.append(
             _Event("docker", instance, seen.what, at, approximate=True, member=member)
@@ -911,7 +969,8 @@ def _group(
             last=_iso(times[-1]) if times else None,
             approximate=any(e.approximate for e in found),
             # Older events not read (a page limit) leave ``first`` no more than the oldest read.
-            began_before=tier == "trouble" and service != "docker" and (earlier or cut),
+            began_before=tier == "trouble"
+            and ((service != "docker" and (earlier or cut)) or any(e.early for e in found)),
             members=members[:MAX_MEMBERS],
             members_not_shown=max(len(members) - MAX_MEMBERS, 0),
             reason=reason if other == 0 else None,
@@ -1116,7 +1175,7 @@ def stack_timeline_tool(
                 continue
             for name in read.unhealthy:
                 if shown_names < MAX_NOW:
-                    unhealthy.setdefault(s.instance, []).append(name or "?")
+                    unhealthy.setdefault(s.instance, []).append(name)
                 shown_names += 1
         left: Counter[str] = Counter(i.kind for i in enabled if i.kind not in ASKED_KINDS)
         by_reason: dict[str, dict[str, int]] = {}
