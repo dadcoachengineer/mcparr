@@ -393,8 +393,11 @@ def test_every_wrong_box_of_the_local_accounts_is_named_by_its_row_and_column() 
     ]
 
 
-def test_a_local_account_listed_twice_is_said_of_the_list() -> None:
-    refused = _seerr_refusal([{"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}] * 2)
+def test_a_local_account_listed_twice_is_said_at_the_second_rows_id() -> None:
+    row = {"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}
+    refused = _seerr_refusal([row, {**row, "seerr_user_id": 15}, row])
     [problem] = form_problems(refused, (), SEERR.schema)
-    assert (problem.field, problem.key) == ("options", "local_accounts")
-    assert problem.message == "Local accounts: the same seerr_user_id is there twice"
+    assert (problem.field, problem.key) == ("options", "local_accounts.2.seerr_user_id")
+    assert problem.message == (
+        "Local accounts, row 3, Seerr user ID: the same Seerr user ID is there twice"
+    )

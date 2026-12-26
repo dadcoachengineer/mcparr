@@ -241,7 +241,7 @@ export function InstancesPage(): ReactNode {
         <button
           type="button"
           aria-pressed={advanced}
-          title="Environment variables and files as credential sources"
+          title="Credential sources and options that few people need"
           onClick={() => setAdvanced(!advanced)}
         >
           <SlidersHorizontal size={16} aria-hidden />

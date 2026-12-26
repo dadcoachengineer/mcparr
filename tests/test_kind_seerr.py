@@ -1414,7 +1414,7 @@ async def test_a_title_search_can_be_narrowed_to_a_person_with_a_linked_account(
         ([{"seerr_user_id": 1, "person": "pn-k3m9x2pq7", "name": "x"}], "Extra inputs"),
         (
             [{"seerr_user_id": 1, "person": "pn-k3m9x2pq7"}] * 2,
-            "the same seerr_user_id is there twice",
+            "local_accounts.1.seerr_user_id: the same Seerr user ID is there twice",
         ),
         (
             [{"seerr_user_id": n, "person": "pn-k3m9x2pq7"} for n in range(1, 102)],

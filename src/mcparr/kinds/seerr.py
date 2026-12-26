@@ -48,6 +48,7 @@ from typing import Any, Final, Self
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from mcparr import person_code
 from mcparr.config import KindSchema
@@ -143,9 +144,16 @@ class Options(BaseModel):
     @field_validator("local_accounts")
     @classmethod
     def _once_each(cls, rows: list[LocalAccount]) -> list[LocalAccount]:
-        ids = [row.seerr_user_id for row in rows]
-        if len(set(ids)) != len(ids):
-            raise ValueError("the same seerr_user_id is there twice")
+        seen: set[int] = set()
+        for index, row in enumerate(rows):
+            if row.seerr_user_id in seen:
+                # The row and column say which box of the form holds the second one.
+                raise PydanticCustomError(
+                    "listed_twice",
+                    "the same Seerr user ID is there twice",
+                    {"row": index, "column": "seerr_user_id"},
+                )
+            seen.add(row.seerr_user_id)
         return rows
 
 
