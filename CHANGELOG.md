@@ -8,6 +8,17 @@ heading to the next, as the notes of that version's GitHub Release.
 - `tautulli_history` can be read to the end of a history of any length: `offset` goes up to
   1,000,000. No answer names a `next_offset` that its tool then refuses: where a limit of `offset`
   stays, the answer says it is the limit.
+More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
+autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
+collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook
+requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
+The category lists and the answers that were not seen as lists are cut to fit like the others.
+A Seerr request by a local account says why its person is empty.
+Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
+in its title or its authors as shown, ignoring case, accents and punctuation, and count only
+those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
+With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
+
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
   and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
