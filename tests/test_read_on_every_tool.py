@@ -1101,6 +1101,32 @@ async def test_the_hint_alone_reads_the_list_to_its_end_each_row_once(case: Case
     assert read_on_note(last, plain) is None
 
 
+@pytest.mark.parametrize("case", [c for c in CASES if not c.cursor], ids=lambda c: c.tool)
+async def test_a_last_page_cut_for_size_names_where_to_read_on(case: Case) -> None:
+    """A page that holds the end of its list, cut as :func:`mcparr.tools.fit.fit` cuts it: the
+    offset it names leads to exactly the rows that were cut, and no others (#624)."""
+    spec = specs()[case.tool]
+    count = min(case.count, 20)  # small enough to be one page
+    for start in (0, PAGE):  # the whole list at once, and a later page that reaches its end
+        arguments: dict[str, Any] = {case.size: 50}
+        if start:
+            arguments["offset"] = start
+        model = spec.input_model.model_validate_json(json.dumps({**arguments, **dict(case.fixed)}))
+        output = await case.run(count, dict(arguments))
+        assert output.resume_offset(model) is None, f"{case.tool}: not a last page"
+        whole_page = numbers(case, output)
+        assert len(whole_page) > 1, case.tool
+        for kept in range(1, len(whole_page)):
+            shorter = output.first(kept)
+            following = shorter.resume_offset(model)
+            assert following is not None, f"{case.tool}: cut to {kept}, no offset named"
+            rest = await case.run(count, {**arguments, "offset": following})
+            first, second = numbers(case, shorter), numbers(case, rest)
+            # A log keeps its newest lines, and the offset leads to the older ones.
+            joined = second + first if output.newest_last else first + second
+            assert joined == whole_page, f"{case.tool}: cut to {kept}, offset={following}"
+
+
 @pytest.mark.parametrize("case", [c for c in CASES if c.long], ids=lambda c: c.tool)
 async def test_a_list_longer_than_the_tool_reads_ends_and_says_how_to_get_at_the_rest(
     case: Case,
