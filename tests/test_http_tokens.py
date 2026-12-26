@@ -6,6 +6,8 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import sqlite3
+import time
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -417,6 +419,37 @@ async def test_a_failed_write_of_last_use_refuses_nothing_and_is_logged_once(
     assert logged(caplog) == ["the time a token was last used could not be written"]
 
 
+async def test_a_stop_does_not_wait_for_a_write_of_last_use_stuck_on_a_locked_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The write waits up to BUSY_TIMEOUT_MS for the lock; the server's stop must not.
+    setup = Setup(tmp_path)
+    value = setup.make("laptop")
+    started: list[float] = []
+    real = setup.db.touch_tokens
+
+    def entered(uses: Mapping[str, float]) -> None:
+        started.append(time.monotonic())
+        real(uses)
+
+    monkeypatch.setattr(setup.db, "touch_tokens", entered)
+    holder = sqlite3.connect(setup.db.path, isolation_level=None)
+    try:
+        started_at = time.monotonic()
+        async with setup.app.lifespan():
+            holder.execute("BEGIN IMMEDIATE")
+            assert (await setup.initialize(value)).status_code == 200
+            await _until(lambda: len(started) == 1)
+            leaving = time.monotonic()
+        stopped = time.monotonic() - leaving
+        assert started_at < leaving
+        assert stopped < 2.0, f"the stop waited {stopped:.1f} s for a locked database"
+    finally:
+        with contextlib.suppress(sqlite3.Error):
+            holder.execute("ROLLBACK")
+        holder.close()
+
+
 # --- health, and what the assistant can learn --------------------------------------------------
 
 
@@ -456,6 +489,8 @@ def test_no_usable_token_is_an_error_with_the_old_words_when_there_is_none(tmp_p
     assert messages(health)["http:token"].startswith(
         "the HTTP transport is on but has no bearer token that has not expired"
     )
+    # Every token has expired: the one message says it, and no second one says "1 has expired".
+    assert "http:token-expired" not in messages(health)
     assert "laptop" not in " ".join(messages(health).values())
     s.make("phone")
     cli.transport_health(s.runtime, health, TokenWatch(s.data_dir), T0 + 10)

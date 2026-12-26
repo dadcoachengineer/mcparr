@@ -10,8 +10,10 @@ when each was last used. An expired token gets a clear answer. The tokens are re
 `config.yaml`: a revoke is in force at the next request (changes from the command line, which the
 server also reads every 2 seconds), before the answer in the web interface, and for an open response
 at its next message, so within about 15 seconds when quiet. A damaged `tokens.json` leaves `default`
-alone in force and the server running. A named token is hidden by its `mcp_` prefix in text. The
-tokens are made in a later change.
+alone in force and the server running. A named token is hidden by its `mcp_` prefix in text, also
+right after a percent escape, and a file name such as `mcp_settings_backup_2024_final.json` is
+left alone. A stop no longer waits for a locked database to record a last use. The tokens are
+made in a later change.
 
 - `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
   `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so

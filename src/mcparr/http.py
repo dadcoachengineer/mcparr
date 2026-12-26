@@ -238,7 +238,9 @@ class HttpApp:
             while self._pending_use:
                 batch, self._pending_use = self._pending_use, {}
                 try:
-                    await anyio.to_thread.run_sync(db.touch_tokens, batch)
+                    # A stop must not wait for a locked database (up to the busy timeout):
+                    # the worker thread is let go, and its write ends or fails by itself.
+                    await anyio.to_thread.run_sync(db.touch_tokens, batch, abandon_on_cancel=True)
                 except DatabaseError:
                     # Not tried again before the next minute: the uses are dropped.
                     self._use_log("the time a token was last used could not be written")

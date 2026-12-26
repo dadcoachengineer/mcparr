@@ -45,6 +45,7 @@ from mcparr.applog import configure_logging, mask_early_records, set_level
 from mcparr.config import CONFIG_FILE, Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
+    credential_lock,
     new_mcp_token,
     open_credential_file,
     prune_retired,
@@ -74,7 +75,7 @@ from mcparr.stop import (
     StopGuard,
     watch_uvicorn,
 )
-from mcparr.token_watch import TokenWatch
+from mcparr.token_watch import REPAIR_HINT, TokenWatch
 from mcparr.tokens import TOKENS_FILE, WARN_SECONDS, TokenError, load_tokens
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
@@ -435,6 +436,15 @@ def transport_health(
         health.clear(HTTP_EXPIRED_KEY)
 
 
+def keep_token_health_true(
+    watch: TokenWatch, runtime: Callable[[], Runtime], health: Health
+) -> None:
+    """Say the token messages again whenever the tokens or the fault in their files change, at
+    once and not at the next hourly pass: a revoke that leaves no usable token is told as it
+    happens."""
+    watch.on_change = lambda: transport_health(runtime(), health, watch)
+
+
 async def _token_health_forever(
     health: Health, runtime: Callable[[], Runtime], watch: TokenWatch
 ) -> None:
@@ -611,7 +621,7 @@ async def serve_http(
             service.server, lambda: service.runtime, web, db, tokens=lambda: watch.current
         )
         transport_health(runtime, health, watch)
-        watch.on_change = lambda: transport_health(service.runtime, health, watch)
+        keep_token_health_true(watch, lambda: service.runtime, health)
         has_admin = admin_setup(db, data_dir, health)
 
         reloader = process_reloader(
@@ -760,17 +770,18 @@ def main(
                 # The server starts with `default` alone, so the web interface can repair it;
                 # `check` says it is an error all the same.
                 sys.stderr.write(
-                    f"mcparr: error: {TOKENS_FILE} cannot be used: {error}. Repair the file, or "
-                    "remove it and make the tokens again with `mcparr token make NAME`\n"
+                    f"mcparr: error: {TOKENS_FILE} cannot be used: {error}. {REPAIR_HINT}\n"
                 )
                 return EXIT_CONFIG
             instances = len(runtime.config.instances)
             sys.stdout.write(f"configuration is valid: {instances} instances\n")
             return 0
         if args.command == "token":
-            credentials = open_credential_file(data_dir, create=is_new_data_dir(data_dir))
-            token, updated = new_mcp_token(credentials)
-            save_credential_file(data_dir, updated)
+            # Read inside the lock, so a change another writer makes meanwhile is not undone.
+            with credential_lock(data_dir):
+                credentials = open_credential_file(data_dir, create=is_new_data_dir(data_dir))
+                token, updated = new_mcp_token(credentials)
+                save_credential_file(data_dir, updated)
             sys.stdout.write(f"{token}\n")
             sys.stderr.write(
                 "mcparr: this is the HTTP transport's new bearer token. It is shown once and "
