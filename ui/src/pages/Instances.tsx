@@ -6,11 +6,13 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
 import {
   ApiError,
+  type FieldProblem,
   confirmInstance,
   type CredentialPart,
   deleteInstance,
@@ -34,6 +36,7 @@ import {
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { Modal } from "../components/Modal";
 import { AppIcon } from "../components/AppIcon";
+import { LogCheck } from "../components/LogCheck";
 import { NameChoices } from "../components/NameChoices";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
@@ -339,6 +342,7 @@ export function InstancesPage(): ReactNode {
           instance={editing.instance}
           revision={revision}
           advanced={advanced}
+          onShowAdvanced={() => setAdvanced(true)}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -478,8 +482,37 @@ interface EditorProps {
   revision: string;
   // Basic shows each credential part as one labelled field; Advanced, every source.
   advanced: boolean;
+  // Turns the advanced setting on, for a wrong field that is only there with it (#558).
+  onShowAdvanced: () => void;
   onClose: () => void;
   onSaved: () => void;
+}
+
+const CHANGED_SINCE = "The form has changed since: save again.";
+
+// A field of the form that the server refused, as the page marks it (#558): the sentence under the
+// field, the mark on the field, and what a screen reader is told.
+interface Mark {
+  ref: (element: HTMLElement | null) => void;
+  invalid: boolean;
+  describedBy: string | undefined;
+  message: string | null;
+  id: string;
+  // The one sentence that is an alert: when it is the only wrong field.
+  alert: boolean;
+}
+
+// Where a refusal's field stands: a place per input. A credential part or an option the server
+// could not name stands at the group (``credential:`` and ``option:``).
+function placeOf(problem: FieldProblem): string {
+  switch (problem.field) {
+    case "credential":
+      return `credential:${problem.key ?? ""}`;
+    case "options":
+      return `option:${problem.key ?? ""}`;
+    default:
+      return problem.field;
+  }
 }
 
 function InstanceEditor({
@@ -487,6 +520,7 @@ function InstanceEditor({
   instance,
   revision,
   advanced,
+  onShowAdvanced,
   onClose,
   onSaved,
 }: EditorProps): ReactNode {
@@ -519,6 +553,70 @@ function InstanceEditor({
   const friendlyError = useId();
   const [friendlyProblem, setFriendlyProblem] = useState<string | null>(null);
   const nameError = useId();
+  // The fields the server refused, other than the two names, which have their own marks above; where
+  // the focus goes; and the line that counts them where there are two or more.
+  const [containerNames, setContainerNames] = useState<string[] | null>(null);
+  const [problems, setProblems] = useState<
+    { place: string; message: string }[]
+  >([]);
+  const [focusAt, setFocusAt] = useState<{
+    place: string;
+    round: number;
+  } | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
+  const refs = useRef(new Map<string, HTMLElement | null>());
+  const marksId = useId();
+  const wrong =
+    problems.length +
+    (nameProblem !== null ? 1 : 0) +
+    (friendlyProblem !== null ? 1 : 0);
+  const mark = (place: string): Mark => {
+    const found = problems.find((problem) => problem.place === place);
+    const id = `${marksId}${place.replace(/\W/g, "-")}`;
+    return {
+      ref: (element) => void refs.current.set(place, element),
+      invalid: found !== undefined,
+      describedBy: found !== undefined ? id : undefined,
+      message: found?.message ?? null,
+      id,
+      alert: wrong === 1,
+    };
+  };
+  const clearPlace = (place: string): void =>
+    setProblems((current) =>
+      current.filter((problem) => problem.place !== place),
+    );
+  // The page's order, which the first wrong field is found in.
+  const order = [
+    "friendly_name",
+    "name",
+    "url",
+    "credential:",
+    ...kind.credential_parts.map((part) => `credential:${part.name}`),
+    "option:",
+    ...fields.map((field) => `option:${field.name}`),
+  ];
+  // Focus goes to the first wrong field once it is on the page: after the render that marks it,
+  // and again after the advanced setting turns on a field that was not there.
+  useEffect(() => {
+    if (focusAt === null) {
+      return;
+    }
+    const direct = refs.current.get(focusAt.place);
+    const group =
+      focusAt.place === "credential:"
+        ? kind.credential_parts[0]?.name
+        : undefined;
+    const target =
+      direct ??
+      (group !== undefined
+        ? refs.current.get(`credential:${group}`)
+        : undefined) ??
+      (focusAt.place === "option:"
+        ? refs.current.get(`option:${fields[0]?.name ?? ""}`)
+        : undefined);
+    target?.focus();
+  }, [focusAt, advanced, kind, fields]);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -544,19 +642,64 @@ function InstanceEditor({
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
 
+  // What a place of the form holds now, as text: a refusal that comes back after the person has
+  // changed a field must not mark it (#558). Read through a ref, since the answer comes after the
+  // render this function was made in.
+  const stampOf = (place: string): string => {
+    if (place === "name") return name;
+    if (place === "friendly_name") return friendly;
+    if (place === "url") return url;
+    if (place === "credential:") return JSON.stringify(sources);
+    if (place.startsWith("credential:")) return JSON.stringify(sources[place.slice(11)] ?? null);
+    if (place === "option:") return JSON.stringify(values);
+    if (place.startsWith("option:")) return JSON.stringify(values[place.slice(7)] ?? null);
+    return "";
+  };
+  const latest = useRef(stampOf);
+  latest.current = stampOf;
+
   async function run(action: () => Promise<void>): Promise<void> {
+    const places = ["name", "friendly_name", "url", ...order];
+    const sent = new Map(places.map((place) => [place, stampOf(place)]));
+    const unchanged = (place: string): boolean => latest.current(place) === sent.get(place);
     setBusy(true);
     setError(null);
+    setSummary(null);
     setNameProblem(null);
+    setFriendlyProblem(null);
+    setProblems([]);
     try {
       await action();
     } catch (caught) {
-      if (caught instanceof ApiError && caught.field === "name") {
-        setNameProblem({ message: caught.message, suggestion: caught.suggestion });
-      } else if (caught instanceof ApiError && caught.field === "friendly_name") {
+      if (
+        caught instanceof ApiError &&
+        caught.problems.length > 0 &&
+        showProblems(caught, unchanged)
+      ) {
+        // Marked at its fields.
+      } else if (
+        caught instanceof ApiError &&
+        (caught.field === "name" || caught.field === "friendly_name") &&
+        !unchanged(caught.field)
+      ) {
+        setSummary(CHANGED_SINCE);
+      } else if (caught instanceof ApiError && caught.field === "name") {
+        setNameProblem({
+          message: caught.message,
+          suggestion: caught.suggestion,
+        });
+        setFocusAt({ place: "name", round: Date.now() });
+      } else if (
+        caught instanceof ApiError &&
+        caught.field === "friendly_name"
+      ) {
         setFriendlyProblem(caught.message);
+        setFocusAt({ place: "friendly_name", round: Date.now() });
       } else if (caught instanceof FieldError) {
-        setError(caught.message);
+        setProblems([
+          { place: `option:${caught.field}`, message: caught.message },
+        ]);
+        setFocusAt({ place: `option:${caught.field}`, round: Date.now() });
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
       } else {
@@ -565,6 +708,52 @@ function InstanceEditor({
     } finally {
       setBusy(false);
     }
+  }
+
+  // Marks every field a refusal names, puts the focus on the first in the page's order, and says
+  // how many there are where there are several. False where it names none this page can mark.
+  function showProblems(refusal: ApiError, unchanged: (place: string) => boolean): boolean {
+    const placed: { place: string; message: string }[] = [];
+    let named: { message: string; suggestion: string | null } | null = null;
+    let friendlyMessage: string | null = null;
+    let skipped = 0;
+    for (const problem of refusal.problems) {
+      const place = problem.field === "options" || problem.field === "credential" ? placeOf(problem) : problem.field;
+      if (!unchanged(place)) {
+        skipped += 1;
+      } else if (problem.field === "name") {
+        named = { message: problem.message, suggestion: refusal.suggestion };
+      } else if (problem.field === "friendly_name") {
+        friendlyMessage = problem.message;
+      } else if (["url", "credential", "options"].includes(problem.field)) {
+        placed.push({ place: placeOf(problem), message: problem.message });
+      }
+    }
+    const count =
+      placed.length +
+      (named !== null ? 1 : 0) +
+      (friendlyMessage !== null ? 1 : 0);
+    if (count === 0) {
+      if (skipped > 0) {
+        setSummary(CHANGED_SINCE);
+        return true;
+      }
+      return false;
+    }
+    setNameProblem(named);
+    setFriendlyProblem(friendlyMessage);
+    setProblems(placed);
+    setSummary(count > 1 ? `${count} fields need a change.` : null);
+    const places = new Set([
+      ...placed.map((item) => item.place),
+      ...(named !== null ? ["name"] : []),
+      ...(friendlyMessage !== null ? ["friendly_name"] : []),
+    ]);
+    const first = order.find((place) => places.has(place)) ?? [...places][0];
+    if (first !== undefined) {
+      setFocusAt({ place: first, round: Date.now() });
+    }
+    return true;
   }
 
   function save(event: FormEvent): void {
@@ -634,13 +823,16 @@ function InstanceEditor({
     });
   }
 
-  const setSource = (part: string, change: Partial<SourceForm>): void =>
+  const setSource = (part: string, change: Partial<SourceForm>): void => {
+    clearPlace(`credential:${part}`);
+    clearPlace("credential:");
     setSources((current) => {
       const form = current[part];
       return form === undefined ? current : { ...current, [part]: { ...form, ...change } };
     });
+  };
 
-  const sending = newAddress();
+  const sending = mark("url").invalid ? null : newAddress();
   const footer = (
     <>
       {original !== null &&
@@ -686,6 +878,7 @@ function InstanceEditor({
       footer={footer}
       guardEdits
     >
+      <ErrorNote message={error} />
       <form id="instance-form" className="form" onSubmit={save}>
         <label>
           Friendly name
@@ -703,6 +896,7 @@ function InstanceEditor({
             }}
             maxLength={200}
             autoFocus
+            ref={(element) => void refs.current.set("friendly_name", element)}
             aria-invalid={friendlyProblem !== null}
             aria-describedby={friendlyProblem !== null ? `${friendlyError} ${friendlyHint}` : friendlyHint}
           />
@@ -718,7 +912,11 @@ function InstanceEditor({
           </p>
         )}
         {friendlyProblem !== null && (
-          <p className="field-error" id={friendlyError} role="alert">
+          <p
+            className="field-error"
+            id={friendlyError}
+            role={wrong === 1 ? "alert" : undefined}
+          >
             {friendlyProblem}
           </p>
         )}
@@ -733,6 +931,7 @@ function InstanceEditor({
               setNameProblem(null);
             }}
             required
+            ref={(element) => void refs.current.set("name", element)}
             aria-invalid={nameProblem !== null}
             aria-describedby={nameProblem !== null ? `${nameError} ${nameHint}` : nameHint}
           />
@@ -741,7 +940,11 @@ function InstanceEditor({
           What an assistant uses to name this instance. {nameRule()}
         </p>
         {nameProblem !== null && (
-          <p className="field-error" id={nameError} role="alert">
+          <p
+            className="field-error"
+            id={nameError}
+            role={wrong === 1 ? "alert" : undefined}
+          >
             {nameProblem.message}
             {nameProblem.suggestion !== null && (
               <>
@@ -768,12 +971,19 @@ function InstanceEditor({
               type="url"
               placeholder="http://192.0.2.10:8989"
               value={url}
-              onChange={(event) => setUrl(event.target.value)}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                clearPlace("url");
+              }}
               required
+              ref={mark("url").ref}
+              aria-invalid={mark("url").invalid}
+              aria-describedby={mark("url").describedBy}
             />
             {kind.url_note !== null && <span className="hint">{kind.url_note}</span>}
           </label>
         )}
+        <FieldNote mark={mark("url")} />
         <label className="checkbox">
           <input
             type="checkbox"
@@ -791,10 +1001,27 @@ function InstanceEditor({
             .
           </p>
         )}
+        <FieldNote mark={mark("credential:")} />
         {kind.credential_parts.map((part) => {
           const form = sources[part.name];
+          const here = mark(`credential:${part.name}`);
           if (form !== undefined && !advanced) {
-            return <BasicPart key={part.name} part={part} form={form} onChange={setSource} />;
+            return (
+              <BasicPart
+                key={part.name}
+                part={part}
+                form={form}
+                onChange={setSource}
+                mark={here}
+                onShowAdvanced={() => {
+                  onShowAdvanced();
+                  setFocusAt({
+                    place: `credential:${part.name}`,
+                    round: Date.now(),
+                  });
+                }}
+              />
+            );
           }
           return form === undefined ? null : (
             <fieldset key={part.name}>
@@ -828,7 +1055,12 @@ function InstanceEditor({
                     spellCheck={false}
                     placeholder={form.isSet ? "set; type to replace it" : ""}
                     value={form.value}
-                    onChange={(event) => setSource(part.name, { value: event.target.value })}
+                    ref={here.ref}
+                    aria-invalid={here.invalid}
+                    aria-describedby={here.describedBy}
+                    onChange={(event) =>
+                      setSource(part.name, { value: event.target.value })
+                    }
                   />
                 </label>
               )}
@@ -837,7 +1069,12 @@ function InstanceEditor({
                   Variable name
                   <input
                     value={form.env}
-                    onChange={(event) => setSource(part.name, { env: event.target.value })}
+                    ref={here.ref}
+                    aria-invalid={here.invalid}
+                    aria-describedby={here.describedBy}
+                    onChange={(event) =>
+                      setSource(part.name, { env: event.target.value })
+                    }
                   />
                 </label>
               )}
@@ -847,7 +1084,12 @@ function InstanceEditor({
                     File path
                     <input
                       value={form.file}
-                      onChange={(event) => setSource(part.name, { file: event.target.value })}
+                      ref={here.ref}
+                      aria-invalid={here.invalid}
+                      aria-describedby={here.describedBy}
+                      onChange={(event) =>
+                        setSource(part.name, { file: event.target.value })
+                      }
                     />
                   </label>
                   <label>
@@ -874,16 +1116,20 @@ function InstanceEditor({
                   )}
                 </>
               )}
+              <FieldNote mark={here} />
             </fieldset>
           );
         })}
         {fields.length > 0 && (
           <fieldset>
             <legend>Options</legend>
+            <FieldNote mark={mark("option:")} />
             {fields.map((field) => (
               <OptionField
                 key={field.name}
                 field={field}
+                mark={mark(`option:${field.name}`)}
+                onNames={setContainerNames}
                 value={values[field.name] ?? ""}
                 names={
                   kind.choices?.includes(field.name) === true
@@ -895,11 +1141,21 @@ function InstanceEditor({
                     : undefined
                 }
                 onChange={(value) => {
+                  clearPlace(`option:${field.name}`);
+                  clearPlace("option:");
                   setTouched((current) => new Set(current).add(field.name));
                   setValues((current) => ({ ...current, [field.name]: value }));
                 }}
               />
             ))}
+            {kind.name === "docker" && original !== null && (
+              <LogCheck
+                names={containerNames}
+                instance={original}
+                ticked={values["log_containers"] ?? "[]"}
+                addressChanged={url.trim() !== (instance?.url ?? "")}
+              />
+            )}
           </fieldset>
         )}
       </form>
@@ -927,7 +1183,7 @@ function InstanceEditor({
           )}
         </div>
       )}
-      <ErrorNote message={error} />
+      <ErrorNote message={summary} />
       {result !== null && (
         <p className={`test-result test-${result.state}`} role="status">
           Test: {result.state}
@@ -953,7 +1209,26 @@ interface OptionProps {
   onChange: (value: FieldValue) => void;
   // Set where the option is a list of names the app can list (#503): the saved instance to read
   // them from (null for a new one), and whether the advanced setting is on.
-  names?: { instance: string | null; advanced: boolean; addressChanged: boolean } | undefined;
+  names?:
+    | { instance: string | null; advanced: boolean; addressChanged: boolean }
+    | undefined;
+  mark: Mark;
+  // Told the names an option chosen from a list read (see NameChoices).
+  onNames?: ((names: string[] | null) => void) | undefined;
+}
+
+// The sentence under a wrong field, in the style the names use: tied to the field by its id, which
+// the field's aria-describedby names. It is an alert only where it is the one wrong field.
+function FieldNote({ mark }: { mark: Mark }): ReactNode {
+  return mark.message === null ? null : (
+    <p
+      className="field-error"
+      id={mark.id}
+      role={mark.alert ? "alert" : undefined}
+    >
+      {mark.message}
+    </p>
+  );
 }
 
 // A credential part in Basic mode: one field for a value MCParr stores. A part that comes from an
@@ -962,10 +1237,14 @@ function BasicPart({
   part,
   form,
   onChange,
+  mark,
+  onShowAdvanced,
 }: {
   part: CredentialPart;
   form: SourceForm;
   onChange: (part: string, change: Partial<SourceForm>) => void;
+  mark: Mark;
+  onShowAdvanced: () => void;
 }): ReactNode {
   const title = `${part.label}${part.required ? "" : " (optional)"}`;
   if (form.source === "env" || form.source === "file") {
@@ -974,9 +1253,27 @@ function BasicPart({
         ? `the environment variable ${form.env}`
         : `the file ${form.file}`;
     return (
-      <p className="hint">
-        {title}: from {from}. Show advanced to change it.
-      </p>
+      <>
+        <p className="hint">
+          {title}: from {from}. Show advanced to change it.
+        </p>
+        {mark.message !== null && (
+          <p
+            className="field-error"
+            id={mark.id}
+            role={mark.alert ? "alert" : undefined}
+          >
+            {mark.message}{" "}
+            <button
+              type="button"
+              className="link-button"
+              onClick={onShowAdvanced}
+            >
+              Show advanced
+            </button>
+          </p>
+        )}
+      </>
     );
   }
   return (
@@ -989,6 +1286,9 @@ function BasicPart({
           spellCheck={false}
           placeholder={form.isSet ? "set; type to replace it" : ""}
           value={form.value}
+          ref={mark.ref}
+          aria-invalid={mark.invalid}
+          aria-describedby={mark.describedBy}
           onChange={(event) => {
             const value = event.target.value;
             // Typed, it is stored; left empty, a part already set keeps its value, and an optional
@@ -998,6 +1298,7 @@ function BasicPart({
           }}
         />
       </label>
+      <FieldNote mark={mark} />
       {form.isSet && !part.required && (
         <p className="hint">{part.label} is set. To remove it, use Show advanced.</p>
       )}
@@ -1005,13 +1306,29 @@ function BasicPart({
   );
 }
 
-function OptionField({ field, value, onChange, names }: OptionProps): ReactNode {
+function OptionField({
+  field,
+  value,
+  onChange,
+  names,
+  mark,
+  onNames,
+}: OptionProps): ReactNode {
   const label = `${field.label}${field.required ? "" : " (optional)"}`;
   const hint =
-    field.description === null ? null : <span className="hint">{field.description}</span>;
+    field.description === null ? null : (
+      <span className="hint">{field.description}</span>
+    );
+  const aria = {
+    ref: mark.ref,
+    "aria-invalid": mark.invalid,
+    "aria-describedby": mark.describedBy,
+  };
   if (names !== undefined && field.type === "json") {
     return (
       <NameChoices
+        problem={mark}
+        onRead={onNames}
         label={field.label}
         noun="container"
         nouns="containers"
@@ -1041,21 +1358,28 @@ function OptionField({ field, value, onChange, names }: OptionProps): ReactNode 
           ]
         : field.choices.map((choice, index) => [String(index), String(choice)]);
     return (
-      <label>
-        {label}
-        <select value={value} onChange={(event) => onChange(event.target.value)}>
-          {(unset !== null || value === UNSET) && (
-            <option value={UNSET}>{unset ?? "Choose"}</option>
-          )}
-          {offersNone(field) && <option value={NONE}>None</option>}
-          {choices.map(([key, text]) => (
-            <option key={key} value={key}>
-              {text}
-            </option>
-          ))}
-        </select>
-        {hint}
-      </label>
+      <>
+        <label>
+          {label}
+          <select
+            value={value}
+            {...aria}
+            onChange={(event) => onChange(event.target.value)}
+          >
+            {(unset !== null || value === UNSET) && (
+              <option value={UNSET}>{unset ?? "Choose"}</option>
+            )}
+            {offersNone(field) && <option value={NONE}>None</option>}
+            {choices.map(([key, text]) => (
+              <option key={key} value={key}>
+                {text}
+              </option>
+            ))}
+          </select>
+          {hint}
+        </label>
+        <FieldNote mark={mark} />
+      </>
     );
   }
   const placeholder = unset === null ? "" : `default: ${defaultText(field)}`;
@@ -1071,10 +1395,31 @@ function OptionField({ field, value, onChange, names }: OptionProps): ReactNode 
   ) : null;
   if (field.type === "json") {
     return (
+      <>
+        <label>
+          {label} (JSON)
+          <textarea
+            {...aria}
+            rows={4}
+            placeholder={placeholder}
+            value={value === NONE ? "" : value}
+            disabled={value === NONE}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          {none}
+          {hint}
+        </label>
+        <FieldNote mark={mark} />
+      </>
+    );
+  }
+  return (
+    <>
       <label>
-        {label} (JSON)
-        <textarea
-          rows={4}
+        {label}
+        <input
+          {...aria}
+          inputMode={field.type === "string" ? undefined : "decimal"}
           placeholder={placeholder}
           value={value === NONE ? "" : value}
           disabled={value === NONE}
@@ -1083,20 +1428,7 @@ function OptionField({ field, value, onChange, names }: OptionProps): ReactNode 
         {none}
         {hint}
       </label>
-    );
-  }
-  return (
-    <label>
-      {label}
-      <input
-        inputMode={field.type === "string" ? undefined : "decimal"}
-        placeholder={placeholder}
-        value={value === NONE ? "" : value}
-        disabled={value === NONE}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      {none}
-      {hint}
-    </label>
+      <FieldNote mark={mark} />
+    </>
   );
 }

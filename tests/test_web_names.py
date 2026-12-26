@@ -68,6 +68,7 @@ async def test_a_name_the_server_refuses_comes_back_with_words_and_a_suggestion(
                 "error": NAME_RULE,
                 "field": "name",
                 "suggestion": "radarr-4k",
+                "problems": [{"field": "name", "key": None, "message": NAME_RULE}],
             }
         taken = await c.post(
             "/api/v1/instances", json={"revision": revision, "instance": arr(name="radarr-4k")}

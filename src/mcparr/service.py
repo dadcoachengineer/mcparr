@@ -47,6 +47,7 @@ from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.docker_check import HARD_SECONDS, LogCheck, check_log
 from mcparr.logins import LoginLocks, login_gate
 from mcparr.masking_policy import MaskPolicy
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -1197,6 +1198,28 @@ class McpService:
             self._allowed(self.registry.tools[tool]),
             self.login_locks,
         )
+
+    async def check_log(self, instance: str, container: str) -> LogCheck:
+        """The log check of the interface (#480): ``docker_logs``'s own read and masking, under
+        the settings of a call of it and with the values MCParr holds, counted and nothing else.
+        Its masking stops by itself at ``CHECK_SECONDS`` and says how far it got; a read that does
+        not end is cut at ``HARD_SECONDS`` (:class:`TimeoutError`). No assistant reaches it: only
+        the interface calls it."""
+        spec = self.registry.tools["docker_logs"]
+        context = _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(spec),
+            self.login_locks,
+        )
+        with (
+            shown.calling(self.runtime.policy, spec.service),
+            holding(self._held),
+            anyio.fail_after(HARD_SECONDS),
+        ):
+            return await check_log(context, instance, container)
 
     def state_masking(self) -> AbstractContextManager[object]:
         """What an app's text is read under for the interface: the settings of a ``stack_health``

@@ -146,7 +146,15 @@ export function defaultText(field: Field): string {
 const INTEGER_TEXT = /^\s*-?\d+\s*$/;
 const NUMBER_TEXT = /^\s*-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
 
-export class FieldError extends Error {}
+// A value of the form that cannot be sent: ``field`` is the option it is in.
+export class FieldError extends Error {
+  readonly field: string;
+
+  constructor(message: string, field: string) {
+    super(message);
+    this.field = field;
+  }
+}
 
 // The option values to send: what the instance had for every field left alone, the form's value
 // for every field changed; a required field must have one.
@@ -181,7 +189,7 @@ export function optionValues(
       if (field.required && field.nullable) {
         result[field.name] = null;
       } else if (field.required) {
-        throw new FieldError(`${field.label} is required`);
+        throw new FieldError(`${field.label} is required`, field.name);
       }
       continue;
     }
@@ -197,12 +205,21 @@ export function optionValues(
         // Decimal text only: Number() also reads "0x10" as 16 and "1e3" as a whole number (#27).
         const integer = field.type === "integer";
         const number = Number(text);
-        if (!(integer ? INTEGER_TEXT : NUMBER_TEXT).test(text) || !Number.isFinite(number)) {
-          throw new FieldError(`${field.label} must be a ${integer ? "whole number" : "number"}`);
+        if (
+          !(integer ? INTEGER_TEXT : NUMBER_TEXT).test(text) ||
+          !Number.isFinite(number)
+        ) {
+          throw new FieldError(
+            `${field.label} must be a ${integer ? "whole number" : "number"}`,
+            field.name,
+          );
         }
         if (integer && !Number.isSafeInteger(number)) {
           // Past 2^53 a whole number is rounded, so the value sent would not be the one typed.
-          throw new FieldError(`${field.label} is too large to send exactly`);
+          throw new FieldError(
+            `${field.label} is too large to send exactly`,
+            field.name,
+          );
         }
         result[field.name] = number;
         break;
@@ -211,7 +228,7 @@ export function optionValues(
         try {
           result[field.name] = JSON.parse(text) as unknown;
         } catch {
-          throw new FieldError(`${field.label} is not valid JSON`);
+          throw new FieldError(`${field.label} is not valid JSON`, field.name);
         }
         break;
       default:
