@@ -263,6 +263,11 @@ export function TokenDialog({
                   </option>
                 ))}
               </select>
+              {choice !== "date" && (
+                <span className="hint" role="status">
+                {expiryHint(choice, date)}
+              </span>
+              )}
             </label>
             {choice === "date" && (
               <label>
@@ -274,13 +279,11 @@ export function TokenDialog({
                   onChange={(event) => setDate(event.target.value)}
                   required
                 />
+                <span className="hint" role="status">
+                {expiryHint(choice, date)}
+              </span>
               </label>
             )}
-            <p className="hint" role="status">
-              {choice === "never"
-                ? "It works until you revoke it."
-                : `${expiryLine(choice, date)} MCParr warns ${WARN_DAYS} days before.`}
-            </p>
           </fieldset>
           {full && (
             <p className="warn-line" role="note">
@@ -347,6 +350,12 @@ export function TokenDialog({
       )}
     </Modal>
   );
+}
+
+function expiryHint(choice: ExpiryChoice, date: string): string {
+  return choice === "never"
+    ? "It works until you revoke it."
+    : `${expiryLine(choice, date)} MCParr warns ${WARN_DAYS} days before.`;
 }
 
 // The sentence under the expiry: the day it stops working.

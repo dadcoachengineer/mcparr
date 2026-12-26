@@ -194,7 +194,7 @@ test("revoking names what is cut off, asks no password, and ends the token", asy
   await expect(dialog.getByRole("alert")).toContainText(`every client that uses ${name}`);
   await expect(dialog).toContainText("It has never been used.");
   // Not known is not none: the count of open sessions is said not to be known.
-  await expect(dialog).toContainText("How many sessions are open with it is not known.");
+  await expect(dialog).toContainText("Open sessions with it end within seconds, at the next message.");
   await expect(dialog).toContainText("Other tokens keep working.");
   await expect(dialog).not.toContainText("No password is needed");
   await expect(dialog.locator("input")).toHaveCount(0);
@@ -383,4 +383,25 @@ test("Activity names the token of each call, and filters by it", async ({ page }
   await expect(filter.locator("option")).toHaveText(["all", "laptop-renamed", "laptop-2 (revoked)"]);
   await filter.selectOption({ label: "laptop-renamed" });
   await expect.poll(() => queries.some((q) => q.get("token") === "k3m9q2xa")).toBe(true);
+});
+
+test("Rename is off for default, with the reason for the mouse and a screen reader", async ({ page }) => {
+  await logIn(page);
+  await makeToken(page);
+  await page.getByRole("dialog").getByLabel("I have saved the token").check();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    const real = await route.fetch();
+    const body = (await real.json()) as { tokens: Record<string, unknown>[] };
+    body.tokens.push({
+      id: "default", name: "default", made: null, expires: null, last_used: null,
+      last_used_known: true, state: "active", last_client: null, last_address: null, open_sessions: null,
+    });
+    await route.fulfill({ response: real, json: body });
+  });
+  await SIDEBAR(page).getByRole("link", { name: "Access" }).click();
+  const rename = page.getByRole("button", { name: "Rename default" });
+  await expect(rename).toBeDisabled();
+  await expect(rename).toHaveAttribute("title", "default keeps its name, so that going back works");
+  await expect(rename).toHaveAccessibleDescription("default keeps its name, so that going back works");
 });

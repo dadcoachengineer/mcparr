@@ -30,6 +30,8 @@ import {
 // refused and loaded again (a 409 with the code "stale").
 
 const DEFAULT = "default";
+// Why Rename is off for the first token: said for the mouse (title) and for a screen reader.
+const KEEPS_NAME = "default keeps its name, so that going back works";
 
 function Expiry({ token }: { token: TokenInfo }): ReactNode {
   if (token.expires === null) {
@@ -95,6 +97,7 @@ export function AccessPage(): ReactNode {
       .catch(() => undefined);
   }, []);
 
+  const keepsName = useId();
   const address = new URL("mcp", document.baseURI).href;
   const expiring = list?.tokens.filter((t) => t.state === "expiring").length ?? 0;
   const expired = list?.tokens.filter((t) => t.state === "expired").length ?? 0;
@@ -174,11 +177,17 @@ export function AccessPage(): ReactNode {
                     )}
                   </td>
                   <td className="nowrap row-end">
+                    {token.name === DEFAULT && (
+                      <span id={keepsName} className="visually-hidden">
+                        {KEEPS_NAME}
+                      </span>
+                    )}
                     <button
                       type="button"
                       aria-label={`Rename ${token.name}`}
                       disabled={token.name === DEFAULT}
-                      title={token.name === DEFAULT ? "The first token keeps its name." : undefined}
+                      title={token.name === DEFAULT ? KEEPS_NAME : undefined}
+                      aria-describedby={token.name === DEFAULT ? keepsName : undefined}
                       onClick={() => setRenaming(token)}
                     >
                       <Pencil size={14} aria-hidden /> Rename
@@ -408,7 +417,7 @@ function RevokeDialog({
           </li>
           <li>
             {sessions === null
-              ? "How many sessions are open with it is not known. They end within seconds, at the next message."
+              ? "Open sessions with it end within seconds, at the next message."
               : sessions === 0
                 ? "No session is open with it now."
                 : `${sessions} ${sessions === 1 ? "session is" : "sessions are"} open with it now. ${sessions === 1 ? "It ends" : "They end"} within seconds, at the next message.`}
