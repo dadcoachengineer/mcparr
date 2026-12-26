@@ -191,7 +191,7 @@ async def test_the_loop_keeps_ticking_while_100_details_are_asked_with_real_clie
             # A real one beside it, for what it costs to make (nothing is sent with it), and
             # more, so that a client for each detail would show on any machine.
             ServiceClient(instance, "http://192.0.2.9:2375", DOCKER.narrowed(["inspect"]))
-            time.sleep(0.1)
+            time.sleep(0.2)
         return found
 
     monkeypatch.setattr(FakeContext, "client", client)
@@ -209,4 +209,6 @@ async def test_the_loop_keeps_ticking_while_100_details_are_asked_with_real_clie
         group.start_soon(tick)
         await run({"since": "24h"}, world=after_an_update(100))
         group.cancel_scope.cancel()
-    assert longest < 0.5
+    # One client for each detail holds the loop for seconds. The limit is well below that, and
+    # far above the pause a busy machine adds (0.5 was passed by a hair in CI, #622).
+    assert longest < 2.0
