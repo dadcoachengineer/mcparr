@@ -678,7 +678,8 @@ async def test_a_database_that_cannot_be_read_is_said(db: Database) -> None:
 
 async def test_what_is_still_not_compared_is_named_beside_the_comparison(db: Database) -> None:
     output = await timeline(db)
-    assert "free space" in output.not_compared
+    assert "Not compared: anything else an app reports." in output.not_compared
+    assert "free space" not in output.not_compared  # no look here holds any
     assert output.not_compared in output.own_notes()
 
 

@@ -46,7 +46,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, Self
 
 import anyio
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Choice, ChoiceList, Probe, ServiceKind, ToolNeed, clean_version
@@ -92,6 +92,11 @@ from mcparr.tools.registry import (
 KIND: Final = "docker"
 # A container name as Docker accepts it (``[a-zA-Z0-9][a-zA-Z0-9_.-]+``), or a hexadecimal id.
 NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
+_NAME: Final = re.compile(NAME_PATTERN)
+# Docker finds a container by its full id, its name, or the start of an id that only one has
+# (``GetContainer``, moby ``daemon/container.go``; ``docker ps`` shows 12 digits).
+_ID: Final = re.compile(r"[0-9a-f]{64}")
+SHORT_ID: Final = 12
 MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
 # What of one log line is read; a line is shown to 500 characters.
@@ -296,6 +301,23 @@ class Container(ToolItem):
     compose_project: str | None
     compose_service: str | None
     ports: list[Port]
+    # Never in an answer (see ``ref`` and ``handle``).
+    _id: str = PrivateAttr(default="")
+    _name_as_is: bool = PrivateAttr(default=False)
+
+    @property
+    def handle(self) -> str | None:
+        """What an answer may name to ``docker_container`` for this container: its name where the
+        answer shows it as Docker has it, else its short id, which says nothing of the name."""
+        if self._name_as_is and self.name is not None:
+            return unfenced(self.name)
+        return self._id[:SHORT_ID] or None
+
+    @property
+    def ref(self) -> str | None:
+        """What MCParr asks Docker for this container's details by: the id, which masking does
+        not take away. For MCParr's own requests, not for an answer."""
+        return self._id or self.handle
 
 
 class Containers(Paged):
@@ -444,8 +466,9 @@ def _summary(item: Mapping[str, Any]) -> Container:
     names = _items(item.get("Names"))
     project, service = _compose(item.get("Labels"))
     image, digest = _image(item.get("Image"))
-    return Container(
-        name=_name(_primary(names)),
+    reported = _primary(names)
+    found = Container(
+        name=_name(reported),
         image=image,
         image_digest=digest,
         state=state,
@@ -456,6 +479,19 @@ def _summary(item: Mapping[str, Any]) -> Container:
         compose_service=service,
         ports=_ports(item.get("Ports")),
     )
+    found._id = _full_id(item.get("Id"))
+    found._name_as_is = (
+        isinstance(reported, str)
+        and found.name is not None
+        and unfenced(found.name) == reported.removeprefix("/")
+        and _NAME.fullmatch(unfenced(found.name)) is not None
+    )
+    return found
+
+
+def _full_id(value: object) -> str:
+    """A container's id as Docker makes them (64 hex digits), or "" for anything else."""
+    return value if isinstance(value, str) and _ID.fullmatch(value) else ""
 
 
 # Every container the engine lists has these (``GET /containers/json``, ``ContainerSummary``).
