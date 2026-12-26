@@ -8,7 +8,14 @@
 
 import type { JsonSchema } from "./api";
 
-export type FieldType = "string" | "integer" | "number" | "boolean" | "enum" | "json";
+// "records" is a list of small objects of texts and whole numbers: a row of boxes for each.
+export type FieldType = "string" | "integer" | "number" | "boolean" | "enum" | "json" | "records";
+
+export interface Column {
+  name: string;
+  label: string;
+  integer: boolean;
+}
 
 export interface Field {
   name: string;
@@ -19,6 +26,58 @@ export interface Field {
   nullable: boolean;
   choices: unknown[];
   fallback: unknown;
+  // Shown only with the advanced setting on.
+  advanced: boolean;
+  // Of "records": the boxes of a row, and what the button that adds one says.
+  columns: Column[];
+  addLabel: string;
+}
+
+// The boxes of a row where ``schema`` is a list of records that a form can show so, else none.
+function columnsOf(schema: JsonSchema, root: JsonSchema): Column[] {
+  if (schema.type !== "array" || schema.items === undefined) {
+    return [];
+  }
+  const record = resolve(schema.items, root).schema;
+  const columns = Object.entries(record.properties ?? {}).map(([name, raw]) => {
+    const { type } = resolve(raw, root).schema;
+    return { name, label: raw.title ?? humanize(name), type };
+  });
+  if (!columns.every(({ type }) => type === "string" || type === "integer")) {
+    return [];
+  }
+  return columns.map(({ name, label, type }) => ({ name, label, integer: type === "integer" }));
+}
+
+// A row of "records" as the form holds it: every box's text. The field's value is their JSON.
+export type Row = Record<string, string>;
+
+export function rowsOf(value: FieldValue): Row[] {
+  return value === UNSET ? [] : (JSON.parse(value) as Row[]);
+}
+
+export function emptyRow(row: Row): boolean {
+  return Object.values(row).every((text) => text.trim() === "");
+}
+
+// The rows to send: a row with every box empty is dropped, and an empty box is left out, for the
+// server to refuse at that box. A whole number is sent as one; any other text as it is typed.
+function records(columns: Column[], rows: Row[]): Record<string, unknown>[] {
+  return rows
+    .filter((row) => !emptyRow(row))
+    .map((row) =>
+      Object.fromEntries(
+        columns.flatMap((column): [string, unknown][] => {
+          const text = (row[column.name] ?? "").trim();
+          if (text === "") {
+            return [];
+          }
+          const whole =
+            column.integer && INTEGER_TEXT.test(text) && Number.isSafeInteger(Number(text));
+          return [[column.name, whole ? Number(text) : text]];
+        }),
+      ),
+    );
 }
 
 // Every field's form value is text; "" means not set. Booleans are "true" or "false"; a choice is
@@ -93,16 +152,20 @@ export function fieldsOf(root: JsonSchema): Field[] {
   const required = new Set(root.required ?? []);
   return Object.entries(root.properties ?? {}).map(([name, raw]) => {
     const { schema, nullable } = resolve(raw, root);
+    const columns = columnsOf(schema, root);
     return {
       name,
       // The property's own title; a referenced definition's title names the type, not the field.
       label: raw.title ?? humanize(name),
       description: raw.description ?? schema.description ?? null,
-      type: typeOf(schema),
+      type: columns.length > 0 ? "records" : typeOf(schema),
       required: required.has(name),
       nullable,
       choices: schema.enum ?? [],
       fallback: "default" in raw ? raw.default : (schema.default ?? null),
+      advanced: raw["x-advanced"] === true,
+      columns,
+      addLabel: raw["x-add"] ?? "Add",
     };
   });
 }
@@ -117,6 +180,16 @@ function show(field: Field, value: unknown): string {
   }
   if (field.type === "json") {
     return JSON.stringify(value, null, 2);
+  }
+  if (field.type === "records") {
+    const rows = (Array.isArray(value) ? value : []) as Record<string, unknown>[];
+    return JSON.stringify(
+      rows.map((row) =>
+        Object.fromEntries(
+          field.columns.map(({ name }) => [name, row[name] === undefined ? "" : String(row[name])]),
+        ),
+      ),
+    );
   }
   return String(value);
 }
@@ -185,6 +258,14 @@ export function optionValues(
       continue;
     }
     const text = values[field.name] ?? UNSET;
+    if (field.type === "records") {
+      // No rows is no option: an empty list is never written to config.yaml.
+      const rows = records(field.columns, rowsOf(text));
+      if (rows.length > 0) {
+        result[field.name] = rows;
+      }
+      continue;
+    }
     if (field.type === "string" && text === UNSET && field.required && !field.nullable) {
       if (touched.has(field.name)) {
         // A required text field the administrator emptied is an empty string, not "unset".

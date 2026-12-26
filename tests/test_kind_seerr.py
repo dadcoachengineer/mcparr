@@ -1386,12 +1386,30 @@ async def test_a_title_search_can_be_narrowed_to_a_person_with_a_linked_account(
 @pytest.mark.parametrize(
     ("rows", "field"),
     [
-        ([{"seerr_user_id": 12, "person": "Ann"}], "person: not a person code"),
-        ([{"seerr_user_id": 12, "person": 5}], "person: not a person code"),
-        ([{"seerr_user_id": "12", "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
-        ([{"seerr_user_id": 0, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
-        ([{"seerr_user_id": True, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
-        ([{"seerr_user_id": 1.5, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
+        (
+            [{"seerr_user_id": 12, "person": "Ann"}],
+            "local_accounts.0.person: Value error, not a person code",
+        ),
+        (
+            [{"seerr_user_id": 12, "person": 5}],
+            "local_accounts.0.person: Value error, not a person code",
+        ),
+        (
+            [{"seerr_user_id": "12", "person": "pn-k3m9x2pq7"}],
+            "local_accounts.0.seerr_user_id: Value error, give the whole",
+        ),
+        (
+            [{"seerr_user_id": 0, "person": "pn-k3m9x2pq7"}],
+            "local_accounts.0.seerr_user_id: Value error, give the whole",
+        ),
+        (
+            [{"seerr_user_id": True, "person": "pn-k3m9x2pq7"}],
+            "local_accounts.0.seerr_user_id: Value error, give the whole",
+        ),
+        (
+            [{"seerr_user_id": 1.5, "person": "pn-k3m9x2pq7"}],
+            "local_accounts.0.seerr_user_id: Value error, give the whole",
+        ),
         ([{"person": "pn-k3m9x2pq7"}], "seerr_user_id"),
         ([{"seerr_user_id": 1, "person": "pn-k3m9x2pq7", "name": "x"}], "Extra inputs"),
         (

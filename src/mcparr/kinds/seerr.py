@@ -98,7 +98,7 @@ class LocalAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     seerr_user_id: int = Field(
-        title="Seerr user id",
+        title="Seerr user ID",
         description="The number at the end of the user's page address in Seerr (/users/12)",
     )
     person: str = Field(
@@ -106,15 +106,12 @@ class LocalAccount(BaseModel):
         description="The person value tautulli_history shows for them",
     )
 
-    # Each message names its field and never repeats what was given.
+    # A refusal names its field by its place, and no message repeats what was given.
     @field_validator("seerr_user_id", mode="before")
     @classmethod
     def _user_id(cls, value: object) -> object:
         if _id(value) is None or isinstance(value, float):
-            raise ValueError(
-                "seerr_user_id: give the whole number at the end of the user's page address in "
-                "Seerr"
-            )
+            raise ValueError("give the whole number at the end of the user's page in Seerr")
         return value
 
     @field_validator("person", mode="before")
@@ -122,7 +119,7 @@ class LocalAccount(BaseModel):
     def _code(cls, value: object) -> object:
         if not person_code.is_code(value):
             raise ValueError(
-                f"person: not a person code. Give {person_code.PREFIX} and "
+                f"not a person code. Give {person_code.PREFIX} and "
                 f"{person_code.LENGTH} letters or digits, as tautulli_history shows it"
             )
         return value
@@ -135,8 +132,11 @@ class Options(BaseModel):
         default_factory=list,
         max_length=MAX_LOCAL_ACCOUNTS,
         title="Local accounts",
-        description="Who a local Seerr account is: the user's Seerr id and the person code to "
-        "give their requests",
+        description="Links a local Seerr account to a person. The ID is the number at the end of "
+        "the user's page in Seerr (/users/12). The code is the `person` value in "
+        "`tautulli_history`.",
+        # For the Instances form: shown only with "Show advanced", and what adds a row.
+        json_schema_extra={"x-advanced": True, "x-add": "Add account"},
     )
 
     @field_validator("local_accounts")

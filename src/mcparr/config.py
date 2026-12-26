@@ -705,11 +705,14 @@ def _credential_problems(instance: Instance, schema: KindSchema) -> list[str]:
 
 
 def _option_problems(error: ValidationError) -> list[str]:
-    """The first fault of each option that is wrong, in the order pydantic found them."""
+    """The first fault of each option that is wrong, in the order pydantic found them; in a list
+    of records, of each field of each row, so that a form can mark them all."""
     seen: set[str] = set()
     found: list[str] = []
     for item in error.errors():
         place = str(item["loc"][0]) if item["loc"] else ""
+        if len(item["loc"]) == 3 and isinstance(item["loc"][1], int):
+            place = ".".join(str(part) for part in item["loc"])
         if place not in seen:
             seen.add(place)
             found.append(_error_text(item))

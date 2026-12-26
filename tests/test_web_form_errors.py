@@ -360,21 +360,7 @@ async def test_a_name_that_is_far_too_long_hides_no_other_fault(
     assert [p["field"] for p in cast(list[dict[str, Any]], body["problems"])] == [field, "url"]
 
 
-@pytest.mark.parametrize(
-    ("rows", "said"),
-    [
-        (
-            [{"seerr_user_id": 12, "person": "Ann"}],
-            "Local accounts, entry 1: person: not a person code. Give pn- and 9 letters or "
-            "digits, as tautulli_history shows it",
-        ),
-        (
-            [{"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}] * 2,
-            "Local accounts: the same seerr_user_id is there twice",
-        ),
-    ],
-)
-def test_a_bad_local_account_names_its_field(rows: list[dict[str, object]], said: str) -> None:
+def _seerr_refusal(rows: list[dict[str, object]]) -> ConfigError:
     instance = Instance(
         kind="seerr",
         name="requests",
@@ -382,5 +368,33 @@ def test_a_bad_local_account_names_its_field(rows: list[dict[str, object]], said
         credential={"api_key": EnvReference(env="SEERR_KEY")},
         options={"local_accounts": rows},
     )
-    [message] = instance_problems(instance, SEERR.schema, "instances[0] (requests)")
-    assert form_error(ConfigError(message)) == (said, "options")
+    first, *more = instance_problems(instance, SEERR.schema, "instances[0] (requests)")
+    return ConfigError(first, tuple(more))
+
+
+def test_every_wrong_box_of_the_local_accounts_is_named_by_its_row_and_column() -> None:
+    refused = _seerr_refusal(
+        [{"seerr_user_id": 12, "person": "Ann"}, {"person": "pn-k3m9x2pq7"}, {"seerr_user_id": "x"}]
+    )
+    found = [(p.key, p.message) for p in form_problems(refused, (), SEERR.schema)]
+    assert found == [
+        (
+            "local_accounts.0.person",
+            "Local accounts, row 1, Person code: not a person code. Give pn- and 9 letters or "
+            "digits, as tautulli_history shows it",
+        ),
+        ("local_accounts.1.seerr_user_id", "Local accounts, row 2, Seerr user ID: is required"),
+        (
+            "local_accounts.2.seerr_user_id",
+            "Local accounts, row 3, Seerr user ID: give the whole number at the end of the "
+            "user's page in Seerr",
+        ),
+        ("local_accounts.2.person", "Local accounts, row 3, Person code: is required"),
+    ]
+
+
+def test_a_local_account_listed_twice_is_said_of_the_list() -> None:
+    refused = _seerr_refusal([{"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}] * 2)
+    [problem] = form_problems(refused, (), SEERR.schema)
+    assert (problem.field, problem.key) == ("options", "local_accounts")
+    assert problem.message == "Local accounts: the same seerr_user_id is there twice"
