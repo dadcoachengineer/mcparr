@@ -25,7 +25,6 @@ pytestmark = pytest.mark.anyio
 # rows are matches among what offset counts, or nobody has shown that an empty page is the end.
 SILENT: dict[str, str] = {
     "tautulli_history": "plays are matched against a search after paging; its own sentence speaks",
-    "seerr_requests": "requests are matched against tmdb_id after paging",
     "openaudible_status": "a status with a log section, not a list",
     "tdarr_missing_video": "files judged by earlier calls; its own sentence speaks",
 }
@@ -57,7 +56,7 @@ async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(
         return
     # No range of rows on the head line of a page with none: "(items 0 to 5000)", "(from 0)".
     head = output.text().splitlines()[0]
-    assert not re.search(r"\(items \d+ to \d+\)|\(from \d+\)|\bplays \d+ to \d+", head), head
+    assert not re.search(r"\(items \d+ to \d+\)|\(from \d+\)|\b\d+ to \d+\b", head), head
     cls = type(output)
     if not (cls.counts_offset_rows or cls.empty_page_is_the_end or cls.total_bounds_rows):
         if case.tool in OWN:
@@ -273,4 +272,63 @@ def test_a_search_that_found_nothing_inside_the_log_is_not_past_its_end() -> Non
     past = found_none.model_copy(update={"offset": 10})
     assert past.past_end_note(asked) == (
         "No message is at offset=10 or after: there are 10 at warning and above."
+    )
+
+
+# An argument can change what an empty page means: a filter the app applies, a search made after
+# paging, a time that stops a scan. Each of these asks past the end with one.
+WITH_ARGUMENT: list[tuple[str, dict[str, Any]]] = [
+    ("sonarr_history", {"series_id": 7}),
+    ("sonarr_history", {"event": "grabbed"}),
+    ("sonarr_history", {"since": "2020-01-01"}),
+    ("radarr_history", {"movie_id": 1}),
+    ("radarr_history", {"since": "2020-01-01"}),
+    ("lidarr_history", {"artist_id": 1}),
+    ("lidarr_history", {"since": "2020-01-01"}),
+    ("sonarr_queue", {"series_id": 7}),
+    ("sonarr_missing", {"series_id": 7}),
+    ("lidarr_missing", {"artist_id": 7}),
+    ("seerr_requests", {"filter": "pending"}),
+    ("seerr_requests", {"media_type": "movie"}),
+    ("seerr_requests", {"tmdb_id": 5}),
+    ("tautulli_history", {"media_type": "movie"}),
+    ("jellyfin_history", {"item_id": "0123456789abcdef0123456789abcdef"}),
+    ("emby_history", {"item_id": "12345"}),
+]
+
+
+@pytest.mark.parametrize("one", WITH_ARGUMENT, ids=lambda o: f"{o[0]} {o[1]}")
+async def test_a_page_past_the_end_with_an_argument_says_the_end_once_or_not_at_all(
+    one: tuple[str, dict[str, Any]],
+) -> None:
+    tool, extra = one
+    case = next(c for c in CASES if c.tool == tool)
+    arguments = {**far(case), **extra}
+    await case.run(case.count, {case.size: PAGE})
+    output = await case.run(case.count, dict(arguments))
+    model = specs()[tool].input_model.model_validate_json(json.dumps(arguments))
+    said = [n for n in (output.past_end_note(model), *output.own_notes()) if n]
+    head = output.text().splitlines()[0]
+    sentences = [n for n in said if "offset" in n.lower()] + (
+        [head] if "offset" in head.lower() else []
+    )
+    assert len(sentences) <= 1, (tool, extra, sentences)
+    assert not re.search(r"\b\d+ to \d+\b", head), head
+
+
+async def test_seerr_says_past_its_end_what_seerr_lists_and_with_tmdb_id_only_beyond_that() -> None:
+    case = next(c for c in CASES if c.tool == "seerr_requests")
+    model = specs()["seerr_requests"].input_model
+    await case.run(case.count, {case.size: PAGE})
+    past = await case.run(case.count, {case.size: PAGE, "offset": 50})
+    assert past.past_end_note(model.model_validate({"offset": 50})) == (
+        "No request is at offset=50 or after: Seerr lists 10."
+    )
+    # A search reads from the offset on and matches among what it read: an empty page below
+    # the total is no end, and an offset past the total is.
+    within = await case.run(case.count, {case.size: PAGE, "offset": 5, "tmdb_id": 5})
+    assert within.past_end_note(model.model_validate({"offset": 5, "tmdb_id": 5})) is None
+    beyond = await case.run(case.count, {case.size: PAGE, "offset": 50, "tmdb_id": 5})
+    assert beyond.past_end_note(model.model_validate({"offset": 50, "tmdb_id": 5})) == (
+        "No request is at offset=50 or after: Seerr lists 10."
     )
