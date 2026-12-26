@@ -393,6 +393,9 @@ def _differences(key: tuple[str, str], earlier: SnapshotRow, latest: SnapshotRow
 def _versions(earlier: SnapshotRow, latest: SnapshotRow, add: Add) -> None:
     if earlier.version is None or latest.version is None or earlier.version == latest.version:
         return
+    # One kept as a code and one as it is were written by different rules, not by a change.
+    if earlier.version.startswith("h:") != latest.version.startswith("h:"):
+        return
     before, after = _numbers(earlier.version), _numbers(latest.version)
     plain = not earlier.version.startswith("h:") and not latest.version.startswith("h:")
     shown_before = earlier.version if plain else None

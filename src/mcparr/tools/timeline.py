@@ -31,7 +31,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, Self
 
@@ -496,10 +496,12 @@ class StackTimeline(ToolOutput):
         blind = sum(s.not_inspected for s in whole.sources.values())
         if blind:
             said.append(
-                f"{counted(blind, 'container')} listed as restarted had no restart count read "
+                f"{counted(blind, 'container')} listed as restarted or new had no restart count "
+                "read "
                 f"(the details of at most {MAX_INSPECTED} containers are read, in "
                 f"{INSPECT_SECONDS:g} seconds in all, and one may fail): one that Docker keeps "
-                "restarting can't be told from a restart by hand there. Ask again, or look at "
+                "restarting can't be told from one restarted by hand or only just made there. "
+                "Ask again, or look at "
                 "docker_containers."
             )
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
@@ -1047,6 +1049,8 @@ _PRIORITY: Final = {
     "container_restarting": 0,
     "container_restarted": 1,
     "container_finished": 2,
+    # Made in the window: read after what ended badly or restarted.
+    "container_new": 4,
 }
 # A container is started within seconds of its creation: more than this between the two, past
 # the rounding of Docker's text, says it was started again.
@@ -1081,14 +1085,12 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
         if c.state == "running" and (up := _UP.fullmatch(text)):
             span = docker_span(up["words"])
             if span and span[0] <= window:
-                # One created inside the window is a candidate only where its own uptime is shorter
-                # than its age by more than any rounding: it was started again after it was made.
-                # What merely was created is not asked about.
+                # One created inside the window whose uptime is about its age was only made, or
+                # was restarted within minutes: its detail tells, and it is read after the rest.
+                what = "container_restarted"
                 if new is not None and span[1] + _CREATION_SLACK >= (now - new).total_seconds():
-                    continue
-                found.append(
-                    _Seen(c.name, unfenced(c.name), "container_restarted", *span, created=new)
-                )
+                    what = "container_new"
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, created=new))
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
@@ -1174,24 +1176,36 @@ async def _docker(
         [(i, s) for i, s in enumerate(candidates[:MAX_INSPECTED]) if s.raw] if exact_times else []
     )
 
-    async def inspect(index: int, seen: _Seen) -> None:
+    async def inspect(index: int, seen: _Seen, ask: Callable[[str], Awaitable[Any]]) -> None:
         async with limiter:
             found.requests += 1  # a failed or cut-off request was sent as well
             try:
-                detail = await docker.container(
-                    context, docker.ContainerInput(instance=instance, container=seen.raw or "")
-                )
+                detail = await ask(seen.raw or "")
             except (ToolError, ServiceError, ValueError):
                 return
             exact[index] = detail
 
-    with anyio.move_on_after(INSPECT_SECONDS):
-        async with anyio.create_task_group() as group:
-            for index, seen in inspected:
-                group.start_soon(inspect, index, seen)
+    if inspected:
+        try:
+            async with docker.inspecting(context, instance) as ask:
+                with anyio.move_on_after(INSPECT_SECONDS):
+                    async with anyio.create_task_group() as group:
+                        for index, seen in inspected:
+                            group.start_soon(inspect, index, seen, ask)
+        except (ToolError, ServiceError, ValueError):
+            _log.warning("stack_timeline read no container detail of %s", instance, exc_info=True)
     merged: set[str | None] = set()
     for index, seen in enumerate(candidates):
         detail = exact.get(index)
+        if seen.what == "container_new":
+            # Made in the window, and its uptime is about its age: only its restart count says
+            # whether it was restarted since. One that was not is only the creation above.
+            if detail is None or detail.restart_count is None:
+                found.not_inspected += 1
+                continue
+            if detail.restart_count == 0:
+                continue
+            seen = replace(seen, what="container_restarted")
         exact_at = None
         if detail is not None:
             exact_at = moment(
@@ -1492,6 +1506,14 @@ async def _compare(
         )
         for c in sorted(result.changes, key=lambda c: _CHANGE_ORDER.index(c.what))
     ]
+    # A first look is one with none before it at all: one inside the window is a look already.
+    fresh = [
+        key
+        for key, (earlier, latest) in found.items()
+        if earlier is None and latest is not None and latest.taken >= now.timestamp() - 60
+    ]
+    older = await store.looks(fresh, now.timestamp() - 60) if fresh else {}
+    first = sum(1 for key in fresh if older is not None and older[key][0] is None)
     looks = Looks(
         state="compared",
         compared=len(result.compared),
@@ -1500,14 +1522,7 @@ async def _compare(
         warnings_compared=result.warnings_compared,
         down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
         taken=taken[0],
-        first_looks=min(
-            sum(
-                1
-                for earlier, latest in found.values()
-                if earlier is None and latest is not None and latest.taken >= now.timestamp() - 60
-            ),
-            taken[0],
-        ),
+        first_looks=min(first, taken[0]),
         changes=dict(Counter(c.what for c in changes)),
         not_taken=[f"{name}" for name in taken[1]],
         skipped=[

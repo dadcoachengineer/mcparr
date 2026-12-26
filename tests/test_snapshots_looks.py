@@ -702,3 +702,14 @@ async def test_a_cut_of_the_falls_in_free_space_says_how_many_more(
     assert len(output.space_drops) == tl.MAX_CHANGES
     assert output.space_drops_not_shown == 5
     assert "5 more falls in free space not shown" in said(output)
+
+
+async def test_a_look_inside_the_window_is_a_look_so_the_next_one_is_not_the_first(
+    db: Database,
+) -> None:
+    seeded(db, with_space("tv", T0 - 7 * HOUR, TV_PATH, 5 * TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    assert output.looks.taken == 1
+    assert output.looks.first_looks == 0
+    assert "First look" not in said(output)
+    assert "Took 1 look" in said(output)

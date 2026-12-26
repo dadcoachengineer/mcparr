@@ -800,3 +800,8 @@ async def test_what_stopped_answering_is_never_behind_the_cut(db: Database) -> N
     assert isinstance(output, StackTimeline)
     assert output.app_changes[0].what == "stopped_answering"
     assert output.app_changes[0].instance == "zq24"
+
+
+async def test_a_version_kept_as_a_code_before_is_not_a_change(db: Database) -> None:
+    seeded(db, row(at=EARLY, version="h:sc-aaaaaaaaa"), row(at=LATE, version="2.19.2"))
+    assert (await timeline(db)).app_changes == []

@@ -318,7 +318,9 @@ After a reboot or a round of updates most containers have just restarted, and a 
 Docker keeps restarting looks the same in the list. Only the container's own detail
 (`GET /containers/{name}/json`, the same read-only request `docker_container` makes) tells a loop
 from a restart, so `stack_timeline` reads the detail of every container that the list says started
-or ended inside the window, up to 100, eight at a time, in 3 seconds in all. Measured on fakes with
+or ended inside the window, up to 100, eight at a time over one connection pool, in 3 seconds in
+all. Those only created in the window are read too, after the rest, since one restarted within
+minutes of its creation looks the same in the list. Measured on fakes with
 60 and 100 such containers: at 5 ms a detail the 60 took 0.10 s and the 100 0.16 s; at 50 ms,
 0.47 s and 0.75 s (four at once was 0.83 s and 1.38 s). A Docker socket proxy therefore sees one
 list request and up to 100 small detail requests in a call, all `GET`. No limit of MCParr's counts
