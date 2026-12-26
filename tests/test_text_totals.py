@@ -51,6 +51,7 @@ SAYS_IT = frozenset(
         "sabnzbd_queue", "sabnzbd_history", "sabnzbd_warnings", "nzbget_queue", "nzbget_history",
         "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
+        "stack_timeline",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
         "radarr_movies", "sonarr_series", "lidarr_artists",
         "plex_recent", "plex_collections", "plex_collection",

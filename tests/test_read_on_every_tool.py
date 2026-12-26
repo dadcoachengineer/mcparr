@@ -70,6 +70,7 @@ from test_read_on import (
     tautulli_answers,
     torrent,
 )
+from test_stack_timeline import timeline_run
 
 from mcparr.kinds.autobrr import AUTOBRR
 from mcparr.kinds.bazarr import BAZARR
@@ -1029,6 +1030,9 @@ CASES.append(_case("tdarr_missing_video", r"fp-(\d{4})", tdarr_run))
 
 
 # --- the walk -----------------------------------------------------------------------------------
+
+
+CASES += [_case("stack_timeline", r"zq(\d{4})", timeline_run)]
 
 
 def numbers(case: Case, output: ToolOutput) -> list[int]:

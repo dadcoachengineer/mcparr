@@ -83,7 +83,7 @@ class _FrozenTime:
 
 def _kind_modules() -> Iterator[Any]:
     for name, module in sorted(sys.modules.items()):
-        if name.startswith("mcparr.kinds.") and module is not None:
+        if (name.startswith("mcparr.kinds.") or name == "mcparr.tools.timeline") and module:
             yield module
 
 
