@@ -128,8 +128,8 @@ CREATE TABLE IF NOT EXISTS token_use (
     token_id TEXT PRIMARY KEY,
     last_used REAL NOT NULL
 );
--- The name each bearer token had when it was last seen on the list (#607), so a token renamed and
--- then revoked with no call in between still stands under its last name in Activity.
+-- The name a bearer token was last renamed to (#607), so a token renamed and then revoked with no
+-- call in between still stands under its last name in Activity.
 CREATE TABLE IF NOT EXISTS token_name (
     token_id TEXT PRIMARY KEY,
     name TEXT NOT NULL
@@ -522,22 +522,22 @@ class Database:
 
     def token_names(self) -> dict[str, str]:
         """The last name each token is known to have had, by token id: what Activity shows for a
-        token that is no longer on the list. The name when it was last seen on the list wins; for
-        a token never seen so, the name at its latest recorded call."""
+        token that is no longer on the list. The name it was last renamed to wins; for a token
+        never renamed, the name at its latest recorded call."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT token_id, token_name FROM activity WHERE id IN"
                 " (SELECT MAX(id) FROM activity WHERE token_id IS NOT NULL GROUP BY token_id)"
                 " AND token_name IS NOT NULL"
             ).fetchall()
-            seen = conn.execute("SELECT token_id, name FROM token_name").fetchall()
+            renamed = conn.execute("SELECT token_id, name FROM token_name").fetchall()
         names = {str(token_id): str(name) for token_id, name in rows}
-        names.update({str(token_id): str(name) for token_id, name in seen})
+        names.update({str(token_id): str(name) for token_id, name in renamed})
         return names
 
     def note_token_names(self, names: Mapping[str, str]) -> None:
-        """Keep the name each token has now, by token id. Written when the list is read and
-        found changed, so the name a token had when it left the list is still here."""
+        """Keep the name each token was just renamed to, by token id, so that it's still known
+        when the token has left the list."""
         if not names:
             return
         with self._connect() as conn:
