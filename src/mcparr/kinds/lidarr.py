@@ -806,7 +806,10 @@ class Items(ToolOutput):
 
     def text(self) -> str:
         if self.album_search is None:
-            lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} artists"]
+            head = f"{self.returned} of {self.total} artists"
+            if self.total == 0:  # only a name matches nothing: an id not there is an error
+                head = "no artist matches the name"
+            lines = [f"{KIND} {self.instance}: {head}"]
         else:
             lines = [f"{KIND} {self.instance}: {self.total} matching albums"]
         lines.extend(self.own_notes())

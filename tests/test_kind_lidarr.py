@@ -934,3 +934,8 @@ async def test_a_name_that_gives_instructions_stays_inside_its_fence() -> None:
     assert shown.startswith("<<untrusted:lidarr.album.title>>")
     assert shown.endswith("<</>>")
     assert shown.count("<</>>") == 1  # the one in the name did not close the fence
+
+
+async def test_a_name_that_matches_no_artist_does_not_read_as_an_empty_library() -> None:
+    output, _ = await call(LIDARR, "lidarr_item", {"/api/v1/artist": [ARTIST]}, {"name": "zzqx"})
+    assert output.text() == "lidarr main: no artist matches the name"

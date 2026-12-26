@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- A search that matches nothing says so, and no longer reads like an empty app
+  ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` says that no
+  proxy host matches and how many were searched (`hosts_searched`), where it said "0 of 0 proxy
+  hosts". `radarr_item`, `sonarr_item`, `lidarr_item` and `calibreweb_find` say so too.
+
 ## 0.6.2
 
 A token for each assistant, "what happened last night?" in one call, and lists of your whole

@@ -199,3 +199,26 @@ async def test_a_search_with_unread_rows_can_still_be_read_on() -> None:
     found, _ = await search(rows, "tv", limit=5)
     assert (found.model_dump()["total"], found.model_dump()["unread"]) == (60, 100)
     assert found.resume_offset(HostsInput(search="tv", limit=5)) == 5
+
+
+async def test_a_search_with_no_match_says_so_and_how_many_hosts_were_searched() -> None:
+    output, _ = await search(ROWS, NOWHERE)
+    assert output.text().splitlines() == ["npm main: no proxy host matches the search (3 searched)"]
+    assert output.model_dump()["hosts_searched"] == 3
+    assert NOWHERE not in output.text() + output.model_dump_json()
+
+
+async def test_the_hosts_searched_are_the_hosts_read_and_no_search_says_nothing_of_them() -> None:
+    rows = [host(i, [f"h{i}.example.com"]) for i in range(1, 2_101)]
+    output, _ = await search(rows, NOWHERE)
+    assert output.model_dump()["hosts_searched"] == 2_000
+    found, _ = await search(rows, "h7.example")
+    assert found.model_dump()["hosts_searched"] == 2_000
+    assert found.text().splitlines()[0] == "npm main: 1 of 1 proxy hosts"
+    plain, _ = await search(rows, None)
+    assert "hosts_searched" not in plain.model_dump()
+
+
+async def test_a_list_with_no_host_and_no_search_is_as_before() -> None:
+    output, _ = await search([], None)
+    assert output.text() == "npm main: 0 of 0 proxy hosts"
