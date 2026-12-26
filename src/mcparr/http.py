@@ -110,9 +110,10 @@ class HttpApp:
             async with self.manager.run():
                 yield
         finally:
-            from mcparr.kinds import lidarr
+            from mcparr.kinds import lidarr, mediabrowser
 
             lidarr.forget_albums()
+            mediabrowser.forget_scans()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

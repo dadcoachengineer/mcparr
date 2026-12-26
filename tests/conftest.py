@@ -37,11 +37,13 @@ def _download_key() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def _no_kept_album_lists() -> Iterator[None]:
     """Lidarr's album list is kept for a minute in the process: no test sees another's."""
-    from mcparr.kinds import lidarr
+    from mcparr.kinds import lidarr, mediabrowser
 
     lidarr.forget_albums()
+    mediabrowser.forget_scans()
     yield
     lidarr.forget_albums()
+    mediabrowser.forget_scans()
 
 
 @pytest.fixture(autouse=True)

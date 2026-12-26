@@ -37,6 +37,7 @@ import anyio
 from pydantic import Field, model_validator
 
 from mcparr import download_code
+from mcparr.kinds import library as lib
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -1270,6 +1271,98 @@ async def _item_by_album(context: ToolContext, instance: str, title: str) -> Ite
     )
 
 
+# --- lidarr_artists -------------------------------------------------------------------------------
+
+
+class ArtistsInput(lib.LibraryInput):
+    pass
+
+
+class ArtistRow(ToolItem):
+    id: int | None
+    name: str | None
+    status: str | None
+    monitored: bool | None
+    albums: int | None
+    tracks: int | None
+    tracks_with_files: int | None
+    size_on_disk_bytes: float | None
+    added: str | None = Field(description="When Lidarr got the artist (UTC)")
+
+
+class ArtistList(lib.LibraryPage):
+    items: list[ArtistRow]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {lib.header_text(self, 'artists')}"]
+        for r in self.items:
+            gib = (
+                f"{r.size_on_disk_bytes / lib.GIB:.1f} GiB" if r.size_on_disk_bytes else "no files"
+            )
+            lines.append(
+                f"{r.id}: {r.name}, {r.tracks_with_files}/{r.tracks} tracks, {gib}, "
+                f"added {(r.added or '?')[:10]}"
+            )
+        lines.extend(self.own_notes())
+        return "\n".join(lines)
+
+
+def _artist_row(entry: Mapping[str, Any]) -> lib.Row:
+    stats = _object(entry.get("statistics")) or {}
+    with_files = whole(stats.get("trackFileCount"))
+    return lib.Row(
+        title=lib.sort_title(entry, "sortName", "artistName"),
+        size=number(stats.get("sizeOnDisk")),
+        added=when(entry.get("added")),
+        has_file=None if with_files is None else with_files > 0,
+        resolution=None,
+        entry=(
+            entry.get("id"),
+            entry.get("artistName"),
+            entry.get("status"),
+            entry.get("monitored"),
+            stats.get("albumCount"),
+            stats.get("trackCount"),
+            stats.get("trackFileCount"),
+        ),
+    )
+
+
+def _artist_page_row(row: lib.Row) -> ArtistRow:
+    artist_id, name, status, monitored, albums, tracks, with_files = row.entry
+    return ArtistRow(
+        id=whole(artist_id),
+        name=text(KIND, "artist.name", name),
+        status=word(status),
+        monitored=flag(monitored),
+        albums=whole(albums),
+        tracks=whole(tracks),
+        tracks_with_files=whole(with_files),
+        size_on_disk_bytes=row.size,
+        added=row.added,
+    )
+
+
+async def artists(context: ToolContext, arguments: ArtistsInput) -> ArtistList:
+    instance = choose_instance(context, KIND, arguments.instance)
+    rows = await lib.read_library(context, instance, _artist_row, ("id", "artistName"))
+    chosen = lib.select(rows, arguments)
+    shown = [_artist_page_row(r) for r in chosen.page]
+    return ArtistList(
+        instance=instance,
+        library_total=chosen.library_total,
+        total=chosen.total,
+        matching_size_bytes=chosen.size_bytes,
+        offset=arguments.offset,
+        returned=len(shown),
+        truncated=chosen.next_offset is not None,
+        next_offset=chosen.next_offset,
+        unclear=chosen.unclear or None,
+        not_stated=chosen.not_stated or None,
+        items=shown,
+    )
+
+
 UNLISTED: Final = (
     "A root folder is on none of the disks Lidarr lists, so its size is not known here; "
     "another arr's storage tool may have it."
@@ -1385,6 +1478,23 @@ TOOLS: Final = (
         output_model=Calendar,
         run=calendar,
         requests=("calendar",),
+    ),
+    ToolSpec(
+        name="lidarr_artists",
+        title="Lidarr artists",
+        description=(
+            "Lidarr's whole artist library as a list, filtered and sorted, with the totals of "
+            "the whole filter: how many artists match and how much space they take. Ask it for "
+            "what takes the most space (`sort`=size), what was added in a period (`added_since`, "
+            "`added_before`) or artists with no track files (`has_file`=false). Each row: "
+            "Lidarr's id, name, status, albums, tracks and those with files, size on disk, when "
+            "Lidarr got it. Read from Lidarr's own library, never a search. " + lib.NOT_PLAYED
+        ),
+        service=KIND,
+        input_model=ArtistsInput,
+        output_model=ArtistList,
+        run=artists,
+        requests=("library",),
     ),
     ToolSpec(
         name="lidarr_item",
