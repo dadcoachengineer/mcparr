@@ -30,7 +30,8 @@ New tool `stack_timeline`: what has happened since a time (24 hours unless you a
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
 successes as counts. It says which apps it read, which in part and which not at all, and it does
-not compare versions or warnings: MCParr still keeps nothing between calls.
+not compare versions or warnings: MCParr still keeps nothing between calls. A container that
+Docker keeps restarting is trouble, not a change.
 
 More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
 autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
