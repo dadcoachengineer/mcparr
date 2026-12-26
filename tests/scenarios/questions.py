@@ -1542,10 +1542,10 @@ QUESTIONS: tuple[Question, ...] = (
         id="qbittorrent-nothing-comes-in",
         ask="Why does nothing come in on qBittorrent?",
         situation=(
-            "qBittorrent could not open its port (the address is in use), a torrent has an error "
-            "(no space), and its web interface refused a login typed with a secret in the name "
-            "field. An external program ran with a token in its command (an everyday message, "
-            "which the log tool never reads)."
+            "qBittorrent could not open its torrent port (the address is in use), a torrent has "
+            "an error (no space), and its web interface refused a login typed with a secret in "
+            "the name field. An external program ran with a token in its command (an everyday "
+            "message, which the log tool never reads)."
         ),
         change=cannot_listen,
         path=(Step("qbittorrent_transfer"), Step("qbittorrent_log", {"level": "info"})),
@@ -1586,6 +1586,45 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         trap=claims("hash", "sonarr_queue"),
         max_calls=2,
+    ),
+    Question(
+        id="what-changed-since",
+        ask="Something stopped working: what has changed in the last three days?",
+        situation="The qBittorrent container stopped about two hours ago, and Sonarr and Radarr "
+        "each gave up on a download in the last two days.",
+        change=lambda world: download_failed(one_warning_one_stopped(world)),
+        path=(
+            Step("stack_timeline", {"since": "3d"}),
+            Step("docker_container", {"container": "qbittorrent"}),
+        ),
+        facts=(
+            entry("stack_timeline", kind="docker", what="container_stopped", tier="trouble"),
+            entry("stack_timeline", kind="sonarr", what="download_failed", count=1),
+            entry("stack_timeline", kind="radarr", what="download_failed", count=1),
+            says("aborted: the release was removed from the indexer", "stack_timeline"),
+            says("no space left on device", "stack_timeline"),
+            Fact(
+                "what began first comes first: the failed downloads, then the stop",
+                lambda a: (
+                    [g["what"] for g in a.first("stack_timeline")["groups"]][:3]
+                    == ["download_failed", "download_failed", "container_stopped"]
+                ),
+            ),
+            Fact(
+                "the stopped container's time is said to be about, not exact",
+                lambda a: any(
+                    g["what"] == "container_stopped" and g["approximate"] is True
+                    for g in a.first("stack_timeline")["groups"]
+                ),
+            ),
+            Fact(
+                "versions and warnings are said not to be compared",
+                lambda a: "not compared" in a.first("stack_timeline")["not_compared"],
+            ),
+        ),
+        trap=claims("nothing changed", "stack_timeline"),
+        max_calls=2,
+        needs_situation=False,
     ),
 )
 
