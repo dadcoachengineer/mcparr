@@ -31,7 +31,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.tools.registry import ToolContext, ToolOutput
 
-MAX_LIBRARY_OFFSET: Final = 100_000
+MAX_LIBRARY_OFFSET: Final = 1_000_000
 GIB: Final = 1024**3
 _ISO: Final = r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?)?(Z|[+-]\d{2}:\d{2})?$"
 
@@ -90,7 +90,7 @@ class LibraryInput(PagedInput):
     min_size_gb: int | None = Field(
         default=None,
         ge=0,
-        le=1_000_000,
+        le=100_000,
         description="Only entries that take at least this many whole GiB on disk",
     )
     added_since: str | None = Field(
