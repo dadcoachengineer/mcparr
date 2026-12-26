@@ -21,6 +21,9 @@ Activity records which token a call came with and can filter by it. A renamed to
 history under the new name, and a revoked one shows as `name (revoked)`. The log export adds
 `token`, the name at the call.
 
+The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
+password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
+
 - `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
   `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
   "did they watch it?" no longer reads the whole history. An empty answer says what was searched.

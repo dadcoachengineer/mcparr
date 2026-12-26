@@ -232,8 +232,8 @@ export function GeneralSettingsPage({
                 : tokenState(loaded.token_set) === "set"
                   ? "A token is set."
                   : "No token is set."}{" "}
-              An assistant that connects over HTTP needs one. It is made, and replaced, on{" "}
-              <a href="#/home">Home</a>, where the commands to connect are.
+              An assistant that connects over HTTP needs one. Tokens are made, renamed and revoked
+              under <a href="#/settings/access">Access</a>.
             </p>
           </section>
         </>

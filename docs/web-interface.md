@@ -59,27 +59,27 @@ since and data directory, so Status is gone from the sidebar.
   refused*, *Problem*, *Address not confirmed*, *Switched off*, *Reads files*, or *Checking* while
   its answer is still on the way. A state is a word, an icon and a color, never a color alone.
 - **Connect an assistant** has the address of `/mcp` as this browser reaches it, with a copy button,
-  whether a token is set (while `config.yaml` can't be read, that it can't tell), and the button
-  that makes one. Making a token opens a dialog that goes all the way to a connected assistant:
+  a line with the number of tokens and how many expire within 14 days (counts only, with a link to
+  [Access](#access)), and the button "Make a token". While `config.yaml` can't be read the card
+  says it can't tell whether a token is set, and while `tokens.json` can't be read it says it can't
+  count them: neither is "none", and the button is off until the files can be read. The button
+  always adds a token beside the others and never replaces one. It opens a dialog that asks for a
+  name and an expiry, then goes all the way to a connected assistant:
   1. The token is shown once, with a copy button and the sentence that it is not shown again. A
      browser gives a page its clipboard only over https or on localhost, so over plain http (how
      most people open MCParr at home) the button uses the older way: a field that holds the text for
      a moment, is selected and copied with the browser's copy command, and is gone at once, with the
      focus back where it was. The button says "Copied" only if the browser says it copied. Where
      neither way works, the text is selected, with a line that says to press Ctrl+C. One click on
-     the token or on a setup text selects all of it. The token is in force when the dialog shows it,
-     and the token it replaces is out of force: the request that makes it returns once the server
-     has applied it, as a save does. Where it can't within 8 seconds (the reload is refused), the
-     dialog says it is saved and not in force yet, and that the old token still works until it is.
-     Every save in the interface waits the same way (the transport switched off, an allowed host, an
-     instance), so what a page reports as saved is in force, or says it is not yet. Where the
-     browser refuses the copy, the text is selected for a copy by hand.
+     the token or on a setup text selects all of it. The token is in force when the dialog shows it:
+     the request that makes it returns once the server has applied it, as a save does. Where it
+     can't within 8 seconds (the reload is refused), the dialog says it is saved and not in force
+     yet, and that the other tokens keep working. Where the list can't be read after the token is
+     made, the token is still shown (it is made), and the list is read again.
      Closing the dialog (Escape, the close button or Done) asks first if the token was neither
      copied nor marked as saved, and so do Back, a link to another page, a reload and closing the
-     tab. If another session makes a newer token meanwhile, the dialog says that this one no longer
-     works (the page compares the first characters of the token's hash, `token_tag`). When a token
-     is set, the first step says that replacing it ends
-     the old one.
+     tab. A dialog whose list went stale (another session changed the tokens meanwhile) says so,
+     reads the list again and keeps the name that was typed, so a second press works.
   2. "Which client do you use?" offers Claude Code, Codex, Open WebUI, another client and Claude
      Desktop on the same machine, and shows the setup for the choice with the address filled in
      and the token in it, to copy in one go. ChatGPT and the connectors of Claude on the web or in
@@ -93,8 +93,8 @@ since and data directory, so Status is gone from the sidebar.
      activity as the Activity page, or how to try one.
 
   The token lives only in the dialog: it is never in an address, in the browser's storage or in a
-  log. The same choice of client is on Home without a token, with `<token>` where it goes, because
-  the token can't be shown again. The commands for Claude Code, Claude Desktop and other clients
+  log. The same choice of client is on Home without making a token, with `<token>` where it goes,
+  because a token can't be shown again. The commands for Claude Code, Claude Desktop and other clients
   are those of the README. Codex's are from its own documentation, which has the server's address
   in `config.toml` and the token in an environment variable
   ([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Open WebUI's
@@ -333,7 +333,11 @@ offers to remove their switches.
 ## Activity
 
 The **Activity** page lists every tool call, with its arguments redacted, and filters by tool,
-instance, outcome and reason. Results aren't kept. A Test from the Instances page is logged too,
+instance, outcome, reason and token. The Token column names the bearer token an HTTP call came
+with, by the name it has now: a token renamed later shows its new name on its old rows, a revoked
+one shows its last name and "(revoked)", and a call over stdio shows "none (stdio)". A call
+recorded before tokens were kept shows nothing, which is not "none". The Token filter lists the
+tokens by id, so a name reused for another token is a separate entry. Results aren't kept. A Test from the Instances page is logged too,
 with its outcome, the reason's word (below) and the short reason the page showed (such as
 `request failed (HTTP 401)`).
 
@@ -495,20 +499,42 @@ numbers.
 ## Settings
 
 **General** edits the `server` section of `config.yaml` and changes the administrator's login. The
-HTTP transport's bearer token is made on Home. A page with unsaved changes asks before it is left
-by a link, the back button or a reload. Only changing the username or the password asks for your
-password again. Every other change applies when you save it, except replacing a bearer token that
-is already set: that asks once more in place, with no password, since it disconnects every client.
+HTTP transport's bearer tokens are under [Access](#access). A page with unsaved changes asks before
+it is left by a link, the back button or a reload. Only changing the username or the password asks
+for your password again. Every other change applies when you save it.
 
 - The bind address, port and URL base apply at the next restart. New retention periods apply at the
   next hourly prune. Everything else applies at once.
 - A change that would lock out the page you're using (its host or origin left off the allowlists)
   is refused.
-- A new bearer token is shown once, and only its hash is kept. A client's stream opened with the old
-  token ends within 15 seconds.
 - Changing the login ends every other session.
 - Settings that come from environment variables (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`,
   `MCPARR_BIND`) are shown read-only, since the environment wins.
+
+### Access
+
+**Access** lists every bearer token of the HTTP transport with its name, when it was made, when it
+expires and when it was last used, and has the buttons to make, rename and revoke one. No password
+is asked for any of it: you are signed in, and an assistant can never list, make or change a token.
+
+- **Make a token** asks for a name (1 to 24 lower-case letters, digits, dots, dashes and
+  underscores) and an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
+  day in UTC), then shows the token once. There can be 32 tokens. A name in use is refused in the
+  dialog before anything is sent.
+- **Rename** changes only the name. The token itself and its id stay, so nothing that uses it needs
+  to change, and Activity shows the new name for its past calls.
+- **Revoke** says what it cuts off before it does: when the token was last used, and by which
+  client and from which address where Activity knows (otherwise that it is not known), and how many
+  sessions are open with it, or that this is not known. A revoked token is refused at the next
+  request, and an open response ends at its next message. Other tokens keep working. The token
+  named `default` is the one made before tokens had names; it can be revoked like the others, and
+  the dialog says what that means for going back to 0.6.1.
+- A token that expires within 14 days, or has expired, is marked in the list. A token that was
+  never used says "never used", and where the use could not be read the list says "not known",
+  which is not the same.
+- Every change names the version of the list it was drawn from. If the list changed since the page
+  read it (another session, the command line), nothing is written, the dialog says so and reads the
+  list again.
 
 **Logging** adds, edits, switches off and removes [log export](log-export.md) destinations, and
 shows each one's health. A change applies when you save it, with no password. **Test** sends one

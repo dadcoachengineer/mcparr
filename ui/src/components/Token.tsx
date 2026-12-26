@@ -1,23 +1,34 @@
 import { KeyRound } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, describeError, home as loadHome, newBearerToken } from "../api";
+import {
+  ApiError,
+  describeError,
+  home as loadHome,
+  makeToken,
+  type MadeToken,
+  type TokenList,
+  tokenList,
+} from "../api";
 import { ago, useLeaveGuard } from "../hooks";
-import { type TokenState, tokenState as stateOf } from "../token";
+import {
+  DAY_SECONDS,
+  dateInput,
+  EXPIRY_CHOICES,
+  type ExpiryChoice,
+  expiryValue,
+  longDate,
+  NAME_HINT,
+  TOKEN_STALE,
+  WARN_DAYS,
+} from "../token";
 import { ClientPicker } from "./ClientPicker";
 import { CopyButton, selectContents } from "./CopyButton";
 import { ErrorNote } from "./Layout";
 import { Modal } from "./Modal";
 
-// Making the HTTP transport's bearer token, and getting from it to a connected assistant. The token
-// is shown once, here, and lives only in this dialog's state: never in the address, in the
-// browser's storage or in a log. Only its hash is kept by the server.
-
 function refusal(caught: unknown): string {
-  const message = describeError(caught);
-  return caught instanceof ApiError && caught.status === 409
-    ? `${message}. Refresh the page.`
-    : message;
+  return describeError(caught);
 }
 
 const POLL_MS = 3000;
@@ -25,13 +36,8 @@ const POLL_FOR_MS = 10 * 60 * 1000;
 
 // "It works": the first call that comes in after the token was made, read from the same activity
 // the Activity page shows.
-function useFirstCall(
-  started: boolean,
-  tag: string | null,
-): { seen: { client: string; last: number } | null; replaced: boolean } {
+function useFirstCall(started: boolean): { client: string; last: number } | null {
   const [seen, setSeen] = useState<{ client: string; last: number } | null>(null);
-  // Another session made a newer token: this one no longer works.
-  const [replaced, setReplaced] = useState(false);
   useEffect(() => {
     if (!started) {
       return;
@@ -41,14 +47,7 @@ function useFirstCall(
     const begun = Date.now();
     const poll = async (): Promise<void> => {
       try {
-        const home = await loadHome();
-        const current = home.mcp?.token_tag;
-        if (tag !== null && current !== undefined && current !== null && current !== tag) {
-          stopped = true;
-          setReplaced(true);
-          return;
-        }
-        const latest = home.activity.clients[0];
+        const latest = (await loadHome()).activity.clients[0];
         const last = latest?.last ?? 0;
         if (baseline === null) {
           baseline = last;
@@ -72,49 +71,60 @@ function useFirstCall(
       stopped = true;
       clearInterval(timer);
     };
-  }, [started, tag]);
-  return { seen, replaced };
+  }, [started]);
+  return seen;
 }
 
+// Making a token beside the others, and getting from it to a connected assistant. The dialog asks
+// for a name and an expiry, then shows the token once: it lives only in this dialog's state, never
+// in the address, in the browser's storage or in a log. Only its hash is kept by the server. It
+// is the one dialog of Access and of Home. No password is asked: the person is signed in.
 export function TokenDialog({
-  tokenState,
   address,
   instructions,
   onMade,
   onClose,
 }: {
-  // What the page knew when the dialog was opened. It is read again when the button is pressed.
-  tokenState: TokenState;
   address: string;
   instructions: string | undefined;
-  // Told once a token is made, so the page can say a token is set.
-  onMade: () => void;
+  // Told once a token is made, with the list as the server now has it.
+  onMade: (made: MadeToken) => void;
   onClose: () => void;
 }): ReactNode {
+  const [list, setList] = useState<TokenList | null>(null);
+  const [name, setName] = useState("");
+  const [choice, setChoice] = useState<ExpiryChoice>("90d");
+  const [date, setDate] = useState("");
   const [token, setToken] = useState<string | null>(null);
+  const [madeName, setMadeName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
-  const copyToken = useRef<HTMLButtonElement>(null);
-  const [tag, setTag] = useState<string | null>(null);
   const [notInForce, setNotInForce] = useState(false);
-  // The warning is shown when a token is set or might be: judged at the opening, and again at the
-  // press (#569). One that turns out to be set at the press is warned of, and nothing is sent until
-  // the button is pressed again.
-  const [warning, setWarning] = useState<TokenState>(tokenState);
-  // A warning that appears at the press takes the focus itself, so it is read and heard before
-  // anything is sent: not the button, where a second Enter would replace the token unread.
-  const warningId = useId();
-  const warningText = useRef<HTMLParagraphElement>(null);
-  const warnedAtPress = useRef(false);
-  useEffect(() => {
-    if (warnedAtPress.current && warning !== "none") {
-      warnedAtPress.current = false;
-      warningText.current?.focus();
+  const copyToken = useRef<HTMLButtonElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const nameHint = useId();
+  const first = useFirstCall(token !== null);
+
+  // The list is read when the dialog opens, and again after a refusal that says it is stale, so
+  // the revision a change is drawn from is the server's now. The typed name stays.
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      setList(await tokenList());
+      return true;
+    } catch (caught) {
+      setError(`The tokens could not be read. ${refusal(caught)}`);
+      return false;
     }
-  }, [warning]);
-  const { seen: first, replaced } = useFirstCall(token !== null, tag);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    nameField.current?.focus();
+  }, []);
 
   // The button that was pressed is gone once the token is shown: keep the keyboard on the result.
   useEffect(() => {
@@ -123,39 +133,53 @@ export function TokenDialog({
     }
   }, [token]);
 
+  const taken = list?.tokens.some((t) => t.name === name) === true;
+  const full = list !== null && list.tokens.length >= list.max;
+  const dateMissing = choice === "date" && date === "";
+
   async function make(): Promise<void> {
+    if (list === null) {
+      if (!(await load())) {
+        return;
+      }
+      setError(null);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      if (warning === "none") {
-        const now = await loadHome().then(
-          (fresh) => stateOf(fresh.mcp?.token_set),
-          () => "unknown" as const,
-        );
-        if (now !== "none") {
-          warnedAtPress.current = true;
-          setWarning(now);
-          return;
-        }
-      }
-      const made = await newBearerToken();
-      setTag(made.tag ?? null);
+      const made = await makeToken(name, expiryValue(choice, date), list.revision);
+      setMadeName(made.name);
       setNotInForce(made.applied === false);
       setToken(made.token);
-      onMade();
+      // Without the list (it could not be read after the write) the token is shown all the same,
+      // and the list is read again behind it.
+      if (made.tokens !== undefined && made.revision !== undefined) {
+        setList({ ...made, tokens: made.tokens, revision: made.revision, max: made.max ?? 32 });
+      } else {
+        void load();
+      }
+      onMade(made);
     } catch (caught) {
-      setError(refusal(caught));
+      if (caught instanceof ApiError && caught.status === 409 && caught.code === "stale") {
+        // Loaded again, with the name and the expiry as typed.
+        await load();
+        setError(TOKEN_STALE);
+        nameField.current?.focus();
+      } else {
+        setError(refusal(caught));
+      }
     } finally {
       setBusy(false);
     }
   }
 
-  const unsafe = token !== null && !copied && !saved && !replaced;
-  // Back, Forward, a reload or closing the tab ends the dialog too, after the old token has
-  // stopped working: ask first while the new one is neither copied nor marked as saved.
+  const unsafe = token !== null && !copied && !saved;
+  // Back, Forward, a reload or closing the tab ends the dialog too: ask first while the new token
+  // is neither copied nor marked as saved.
   useLeaveGuard(
     unsafe,
-    (route) => route === "/home",
+    (route) => route === "/home" || route === "/settings/access",
     "The new token is not copied or marked as saved, and it cannot be shown again. Leave anyway?",
   );
   return (
@@ -181,11 +205,11 @@ export function TokenDialog({
             <button
               type="submit"
               form="token-start"
-              disabled={busy}
-              aria-describedby={warning !== "none" ? warningId : undefined}
+              className="primary"
+              disabled={busy || taken || full || dateMissing}
             >
               <KeyRound size={16} aria-hidden />
-              {warning === "none" ? "Make the token" : "Replace the token"}
+              Make the token
             </button>
           </>
         ) : (
@@ -205,14 +229,62 @@ export function TokenDialog({
           }}
         >
           <p>
-            Your assistant sends a bearer token to reach MCParr over HTTP. The token is shown once,
-            and only its hash is kept.
+            Your assistant sends a bearer token to reach MCParr over HTTP. Give each assistant its
+            own, so Activity can say which one made a call. The token is shown once, and only its
+            hash is kept.
           </p>
-          {warning !== "none" && (
-            <p role="note" className="warn-line" id={warningId} ref={warningText} tabIndex={-1}>
-              {warning === "set" ? "A token is set already." : "A token may be set already."}{" "}
-              Replacing it ends the old one: every client that uses it stops working until it has
-              the new token.
+          <fieldset>
+            <label>
+              Name
+              <input
+                ref={nameField}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={24}
+                required
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby={nameHint}
+                aria-invalid={taken}
+              />
+              <span className="hint" id={nameHint}>
+                {taken ? "A token has that name already." : NAME_HINT}
+              </span>
+            </label>
+            <label>
+              Expires
+              <select
+                value={choice}
+                onChange={(event) => setChoice(event.target.value as ExpiryChoice)}
+              >
+                {EXPIRY_CHOICES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {choice === "date" && (
+              <label>
+                Last day it works
+                <input
+                  type="date"
+                  value={date}
+                  min={dateInput(new Date(), 1)}
+                  onChange={(event) => setDate(event.target.value)}
+                  required
+                />
+              </label>
+            )}
+            <p className="hint" role="status">
+              {choice === "never"
+                ? "It works until you revoke it."
+                : `${expiryLine(choice, date)} MCParr warns ${WARN_DAYS} days before.`}
+            </p>
+          </fieldset>
+          {full && (
+            <p className="warn-line" role="note">
+              There are {list?.max} tokens already. Revoke one first.
             </p>
           )}
           <ErrorNote message={error} />
@@ -220,22 +292,14 @@ export function TokenDialog({
       ) : (
         <div className="token-steps">
           <section aria-label="The token">
-            <h3>Your token</h3>
-            {replaced ? (
+            <h3>
+              Your token <code>{madeName}</code>
+            </h3>
+            <p role="status">Copy it now. It is not shown again. Other tokens keep working.</p>
+            {notInForce && (
               <p role="alert" className="warn-line">
-                Another session made a newer token, so this one no longer works. Close this dialog
-                and use the newer one.
-              </p>
-            ) : (
-              <p role="status">
-                Copy it now. It is not shown again. A token made later replaces this one.
-              </p>
-            )}
-            {notInForce && !replaced && (
-              <p role="alert" className="warn-line">
-                Saved, but not in force yet. The old token still works until MCParr applies the
-                new one, within a few seconds. The reason is on Home, under Needs attention, if it
-                does not.
+                The token is made, but not in force yet. The reason is on Home, under Needs
+                attention. Other tokens keep working.
               </p>
             )}
             <div className="copy-line">
@@ -283,6 +347,15 @@ export function TokenDialog({
       )}
     </Modal>
   );
+}
+
+// The sentence under the expiry: the day it stops working.
+function expiryLine(choice: ExpiryChoice, date: string): string {
+  const days = choice === "30d" ? 30 : choice === "90d" ? 90 : choice === "1y" ? 365 : null;
+  if (days !== null) {
+    return `It stops working on ${longDate(Date.now() / 1000 + days * DAY_SECONDS)}.`;
+  }
+  return date === "" ? "Pick the last day it works." : `It works through ${date}.`;
 }
 
 function CopyButtonFocus({

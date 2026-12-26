@@ -15,6 +15,7 @@ const FILTERS: readonly [ActivityFilter, string][] = [
   ["instance", "Instance"],
   ["outcome", "Outcome"],
   ["reason", "Reason"],
+  ["token", "Token"],
 ];
 
 function size(bytes: number): string {
@@ -43,8 +44,11 @@ export function ActivityPage(): ReactNode {
     instance: [],
     outcome: [],
     reason: [],
+    token: [],
   });
   const [labels, setLabels] = useState<ReadonlyMap<string, string>>(new Map());
+  // What each token id is called now, or its last name and "(revoked)" (#464).
+  const [tokenLabels, setTokenLabels] = useState<ReadonlyMap<string, string>>(new Map());
   const [next, setNext] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -67,6 +71,7 @@ export function ActivityPage(): ReactNode {
         setEntries((shown) => (before === null ? page.entries : [...shown, ...page.entries]));
         setValues(page.values);
         setLabels(new Map(Object.entries(page.labels ?? {})));
+        setTokenLabels(new Map(Object.entries(page.token_labels ?? {})));
         setNext(page.next_before);
         setError(null);
       } catch (caught) {
@@ -103,7 +108,11 @@ export function ActivityPage(): ReactNode {
               <option value="">all</option>
               {(values[name] ?? []).map((value) => (
                 <option key={value} value={value}>
-                  {name === "instance" ? instanceText(value, labels.get(value)) : value}
+                  {name === "instance"
+                    ? instanceText(value, labels.get(value))
+                    : name === "token"
+                      ? (tokenLabels.get(value) ?? value)
+                      : value}
                 </option>
               ))}
             </select>
@@ -130,6 +139,7 @@ export function ActivityPage(): ReactNode {
                 <th scope="col">Time</th>
                 <th scope="col">Tool</th>
                 <th scope="col">Instance</th>
+                <th scope="col">Token</th>
                 <th scope="col">Client</th>
                 <th scope="col">Arguments</th>
                 <th scope="col">Outcome</th>
@@ -149,6 +159,13 @@ export function ActivityPage(): ReactNode {
                     {entry.instance !== null && (
                       <InstanceName id={entry.instance} label={labels.get(entry.instance)} />
                     )}
+                  </td>
+                  <td data-label="Token">
+                    {entry.token ? (
+                      <code>{tokenLabels.get(entry.token) ?? entry.token_name ?? entry.token}</code>
+                    ) : entry.transport === "stdio" ? (
+                      <span className="hint">none (stdio)</span>
+                    ) : null}
                   </td>
                   <td data-label="Client">
                     {entry.client}
