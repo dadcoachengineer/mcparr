@@ -989,7 +989,7 @@ async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> Non
             f"force{n:02d}",
             "exited",
             Created=1_760_000_000,
-            Status=f"Exited (137) {n + 2} weeks ago",
+            Status=f"Exited (137) {n + 2} days ago",
         )
         for n in range(10)
     ]
@@ -1000,7 +1000,8 @@ async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> Non
     ]
     output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
     names = output.now["host"]
-    # Running and unhealthy first, then an error, then the forced stops; no stop on request.
+    # Running and unhealthy first, then an error, then the forced stops, though most of those are
+    # later than the error; no stop on request.
     assert names[0].endswith("sick<</>> (unhealthy)")
     assert names[1].endswith("broke<</>> (exit 2, 9 days ago)")
     assert all("exit 137: stopped by force, or killed for memory" in n for n in names[2:])
@@ -1021,13 +1022,13 @@ async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_
     answers.update({f"/containers/c{n:02d}/json": inspection(f"c{n:02d}") for n in range(12)})
     output, _ = await run(world=others(host=(DOCKER, answers)))
     assert output.sources["host"].not_inspected == 2
-    assert "2 containers listed as restarted had no detail read" in output.text()
+    assert "2 containers listed as restarted had no restart count read" in output.text()
     off = Tools(overrides={"docker_container": ToolDefault.DISABLED})
     output, _ = await run(world=others(host=(DOCKER, answers)), tools=off)
     assert output.sources["host"].not_inspected == 12
-    assert "12 containers listed as restarted had no detail read" in output.text()
+    assert "12 containers listed as restarted had no restart count read" in output.text()
     quiet, _ = await run()
-    assert "had no detail read" not in quiet.text()
+    assert "had no restart count read" not in quiet.text()
 
 
 async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts() -> None:
@@ -1064,6 +1065,8 @@ async def test_a_detail_with_no_restart_count_is_not_taken_for_a_restart_by_dock
     )
     assert ("docker", "host", "container_restarted") in by(output)
     assert ("docker", "host", "container_restarted_by_docker") not in by(output)
+    assert output.sources["host"].not_inspected == 1
+    assert "1 container listed as restarted had no restart count read" in output.text()
 
 
 async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> None:
