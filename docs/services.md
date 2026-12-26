@@ -86,8 +86,11 @@ in all four:
 | `log/peers` lists other people's addresses and why each was blocked. It is not on the request list. | `logcontroller.cpp`, `peersAction` |
 | Tracker announce errors are not written to this log: the tracker alert handler only updates the torrent's tracker status. The log has a tracker being added or removed and a tracker list that failed to update. A tracker's own error is in the tracker list of a torrent, which MCParr does not read, since a tracker's address holds a passkey. | [`sessionimpl.cpp`](https://github.com/qbittorrent/qBittorrent/blob/release-5.1.2/src/base/bittorrent/sessionimpl.cpp), `handleTrackerAlert`; the same at 4.6.7 |
 
-The default is `level=warning`: warnings and critical messages, which hold what went wrong (a port it
-cannot open, a torrent in error, files that cannot be written). `info` adds the address and port it
+The default is `level=warning`: warnings and critical messages, which hold what went wrong (a torrent
+port or the embedded tracker's it cannot open, a torrent in error, files that cannot be written). A web
+interface port that cannot be opened is not in it to read: qBittorrent then has no web interface, the tool
+says it cannot reach it (or an HTTP error of another program on that port) and points to `docker_logs`,
+where the container's log holds `WebUI: Unable to bind ... port: ... Reason: ...`. `info` adds the address and port it
 listens on and its external address. The `normal` level is never read: the request pins
 `normal=false` and no argument changes it. It holds the everyday messages (a torrent added, removed or
 resumed) that other tools answer, and the command line of an external program, which can hold any
@@ -95,7 +98,11 @@ secret the owner wrote and which the backtick rule below does not hide in every 
 log is not complete, and the answer says so. The answer
 says what it is: qBittorrent's memory of its log, which starts anew when it restarts: its ids begin again at 0, so
 if it restarts between two pages the second page shows other messages with no sign of it (MCParr keeps no state
-between calls to notice it), and the description says to start anew from offset 0. An answer of HTTP 404 is said as "this
+between calls to notice it), and the description says to start anew from offset 0. `contains` (#598) searches the newest 10,000 messages at that severity and since the time asked for,
+not only the `limit` newest: each is masked in a worker thread, newest first (about 0.12 ms each on a laptop),
+the first `offset` matches are skipped, `limit` kept, and one more looked for, so `next_offset` (a count of
+matches then) is only given when an older match exists. `searched` says how many were searched, and a note
+says when older ones were not (ask without `contains`, with `offset`, to read them). An answer of HTTP 404 is said as "this
 qBittorrent has no log route" and one of 403 as "this login or key may not read the log". `messages` is
 the exact count at that severity (and since the time asked for) at that moment. A message names a
 torrent by its name, never its hash, so the answer gives
