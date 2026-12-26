@@ -135,6 +135,7 @@ def with_policy(detail: dict[str, Any], policy: str) -> dict[str, Any]:
 def docker_answers(**more: Any) -> dict[str, Any]:
     return {
         "/containers/json": container_list(),
+        "/containers/new-tool/json": inspection("new-tool", StartedAt="2026-12-25T04:00:02Z"),
         "/containers/downloader/json": inspection(
             "downloader", StartedAt="2026-12-25T03:10:12.5Z", FinishedAt="2026-12-25T03:07:31.5Z"
         ),
@@ -428,6 +429,7 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
         ("host", "GET", "/containers/crasher/json"),
         ("host", "GET", "/containers/downloader/json"),
         ("host", "GET", "/containers/json"),
+        ("host", "GET", "/containers/new-tool/json"),
         ("host", "GET", "/containers/vpn/json"),
         ("music", "GET", "/api/v1/history"),
         ("tv", "GET", "/api/v3/history"),
@@ -441,7 +443,7 @@ async def test_the_requests_each_source_reports_are_the_requests_sent() -> None:
     sent: dict[str, int] = {}
     for instance, _ in context.read_from:
         sent[instance] = sent.get(instance, 0) + 1
-    assert counted == sent == {"host": 5, "tv": 1, "film": 1, "music": 1, "usenet": 1}
+    assert counted == sent == {"host": 6, "tv": 1, "film": 1, "music": 1, "usenet": 1}
 
 
 def test_it_is_a_tool_of_the_stack_and_is_offered_with_no_app() -> None:
@@ -539,7 +541,10 @@ async def test_a_container_whose_own_time_is_before_the_window_is_not_reported()
     assert ("docker", "host", "container_restarted") not in by(output)
 
 
-async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text() -> None:
+async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(14)
@@ -1061,7 +1066,10 @@ async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> Non
     assert line.count(" more") == 1  # one number, not two
 
 
-async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash() -> None:
+async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(12)
@@ -1070,16 +1078,19 @@ async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_
     answers.update({f"/containers/c{n:02d}/json": inspection(f"c{n:02d}") for n in range(12)})
     output, _ = await run(world=others(host=(DOCKER, answers)))
     assert output.sources["host"].not_inspected == 2
-    assert "2 containers listed as restarted had no restart count read" in output.text()
+    assert "2 containers listed as restarted or new had no restart count read" in output.text()
     off = Tools(overrides={"docker_container": ToolDefault.DISABLED})
     output, _ = await run(world=others(host=(DOCKER, answers)), tools=off)
     assert output.sources["host"].not_inspected == 12
-    assert "12 containers listed as restarted had no restart count read" in output.text()
+    assert "12 containers listed as restarted or new had no restart count read" in output.text()
     quiet, _ = await run()
     assert "had no restart count read" not in quiet.text()
 
 
-async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts() -> None:
+async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"hand{n}", "exited", Created=1_760_000_000, Status="Exited (143) 1 hours ago")
         for n in range(6)
@@ -1114,7 +1125,7 @@ async def test_a_detail_with_no_restart_count_is_not_taken_for_a_restart_by_dock
     assert ("docker", "host", "container_restarted") in by(output)
     assert ("docker", "host", "container_restarted_by_docker") not in by(output)
     assert output.sources["host"].not_inspected == 1
-    assert "1 container listed as restarted had no restart count read" in output.text()
+    assert "1 container listed as restarted or new had no restart count read" in output.text()
 
 
 async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> None:
