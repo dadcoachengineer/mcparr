@@ -35,7 +35,7 @@ from typing import Final
 
 import anyio
 
-from mcparr.kinds.common import flag
+from mcparr.kinds.common import as_read, flag
 from mcparr.kinds.docker import (
     KIND,
     MAX_LINE_BYTES,
@@ -45,7 +45,6 @@ from mcparr.kinds.docker import (
     _blank,
     _inspect,
     _line,
-    _marked,
     raw_lines,
 )
 from mcparr.safety.redact import REDACTED, REDACTED_EMAIL, REDACTED_HOST, REDACTED_IP, REDACTED_URL
@@ -108,7 +107,7 @@ class LogCheck:
 
 
 def count_markers(text: str) -> Counts:
-    """The markers in one line as an assistant reads it (``docker._marked``), by what each is."""
+    """The markers in one line as an assistant reads it (:func:`as_read`), by what each is."""
     logins = text.count(_LOGIN)
     return Counts(
         tracker_links=text.count(REDACTED_URL),
@@ -140,7 +139,7 @@ def _checked(
         checked += 1
         if not _blank(line):
             shown += 1
-            counts += count_markers(_marked(line))
+            counts += count_markers(as_read(line.text))
     return counts, shown, checked, stopped
 
 

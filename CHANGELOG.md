@@ -3,6 +3,74 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- Lists and histories, `tautulli_history` among them, can be read to the end however long they
+  are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
+  tools). No answer names a next page that its tool then refuses: where a limit of `offset`
+  stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
+New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
+14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
+history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
+successes as counts. It says which apps it read, which in part and which not at all, and it does
+not compare versions or warnings: MCParr still keeps nothing between calls.
+
+More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
+autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
+collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook
+requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
+The category lists and the answers that were not seen as lists are cut to fit like the others.
+A Seerr request by a local account says why its person is empty.
+Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
+in its title or its authors as shown, ignoring case, accents and punctuation, and count only
+those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
+With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
+
+- New tool `qbittorrent_log`: qBittorrent's own log (a port it cannot open for torrents or for the
+  embedded tracker, a torrent in error, a failed login), warnings and critical messages by default.
+  It is qBittorrent's memory of its log and starts anew when qBittorrent restarts. It never shows
+  the name tried at a failed login. Everyday messages (qBittorrent's normal level: a torrent added,
+  removed or resumed, and the command line of an external program) are never read, so the log is not
+  complete; the command line is also hidden where it stands between backticks, as a second guard.
+  With its web port taken qBittorrent has no web interface, so this tool cannot reach it: the reason
+  (`WebUI: Unable to bind ... port`) stands in `docker_logs`, which the description and the error
+  say. `contains` searches every message read, not only the `limit` newest: up to 10,000 a call, to
+  the `limit`-th match, and `next_offset` is the place in the log where it stopped, so a page never
+  searches a message twice. The answer says how many it searched and why it stopped (the page was
+  full, or the 10,000 limit). The search gives way to other calls between messages: with a small
+  call beside a search of 10,000 messages, the event loop lagged 1.3 ms on average (24 ms at most
+  before, 3 ms after) and the search took 2.0 s in place of 1.4 s (#598).
+
+**Fixed:**
+- **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at
+  `user:Zq9xK3mV@192` showed the password
+  ([#562](https://github.com/dadcoachengineer/mcparr/issues/562)). It is hidden now when it has
+  8 characters or more, no dot, a letter, and a digit or a mark. A shorter password, one of one
+  kind of character, or one with a dot, a colon or an `@` in it can still show, unless MCParr holds
+  it. The price: a label and a value written like a login are hidden as well, such as
+  `serial:S3Z9NB0K123456@bay1`, `commit:3f2a9bc1@main` or `Mode:1920x1080@60`. With a space after
+  the colon, or a dot in the value, they show.
+
+- `tautulli_history` can be narrowed by title (`rating_key`, `parent_rating_key`,
+  `grandparent_rating_key`, or `search`) and by person (`person`, the code another answer gave), so
+  "did they watch it?" no longer reads the whole history. An empty answer says what was searched.
+  A code Tautulli does not list is an error, not an empty answer. A title text is matched by
+  MCParr on the plays it reads, and the answer says how far back that was.
+
+`stack_find` and `lidarr_item` now find an album in Lidarr by its title, with its artist, year and
+whether its files are there. Lidarr has no title filter, so the whole album list is read, and the
+answer says if it stopped early, so that "not found" is only said when everything was read.
+The list is read once at a time and kept in memory for a minute, and an answer that found nothing
+says how old the list is.
+
+- A cut list now says how many rows follow, for the tools whose total counts the rows `offset`
+  counts, and only what `offset` can read where the app holds more than MCParr reads.
+- `docker_logs` says what an empty page means, and no longer calls the next page likely empty.
+  Its internal `places` list is left out of the answer.
+- A queue note no longer promises that `series_id`, `movie_id` or `artist_id` reaches every row
+  past the first 500: rows the app matched to nothing can't be reached.
+- `sabnzbd_warnings` takes `offset`, so its list can be read page by page.
+
 ## 0.6.1
 
 Fixes for what testing 0.6.0 on a real stack showed: a long list can be read to its end, and a log

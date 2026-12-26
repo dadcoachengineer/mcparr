@@ -11,6 +11,7 @@ import pytest
 from kind_harness import FakeContext, tool
 from test_kind_docker import MUXED, frame, inspection
 
+from mcparr.kinds import common
 from mcparr.kinds import docker as dk
 from mcparr.kinds import docker_check as check
 from mcparr.kinds.docker import DOCKER
@@ -134,7 +135,7 @@ async def test_it_counts_by_the_very_path_docker_logs_reads_by() -> None:
         options={"log_containers": ["web"]},
     )
     assert isinstance(output, dk.Logs)
-    from_the_tool = sum((count_markers(dk._marked(ln)) for ln in output.lines), Counts())
+    from_the_tool = sum((count_markers(common.as_read(ln.text)) for ln in output.lines), Counts())
     assert found.counts == from_the_tool
     assert found.counts == Counts(
         tracker_links=1, links_with_login=1, emails=1, addresses=1, other_values=2

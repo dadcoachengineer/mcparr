@@ -126,6 +126,8 @@ prowlarr_indexers.most_recent_failure
 prowlarr_status.health
 qbitmanage_last_run.started
 qbittorrent_categories.sizes_note
+qbittorrent_log.searched
+qbittorrent_log.since
 qbittorrent_torrents.action
 qbittorrent_torrents.note
 radarr_calendar.items
@@ -177,6 +179,12 @@ stack_health.not_shown_well
 stack_health.not_shown_with_problem
 stack_health.only
 stack_health.reported
+stack_timeline.detail
+stack_timeline.downloads
+stack_timeline.members
+stack_timeline.only
+stack_timeline.reason
+stack_timeline.why
 tautulli_activity.channel
 tautulli_activity.channel_call_sign
 tautulli_activity.live
@@ -186,6 +194,7 @@ tautulli_activity.show
 tautulli_activity.video_resolution
 tautulli_history.live
 tautulli_history.location
+tautulli_history.next_offset
 tautulli_history.paused_seconds
 tautulli_libraries.child_count
 tautulli_libraries.last_accessed

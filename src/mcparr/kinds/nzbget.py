@@ -58,7 +58,6 @@ from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     DownloadInput,
     InstanceInput,
-    PagedInput,
     as_app_dict,
     as_dict,
     as_list,
@@ -75,7 +74,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import NoOptions
+from mcparr.kinds.servarr import NoOptions, OffsetInput, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -89,6 +88,7 @@ from mcparr.tools.registry import (
     Refused,
     ToolContext,
     ToolError,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -98,7 +98,8 @@ KIND: Final = "nzbget"
 PATH: Final = "/jsonrpc"
 # The log entries asked for: NZBGet's own default buffer (``LogBufferSize``) holds 1000.
 LOG_WINDOW: Final = 1000
-MAX_OFFSET: Final = 10_000
+# NZBGet answers each list whole and MCParr slices it: as far as a list goes.
+MAX_OFFSET: Final = 1_000_000
 # The most distinct URLs read for their secrets in one answer, the page's or not: reading one costs
 # time in proportion to its length (:class:`mcparr.safety.urls.Budget`).
 MAX_URLS: Final = 1000
@@ -645,6 +646,7 @@ class Queue(ToolOutput):
     the answer as it arrives and keeps the page. ``total`` is exact. ``note`` says why every name
     is hidden, when the answer holds more than one call can mask."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -828,6 +830,7 @@ class History(ToolOutput):
     MCParr reads the answer as it arrives (a history of 10,000 entries is tens of megabytes) and
     keeps the page. ``total`` is exact for the outcome asked for."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -1085,7 +1088,7 @@ class MessageKind(StrEnum):
     ERROR = "error"
 
 
-class MessagesInput(PagedInput):
+class MessagesInput(OffsetInput):
     narrows = ("kind",)
     kind: MessageKind = Field(default=MessageKind.ANY, description="Warnings, errors or both")
 
@@ -1110,15 +1113,36 @@ class Messages(ToolOutput):
     returned: int
     truncated: bool
     items: list[Message]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+    read_rows: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="How many warnings and errors the last "
+        f"{LOG_WINDOW} log entries hold, which is as far as `offset` reaches; absent when the log "
+        f"held fewer than {LOG_WINDOW} entries and all of it was read",
+    )
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        return self.read_rows
 
     def text(self) -> str:
         of = f" of {self.total}" if self.total is not None else ""
         lines = [
             f"{KIND} {self.instance}: {self.returned}{of} "
             + ("warning or error" if self.total == 1 else "warnings and errors")
+            + shown_range(self.returned, self.offset)
         ]
         lines.extend(f"{m.time} {m.kind}: {m.text}" for m in self.items)
+        lines.extend(self.own_notes())
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        if self.read_rows is None:
+            return []
+        return [
+            f"Only the last {LOG_WINDOW} entries of the log are read: older warnings and errors "
+            "are not reached, and the total is not known."
+        ]
 
 
 _CLOSING_WORDS: Final = _ATTEMPT_CLOSES
@@ -1469,14 +1493,18 @@ async def messages(context: ToolContext, arguments: MessagesInput) -> Messages:
     kinds = {"WARNING", "ERROR"} if arguments.kind is MessageKind.ANY else {arguments.kind.upper()}
     picked = [e for e in log if isinstance(e, dict) and e.get("Kind") in kinds]
     picked.sort(key=lambda e: whole(e.get("ID")) or 0, reverse=True)
-    wanted = picked[: arguments.limit]
+    # NZBGet's ``log`` call answers a window of the screen log and the tool reads the last
+    # LOG_WINDOW entries: the page is cut from the warnings and errors among them.
+    wanted = picked[arguments.offset : arguments.offset + arguments.limit]
     shown = await masking(POOL, _project_messages, wanted)
     complete = len(log) < LOG_WINDOW
     return Messages(
         instance=instance,
         total=len(picked) if complete else None,
         returned=len(shown),
-        truncated=len(picked) > len(shown) or not complete,
+        truncated=arguments.offset + len(shown) < len(picked) or not complete,
+        offset=arguments.offset,
+        read_rows=None if complete else len(picked),
         items=shown,
     )
 
@@ -1488,6 +1516,8 @@ class Categories(ToolOutput):
     """The categories NZBGet's queue and history use. Its configured list is in its settings,
     which MCParr never reads, so a category nothing uses is not here. ``truncated`` is true when
     there were more than 200 distinct names."""
+
+    cut_field = "categories"
 
     instance: str
     categories: list[str]

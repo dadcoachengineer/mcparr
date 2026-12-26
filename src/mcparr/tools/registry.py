@@ -105,6 +105,17 @@ class ToolItem(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def offset_top(arguments: ToolInput) -> int | None:
+    """The largest ``offset`` the tool takes, or None where its ``offset`` has no limit (or it has
+    none)."""
+    offset_field = type(arguments).model_fields.get("offset")
+    for rule in offset_field.metadata if offset_field is not None else ():
+        top = getattr(rule, "le", None)
+        if isinstance(top, int):
+            return top
+    return None
+
+
 class ToolOutput(BaseModel):
     """Base for tool results. ``text`` is the short text form: a count line, one line per item.
 
@@ -138,12 +149,11 @@ class ToolOutput(BaseModel):
         whole list can be reached by it."""
         return None
 
-    def resume_offset(self, arguments: ToolInput) -> int | None:
-        """The ``offset`` that holds the next row that offset can get at, after this page, or None
-        where there is none: the last page, a page past the end, a page that returned nothing, and
-        a list whose rest is out of reach (:meth:`reach`) or past the largest ``offset`` the tool
-        takes. Never the offset the call was made with. The one answer that a page ended by
-        ``limit`` and a page cut for size both give."""
+    def next_start(self, arguments: ToolInput) -> int | None:
+        """The ``offset`` that holds the next row that offset can get at, after this page, with
+        no regard to the largest ``offset`` the tool takes; None where there is none: the last
+        page, a page past the end, a page that returned nothing, a list whose rest is out of
+        reach (:meth:`reach`). Never the offset the call was made with."""
         fields = type(self).model_fields
         start = getattr(arguments, "offset", 0)
         start = start if isinstance(start, int) else 0
@@ -163,17 +173,40 @@ class ToolOutput(BaseModel):
                 return None
         if following is None or following <= start:
             return None
-        offset_field = type(arguments).model_fields.get("offset")
-        for rule in offset_field.metadata if offset_field is not None else ():
-            top = getattr(rule, "le", None)
-            if isinstance(top, int) and following > top:
-                return None
+        return following
+
+    def resume_offset(self, arguments: ToolInput) -> int | None:
+        """The ``offset`` that holds the next row that offset can get at, after this page, or None
+        where there is none (:meth:`next_start`) or it is past the largest ``offset`` the tool
+        takes. The one answer that a page ended by ``limit`` and a page cut for size both give."""
+        following = self.next_start(arguments)
+        top = offset_top(arguments)
+        if following is None or (top is not None and following > top):
+            return None
         return following
 
     def read_on_unsure(self) -> bool:
-        """True where the tool cannot tell, from its page, that more follows it (its ``total`` is
-        null): the sentence that says how to read on then adds that the next page may be empty."""
-        return getattr(self, "total", 0) is None and getattr(self, "truncated", False) is True
+        """True where the tool cannot tell, from its page, that more follows it: its ``total`` is
+        null, or the page holds no row of the list although the reading goes on (a scan of a log
+        that found nothing to show, #585). The sentence that says how to read on then adds
+        :meth:`unsure_words`."""
+        if getattr(self, "total", 0) is None and getattr(self, "truncated", False) is True:
+            return True
+        return getattr(self, "returned", None) == 0 and "next_offset" in type(self).model_fields
+
+    def unsure_words(self) -> str:
+        """What the sentence that says how to read on adds where :meth:`read_on_unsure`."""
+        return "the next page may be empty"
+
+    counts_offset_rows: ClassVar[bool] = False
+    """True where this result's ``total`` counts the same rows as ``offset`` does, for the whole
+    list with the filter that is set. Only then may a cut say how many rows follow in all
+    (#585). A tool that has not been checked says nothing: a log's ``total`` counts the stops
+    found in one call, and its ``offset`` counts log entries."""
+
+    hidden_fields: ClassVar[tuple[str, ...]] = ()
+    """Fields that a result keeps for MCParr's own use while it is read and cut, and that the
+    answer leaves out: the server removes them last, from the text and the structured part."""
 
     def own_notes(self) -> list[str]:
         """The sentences of MCParr's own that this result's text writes beside its list, and its

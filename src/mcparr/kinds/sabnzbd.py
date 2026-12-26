@@ -704,6 +704,7 @@ class Queue(ToolOutput):
     """A page of SABnzbd's queue: ``total`` is the number of jobs the filter matches. ``note``
     says why every name is hidden, when the answer holds more than one call can mask."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -975,6 +976,7 @@ class History(ToolOutput):
     """A page of SABnzbd's history, newest first, jobs still in post-processing first of all.
     ``total`` is the number of jobs the filter matches, post-processing included."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str
@@ -1481,6 +1483,8 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 class WarningsInput(PagedInput):
     narrows = ("since_hours",)
+    pages_by = "offset"
+    offset: int = Field(default=0, ge=0, le=1_000_000, description="Warnings to skip")
     since_hours: int = Field(
         default=24, ge=1, le=720, description="Only warnings from this many hours back"
     )
@@ -1495,9 +1499,11 @@ class LogEntry(ToolItem):
 class Warnings(ToolOutput):
     """The warnings and errors SABnzbd keeps until it restarts or they are cleared, newest first,
     from the last ``since_hours`` hours. SABnzbd keeps only the last few, so ``total`` is of
-    those."""
+    those. ``mode=warnings`` takes no start or limit (``_api_warnings`` of 5.2.0 reads ``name``
+    and ``output`` only), so the app's whole list is read and the page is cut from it."""
 
     items_field = "items"
+    counts_offset_rows = True
 
     instance: str
     total: int
@@ -1513,13 +1519,13 @@ class Warnings(ToolOutput):
 
 
 def _log_entries(
-    entries: list[dict[str, Any]], names: masker.Declared | None, limit: int
+    entries: list[dict[str, Any]], names: masker.Declared | None, offset: int, limit: int
 ) -> list[LogEntry]:
     deadline = time.monotonic() + DEADLINE
     if names is not None:
         names.masker(frozenset(), current_held())
     made: list[LogEntry] = []
-    for entry in entries[:limit]:
+    for entry in entries[offset : offset + limit]:
         try:
             _check(deadline)
         except _Late:
@@ -1571,12 +1577,12 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
     rows = _status_servers(shown)
     entries = _recent(data.get("warnings"), time.time() - arguments.since_hours * 3600)
     declared = await masking(POOL, _warning_values, stats, rows, entries)
-    made = await masking(POOL, _log_entries, entries, declared, arguments.limit)
+    made = await masking(POOL, _log_entries, entries, declared, arguments.offset, arguments.limit)
     return Warnings(
         instance=instance,
         total=len(entries),
         returned=len(made),
-        truncated=len(entries) > arguments.limit,
+        truncated=arguments.offset + len(made) < len(entries),
         items=made,
         note=None if declared is not None else _note(),
     )
@@ -1588,13 +1594,24 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
 class Categories(ToolOutput):
     """SABnzbd's category names; ``*`` is the default category."""
 
+    cut_field = "categories"
+
     instance: str
     categories: list[str]
+    left_unread: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="How many names past the first 500 were not read",
+    )
+
+    def own_notes(self) -> list[str]:
+        if not self.left_unread:
+            return []
+        return [f"Only the first 500 names are read: {self.left_unread} more are not shown."]
 
     def text(self) -> str:
-        return f"{KIND} {self.instance}: {len(self.categories)} categories\n" + "\n".join(
-            self.categories
-        )
+        head = f"{KIND} {self.instance}: {len(self.categories)} categories"
+        return "\n".join([head, *self.categories, *self.own_notes()])
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -1607,7 +1624,11 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     names = as_list(data.get("categories"), KIND, instance)
     nothing = masker.Declared()
     found = (text(KIND, "category.name", n, declared=nothing) for n in names[:500])
-    return Categories(instance=instance, categories=[c for c in found if c is not None])
+    return Categories(
+        instance=instance,
+        categories=[c for c in found if c is not None],
+        left_unread=max(len(names) - 500, 0),
+    )
 
 
 # --- the status check ---------------------------------------------------------------------------

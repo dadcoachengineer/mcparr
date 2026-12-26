@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from mcparr.tools.registry import ToolInput, ToolOutput
+from mcparr.tools.registry import ToolInput, ToolOutput, offset_top
 
 # What an answer may take, in characters, of the text block and of the structured content alike.
 # Claude Code saves a result of more than 50,000 characters of text to a file that the assistant
@@ -84,6 +84,29 @@ def _noted(output: ToolOutput, said: str) -> ToolOutput:
     return output.model_copy(update={"notes": [said, *output.own_notes()]})
 
 
+def hold_back(output: ToolOutput, arguments: ToolInput) -> tuple[ToolOutput, str | None]:
+    """``output`` without a ``next_offset`` that the tool would refuse as an ``offset``, and the
+    sentence that says so, for every tool that pages by offset, with the field or without it: the
+    next page is never named as one to ask for, and the limit is said as a limit (the arrs and
+    Tautulli a million, Docker's 2,000 lines, qBittorrent's 20,000 log messages)."""
+    following = output.next_start(arguments)
+    top = offset_top(arguments)
+    if top is None or following is None or following <= top:
+        return output, None
+    said = (
+        f"The next page would start at offset {following}, but offset takes {top} at most, "
+        "so it cannot be read on from here."
+    )
+    if narrows := unused_narrows(arguments):
+        said += " Narrow the question with " + ", ".join(f"`{name}`" for name in narrows) + "."
+    held = (
+        output.model_copy(update={"next_offset": None})
+        if "next_offset" in type(output).model_fields
+        else output
+    )
+    return held, said
+
+
 def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
     """The arguments that narrow the tool's list and that the call has not used: one that is set
     (to anything but its default) is no advice."""
@@ -93,6 +116,24 @@ def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
         for name in type(arguments).narrows
         if getattr(arguments, name, fields[name].default) == fields[name].default
     )
+
+
+def _following(original: ToolOutput, arguments: ToolInput, kept: int) -> tuple[int, bool] | None:
+    """How many rows follow the last one a cut leaves, in all and not only on this page, and
+    whether that is only what ``offset`` can reach; None unless the tool says that its ``total``
+    counts the rows ``offset`` counts (:attr:`ToolOutput.counts_offset_rows`), and knows it."""
+    total = getattr(original, "total", None)
+    if not type(original).counts_offset_rows or type(arguments).pages_by != "offset":
+        return None
+    if not isinstance(total, int) or isinstance(total, bool):
+        return None
+    start = getattr(arguments, "offset", 0)
+    if not isinstance(start, int):
+        return None
+    reach = original.reach(arguments)
+    capped = reach is not None and reach < total
+    end = min(total, reach) if reach is not None else total
+    return max(end - start - kept, 0), capped
 
 
 def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, field: str) -> str:
@@ -114,6 +155,14 @@ def cut_note(original: ToolOutput, shorter: ToolOutput, arguments: ToolInput, fi
     said = f"{left} more {what} not shown to keep the answer short enough for a client."
     if original.newest_last:
         said = said.replace(f"{left} more older", f"{left} older")
+    # What follows the page too, where the total says: the page's own rows are only the part of
+    # it that the caller's ``limit`` asked for (#585).
+    following = _following(original, arguments, kept)
+    if following is not None and following[0] > left:
+        more, capped = following
+        said += (
+            f" {more} more can be read with `offset`." if capped else f" {more} more follow in all."
+        )
     arguments_type = type(arguments)
     if arguments_type.pages_by == "offset":
         resume = shorter.resume_offset(arguments)
@@ -157,7 +206,7 @@ def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
     if resume is None:
         return None
     sentence = f"Ask with offset={resume} to read on"
-    return f"{sentence}; the next page may be empty." if output.read_on_unsure() else f"{sentence}."
+    return f"{sentence}; {output.unsure_words()}." if output.read_on_unsure() else f"{sentence}."
 
 
 def fit(
@@ -189,9 +238,11 @@ def fit(
     low, high = 1, len(getattr(base, field)) - 1
     while low <= high:
         count = (low + high) // 2
-        shorter = _first(base, field, count)
+        shorter, limit_said = hold_back(_first(base, field, count), arguments)
         note = " ".join(
-            part for part in (base_note, cut_note(base, shorter, arguments, field)) if part
+            part
+            for part in (base_note, cut_note(base, shorter, arguments, field), limit_said)
+            if part
         )
         shorter = _noted(shorter, note)
         structured = shorter.model_dump(mode="json")

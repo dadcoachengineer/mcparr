@@ -108,7 +108,7 @@ async def test_a_stdio_process_serves_mcp_and_keeps_stdout_for_it(tmp_path: Path
         async with Client(params, mode="legacy") as client:
             tools = (await client.list_tools()).tools
             result = await client.call_tool("stack_health", {})
-    assert [tool.name for tool in tools] == ["stack_health", "stack_find"]
+    assert [tool.name for tool in tools] == ["stack_health", "stack_find", "stack_timeline"]
     assert result.structured_content is not None
     assert result.structured_content["instances"] == []
     assert stat.S_IMODE((tmp_path / "mcparr.db").stat().st_mode) == 0o600

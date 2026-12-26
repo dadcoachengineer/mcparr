@@ -93,6 +93,7 @@ class Torrents(ToolOutput):
     """A page of torrents. A kind subclasses it, names itself in ``kind`` and describes its answer
     in the subclass's own docstring, which is its schema's description."""
 
+    counts_offset_rows = True
     items_field = "items"
     kind: ClassVar[str]
 
@@ -127,6 +128,7 @@ class Categories(ToolOutput):
     """A client's category names (its labels). A kind subclasses it and names itself in ``kind``."""
 
     kind: ClassVar[str]
+    cut_field = "categories"
 
     instance: str
     categories: list[str]

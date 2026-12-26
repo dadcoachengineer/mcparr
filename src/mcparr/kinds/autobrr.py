@@ -579,7 +579,7 @@ MAX_LIST: Final = 50
 type MatchValue = bool | int | float | str | list[str]
 
 
-class FiltersInput(PagedInput):
+class FiltersInput(OffsetInput):
     narrows = ("id",)
     id: int | None = Field(
         default=None, ge=1, le=2_000_000_000, description="One filter's match fields and actions"
@@ -608,6 +608,7 @@ class Filter(ToolItem):
 
 
 class Filters(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[Filter]
@@ -706,13 +707,17 @@ async def filters(context: ToolContext, arguments: FiltersInput) -> Filters:
     listed = read_rows(await read(context, instance, "filters"), KIND, instance, "id", "name")
     # The indexers' names first, so that every text of the call has them masked where a setting
     # hides them.
-    declare(ValueKind.TRACKER_NAME, _indexer_names(listed[: arguments.limit]))
-    projected = [_filter(i, detail=False) for i in listed[: arguments.limit]]
+    # autobrr answers every filter in one request, by name, and has no way to start later
+    # (``getFilters`` in internal/http/filter.go reads only ``sort`` and ``indexer``), so the page
+    # is cut here from the whole list.
+    page = listed[arguments.offset : arguments.offset + arguments.limit]
+    declare(ValueKind.TRACKER_NAME, _indexer_names(page))
+    projected = [_filter(i, detail=False) for i in page]
     return Filters(
         instance=instance,
         total=len(listed),
         returned=len(projected),
-        truncated=len(listed) > len(projected),
+        truncated=arguments.offset + len(projected) < len(listed),
         items=projected,
     )
 
@@ -770,6 +775,7 @@ class Releases(ToolOutput):
     """A page of releases. ``total`` is the number of releases only where it is surely that
     (#579): autobrr's own count is 0 past the end and, with a push status, counts pushes."""
 
+    counts_offset_rows = True
     items_field = "items"
 
     instance: str

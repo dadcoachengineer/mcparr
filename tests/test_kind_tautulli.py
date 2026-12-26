@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import httpx
 import pytest
-from kind_harness import FAKE_KEY, call, dumped
+from kind_harness import FAKE_KEY, TEST_SECRET, call, dumped
 from pydantic import ValidationError
 
+from mcparr import person_code
 from mcparr.kinds import KINDS
 from mcparr.kinds import tautulli as tt
+from mcparr.kinds.common import masking
 from mcparr.kinds.tautulli import REQUESTS, TAUTULLI
+from mcparr.masking_policy import DEFAULT_SHOWN, MaskPolicy, ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.safety import shown
 from mcparr.safety.fence import TRUNCATION_MARKER
+from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
@@ -203,6 +209,7 @@ def test_the_request_list_is_exactly_these_commands() -> None:
         ("GET", "/api/v2", "get_tautulli_info"),
         ("GET", "/api/v2", "get_activity"),
         ("GET", "/api/v2", "get_history"),
+        ("GET", "/api/v2", "get_users"),
         ("GET", "/api/v2", "get_libraries_table"),
     }
     assert REQUESTS.auth_query == frozenset()
@@ -221,7 +228,17 @@ def test_the_request_list_is_exactly_these_commands() -> None:
         "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
         "&json_data=%7B%7D",
         "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
-        "&user_id=1",
+        "&user=someone",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&include_archived=1",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&guid=plex%3A%2F%2Fmovie%2Fx",
+        "cmd=get_history&grouping=0&include_activity=0&order_column=date&order_dir=desc&start=0"
+        "&section_id=1",
+        "cmd=get_users&include_deleted=1",
+        "cmd=get_users&user_id=1",
+        "cmd=get_user&user_id=1",  # one user's record, which holds more
+        "cmd=get_users_table",
         "cmd=get_history&grouping=1&include_activity=0&order_column=date&order_dir=desc&start=0",
         "cmd=get_libraries_table&order_column=section_name&order_dir=asc&start=0&apikey=x",
         "",
@@ -289,8 +306,12 @@ def test_the_kind_is_registered_with_an_api_key() -> None:
         "tautulli_history",
         "tautulli_libraries",
     ]
-    for spec in TAUTULLI.tools:
-        assert len(spec.requests) == 1
+    # The history also reads the users table, to turn a person code into the id it filters by.
+    assert {t.name: t.requests for t in TAUTULLI.tools} == {
+        "tautulli_activity": ("activity",),
+        "tautulli_history": ("history", "users"),
+        "tautulli_libraries": ("libraries",),
+    }
 
 
 # --- tautulli_activity ---------------------------------------------------------------------------
@@ -443,8 +464,21 @@ async def test_history_of_one_media_type() -> None:
         {"limit": -1},  # all rows
         {"limit": 0},
         {"limit": 501},
-        {"user_id": 1},
-        {"search": "x"},
+        {"user_id": 1},  # an id of Tautulli's: only a person code is taken
+        {"user": "someone"},
+        {"person": "133788"},
+        {"person": "pn-short"},
+        {"person": "PN-k3m9x2pq7"},
+        {"rating_key": 0},
+        {"rating_key": "1,2"},
+        {"rating_key": 1_000_000_000},
+        {"parent_rating_key": -1},
+        {"grandparent_rating_key": "x"},
+        {"search": ""},
+        {"search": "   "},
+        {"search": "two\nlines"},
+        {"search": "x" * 101},
+        {"guid": "plex://movie/x"},
     ],
 )
 async def test_history_arguments_are_closed(arguments: dict[str, Any]) -> None:
@@ -458,6 +492,661 @@ async def test_history_bounds_what_it_returns_to_the_limit() -> None:
     )
     assert isinstance(output, tt.History)
     assert (output.returned, output.total) == (1, 1200)
+
+
+# --- tautulli_history: by title and by person (#584) ----------------------------------------------
+
+OWNER_ID = 133788
+OTHER_ID = 8008135
+USERS = [
+    {
+        "row_id": 1,
+        "user_id": str(OWNER_ID),
+        "username": "example-user",
+        "friendly_name": "Example Viewer",
+        "email": "user@example.com",
+        "thumb": "https://plex.tv/users/0000/avatar",
+        "is_active": 1,
+        "is_archived": 0,
+    },
+    {
+        "row_id": 2,
+        "user_id": OTHER_ID,
+        "username": "other-user",
+        "friendly_name": "Other Viewer",
+        "email": "other@example.com",
+        "is_active": 1,
+        "is_archived": 0,
+    },
+]
+
+
+def code_of(user_id: object) -> str:
+    with person_code.deriving(TEST_SECRET):
+        found = person_code.code("plex", user_id)
+    assert found is not None
+    return found
+
+
+def film(n: int, user: int = OWNER_ID, title: str | None = None) -> dict[str, Any]:
+    return {
+        **PLAY,
+        "id": n,
+        "row_id": n,
+        "media_type": "movie",
+        "full_title": title or f"Example Film {n}",
+        "user_id": user,
+        "friendly_name": "Example Viewer" if user == OWNER_ID else "Other Viewer",
+    }
+
+
+def history_answers(rows: list[dict[str, Any]], total: int | None = None) -> dict[str, Any]:
+    """A history that holds ``rows`` and honors start and length, as Tautulli does."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if params["cmd"] == "get_users":
+            return httpx.Response(200, json=envelope(USERS))
+        start, length = int(params["start"]), int(params["length"])
+        found = rows
+        if text := params.get("search"):  # as Tautulli: a LIKE over these columns
+            columns = (
+                "friendly_name",
+                "user",
+                "ip_address",
+                "platform",
+                "product",
+                "player",
+                "full_title",
+            )
+            found = [
+                r
+                for r in rows
+                if any(text.casefold() in str(r.get(c, "")).casefold() for c in columns)
+            ]
+        body = {
+            "recordsTotal": len(rows),
+            "recordsFiltered": len(found) if total is None else total,
+            "data": found[start:][:length],
+        }
+        return httpx.Response(200, json=envelope(body))
+
+    return {"/api/v2": answer}
+
+
+async def test_each_title_filter_is_sent_as_the_key_tautulli_takes() -> None:
+    _, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"rating_key": 4348, "parent_rating_key": "544", "grandparent_rating_key": 351},
+    )
+    [request] = context.sent
+    params = request.url.params
+    assert (params["rating_key"], params["parent_rating_key"]) == ("4348", "544")
+    assert params["grandparent_rating_key"] == "351"
+    assert "search" not in params
+    assert "user_id" not in params
+
+
+async def test_no_filter_sends_none_of_them_and_does_not_read_the_users() -> None:
+    _, context = await call(TAUTULLI, "tautulli_history", history_answers([film(1)]))
+    assert [r.url.params["cmd"] for r in context.sent] == ["get_history"]
+    assert {"rating_key", "search", "user_id"}.isdisjoint(context.sent[0].url.params)
+
+
+async def test_a_person_is_found_in_the_users_table_and_filters_by_the_id() -> None:
+    output, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"person": code_of(OTHER_ID), "media_type": "movie", "rating_key": 4348},
+    )
+    assert isinstance(output, tt.History)
+    users, history = context.sent
+    assert dict(users.url.params) == {"cmd": "get_users"}
+    # Both id forms Tautulli writes (a string, a number) give the code, and the id goes as text.
+    assert history.url.params["user_id"] == str(OTHER_ID)
+    assert history.url.params["media_type"] == "movie"
+    assert history.url.params["rating_key"] == "4348"
+    # What the users table holds beyond the id is never returned.
+    text = dumped(output)
+    for secret in ("example-user", "other-user", "example.com", "avatar", str(OTHER_ID)):
+        assert secret not in text, secret
+
+
+async def test_the_owner_given_as_a_string_id_is_found_too() -> None:
+    _, context = await call(
+        TAUTULLI, "tautulli_history", history_answers([]), {"person": code_of(OWNER_ID)}
+    )
+    assert context.sent[1].url.params["user_id"] == str(OWNER_ID)
+
+
+async def test_a_code_no_user_has_is_an_error_not_an_empty_answer() -> None:
+    unknown = code_of(777)
+    with pytest.raises(ToolError, match="not an answer that they never watched"):
+        await call(TAUTULLI, "tautulli_history", history_answers([]), {"person": unknown})
+
+
+async def test_a_code_is_never_tried_against_the_history_when_no_user_has_it() -> None:
+    sent: list[str] = []
+    answers = history_answers([film(1)])
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.params["cmd"])
+        return answers["/api/v2"](request)  # type: ignore[no-any-return]
+
+    with pytest.raises(ToolError):
+        await call(TAUTULLI, "tautulli_history", {"/api/v2": answer}, {"person": code_of(777)})
+    assert sent == ["get_users"]
+
+
+async def test_users_that_cannot_be_read_is_an_error() -> None:
+    answers = by_cmd({"get_users": envelope(None, "error"), "get_history": HISTORY})
+    with pytest.raises(ToolError, match="answered with an error"):
+        await call(TAUTULLI, "tautulli_history", answers, {"person": code_of(OWNER_ID)})
+
+
+async def test_a_users_answer_of_the_wrong_shape_is_an_error() -> None:
+    answers = by_cmd({"get_users": envelope({"x": 1}), "get_history": HISTORY})
+    with pytest.raises(ToolError):
+        await call(TAUTULLI, "tautulli_history", answers, {"person": code_of(OWNER_ID)})
+
+
+async def test_a_page_past_the_end_does_not_say_the_whole_history_is_empty() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1), film(2)]), {"offset": 5}
+    )
+    assert isinstance(output, tt.History)
+    said = " ".join(output.own_notes())
+    assert "whole history" not in said
+    assert "offset 5" in said
+
+
+async def test_a_full_answer_does_not_claim_an_empty_history() -> None:
+    output, _ = await call(TAUTULLI, "tautulli_history", history_answers([film(1)]))
+    assert isinstance(output, tt.History)
+    assert "No play matched" not in " ".join(output.own_notes())
+    assert output.searched == "all plays, no filter"
+
+
+async def test_a_key_filter_warns_that_a_new_key_hides_earlier_plays() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"grandparent_rating_key": 351}
+    )
+    assert isinstance(output, tt.History)
+    said = " ".join(output.own_notes())
+    assert "new key when it is added again" in said
+    assert "search by the title" in said
+    assert said in output.text() or "new key when it is added again" in output.text()
+
+
+async def test_a_search_alone_does_not_warn_about_keys() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"search": "Example"}
+    )
+    assert isinstance(output, tt.History)
+    assert "new key" not in " ".join(output.own_notes())
+
+
+async def test_a_title_without_a_person_says_archived_users_may_be_left_out() -> None:
+    plain, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1)]), {"rating_key": 4348}
+    )
+    named, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1)]),
+        {"rating_key": 4348, "person": code_of(OWNER_ID)},
+    )
+    assert isinstance(plain, tt.History)
+    assert isinstance(named, tt.History)
+    assert "archived" in " ".join(plain.own_notes())
+    assert "archived" not in " ".join(named.own_notes())
+
+
+async def test_filters_together_page_with_offset_limit_and_total() -> None:
+    rows = [film(n) for n in range(7)]
+    first, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID), "rating_key": 4348, "limit": 3},
+    )
+    assert isinstance(first, tt.History)
+    assert (first.total, first.returned, first.truncated, first.next_offset) == (7, 3, True, 3)
+    assert first.resume_offset(tt.HistoryInput(limit=3)) == 3
+    last, context = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID), "rating_key": 4348, "limit": 3, "offset": 6},
+    )
+    assert isinstance(last, tt.History)
+    assert (last.total, last.returned, last.truncated, last.next_offset) == (7, 1, False, None)
+    assert context.sent[1].url.params["start"] == "6"
+
+
+async def test_a_cut_page_reads_on_from_the_first_play_cut() -> None:
+    rows = [film(n) for n in range(5)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"offset": 10, "limit": 5}
+    )
+    # An offset past the 5 rows gives an empty page; read from 0 for the cut.
+    first, _ = await call(TAUTULLI, "tautulli_history", history_answers(rows), {"limit": 5})
+    assert isinstance(output, tt.History)
+    assert isinstance(first, tt.History)
+    cut = first.first(2)
+    assert (cut.returned, cut.truncated, cut.next_offset) == (2, True, 2)
+    assert cut.resume_offset(tt.HistoryInput(limit=5)) == 2
+
+
+async def test_user_names_of_the_users_table_are_masked_in_titles() -> None:
+    rows = [film(1, title="Example Film for Other Viewer")]
+    output, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"person": code_of(OWNER_ID)},
+    )
+    assert isinstance(output, tt.History)
+    assert FAKE_KEY not in dumped(output)
+
+
+def sent_history(context: Any) -> list[httpx.Request]:
+    return [r for r in context.sent if r.url.params["cmd"] == "get_history"]
+
+
+async def test_a_title_text_is_never_sent_to_tautulli_and_matches_only_the_title() -> None:
+    rows = [
+        film(1, title="Glass Meridian"),
+        {**film(2, title="Other Film"), "player": "Glass Meridian Room"},
+        film(3, title="The glass meridian, extended"),
+    ]
+    output, context = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "  GLASS meridian "}
+    )
+    assert isinstance(output, tt.History)
+    assert all("search" not in r.url.params for r in context.sent)
+    assert [p.index for p in output.items] == [0, 2]
+    assert (output.returned, output.total, output.scanned, output.next_offset) == (2, 3, 3, None)
+    assert "Other Film" not in dumped(output)
+
+
+FIELDS = ("ip_address", "player", "friendly_name", "user", "product", "platform")
+
+
+@pytest.mark.parametrize("field", FIELDS)
+async def test_a_text_that_matches_only_a_field_tautulli_searches_gives_the_same_answer(
+    field: str,
+) -> None:
+    """Tautulli's own search would answer differently (its total); MCParr's must not."""
+    token = "zq7x-token"
+
+    def world(hidden: str) -> list[dict[str, Any]]:
+        rows = [{**film(n, title=f"Plain Film {n}"), "user": "someone"} for n in range(1, 6)]
+        rows[2] = {**rows[2], field: hidden}
+        rows.append(film(6, title="Seen"))
+        return rows
+
+    there, where = await call(
+        TAUTULLI, "tautulli_history", history_answers(world(f"x {token} y")), {"search": token}
+    )
+    nowhere, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(world("x y")), {"search": token}
+    )
+    assert isinstance(there, tt.History)
+    assert dumped(there) == dumped(nowhere)
+    assert there.text() == nowhere.text()
+    assert there.own_notes() == nowhere.own_notes()
+    # The test is not empty: Tautulli's own search does tell the two worlds apart.
+    plain = history_answers(world("x y"))["/api/v2"]
+    marked_ = history_answers(world(f"x {token} y"))["/api/v2"]
+    ask = httpx.Request("GET", f"{BASE}/api/v2?cmd=get_history&start=0&length=9&search={token}")
+    assert plain(ask).json() != marked_(ask).json()
+    assert all("search" not in r.url.params for r in where.sent)
+
+
+async def test_a_title_text_reads_a_long_history_in_a_few_requests() -> None:
+    rows = [film(n, title=f"Plain Film {n}") for n in range(tt.SCAN_CHUNK + 5)]
+    output, context = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "nothing like it"}
+    )
+    assert isinstance(output, tt.History)
+    assert len(sent_history(context)) == 2
+    assert (output.returned, output.scanned, output.next_offset) == (0, len(rows), None)
+    assert "No play matched" in " ".join(output.own_notes())
+
+
+async def test_a_history_past_the_budget_reads_on_without_a_match_to_say_where() -> None:
+    count = tt.SCAN_PLAYS + 10
+    rows = [film(n, title=f"Plain Film {n}") for n in range(count)]
+    rows[count - 1] = film(count - 1, title="Glass Meridian")
+    first, context = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(first, tt.History)
+    assert len(sent_history(context)) == tt.SCAN_PLAYS // tt.SCAN_CHUNK
+    assert (first.returned, first.scanned, first.next_offset) == (0, tt.SCAN_PLAYS, tt.SCAN_PLAYS)
+    said = " ".join(first.own_notes())
+    assert "No play matched" not in said
+    assert "plays after those are not read" in said
+    last, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers(rows),
+        {"search": "meridian", "offset": first.next_offset},
+    )
+    assert isinstance(last, tt.History)
+    assert [p.index for p in last.items] == [count - 1]
+    assert last.next_offset is None
+
+
+async def test_the_time_budget_stops_a_read_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tt, "SCAN_SECONDS", -1.0)
+    rows = [film(n, title=f"Plain Film {n}") for n in range(tt.SCAN_CHUNK * 2)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    # The time is checked between batches of titles, not only between requests.
+    assert (output.scanned, output.next_offset) == (tt.MASK_BATCH, tt.MASK_BATCH)
+    assert "time for reading ran out" in " ".join(output.own_notes())
+
+
+async def test_a_page_of_matches_reads_on_from_the_play_after_the_last_shown() -> None:
+    rows = [film(n, title="Glass Meridian" if n % 2 == 0 else "Other") for n in range(10)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "glass", "limit": 2}
+    )
+    assert isinstance(output, tt.History)
+    assert ([p.index for p in output.items], output.next_offset) == ([0, 2], 3)
+    assert output.resume_offset(tt.HistoryInput(search="glass", limit=2)) == 3
+
+
+async def test_an_empty_answer_says_what_was_searched() -> None:
+    output, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([]),
+        {"rating_key": 4348, "person": code_of(OWNER_ID), "media_type": "movie"},
+    )
+    assert isinstance(output, tt.History)
+    code = code_of(OWNER_ID)
+    assert output.searched == f"all plays: media_type movie, rating_key 4348, person {code}"
+    said = " ".join(output.own_notes())
+    assert f"No play matched ({output.searched}) among the 0 plays Tautulli lists" in said
+    assert "not what Plex played before Tautulli ran" in said
+    assert "whole history" not in said
+    assert "No play matched" in output.text()
+
+
+async def test_an_empty_answer_of_a_search_names_the_text() -> None:
+    output, _ = await call(TAUTULLI, "tautulli_history", history_answers([]), {"search": "Nope"})
+    assert isinstance(output, tt.History)
+    assert "title holds 'Nope'" in output.searched
+    assert "No play matched" in " ".join(output.own_notes())
+
+
+async def test_rows_that_cannot_be_read_are_counted_and_not_a_no() -> None:
+    answers = by_cmd({"get_history": envelope({"recordsFiltered": 2, "data": ["x", 3]})})
+    output, _ = await call(TAUTULLI, "tautulli_history", answers)
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.left_out) == (0, 2)
+    said = " ".join(output.own_notes())
+    assert "2 plays of Tautulli's answer could not be read" in said
+    assert "not known" in said
+    assert "No play matched" not in said
+    searched, _ = await call(TAUTULLI, "tautulli_history", answers, {"search": "x"})
+    assert isinstance(searched, tt.History)
+    assert searched.left_out == 2
+    assert "No play matched" not in " ".join(searched.own_notes())
+
+
+async def test_the_offset_advances_by_the_rows_tautulli_gave_not_the_readable_ones() -> None:
+    rows: list[Any] = ["junk", film(1), 7, film(2), None, film(3)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows, total=9), {"limit": 5}
+    )
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.left_out, output.next_offset) == (2, 3, 5)
+    assert [p.index for p in output.items] == [1, 3]
+
+
+async def test_a_total_larger_than_the_rows_given_is_not_a_no() -> None:
+    rows = [film(n, title="Other") for n in range(3)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows, total=50), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    assert output.returned == 0
+    said = " ".join(output.own_notes())
+    assert "gave fewer" in said
+    assert "No play matched" not in said
+
+
+async def test_a_page_past_the_end_makes_no_claim_about_earlier_pages() -> None:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1), film(2)]), {"offset": 5}
+    )
+    assert isinstance(output, tt.History)
+    said = " ".join(output.own_notes())
+    assert "whole history" not in said
+    assert "from offset 5 on" in said
+    assert "Earlier pages" not in said
+
+
+async def test_one_play_is_not_written_as_plays() -> None:
+    answers = by_cmd({"get_history": envelope({"recordsFiltered": 1, "data": ["x"]})})
+    output, _ = await call(TAUTULLI, "tautulli_history", answers)
+    assert isinstance(output, tt.History)
+    assert "1 play of Tautulli's answer" in " ".join(output.own_notes())
+
+
+async def test_an_unknown_code_error_does_not_count_the_users() -> None:
+    with pytest.raises(ToolError) as caught:
+        await call(TAUTULLI, "tautulli_history", history_answers([]), {"person": code_of(777)})
+    assert not re.search(r"\d", str(caught.value).replace("never watched", ""))
+    assert str(len(USERS)) not in str(caught.value)
+
+
+async def test_two_users_with_one_code_are_an_error() -> None:
+    users = [{**USERS[0], "user_id": str(OWNER_ID)}, {**USERS[0], "user_id": f" {OWNER_ID}"}]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["cmd"] == "get_users":
+            return httpx.Response(200, json=envelope(users))
+        return httpx.Response(200, json=HISTORY)
+
+    with pytest.raises(ToolError, match="more than one"):
+        await call(TAUTULLI, "tautulli_history", {"/api/v2": answer}, {"person": code_of(OWNER_ID)})
+
+
+def test_the_users_rule_takes_no_parameter_and_the_history_exactly_these() -> None:
+    users = next(r for r in REQUESTS.rules if r.name == "users")
+    assert (dict(users.fixed_query), users.free_query) == ({"cmd": "get_users"}, frozenset())
+    history_rule = next(r for r in REQUESTS.rules if r.name == "history")
+    assert history_rule.free_query == {
+        "length",
+        "media_type",
+        "start",
+        "rating_key",
+        "parent_rating_key",
+        "grandparent_rating_key",
+        "user_id",
+    }
+
+
+async def _search(title: str, text: str) -> tuple[tt.History, str]:
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers([film(1, title=title)]), {"search": text}
+    )
+    assert isinstance(output, tt.History)
+    return output, dumped(output) + output.text()
+
+
+@pytest.mark.parametrize("text", ["192.0.2.7", "192.0.2.77", "[REDACTED-IP"])
+async def test_a_text_is_matched_on_the_title_as_shown_not_on_an_address_in_it(text: str) -> None:
+    raw = "Wedding of 192.0.2.77 and Co"
+    found, said = await _search(raw, "wedding of")
+    assert found.returned == 1
+    assert "192.0.2" not in said
+    hit, _ = await _search(raw, text)
+    other, _ = await _search(raw, "192.0.2.99")
+    # What shows is the marker: a part of the address finds nothing.
+    assert (hit.returned == 1) == text.startswith("[REDACTED")
+    assert other.returned == 0
+
+
+async def test_the_answer_to_two_addresses_in_a_title_is_the_same() -> None:
+    one, a = await _search("Wedding of 192.0.2.77 and Co", "192.0.2.7")
+    two, b = await _search("Wedding of 192.0.2.77 and Co", "192.0.2.99")
+    assert a.replace("192.0.2.7", "X") == b.replace("192.0.2.99", "X")
+    assert one.returned == two.returned == 0
+
+
+HELD_NAME = "held-login-name"
+
+
+async def test_a_held_user_name_in_a_title_is_matched_as_hidden() -> None:
+    title = f"Movie night at {HELD_NAME} house"
+    with holding(HeldSecrets([HELD_NAME], user_names=[HELD_NAME])):
+        found, said = await _search(title, "movie night at")
+        hidden, _ = await _search(title, HELD_NAME)
+        part, _ = await _search(title, HELD_NAME[:8])
+    assert found.returned == 1
+    assert HELD_NAME not in said
+    assert hidden.returned == part.returned == 0
+
+
+async def test_a_name_the_operator_hides_is_matched_as_hidden() -> None:
+    offered = TAUTULLI.values
+    hiding = MaskPolicy(
+        {"tautulli": (DEFAULT_SHOWN - {ValueKind.DISPLAY_NAME}) & offered}, {"tautulli": offered}
+    )
+    title = "Example Viewer's Birthday"
+    # Each in a call of its own: a name declared by one call must not be what hides it in the next.
+    with shown.calling(hiding, "tautulli"):
+        hidden, _ = await _search(title, "example viewer")
+    with shown.calling(hiding, "tautulli"):
+        found, said = await _search(title, "birthday")
+    assert found.returned == 1
+    assert "Example Viewer" not in said
+    assert hidden.returned == 0
+    # Shown by default, the name is in the title and so is found.
+    visible, _ = await _search(title, "example viewer")
+    assert visible.returned == 1
+
+
+@pytest.mark.parametrize("title", [None, 5, ["x"], {"a": 1}])
+async def test_a_play_without_a_title_text_is_unread_not_a_no(title: object) -> None:
+    rows = [film(n, title="Other") for n in range(3)] + [{**film(9), "full_title": title}]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    assert (output.returned, output.left_out) == (0, 1)
+    said = " ".join(output.own_notes())
+    assert "not known" in said
+    assert "No play matched" not in said
+
+
+async def test_a_search_says_how_many_plays_it_read_not_only_the_total() -> None:
+    rows = [film(n, title=f"Plain {n}") for n in range(40)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "plain 3"}
+    )
+    assert isinstance(output, tt.History)
+    head = output.text().splitlines()[0]
+    assert head.startswith("tautulli main: 11 matches, in plays 1 to 40 of 40 (")
+    assert "NOT the number of matches" in (tt.History.model_fields["total"].description or "")
+
+
+async def test_the_total_is_the_number_of_rows_when_tautulli_gives_none_or_a_bad_one() -> None:
+    for count in (None, -4, "x"):
+        body = {"data": [film(1), film(2)]}
+        if count is not None:
+            body["recordsFiltered"] = count  # type: ignore[assignment]
+        output, _ = await call(
+            TAUTULLI, "tautulli_history", by_cmd({"get_history": envelope(body)})
+        )
+        assert isinstance(output, tt.History)
+        assert (output.total, output.returned, output.next_offset) == (2, 2, None)
+
+
+async def test_the_oldest_play_read_is_the_last_readable_one() -> None:
+    rows = [{**film(n, title="Other"), "date": 1765900800 + n * 1000} for n in (5, 4, 3)]
+    rows.append("junk")  # type: ignore[arg-type]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "meridian"}
+    )
+    assert isinstance(output, tt.History)
+    assert output.oldest_scanned == tt._epoch(1765900800 + 3000 * 1)
+    assert output.scanned == 4
+
+
+async def _heads(arguments: dict[str, Any], cut: int | None = None) -> tuple[tt.History, str]:
+    rows = [film(n, title=f"Plain {n}") for n in range(40)]
+    output, _ = await call(
+        TAUTULLI, "tautulli_history", history_answers(rows), {"search": "plain", **arguments}
+    )
+    assert isinstance(output, tt.History)
+    if cut is not None:
+        output = output.first(cut)
+    return output, output.text().splitlines()[0].split(" (")[0].removeprefix("tautulli main: ")
+
+
+async def test_the_head_line_is_true_for_a_first_a_later_a_cut_and_the_last_page() -> None:
+    first, head = await _heads({"limit": 10})
+    assert head == "10 matches so far, in plays 1 to 10 of 40"
+    later, head = await _heads({"limit": 10, "offset": 12})
+    assert head == "10 matches so far, in plays 13 to 22 of 40"
+    cut, head = await _heads({"limit": 50}, cut=4)
+    # 40 plays held matches; 4 are shown, and what was read is what stands before next_offset.
+    assert head == "4 matches so far, in plays 1 to 4 of 40"
+    assert (cut.scanned, cut.next_offset, cut.oldest_scanned) == (4, 4, None)
+    last, head = await _heads({"limit": 50, "offset": 30})
+    assert head == "10 matches, in plays 31 to 40 of 40"
+    _, head = await _heads({"limit": 50})
+    assert head == "40 matches, in plays 1 to 40 of 40"
+    assert (first.next_offset, later.next_offset, last.next_offset) == (10, 22, None)
+
+
+async def test_a_cut_page_says_in_its_notes_how_far_it_read() -> None:
+    cut, _ = await _heads({"limit": 50}, cut=4)
+    said = " ".join(cut.own_notes())
+    assert "plays 1 to 4 of 40" in said
+    assert "plays after those are not read" in said
+
+
+async def test_titles_are_masked_in_the_masking_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    pools: list[object] = []
+    real = masking
+
+    async def spy(pool: Any, func: Any, *args: Any) -> Any:
+        pools.append(pool)
+        return await real(pool, func, *args)
+
+    monkeypatch.setattr(tt, "masking", spy)
+    await _heads({"limit": 5})
+    assert pools
+    assert all(p is tt.POOL for p in pools)
+
+
+def test_a_cancelled_call_frees_the_masking_thread_at_the_next_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[int] = []
+
+    def cancelled() -> None:
+        seen.append(1)
+        if len(seen) == 3:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(tt, "check_cancelled", cancelled)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        tt._shown_titles([film(n) for n in range(10)])
+    assert len(seen) == 3
 
 
 @pytest.mark.parametrize("value", [-1, "x", 32503680001, True, 1.5])

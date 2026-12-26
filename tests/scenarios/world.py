@@ -319,11 +319,16 @@ class World:
     searched: frozenset[str] = frozenset()
     # Users a server counts but does not list (Emby's total is higher than its list).
     unlisted_users: int = 0
+    # People whose Seerr account is a local one, with no media server account: their requests
+    # have no person code, though their plays do.
+    local_requesters: frozenset[str] = frozenset()
     # Bazarr: the subtitles missing, and those it fetched. Maintainerr: what it will delete.
     subtitles_missing: tuple[Subtitle, ...] = ()
     subtitles_found: tuple[Subtitle, ...] = ()
     leaving: tuple[Leaving, ...] = ()
     trouble: Trouble = Trouble()
+    # What qBittorrent holds in its own log: (severity word, when, message), oldest first.
+    qbit_log: tuple[tuple[str, datetime, str], ...] = ()
 
     def person(self, key: str) -> Person:
         return next(p for p in self.people if p.key == key)
@@ -637,6 +642,8 @@ def build_world() -> World:
         indexers=indexers,
         transcodes=transcodes,
         hosts=hosts,
+        # One quiet warning: qBittorrent's log is never empty for long.
+        qbit_log=(("warning", ago(days=1), "Failed to update tracker list. Reason: timed out"),),
         scanned=frozenset(
             [t.key for t in titles if t.key != SECOND]
             + [episode_key(PAPER, (2, n)) for n in range(1, 6)]
@@ -1021,6 +1028,41 @@ def long_log(world: World) -> World:
     return replace(world, containers=containers)
 
 
+def cannot_listen(world: World) -> World:
+    """qBittorrent could not open its port, though it started and said its address. A login to its
+    web interface failed too, with a name typed in the user field, and an external program ran."""
+    return replace(
+        world,
+        qbit_log=(
+            ("info", ago(hours=5), 'Detected external IP. IP: "203.0.113.9"'),
+            (
+                "warning",
+                ago(hours=3, minutes=1),
+                "WebAPI login failure. Reason: invalid credentials, attempt count: 2, "
+                "IP: 198.51.100.7, username: fake-typed-secret-0001",
+            ),
+            (
+                "normal",
+                ago(hours=2, minutes=30),
+                'Running external program. Torrent: "Paper.Lanterns.S02E05". '
+                "Command: `/scripts/notify.sh --token fake-token-0002`",
+            ),
+            (
+                "critical",
+                ago(hours=2),
+                'Failed to listen on IP. IP: "192.0.2.15". Port: "TCP/6881". '
+                'Reason: "Address already in use"',
+            ),
+            (
+                "warning",
+                ago(hours=1),
+                'Torrent errored. Torrent: "Paper.Lanterns.S02E05". '
+                'Error: "No space left on device"',
+            ),
+        ),
+    )
+
+
 def nothing_downloads(world: World) -> World:
     """SABnzbd has no news server switched on, NZBGet is paused for a time, a torrent is stalled
     in qBittorrent, and the same one in Deluge, which cannot tell."""
@@ -1071,6 +1113,12 @@ def leaving_soon(world: World) -> World:
 def unlisted_users(world: World) -> World:
     """Emby counts two users more than it lists, and nobody has played anything on it."""
     return replace(world, unlisted_users=2)
+
+
+def local_seerr_account(world: World) -> World:
+    """Cleo asks through a Seerr account of its own, not her Plex account: her requests carry no
+    media server account id, so no person code, while her plays do."""
+    return replace(world, local_requesters=frozenset({CLEO}))
 
 
 def every_state(world: World) -> World:

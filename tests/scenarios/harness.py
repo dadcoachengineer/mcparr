@@ -83,7 +83,7 @@ class _FrozenTime:
 
 def _kind_modules() -> Iterator[Any]:
     for name, module in sorted(sys.modules.items()):
-        if name.startswith("mcparr.kinds.") and module is not None:
+        if (name.startswith("mcparr.kinds.") or name == "mcparr.tools.timeline") and module:
             yield module
 
 
@@ -252,6 +252,11 @@ class Stack:
                 self._open = None
 
     async def call(self, tool: str, **arguments: Any) -> Reply:
+        # Lidarr's album list is kept a minute in the process: a made-up world is read afresh by
+        # each call, and an answer must not hold the age of a list.
+        from mcparr.kinds import lidarr
+
+        lidarr.forget_albums()
         with world_clock():
             return await self._call(tool, **arguments)
 

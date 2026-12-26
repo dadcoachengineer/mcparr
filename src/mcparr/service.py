@@ -74,7 +74,7 @@ from mcparr.safety.unfence import unfence_arguments
 from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
-from mcparr.tools.fit import fit, read_on_note, too_large
+from mcparr.tools.fit import fit, hold_back, read_on_note, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -90,6 +90,8 @@ from mcparr.tools.registry import (
     result_text,
 )
 from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
+from mcparr.tools.timeline import READS as TIMELINE_READS
+from mcparr.tools.timeline import stack_timeline_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
@@ -404,6 +406,9 @@ def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources
     # stack_find reads the kinds it names; a registry without one of them (a test's) omits it.
     if all(kind in kinds for kind, _ in STACK_FIND.reads):
         specs.append(STACK_FIND)
+    # stack_timeline reads the kinds it names, too.
+    if all(kind in kinds for kind, _ in TIMELINE_READS):
+        specs.append(stack_timeline_tool(stack_sources))
     for kind in kinds.values():
         specs.extend(kind.tools)
     rules = {name: kind.rule_names for name, kind in kinds.items()}
@@ -1775,7 +1780,8 @@ class McpService:
             output = output.model_copy(update={"left_out": left.rows})
         # How to read on, for a page that the caller's own limit ended (#580): first among the notes
         # and after the text, where a cut gives its own sentence instead.
-        note: str | None = read_on_note(output, parsed)
+        output, limit_said = hold_back(output, parsed)
+        note: str | None = limit_said or read_on_note(output, parsed)
         if own := [*([note] if note else []), *output.own_notes()]:
             output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")
@@ -1885,6 +1891,8 @@ class McpService:
             size = _sizes(output, structured, note)[0]
         if note is not None and structured.get("notes"):
             note = structured["notes"][0]  # the cut's sentence as the looks above left it
+        for hidden in type(output).hidden_fields:
+            structured.pop(hidden, None)
         text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
             text = f"{line}\n{text}"
