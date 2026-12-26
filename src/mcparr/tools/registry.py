@@ -193,9 +193,9 @@ class ToolOutput(BaseModel):
         if self.resume_offset(arguments) is not None:
             return None
         total = getattr(self, "total", None)
-        counted = isinstance(total, int) and not isinstance(total, bool)
+        counted = total if isinstance(total, int) and not isinstance(total, bool) else None
         reach = self.reach(arguments)
-        if reach is not None and start >= reach and (not counted or reach < total):
+        if reach is not None and start >= reach and (counted is None or reach < counted):
             # The rows are there and ``offset`` cannot get at them: what the tool says of its
             # reach is true, and this would not be.
             return None
