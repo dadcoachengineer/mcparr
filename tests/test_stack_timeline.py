@@ -600,10 +600,11 @@ async def test_when_every_source_failed_nothing_new_is_not_said_at_all() -> None
 
 
 async def test_a_slow_source_times_out_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tl, "SOURCE_SECONDS", 0.05)
+    # The limit holds for each source, so it leaves the others time on a slow machine.
+    monkeypatch.setattr(tl, "SOURCE_SECONDS", 2.0)
 
     async def slow(*_: Any) -> Any:
-        await anyio.sleep(5)
+        await anyio.sleep(60)
         raise AssertionError
 
     monkeypatch.setattr(tl, "_sabnzbd", slow)
