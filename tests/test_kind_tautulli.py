@@ -660,7 +660,8 @@ async def test_a_page_past_the_end_does_not_say_the_whole_history_is_empty() -> 
     assert isinstance(output, tt.History)
     said = " ".join(output.own_notes())
     assert "whole history" not in said
-    assert "offset 5" in said
+    # With no filter nothing was matched: the offset is simply past the plays (#599).
+    assert said == "No play is at offset=5 or after: Tautulli lists 2."
 
 
 async def test_a_full_answer_does_not_claim_an_empty_history() -> None:
@@ -932,8 +933,16 @@ async def test_a_page_past_the_end_makes_no_claim_about_earlier_pages() -> None:
     assert isinstance(output, tt.History)
     said = " ".join(output.own_notes())
     assert "whole history" not in said
-    assert "from offset 5 on" in said
     assert "Earlier pages" not in said
+    assert "No play matched" not in said
+    filtered, _ = await call(
+        TAUTULLI,
+        "tautulli_history",
+        history_answers([film(1), film(2)]),
+        {"offset": 5, "media_type": "movie"},
+    )
+    assert isinstance(filtered, tt.History)
+    assert "from offset 5 on" in " ".join(filtered.own_notes())
 
 
 async def test_one_play_is_not_written_as_plays() -> None:
