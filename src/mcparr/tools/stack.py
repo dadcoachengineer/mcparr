@@ -78,6 +78,8 @@ _install_read = threading.Lock()
 CALL_TRANSPORT: Final[ContextVar[Literal["http", "stdio"] | None]] = ContextVar(
     "mcparr_call_transport", default=None
 )
+# Where a call of ``stack_health`` collects what each probe gave, for the snapshots (#537).
+_LOOKS: ContextVar[list[Look] | None] = ContextVar("mcparr_health_looks", default=None)
 # The health message that says the MCParr installed on disk is not the one running (#319).
 INSTALL_HEALTH_KEY: Final = "install"
 
@@ -551,9 +553,7 @@ def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Report
         return Reported(read=False, see=kind.warnings_tool)
 
 
-async def _probe(
-    context: ToolContext, instance: Instance, kind: ServiceKind
-) -> tuple[InstanceHealth, ProbeResult]:
+async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
     base: dict[str, Any] = {
         "instance": instance.name,
         "kind": instance.kind,
@@ -567,7 +567,10 @@ async def _probe(
         detail=result.detail,
         reported=reported_by(instance.name, kind, result),
     )
-    return health, result
+    taken = _LOOKS.get()
+    if taken is not None and (found := _look(instance, health, result)) is not None:
+        taken.append(found)
+    return health
 
 
 def _look(instance: Instance, health: InstanceHealth, result: ProbeResult) -> Look | None:
@@ -689,14 +692,14 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         elif arguments.kind is not None:
             only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
-        looks: list[Look | None] = [None] * len(instances)
+        looks: list[Look] = []
+        reset = _LOOKS.set(looks)
 
         allowed = sources.tools()
         gaps = _incomplete(setup_gaps(instances, sources.kinds, allowed))
 
         async def one(index: int, instance: Instance) -> None:
-            probed, result = await _probe(context, instance, sources.kinds[instance.kind])
-            looks[index] = _look(instance, probed, result)
+            probed = await _probe(context, instance, sources.kinds[instance.kind])
             update: dict[str, Any] = {"incomplete": gaps.get(instance.name, [])}
             reported = probed.reported
             if reported is not None and not allowed.is_enabled(reported.see):
@@ -706,15 +709,18 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
                 )
             results[index] = probed.model_copy(update=update)
 
-        async with anyio.create_task_group() as group:
-            for index, instance in enumerate(instances):
-                group.start_soon(one, index, instance)
+        try:
+            async with anyio.create_task_group() as group:
+                for index, instance in enumerate(instances):
+                    group.start_soon(one, index, instance)
+        finally:
+            _LOOKS.reset(reset)
         # A look at each app, of what these probes already gave: no other request, and never
         # a reason for this answer to fail.
         store = sources.snapshots()
         if store is not None:
             try:
-                await store.take([look for look in looks if look is not None])
+                await store.take(looks)
             except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
                 _log.exception("a look at the apps was not kept")
         held = sources.messages()

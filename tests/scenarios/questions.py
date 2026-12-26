@@ -1618,8 +1618,12 @@ QUESTIONS: tuple[Question, ...] = (
                 ),
             ),
             Fact(
-                "versions and warnings are said not to be compared",
-                lambda a: "not compared" in a.first("stack_timeline")["not_compared"],
+                "what is not compared is said; apps with no earlier look are named",
+                lambda a: (
+                    "not compared" in a.first("stack_timeline")["not_compared"].lower()
+                    and a.first("stack_timeline")["looks"]["compared"] == 0
+                    and bool(a.first("stack_timeline")["looks"]["skipped"])
+                ),
             ),
         ),
         trap=claims("nothing changed", "stack_timeline"),

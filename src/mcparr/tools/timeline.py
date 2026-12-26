@@ -351,13 +351,18 @@ class AppChange(ToolItem):
     earlier_minutes_before_since: int
 
 
+class NotCompared(ToolItem):
+    why: Literal["no_earlier_look", "earlier_too_old", "no_later_look", "address_changed"]
+    instances: list[str]
+
+
 class Looks(ToolItem):
     """How far the apps could be compared with the snapshots. ``skipped`` names, by reason, the
     apps that were not: for them nothing is said, not even that nothing changed."""
 
     state: Literal["compared", "off", "unavailable"]
     compared: int
-    skipped: dict[str, list[str]] = Field(default_factory=dict)
+    skipped: list[NotCompared] = Field(default_factory=list)
 
 
 class StackTimeline(ToolOutput):
@@ -483,8 +488,8 @@ class StackTimeline(ToolOutput):
                 f"Compared {counted(looks.compared, 'app')} with their snapshots: no version, "
                 "warning or answering differs."
             )
-        for why, names in looks.skipped.items():
-            said.append(f"Not compared, {_SKIP_WORDS[why]}: {_names(names)}.")
+        for skip in looks.skipped:
+            said.append(f"Not compared, {_SKIP_WORDS[skip.why]}: {_names(skip.instances)}.")
         if looks.state == "compared" and whole.app_changes_not_shown:
             said.append(f"{counted(whole.app_changes_not_shown, 'more change')} not shown.")
         return said
@@ -1250,9 +1255,10 @@ async def _compare(
     looks = Looks(
         state="compared",
         compared=len(result.compared),
-        skipped={
-            why: [f"{kind} {name}" for kind, name in names] for why, names in result.skipped.items()
-        },
+        skipped=[
+            NotCompared(why=why, instances=[f"{kind} {name}" for kind, name in names])
+            for why, names in result.skipped.items()
+        ],
     )
     return changes[:MAX_CHANGES], max(len(changes) - MAX_CHANGES, 0), looks, NOT_COMPARED
 

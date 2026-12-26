@@ -384,10 +384,11 @@ async def test_what_was_asked_and_what_was_not() -> None:
 
 async def test_what_is_not_compared_is_said_in_the_field_the_text_and_the_notes() -> None:
     output, _ = await run()
-    assert output.not_compared == tl.NOT_COMPARED
-    assert tl.NOT_COMPARED in output.text()
-    assert tl.NOT_COMPARED in output.own_notes()
-    assert tl.NOT_COMPARED.count(".") == 1  # one short sentence
+    # With no store (the setting off) it says that, in the field, the text and the notes.
+    assert output.not_compared == tl.NOT_COMPARED_OFF
+    assert tl.NOT_COMPARED_OFF in output.text()
+    assert tl.NOT_COMPARED_OFF in output.own_notes()
+    assert output.looks.state == "off"
 
 
 async def test_nothing_is_stored() -> None:

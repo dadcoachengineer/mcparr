@@ -401,6 +401,10 @@ async def timeline(
     return output
 
 
+def skipped(output: StackTimeline) -> dict[str, list[str]]:
+    return {s.why: s.instances for s in output.looks.skipped}
+
+
 def said(output: StackTimeline) -> str:
     """The text, which must hold every sentence of the notes too."""
     for note in output.own_notes():
@@ -510,8 +514,8 @@ async def test_nothing_changed_is_said_only_for_what_was_compared(db: Database) 
     text = said(output)
     assert "Compared 1 app with their snapshots: no version, warning or answering differs." in text
     # the other six instances have no look at all: they are named, not called unchanged
-    assert output.looks.skipped["no_earlier_look"]
-    assert "sonarr tv" not in " ".join(output.looks.skipped["no_earlier_look"])
+    assert skipped(output)["no_earlier_look"]
+    assert "sonarr tv" not in " ".join(skipped(output)["no_earlier_look"])
     assert "Not compared, no look at or before the start of the window" in text
 
 
@@ -547,7 +551,7 @@ async def test_an_earlier_look_more_than_twice_the_window_old_is_not_used(db: Da
     seeded(db, row(at=SINCE - 12 * HOUR - 1, version="4.0.8"), row(at=LATE, version="4.0.9"))
     output = await timeline(db)
     assert output.app_changes == []
-    assert output.looks.skipped["earlier_too_old"] == ["sonarr tv"]
+    assert skipped(output)["earlier_too_old"] == ["sonarr tv"]
     assert "twice the window" in said(output)
 
 
@@ -559,7 +563,7 @@ async def test_an_earlier_look_just_inside_twice_the_window_is_used(db: Database
 async def test_with_no_look_after_the_early_one_nothing_is_compared(db: Database) -> None:
     seeded(db, row(at=EARLY))
     output = await timeline(db)
-    assert output.looks.skipped["no_later_look"] == ["sonarr tv"]
+    assert skipped(output)["no_later_look"] == ["sonarr tv"]
     assert output.looks.compared == 0
     assert "no look after that one" in said(output)
 
@@ -575,7 +579,7 @@ async def test_an_address_that_changed_is_not_compared(db: Database) -> None:
         )
     output = await timeline(db)
     assert output.app_changes == []
-    assert output.looks.skipped["address_changed"] == ["sonarr tv"]
+    assert skipped(output)["address_changed"] == ["sonarr tv"]
 
 
 async def test_an_address_change_through_the_store_leaves_no_old_look_to_compare(
@@ -588,7 +592,7 @@ async def test_an_address_change_through_the_store_leaves_no_old_look_to_compare
         await store2.take([look(version="9.9.9", address="http://192.0.2.99:8989")])
     output = await timeline(db)
     assert output.app_changes == []
-    assert "sonarr tv" in output.looks.skipped["no_earlier_look"]
+    assert "sonarr tv" in skipped(output)["no_earlier_look"]
 
 
 async def test_narrowing_to_one_app_compares_only_it(db: Database) -> None:
