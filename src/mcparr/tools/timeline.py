@@ -257,6 +257,12 @@ class Member(ToolItem):
         description="For a restart: how long it was down, from the end of its last run to its "
         "start, where the container's own detail gives both"
     )
+    created: str | None = Field(
+        default=None,
+        description="When the container was created, UTC, where that was inside the window and "
+        "it then ended, restarted or was restarted by Docker: such a container is one event, "
+        "not also a creation",
+    )
 
 
 class Group(ToolItem):
@@ -279,8 +285,14 @@ class Group(ToolItem):
         "from the container"
     )
     began_before: bool = Field(
-        description="True if an event of this kind from before `since` was seen, so the run may "
-        "have begun earlier than `first`"
+        description="True if the run may have begun earlier than `first`: see "
+        "`began_before_because`"
+    )
+    began_before_because: Literal["seen_before", "older_not_read", "restart_count"] | None = Field(
+        default=None,
+        description="Why: seen_before (one of this kind and reason was seen in the hour before "
+        "`since`), older_not_read (the app's older entries were not read, so an earlier one may "
+        "exist), or restart_count (Docker's count of restarts covers all its restarts)",
     )
     members: list[Member] = Field(description="Docker's containers, newest first, at most ten")
     members_not_shown: int
@@ -489,8 +501,10 @@ class StackTimeline(ToolOutput):
         blind = sum(s.not_inspected for s in whole.sources.values())
         if blind:
             said.append(
-                f"{counted(blind, 'container')} listed as restarted had no restart count read: "
-                "one that Docker keeps restarting can't be told from a restart by hand there."
+                f"{counted(blind, 'container')} listed as restarted had no restart count read "
+                f"(only the {MAX_INSPECTED} most telling containers of a Docker instance are "
+                f"inspected, in {INSPECT_SECONDS:g} seconds, and a detail may fail): one that "
+                "Docker keeps restarting can't be told from a restart by hand there."
             )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
@@ -674,7 +688,13 @@ def _group_lines(group: Group, since: str) -> str:
     if group.approximate:
         when = f"about {when}"
     tool = group.see.split(" ")[0]
-    early = f", may have begun before {_short(since)}" if group.began_before else ""
+    early = ""
+    if group.began_before:
+        early = f", may have begun before {_short(since)}" + {
+            "seen_before": " (the same was seen in the hour before)",
+            "older_not_read": " (older entries were not read)",
+            "restart_count": " (Docker's count covers all its restarts)",
+        }.get(group.began_before_because or "", "")
     if group.reason:
         what += f": {group.reason}"
     elif group.other_reasons:
@@ -688,8 +708,14 @@ def _group_lines(group: Group, since: str) -> str:
                 extra.append(f"exit {m.exit_code}")
             if m.meaning:
                 extra.append(m.meaning)
-            if group.what in ("container_restarted", "container_restarted_by_docker"):
-                extra.append("last restart")
+            if m.created:
+                extra.append(f"created {_short(m.created)[11:]}")
+            if group.what == "container_restarted_by_docker" and m.created and m.restarts:
+                extra.append(f"then restarted by Docker {counted(m.restarts, 'time')}")
+                if m.down_seconds:
+                    extra.append(f"last down {_span_words(m.down_seconds)}")
+            elif group.what in ("container_restarted", "container_restarted_by_docker"):
+                extra.append("last restart" if not m.created else "then restarted")
                 if m.down_seconds:
                     extra.append(f"was down {_span_words(m.down_seconds)}")
                 if m.restarts:
@@ -819,7 +845,9 @@ def _dated(
         found.after_now += 1
         return False
     if at < since:
-        if TIERS.get(what) == "trouble":
+        # Only the hour before the window is evidence that a run began earlier: an older failure
+        # of the same kind is another run, or the same one with a quiet hour in between.
+        if TIERS.get(what) == "trouble" and at >= since - LOOKBACK:
             found.before.add((what, _reason_key(reason)))
         return False
     return True
@@ -941,6 +969,9 @@ _PRIORITY: Final = {
     "container_restarted": 1,
     "container_finished": 2,
 }
+# A container is started within seconds of its creation: more than this between the two, past
+# the rounding of Docker's text, says it was started again.
+_CREATION_SLACK: Final = 120.0
 _UP: Final = re.compile(r"Up (?P<words>.+?)(?: \((?:Paused|healthy|unhealthy|health: starting)\))?")
 _AGO: Final = re.compile(
     r"(?P<head>Exited|Restarting) \((?P<code>-?[0-9]{1,5})\) (?P<words>.+) ago"
@@ -955,6 +986,8 @@ class _Seen:
     least: float
     most: float
     code: int | None = None
+    # When it was created, if that was inside the window.
+    created: datetime | None = None
 
 
 def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_Seen]:
@@ -965,10 +998,18 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
     for c in containers:
         text = unfenced(c.status)
         created = moment(c.created)
+        new = created if created is not None and created >= since else None
         if c.state == "running" and (up := _UP.fullmatch(text)):
             span = docker_span(up["words"])
-            if span and span[0] <= window and not (created is not None and created >= since):
-                found.append(_Seen(c.name, unfenced(c.name), "container_restarted", *span))
+            if span and span[0] <= window:
+                # One created inside the window is a candidate only where its own uptime is shorter
+                # than its age by more than any rounding: it was started again after it was made.
+                # What merely was created is not asked about.
+                if new is not None and span[1] + _CREATION_SLACK >= (now - new).total_seconds():
+                    continue
+                found.append(
+                    _Seen(c.name, unfenced(c.name), "container_restarted", *span, created=new)
+                )
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
@@ -983,7 +1024,7 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                         what = "container_stopped_on_request"
                     else:
                         what = "container_stopped"
-                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code))
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code, created=new))
     # The most telling first, since few get inspected: what ended badly, then what was restarted
     # (whether Docker did it), then the rest; the most recent first within each.
     found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
@@ -1022,12 +1063,18 @@ async def _docker(
                         meaning=None,
                         restarts=None,
                         down_seconds=None,
+                        created=None,
                     ),
                 )
             )
         label = c.name or "?"
         if c.health == "unhealthy" and c.state == "running":
-            found.unhealthy.append((0, 0.0, f"{label} (unhealthy)"))
+            born = (
+                f", created {_short(_iso(created))[11:]}"
+                if created is not None and created >= since
+                else ""
+            )
+            found.unhealthy.append((0, 0.0, f"{label} (unhealthy{born})"))
         elif c.state in ("exited", "dead") and (ago := _AGO.fullmatch(unfenced(c.status))):
             span = docker_span(ago["words"])
             code = int(ago["code"])
@@ -1063,6 +1110,7 @@ async def _docker(
         async with anyio.create_task_group() as group:
             for index, seen in inspected:
                 group.start_soon(inspect, index, seen)
+    merged: set[str | None] = set()
     for index, seen in enumerate(candidates):
         detail = exact.get(index)
         exact_at = None
@@ -1097,12 +1145,23 @@ async def _docker(
                 meaning=_meaning(detail.exit_code, detail.oom_killed) if ended else None,
                 restarts=detail.restart_count if seen.what == "container_restarted" else None,
                 down_seconds=_down(detail) if seen.what == "container_restarted" else None,
+                created=None if seen.created is None else _iso(seen.created),
             )
             if what == "container_restarted" and detail.restart_count is None:
                 found.not_inspected += 1
             found.events.append(
-                _Event("docker", instance, what, exact_at, member=member, early=restarted_by_docker)
+                _Event(
+                    "docker",
+                    instance,
+                    what,
+                    exact_at,
+                    member=member,
+                    # Its restarts all came after its creation, inside the window: it began here.
+                    early=restarted_by_docker and seen.created is None,
+                )
             )
+            if seen.created is not None and TIERS[what] == "trouble":
+                merged.add(seen.name)
             continue
         # No detail, or one with no time (Docker writes 0001-01-01 for one that never was): the
         # time of the text stands, marked about.
@@ -1117,13 +1176,23 @@ async def _docker(
             meaning=_meaning(seen.code, None) if seen.what in _ENDED else None,
             restarts=None,
             down_seconds=None,
+            created=None if seen.created is None else _iso(seen.created),
         )
         found.events.append(
             _Event("docker", instance, seen.what, at, approximate=True, member=member)
         )
+        if seen.created is not None and TIERS[seen.what] == "trouble":
+            merged.add(seen.name)
         if seen.what == "container_restarted":
             found.not_inspected += 1
         found.why = found.why or "times_approximate"
+    # A container created inside the window that then ended badly or was restarted by Docker is
+    # one event, with its creation said in it, not trouble and a creation beside it.
+    found.events = [
+        e
+        for e in found.events
+        if not (e.what == "container_created" and e.member and e.member.name in merged)
+    ]
     return found
 
 
@@ -1182,6 +1251,14 @@ def _group(
         tier = TIERS[what]
         codes = sorted({e.download for e in found if e.download})[:MAX_CODES]
         cut = partly.get((service, instance), False)
+        because: Literal["seen_before", "older_not_read", "restart_count"] | None = None
+        if tier == "trouble":
+            if service != "docker" and earlier:
+                because = "seen_before"
+            elif service != "docker" and cut:
+                because = "older_not_read"
+            elif any(e.early for e in found):
+                because = "restart_count"
         return Group(
             tier=tier,
             what=what,  # type: ignore[arg-type]
@@ -1193,8 +1270,8 @@ def _group(
             last=_iso(times[-1]) if times else None,
             approximate=any(e.approximate for e in found),
             # Older events not read (a page limit) leave ``first`` no more than the oldest read.
-            began_before=tier == "trouble"
-            and ((service != "docker" and (earlier or cut)) or any(e.early for e in found)),
+            began_before=because is not None,
+            began_before_because=because,
             members=members[:MAX_MEMBERS],
             members_not_shown=max(len(members) - MAX_MEMBERS, 0),
             reason=reason if other == 0 else None,

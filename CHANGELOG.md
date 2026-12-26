@@ -9,6 +9,12 @@ heading to the next, as the notes of that version's GitHub Release.
   are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`
   stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
+- `stack_timeline`: a container created inside the window and then restarted by Docker (or ended
+  badly) is one piece of trouble that says both ("created 01:02Z, then restarted by Docker 21
+  times"), not only a creation. What ended badly or restarts is inspected before what was only
+  created. A group says why it "may have begun before": the same seen in the hour before, older
+  entries not read, or Docker's restart count (`began_before_because`); a failure from more than
+  an hour before the window no longer marks it.
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

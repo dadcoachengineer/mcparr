@@ -180,6 +180,7 @@ stack_health.not_shown_with_problem
 stack_health.only
 stack_health.reported
 stack_timeline.app_changes
+stack_timeline.began_before_because
 stack_timeline.detail
 stack_timeline.downloads
 stack_timeline.members
