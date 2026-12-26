@@ -246,7 +246,7 @@ async def test_a_name_is_masked_by_the_rules_of_the_moment_it_is_reported(db: Da
 async def test_what_is_still_there_is_not_removed(db: Database, before: Any, after: Any) -> None:
     output = await two_looks(db, before, after)
     assert output.removed_containers == []
-    assert "No removal of a container of docker host" in output.text()
+    assert "No removal to report of a container of docker host" in output.text()
 
 
 async def test_renamed_and_made_anew_cannot_be_told_and_is_said(db: Database) -> None:
@@ -622,17 +622,25 @@ def test_the_service_drops_names_when_snapshots_or_the_docker_go(tmp_path: Path)
             create_credentials=True,
         )
 
+    def started(server: str, instances: str) -> McpService:
+        return McpService(
+            runtime=configured(server, instances),
+            kinds=KINDS,
+            db=Database(tmp_path / "mcparr.db"),
+            health=Health(),
+        )
+
     docker = f"[{{kind: docker, name: host, url: '{URL}'}}]"
-    service = McpService(
-        runtime=configured("{}", docker),
-        kinds=KINDS,
-        db=Database(tmp_path / "mcparr.db"),
-        health=Health(),
-    )
+    switched_off = f"[{{kind: docker, name: host, url: '{URL}', enabled: false}}]"
+    started("{keep_snapshots: false}", docker)  # said from the start, before any reload
+    seen_names.remember("host", [GONE])
+    assert seen_names.names("host") == ()
+    service = started("{}", docker)
     for server, instances, held in [
         ("{}", docker, True),
         ("{keep_snapshots: false}", docker, False),
         ("{}", "[]", False),
+        ("{}", switched_off, False),
     ]:
         service.use(configured("{}", docker))
         seen_names.remember("host", [GONE])
@@ -640,3 +648,27 @@ def test_the_service_drops_names_when_snapshots_or_the_docker_go(tmp_path: Path)
         assert seen_names.names("host") == ((GONE,) if held else ()), (server, instances)
         seen_names.remember("host", [GONE])  # a listing that ends after the change
         assert bool(seen_names.names("host")) == held
+
+
+async def test_an_earlier_list_that_was_empty_is_compared(db: Database) -> None:
+    output = await two_looks(db, [], BOTH)
+    assert output.removed_containers == []
+    assert "No removal to report of a container of docker host" in output.text()
+
+
+async def test_a_list_not_read_says_nothing_of_being_there_again_where_nothing_is_gone(
+    db: Database,
+) -> None:
+    await call(db, BOTH, at=T0)
+    await call(db, BOTH, at=LATER, tool="stack_health")
+    output, _ = await call(db, 500, at=LATER + HOUR)
+    assert output.removed_containers == []
+    assert not running_note(output)
+
+
+async def test_one_there_again_is_not_said_to_have_been_in_both_looks(db: Database) -> None:
+    await call(db, BOTH, at=T0)
+    await call(db, [box(KEPT)], at=LATER, tool="stack_health")
+    output, _ = await call(db, [box(KEPT), box(GONE, "made anew")], at=LATER + HOUR)
+    assert "No removal to report of a container of docker host" in output.text()
+    assert "No removal of" not in output.text()

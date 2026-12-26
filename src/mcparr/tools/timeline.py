@@ -916,8 +916,8 @@ def _removal_notes(whole: StackTimeline) -> list[str]:
             said.append(f"Removed containers of docker {found.instance} can't be told: {words}.")
         elif not found.count:
             said.append(
-                f"No removal of a container of docker {found.instance} between the looks at "
-                f"{_short(found.earlier)} and {_short(found.later)}."
+                f"No removal to report of a container of docker {found.instance} between the "
+                f"looks at {_short(found.earlier)} and {_short(found.later)}."
             )
     for found in whole._removals:
         if found.unchecked:

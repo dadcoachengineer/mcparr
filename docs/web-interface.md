@@ -588,7 +588,8 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   such lists and says which containers were removed "between" the two snapshots' times. A container
   made anew under its name (also while Compose is replacing it) is not removed, and a renamed one
   keeps its id; one renamed and also made anew between the two can't be told from a removed one,
-  and the answer says so. Nothing is said where no container of the earlier list is in the later
+  and the answer says so. A container that takes the name of a removed one hides that removal.
+  Nothing is said where no container of the earlier list is in the later
   one (it may be another Docker behind the address, or all were made anew), where the address or
   the secret changed, or where `docker_containers` is switched off. A container made and removed
   between two snapshots is not seen, nor is one removed since the latest. A proxy that starts to
