@@ -86,6 +86,9 @@ def version_of(version: str | None) -> str | None:
     if version is None:
         return None
     text = version.strip()
+    # A plain "v" before the digits is no part of the version: v2.19.2 and 2.19.2 are one.
+    if text[:1] in ("v", "V") and text[1:2].isdigit():
+        text = text[1:]
     if _PLAIN.fullmatch(text) is not None:
         return text
     return "h:" + code(text)

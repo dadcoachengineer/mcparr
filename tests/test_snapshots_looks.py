@@ -250,7 +250,10 @@ async def test_a_first_call_ever_takes_a_look_of_each_app_and_says_how_many(db: 
     assert asked(context, "/api/v3/health") == ["tv", "tv4k"]
     assert asked(context, "/api/v3/rootfolder") == ["tv", "tv4k"]
     text = said(output)
-    assert "Took 2 looks at the apps just now" in text
+    assert output.looks.first_looks == 2
+    assert "First look at 2 apps: nothing is compared for them yet" in text
+    assert "from the next look on" in text
+    assert "Took 2 looks" not in text
     # a first look is nothing to compare with: no app is called unchanged
     assert output.looks.compared == 0
     assert "no version, warning or answering differs" not in text

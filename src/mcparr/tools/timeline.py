@@ -11,7 +11,7 @@ What it reads, each through the kind's own reader and its own R1 rules, one requ
 
 - Docker: the list of containers (one request) and, for the few whose "Up 3 hours" or "Exited ...
   ago" says they started or stopped inside the window, the container's own detail (at most
-  :data:`MAX_INSPECTED`, four at once), which gives the exact times. A container whose detail was
+  :data:`MAX_INSPECTED`, eight at once), which gives the exact times. A container whose detail was
   not read keeps the approximate time of Docker's text, marked as such. Docker's wording is
   ``units.HumanDuration`` of go-units (``duration.go``) and ``State.String`` of moby
   (``daemon/container/state.go``), read 2026-12-25.
@@ -65,8 +65,11 @@ _log = logging.getLogger("mcparr.tools.timeline")
 # One source may take this long, and Docker's detail requests the last part of it.
 SOURCE_SECONDS: Final = 6.0
 INSPECT_SECONDS: Final = 3.0
-INSPECT_AT_ONCE: Final = 4
-MAX_INSPECTED: Final = 10
+# A host after a reboot or a round of updates restarts most of its containers at once, and a
+# loop among them can only be told from a restart by its own detail, so nearly all are read. The
+# numbers are measured (see docs/services.md): 100 details, 8 at a time, in 3 seconds in all.
+INSPECT_AT_ONCE: Final = 8
+MAX_INSPECTED: Final = 100
 # A history is read at most this many pages of this many events, then said to hold at least that.
 PAGE: Final = 100
 MAX_PAGES: Final = 2
@@ -419,6 +422,11 @@ class Looks(ToolItem):
         description="How many changes of each kind the comparison found, by `what` of "
         "app_changes: also those that app_changes leaves out",
     )
+    first_looks: int = Field(
+        default=0,
+        description="Of `taken`, the apps that had no look at all before this call's: their "
+        "first. Nothing is compared for them yet; a comparison is possible from the next look",
+    )
     not_taken: list[str] = Field(
         default_factory=list,
         description="Apps due for a look that did not answer within the call's 4 seconds (not a "
@@ -484,6 +492,16 @@ class StackTimeline(ToolOutput):
         numbers and the names of its own instances, never a value from an app."""
         whole = self.whole()
         said: list[str] = []
+        # First, since a container Docker keeps restarting may be among them.
+        blind = sum(s.not_inspected for s in whole.sources.values())
+        if blind:
+            said.append(
+                f"{counted(blind, 'container')} listed as restarted had no restart count read "
+                f"(the details of at most {MAX_INSPECTED} containers are read, in "
+                f"{INSPECT_SECONDS:g} seconds in all, and one may fail): one that Docker keeps "
+                "restarting can't be told from a restart by hand there. Ask again, or look at "
+                "docker_containers."
+            )
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
         if not whole.groups and not skipped:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
@@ -515,14 +533,6 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
-        blind = sum(s.not_inspected for s in whole.sources.values())
-        if blind:
-            said.append(
-                f"{counted(blind, 'container')} listed as restarted had no restart count read "
-                f"(only the {MAX_INSPECTED} most telling containers of a Docker instance are "
-                f"inspected, in {INSPECT_SECONDS:g} seconds, and a detail may fail): one that "
-                "Docker keeps restarting can't be told from a restart by hand there."
-            )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -574,10 +584,15 @@ class StackTimeline(ToolOutput):
                 f"Free space compared for {counted(looks.space_compared, 'app')}: none fell by "
                 "50 GB and a tenth."
             )
-        if looks.taken:
+        if looks.taken and looks.first_looks:
             said.append(
-                f"Took {counted(looks.taken, 'look')} at the apps just now, as their last look "
-                "was 6 hours old or more."
+                f"First look at {counted(looks.first_looks, 'app')}: nothing is compared for "
+                "them yet, and a comparison is possible from the next look on."
+            )
+        if looks.taken > looks.first_looks:
+            said.append(
+                f"Took {counted(looks.taken - looks.first_looks, 'look')} at the apps just now, "
+                "as their last look was 6 hours old or more."
             )
         if looks.not_taken:
             said.append(
@@ -1485,6 +1500,14 @@ async def _compare(
         warnings_compared=result.warnings_compared,
         down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
         taken=taken[0],
+        first_looks=min(
+            sum(
+                1
+                for earlier, latest in found.values()
+                if earlier is None and latest is not None and latest.taken >= now.timestamp() - 60
+            ),
+            taken[0],
+        ),
         changes=dict(Counter(c.what for c in changes)),
         not_taken=[f"{name}" for name in taken[1]],
         skipped=[

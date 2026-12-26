@@ -312,6 +312,19 @@ else keeps working. Test in the interface gives up on a path after 15 seconds.
 A stuck read only ends when the mount answers, and MCParr waits for it when it exits. If you mount
 over NFS, mount it `soft`, with a `timeo` and `retrans` you can wait out (#72, #186, #190).
 
+## What `stack_timeline` asks of Docker (#612)
+
+After a reboot or a round of updates most containers have just restarted, and a container that
+Docker keeps restarting looks the same in the list. Only the container's own detail
+(`GET /containers/{name}/json`, the same read-only request `docker_container` makes) tells a loop
+from a restart, so `stack_timeline` reads the detail of every container that the list says started
+or ended inside the window, up to 100, eight at a time, in 3 seconds in all. Measured on fakes with
+60 and 100 such containers: at 5 ms a detail the 60 took 0.10 s and the 100 0.16 s; at 50 ms,
+0.47 s and 0.75 s (four at once was 0.83 s and 1.38 s). A Docker socket proxy therefore sees one
+list request and up to 100 small detail requests in a call, all `GET`. No limit of MCParr's counts
+them: the rule for the requests names the route, not how many. What is not read when the time is
+up, or past the 100, is the first note of the answer, since a loop may be among it.
+
 ## A user name for a service account
 
 MCParr removes every credential value it holds from what it returns and logs, a user name

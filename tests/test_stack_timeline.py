@@ -539,7 +539,10 @@ async def test_a_container_whose_own_time_is_before_the_window_is_not_reported()
     assert ("docker", "host", "container_restarted") not in by(output)
 
 
-async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text() -> None:
+async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(14)
@@ -1061,7 +1064,10 @@ async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> Non
     assert line.count(" more") == 1  # one number, not two
 
 
-async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash() -> None:
+async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(12)
@@ -1079,7 +1085,10 @@ async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_
     assert "had no restart count read" not in quiet.text()
 
 
-async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts() -> None:
+async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"hand{n}", "exited", Created=1_760_000_000, Status="Exited (143) 1 hours ago")
         for n in range(6)

@@ -216,6 +216,31 @@ def test_a_plain_version_is_kept_as_it_is() -> None:
         assert snapshots.version_of(None) is None
 
 
+def test_a_leading_v_is_no_part_of_a_version() -> None:
+    with wired():
+        assert snapshots.version_of("v2.19.2") == "2.19.2"
+        assert snapshots.version_of("V1.0") == "1.0"
+        assert snapshots.version_of("v2.19.2") == snapshots.version_of("2.19.2")
+        # only a "v" before digits: another word is still a keyed code
+        assert str(snapshots.version_of("version 2")).startswith("h:")
+        assert str(snapshots.version_of("v")).startswith("h:")
+
+
+async def test_v2_19_2_to_2_19_2_is_no_change_and_v2_19_2_to_v2_19_3_names_both(
+    db: Database,
+) -> None:
+    with wired():
+        same = (snapshots.version_of("v2.19.2"), snapshots.version_of("2.19.2"))
+        new = (snapshots.version_of("v2.19.2"), snapshots.version_of("v2.19.3"))
+    seeded(db, row(at=EARLY, version=same[0]), row(at=LATE, version=same[1]))
+    assert (await timeline(db)).app_changes == []
+    other = db.path.parent / "other.db"
+    changed = Database(other)
+    seeded(changed, row(at=EARLY, version=new[0]), row(at=LATE, version=new[1]))
+    [change] = (await timeline(changed)).app_changes
+    assert (change.before, change.after) == ("2.19.2", "2.19.3")
+
+
 def test_a_code_is_keyed_by_the_installations_secret() -> None:
     with wired(TEST_SECRET):
         mine = snapshots.code("Indexers unavailable")
