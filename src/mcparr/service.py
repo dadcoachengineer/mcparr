@@ -389,7 +389,9 @@ def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, f
         # stack_health: every kind's probe and, for an app with a list of its own warnings, the
         # request that reads it (#450); nothing else.
         return {
-            name: frozenset(kind.probe_requests) | frozenset(kind.warning_requests)
+            name: frozenset(kind.probe_requests)
+            | frozenset(kind.warning_requests)
+            | frozenset(kind.place_requests)
             for name, kind in kinds.items()
         }
     if spec.service == "stack":

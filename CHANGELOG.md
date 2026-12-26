@@ -18,15 +18,21 @@ that Docker keeps restarting is trouble, not a change.
 
 MCParr now keeps small snapshots of the apps, on by default, so `stack_timeline` can say that a
 version changed or went back, that warnings are new or gone, or that an app stopped answering. A
-call of `stack_health` takes one of each app it probes, at most once in 6 hours for each, from the
-probe and the app's own warnings list it already sends: no extra request. A snapshot holds the time,
-whether the app answered, its version (a keyed code if it does not look like a version), how many
-warnings and errors it reported, and one keyed code for each warning. No title, name, path or
-message, and no free disk space or other number of an app. Snapshots stay 30 days, go when an
+call of `stack_health` or `stack_timeline` takes one of each app it probes, at most once in 6 hours
+for each, from the probe and the app's own warnings list `stack_health` already sends, and for
+Sonarr, Radarr and Lidarr one more request, their root folders. `stack_timeline` probes an app
+itself only when its last snapshot is 6 hours old or more, beside its other reads and in a time
+limit of its own, and says how many looks it took; with a younger snapshot, or with the setting
+off, it asks the apps for nothing more. A snapshot holds the time, whether the app answered, its
+version (a keyed code if it does not look like a version), how many warnings and errors it
+reported, one keyed code for each warning and, for those three, a keyed code of each root folder
+and its free bytes. No title, name, path or message. `stack_timeline` says "free space down by 1.2
+TB (to 3.4 TB)" where a place lost at least 50 GB and a tenth of its room; apps on one disk are one
+line. Snapshots stay 30 days, go when an
 instance is removed or renamed, and the ones of an instance whose address changes go too, since it
 may be another server. The setting is `server.keep_snapshots` (Settings, General): turning it off
 deletes every snapshot when you save. `stack_timeline` compares the nearest snapshot at or before the
-start of the window with the latest, says both times, and names the apps it could not compare and
+start of the window with the latest (the look it has just taken, where it took one), says both times, and names the apps it could not compare and
 why. It says nothing is different only for the apps it compared.
 
 More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:

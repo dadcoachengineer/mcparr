@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS app_snapshot (
     errors INTEGER,
     codes TEXT NOT NULL,
     address TEXT NOT NULL,
+    space TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (kind, instance, taken)
 );
 CREATE TABLE IF NOT EXISTS masking_changes (
@@ -335,6 +336,9 @@ class SnapshotRow:
     errors: int | None
     codes: tuple[str, ...]
     address: str
+    # One ``code:free_bytes`` for each place the app keeps media: a keyed code of the path, and
+    # the free bytes there. Never the path.
+    space: tuple[str, ...] = ()
 
 
 # How a look is kept (#537): not twice within this long, and not longer than this.
@@ -901,7 +905,7 @@ class Database:
                     continue
                 conn.execute(
                     "INSERT INTO app_snapshot (kind, instance, taken, answered, version, warnings,"
-                    " errors, codes, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " errors, codes, address, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         row.kind,
                         row.instance,
@@ -912,6 +916,7 @@ class Database:
                         row.errors,
                         " ".join(row.codes),
                         row.address,
+                        " ".join(row.space),
                     ),
                 )
                 kept += 1
@@ -926,18 +931,33 @@ class Database:
             for kind, instance in instances:
                 earlier = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
-                    " codes, address FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
                     " AND taken <= ? ORDER BY taken DESC LIMIT 1",
                     (kind, instance, at),
                 ).fetchone()
                 latest = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
-                    " codes, address FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
                     " ORDER BY taken DESC LIMIT 1",
                     (kind, instance),
                 ).fetchone()
                 found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
         return found
+
+    def snapshot_due(
+        self, instances: Collection[tuple[str, str]], now: float
+    ) -> set[tuple[str, str]]:
+        """The (kind, instance) pairs with no look in the last six hours."""
+        due: set[tuple[str, str]] = set()
+        with self._connect() as conn:
+            for kind, instance in instances:
+                (last,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?",
+                    (kind, instance),
+                ).fetchone()
+                if last is None or now - last >= SNAPSHOT_GAP_SECONDS:
+                    due.add((kind, instance))
+        return due
 
     def snapshot_clear(self) -> None:
         """Delete every look."""
@@ -1046,7 +1066,7 @@ class Database:
 def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
     if row is None:
         return None
-    kind, instance, taken, answered, version, warnings, errors, codes, address = row
+    kind, instance, taken, answered, version, warnings, errors, codes, address, space = row
     return SnapshotRow(
         kind=str(kind),
         instance=str(instance),
@@ -1057,6 +1077,7 @@ def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
         errors=None if errors is None else int(errors),  # type: ignore[call-overload]
         codes=tuple(str(codes).split()),
         address=str(address),
+        space=tuple(str(space).split()),
     )
 
 

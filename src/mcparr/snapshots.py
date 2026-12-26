@@ -33,6 +33,7 @@ import anyio
 
 from mcparr import download_code
 from mcparr.db import SNAPSHOT_GAP_SECONDS, Database, DatabaseError, SnapshotRow
+from mcparr.kinds.base import Place
 
 _log = logging.getLogger("mcparr.snapshots")
 
@@ -42,6 +43,15 @@ _KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar("snapshot_ke
 MAX_CODES: Final = 50
 # Digits and dots with at most a short suffix: 4.0.8.1234, 2.3.1-beta1, 1.40.0+build5.
 _PLAIN: Final = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,4}(?:[-+][0-9A-Za-z.]{1,12})?")
+# Free space is worth a line when it fell by at least this much AND by this share of what the place
+# had at the earlier look. A media stack moves tens of gigabytes a day in ordinary downloads, so a
+# smaller fall is noise on a big disk; and 50 GB is 5% of a 1 TB disk's room, so a share alone would
+# call a small disk's every download a trend. Both must hold.
+SPACE_MIN_BYTES: Final = 50_000_000_000
+SPACE_MIN_SHARE: Final = 0.10
+MAX_PLACES: Final = 20
+# Two apps on one disk give one line: the figures at both looks agree within this share.
+SAME_DISK: Final = 0.005
 # A look older than this many windows before ``since`` is not compared with.
 OLD_WINDOWS: Final = 2
 
@@ -98,6 +108,7 @@ class Look:
     warnings: int | None
     errors: int | None
     texts: Sequence[str]
+    places: Sequence[Place] = ()
 
 
 def row(look: Look, now: float) -> SnapshotRow:
@@ -113,15 +124,17 @@ def row(look: Look, now: float) -> SnapshotRow:
         errors=look.errors,
         codes=codes,
         address=code(look.address or ""),
+        space=tuple(f"{code(place.path)}:{place.free}" for place in look.places[:MAX_PLACES]),
     )
 
 
 class Snapshots:
     """The looks, in MCParr's database."""
 
-    def __init__(self, db: Database, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, db: Database, clock: Callable[[], float] | None = None) -> None:
         self._db = db
-        self._clock = clock
+        # Read at each call, so a test that sets the world's clock for a module sets it here too.
+        self._clock = clock if clock is not None else lambda: time.time()
 
     async def take(self, looks: Sequence[Look], *, now: float | None = None) -> int:
         """Keep a look of each instance not looked at within six hours; never raises. Returns how
@@ -135,6 +148,17 @@ class Snapshots:
         except (DatabaseError, RuntimeError, ValueError, OSError):
             _log.warning("snapshots were not taken", exc_info=True)
             return 0
+
+    async def due(self, instances: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+        """The instances with no look in the last six hours; none if the database cannot be read
+        (then nothing is asked of an app for a look that could not be kept)."""
+        try:
+            return await anyio.to_thread.run_sync(
+                lambda: self._db.snapshot_due(instances, self._clock())
+            )
+        except DatabaseError:
+            _log.warning("snapshots were not read", exc_info=True)
+            return set()
 
     async def looks(
         self, instances: Collection[tuple[str, str]], at: float
@@ -173,8 +197,23 @@ class Change:
 
 
 @dataclass(frozen=True)
+class SpaceChange:
+    """Free space that fell at a place: ``apps`` are the (kind, instance) that report it, more than
+    one where their figures say they share a disk."""
+
+    apps: tuple[tuple[str, str], ...]
+    before: int
+    after: int
+    earlier: float
+    later: float
+
+
+@dataclass(frozen=True)
 class Comparison:
     changes: list[Change]
+    space: list[SpaceChange]
+    # Instances whose free space was compared (both looks had a place in common).
+    space_compared: list[tuple[str, str]]
     # Instances compared (whatever they showed), and those that were not, by why.
     compared: list[tuple[str, str]]
     skipped: dict[Skipped, list[tuple[str, str]]]
@@ -193,6 +232,8 @@ def compare(
     ``since``, no later look than the earlier one, or another address then, is not compared and
     says so."""
     changes: list[Change] = []
+    drops: list[SpaceChange] = []
+    space_compared: list[tuple[str, str]] = []
     compared: list[tuple[str, str]] = []
     skipped: dict[Skipped, list[tuple[str, str]]] = {}
     earlier_at: dict[tuple[str, str], float] = {}
@@ -216,7 +257,56 @@ def compare(
         earlier_at[key] = earlier.taken
         later_at[key] = latest.taken
         changes.extend(_differences(key, earlier, latest))
-    return Comparison(changes, compared, skipped, earlier_at, later_at)
+        found, seen = _space(key, earlier, latest)
+        drops.extend(found)
+        if seen:
+            space_compared.append(key)
+    return Comparison(
+        changes, _one_line_a_disk(drops), space_compared, compared, skipped, earlier_at, later_at
+    )
+
+
+def _places(row: SnapshotRow) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for item in row.space:
+        place, _, free = item.rpartition(":")
+        if place and free.isdigit():
+            found[place] = int(free)
+    return found
+
+
+def _space(
+    key: tuple[str, str], earlier: SnapshotRow, latest: SnapshotRow
+) -> tuple[list[SpaceChange], bool]:
+    """The places where free space fell by enough, and whether any place was in both looks."""
+    if not (earlier.answered and latest.answered):
+        return [], False
+    before, after = _places(earlier), _places(latest)
+    common = before.keys() & after.keys()
+    found = [
+        SpaceChange((key,), before[p], after[p], earlier.taken, latest.taken)
+        for p in sorted(common)
+        if before[p] - after[p] >= SPACE_MIN_BYTES
+        and before[p] - after[p] >= SPACE_MIN_SHARE * before[p]
+    ]
+    return found, bool(common)
+
+
+def _one_line_a_disk(drops: list[SpaceChange]) -> list[SpaceChange]:
+    """Places whose figures agree at both looks are one disk: one line, naming each app."""
+    lines: list[SpaceChange] = []
+    for drop in sorted(drops, key=lambda d: (-(d.before - d.after), d.apps)):
+        for index, line in enumerate(lines):
+            room = SAME_DISK * max(line.before, drop.before)
+            if abs(line.before - drop.before) <= room and abs(line.after - drop.after) <= room:
+                apps = tuple(sorted({*line.apps, *drop.apps}))
+                lines[index] = SpaceChange(
+                    apps, line.before, line.after, min(line.earlier, drop.earlier), line.later
+                )
+                break
+        else:
+            lines.append(drop)
+    return lines
 
 
 def _differences(key: tuple[str, str], earlier: SnapshotRow, latest: SnapshotRow) -> list[Change]:
@@ -273,6 +363,7 @@ __all__ = [
     "Comparison",
     "Look",
     "Snapshots",
+    "SpaceChange",
     "code",
     "compare",
     "deriving",

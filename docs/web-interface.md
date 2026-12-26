@@ -514,16 +514,28 @@ is already set: that asks once more in place, with no password, since it disconn
   "what has changed since yesterday?" for versions, warnings and whether an app answered. See below.
   Turning it off and saving deletes every snapshot at once. The page says so before you save.
 
-**Snapshots of the apps (#537).** A call of `stack_health` keeps one small snapshot of each app it
-probes, at most once in 6 hours for each, in `mcparr.db`, table `app_snapshot`. It is made from the
-probe and the app's own warnings list, which that call sends anyway: no request is added, and
-`stack_timeline` takes none. What a snapshot holds:
+**Snapshots of the apps (#537).** A call of `stack_health` or `stack_timeline` keeps one small
+snapshot of each app it probes, at most once in 6 hours for each, in `mcparr.db`, table
+`app_snapshot`. It is made from the probe and the app's own warnings list, which `stack_health`
+sends anyway, and for Sonarr, Radarr and Lidarr from one more request, the root folders
+(`GET .../rootfolder`, which their storage tools read too). Those are sent only when a snapshot is
+due: an app with a snapshot younger than 6 hours is asked for nothing. `stack_timeline` takes a
+snapshot of an app whose last one is 6 hours old or more (or none), beside its other reads and in
+a time limit of its own (8 seconds), so a slow app costs the answer nothing; it compares with what
+it has just read. With the setting off it asks the apps for nothing for this. What a snapshot holds:
 
 - the time, and whether the app answered;
 - its version, as it is if it has the form of a version (digits and dots, with a short suffix), else
   a keyed code of it;
 - the number of warnings and of errors, where the list was read;
 - one keyed code for each warning (up to 50): a hash of its level, source and text;
+- for Sonarr, Radarr and Lidarr, for each root folder that answers (up to 20): a keyed code of its
+  path and the free bytes there, never the path. `stack_timeline` says "free space down by 1.2 TB
+  (to 3.4 TB)" where it fell by at least 50 GB and at least a tenth of what the place had. A media
+  stack's ordinary downloads move tens of gigabytes, so a smaller fall is noise on a big disk, and
+  50 GB alone would call every download on a small disk a trend, so both must hold. Apps whose
+  figures agree within half a percent at both looks are on one disk and make one line. The place
+  itself is not named: the line names the storage tool that shows it;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them.
@@ -532,9 +544,10 @@ A keyed code is an HMAC-SHA256 under a key derived from the installation's secre
 and download codes are made, with a label of its own). Reading the database file does not let anyone
 test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
 match, so every warning looks new once. No title, name, path or message of an app, and no free disk
-space, channel count or other number of an app, is kept, and a test reads the database file to check.
-At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with 25 apps and two
-warnings each, 3,000 rows added about 320 KB to the database file.
+space (but the root folders') or other number of an app, is kept, and a test reads the database
+file to check. At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with
+25 apps, each with two warnings and two root folders (the most it keeps), 3,000 rows added about
+490 KB to the database file.
 
 Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
 hourly prune, and turning the setting off in Settings deletes all of them when you save. If you

@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mcparr import download_code, left_out, reasons
 from mcparr.config import KindSchema
-from mcparr.kinds.base import AppWarning, Probe, clean_version
+from mcparr.kinds.base import AppWarning, Place, Probe, clean_version
 from mcparr.kinds.common import (
     NO_PLAY_DATA,
     InstanceInput,
@@ -118,6 +118,25 @@ async def read_warnings(client: ServiceClient) -> list[AppWarning]:
                 text if isinstance(text, str) else None,
             )
         )
+    return found
+
+
+async def read_places(client: ServiceClient) -> list[Place]:
+    """The app's root folders and the free space of each, for a snapshot (#537): the same two
+    requests as its storage tool, and no more. A folder the app says is not accessible, or that
+    gives no free space, is left out."""
+    folders = read_rows(await get_json(client, "rootfolder"), client.kind, client.instance, "path")
+    found: list[Place] = []
+    for entry in folders:
+        path, free = entry.get("path"), number(entry.get("freeSpace"))
+        if (
+            not isinstance(path, str)
+            or free is None
+            or free < 0
+            or entry.get("accessible") is False
+        ):
+            continue
+        found.append(Place(path, int(free)))
     return found
 
 

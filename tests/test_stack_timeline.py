@@ -409,13 +409,15 @@ async def test_nothing_is_stored() -> None:
 
 async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> None:
     spec = stack_timeline_tool(sources())
-    assert dict(spec.reads) == {
-        "docker": ("containers", "inspect"),
-        "sonarr": ("history",),
-        "radarr": ("history",),
-        "lidarr": ("history",),
-        "sabnzbd": ("history",),
-    }
+    reads = dict(spec.reads)
+    # The history and container reads, and for a look at any app only what stack_health sends.
+    for kind, names in tl.READS:
+        assert set(names) <= set(reads[kind])
+    for name, each in KINDS.items():
+        extra = {*each.probe_requests, *each.warning_requests, *each.place_requests}
+        own = {n for k, ns in tl.READS if k == name for n in ns}
+        assert set(reads.get(name, ())) == own | extra, name
+    assert reads["sonarr"] == ("history", "status", "health", "rootfolder")
     assert allowed_for(spec, KINDS) == {k: frozenset(n) for k, n in spec.reads}
     _, context = await run()
     sent = sorted((i, r.method, r.url.path) for i, r in context.read_from)

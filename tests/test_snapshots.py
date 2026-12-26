@@ -64,8 +64,9 @@ def row(
     errors: int | None = 0,
     codes: tuple[str, ...] = (),
     address: str = "a1",
+    space: tuple[str, ...] = (),
 ) -> SnapshotRow:
-    return SnapshotRow(kind, name, at, answered, version, warnings, errors, codes, address)
+    return SnapshotRow(kind, name, at, answered, version, warnings, errors, codes, address, space)
 
 
 @pytest.fixture
@@ -292,10 +293,17 @@ async def test_a_health_call_keeps_a_look_and_a_second_within_six_hours_does_not
     assert first.codes[0].startswith("sc-")
 
 
-async def test_a_health_call_makes_no_request_for_it(db: Database) -> None:
-    _, with_store = await health(db, now=T0)
+async def test_a_health_call_adds_only_the_root_folders_and_only_when_a_look_is_due(
+    db: Database,
+) -> None:
     _, without = await health(db, now=T0, keep=False)
-    assert sorted(with_store.paths) == sorted(without.paths)
+    _, first = await health(db, now=T0)
+    _, soon = await health(db, now=T0 + HOUR)
+    _, later = await health(db, now=T0 + 7 * HOUR)
+    assert sorted(first.paths) == sorted([*without.paths, "/api/v3/rootfolder"])
+    assert sorted(soon.paths) == sorted(without.paths)
+    assert sorted(later.paths) == sorted([*without.paths, "/api/v3/rootfolder"])
+    assert stored(db) == [T0, T0 + 7 * HOUR]
 
 
 async def test_the_answer_is_the_same_with_or_without_the_store(db: Database) -> None:
@@ -306,6 +314,9 @@ async def test_the_answer_is_the_same_with_or_without_the_store(db: Database) ->
 
 
 class Broken:
+    async def due(self, instances: Any) -> set[tuple[str, str]]:
+        return set()
+
     async def take(self, looks: Any) -> int:
         raise DatabaseError("database error: OperationalError SQLITE_BUSY")
 
@@ -575,7 +586,7 @@ async def test_an_address_that_changed_is_not_compared(db: Database) -> None:
 
     with sqlite3.connect(db.path) as conn:
         conn.execute(
-            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2')", (LATE,)
+            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2','')", (LATE,)
         )
     output = await timeline(db)
     assert output.app_changes == []
@@ -619,6 +630,9 @@ async def test_with_snapshots_off_it_says_so_and_compares_nothing(db: Database) 
 
 
 class Unreadable:
+    async def due(self, instances: Any) -> set[tuple[str, str]]:
+        return set()
+
     async def looks(self, instances: Any, at: float) -> None:
         return None
 
@@ -632,7 +646,7 @@ async def test_a_database_that_cannot_be_read_is_said(db: Database) -> None:
 
 async def test_what_is_still_not_compared_is_named_beside_the_comparison(db: Database) -> None:
     output = await timeline(db)
-    assert "free disk space" in output.not_compared
+    assert "free space" in output.not_compared
     assert output.not_compared in output.own_notes()
 
 
