@@ -1094,9 +1094,10 @@ class Logs(ToolOutput):
             )
         if self.lines_excluded is not None:
             held = "line that holds" if self.lines_excluded == 1 else "lines that hold"
+            looked = "line" if self.lines_looked_at == 1 else "lines"
             notes.append(
                 f"{self.lines_excluded} {held} the `exclude` text left out, of the "
-                f"{self.lines_looked_at} lines looked at"
+                f"{self.lines_looked_at} {looked} looked at"
             )
         if not self.count_reached and (
             self.blank_lines_left_out or self.since or self.lines_excluded is not None
