@@ -26,6 +26,17 @@ interface Props {
   advanced: boolean;
   // The address in the form is not the saved one: the names still come from the saved one.
   addressChanged: boolean;
+  // Told what the app's names are once they are read (null where they cannot be), so that another
+  // part of the form need not ask the app again.
+  onRead?: ((names: string[] | null) => void) | undefined;
+  // What the server refused in this option (#558): the sentence under the list, tied to it by id,
+  // and the list as what the focus goes to.
+  problem?: {
+    ref: (element: HTMLElement | null) => void;
+    message: string | null;
+    id: string;
+    alert: boolean;
+  };
 }
 
 type Names =
@@ -66,6 +77,8 @@ export function NameChoices({
   onChange,
   advanced,
   addressChanged,
+  problem,
+  onRead,
 }: Props): ReactNode {
   const [found, setFound] = useState<Names>(
     instance === null ? { state: "unreadable", why: "" } : { state: "loading" },
@@ -94,6 +107,7 @@ export function NameChoices({
       if (!current) {
         return;
       }
+      onRead?.(answer.names);
       setFound(
         answer.names === null
           ? { state: "unreadable", why: answer.error ?? "no answer" }
@@ -196,8 +210,25 @@ export function NameChoices({
   };
 
   return (
-    <fieldset className="name-choices" ref={root}>
+    <fieldset
+      className="name-choices"
+      ref={(element) => {
+        root.current = element;
+        problem?.ref(element);
+      }}
+      tabIndex={problem?.message != null ? -1 : undefined}
+      aria-describedby={problem?.message != null ? problem.id : undefined}
+    >
       <legend>{label}</legend>
+      {problem?.message != null && (
+        <p
+          className="field-error"
+          id={problem.id}
+          role={problem.alert ? "alert" : undefined}
+        >
+          {problem.message}
+        </p>
+      )}
       <p className="hint">{found.state === "ready" ? intro : introTyped}</p>
       {!readable && (
         <p className="field-error" role="alert">

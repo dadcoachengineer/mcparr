@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- An instance form that is refused marks each wrong field where it is, with its sentence under it,
+  and puts the focus on the first. A Docker instance has a "Check a log" box: it reads the last 500
+  lines of a container and shows only counts of what MCParr would hide, never a line or a value.
+
 - Lists and histories, `tautulli_history` among them, can be read to the end however long they
   are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`

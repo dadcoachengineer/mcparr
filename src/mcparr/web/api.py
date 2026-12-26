@@ -1302,6 +1302,7 @@ async def _check_log(request: Request, state: WebState) -> Response:
             "emails": found.counts.emails,
             "addresses": found.counts.addresses,
             "other_values": found.counts.other_values,
+            "already_hidden": found.already_hidden,
             "listed": found.listed,
         }
     )

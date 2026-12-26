@@ -205,6 +205,24 @@ The Instances page edits `config.yaml` and the credential file for you.
   be typed, one at a time. With **Show advanced** the JSON field stays, and follows the boxes.
   `config.yaml` keeps the same list. Another option that is a list of names can use the same part
   of the page: a kind names the request that lists them (`choices` on the kind).
+- **A wrong field is marked where it is** (#558). When Save or Test is refused, each field that is
+  wrong gets a red border and its sentence under it, and the focus goes to the first one in the
+  page's order (address, credential, options). A screen reader is told which field is invalid and
+  reads its sentence with it. Where one field is wrong its sentence is the alert; where several
+  are, a line says how many need a change. A mark goes when its field is changed. A problem that
+  belongs to no field stands at the top of the form. A credential that comes from an environment
+  variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
+  When the address is refused the form does not say where Test would send the credential. The
+  sentence of a credential field never holds what was typed in it.
+- **Check a log** (#480). In a saved Docker instance, a box under the container list reads the last
+  500 lines of one container's log, now, and counts what MCParr would hide: tracker links, links
+  with a login, email addresses, IP addresses, and other values (keys, tokens, passwords, cookies).
+  Any container works, ticked above or not, and the result says whether an assistant can read it.
+  Only counts reach the page: no line, no value and no piece of one is sent, saved or logged. Lines
+  that the app itself already hid with `[REDACTED` are counted apart. The check stops after 15
+  seconds, and then says how many of the lines it reached. The counts are a help, not a promise: a
+  value in a form MCParr doesn't know is not counted. The result is gone when the form closes. The
+  check takes a Test's place in the rate limit and saves nothing.
 - **Add instance** lists the apps MCParr reads, in groups (Arr apps, Downloads, Media, Books,
   System). Type to filter. An app is also found by the other names it covers (Overseerr and
   Jellyseerr for Seerr).

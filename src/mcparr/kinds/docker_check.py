@@ -16,9 +16,10 @@ What a marker tells (pinned by ``tests/test_docker_log_check.py``, which sends o
   it (a key in a query, a token, a cookie, a header, a long hexadecimal run, a password) is not
   in the marker, so it is not told apart: one count, named for what it is.
 
-A link that MCParr leaves as it is is not counted. Every marker found is the masker's: before a
-line is masked, the start of any text in it that reads like a marker (or like a numbered marker's
-first form) is changed to ``[REDACTE_D``, which hides nothing and says nothing, so the log cannot
+A link that MCParr leaves as it is is not counted. A text that already reads ``[REDACTED`` in the
+log is counted apart (``already_hidden``): the app hid something before MCParr saw it. Every marker
+found is the masker's: before a line is masked, the start of any text in it that reads like a
+marker (or like a numbered marker's first form) is changed to ``[REDACTE_D``, which hides nothing and says nothing, so the log cannot
 write a marker of its own, and no count is taken away from what the masker hid. The counts are a
 help, not a promise: a value in a form MCParr does not know is not counted.
 
@@ -100,6 +101,9 @@ class LogCheck:
     lines_checked: int
     lines_available: int
     counts: Counts
+    # Places in the checked lines where the log itself already says ``[REDACTED``: an app that hid
+    # a value before MCParr saw it. Not in ``counts``, which holds what MCParr's masker wrote.
+    already_hidden: int
     # The container is in the instance's ``log_containers`` now: an assistant can read its log.
     listed: bool
     # Why it stopped before the oldest line: "time" or "size", else None.
@@ -120,11 +124,11 @@ def count_markers(text: str) -> Counts:
 
 def _checked(
     raws: list[tuple[Stream | None, bytes, bool]], deadline: float
-) -> tuple[Counts, int, int, str | None]:
+) -> tuple[Counts, int, int, int, str | None]:
     """Mask the lines newest first and count their markers; stop at ``deadline`` or past
     :data:`CHECK_BYTES`. Runs in a worker thread, and ends by itself."""
     counts = Counts()
-    shown = checked = 0
+    shown = checked = hidden = 0
     spent = 0
     stopped: str | None = None
     for stream, raw, first in reversed(raws):
@@ -135,12 +139,13 @@ def _checked(
             stopped = "size"
             break
         spent += min(len(raw), MAX_LINE_BYTES)
+        hidden += raw.count(_LOOKALIKE)
         line = _line(stream, raw.replace(_LOOKALIKE, _INERT), first=first)
         checked += 1
         if not _blank(line):
             shown += 1
             counts += count_markers(as_read(line.text))
-    return counts, shown, checked, stopped
+    return counts, shown, checked, hidden, stopped
 
 
 async def check_log(
@@ -174,13 +179,16 @@ async def check_log(
     finally:
         await client.aclose()
     raws = await anyio.to_thread.run_sync(raw_lines, content, tty, CHECK_LINES)
-    counts, shown, checked, stopped = await anyio.to_thread.run_sync(_checked, raws, deadline)
+    counts, shown, checked, hidden, stopped = await anyio.to_thread.run_sync(
+        _checked, raws, deadline
+    )
     return LogCheck(
         lines_read=shown,
         lines_asked=CHECK_LINES,
         lines_checked=checked,
         lines_available=len(raws),
         counts=counts,
+        already_hidden=hidden,
         listed=listed,
         stopped=stopped,
     )

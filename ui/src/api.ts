@@ -1,12 +1,23 @@
 // The interface's client for MCParr's /api/v1. Every path is relative to the page, so the
 // interface works under any URL base. The CSRF token lives in memory only.
 
+// A field of the instance form that a refusal is about: the field is ``name``, ``friendly_name``,
+// ``url``, ``credential`` or ``options``, and the key a credential part or an option, where the
+// server knows it (#558).
+export interface FieldProblem {
+  readonly field: string;
+  readonly key: string | null;
+  readonly message: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter: number | null;
   // The form field a refusal is about, and a value the server offers in its place (#463).
   readonly field: string | null;
   readonly suggestion: string | null;
+  // Every field the refusal is about, each with its sentence; empty for one that is about none.
+  readonly problems: FieldProblem[] = [];
 
   constructor(
     status: number,
@@ -146,13 +157,29 @@ async function request<T>(
     const body = (data ?? {}) as Record<string, unknown>;
     const named = (key: string): string | null =>
       typeof body[key] === "string" ? body[key] : null;
-    throw new ApiError(
+    const refusal = new ApiError(
       response.status,
       message,
       Number.isFinite(retry) && retry > 0 ? retry : null,
       named("field"),
       named("suggestion"),
     );
+    if (Array.isArray(body["problems"])) {
+      for (const item of body["problems"] as unknown[]) {
+        const found = (item ?? {}) as Record<string, unknown>;
+        if (
+          typeof found["field"] === "string" &&
+          typeof found["message"] === "string"
+        ) {
+          refusal.problems.push({
+            field: found["field"],
+            key: typeof found["key"] === "string" ? found["key"] : null,
+            message: found["message"],
+          });
+        }
+      }
+    }
+    throw refusal;
   }
   if (method !== "GET" && notice) {
     // Kept until an answer says ``applied: true``: a Test, a read or a move to another page does
@@ -474,6 +501,38 @@ export interface ChoiceItem {
   // Runs an app MCParr knows (the server decides), and is not running.
   media: boolean;
   stopped: boolean;
+}
+
+// What a check of one container's log found: counts, and nothing from the log (#480).
+export interface LogCheckResult {
+  lines_read: number;
+  lines_asked: number;
+  lines_checked: number;
+  lines_available: number;
+  // Why the check stopped before the oldest line: its time or its budget; null if it did not.
+  stopped: "time" | "size" | null;
+  tracker_links: number;
+  links_with_login: number;
+  emails: number;
+  addresses: number;
+  other_values: number;
+  // Places where the log itself already says [REDACTED]: not in the counts.
+  already_hidden: number;
+  // The container is ticked in the instance now: an assistant can read its log.
+  listed: boolean;
+}
+
+export function checkLog(
+  name: string,
+  container: string,
+): Promise<LogCheckResult> {
+  return request<LogCheckResult>(
+    "POST",
+    `instances/${encodeURIComponent(name)}/log-check`,
+    {
+      container,
+    },
+  );
 }
 
 export interface Choices {

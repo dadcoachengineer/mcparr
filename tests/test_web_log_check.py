@@ -53,6 +53,7 @@ COUNTS = {
     "emails": 1,
     "addresses": 1,
     "other_values": 1,
+    "already_hidden": 0,
 }
 
 

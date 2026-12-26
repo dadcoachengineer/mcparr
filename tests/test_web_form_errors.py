@@ -238,3 +238,45 @@ async def test_two_wrong_options_are_both_marked_and_only_a_known_one_has_a_key(
 async def test_a_name_that_is_not_the_apps_is_never_a_key(site: Site) -> None:
     body = await _refused(site, arr(options={"bogus_option": 1}))
     assert _problems(body) == [("options", None, "This app has no option called 'bogus_option'.")]
+
+
+def test_a_key_is_given_by_the_schema_when_it_is_known_and_by_the_look_of_the_name_when_not() -> (
+    None
+):
+    from fake_kinds import FAKE_KINDS
+
+    schema = FAKE_KINDS["fakearr"]
+    where = "instances[0] (a): "
+    wrong = ConfigError(where + "invalid options: page_size: Input should be a valid integer")
+    other = ConfigError(where + "invalid options: not_in_schema: Input should be a valid integer")
+    # With the schema, a name it has is the key and one it has not is never one.
+    assert [p.key for p in form_problems(wrong, (), schema)] == ["page_size"]
+    assert [p.key for p in form_problems(other, (), schema)] == [None]
+    # Without it, a plain name is the key; a name that looks like a secret is not.
+    assert [p.key for p in form_problems(other)] == ["not_in_schema"]
+    secret = ConfigError(where + "invalid options: Zq3Xw9Lm2Vb7Nc4Kj8Hd5Fg6Ts1: Input")
+    assert [p.key for p in form_problems(secret)] == [None]
+    parts = ConfigError(where + "missing credential parts ['api_key', 'other']")
+    assert [p.key for p in form_problems(parts, (), schema)] == ["api_key", None]
+
+
+def test_two_faults_in_one_option_are_one_problem() -> None:
+    from mcparr.config import parse_config
+    from mcparr.kinds import KINDS
+    from mcparr.web.instances import kind_schemas
+
+    document = {
+        "instances": [
+            {
+                "kind": "docker",
+                "name": "box",
+                "url": "http://192.0.2.20:2375",
+                "options": {"log_containers": ["-first", "-second"]},
+            }
+        ]
+    }
+    with pytest.raises(ConfigError) as caught:
+        parse_config(document, kinds=kind_schemas(KINDS), tools=frozenset())
+    assert caught.value.more == ()
+    problems = form_problems(caught.value, (), kind_schemas(KINDS)["docker"])
+    assert [(p.field, p.key) for p in problems] == [("options", "log_containers")]

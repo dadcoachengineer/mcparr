@@ -215,6 +215,7 @@ async def test_the_answer_is_integers_and_a_flag_only() -> None:
         "lines_checked",
         "lines_available",
         "counts",
+        "already_hidden",
         "listed",
         "stopped",
     }
@@ -274,3 +275,13 @@ async def test_a_check_that_reaches_the_oldest_line_says_it_did() -> None:
     found = await check_log(context(log("a", "b")), "main", "web")
     assert found.stopped is None
     assert found.lines_checked == found.lines_available == 2
+
+
+async def test_a_log_that_already_hides_a_value_says_so_apart_from_the_counts() -> None:
+    found = await check_log(
+        context(log("app says [REDACTED] here", "and [REDACTED-IP] and a@example.org")),
+        "main",
+        "web",
+    )
+    assert found.already_hidden == 2
+    assert found.counts == Counts(emails=1)
