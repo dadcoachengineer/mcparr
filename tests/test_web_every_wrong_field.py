@@ -233,6 +233,7 @@ TAKEN = "This is the name of another instance."
         ({"name": "theirs"}, "name", TAKEN),
         ({"friendly_name": "Theirs"}, "friendly_name", "Another instance has this friendly name."),
         ({"friendly_name": "Other"}, "friendly_name", TAKEN),
+        ({"friendly_name": "THEIRS"}, "friendly_name", "Another instance has this friendly name."),
     ],
 )
 @pytest.mark.parametrize("previous", [None, "main", "last"])
