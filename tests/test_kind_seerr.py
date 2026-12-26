@@ -15,12 +15,13 @@ from mcparr.kinds import KINDS
 from mcparr.kinds import seerr as se
 from mcparr.kinds.common import read_each as read_each_of_common
 from mcparr.kinds.radarr import RADARR
-from mcparr.kinds.seerr import REQUESTS, SEERR
+from mcparr.kinds.seerr import REQUESTS, SEERR, RequestsInput
 from mcparr.kinds.sonarr import SONARR
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.service import allowed_for
+from mcparr.service import _answer_size, _sizes, allowed_for
+from mcparr.tools.fit import MAX_RESULT_BYTES, fit
 from mcparr.tools.registry import ToolError
 from mcparr.web.tools import requests_of
 
@@ -958,3 +959,33 @@ async def test_an_empty_page_is_the_end_only_by_seerrs_own_count() -> None:
         assert isinstance(output, se.Requests)
         assert output.past_end_note(model.model_validate({"offset": offset})) == expected
         assert output.next_offset is None
+
+
+async def test_a_last_page_cut_for_size_is_read_on_by_its_offsets_alone() -> None:
+    """655 requests at limit 500: the page from offset 189 reaches the end and is cut (#624)."""
+    rows = [
+        request(id=n + 1, requestedBy=user(displayName=f"Person {n} " + "x" * 80))
+        for n in range(655)
+    ]
+
+    def serve(asked: httpx.Request) -> httpx.Response:
+        take, skip = int(asked.url.params["take"]), int(asked.url.params["skip"])
+        body = {"pageInfo": {"results": len(rows)}, "results": rows[skip : skip + take]}
+        return httpx.Response(200, json=body)
+
+    seen: list[int] = []
+    arguments: dict[str, Any] = {"limit": 500}
+    for _ in range(20):
+        output, _ = await call(SEERR, "seerr_requests", answers(**{LIST: serve}), arguments)
+        model = RequestsInput.model_validate(arguments)
+        page: Any = output
+        if _sizes(output, output.model_dump(mode="json"), None)[1] > MAX_RESULT_BYTES:
+            fitted = fit(output, model, _answer_size, MAX_RESULT_BYTES)
+            assert fitted is not None
+            page = fitted.output
+        seen.extend(r.request_id for r in page.requests)  # type: ignore[attr-defined]
+        following = page.resume_offset(model)
+        if following is None:
+            break
+        arguments = {"limit": 500, "offset": following}
+    assert seen == list(range(1, 656))

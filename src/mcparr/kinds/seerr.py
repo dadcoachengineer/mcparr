@@ -274,8 +274,9 @@ class Requests(Paged):
         shorter = super().first(count)
         if self.places is not None:
             shorter = shorter.model_copy(update={"places": self.places[:count]})
-        # Reading on starts after the last request kept, not after the last one read.
-        if self.next_offset is not None and 0 < count <= len(self.requests):
+        # Reading on starts after the last request kept, not after the last one read: also on a
+        # page that reached the end and so named no offset, since what is cut off it is unread.
+        if 0 < count < len(self.requests):
             known = self.places is not None and count <= len(self.places)
             after = self.places[count - 1] + 1 if self.places is not None and known else None
             if after is None:

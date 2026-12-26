@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- **`seerr_requests` names the next `offset` on a last page that is cut for size**
+  ([#624](https://github.com/dadcoachengineer/mcparr/issues/624)). Before, a reader that followed
+  `offset` stopped early: at 252 of 655 requests with `limit=500`.
+
 ## 0.6.2
 
 A token for each assistant, "what happened last night?" in one call, and lists of your whole
