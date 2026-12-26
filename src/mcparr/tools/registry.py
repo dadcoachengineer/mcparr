@@ -183,7 +183,8 @@ class ToolOutput(BaseModel):
         """What a page asked for past the end of its list says, one sentence for every tool that
         pages by offset (#599): an empty page with an ``offset`` that no row reaches, where no
         row follows. How many there are is said only where the tool says its ``total`` counts the
-        rows ``offset`` counts (:attr:`counts_offset_rows`). None for any other page."""
+        rows ``offset`` counts (:attr:`counts_offset_rows`). None for any other page, and for one
+        past what ``offset`` reaches of a longer list (:meth:`reach`): the tool says that."""
         if type(arguments).pages_by != "offset":
             return None
         start = getattr(arguments, "offset", 0)
@@ -191,8 +192,14 @@ class ToolOutput(BaseModel):
             return None
         if self.resume_offset(arguments) is not None:
             return None
-        said = f"No row is at offset={start} or after"
         total = getattr(self, "total", None)
+        counted = isinstance(total, int) and not isinstance(total, bool)
+        reach = self.reach(arguments)
+        if reach is not None and start >= reach and (not counted or reach < total):
+            # The rows are there and ``offset`` cannot get at them: what the tool says of its
+            # reach is true, and this would not be.
+            return None
+        said = f"No row is at offset={start} or after"
         if type(self).counts_offset_rows and isinstance(total, int) and not isinstance(total, bool):
             return f"{said}: the list has {total}."
         return f"{said}."

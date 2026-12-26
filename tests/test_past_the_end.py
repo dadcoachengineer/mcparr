@@ -26,6 +26,7 @@ def far(case: Case) -> dict[str, Any]:
 )
 async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(case: Case) -> None:
     arguments = far(case)
+    await case.run(case.count, {case.size: PAGE})  # a table that is judged by its first call
     output = await case.run(case.count, dict(arguments))
     model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
     said = output.past_end_note(model)
@@ -43,9 +44,31 @@ async def test_the_first_page_and_a_page_with_rows_say_nothing_of_the_end() -> N
     for case in CASES:
         if case.cursor or case.tool == "docker_logs":
             continue
+        asked = {case.size: PAGE, **dict(case.fixed)}
         output = await case.run(case.count, {case.size: PAGE})
-        model = specs()[case.tool].input_model.model_validate_json(json.dumps({case.size: PAGE}))
+        model = specs()[case.tool].input_model.model_validate_json(json.dumps(asked))
         assert output.past_end_note(model) is None, case.tool
+
+
+# A log's offset stops short of the 2,000 lines Docker is asked for, so no offset is past them.
+@pytest.mark.parametrize(
+    "case", [c for c in CASES if c.long and c.tool != "docker_logs"], ids=lambda c: c.tool
+)
+async def test_a_list_longer_than_the_tool_reads_says_that_and_not_that_it_has_ended(
+    case: Case,
+) -> None:
+    """At the end of what ``offset`` reaches the rows are there: the tool's own sentence says so,
+    and the sentence for a page past the end of a list is not said besides."""
+    assert case.long is not None
+    start = case.reach(case.long)
+    arguments = {case.size: PAGE, "offset": start, **dict(case.fixed)}
+    await case.run(case.long, {case.size: PAGE})
+    output = await case.run(case.long, dict(arguments))
+    model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
+    assert output.past_end_note(model) is None, case.tool
+    assert case.rest is not None
+    said = "\n".join([output.text(), *output.own_notes()])
+    assert case.rest in said, f"{case.tool}: nothing says that the rest cannot be reached"
 
 
 # --- docker_logs ----------------------------------------------------------------------------

@@ -186,6 +186,12 @@ def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
     return f"{sentence}; {output.unsure_words()}." if output.read_on_unsure() else f"{sentence}."
 
 
+def page_note(output: ToolOutput, arguments: ToolInput) -> str | None:
+    """The one sentence a page may need beside its rows: how to read on, or that it is past the
+    end of its list (#599). At most one of the two is true."""
+    return read_on_note(output, arguments) or output.past_end_note(arguments)
+
+
 def fit(
     output: ToolOutput,
     arguments: ToolInput,
