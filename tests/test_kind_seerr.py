@@ -939,3 +939,22 @@ async def test_a_search_far_past_the_end_keeps_seerrs_total_and_reads_nothing_on
         False,
         None,
     )
+
+
+async def test_an_empty_page_is_the_end_only_by_seerrs_own_count() -> None:
+    """Seerr can count more requests than it gives: below its count an empty page isn't the end,
+    and it doesn't lead on to itself. Without a count, no number is named."""
+    model = tool(SEERR, "seerr_requests").input_model
+    for count, offset, expected in (
+        (15, 10, "Seerr gave no request from offset=10 on, though it counts 15."),
+        (15, 14, "Seerr gave no request from offset=14 on, though it counts 15."),
+        (15, 15, "No request is at offset=15 or after: Seerr lists 15."),
+        (None, 16, "No request is at offset=16 or after."),
+    ):
+        page = {"pageInfo": {} if count is None else {"results": count}, "results": []}
+        output, _ = await call(
+            SEERR, "seerr_requests", {"/api/v1/request": page}, {"offset": offset}
+        )
+        assert isinstance(output, se.Requests)
+        assert output.past_end_note(model.model_validate({"offset": offset})) == expected
+        assert output.next_offset is None
