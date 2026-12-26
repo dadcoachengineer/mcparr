@@ -128,6 +128,12 @@ CREATE TABLE IF NOT EXISTS token_use (
     token_id TEXT PRIMARY KEY,
     last_used REAL NOT NULL
 );
+-- The name each bearer token had when it was last seen on the list (#607), so a token renamed and
+-- then revoked with no call in between still stands under its last name in Activity.
+CREATE TABLE IF NOT EXISTS token_name (
+    token_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS export_cursor (
     destination TEXT NOT NULL,
     stream TEXT NOT NULL,
@@ -515,15 +521,31 @@ class Database:
         )
 
     def token_names(self) -> dict[str, str]:
-        """The name each token had at its latest recorded call, by token id: what Activity shows
-        for a token that is no longer on the list."""
+        """The last name each token is known to have had, by token id: what Activity shows for a
+        token that is no longer on the list. The name when it was last seen on the list wins; for
+        a token never seen so, the name at its latest recorded call."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT token_id, token_name FROM activity WHERE id IN"
                 " (SELECT MAX(id) FROM activity WHERE token_id IS NOT NULL GROUP BY token_id)"
                 " AND token_name IS NOT NULL"
             ).fetchall()
-        return {str(token_id): str(name) for token_id, name in rows}
+            seen = conn.execute("SELECT token_id, name FROM token_name").fetchall()
+        names = {str(token_id): str(name) for token_id, name in rows}
+        names.update({str(token_id): str(name) for token_id, name in seen})
+        return names
+
+    def note_token_names(self, names: Mapping[str, str]) -> None:
+        """Keep the name each token has now, by token id. Written when the list is read and
+        found changed, so the name a token had when it left the list is still here."""
+        if not names:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT INTO token_name (token_id, name) VALUES (?, ?)"
+                " ON CONFLICT (token_id) DO UPDATE SET name = excluded.name",
+                list(names.items()),
+            )
 
     def token_last_calls(self) -> dict[str, tuple[str, str | None]]:
         """The client and address of each token's latest recorded call, by token id."""
@@ -829,6 +851,16 @@ class Database:
             gone = [token_id for token_id in known if token_id not in set(keep)]
             for token_id in gone:
                 conn.execute("DELETE FROM token_use WHERE token_id = ?", (token_id,))
+            # A name is kept for as long as Activity holds a call of the token, and no longer.
+            conn.executemany(
+                "DELETE FROM token_name WHERE token_id = ? AND token_id NOT IN"
+                " (SELECT token_id FROM activity WHERE token_id IS NOT NULL)",
+                [
+                    (row[0],)
+                    for row in conn.execute("SELECT token_id FROM token_name").fetchall()
+                    if row[0] not in set(keep)
+                ],
+            )
         return len(gone)
 
     def release_export_lease(self, holder: str) -> None:

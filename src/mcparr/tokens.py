@@ -27,6 +27,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 import secrets
@@ -45,7 +46,11 @@ from mcparr.credentials import (
     replace_private_file,
     save_credential_file,
 )
+from mcparr.db import Database, DatabaseError
 from mcparr.files import FileTooLargeError, read_regular
+
+_log = logging.getLogger(__name__)
+DATABASE_FILE: Final = "mcparr.db"
 
 TOKENS_FILE: Final = "tokens.json"
 DEFAULT_NAME: Final = "default"
@@ -495,6 +500,21 @@ def revoke_token(
         _write_entries(data_dir, [e for e in entries if e.name != name])
 
 
+def _note_names(data_dir: Path, names: dict[str, str]) -> None:
+    """Keep the new name of a renamed token where Activity can find it after a revoke (#607),
+    for a token renamed and revoked with no call between, from this command or the interface. Only
+    where a database exists: with none there is no call to label. A database that cannot be
+    written never fails the rename, nor the revoke after it: Activity then shows the name of the
+    token's last call."""
+    path = data_dir / DATABASE_FILE
+    if not names or not path.exists():
+        return
+    try:
+        Database(path).note_token_names(names)
+    except (DatabaseError, OSError):
+        _log.warning("a renamed bearer token's name was not kept for Activity")
+
+
 def rename_token(
     data_dir: Path, ref: str, new: str, *, expected: str | None = None, by_id: bool = False
 ) -> None:
@@ -513,6 +533,7 @@ def rename_token(
         _write_entries(
             data_dir, [dataclasses.replace(e, name=new) if e.name == old else e for e in entries]
         )
+        _note_names(data_dir, {e.id: new for e in entries if e.name == old})
 
 
 def replace_default(data_dir: Path, *, now: float | None = None) -> str:

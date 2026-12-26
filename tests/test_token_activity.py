@@ -129,6 +129,64 @@ def test_the_export_reads_the_name_stored_not_the_name_now(tmp_path: Path) -> No
 # --- the page's labels --------------------------------------------------------------------------
 
 
+async def test_a_token_renamed_and_revoked_with_no_call_between_stands_under_its_last_name(
+    tmp_path: Path,
+) -> None:
+    site = Site(tmp_path)
+    make_token(tmp_path, "laptop")
+    old = current_tokens(tmp_path).tokens[0].id
+    site.db.add_activity(call(token_id=old, token_name="laptop"))
+    rename_token(tmp_path, "laptop", "work-desktop")
+    revoke_token(tmp_path, "work-desktop")
+    make_token(tmp_path, "work-desktop")
+    new = current_tokens(tmp_path).tokens[0].id
+    site.db.add_activity(call(token_id=new, token_name="work-desktop"))
+    async with site.client() as c:
+        labels = (await c.get("/api/v1/activity")).json()["token_labels"]
+    assert labels == {old: "work-desktop (revoked)", new: "work-desktop"}
+
+
+def test_a_rename_with_the_server_off_is_kept_for_a_later_revoke(tmp_path: Path) -> None:
+    # The command line, with no server: the database is opened by the command itself.
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop")
+    db = Database(tmp_path / "mcparr.db")
+    old = current_tokens(tmp_path).tokens[0].id
+    db.add_activity(call(token_id=old, token_name="laptop"))
+    rename_token(tmp_path, "laptop", "phone")
+    revoke_token(tmp_path, "phone")
+    assert db.token_names() == {old: "phone"}
+
+
+def test_a_rename_makes_no_database_where_there_is_none(tmp_path: Path) -> None:
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop")
+    rename_token(tmp_path, "laptop", "phone")
+    assert not (tmp_path / "mcparr.db").exists()
+
+
+def test_a_database_that_cannot_be_written_never_stops_a_rename_or_a_revoke(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop")
+    (tmp_path / "mcparr.db").write_text("this is not a database")
+    rename_token(tmp_path, "laptop", "phone")
+    revoke_token(tmp_path, "phone")
+    assert current_tokens(tmp_path).tokens == ()
+    assert "phone" not in caplog.text
+
+
+def test_the_pruning_pass_keeps_a_name_while_the_activity_holds_a_call_of_the_token(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "mcparr.db")
+    db.add_activity(call(token_id="aaaaaaaa", token_name="laptop"))
+    db.note_token_names({"aaaaaaaa": "phone", "bbbbbbbb": "tablet"})
+    db.prune_token_use([])
+    assert db.token_names() == {"aaaaaaaa": "phone"}
+
+
 async def test_the_labels_follow_a_rename_and_say_revoked_after_a_revoke(tmp_path: Path) -> None:
     site = Site(tmp_path)
     make_token(tmp_path, "laptop")
