@@ -369,7 +369,9 @@ def test_only_the_stack_tool_may_send_the_warning_request() -> None:
     spec = stack_health_tool(StackSources(lambda: [], KINDS, lambda: [], lambda: None))
     allowed = allowed_for(spec, KINDS)
     for name in ("sonarr", "radarr", "lidarr", "prowlarr"):
-        assert allowed[name] == {"status", "health"}
+        # The root folders (a snapshot's free space, #537) are read of the first three only.
+        places = {"rootfolder"} if name != "prowlarr" else set()
+        assert allowed[name] == {"status", "health", *places}
         assert KINDS[name].probe_requests == ("status",)
     assert allowed["tautulli"] == frozenset(KINDS["tautulli"].probe_requests)
 

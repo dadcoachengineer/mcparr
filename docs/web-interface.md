@@ -532,6 +532,52 @@ for your password again. Every other change applies when you save it.
 - Settings that come from environment variables (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`,
   `MCPARR_BIND`) are shown read-only, since the environment wins.
 
+- **Snapshots of the apps** (`server.keep_snapshots`, on by default) lets `stack_timeline` answer
+  "what has changed since yesterday?" for versions, warnings and whether an app answered. See below.
+  Turning it off and saving deletes every snapshot at once. The page says so before you save.
+
+**Snapshots of the apps (#537).** A call of `stack_health` or `stack_timeline` keeps one small
+snapshot of each app it probes, at most once in 6 hours for each, in `mcparr.db`, table
+`app_snapshot`. It is made from the probe and the app's own warnings list, which `stack_health`
+sends anyway, and for Sonarr, Radarr and Lidarr from one more request, the root folders
+(`GET .../rootfolder`, which their storage tools read too). Those are sent only when a snapshot is
+due: an app with a snapshot younger than 6 hours is asked for nothing. `stack_timeline` takes a
+snapshot of an app whose last one is 6 hours old or more (or none), beside its other reads and in
+a time limit of its own (4 seconds; an app that does not answer in it is noted as not given, asked for again after an hour and never reported as a change of the app; the database gets one second in all for reading and keeping looks, then the answer goes without), so a slow app costs the answer nothing; it compares with what
+it has just read. With the setting off it asks the apps for nothing for this. What a snapshot holds:
+
+- the time, and whether the app answered;
+- its version, as it is if it has the form of a version (digits and dots, with a short suffix), else
+  a keyed code of it;
+- the number of warnings and of errors, where the list was read;
+- one keyed code for each warning (up to 50): a hash of its level, source and text;
+- for Sonarr, Radarr and Lidarr, for each root folder that answers (up to 20): a keyed code of its
+  path and the free bytes there, never the path. `stack_timeline` says "free space down by 1.2 TB
+  (to 3.4 TB)" where it fell by at least 50 GB and at least a tenth of what the place had. A media
+  stack's ordinary downloads move tens of gigabytes, so a smaller fall is noise on a big disk, and
+  50 GB alone would call every download on a small disk a trend, so both must hold. Apps whose
+  figures agree within half a percent at both looks are on one disk and make one line. The place
+  itself is not named: the line names the storage tool that shows it;
+- a keyed code of the instance's address, so a look at another address is never compared with an
+  older one: the older ones are deleted when one at the new address is kept;
+- the instance's kind and name, as you set them.
+
+A keyed code is an HMAC-SHA256 under a key derived from the installation's secret (the way person
+and download codes are made, with a label of its own). Reading the database file does not let anyone
+test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
+match, and so does the address code: the older looks are deleted when the first look under the new secret is kept, and an app is not compared again until it has two looks under it. No title, name, path or message of an app, and no free disk
+space (but the root folders') or other number of an app, is kept, and a test reads the database
+file to check. At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with
+25 apps, each with two warnings and two root folders (the most it keeps), 3,000 rows added about
+490 KB to the database file.
+
+Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
+hourly prune, and turning the setting off in Settings deletes all of them when you save. If you
+switch it off by editing `config.yaml`, they go at the next hourly prune, and none are taken after
+the change is read. An app's snapshot is a note of how it was at the time of a call, not a record
+between calls: a stack nobody asks `stack_health` about gets no snapshots, and `stack_timeline` then
+says which apps it could not compare.
+
 ### Access
 
 **Access** lists every bearer token of the HTTP transport with its name, when it was made, when it

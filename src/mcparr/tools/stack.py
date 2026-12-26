@@ -21,6 +21,7 @@ from mcparr.health import Health, HealthMessage, Severity
 from mcparr.installed import installed_version
 from mcparr.kinds.base import (
     AppWarning,
+    Place,
     Probe,
     ProbeFunction,
     ServiceKind,
@@ -42,6 +43,7 @@ from mcparr.safety.own import quoted_name, without_own_user_names
 from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
+from mcparr.snapshots import Look, Snapshots
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -77,6 +79,11 @@ _install_read = threading.Lock()
 CALL_TRANSPORT: Final[ContextVar[Literal["http", "stdio"] | None]] = ContextVar(
     "mcparr_call_transport", default=None
 )
+# Where a call of ``stack_health`` collects what each probe gave, for the snapshots (#537).
+# The instances whose places are read in this call: those whose last look is six hours old.
+_DUE: ContextVar[frozenset[tuple[str, str]] | None] = ContextVar("mcparr_health_due", default=None)
+PLACES_SECONDS: Final = 3.0
+_LOOKS: ContextVar[list[Look] | None] = ContextVar("mcparr_health_looks", default=None)
 # The health message that says the MCParr installed on disk is not the one running (#319).
 INSTALL_HEALTH_KEY: Final = "install"
 
@@ -359,6 +366,8 @@ class StackSources:
     installed_version: Callable[[], str | None] = installed_version
     # The tool allowlist, for the tools a kind cannot serve yet for want of an option (#479).
     tools: Callable[[], Tools] = Tools
+    # Where a look at each app is kept (#537), or None while ``server.keep_snapshots`` is off.
+    snapshots: Callable[[], Snapshots | None] = lambda: None
 
 
 @dataclass(frozen=True)
@@ -554,14 +563,134 @@ async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) ->
         "kind": instance.kind,
         "friendly_name": instance.friendly_name,
     }
-    result = await probe_instance(context, instance, kind, warnings=True)
-    return InstanceHealth(
+    places: list[Place] | None = None
+    if kind.places is not None and (instance.kind, instance.name) in (_DUE.get() or frozenset()):
+        # A look is due: the places are read beside the probe, in a limit of their own, so a slow
+        # answer costs the probe nothing.
+        async def read_places() -> None:
+            nonlocal places
+            places = await _read_places(context, instance, kind)
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(read_places)
+            result = await probe_instance(context, instance, kind, warnings=True)
+    else:
+        result = await probe_instance(context, instance, kind, warnings=True)
+    health = InstanceHealth(
         **base,
         state=result.state,
         version=result.version,
         detail=result.detail,
         reported=reported_by(instance.name, kind, result),
     )
+    taken = _LOOKS.get()
+    if taken is not None and (found := _look(instance, health, result, places)) is not None:
+        taken.append(found)
+    return health
+
+
+def _look(
+    instance: Instance, health: InstanceHealth, result: ProbeResult, places: Sequence[Place] | None
+) -> Look | None:
+    """What a snapshot keeps of a probe, or None where the app was not asked (switched off, not
+    confirmed, read from files). Counts only where the app's own list was read; the warnings' raw
+    texts go to :func:`mcparr.snapshots.row`, which keeps keyed codes of them and nothing else."""
+    if health.state not in {"ok", "unreachable", "error"}:
+        return None
+    answered = health.state == "ok"
+    reported = health.reported
+    listed = answered and reported is not None and reported.read and result.warnings is not None
+    texts = (
+        [f"{w.level}\x00{w.source or ''}\x00{w.text or ''}" for w in result.warnings or ()]
+        if listed
+        else []
+    )
+    return Look(
+        kind=instance.kind,
+        instance=instance.name,
+        address=instance.url,
+        answered=answered,
+        version=health.version if answered else None,
+        warnings=reported.warnings if listed and reported is not None else None,
+        errors=reported.errors if listed and reported is not None else None,
+        texts=texts,
+        places=tuple(places or ()) if answered else (),
+    )
+
+
+async def _read_places(
+    context: ToolContext, instance: Instance, kind: ServiceKind
+) -> list[Place] | None:
+    """The app's places, or None if they could not be read in :data:`PLACES_SECONDS`: a look is
+    then taken without them, and the answer is as it was."""
+    assert kind.places is not None  # noqa: S101 - narrows the type
+    try:
+        client = context.client(instance.name)
+    except ToolError:
+        return None
+    try:
+        with anyio.move_on_after(PLACES_SECONDS):
+            return list(await kind.places(client))
+    except Exception as error:  # noqa: BLE001 - free space is a look's extra, never the answer's
+        _log.warning("the places of %s were not read (%s)", instance.name, type(error).__name__)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await client.aclose()
+    return None
+
+
+async def _look_at(
+    context: ToolContext, instance: Instance, kind: ServiceKind, done: set[str]
+) -> None:
+    """Probe one instance for a look. ``done`` gets its name once the probe has ended: one that
+    ends without a look was not asked (switched off, or not confirmed), which is no failure."""
+    try:
+        await _probe(context, instance, kind)
+    except Exception:  # noqa: BLE001 - one odd instance must not stop the other looks
+        _log.exception("a look at %s was not taken", instance.name)
+    else:
+        done.add(instance.name)
+
+
+async def probe_for_looks(
+    context: ToolContext,
+    instances: Sequence[Instance],
+    kinds: Mapping[str, ServiceKind],
+    store: Snapshots,
+    seconds: float,
+) -> tuple[int, list[str]]:
+    """Take a look at each of ``instances`` whose last look is six hours old or older (or that has
+    none): the probe, the app's own warnings and its places, as ``stack_health`` reads them, all
+    through one shared function and the same allowed requests, in ``seconds`` at most. Returns how
+    many looks were kept and the names of the instances that were due and gave none in time. An
+    instance with a look younger than six hours is not asked for anything."""
+    askable = [i for i in instances if kinds[i.kind].probe is not None and i.enabled]
+    due = await store.due([(i.kind, i.name) for i in askable])
+    chosen = [i for i in askable if (i.kind, i.name) in due]
+    if not chosen:
+        return 0, []
+    looks: list[Look] = []
+    done: set[str] = set()
+    first = _LOOKS.set(looks)
+    second = _DUE.set(frozenset(due))
+    try:
+        with anyio.move_on_after(seconds):
+            async with anyio.create_task_group() as group:
+                for instance in chosen:
+                    group.start_soon(_look_at, context, instance, kinds[instance.kind], done)
+    finally:
+        _DUE.reset(second)
+        _LOOKS.reset(first)
+    got = {(look.kind, look.instance) for look in looks}
+    missing = [i for i in chosen if (i.kind, i.name) not in got and i.name not in done]
+    # What gave no look in time is noted, not left out: it is asked for again after an hour, not
+    # at every call, and it is no change of the app (it says nothing of it).
+    marks = [
+        Look(i.kind, i.name, i.url, False, None, None, None, (), (), cut=True) for i in missing
+    ]
+    kept = await store.take(looks)
+    await store.take(marks)
+    return kept, [i.name for i in missing]
 
 
 def _incomplete(gaps: Sequence[SetupGap]) -> dict[str, list[Incomplete]]:
@@ -657,6 +786,11 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         elif arguments.kind is not None:
             only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
+        looks: list[Look] = []
+        reset = _LOOKS.set(looks)
+        store = sources.snapshots()
+        due = await store.due([(i.kind, i.name) for i in instances]) if store else set()
+        reset_due = _DUE.set(frozenset(due))
 
         allowed = sources.tools()
         gaps = _incomplete(setup_gaps(instances, sources.kinds, allowed))
@@ -672,9 +806,20 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
                 )
             results[index] = probed.model_copy(update=update)
 
-        async with anyio.create_task_group() as group:
-            for index, instance in enumerate(instances):
-                group.start_soon(one, index, instance)
+        try:
+            async with anyio.create_task_group() as group:
+                for index, instance in enumerate(instances):
+                    group.start_soon(one, index, instance)
+        finally:
+            _LOOKS.reset(reset)
+            _DUE.reset(reset_due)
+        # A look at each app, of what these probes already gave: no other request, and never
+        # a reason for this answer to fail.
+        if store is not None and due:
+            try:
+                await store.take([k for k in looks if (k.kind, k.instance) in due])
+            except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
+                _log.exception("a look at the apps was not kept")
         held = sources.messages()
         installed = await _installed(sources.installed_version)
         # This call's own read says whether the install is stale; while another read runs, it

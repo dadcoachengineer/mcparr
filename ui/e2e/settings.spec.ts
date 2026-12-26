@@ -287,6 +287,7 @@ test("an untouched field is sent back as loaded, and an environment list is read
     activity_retention_days: 30,
     log_retention_days: 14,
     changed_credentials_held_days: 30,
+    keep_snapshots: true,
   };
   const sent: unknown[] = [];
   await page.route(/\/api\/v1\/settings\/general$/, async (route) => {
@@ -329,6 +330,81 @@ test("an untouched field is sent back as loaded, and an environment list is read
     revision: "r1",
     server: { ...server, log_retention_days: 21, changed_credentials_held_days: 7 },
   });
+});
+
+function serverWith(keep: boolean) {
+  return {
+    bind: "0.0.0.0",
+    port: 9799,
+    url_base: "",
+    allowed_hosts: null,
+    allowed_origins: ["http://127.0.0.1:9799"],
+    trusted_proxies: [],
+    http_transport: { enabled: true },
+    log_level: "info",
+    activity_retention_days: 30,
+    log_retention_days: 14,
+    changed_credentials_held_days: 30,
+    keep_snapshots: keep,
+  };
+}
+
+async function serveGeneral(page: Page, server: object): Promise<unknown[]> {
+  const sent: unknown[] = [];
+  await page.route(/\/api\/v1\/settings\/general$/, async (route) => {
+    if (route.request().method() === "PUT") {
+      sent.push(route.request().postDataJSON());
+    }
+    await route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        revision: "r1",
+        server,
+        effective: {},
+        restart_fields: ["bind", "port", "url_base"],
+        token_set: false,
+        username: "admin",
+      }),
+    });
+  });
+  return sent;
+}
+
+test("snapshots that are off stay off when another field is saved", async ({ page }) => {
+  const server = serverWith(false);
+  const sent = await serveGeneral(page, server);
+  const form = await general(page);
+  await expect(form.getByLabel("Keep small snapshots, for 30 days")).not.toBeChecked();
+  await form.getByLabel("Keep log records (days)").fill("21");
+  await saveServer(form);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({
+    revision: "r1",
+    server: { ...server, log_retention_days: 21, keep_snapshots: false },
+  });
+});
+
+test("switching snapshots off warns, saves false, and ticking again takes the warning away", async ({
+  page,
+}) => {
+  const server = serverWith(true);
+  const sent = await serveGeneral(page, server);
+  const form = await general(page);
+  const box = form.getByLabel("Keep small snapshots, for 30 days");
+  const warning = form.getByText(/Saving deletes every snapshot kept so far/);
+  await expect(box).toBeChecked();
+  await expect(warning).toHaveCount(0);
+  await box.uncheck();
+  await expect(warning).toBeVisible();
+  await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
+  // Ticking again is no change: no warning, nothing to save.
+  await box.check();
+  await expect(warning).toHaveCount(0);
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+  await box.uncheck();
+  await saveServer(form);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ revision: "r1", server: { ...server, keep_snapshots: false } });
 });
 
 test("a copy the browser refuses says so", async ({ page }) => {
