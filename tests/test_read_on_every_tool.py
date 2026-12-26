@@ -49,6 +49,7 @@ from test_kind_nzbget import run as nzbget_run
 from test_kind_openaudible import install as oa_install
 from test_kind_openaudible import record as oa_record
 from test_kind_openaudible import run as oa_run
+from test_kind_plex import container as plex_container
 from test_kind_prowlarr import INDEXERS, STATUS
 from test_kind_radarr import HISTORY as RADARR_HISTORY
 from test_kind_radarr import MOVIE
@@ -82,6 +83,7 @@ from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.lidarr import LIDARR
 from mcparr.kinds.maintainerr import MAINTAINERR
 from mcparr.kinds.npm import NPM
+from mcparr.kinds.plex import PLEX
 from mcparr.kinds.prowlarr import PROWLARR
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.radarr import RADARR
@@ -203,6 +205,38 @@ CASES: list[Case] = [
     history_case(SONARR, "sonarr_history", "/api/v3/history", SONARR_HISTORY["records"][0]),
     history_case(RADARR, "radarr_history", "/api/v3/history", RADARR_HISTORY["records"][0]),
     history_case(LIDARR, "lidarr_history", "/api/v1/history", LIDARR_HISTORY["records"][0]),
+]
+
+
+def library_case(kind: Any, tool: str, path: str, row: Callable[[int], dict[str, Any]]) -> Case:
+    """A whole library, answered at once: the tool pages what it read, sorted by title."""
+
+    async def run(count: int, arguments: dict[str, Any]) -> ToolOutput:
+        output, _ = await call(kind, tool, {path: [row(n) for n in range(count)]}, arguments)
+        return output
+
+    return Case(tool, run)
+
+
+CASES += [
+    library_case(
+        RADARR,
+        "radarr_movies",
+        "/api/v3/movie",
+        lambda n: {"id": n + 1, "title": token(n), "sortTitle": token(n).lower()},
+    ),
+    library_case(
+        SONARR,
+        "sonarr_series",
+        "/api/v3/series",
+        lambda n: {"id": n + 1, "title": token(n), "sortTitle": token(n).lower()},
+    ),
+    library_case(
+        LIDARR,
+        "lidarr_artists",
+        "/api/v1/artist",
+        lambda n: {"id": n + 1, "artistName": token(n), "sortName": token(n).lower()},
+    ),
 ]
 
 
@@ -458,6 +492,121 @@ CASES += [
         "/violations",
         lambda n: {**VIOLATION, "id": f"{n:032x}", "rule": {"id": "r", "name": token(n)}},
     ),
+]
+
+
+# --- the lists of the media servers ---------------------------------------------------------------
+
+
+def plex_case(tool: str, path: str, arguments: dict[str, Any], rows: str = "Metadata") -> Case:
+    """A list of Plex as it pages: ``X-Plex-Container-Start`` and ``-Size``, and the whole list's
+    ``totalSize`` with the place the page starts at."""
+
+    async def run(count: int, asked: dict[str, Any]) -> ToolOutput:
+        metadata = [
+            {"ratingKey": n + 100, "type": "movie", "title": token(n), "year": 2020, "smart": "0"}
+            for n in range(count)
+        ]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            at = int(request.url.params["X-Plex-Container-Start"])
+            many = int(request.url.params["X-Plex-Container-Size"])
+            page = metadata[at : at + many]
+            body = plex_container(size=len(page), totalSize=count, offset=at, **{rows: page})
+            return httpx.Response(200, json=body)
+
+        output, _ = await call(PLEX, tool, {path: serve}, {**asked, **arguments})
+        return output
+
+    return Case(tool, run, fixed=tuple((k, v) for k, v in arguments.items()))
+
+
+def mediabrowser_case(kind: str, tool: str, rows: Callable[[int, int], dict[str, Any]]) -> Case:
+    """A list of Jellyfin or Emby as ``/Items`` pages it: ``startIndex`` and ``limit``, and a
+    ``TotalRecordCount`` of the whole list. ``rows`` makes the row of a number."""
+    jelly = kind == "jellyfin"
+    start, size, ids = ("startIndex", "limit", "ids") if jelly else ("StartIndex", "Limit", "Ids")
+    box = "00000000000000000000000000000a05" if jelly else "5005"
+    arguments = {"collection_id": box} if tool.endswith("_collection") else {}
+
+    async def run(count: int, asked: dict[str, Any]) -> ToolOutput:
+        entries = [rows(n, count) for n in range(count)]
+
+        def serve(request: httpx.Request) -> httpx.Response:
+            params = request.url.params
+            if ids in params:  # the read of the collection itself, before its members
+                row = {"Name": "A collection", "Id": box, "Type": "BoxSet", "ChildCount": count}
+                return httpx.Response(200, json={"Items": [row], "TotalRecordCount": 1})
+            at, many = int(params[start]), int(params[size])
+            body = {
+                "Items": entries[at : at + many],
+                "TotalRecordCount": count,
+                "StartIndex": at,
+            }
+            return httpx.Response(200, json=body)
+
+        prefix = "" if jelly else "/emby"
+        served = (jellyfin_answers if jelly else emby_answers)(**{f"{prefix}/Items": serve})
+        output, _ = await call(JELLYFIN if jelly else EMBY, tool, served, {**asked, **arguments})
+        return output
+
+    return Case(tool, run, fixed=tuple(arguments.items()))
+
+
+def box_set(n: int, count: int) -> dict[str, Any]:
+    return {"Name": token(n), "Id": f"{n + 1:032x}", "Type": "BoxSet", "ChildCount": 2}
+
+
+def film(n: int, count: int) -> dict[str, Any]:
+    return {"Name": token(n), "Id": f"{n + 1:032x}", "Type": "Movie", "ProductionYear": 2020}
+
+
+def emby_film(n: int, count: int) -> dict[str, Any]:
+    return {"Name": token(n), "Id": str(n + 1), "Type": "Movie", "ProductionYear": 2020}
+
+
+def emby_box_set(n: int, count: int) -> dict[str, Any]:
+    return {"Name": token(n), "Id": str(n + 1), "Type": "BoxSet", "ChildCount": 2}
+
+
+CASES += [
+    plex_case("plex_recent", "/library/recentlyAdded", {}),
+    plex_case("plex_collections", "/library/sections/1/collections", {"section_id": 1}),
+    plex_case("plex_collection", "/library/collections/9001/items", {"rating_key": 9001}),
+    mediabrowser_case("jellyfin", "jellyfin_recent", film),
+    mediabrowser_case("jellyfin", "jellyfin_collections", box_set),
+    mediabrowser_case("jellyfin", "jellyfin_collection", film),
+    mediabrowser_case("emby", "emby_recent", emby_film),
+    mediabrowser_case("emby", "emby_collections", emby_box_set),
+    mediabrowser_case("emby", "emby_collection", emby_film),
+]
+
+
+def library_server_case(emby: bool, **arguments: Any) -> Case:
+    """A media server's library list, read on by ``offset`` in either way the tool has: the server
+    pages itself, or the tool scans the library (``played``) and cuts the page."""
+    from test_library_played import Server, movie
+
+    tool = "emby_library" if emby else "jellyfin_library"
+
+    async def run(count: int, asked: dict[str, Any]) -> ToolOutput:
+        movies = [movie(n + 1, day=1 + n % 28, Name=token(n)) for n in range(count)]
+        if emby:
+            for m in movies:
+                m["Id"] = str(int(m["Id"], 16))
+                m["MediaSources"][0]["Id"] = m["Id"]
+        server = Server(emby, movies)
+        output, _ = await call(server.kind, server.tool, server.answers(), {**asked, **arguments})
+        return output
+
+    return Case(tool, run, fixed=tuple(arguments.items()))
+
+
+CASES += [
+    library_server_case(False),
+    library_server_case(True),
+    library_server_case(False, played="nobody"),
+    library_server_case(True, added_since="2026-12-01"),
 ]
 
 
@@ -995,7 +1144,7 @@ def test_the_next_offset_is_never_the_one_asked_with_nor_past_the_most_the_tool_
     page = too_big(
         spec.output_model, "items" if "items" in spec.output_model.model_fields else "monitors"
     )
-    top = 10_000  # the largest ``offset`` of kuma_status
+    top = 1_000_000  # the largest ``offset`` of kuma_status
     asked = spec.input_model.model_validate_json(json.dumps({"offset": top - 1}))
     assert page.model_copy(update={"truncated": True, "returned": 0}).resume_offset(asked) is None
     assert page.model_copy(update={"truncated": True, "returned": 1}).resume_offset(asked) == top

@@ -58,7 +58,12 @@ from mcparr.tools.registry import (
 from mcparr.words import noun
 
 MAX_STATUS_MESSAGES: Final = 5
-MAX_OFFSET: Final = 10_000
+# The largest ``offset`` of a list that is read by page number or sliced in MCParr: Sonarr counts
+# its pages from a SQL ``OFFSET (Page - 1) * PageSize`` with no cap (``BasicRepository.cs``, v4;
+# Radarr, Lidarr and Prowlarr share it, not read separately), so a history of 20,000 rows is read
+# to its end. A
+# list with a limit of its own says it where it stands (qBittorrent's log, Docker's 2,000 lines).
+MAX_OFFSET: Final = 1_000_000
 MAX_SCAN: Final = 10_000
 SCAN_PAGE: Final = 500
 

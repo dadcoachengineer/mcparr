@@ -20,7 +20,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from mcparr.tools.registry import ToolInput, ToolOutput
+from mcparr.tools.registry import ToolInput, ToolOutput, offset_top
 
 # What an answer may take, in characters, of the text block and of the structured content alike.
 # Claude Code saves a result of more than 50,000 characters of text to a file that the assistant
@@ -82,6 +82,29 @@ def _first(output: ToolOutput, field: str, count: int) -> ToolOutput:
 def _noted(output: ToolOutput, said: str) -> ToolOutput:
     """``output`` with the sentence of a cut first in ``notes``, before its own."""
     return output.model_copy(update={"notes": [said, *output.own_notes()]})
+
+
+def hold_back(output: ToolOutput, arguments: ToolInput) -> tuple[ToolOutput, str | None]:
+    """``output`` without a ``next_offset`` that the tool would refuse as an ``offset``, and the
+    sentence that says so, for every tool that pages by offset, with the field or without it: the
+    next page is never named as one to ask for, and the limit is said as a limit (the arrs and
+    Tautulli a million, Docker's 2,000 lines, qBittorrent's 20,000 log messages)."""
+    following = output.next_start(arguments)
+    top = offset_top(arguments)
+    if top is None or following is None or following <= top:
+        return output, None
+    said = (
+        f"The next page would start at offset {following}, but offset takes {top} at most, "
+        "so it cannot be read on from here."
+    )
+    if narrows := unused_narrows(arguments):
+        said += " Narrow the question with " + ", ".join(f"`{name}`" for name in narrows) + "."
+    held = (
+        output.model_copy(update={"next_offset": None})
+        if "next_offset" in type(output).model_fields
+        else output
+    )
+    return held, said
 
 
 def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
@@ -186,6 +209,12 @@ def read_on_note(output: ToolOutput, arguments: ToolInput) -> str | None:
     return f"{sentence}; {output.unsure_words()}." if output.read_on_unsure() else f"{sentence}."
 
 
+def page_note(output: ToolOutput, arguments: ToolInput) -> str | None:
+    """The one sentence a page may need beside its rows: how to read on, or that it is past the
+    end of its list (#599). At most one of the two is true."""
+    return read_on_note(output, arguments) or output.past_end_note(arguments)
+
+
 def fit(
     output: ToolOutput,
     arguments: ToolInput,
@@ -215,9 +244,11 @@ def fit(
     low, high = 1, len(getattr(base, field)) - 1
     while low <= high:
         count = (low + high) // 2
-        shorter = _first(base, field, count)
+        shorter, limit_said = hold_back(_first(base, field, count), arguments)
         note = " ".join(
-            part for part in (base_note, cut_note(base, shorter, arguments, field)) if part
+            part
+            for part in (base_note, cut_note(base, shorter, arguments, field), limit_said)
+            if part
         )
         shorter = _noted(shorter, note)
         structured = shorter.model_dump(mode="json")

@@ -57,7 +57,6 @@ from mcparr.kinds.common import (
     NO_PLAY_DATA,
     InstanceInput,
     Paged,
-    PagedInput,
     RatingKeyNumber,
     TitleIds,
     as_dict,
@@ -75,11 +74,19 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
+from mcparr.kinds.servarr import OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare, fixed
-from mcparr.tools.registry import NotFound, ToolContext, ToolItem, ToolOutput, ToolSpec
+from mcparr.tools.registry import (
+    NotFound,
+    ToolContext,
+    ToolItem,
+    ToolOutput,
+    ToolSpec,
+    UnexpectedAnswer,
+)
 
 KIND: Final = "plex"
 MAX_LIBRARIES: Final = 200
@@ -90,18 +97,19 @@ CLOSE_SECONDS: Final = 5.0
 
 _PAGE: Final = {"X-Plex-Container-Start": "0"}
 _SIZE: Final = frozenset({"X-Plex-Container-Size"})
+# Where a page starts and how long it is: the lists that read on take both.
+_WINDOW: Final = frozenset({"X-Plex-Container-Size", "X-Plex-Container-Start"})
 REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
         RequestRule("identity", "GET", "/identity"),
         RequestRule("sections", "GET", "/library/sections"),
-        RequestRule("recent", "GET", "/library/recentlyAdded", fixed_query=_PAGE, free_query=_SIZE),
+        RequestRule("recent", "GET", "/library/recentlyAdded", free_query=_WINDOW),
         RequestRule(
             "section_recent",
             "GET",
             "/library/sections/{section:int}/recentlyAdded",
-            fixed_query=_PAGE,
-            free_query=_SIZE,
+            free_query=_WINDOW,
         ),
         RequestRule(
             "item",
@@ -114,15 +122,13 @@ REQUESTS: Final = RequestList(
             "collections",
             "GET",
             "/library/sections/{section:int}/collections",
-            fixed_query=_PAGE,
-            free_query=_SIZE,
+            free_query=_WINDOW,
         ),
         RequestRule(
             "collection_items",
             "GET",
             "/library/collections/{collection:int}/items",
-            fixed_query=_PAGE,
-            free_query=_SIZE,
+            free_query=_WINDOW,
         ),
         # A section's items whose title holds a text (a "contains" filter), for stack_find.
         RequestRule(
@@ -166,6 +172,43 @@ def _container(value: object, instance: str) -> dict[str, Any]:
 def _items(container: Mapping[str, Any], key: str, instance: str) -> list[dict[str, Any]]:
     """A container's children: Plex leaves the key out when there are none."""
     return [i for i in as_list(container.get(key, []), KIND, instance) if isinstance(i, dict)]
+
+
+def _window(arguments: OffsetInput) -> dict[str, str | int]:
+    """The query of a page of a list that reads on: where it starts and how long it is."""
+    return {"X-Plex-Container-Size": arguments.limit, "X-Plex-Container-Start": arguments.offset}
+
+
+def _total_of(
+    container: Mapping[str, Any],
+    metadata: list[dict[str, Any]],
+    arguments: OffsetInput,
+    instance: str,
+) -> tuple[int, bool]:
+    """How many rows the list has, and whether rows follow this page.
+
+    A container that says where it starts (``offset``) at another place than the one asked for is
+    refused: a server that ignored the start would send the first page again, and reading on
+    would count its rows twice. So is a page that reaches past Plex's own total (``totalSize``, of
+    the whole list), which is the sign of the same fault. With no ``totalSize``, a page that is
+    full may be followed by more, and says so.
+    """
+    started = _id(container.get("offset"))
+    if started is not None and started != arguments.offset:
+        raise UnexpectedAnswer(
+            f"{KIND} instance {instance!r}: the answer starts at another place than the one "
+            "asked for, so the server did not apply the start"
+        )
+    reported = _id(container.get("totalSize"))
+    reached = arguments.offset + len(metadata) if metadata else 0
+    if reported is not None:
+        if reached > reported:
+            raise UnexpectedAnswer(
+                f"{KIND} instance {instance!r}: the page reaches item {reached}, past Plex's own "
+                f"total of {reported}, so the start was not applied"
+            )
+        return reported, bool(metadata) and reached < reported
+    return reached, len(metadata) >= arguments.limit
 
 
 async def probe(client: ServiceClient) -> Probe:
@@ -398,7 +441,7 @@ async def find_titles(
 # --- plex_recent ---------------------------------------------------------------------------------
 
 
-class RecentInput(PagedInput):
+class RecentInput(OffsetInput):
     narrows = ("section_id",)
     section_id: int | None = Field(
         default=None, ge=1, le=999_999, description="Only this library (from plex_libraries)"
@@ -407,6 +450,7 @@ class RecentInput(PagedInput):
 
 class Recent(Paged):
     items_field = "items"
+    counts_offset_rows = True
 
     section_id: int | None
     items: list[Item]
@@ -419,7 +463,7 @@ class Recent(Paged):
 
 async def recent(context: ToolContext, arguments: RecentInput) -> Recent:
     instance = choose_instance(context, KIND, arguments.instance)
-    query = {"X-Plex-Container-Size": arguments.limit}
+    query = _window(arguments)
     client = context.client(instance)
     try:
         if arguments.section_id is None:
@@ -432,14 +476,13 @@ async def recent(context: ToolContext, arguments: RecentInput) -> Recent:
     container = _container(answer, instance)
     metadata = _items(container, "Metadata", instance)
     items = [_item(m) for m in metadata[: arguments.limit]]
-    reported = _id(container.get("totalSize"))
-    total = max(reported if reported is not None else 0, len(metadata))
+    total, more = _total_of(container, metadata[: arguments.limit], arguments, instance)
     return Recent(
         instance=instance,
         section_id=arguments.section_id,
         total=total,
         returned=len(items),
-        truncated=total > len(items),
+        truncated=more,
         items=items,
     )
 
@@ -575,7 +618,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> ItemDetail:
 # --- plex_collections and plex_collection -------------------------------------------------------
 
 
-class CollectionsInput(PagedInput):
+class CollectionsInput(OffsetInput):
     narrows = ("section_id",)
     section_id: int = Field(ge=1, le=999_999, description="The library (from plex_libraries)")
 
@@ -591,6 +634,7 @@ class Collection(ToolItem):
 
 class Collections(Paged):
     items_field = "collections"
+    counts_offset_rows = True
 
     section_id: int
     collections: list[Collection]
@@ -630,12 +674,6 @@ def _collection(meta: Mapping[str, Any]) -> Collection:
     )
 
 
-def _page(container: Mapping[str, Any], metadata: list[dict[str, Any]], shown: int) -> int:
-    """The total Plex reports, never fewer than it sent."""
-    reported = _id(container.get("totalSize"))
-    return max(reported if reported is not None else 0, len(metadata), shown)
-
-
 async def collections(context: ToolContext, arguments: CollectionsInput) -> Collections:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
@@ -644,25 +682,25 @@ async def collections(context: ToolContext, arguments: CollectionsInput) -> Coll
             client,
             "collections",
             path={"section": arguments.section_id},
-            query={"X-Plex-Container-Size": arguments.limit},
+            query=_window(arguments),
         )
     finally:
         await client.aclose()
     container = _container(answer, instance)
     metadata = _items(container, "Metadata", instance)
     found = [_collection(m) for m in metadata[: arguments.limit]]
-    total = _page(container, metadata, len(found))
+    total, more = _total_of(container, metadata[: arguments.limit], arguments, instance)
     return Collections(
         instance=instance,
         section_id=arguments.section_id,
         total=total,
         returned=len(found),
-        truncated=total > len(found),
+        truncated=more,
         collections=found,
     )
 
 
-class CollectionInput(PagedInput):
+class CollectionInput(OffsetInput):
     rating_key: RatingKey = Field(
         description="The collection's id (from plex_collections), as a number or as text of digits"
     )
@@ -670,6 +708,7 @@ class CollectionInput(PagedInput):
 
 class CollectionItems(Paged):
     items_field = "items"
+    counts_offset_rows = True
 
     rating_key: int
     items: list[Item]
@@ -694,20 +733,20 @@ async def collection(context: ToolContext, arguments: CollectionInput) -> Collec
             client,
             "collection_items",
             path={"collection": int(arguments.rating_key)},
-            query={"X-Plex-Container-Size": arguments.limit},
+            query=_window(arguments),
         )
     finally:
         await client.aclose()
     container = _container(answer, instance)
     metadata = _items(container, "Metadata", instance)
     members = [_item(m) for m in metadata[: arguments.limit]]
-    total = _page(container, metadata, len(members))
+    total, more = _total_of(container, metadata[: arguments.limit], arguments, instance)
     return CollectionItems(
         instance=instance,
         rating_key=int(arguments.rating_key),
         total=total,
         returned=len(members),
-        truncated=total > len(members),
+        truncated=more,
         items=members,
     )
 
@@ -823,7 +862,11 @@ TOOLS: Final = (
         title="Plex recently added",
         description=(
             "What Plex added most recently, newest first, from all libraries or one: each item's "
-            "rating key (for plex_item), title, show, season and episode, and when it was added. "
+            "rating key (for plex_item), title, show, season and episode, and when it was added."
+            " Items added at the same moment have no fixed order, so reading on may repeat or "
+            "miss one."
+            + " Read as the owner of the token: only what that user may see."
+            + " "
             + NO_PLAY_DATA
         ),
         service=KIND,
@@ -874,6 +917,7 @@ TOOLS: Final = (
         description=(
             "The collections in one Plex library: each one's rating key (for plex_collection), "
             "title, what it holds, how many items, whether it is smart, and when it was updated."
+            + " Read as the owner of the token: only what that user may see."
         ),
         service=KIND,
         input_model=CollectionsInput,
@@ -887,6 +931,7 @@ TOOLS: Final = (
         description=(
             "The items in one Plex collection, by its rating key: each one's rating key (for "
             "plex_item), type, title, show, season and episode, and year. No file paths."
+            + " Read as the owner of the token: only what that user may see."
         ),
         service=KIND,
         input_model=CollectionInput,

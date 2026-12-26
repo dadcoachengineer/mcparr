@@ -631,7 +631,7 @@ async def test_missing_past_the_end_is_an_empty_page_not_an_error() -> None:
     assert (data["total"], data["returned"], data["truncated"]) == (3, 0, False)
 
 
-@pytest.mark.parametrize("arguments", [{"offset": -1}, {"offset": 10_001}, {"offset": "1"}])
+@pytest.mark.parametrize("arguments", [{"offset": -1}, {"offset": 1_000_001}, {"offset": "1"}])
 async def test_missing_refuses_an_offset_out_of_range(arguments: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         tool(LIDARR, "lidarr_missing").input_model.model_validate_json(json.dumps(arguments))

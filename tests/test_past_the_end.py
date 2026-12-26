@@ -1,0 +1,201 @@
+"""A page asked for past the end of its list says so (#599): one sentence for every tool that
+pages by offset, and docker_logs says how many lines the log has."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from test_answers_that_fit import specs
+from test_kind_docker_logs_and_ports import logs
+from test_read_on_every_tool import CASES, PAGE, Case
+from test_service import Setup, client, setup, swap  # noqa: F401
+
+from mcparr.tools.registry import ToolInput, ToolItem, ToolOutput
+
+pytestmark = pytest.mark.anyio
+
+# Tools that page by offset, return no row past the end, and say nothing of it, and why: their
+# rows are matches among what offset counts, or nobody has shown that an empty page is the end.
+SILENT: dict[str, str] = {
+    "tautulli_history": "plays are matched against a search after paging; its own sentence speaks",
+    "seerr_requests": "requests are matched against tmdb_id after paging",
+    "bazarr_history": "not shown to count the rows offset counts",
+    "calibreweb_recent": "the feed is not the library: its count is of another list",
+    "nzbget_messages": "not shown to count the rows offset counts",
+    "openaudible_status": "a status with a log section, not a list",
+    "tdarr_missing_video": "files judged by earlier calls; its own sentence speaks",
+}
+
+
+def far(case: Case) -> dict[str, Any]:
+    return {case.size: PAGE, "offset": case.reach(case.count) + 40, **dict(case.fixed)}
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in CASES if not c.cursor and c.tool != "docker_logs"], ids=lambda c: c.tool
+)
+async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(case: Case) -> None:
+    arguments = far(case)
+    await case.run(case.count, {case.size: PAGE})  # a table that is judged by its first call
+    output = await case.run(case.count, dict(arguments))
+    model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
+    said = output.past_end_note(model)
+    if getattr(output, "returned", None) != 0:
+        # A tool whose page is not a list of rows (a count of monitors) is not asked for one.
+        assert said is None
+        return
+    if not (type(output).counts_offset_rows or type(output).empty_page_is_the_end):
+        assert said is None, f"{case.tool}: an empty page may only be a page with no match"
+        assert case.tool in SILENT, f"{case.tool}: silent with no reason written down"
+        return
+    assert said is not None, f"{case.tool}: an empty page past the end says nothing"
+    assert f"offset={arguments['offset']}" in said
+    # One sentence of the end, not two: no sentence of the tool's own names the offset.
+    assert not any("offset" in own.lower() for own in output.own_notes()), case.tool
+    if type(output).counts_offset_rows and isinstance(getattr(output, "total", None), int):
+        assert said.endswith(f": the list has {output.total}."), said  # type: ignore[attr-defined]
+
+
+async def test_the_first_page_and_a_page_with_rows_say_nothing_of_the_end() -> None:
+    for case in CASES:
+        if case.cursor or case.tool == "docker_logs":
+            continue
+        asked = {case.size: PAGE, **dict(case.fixed)}
+        output = await case.run(case.count, {case.size: PAGE})
+        model = specs()[case.tool].input_model.model_validate_json(json.dumps(asked))
+        assert output.past_end_note(model) is None, case.tool
+
+
+# A log's offset stops short of the 2,000 lines Docker is asked for, so no offset is past them.
+@pytest.mark.parametrize(
+    "case", [c for c in CASES if c.long and c.tool != "docker_logs"], ids=lambda c: c.tool
+)
+async def test_a_list_longer_than_the_tool_reads_says_that_and_not_that_it_has_ended(
+    case: Case,
+) -> None:
+    """At the end of what ``offset`` reaches the rows are there: the tool's own sentence says so,
+    and the sentence for a page past the end of a list is not said besides."""
+    assert case.long is not None
+    start = case.reach(case.long)
+    arguments = {case.size: PAGE, "offset": start, **dict(case.fixed)}
+    await case.run(case.long, {case.size: PAGE})
+    output = await case.run(case.long, dict(arguments))
+    model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
+    assert output.past_end_note(model) is None, case.tool
+    assert case.rest is not None
+    said = "\n".join([output.text(), *output.own_notes()])
+    assert case.rest in said, f"{case.tool}: nothing says that the rest cannot be reached"
+
+
+# --- docker_logs ----------------------------------------------------------------------------
+
+
+def lines(count: int) -> list[str]:
+    return [f"line {n:02d}" for n in range(count)]
+
+
+async def test_a_log_asked_for_past_its_end_says_how_many_lines_it_has() -> None:
+    output, _ = await logs(lines(13), {"offset": 50})
+    arguments = specs()["docker_logs"].input_model.model_validate_json(
+        json.dumps({"container": "web", "offset": 50})
+    )
+    assert output.past_end_note(arguments) == (
+        "No line is that far back: the log has 13 lines, and offset=50 skips them all."
+    )
+
+
+async def test_the_same_is_said_with_a_search_a_time_and_blank_lines() -> None:
+    model = specs()["docker_logs"].input_model
+    searched, _ = await logs(lines(13), {"offset": 50, "contains": "line"})
+    asked = model.model_validate_json(json.dumps({"container": "web", "offset": 50}))
+    assert "the log has 13 lines," in (searched.past_end_note(asked) or "")
+    timed, _ = await logs(lines(13), {"offset": 50, "since": "2026-12-24T06:00:00Z"})
+    said = timed.past_end_note(asked) or ""
+    assert "the log has 13 lines since that time," in said
+    mixed, _ = await logs(["", *lines(6), "  ", "", *lines(5)], {"offset": 50})
+    assert mixed.past_end_note(asked) == (
+        "No line is that far back: the log has 11 lines, not counting 3 blank, "
+        "and offset=50 skips them all."
+    )
+
+
+async def test_a_log_page_with_lines_says_nothing_of_the_end() -> None:
+    output, _ = await logs(lines(13), {"offset": 5})
+    asked = specs()["docker_logs"].input_model.model_validate_json(
+        json.dumps({"container": "web", "offset": 5})
+    )
+    assert output.past_end_note(asked) is None
+    assert output.lines_held is None
+
+
+# --- the answer a client gets ---------------------------------------------------------------
+
+
+class Row(ToolItem):
+    name: str
+
+
+class Page(ToolInput):
+    pages_by = "offset"
+    instance: str | None = None
+    offset: int = 0
+
+
+class Rows(ToolOutput):
+    items_field = "items"
+    empty_page_is_the_end = True
+    total: int
+    returned: int
+    truncated: bool
+    items: list[Row]
+
+    def text(self) -> str:
+        return f"{self.returned} of {self.total} rows"
+
+
+async def test_the_sentence_is_in_the_text_and_in_the_notes(setup: Setup) -> None:  # noqa: F811
+    async def answer(context: Any, arguments: Any) -> Rows:
+        return Rows(total=0, returned=0, truncated=False, items=[])
+
+    swap(setup, "fakearr_status", run=answer, output_model=Rows, input_model=Page)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main", "offset": 9})
+    assert not result.is_error
+    assert result.structured_content is not None
+    said = "No row is at offset=9 or after."
+    assert result.structured_content["notes"] == [said]
+    assert said in result.content[0].text  # type: ignore[union-attr]
+
+
+class Scan(ToolOutput):
+    items_field = "items"
+    empty_page_is_the_end = True
+    total: int
+    returned: int
+    truncated: bool
+    next_offset: int | None
+    items: list[Row]
+
+    def text(self) -> str:
+        return "scan"
+
+
+def test_an_empty_page_that_is_not_past_the_end_says_nothing_of_it() -> None:
+    empty = Rows(total=0, returned=0, truncated=False, items=[])
+    assert empty.past_end_note(Page(offset=0)) is None
+    # A scan that found no row to show, with more of the log to read: not the end.
+    scanning = Scan(total=0, returned=0, truncated=True, next_offset=60, items=[])
+    assert scanning.past_end_note(Page(offset=50)) is None
+    done = Scan(total=0, returned=0, truncated=False, next_offset=None, items=[])
+    assert done.past_end_note(Page(offset=50)) == "No row is at offset=50 or after."
+
+
+class Matches(Rows):
+    empty_page_is_the_end = False
+
+
+def test_a_tool_whose_rows_are_matches_among_what_offset_counts_says_nothing() -> None:
+    matched = Matches(total=10, returned=0, truncated=False, items=[])
+    assert matched.past_end_note(Page(offset=5)) is None

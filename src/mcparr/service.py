@@ -73,7 +73,7 @@ from mcparr.safety.unfence import unfence_arguments
 from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
-from mcparr.tools.fit import fit, read_on_note, too_large
+from mcparr.tools.fit import fit, hold_back, page_note, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -1775,7 +1775,8 @@ class McpService:
             output = output.model_copy(update={"left_out": left.rows})
         # How to read on, for a page that the caller's own limit ended (#580): first among the notes
         # and after the text, where a cut gives its own sentence instead.
-        note: str | None = read_on_note(output, parsed)
+        output, limit_said = hold_back(output, parsed)
+        note: str | None = limit_said or page_note(output, parsed)
         if own := [*([note] if note else []), *output.own_notes()]:
             output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")
