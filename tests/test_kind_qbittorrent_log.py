@@ -1221,7 +1221,8 @@ async def test_a_search_for_a_hidden_value_tells_no_more_than_a_search_for_nothi
     rows = [
         (
             WARNING,
-            f"WebAPI login failure. Reason: IP has been banned, IP: 198.51.100.7, username: {TYPED}",
+            "WebAPI login failure. Reason: IP has been banned, IP: 198.51.100.7, "
+            f"username: {TYPED}",
         )
         if n % 2
         else (WARNING, f"filler {n}")
