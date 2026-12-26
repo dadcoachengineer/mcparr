@@ -50,6 +50,7 @@ interface Draft {
   activity_retention_days: string;
   log_retention_days: string;
   changed_credentials_held_days: string;
+  keep_snapshots: boolean;
 }
 
 function draftOf(server: ServerSettings): Draft {
@@ -65,6 +66,7 @@ function draftOf(server: ServerSettings): Draft {
     activity_retention_days: String(server.activity_retention_days),
     log_retention_days: String(server.log_retention_days),
     changed_credentials_held_days: String(server.changed_credentials_held_days),
+    keep_snapshots: server.keep_snapshots,
   };
 }
 
@@ -135,6 +137,7 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
     changed_credentials_held_days: changed("changed_credentials_held_days")
       ? wholeNumber(draft.changed_credentials_held_days, "Hiding changed credentials")
       : loaded.changed_credentials_held_days,
+    keep_snapshots: draft.keep_snapshots,
   };
 }
 
@@ -471,6 +474,29 @@ function ServerForm({
             held shortest goes first, before its time. 0 turns this off and removes the old
             values kept so far.
           </span>
+        </label>
+        <label>
+          Snapshots of the apps
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={draft.keep_snapshots}
+              onChange={(event) => set("keep_snapshots", event.target.checked)}
+            />
+            Keep small snapshots, for 30 days
+          </label>
+          <span className="hint">
+            Lets an assistant answer &ldquo;what has changed since yesterday?&rdquo; When it calls
+            stack_health or stack_timeline, at most every 6 hours, MCParr notes each app&apos;s
+            version, number of warnings and free space. No titles, names, paths or messages. About
+            225 KB for 25 apps.
+          </span>
+          {initial.keep_snapshots && !draft.keep_snapshots && (
+            <p className="warn" role="status">
+              Saving deletes every snapshot kept so far, at once, and none are kept after. They
+              cannot be brought back.
+            </p>
+          )}
         </label>
       </fieldset>
       <ErrorNote message={error} />

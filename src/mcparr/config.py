@@ -184,6 +184,9 @@ class Server(_Strict):
     activity_retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
     log_retention_days: Annotated[int, Field(ge=1, le=3650)] = 14
     changed_credentials_held_days: Annotated[int, Field(ge=0, le=3650)] = 30
+    # Keep small snapshots of each app (a version, counts, keyed hashes), so stack_timeline can
+    # say what changed since a time (#537). False stops keeping them and deletes those kept.
+    keep_snapshots: bool = True
 
     @field_validator("bind")
     @classmethod

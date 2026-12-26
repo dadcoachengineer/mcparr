@@ -615,6 +615,7 @@ export interface ServerSettings {
   activity_retention_days: number;
   log_retention_days: number;
   changed_credentials_held_days: number;
+  keep_snapshots: boolean;
 }
 
 export interface Allowlist {
