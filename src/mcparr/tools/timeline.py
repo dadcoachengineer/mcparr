@@ -9,8 +9,8 @@ could not be compared and why. ``not_compared`` says what is not compared at all
 
 What it reads, each through the kind's own reader and its own R1 rules, one request a page:
 
-- Docker: the list of containers (one request) and, for the few whose "Up 3 hours" or "Exited ...
-  ago" says they started or stopped inside the window, the container's own detail (at most
+- Docker: the list of containers (one request) and, for each whose "Up 3 hours" or "Exited ...
+  ago" says it started or stopped inside the window, the container's own detail (at most
   :data:`MAX_INSPECTED`, eight at once), which gives the exact times. A container whose detail was
   not read keeps the approximate time of Docker's text, marked as such. Docker's wording is
   ``units.HumanDuration`` of go-units (``duration.go``) and ``State.String`` of moby
@@ -1104,8 +1104,8 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                     else:
                         what = "container_stopped"
                 found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code, created=new))
-    # The most telling first, since few get inspected: what ended badly, then what was restarted
-    # (whether Docker did it), then the rest; the most recent first within each.
+    # The most telling first, in case not all are inspected: what ended badly, then what was
+    # restarted (whether Docker did it), then the rest; the most recent first within each.
     found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
     return found
 
