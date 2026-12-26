@@ -223,11 +223,74 @@ async def test_an_id_taken_by_a_rename_is_marked(site: Site) -> None:
     assert files(site) == before
 
 
-async def test_another_instances_friendly_name_as_the_id_hides_nothing(site: Site) -> None:
+TAKEN = "This is the name of another instance."
+
+
+@pytest.mark.parametrize(
+    ("draft", "field", "words"),
+    [
+        ({"name": "other"}, "name", "Instance name used twice"),
+        ({"name": "theirs"}, "name", TAKEN),
+        ({"friendly_name": "Theirs"}, "friendly_name", "Another instance has this friendly name."),
+        ({"friendly_name": "Other"}, "friendly_name", TAKEN),
+    ],
+)
+@pytest.mark.parametrize("previous", [None, "main", "last"])
+async def test_what_another_instance_has_is_marked_beside_a_wrong_address(
+    site: Site, previous: str | None, draft: dict[str, str], field: str, words: str
+) -> None:
+    # ``main`` stands before the other instance in config.yaml and ``last`` after it.
     async with site.client() as c:
-        assert (await create(c, arr("main", friendly_name="second"))).status_code == 201
-        answer = await check(c, arr("second", url=BAD_URL))
-    assert sorted(places(answer)) == [("friendly_name", None), ("url", None)]
+        for entry in (arr("main"), arr("other", friendly_name="Theirs"), arr("last")):
+            assert (await create(c, entry)).status_code == 201
+        before = files(site)
+        instance = {**arr("fresh", url=BAD_URL), **draft}
+        if previous is None:
+            answer = await create(c, instance)
+        else:
+            answer = await c.put(
+                f"/api/v1/instances/{previous}",
+                json={"revision": await revision(c), "instance": instance},
+            )
+    assert sorted(places(answer)) == sorted([(field, None), ("url", None)])
+    assert words in [p["message"] for p in answer.json()["problems"]]
+    assert files(site) == before
+
+
+async def test_an_instances_own_names_are_not_taken(site: Site) -> None:
+    async with site.client() as c:
+        assert (await create(c, arr("main", friendly_name="Mine"))).status_code == 201
+        kept = await check(c, arr("main", friendly_name="Mine"), original="main")
+        renamed = await check(c, arr("mine", friendly_name="main"), original="main")
+        own = await check(c, arr("fresh", friendly_name="Fresh"))
+    assert [a.status_code for a in (kept, renamed, own)] == [200, 200, 200]
+
+
+async def test_each_unknown_option_is_named(site: Site) -> None:
+    async with site.client() as c:
+        answer = await check(c, arr(options={"first": 1, "second": 2}))
+    assert [p["message"] for p in answer.json()["problems"]] == [
+        "This app has no option called 'first'.",
+        "This app has no option called 'second'.",
+    ]
+
+
+@pytest.mark.parametrize("source", [{"source": "env", "env": "1bad"}, {"source": "stored"}])
+async def test_an_instance_that_is_not_there_comes_first(
+    site: Site, source: dict[str, str]
+) -> None:
+    instance = arr("Wrong Id", url=BAD_URL)
+    instance["credential"] = {"api_key": source}
+    async with site.client() as c:
+        saved = await c.put(
+            "/api/v1/instances/gone",
+            json={"revision": await revision(c), "instance": instance},
+        )
+        tested = await c.post(
+            "/api/v1/instances/test", json={"instance": instance, "original": "gone"}
+        )
+        checked = await check(c, instance, original="gone")
+    assert [a.status_code for a in (saved, tested, checked)] == [404, 404, 404]
 
 
 @pytest.mark.parametrize(

@@ -538,3 +538,20 @@ test("the server marks a blank address, a wrong id and a blank key with the page
   await expect(dialog.getByLabel("Id", { exact: true })).toBeFocused();
   await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
 });
+
+test("a field changed while a slow check ran is not marked with the page's fault", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = refusal(prob("name", null, "An id has lower case letters."));
+  const release = await held(fake);
+  await dialog.getByLabel("URL").fill("");
+  await dialog.getByLabel("Timeout (optional)").fill("abc");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByLabel("Timeout (optional)").fill("45");
+  release();
+  await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveAttribute("aria-invalid", "false");
+  await expect(dialog.getByText("Timeout must be a whole number")).toHaveCount(0);
+});

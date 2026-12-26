@@ -60,6 +60,7 @@ from mcparr.config import (
     part_label,
     part_order,
     reference_error,
+    same_friendly,
     suggest_name,
 )
 from mcparr.credentials import (
@@ -856,13 +857,28 @@ def _stand_in(rest: dict[str, Any], error: InstanceError, done: set[str]) -> boo
     elif error.field == "friendly_name" and "friendly_name" not in done:
         done.add("friendly_name")
         rest.pop("friendly_name", None)
-    elif error.field == "friendly_name" and "name" not in done:
-        # Still refused without one: another instance's friendly name is this draft's id.
-        done.add("name")
-        rest["name"] = _STAND_IN
     else:
         return False
     return True
+
+
+def _refuse_taken(ws: Workspace, entry: Mapping[str, Any], previous: str | None) -> None:
+    """Refuse an id or a friendly name that clashes with another instance's, at its field. Loading
+    a config says this of whichever entry comes later, so an edit of an earlier one would be
+    refused for its own faults first and hide it (#619). A friendly name that is another's id is
+    said of the draft's own entry, so loading it is enough."""
+    others = [i for i in ws.config.instances if i.name != previous]
+    name: str = entry["name"]
+    if any(i.name == name for i in others):
+        raise InstanceError(400, "Instance name used twice", field="name")
+    if any(same_friendly(i.friendly_name or "") == same_friendly(name) for i in others):
+        raise InstanceError(400, "This is the name of another instance.", field="name")
+    friendly: str | None = entry.get("friendly_name")
+    if friendly is None:
+        return
+    key = same_friendly(friendly)
+    if any(same_friendly(i.friendly_name or "") == key for i in others):
+        raise InstanceError(400, "Another instance has this friendly name.", field="friendly_name")
 
 
 def _missing_values(ws: Workspace, draft: Draft, previous: str | None) -> InstanceError | None:
@@ -889,6 +905,9 @@ def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: boo
     refusal (#613, #619). A draft with any fault is refused, so a stand-in is never saved.
     ``saving`` also refuses a friendly name that holds a stored value (:func:`refuse_secret_name`),
     as a Save always has; a Test saves no name."""
+    if previous is not None:
+        # Nothing of a draft is read for an instance that is not there.
+        _find(ws.config, previous)
     rest = dict(data) if isinstance(data, dict) else data
     first: InstanceError | None = None
     problems: list[Problem] = []
@@ -898,8 +917,9 @@ def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: boo
         nonlocal first
         first = first or error
         for problem in error.problems:
-            # A field has one sentence: the first, which is about what was typed in it.
-            if all((problem.field, problem.key) != (p.field, p.key) for p in problems):
+            # A field read with a stand-in keeps its first sentence, about what was typed in it.
+            part = f":{problem.key}" if problem.field == "credential" else ""
+            if problem.field + part not in done and problem not in problems:
                 problems.append(problem)
 
     draft: Draft | None = None
@@ -909,6 +929,7 @@ def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: boo
             parsed = draft = parse_draft(rest)
             if saving:
                 refuse_secret_name(parsed)
+            _refuse_taken(ws, parsed.entry, previous)
             entries = _documents(ws.config)
             if previous is None:
                 entries.append(parsed.entry)
@@ -952,8 +973,6 @@ def _with_instances(
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
         text = str(error)
-        if "instance name used twice" in text:
-            raise InstanceError(400, "Instance name used twice", field="name") from None
         if "friendly name used twice" in text:
             raise InstanceError(
                 400, "Another instance has this friendly name.", field="friendly_name"

@@ -735,3 +735,18 @@ test("a wrong address and URL base are marked with a number that is not one, by 
   await page.reload();
   await expect(form.getByLabel("Bind address")).toHaveValue(stored);
 });
+
+test("a check that fails shows its sentence beside the page's mark", async ({ page }) => {
+  await page.route("**/api/v1/settings/general/check", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "the check failed" }),
+    }),
+  );
+  const form = await general(page);
+  await form.getByLabel("Port", { exact: true }).fill("abc");
+  await saveServer(form);
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("the check failed")).toBeVisible();
+});
