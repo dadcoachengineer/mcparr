@@ -8,8 +8,10 @@
 2. 183 realistic lines (``data/schemeless_password_main_2871863.json``) are as main at 2871863
    shows them, unless one is in the data with an output of its own. Each of those holds a login
    and masks more. Package URLs and a digest cut short are as on main.
-3. What the issue leaves out stays as on main: one word with no port, a password with white
-   space, a quote, or a mark that ends a word in a list, a query string or compact JSON.
+3. What the issue leaves out stays as on main: a password that does not look like one (7
+   characters or fewer, one kind of character, a dot) before one word with no port (#562), a
+   password with white space, a quote, or a mark that ends a word in a list, a query string or
+   compact JSON.
 4. The time is linear in the length of a hostile text.
 
 All values are fake; addresses are documentation ones.
@@ -182,7 +184,7 @@ def test_the_data_is_main_s_and_wide_enough() -> None:
     assert len(ROWS) == 183
     kinds = {row["kind"] for row in ROWS}
     assert kinds == {"login", "accepted", "limit", "other"}
-    assert sum(1 for row in ROWS if row["now"]) == 40
+    assert sum(1 for row in ROWS if row["now"]) == 43
 
 
 @pytest.mark.parametrize("row", ROWS, ids=[str(i) for i in range(len(ROWS))])
@@ -204,7 +206,8 @@ def test_a_line_that_differs_masks_more_and_keeps_the_name_before_the_colon(
 ) -> None:
     value, main, now = row["text"], row["redact"], row["now"]["redact"]
     assert now != main
-    assert EMAIL in now
+    # A password before a host of one word is the marker of a credential (#562).
+    assert EMAIL in now or (row["kind"] == "limit" and "[REDACTED]" in now)
     # No character, and no piece of text, that main hides shows.
     assert not shows_other(now, main)
     assert not shows_other(row["now"]["held"], row["held"])
@@ -213,7 +216,10 @@ def test_a_line_that_differs_masks_more_and_keeps_the_name_before_the_colon(
 
 def test_only_logins_and_the_accepted_shape_differ() -> None:
     differing = [row for row in ROWS if row["now"]]
-    assert {row["kind"] for row in differing} == {"login", "accepted"}
+    assert {row["kind"] for row in differing} == {"login", "accepted", "limit"}
+    # The three that #562 changed: a password of the shape of one, before a host of one word.
+    limits = [row["text"] for row in differing if row["kind"] == "limit"]
+    assert limits == ["user:hunter2x@nas", "user:hunter2x@nas.", "user:hunter2x@localhost2"]
     assert sum(1 for row in differing if row["kind"] == "login") == 37
     # ``word:word@word:port`` reads as a login (the issue's known limit).
     accepted = [row["text"] for row in differing if row["kind"] == "accepted"]
@@ -245,10 +251,11 @@ def test_only_logins_and_the_accepted_shape_differ() -> None:
         ("user:hun ter2x@db.example.com", "user:hun [REDACTED-EMAIL]"),
         ("user:hun'ter2x@db.example.com", "user:hun'[REDACTED-EMAIL]"),
         ('user:hun"ter2x@db.example.com', 'user:hun"[REDACTED-EMAIL]'),
-        # One word with no port, other than localhost.
-        ("user:hunter2x@nas", "user:hunter2x@nas"),
-        ("user:hunter2x@localhost2", "user:hunter2x@localhost2"),
-        ("user:hunter2x@localhost-1", "user:hunter2x@localhost-1"),
+        # One word with no port, other than localhost, before a password that is no login's shape
+        # (7 characters or fewer, one kind of character, or a dot) (#562).
+        ("user:hunter2@nas", "user:hunter2@nas"),
+        ("user:swordfish@localhost2", "user:swordfish@localhost2"),
+        ("user:hunter.2x@localhost-1", "user:hunter.2x@localhost-1"),
         # A host that is not a name with a port, and a port that is not one.
         ("label:name@12:30", "label:name@12:30"),
         ("id:abc@1:2", "id:abc@1:2"),
@@ -429,7 +436,8 @@ def test_a_password_with_punctuation_before_a_held_value_that_is_the_host_is_mas
     with holding(HeldSecrets(["nas"])):
         assert redact("u:hun$ter2x!@nas") == f"u:{EMAIL}"
         assert redact("u:hunter/2x@nas.example.com") == f"u:{EMAIL}"
-        assert _by(HeldSecrets(["nas"]), "u:hun$ter2x!@nas") == f"u:{EMAIL}"
+        # The masker reads the host as the word it is, and the password as a credential's (#562).
+        assert _by(HeldSecrets(["nas"]), "u:hun$ter2x!@nas") == "u:[REDACTED]"
 
 
 @pytest.mark.parametrize(
@@ -530,6 +538,11 @@ HOSTILE = {
     "%40": _rep("u:p%40"),
     "marks": _rep(":" + HELD_MARK + "!"),
     "marks and a host": _rep("a:b!@" + HELD_MARK + " "),
+    "colons and at signs": _rep(":@"),
+    "logins and a word host": _rep("u:Zq9xK3mV@nas "),
+    "a password of letters": _rep(":" + "a" * 250 + "@"),
+    "a password of digits": _rep(":" + "1" * 250 + "@"),
+    "a mixed password and a host": _rep(":" + "Aa1" * 85 + "@w "),
 }
 
 

@@ -209,7 +209,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("IncludeItemTypes", "Movie,Episode,MusicAlbum,Video"),
                 ("Fields", "DateCreated,ProductionYear"),
             ),
-            ("Limit", "ParentId"),
+            ("Limit", "ParentId", "StartIndex"),
         ),
         (
             "item",
@@ -240,7 +240,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("SortBy", "SortName"),
                 ("Fields", "ChildCount,DateCreated"),
             ),
-            ("Limit",),
+            ("Limit", "StartIndex"),
         ),
         (
             "collection",
@@ -258,7 +258,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                 ("Recursive", "true"),
                 ("Fields", "DateCreated,ProductionYear"),
             ),
-            ("Limit", "ParentId"),
+            ("Limit", "ParentId", "StartIndex"),
         ),
         (
             "titles",
@@ -278,6 +278,35 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ("user", "GET", "/emby/Users/{user:int}", (), ()),
         ("players", "GET", "/emby/Users/Query", (), ()),
         (
+            "library_page",
+            "GET",
+            "/emby/Items",
+            key(
+                *_SLIM,
+                ("Recursive", "true"),
+                ("Fields", "ProviderIds,MediaSources,DateCreated,ProductionYear"),
+            ),
+            ("IncludeItemTypes", "Limit", "ParentId", "SortBy", "SortOrder", "StartIndex"),
+        ),
+        (
+            "library_ids",
+            "GET",
+            "/emby/Items",
+            key(
+                *_SLIM,
+                ("Recursive", "true"),
+                ("Fields", "DateCreated,ProviderIds,ProductionYear"),
+            ),
+            ("IncludeItemTypes", "Limit", "ParentId", "SortBy", "SortOrder", "StartIndex"),
+        ),
+        (
+            "played_list",
+            "GET",
+            "/emby/Users/{user}/Items",
+            key(*_SLIM, ("Recursive", "true"), ("IsPlayed", "true")),
+            ("IncludeItemTypes", "Limit", "ParentId", "StartIndex"),
+        ),
+        (
             "played",
             "GET",
             "/emby/Users/{user}/Items",
@@ -292,11 +321,14 @@ def test_the_request_list_is_exactly_these_reads() -> None:
 _PUBLISHED = {
     "/emby/Items": {
         "Ids", "ParentId", "Fields", "SortBy", "SortOrder", "Limit", "StartIndex", "Recursive",
-        "IncludeItemTypes", "SearchTerm", "EnableImages", "EnableUserData",
+        "IncludeItemTypes", "SearchTerm", "EnableImages", "EnableUserData", "IsPlayed",
     },
     "/emby/System/ActivityLog/Entries": {"StartIndex", "Limit", "MinDate"},
     "/emby/ScheduledTasks": {"IsHidden", "IsEnabled"},
-    "/emby/Users/{user}/Items": {"Ids", "Recursive", "EnableImages", "EnableUserData"},
+    "/emby/Users/{user}/Items": {
+        "Ids", "Recursive", "EnableImages", "EnableUserData", "IsPlayed", "IncludeItemTypes",
+        "ParentId", "StartIndex", "Limit",
+    },
 }  # fmt: skip
 
 
@@ -480,6 +512,7 @@ def test_the_kind_and_its_tools() -> None:
         for n in (
             "libraries",
             "recent",
+            "library",
             "item",
             "collections",
             "collection",

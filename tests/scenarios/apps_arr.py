@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -145,13 +146,19 @@ def _show_copies(world: World) -> list[Copy]:
 IMPORTED_AS = {UNSEEN: "avi", "copper": "mp4"}
 
 
+def _resolution(quality: str) -> int:
+    """Radarr's own number for a quality name: Remux-2160p is 2160."""
+    found = re.search(r"(\d{3,4})p", quality)
+    return int(found.group(1)) if found else 0
+
+
 def _movie_file(world: World, copy: Any) -> dict[str, Any]:
     title = world.title(copy.title)
     ending = IMPORTED_AS.get(copy.title, "mkv")
     return {
         "relativePath": f"{title.name} ({title.year}) {copy.quality}.{ending}",
         "size": int(copy.size_gb * GB),
-        "quality": {"quality": {"name": copy.quality}},
+        "quality": {"quality": {"name": copy.quality, "resolution": _resolution(copy.quality)}},
     }
 
 
@@ -669,7 +676,20 @@ def lidarr(world: World, request: httpx.Request) -> httpx.Response:
             "/api/v1/diskspace": lambda: ok(_disks(world)),
             "/api/v1/rootfolder": lambda: ok(_roots(world, "music")),
             "/api/v1/artist": lambda: ok([artist]),
-            "/api/v1/album": lambda: ok(albums),
+            "/api/v1/album": lambda: ok(
+                [
+                    {
+                        **a,
+                        "foreignAlbumId": ARTIST["mbid"],
+                        "artist": {
+                            "id": artist["id"],
+                            "artistName": ARTIST["name"],
+                            "foreignArtistId": ARTIST["mbid"],
+                        },
+                    }
+                    for a in albums
+                ]
+            ),
         },
     )
 
@@ -700,13 +720,14 @@ def _requests(world: World) -> list[dict[str, Any]]:
     for request in world.requests:
         title = world.title(request.title)
         person = world.person(request.person)
+        local = person.key in world.local_requesters
         user = {
             "id": 1 + world.people.index(person),
             "displayName": person.seerr,
             "email": person.email,
-            "plexUsername": person.plex,
-            "plexId": person.plex_id,
-            "userType": 1,
+            "plexUsername": None if local else person.plex,
+            "plexId": None if local else person.plex_id,
+            "userType": 2 if local else 1,
         }
         out.append(
             {

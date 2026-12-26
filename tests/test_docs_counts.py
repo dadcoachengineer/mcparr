@@ -28,8 +28,8 @@ def test_the_counts_come_from_the_registry() -> None:
     assert expected_counts()["tools"] == len(REGISTRY.tools)
 
 
-def test_a_server_with_no_apps_offers_the_two_stack_tools_the_readme_names() -> None:
+def test_a_server_with_no_apps_offers_the_three_stack_tools_the_readme_names() -> None:
     offered = {spec.name for spec in REGISTRY.offered(Tools(), lambda _kind: False)}
-    assert offered == {"stack_health", "stack_find"}
+    assert offered == {"stack_health", "stack_find", "stack_timeline"}
     readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
-    assert "offers just `stack_health` and `stack_find`" in readme
+    assert "offers just `stack_health`, `stack_find` and `stack_timeline`" in readme

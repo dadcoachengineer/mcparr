@@ -65,7 +65,6 @@ from mcparr.files import (
 )
 from mcparr.kinds.base import ServiceKind, clean_version
 from mcparr.kinds.common import (
-    InstanceInput,
     asin,
     choose_instance,
     fold,
@@ -74,6 +73,7 @@ from mcparr.kinds.common import (
     text,
     word,
 )
+from mcparr.kinds.servarr import OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.jsonarray import ArrayReader
 from mcparr.safety.redact import redact
@@ -82,6 +82,7 @@ from mcparr.tools.registry import (
     TooLarge,
     ToolContext,
     ToolError,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -293,6 +294,8 @@ class Event(ToolItem):
 
 
 class OpenAudibleStatus(ToolOutput):
+    items_field = "events"
+
     instance: str
     status: Status
     library_saved: str | None = Field(
@@ -309,6 +312,20 @@ class OpenAudibleStatus(ToolOutput):
     severe: int = Field(description="Records at SEVERE in the part of the log read")
     records_read: int = Field(description="Records in the part of the log read")
     searched_bytes: int = Field(description="How much of the end of the log was read")
+    events_read: int = Field(
+        description="How many events the part of the log read holds, which is as far as `offset` "
+        "reaches; the log's older records are not read when log_cut says so"
+    )
+    log_cut: bool = Field(
+        description=f"True if the log began before the {TAIL_BYTES // (1024 * 1024)} MiB read, so "
+        "its older events are not reached"
+    )
+    returned: int = Field(description="How many events this answer returns")
+    truncated: bool = Field(description="True if more events of the part read follow these")
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        return self.events_read if self.log_cut else None
 
     def text(self) -> str:
         s = self.status
@@ -330,7 +347,18 @@ class OpenAudibleStatus(ToolOutput):
             f"{counted(self.warnings, 'warning')} and {self.severe} severe in the log read"
         )
         lines.extend(_event_line(e) for e in self.events)
+        if self.offset:
+            lines.append(f"(events {self.offset + 1} to {self.offset + self.returned} of the log)")
+        lines.extend(self.own_notes())
         return "\n".join(lines)
+
+    def own_notes(self) -> list[str]:
+        if not self.log_cut:
+            return []
+        return [
+            f"Only the last {TAIL_BYTES // (1024 * 1024)} MiB of the log is read: older events "
+            "are not reached."
+        ]
 
 
 def _shown(value: object) -> str:
@@ -643,7 +671,7 @@ def _read_status(path: Path) -> tuple[bytes, float]:
     return read_regular(path, STATUS_BYTES), _modified(path)
 
 
-class StatusInput(InstanceInput):
+class StatusInput(OffsetInput):
     limit: int = Field(
         default=DEFAULT_EVENTS,
         ge=1,
@@ -676,7 +704,7 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
             f"{KIND} instance {instance!r}: its status file is not OpenAudible's"
         ) from None
     try:
-        tail, _ = await read_in_thread(read_tail, log_path, TAIL_BYTES)
+        tail, cut = await read_in_thread(read_tail, log_path, TAIL_BYTES)
     except OSError as error:
         name = type(error).__name__
         raise Unreadable(f"{KIND} instance {instance!r}: its log cannot be read ({name})") from None
@@ -689,16 +717,24 @@ async def openaudible_status(context: ToolContext, arguments: StatusInput) -> Op
             library_error = type(error).__name__
     # Parsed off the event loop, so other calls go on meanwhile; the parse is linear and bounded.
     events, warnings, severe, total = await anyio.to_thread.run_sync(log, tail)
+    # The log has no way to start later: the page is cut from the events read (the end of the log).
+    newest_first = list(reversed(events))
+    shown = newest_first[arguments.offset : arguments.offset + arguments.limit]
     return OpenAudibleStatus(
         instance=instance,
         status=state,
         library_saved=saved,
         library_error=library_error,
-        events=list(reversed(events))[: arguments.limit],
+        events=shown,
         warnings=warnings,
         severe=severe,
         records_read=total,
         searched_bytes=len(tail),
+        events_read=len(newest_first),
+        log_cut=cut,
+        returned=len(shown),
+        truncated=arguments.offset + len(shown) < len(newest_first),
+        offset=arguments.offset,
     )
 
 

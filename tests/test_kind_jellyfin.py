@@ -472,7 +472,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                     )
                 )
             ),
-            ("limit", "parentId"),
+            ("limit", "parentId", "startIndex"),
         ),
         (
             "item",
@@ -511,7 +511,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
                     )
                 )
             ),
-            ("limit",),
+            ("limit", "startIndex"),
         ),
         (
             "collection",
@@ -525,7 +525,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "GET",
             "/Items",
             tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "DateCreated")))),
-            ("limit", "parentId"),
+            ("limit", "parentId", "startIndex"),
         ),
         (
             "titles",
@@ -550,6 +550,35 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             "/System/ActivityLog/Entries",
             (("hasUserId", "true"),),
             ("limit", "startIndex"),
+        ),
+        (
+            "library_page",
+            "GET",
+            "/Items",
+            tuple(
+                sorted(
+                    (
+                        *_SLIM,
+                        ("recursive", "true"),
+                        ("fields", "ProviderIds,MediaSources,DateCreated"),
+                    )
+                )
+            ),
+            ("includeItemTypes", "limit", "parentId", "sortBy", "sortOrder", "startIndex"),
+        ),
+        (
+            "library_ids",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("fields", "DateCreated,ProviderIds")))),
+            ("includeItemTypes", "limit", "parentId", "sortBy", "sortOrder", "startIndex"),
+        ),
+        (
+            "played_list",
+            "GET",
+            "/Items",
+            tuple(sorted((*_SLIM, ("recursive", "true"), ("isPlayed", "true")))),
+            ("includeItemTypes", "limit", "parentId", "startIndex", "userId"),
         ),
         ("players", "GET", "/Users", (), ()),
         (
@@ -581,6 +610,7 @@ def test_the_request_list_is_exactly_these_reads() -> None:
 _ITEMS_PARAMETERS = {
     "recursive", "sortBy", "sortOrder", "includeItemTypes", "fields", "enableImages",
     "enableUserData", "limit", "parentId", "ids", "searchTerm", "collapseBoxSetItems", "userId",
+    "startIndex", "isPlayed",
 }  # fmt: skip
 _ENDPOINT_PARAMETERS = {
     "/Items": _ITEMS_PARAMETERS,
@@ -847,6 +877,7 @@ def test_the_kind_is_registered_with_a_key() -> None:
     assert [t.name for t in JELLYFIN.tools] == [
         "jellyfin_libraries",
         "jellyfin_recent",
+        "jellyfin_library",
         "jellyfin_item",
         "jellyfin_collections",
         "jellyfin_collection",
@@ -993,7 +1024,7 @@ async def test_recent_reports_the_total_and_that_the_list_is_cut() -> None:
     assert (output.total, output.returned, output.truncated) == (40, 2, True)
 
 
-async def test_recent_without_a_total_counts_what_came() -> None:
+async def test_recent_without_a_total_says_a_full_page_may_have_more() -> None:
     rows = [movie(Id=hexid(n)) for n in range(5)]
     router = items_router(rows={"recent": rows})
 
@@ -1006,7 +1037,13 @@ async def test_recent_without_a_total_counts_what_came() -> None:
         JELLYFIN, "jellyfin_recent", answers(**{"/Items": without_total}), {"limit": 5}
     )
     assert isinstance(output, mb.Recent)
-    assert (output.total, output.returned, output.truncated) == (5, 5, False)
+    # With no total, a page as long as the limit may be followed by more: never "the last page".
+    assert (output.total, output.returned, output.truncated) == (5, 5, True)
+    short, _ = await call(
+        JELLYFIN, "jellyfin_recent", answers(**{"/Items": without_total}), {"limit": 6}
+    )
+    assert isinstance(short, mb.Recent)
+    assert (short.total, short.returned, short.truncated) == (5, 5, False)
 
 
 async def test_a_server_that_ignored_the_type_filter_is_an_error() -> None:
@@ -2608,3 +2645,49 @@ async def test_the_offset_to_continue_at_counts_from_where_the_read_began() -> N
     assert output.scanned == 2000
     assert output.next_offset == 2300
     assert "not read to its end" in output.text()
+
+
+async def test_recent_reads_on_past_a_row_it_left_out_without_skipping_or_repeating() -> None:
+    """A collection the server put among the films is left out; the offset to read on from counts
+    the server's rows, not the listed ones, also when the page is then cut."""
+    rows = [movie(Id=hexid(n), Name=f"Film {n}") for n in range(1, 12)]
+    rows[2] = {"Name": "A box", "Id": BOXSET_ID, "Type": "BoxSet"}
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        at, many = int(request.url.params["startIndex"]), int(request.url.params["limit"])
+        return httpx.Response(
+            200,
+            json={"Items": rows[at : at + many], "TotalRecordCount": len(rows), "StartIndex": at},
+        )
+
+    first, _ = await call(JELLYFIN, "jellyfin_recent", answers(**{"/Items": serve}), {"limit": 5})
+    assert isinstance(first, mb.Recent)
+    assert first.returned == 4
+    assert first.next_offset == 5
+    assert first.truncated is True
+    cut = first.first(2)
+    assert cut.returned == 2
+    assert cut.next_offset == first.places[2] == 3  # the film after the box, not the page's end
+    second, _ = await call(
+        JELLYFIN, "jellyfin_recent", answers(**{"/Items": serve}), {"limit": 5, "offset": 5}
+    )
+    assert isinstance(second, mb.Recent)
+    titles = [i.title for i in first.items] + [i.title for i in second.items]
+    assert len(titles) == len(set(titles)) == 9  # the box set is left out, no film twice
+    assert second.next_offset == 10
+
+
+async def test_a_server_that_starts_elsewhere_than_asked_is_an_error() -> None:
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={"Items": [movie()], "TotalRecordCount": 9, "StartIndex": 0}
+        )
+
+    with pytest.raises(ToolError, match="did not apply the start"):
+        await call(
+            JELLYFIN, "jellyfin_recent", answers(**{"/Items": serve}), {"limit": 5, "offset": 5}
+        )
+
+
+async def test_the_places_of_a_recent_list_are_hidden_from_the_answer() -> None:
+    assert mb.Recent.hidden_fields == ("places",)

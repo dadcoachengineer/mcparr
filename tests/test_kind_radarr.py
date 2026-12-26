@@ -432,7 +432,7 @@ async def test_a_title_of_only_marks_and_a_bad_id_are_refused() -> None:
     with pytest.raises(BadArguments, match="title: give at least one letter") as caught:
         await call(RADARR, "radarr_missing", answers, {"title": " "})
     assert reasons.of(caught.value) == "bad arguments"
-    for bad in ({"movie_id": 0}, {"offset": -1}, {"offset": 10_001}, {"title": ""}):
+    for bad in ({"movie_id": 0}, {"offset": -1}, {"offset": 1_000_001}, {"title": ""}):
         with pytest.raises(ValidationError):
             tool(RADARR, "radarr_missing").input_model.model_validate_json(json.dumps(bad))
 

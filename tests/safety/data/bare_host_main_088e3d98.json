@@ -1,0 +1,1503 @@
+{
+ "commit": "088e3d98",
+ "note": "main's redact() output for each line, and the output now where it differs. kind: ordinary (no login: as on main, but for the rows with a now) or login (the made-up password is hidden now, or left shown on purpose where now is empty).",
+ "rows": [
+  {
+   "text": "Next run at 10:30@home",
+   "kind": "ordinary",
+   "main": "Next run at 10:30@home",
+   "now": null
+  },
+  {
+   "text": "Scheduled 09:15@office daily",
+   "kind": "ordinary",
+   "main": "Scheduled 09:15@office daily",
+   "now": null
+  },
+  {
+   "text": "meeting 14:00@room12",
+   "kind": "ordinary",
+   "main": "meeting 14:00@room12",
+   "now": null
+  },
+  {
+   "text": "ETA 3:45@gate",
+   "kind": "ordinary",
+   "main": "ETA 3:45@gate",
+   "now": null
+  },
+  {
+   "text": "Task runs 02:00@nas weekly",
+   "kind": "ordinary",
+   "main": "Task runs 02:00@nas weekly",
+   "now": null
+  },
+  {
+   "text": "uptime 12:34:56@host",
+   "kind": "ordinary",
+   "main": "uptime 12:34:56@host",
+   "now": null
+  },
+  {
+   "text": "2026-12-25T10:30:00@nas",
+   "kind": "ordinary",
+   "main": "2026-12-25T10:30:00@nas",
+   "now": null
+  },
+  {
+   "text": "Airs 20:00@Sundays",
+   "kind": "ordinary",
+   "main": "Airs 20:00@Sundays",
+   "now": null
+  },
+  {
+   "text": "cron 0:30@night",
+   "kind": "ordinary",
+   "main": "cron 0:30@night",
+   "now": null
+  },
+  {
+   "text": "Window 22:00@weekends",
+   "kind": "ordinary",
+   "main": "Window 22:00@weekends",
+   "now": null
+  },
+  {
+   "text": "Maintenance 1:30@dawn",
+   "kind": "ordinary",
+   "main": "Maintenance 1:30@dawn",
+   "now": null
+  },
+  {
+   "text": "ratio 16:9@60fps",
+   "kind": "ordinary",
+   "main": "ratio 16:9@60fps",
+   "now": null
+  },
+  {
+   "text": "Video: 1920:1080@24fps",
+   "kind": "ordinary",
+   "main": "Video: 1920:1080@24fps",
+   "now": null
+  },
+  {
+   "text": "Stream 2160p:60@HDR",
+   "kind": "ordinary",
+   "main": "Stream 2160p:60@HDR",
+   "now": null
+  },
+  {
+   "text": "Resolution 3840:2160@30",
+   "kind": "ordinary",
+   "main": "Resolution 3840:2160@30",
+   "now": null
+  },
+  {
+   "text": "Sat 11:45@lodge",
+   "kind": "ordinary",
+   "main": "Sat 11:45@lodge",
+   "now": null
+  },
+  {
+   "text": "Backup 23:59@midnight finished",
+   "kind": "ordinary",
+   "main": "Backup 23:59@midnight finished",
+   "now": null
+  },
+  {
+   "text": "Rescheduled to 7:05@kitchen",
+   "kind": "ordinary",
+   "main": "Rescheduled to 7:05@kitchen",
+   "now": null
+  },
+  {
+   "text": "Release:Name.2160p@Group",
+   "kind": "ordinary",
+   "main": "Release:Name.2160p@Group",
+   "now": null
+  },
+  {
+   "text": "Live.At.The.Arena.2020:Artist@Stage.1080p",
+   "kind": "ordinary",
+   "main": "Live.At.The.Arena.2020:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "Concert:Artist@Venue",
+   "kind": "ordinary",
+   "main": "Concert:Artist@Venue",
+   "now": null
+  },
+  {
+   "text": "Mission:Impossible@Dawn",
+   "kind": "ordinary",
+   "main": "Mission:Impossible@Dawn",
+   "now": null
+  },
+  {
+   "text": "Show.Name.S01E02:Episode@Provider",
+   "kind": "ordinary",
+   "main": "Show.Name.S01E02:Episode@Provider",
+   "now": null
+  },
+  {
+   "text": "Movie:Title@Cinema",
+   "kind": "ordinary",
+   "main": "Movie:Title@Cinema",
+   "now": null
+  },
+  {
+   "text": "Title: Name@Home (2020)",
+   "kind": "ordinary",
+   "main": "Title: Name@Home (2020)",
+   "now": null
+  },
+  {
+   "text": "Movie Title: Subtitle @ Cinema 2024",
+   "kind": "ordinary",
+   "main": "Movie Title: Subtitle @ Cinema 2024",
+   "now": null
+  },
+  {
+   "text": "Series: Name.S02@HBO",
+   "kind": "ordinary",
+   "main": "Series: Name.S02@HBO",
+   "now": null
+  },
+  {
+   "text": "Album:Greatest.Hits.2001@Studio",
+   "kind": "ordinary",
+   "main": "Album:Greatest.Hits.2001@Studio",
+   "now": null
+  },
+  {
+   "text": "Documentary:Planet.Earth.II@BBC",
+   "kind": "ordinary",
+   "main": "Documentary:Planet.Earth.II@BBC",
+   "now": null
+  },
+  {
+   "text": "Season:3@Netflix",
+   "kind": "ordinary",
+   "main": "Season:3@Netflix",
+   "now": null
+  },
+  {
+   "text": "Show.Name.2024.S01E01.1080p.WEB.H264-GRP@indexer",
+   "kind": "ordinary",
+   "main": "Show.Name.2024.S01E01.1080p.WEB.H264-GRP@indexer",
+   "now": null
+  },
+  {
+   "text": "Anime:Title.v2@Subs",
+   "kind": "ordinary",
+   "main": "Anime:Title.v2@Subs",
+   "now": null
+  },
+  {
+   "text": "Torrent:Film.2020.1080p.BluRay.x264@Tracker",
+   "kind": "ordinary",
+   "main": "Torrent:Film.2020.1080p.BluRay.x264@Tracker",
+   "now": null
+  },
+  {
+   "text": "Name:The.Movie.2019.2160p.UHD@Site",
+   "kind": "ordinary",
+   "main": "Name:The.Movie.2019.2160p.UHD@Site",
+   "now": null
+  },
+  {
+   "text": "follow us on x:@name",
+   "kind": "ordinary",
+   "main": "follow us on x:@name",
+   "now": null
+  },
+  {
+   "text": "twitter:@handle",
+   "kind": "ordinary",
+   "main": "twitter:@handle",
+   "now": null
+  },
+  {
+   "text": "IRC: nick@network",
+   "kind": "ordinary",
+   "main": "IRC: nick@network",
+   "now": null
+  },
+  {
+   "text": "irc:nick@libera",
+   "kind": "ordinary",
+   "main": "irc:nick@libera",
+   "now": null
+  },
+  {
+   "text": "contact:alice@libera",
+   "kind": "ordinary",
+   "main": "contact:alice@libera",
+   "now": null
+  },
+  {
+   "text": "chat:Bob2@lounge",
+   "kind": "ordinary",
+   "main": "chat:Bob2@lounge",
+   "now": null
+  },
+  {
+   "text": "Re: name@work",
+   "kind": "ordinary",
+   "main": "Re: name@work",
+   "now": null
+  },
+  {
+   "text": "Fwd: bob@home",
+   "kind": "ordinary",
+   "main": "Fwd: bob@home",
+   "now": null
+  },
+  {
+   "text": "From: bob@home",
+   "kind": "ordinary",
+   "main": "From: bob@home",
+   "now": null
+  },
+  {
+   "text": "reply:bob@work",
+   "kind": "ordinary",
+   "main": "reply:bob@work",
+   "now": null
+  },
+  {
+   "text": "nick:Jason99@irc",
+   "kind": "ordinary",
+   "main": "nick:Jason99@irc",
+   "now": null
+  },
+  {
+   "text": "user:jsmith@intranet",
+   "kind": "ordinary",
+   "main": "user:jsmith@intranet",
+   "now": null
+  },
+  {
+   "text": "owner:Alice1@team",
+   "kind": "ordinary",
+   "main": "owner:Alice1@team",
+   "now": null
+  },
+  {
+   "text": "assignee:bob@team",
+   "kind": "ordinary",
+   "main": "assignee:bob@team",
+   "now": null
+  },
+  {
+   "text": "Tag:release@latest",
+   "kind": "ordinary",
+   "main": "Tag:release@latest",
+   "now": null
+  },
+  {
+   "text": "DM:dave@slack",
+   "kind": "ordinary",
+   "main": "DM:dave@slack",
+   "now": null
+  },
+  {
+   "text": "mention:@here",
+   "kind": "ordinary",
+   "main": "mention:@here",
+   "now": null
+  },
+  {
+   "text": "by:jsmith@nas",
+   "kind": "ordinary",
+   "main": "by:jsmith@nas",
+   "now": null
+  },
+  {
+   "text": "added by:Bob@home",
+   "kind": "ordinary",
+   "main": "added by:Bob@home",
+   "now": null
+  },
+  {
+   "text": "cron: root@nas",
+   "kind": "ordinary",
+   "main": "cron: root@nas",
+   "now": null
+  },
+  {
+   "text": "Mail:bob@example.org",
+   "kind": "ordinary",
+   "main": "Mail:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "mail:bob@example.org",
+   "kind": "ordinary",
+   "main": "mail:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "Email:Bob.Smith@example.com",
+   "kind": "ordinary",
+   "main": "Email:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "email:bob.smith@corp",
+   "kind": "ordinary",
+   "main": "email:bob.smith@corp",
+   "now": null
+  },
+  {
+   "text": "contact:alice.jones@corp",
+   "kind": "ordinary",
+   "main": "contact:alice.jones@corp",
+   "now": null
+  },
+  {
+   "text": "owner:root@localhost",
+   "kind": "ordinary",
+   "main": "owner:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "To:root@nas",
+   "kind": "ordinary",
+   "main": "To:root@nas",
+   "now": null
+  },
+  {
+   "text": "Cc:admin@intranet",
+   "kind": "ordinary",
+   "main": "Cc:admin@intranet",
+   "now": null
+  },
+  {
+   "text": "sender:noreply@mail",
+   "kind": "ordinary",
+   "main": "sender:noreply@mail",
+   "now": null
+  },
+  {
+   "text": "from:postmaster@mail",
+   "kind": "ordinary",
+   "main": "from:postmaster@mail",
+   "now": null
+  },
+  {
+   "text": "origin\tgit@nas:media/repo.git (fetch)",
+   "kind": "ordinary",
+   "main": "origin\tgit@nas:media/repo.git (fetch)",
+   "now": null
+  },
+  {
+   "text": "Pushing to git@nas:repo.git",
+   "kind": "ordinary",
+   "main": "Pushing to git@nas:repo.git",
+   "now": null
+  },
+  {
+   "text": "remote:git@nas",
+   "kind": "ordinary",
+   "main": "remote:git@nas",
+   "now": null
+  },
+  {
+   "text": "scp backup.tar user@nas:/data",
+   "kind": "ordinary",
+   "main": "scp backup.tar user@nas:/data",
+   "now": null
+  },
+  {
+   "text": "ssh root@nas",
+   "kind": "ordinary",
+   "main": "ssh root@nas",
+   "now": null
+  },
+  {
+   "text": "jason@nas:~$ ls",
+   "kind": "ordinary",
+   "main": "jason@nas:~$ ls",
+   "now": null
+  },
+  {
+   "text": "root@nas:/mnt# df",
+   "kind": "ordinary",
+   "main": "root@nas:/mnt# df",
+   "now": null
+  },
+  {
+   "text": "Connection to nas closed. user@nas:22",
+   "kind": "ordinary",
+   "main": "Connection to nas closed. user@nas:22",
+   "now": null
+  },
+  {
+   "text": "git clone git@github.com:org/repo.git",
+   "kind": "ordinary",
+   "main": "git clone [REDACTED-EMAIL]:org/repo.git",
+   "now": null
+  },
+  {
+   "text": "ssh_exchange_identification: Connection closed by remote host from jason@laptop",
+   "kind": "ordinary",
+   "main": "ssh_exchange_identification: Connection closed by remote host from jason@laptop",
+   "now": null
+  },
+  {
+   "text": "Accepted publickey for jason from 192.0.2.7 port 51234 ssh2: RSA SHA256:abcDEF123ghi",
+   "kind": "ordinary",
+   "main": "Accepted publickey for jason from [REDACTED-IP] port 51234 ssh2: RSA SHA256:abcDEF123ghi",
+   "now": null
+  },
+  {
+   "text": "sshd[912]: session opened for user jason by (uid=0)",
+   "kind": "ordinary",
+   "main": "sshd[912]: session opened for user jason by (uid=0)",
+   "now": null
+  },
+  {
+   "text": "Host key for nas:22@fingerprint",
+   "kind": "ordinary",
+   "main": "Host key for nas:22@fingerprint",
+   "now": null
+  },
+  {
+   "text": "repo:main@nas",
+   "kind": "ordinary",
+   "main": "repo:main@nas",
+   "now": null
+  },
+  {
+   "text": "branch:feature-x@origin",
+   "kind": "ordinary",
+   "main": "branch:feature-x@origin",
+   "now": null
+  },
+  {
+   "text": "ref:refs/heads/main@abc123",
+   "kind": "ordinary",
+   "main": "ref:refs/heads/main@abc123",
+   "now": null
+  },
+  {
+   "text": "commit:abc123@main",
+   "kind": "ordinary",
+   "main": "commit:abc123@main",
+   "now": null
+  },
+  {
+   "text": "git fetch origin:main@upstream",
+   "kind": "ordinary",
+   "main": "git fetch origin:main@upstream",
+   "now": null
+  },
+  {
+   "text": "tag:v1.2.3@abc1234",
+   "kind": "ordinary",
+   "main": "tag:v1.2.3@abc1234",
+   "now": null
+  },
+  {
+   "text": "HEAD:main@origin",
+   "kind": "ordinary",
+   "main": "HEAD:main@origin",
+   "now": null
+  },
+  {
+   "text": "image: nginx:1.25@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "image: nginx:1.25@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "pms-docker:1.40@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "pms-docker:1.40@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "app:v1.2.3@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "app:v1.2.3@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "postgres:16-alpine@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "postgres:16-alpine@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "registry:5000@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "registry:5000@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "image:app@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "image:app@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "Pulling from library/redis: 7.2@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "Pulling from library/redis: 7.2@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "Digest: sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "Digest: sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "ghcr.io/org/app:v1.2.3@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "ghcr.io/org/app:v1.2.3@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "repo:tag@sha512:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "repo:tag@sha512:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "name:tag@sha384:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "name:tag@sha384:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "alpine:3.19@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "alpine:3.19@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "linuxserver/sonarr:4.0.1.929@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "linuxserver/sonarr:4.0.1.929@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "sonarr:latest@sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "sonarr:latest@sha256:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "image:tag@blake3:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "image:tag@blake3:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "x:1@whirlpool:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "x:1@whirlpool:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "x:2@ripemd:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+   "kind": "ordinary",
+   "main": "x:2@ripemd:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "docker run app:v2@latest",
+   "kind": "ordinary",
+   "main": "docker run app:v2@latest",
+   "now": null
+  },
+  {
+   "text": "image app:main@latest",
+   "kind": "ordinary",
+   "main": "image app:main@latest",
+   "now": null
+  },
+  {
+   "text": "image:1.2.3@latest",
+   "kind": "ordinary",
+   "main": "image:1.2.3@latest",
+   "now": null
+  },
+  {
+   "text": "requests:2.31.0@latest",
+   "kind": "ordinary",
+   "main": "requests:2.31.0@latest",
+   "now": null
+  },
+  {
+   "text": "net:v0.1.0@latest",
+   "kind": "ordinary",
+   "main": "net:v0.1.0@latest",
+   "now": null
+  },
+  {
+   "text": "pkg:name@v1",
+   "kind": "ordinary",
+   "main": "pkg:name@v1",
+   "now": null
+  },
+  {
+   "text": "plugin:name@1",
+   "kind": "ordinary",
+   "main": "plugin:name@1",
+   "now": null
+  },
+  {
+   "text": "sonarr:v4@main",
+   "kind": "ordinary",
+   "main": "sonarr:v4@main",
+   "now": null
+  },
+  {
+   "text": "npm: left-pad@1.3.0",
+   "kind": "ordinary",
+   "main": "npm: [REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "@types/node@20.1.0",
+   "kind": "ordinary",
+   "main": "@types/[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "pip: requests==2.31.0",
+   "kind": "ordinary",
+   "main": "pip: requests==2.31.0",
+   "now": null
+  },
+  {
+   "text": "deps:left-pad@1.3.0",
+   "kind": "ordinary",
+   "main": "deps:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "dep:react-18.2.0@next",
+   "kind": "ordinary",
+   "main": "dep:react-18.2.0@next",
+   "now": null
+  },
+  {
+   "text": "lib:serde-1.0@stable",
+   "kind": "ordinary",
+   "main": "lib:serde-1.0@stable",
+   "now": null
+  },
+  {
+   "text": "cargo:serde@1",
+   "kind": "ordinary",
+   "main": "cargo:serde@1",
+   "now": null
+  },
+  {
+   "text": "yarn:react@18",
+   "kind": "ordinary",
+   "main": "yarn:react@18",
+   "now": null
+  },
+  {
+   "text": "package:lodash@4.17.21",
+   "kind": "ordinary",
+   "main": "package:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "module:express@4",
+   "kind": "ordinary",
+   "main": "module:express@4",
+   "now": null
+  },
+  {
+   "text": "go:golang.org/x/text@v0.14.0",
+   "kind": "ordinary",
+   "main": "go:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "mod:text@v0.14.0",
+   "kind": "ordinary",
+   "main": "mod:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "version:1.2.3@build45",
+   "kind": "ordinary",
+   "main": "version:1.2.3@build45",
+   "now": null
+  },
+  {
+   "text": "build:1234@main",
+   "kind": "ordinary",
+   "main": "build:1234@main",
+   "now": null
+  },
+  {
+   "text": "release:2.0@beta",
+   "kind": "ordinary",
+   "main": "release:2.0@beta",
+   "now": null
+  },
+  {
+   "text": "tool:node@20",
+   "kind": "ordinary",
+   "main": "tool:node@20",
+   "now": null
+  },
+  {
+   "text": "node:18.2.0@lts",
+   "kind": "ordinary",
+   "main": "node:18.2.0@lts",
+   "now": null
+  },
+  {
+   "text": "python:3.12@slim",
+   "kind": "ordinary",
+   "main": "python:3.12@slim",
+   "now": null
+  },
+  {
+   "text": "Using pkg:app-1.2@stable",
+   "kind": "ordinary",
+   "main": "Using pkg:app-1.2@stable",
+   "now": null
+  },
+  {
+   "text": "plugin:tautulli-ext@2",
+   "kind": "ordinary",
+   "main": "plugin:tautulli-ext@2",
+   "now": null
+  },
+  {
+   "text": "[Info] DownloadService: Failed to download release:Show.S01E01@Indexer",
+   "kind": "ordinary",
+   "main": "[Info] DownloadService: Failed to download release:Show.S01E01@Indexer",
+   "now": null
+  },
+  {
+   "text": "Prowlarr:Indexer@Tracker returned 200",
+   "kind": "ordinary",
+   "main": "Prowlarr:Indexer@Tracker returned 200",
+   "now": null
+  },
+  {
+   "text": "autobrr: filter:Movies@Tracker approved",
+   "kind": "ordinary",
+   "main": "autobrr: filter:Movies@Tracker approved",
+   "now": null
+  },
+  {
+   "text": "qBittorrent: Tracker:announce@tracker.example.net failed",
+   "kind": "ordinary",
+   "main": "qBittorrent: Tracker:[REDACTED-EMAIL] failed",
+   "now": null
+  },
+  {
+   "text": "Sonarr:Show@TVDB lookup failed",
+   "kind": "ordinary",
+   "main": "Sonarr:Show@TVDB lookup failed",
+   "now": null
+  },
+  {
+   "text": "Radarr:Film.2020@TMDB matched",
+   "kind": "ordinary",
+   "main": "Radarr:Film.2020@TMDB matched",
+   "now": null
+  },
+  {
+   "text": "Plex: Library:Movies@Home scan complete",
+   "kind": "ordinary",
+   "main": "Plex: Library:Movies@Home scan complete",
+   "now": null
+  },
+  {
+   "text": "Tautulli: user:Jason@Plex started stream",
+   "kind": "ordinary",
+   "main": "Tautulli: user:Jason@Plex started stream",
+   "now": null
+  },
+  {
+   "text": "Seerr: requester:Bob@Plex approved",
+   "kind": "ordinary",
+   "main": "Seerr: requester:Bob@Plex approved",
+   "now": null
+  },
+  {
+   "text": "Tdarr: node:Node1@Local picked job",
+   "kind": "ordinary",
+   "main": "Tdarr: node:Node1@Local picked job",
+   "now": null
+  },
+  {
+   "text": "Kuma: monitor:Plex@Home up",
+   "kind": "ordinary",
+   "main": "Kuma: monitor:Plex@Home up",
+   "now": null
+  },
+  {
+   "text": "Docker: container:sonarr@nas started",
+   "kind": "ordinary",
+   "main": "Docker: container:sonarr@nas started",
+   "now": null
+  },
+  {
+   "text": "veth5f3a2b1@if14 entered forwarding state",
+   "kind": "ordinary",
+   "main": "veth5f3a2b1@if14 entered forwarding state",
+   "now": null
+  },
+  {
+   "text": "Interface:veth5f3a@if14",
+   "kind": "ordinary",
+   "main": "Interface:veth5f3a@if14",
+   "now": null
+  },
+  {
+   "text": "eth0@if5 up",
+   "kind": "ordinary",
+   "main": "eth0@if5 up",
+   "now": null
+  },
+  {
+   "text": "docker0:veth12ab@if9",
+   "kind": "ordinary",
+   "main": "docker0:veth12ab@if9",
+   "now": null
+  },
+  {
+   "text": "br-1a2b3c4d:veth9f8e7d6@if31",
+   "kind": "ordinary",
+   "main": "br-1a2b3c4d:veth9f8e7d6@if31",
+   "now": null
+  },
+  {
+   "text": "link:eth0@if5",
+   "kind": "ordinary",
+   "main": "link:eth0@if5",
+   "now": null
+  },
+  {
+   "text": "15:veth5f3a2b1@if14:",
+   "kind": "ordinary",
+   "main": "15:veth5f3a2b1@if14:",
+   "now": null
+  },
+  {
+   "text": "getty@tty1 started",
+   "kind": "ordinary",
+   "main": "getty@tty1 started",
+   "now": null
+  },
+  {
+   "text": "Unit:getty@tty1",
+   "kind": "ordinary",
+   "main": "Unit:getty@tty1",
+   "now": null
+  },
+  {
+   "text": "wg-quick@wg0",
+   "kind": "ordinary",
+   "main": "wg-quick@wg0",
+   "now": null
+  },
+  {
+   "text": "Started wg-quick@wg0",
+   "kind": "ordinary",
+   "main": "Started wg-quick@wg0",
+   "now": null
+  },
+  {
+   "text": "openvpn@client",
+   "kind": "ordinary",
+   "main": "openvpn@client",
+   "now": null
+  },
+  {
+   "text": "unit:user@1000",
+   "kind": "ordinary",
+   "main": "unit:user@1000",
+   "now": null
+  },
+  {
+   "text": "service:docker-compose@media",
+   "kind": "ordinary",
+   "main": "service:docker-compose@media",
+   "now": null
+  },
+  {
+   "text": "zfs: tank/media@auto-2026-12-25",
+   "kind": "ordinary",
+   "main": "zfs: tank/media@auto-2026-12-25",
+   "now": null
+  },
+  {
+   "text": "snapshot:tank/media@weekly",
+   "kind": "ordinary",
+   "main": "snapshot:tank/media@weekly",
+   "now": null
+  },
+  {
+   "text": "taking snapshot tank/media@autosnap_2026-12-25_00:00:01_daily",
+   "kind": "ordinary",
+   "main": "taking snapshot tank/media@autosnap_2026-12-25_00:00:01_daily",
+   "now": null
+  },
+  {
+   "text": "Destroying:tank/media@old1",
+   "kind": "ordinary",
+   "main": "Destroying:tank/media@old1",
+   "now": null
+  },
+  {
+   "text": "snap:pool1/data@GMT-2026.12.25",
+   "kind": "ordinary",
+   "main": "snap:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "zfs:rpool/ROOT@pre-upgrade",
+   "kind": "ordinary",
+   "main": "zfs:rpool/ROOT@pre-upgrade",
+   "now": null
+  },
+  {
+   "text": "volume:vol1@nas",
+   "kind": "ordinary",
+   "main": "volume:vol1@nas",
+   "now": null
+  },
+  {
+   "text": "share:media@nas",
+   "kind": "ordinary",
+   "main": "share:media@nas",
+   "now": null
+  },
+  {
+   "text": "mount:data@nas",
+   "kind": "ordinary",
+   "main": "mount:data@nas",
+   "now": null
+  },
+  {
+   "text": "NFS:media@nas",
+   "kind": "ordinary",
+   "main": "NFS:media@nas",
+   "now": null
+  },
+  {
+   "text": "smb:media1@nas",
+   "kind": "ordinary",
+   "main": "smb:media1@nas",
+   "now": null
+  },
+  {
+   "text": "path:/mnt/data@nas",
+   "kind": "ordinary",
+   "main": "path:/mnt/data@nas",
+   "now": null
+  },
+  {
+   "text": "disk:sda1@nas",
+   "kind": "ordinary",
+   "main": "disk:sda1@nas",
+   "now": null
+  },
+  {
+   "text": "disk 2:WD40EFRX@bay3",
+   "kind": "ordinary",
+   "main": "disk 2:WD40EFRX@bay3",
+   "now": "disk 2:[REDACTED]"
+  },
+  {
+   "text": "drive:WDC-WD40@bay3",
+   "kind": "ordinary",
+   "main": "drive:WDC-WD40@bay3",
+   "now": "drive:[REDACTED]"
+  },
+  {
+   "text": "sensor:temp1@cpu",
+   "kind": "ordinary",
+   "main": "sensor:temp1@cpu",
+   "now": null
+  },
+  {
+   "text": "fan:2@case",
+   "kind": "ordinary",
+   "main": "fan:2@case",
+   "now": null
+  },
+  {
+   "text": "C:\\Users\\bob@home",
+   "kind": "ordinary",
+   "main": "C:\\Users\\bob@home",
+   "now": null
+  },
+  {
+   "text": "D:\\Media\\Show@Season1",
+   "kind": "ordinary",
+   "main": "D:\\Media\\Show@Season1",
+   "now": null
+  },
+  {
+   "text": "key:value@other",
+   "kind": "ordinary",
+   "main": "key:[REDACTED]",
+   "now": null
+  },
+  {
+   "text": "id:42@main",
+   "kind": "ordinary",
+   "main": "id:42@main",
+   "now": null
+  },
+  {
+   "text": "line main.py:42@x",
+   "kind": "ordinary",
+   "main": "line main.py:42@x",
+   "now": null
+  },
+  {
+   "text": "main.py:42:7@x",
+   "kind": "ordinary",
+   "main": "main.py:42:7@x",
+   "now": null
+  },
+  {
+   "text": "foo.py:123@worker",
+   "kind": "ordinary",
+   "main": "foo.py:123@worker",
+   "now": null
+  },
+  {
+   "text": "stack:handler@worker3",
+   "kind": "ordinary",
+   "main": "stack:handler@worker3",
+   "now": null
+  },
+  {
+   "text": "event:Played@Plex",
+   "kind": "ordinary",
+   "main": "event:Played@Plex",
+   "now": null
+  },
+  {
+   "text": "session:abc123@Plex",
+   "kind": "ordinary",
+   "main": "session:abc123@Plex",
+   "now": null
+  },
+  {
+   "text": "player:AppleTV@Living",
+   "kind": "ordinary",
+   "main": "player:AppleTV@Living",
+   "now": null
+  },
+  {
+   "text": "device:iPhone12@Home",
+   "kind": "ordinary",
+   "main": "device:iPhone12@Home",
+   "now": "device:[REDACTED]"
+  },
+  {
+   "text": "client:Chrome@Win10",
+   "kind": "ordinary",
+   "main": "client:Chrome@Win10",
+   "now": null
+  },
+  {
+   "text": "Chrome:118@Windows",
+   "kind": "ordinary",
+   "main": "Chrome:118@Windows",
+   "now": null
+  },
+  {
+   "text": "browser:Firefox120@Linux",
+   "kind": "ordinary",
+   "main": "browser:Firefox120@Linux",
+   "now": "browser:[REDACTED]"
+  },
+  {
+   "text": "agent:curl7@host",
+   "kind": "ordinary",
+   "main": "agent:curl7@host",
+   "now": null
+  },
+  {
+   "text": "lang:en@euro",
+   "kind": "ordinary",
+   "main": "lang:en@euro",
+   "now": null
+  },
+  {
+   "text": "locale:de@euro",
+   "kind": "ordinary",
+   "main": "locale:de@euro",
+   "now": null
+  },
+  {
+   "text": "sr@latin",
+   "kind": "ordinary",
+   "main": "sr@latin",
+   "now": null
+  },
+  {
+   "text": "coords:51.5@0.12",
+   "kind": "ordinary",
+   "main": "coords:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "pos:12@34",
+   "kind": "ordinary",
+   "main": "pos:12@34",
+   "now": null
+  },
+  {
+   "text": "ratio:3@2",
+   "kind": "ordinary",
+   "main": "ratio:3@2",
+   "now": null
+  },
+  {
+   "text": "Score:3@2",
+   "kind": "ordinary",
+   "main": "Score:3@2",
+   "now": null
+  },
+  {
+   "text": "price:12@store",
+   "kind": "ordinary",
+   "main": "price:12@store",
+   "now": null
+  },
+  {
+   "text": "qty:2@5",
+   "kind": "ordinary",
+   "main": "qty:2@5",
+   "now": null
+  },
+  {
+   "text": "rate:5@10",
+   "kind": "ordinary",
+   "main": "rate:5@10",
+   "now": null
+  },
+  {
+   "text": "limit:100@min",
+   "kind": "ordinary",
+   "main": "limit:100@min",
+   "now": null
+  },
+  {
+   "text": "speed:50@home",
+   "kind": "ordinary",
+   "main": "speed:50@home",
+   "now": null
+  },
+  {
+   "text": "mail:bob@example.org",
+   "kind": "ordinary",
+   "main": "mail:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "mailto:bob@example.org",
+   "kind": "ordinary",
+   "main": "mailto:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "user:bob@example.org",
+   "kind": "ordinary",
+   "main": "user:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "contact:ann@mail.example.com",
+   "kind": "ordinary",
+   "main": "contact:[REDACTED-EMAIL]",
+   "now": null
+  },
+  {
+   "text": "user:Zq9xK3mV@nas refused",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "user:Zq9xK3mV@nas refused",
+   "now": "user:[REDACTED] refused"
+  },
+  {
+   "text": "remote=user:Zq9xK3mV@192",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "remote=user:Zq9xK3mV@192",
+   "now": "remote=user:[REDACTED]"
+  },
+  {
+   "text": "dial user:Zq9xK3mV@nas",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "dial user:Zq9xK3mV@nas",
+   "now": "dial user:[REDACTED]"
+  },
+  {
+   "text": "server=user:Zq9xK3mV@nas/",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "server=user:Zq9xK3mV@nas/",
+   "now": "server=user:[REDACTED]/"
+  },
+  {
+   "text": "remote=user:Zq9xK3mV@intranet refused",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "remote=user:Zq9xK3mV@intranet refused",
+   "now": "remote=user:[REDACTED] refused"
+  },
+  {
+   "text": "connect admin:Zq9xK3mV@qnap failed",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "connect admin:Zq9xK3mV@qnap failed",
+   "now": "connect admin:[REDACTED] failed"
+  },
+  {
+   "text": "mount -o cifs://jason:Zq9xK3mV@nas",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "mount -o cifs://[REDACTED]@nas",
+   "now": null
+  },
+  {
+   "text": "proxy=bob:Zq9xK3mV@gateway",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "proxy=bob:Zq9xK3mV@gateway",
+   "now": "proxy=bob:[REDACTED]"
+  },
+  {
+   "text": "Connecting to svc:Zq9xK3mV@db1",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "Connecting to svc:Zq9xK3mV@db1",
+   "now": "Connecting to svc:[REDACTED]"
+  },
+  {
+   "text": "smb: backup:Zq9xK3mV@nas error",
+   "kind": "login",
+   "password": "Zq9xK3mV",
+   "main": "smb: backup:Zq9xK3mV@nas error",
+   "now": "smb: backup:[REDACTED] error"
+  },
+  {
+   "text": "auth failed for admin:hunter2x@nas",
+   "kind": "login",
+   "password": "hunter2x",
+   "main": "auth failed for admin:hunter2x@nas",
+   "now": "auth failed for admin:[REDACTED]"
+  },
+  {
+   "text": "login root:Tr0ub4dor@router",
+   "kind": "login",
+   "password": "Tr0ub4dor",
+   "main": "login root:Tr0ub4dor@router",
+   "now": "login root:[REDACTED]"
+  },
+  {
+   "text": "ftp user:p4ssw0rd@files",
+   "kind": "login",
+   "password": "p4ssw0rd",
+   "main": "ftp user:p4ssw0rd@files",
+   "now": "ftp user:[REDACTED]"
+  },
+  {
+   "text": "sync jason:S3cret#9@backup",
+   "kind": "login",
+   "password": "S3cret#9",
+   "main": "sync jason:S3cret#9@backup",
+   "now": "sync jason:[REDACTED]"
+  },
+  {
+   "text": "db admin:Passw0rd!@pgdb",
+   "kind": "login",
+   "password": "Passw0rd!",
+   "main": "db admin:Passw0rd!@pgdb",
+   "now": "db admin:[REDACTED]"
+  },
+  {
+   "text": "proxy: bob:Spring2024@fw",
+   "kind": "login",
+   "password": "Spring2024",
+   "main": "proxy: bob:Spring2024@fw",
+   "now": "proxy: bob:[REDACTED]"
+  },
+  {
+   "text": "dial user:abcd1234@nas refused",
+   "kind": "login",
+   "password": "abcd1234",
+   "main": "dial user:abcd1234@nas refused",
+   "now": "dial user:[REDACTED] refused"
+  },
+  {
+   "text": "mqtt user:9f8a7b6c5d@broker",
+   "kind": "login",
+   "password": "9f8a7b6c5d",
+   "main": "mqtt user:9f8a7b6c5d@broker",
+   "now": "mqtt user:[REDACTED]"
+  },
+  {
+   "text": "user:correct-horse-battery@nas",
+   "kind": "login",
+   "password": "correct-horse-battery",
+   "main": "user:correct-horse-battery@nas",
+   "now": null
+  },
+  {
+   "text": "login jsmith:Winter2025@vpn",
+   "kind": "login",
+   "password": "Winter2025",
+   "main": "login jsmith:Winter2025@vpn",
+   "now": "login jsmith:[REDACTED]"
+  },
+  {
+   "text": "mount //nas: admin:Qw3rty!x@nas",
+   "kind": "login",
+   "password": "Qw3rty!x",
+   "main": "mount //nas: admin:Qw3rty!x@nas",
+   "now": "mount //nas: admin:[REDACTED]"
+  },
+  {
+   "text": "rtsp cam:Xk29dLq7@camera1",
+   "kind": "login",
+   "password": "Xk29dLq7",
+   "main": "rtsp cam:Xk29dLq7@camera1",
+   "now": "rtsp cam:[REDACTED]"
+  },
+  {
+   "text": "irc svc:Zq9xK3mV!@bouncer",
+   "kind": "login",
+   "password": "Zq9xK3mV!",
+   "main": "irc svc:Zq9xK3mV!@bouncer",
+   "now": "irc svc:[REDACTED]"
+  },
+  {
+   "text": "irc svc:A1b2C3d4E5f6@bouncer",
+   "kind": "login",
+   "password": "A1b2C3d4E5f6",
+   "main": "irc svc:A1b2C3d4E5f6@bouncer",
+   "now": "irc svc:[REDACTED]"
+  },
+  {
+   "text": "ssh tunnel ops:g7T!pq2Lw@jump",
+   "kind": "login",
+   "password": "g7T!pq2Lw",
+   "main": "ssh tunnel ops:g7T!pq2Lw@jump",
+   "now": "ssh tunnel ops:[REDACTED]"
+  },
+  {
+   "text": "redis default:Vx8mQ2nL@cache",
+   "kind": "login",
+   "password": "Vx8mQ2nL",
+   "main": "redis default:Vx8mQ2nL@cache",
+   "now": "redis default:[REDACTED]"
+  },
+  {
+   "text": "dial user:swordfish@nas",
+   "kind": "login",
+   "password": "swordfish",
+   "main": "dial user:swordfish@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:hunter2@nas",
+   "kind": "login",
+   "password": "hunter2",
+   "main": "dial user:hunter2@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:letmein@nas",
+   "kind": "login",
+   "password": "letmein",
+   "main": "dial user:letmein@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:123456@nas",
+   "kind": "login",
+   "password": "123456",
+   "main": "dial user:123456@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:password1@nas",
+   "kind": "login",
+   "password": "password1",
+   "main": "dial user:password1@nas",
+   "now": "dial user:[REDACTED]"
+  },
+  {
+   "text": "dial user:qwerty@nas",
+   "kind": "login",
+   "password": "qwerty",
+   "main": "dial user:qwerty@nas",
+   "now": null
+  },
+  {
+   "text": "dial admin:admin@nas",
+   "kind": "login",
+   "password": "admin",
+   "main": "dial admin:admin@nas",
+   "now": null
+  },
+  {
+   "text": "dial admin:1234@nas",
+   "kind": "login",
+   "password": "1234",
+   "main": "dial admin:1234@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:Pass@nas",
+   "kind": "login",
+   "password": "Pass",
+   "main": "dial user:Pass@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:Summer@nas",
+   "kind": "login",
+   "password": "Summer",
+   "main": "dial user:Summer@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:s3cr3t@nas",
+   "kind": "login",
+   "password": "s3cr3t",
+   "main": "dial user:s3cr3t@nas",
+   "now": null
+  },
+  {
+   "text": "dial user:hunter2x@nas",
+   "kind": "login",
+   "password": "hunter2x",
+   "main": "dial user:hunter2x@nas",
+   "now": "dial user:[REDACTED]"
+  },
+  {
+   "text": "dial user:P@ss@nas",
+   "kind": "login",
+   "password": "P@ss",
+   "main": "dial user:P@ss@nas",
+   "now": null
+  }
+ ]
+}

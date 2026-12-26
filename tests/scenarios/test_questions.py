@@ -100,6 +100,10 @@ def test_the_catalog_has_the_ten_first_questions_and_each_id_once() -> None:
 def test_a_path_names_only_tools_the_registry_has() -> None:
     from mcparr.kinds import KINDS
 
-    names = {t.name for kind in KINDS.values() for t in kind.tools} | {"stack_health", "stack_find"}
+    names = {t.name for kind in KINDS.values() for t in kind.tools} | {
+        "stack_health",
+        "stack_find",
+        "stack_timeline",
+    }
     for question in QUESTIONS:
         assert {s.tool for s in question.path} <= names, question.id

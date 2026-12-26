@@ -47,6 +47,7 @@ from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.docker_check import HARD_SECONDS, LogCheck, check_log
 from mcparr.logins import LoginLocks, login_gate
 from mcparr.masking_policy import MaskPolicy
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -73,7 +74,7 @@ from mcparr.safety.unfence import unfence_arguments
 from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
-from mcparr.tools.fit import fit, read_on_note, too_large
+from mcparr.tools.fit import fit, hold_back, page_note, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -89,6 +90,8 @@ from mcparr.tools.registry import (
     result_text,
 )
 from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
+from mcparr.tools.timeline import READS as TIMELINE_READS
+from mcparr.tools.timeline import stack_timeline_tool
 
 CALL_DEADLINE_SECONDS: Final = 120.0
 MAX_ACTIVITY_ARGUMENTS: Final = 2000
@@ -403,6 +406,9 @@ def build_registry(kinds: Mapping[str, ServiceKind], stack_sources: StackSources
     # stack_find reads the kinds it names; a registry without one of them (a test's) omits it.
     if all(kind in kinds for kind, _ in STACK_FIND.reads):
         specs.append(STACK_FIND)
+    # stack_timeline reads the kinds it names, too.
+    if all(kind in kinds for kind, _ in TIMELINE_READS):
+        specs.append(stack_timeline_tool(stack_sources))
     for kind in kinds.values():
         specs.extend(kind.tools)
     rules = {name: kind.rule_names for name, kind in kinds.items()}
@@ -670,6 +676,21 @@ def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, s
         return "stdio", None
     address = client_address(ctx.request, runtime.config.server.trusted_proxies)
     return "http", address_text(address) if address is not None else None
+
+
+def _call_token(ctx: ServerRequestContext[Any]) -> tuple[str | None, str | None]:
+    """The id and name of the bearer token an HTTP call came with (#464), as the HTTP layer set
+    them; None for both over stdio, which has no token."""
+    if not isinstance(ctx.request, HTTPConnection):
+        return None, None
+    found = ctx.request.scope.get("mcparr.token")
+    if (
+        isinstance(found, tuple)
+        and len(found) == 2
+        and all(isinstance(part, str) for part in found)
+    ):
+        return found[0], found[1]
+    return None, None
 
 
 def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
@@ -1178,6 +1199,28 @@ class McpService:
             self.login_locks,
         )
 
+    async def check_log(self, instance: str, container: str) -> LogCheck:
+        """The log check of the interface (#480): ``docker_logs``'s own read and masking, under
+        the settings of a call of it and with the values MCParr holds, counted and nothing else.
+        Its masking stops by itself at ``CHECK_SECONDS`` and says how far it got; a read that does
+        not end is cut at ``HARD_SECONDS`` (:class:`TimeoutError`). No assistant reaches it: only
+        the interface calls it."""
+        spec = self.registry.tools["docker_logs"]
+        context = _Context(
+            self.runtime,
+            self._db,
+            self._kinds,
+            self._transport,
+            self._allowed(spec),
+            self.login_locks,
+        )
+        with (
+            shown.calling(self.runtime.policy, spec.service),
+            holding(self._held),
+            anyio.fail_after(HARD_SECONDS),
+        ):
+            return await check_log(context, instance, container)
+
     def state_masking(self) -> AbstractContextManager[object]:
         """What an app's text is read under for the interface: the settings of a ``stack_health``
         call, so a text is masked there as it is for an assistant (#450)."""
@@ -1606,6 +1649,7 @@ class McpService:
                 own = {name for kind, name in used if kind == spec.service}
                 instance = own.pop() if len(own) == 1 else None
             transport, address = _transport(ctx, self.runtime)
+            token_id, token_name = _call_token(ctx)
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx, held),
@@ -1621,6 +1665,8 @@ class McpService:
                 transport=transport,
                 address=address,
                 masking_shown=shown.kinds_recorded(policy, spec.service if spec else None),
+                token_id=token_id,
+                token_name=token_name,
             )
             # The arguments, a validation error and log lines are noted too (#300).
             self._note_user_names(held, self.runtime)
@@ -1752,7 +1798,8 @@ class McpService:
             output = output.model_copy(update={"left_out": left.rows})
         # How to read on, for a page that the caller's own limit ended (#580): first among the notes
         # and after the text, where a cut gives its own sentence instead.
-        note: str | None = read_on_note(output, parsed)
+        output, limit_said = hold_back(output, parsed)
+        note: str | None = limit_said or page_note(output, parsed)
         if own := [*([note] if note else []), *output.own_notes()]:
             output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")
@@ -1862,6 +1909,8 @@ class McpService:
             size = _sizes(output, structured, note)[0]
         if note is not None and structured.get("notes"):
             note = structured["notes"][0]  # the cut's sentence as the looks above left it
+        for hidden in type(output).hidden_fields:
+            structured.pop(hidden, None)
         text = result_text(output, structured, note)
         if (line := shown.kinds_line()) is not None:
             text = f"{line}\n{text}"

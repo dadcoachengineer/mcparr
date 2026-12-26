@@ -190,11 +190,13 @@ class FakeContext(ToolContext):
             self.read_from.append((instance, request))
             return respond(answers.get(request.url.path), request)
 
+        credentials = {part: FAKE_KEY for part in kind.schema.credential_parts}
         return ServiceClient(
             instance,
             BASE_URL,
             kind.narrowed(names),
-            headers=kind.headers({part: FAKE_KEY for part in kind.schema.credential_parts}),
+            headers=kind.headers(credentials),
+            body_credentials=kind.body_credentials(credentials),
             max_response_bytes=kind.max_response_bytes,
             transport=httpx.MockTransport(handle),
         )

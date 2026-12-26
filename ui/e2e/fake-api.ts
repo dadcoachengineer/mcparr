@@ -72,29 +72,63 @@ export class FakeInstances {
   > = {};
   // How long a retry's answer takes, so a test can press keys while it is in flight.
   retryDelayMs = 0;
+  // The refusal the next Save or Test gets, as the server words it (#558): a status and a body.
+  refuse: { status: number; body: Json } | null = null;
+  // Holds a refusal until it resolves, so a test can change the form before it comes back.
+  refuseGate: Promise<void> | null = null;
+  // What a check of a container's log answers (#480), by container: the counts, or a failure. A
+  // container with no entry is not found. ``logCheckGate``, if set, holds every answer until it
+  // resolves, so a test can look at the page while a check runs.
+  logChecks: Record<string, Json> = {};
+  logCheckGate: Promise<void> | null = null;
 
   async install(page: Page): Promise<void> {
-    await page.route(/\/api\/v1\/(kinds|instances)(\/[^?]*)?(\?.*)?$/, async (route) => {
-      const request = route.request();
-      const path = new URL(request.url()).pathname.replace(/^.*\/api\/v1\//, "");
-      const call: Call = { method: request.method(), path, body: parseBody(request) };
-      this.calls.push(call);
-      if (call.body?.["retry_login"] === true && this.retryDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, this.retryDelayMs));
-      }
-      const [status, answer, headers] = this.answer(call);
-      // What the server says of a save that is written and not yet in force (#530).
-      const body =
-        this.applied !== undefined && call.method !== "GET" && status < 300 && answer !== null && typeof answer === "object"
-          ? { ...(answer as object), applied: this.applied }
-          : answer;
-      await route.fulfill({
-        status,
-        contentType: "application/json",
-        headers,
-        body: JSON.stringify(body),
-      });
-    });
+    await page.route(
+      /\/api\/v1\/(kinds|instances)(\/[^?]*)?(\?.*)?$/,
+      async (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname.replace(
+          /^.*\/api\/v1\//,
+          "",
+        );
+        const call: Call = {
+          method: request.method(),
+          path,
+          body: parseBody(request),
+        };
+        this.calls.push(call);
+        if (call.body?.["retry_login"] === true && this.retryDelayMs > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, this.retryDelayMs),
+          );
+        }
+        if (this.refuse !== null && this.refuseGate !== null && call.method !== "GET") {
+          await this.refuseGate;
+        }
+        if (
+          /^instances\/[^/]+\/log-check$/.test(call.path) &&
+          this.logCheckGate !== null
+        ) {
+          await this.logCheckGate;
+        }
+        const [status, answer, headers] = this.answer(call);
+        // What the server says of a save that is written and not yet in force (#530).
+        const body =
+          this.applied !== undefined &&
+          call.method !== "GET" &&
+          status < 300 &&
+          answer !== null &&
+          typeof answer === "object"
+            ? { ...(answer as object), applied: this.applied }
+            : answer;
+        await route.fulfill({
+          status,
+          contentType: "application/json",
+          headers,
+          body: JSON.stringify(body),
+        });
+      },
+    );
   }
 
   private find(name: unknown): Json | undefined {
@@ -125,6 +159,24 @@ export class FakeInstances {
   }
 
   private answer(call: Call): [number, unknown, Record<string, string>] {
+    if (/^instances\/[^/]+\/log-check$/.test(call.path)) {
+      const found = this.logChecks[String(call.body?.["container"])];
+      if (found === undefined) {
+        return [404, { error: "Docker has no container of that name" }, {}];
+      }
+      return typeof found["fail"] === "number"
+        ? [found["fail"], { error: found["error"] }, {}]
+        : [200, found, {}];
+    }
+    if (
+      this.refuse !== null &&
+      call.method !== "GET" &&
+      !call.path.endsWith("/confirm")
+    ) {
+      const refusal = this.refuse;
+      this.refuse = null;
+      return [refusal.status, refusal.body, {}];
+    }
     if (call.method === "GET" && call.path === "kinds") {
       return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
     }
@@ -235,4 +287,23 @@ export async function logIn(page: Page): Promise<void> {
   await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Log in" }).click();
   await page.getByRole("heading", { name: "Home" }).waitFor();
+}
+
+let madeNames = 0;
+
+// A name no other test of this run used: the tokens of one run share a server.
+export function tokenName(prefix = "e2e"): string {
+  madeNames += 1;
+  return `${prefix}-${Date.now().toString(36).slice(-5)}${madeNames}`;
+}
+
+// Opens the token dialog on Home, names the token, and makes it. Returns the token as shown.
+export async function makeToken(page: Page, name: string = tokenName()): Promise<string> {
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  const shown = dialog.getByLabel("New bearer token");
+  await shown.waitFor();
+  return (await shown.textContent()) ?? "";
 }

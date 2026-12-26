@@ -151,7 +151,10 @@ def test_a_known_gap_is_marked_with_its_issue_and_goes_last(
 
 def test_the_real_known_gaps_are_marked_with_their_issues() -> None:
     one_word = (("host", "one word"), ("ending", "a path"), ("scheme", "none"), ("login", "plain"))
-    assert shapes_build.known_gap(one_word) == ("#357", shapes.KNOWN_GAPS[0][1])
+    weak = (*one_word, ("password", "percent-encoded"))
+    assert shapes_build.known_gap(weak) == ("#562", shapes.KNOWN_GAPS[0][1])
+    # A password of the shape of one is hidden before one word: no gap (#562).
+    assert shapes_build.known_gap((*one_word, ("password", "letters and digits"))) is None
     assert shapes_build.known_gap((("host", "one word"), ("ending", "a port"))) is None
 
 

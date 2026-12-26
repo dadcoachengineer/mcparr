@@ -172,7 +172,7 @@ def tools_of_the_world() -> list[str]:
     """Every tool of every kind the world has an app for, read from the registry."""
     in_world = {app.kind for app in ALL_APPS.values()}
     named_tools = {t.name for kind, k in KINDS.items() if kind in in_world for t in k.tools}
-    return sorted(named_tools | {"stack_health", "stack_find"})
+    return sorted(named_tools | {"stack_health", "stack_find", "stack_timeline"})
 
 
 # Arguments every tool of a kind shares one model for (the instance name, a cursor): the whole set

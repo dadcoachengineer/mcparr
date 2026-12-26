@@ -78,7 +78,7 @@ async def test_every_tool_is_in_exactly_one_place(site: Site) -> None:
     ]
     assert sorted(placed) == sorted(set(placed))
     assert set(placed) == set(site.state.tools)
-    assert {t["name"] for t in body["shared"]} == {"stack_find", "stack_health"}
+    assert {t["name"] for t in body["shared"]} == {"stack_find", "stack_health", "stack_timeline"}
     assert all(a["kind"] != "stack" for a in body["apps"])
 
 

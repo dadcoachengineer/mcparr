@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -174,7 +174,9 @@ def plex(world: World, request: httpx.Request) -> httpx.Response:
         if path.startswith("/library/sections/"):  # one library: 1 is the films, 2 the shows
             kind = {"1": "movie", "2": "episode"}.get(path.split("/")[3])
             metas = [m for m in metas if m["type"] == kind]
-        return ok(_container(totalSize=len(metas), Metadata=metas[start : start + size]))
+        return ok(
+            _container(totalSize=len(metas), offset=start, Metadata=metas[start : start + size])
+        )
 
     def sessions() -> httpx.Response:
         live = [s for s in world.streams if s.server == "plex"]
@@ -383,7 +385,7 @@ def _with_mark(world: World, d: Dialect, person: str, item: dict[str, Any]) -> d
             for p in world.plays
         )
     )
-    return {**item, "UserData": {"Played": marked, "PlayCount": 0}}
+    return {**item, "UserData": {"Played": marked, "PlayCount": 0, "PlaybackPositionTicks": 0}}
 
 
 def _mb_item(
@@ -477,6 +479,10 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
             if user is not None and _param(request, "enableUserData") == "true":
                 built = [_with_mark(world, d, user, i) for i in built]
                 built = [i for i in built if i]
+            if _param(request, "isPlayed") == "true" and user is not None:
+                # A user's own list of what they played: an item they may not see is not in it.
+                marked = [_with_mark(world, d, user, i) for i in built]
+                built = [m for m in marked if m and m["UserData"]["Played"]]
             if ids is not None:
                 built = [i for i in built if i["Id"] in ids.split(",")]
             if types is not None:
@@ -485,8 +491,20 @@ def mediabrowser(d: Dialect) -> Callable[[World, httpx.Request], httpx.Response]
                 built = [i for i in built if term.lower() in i["Name"].lower()]
             if parent is not None and parent != d.ident(900):
                 built = []
+            by = _param(request, "sortBy") or ""
+            if by.startswith("DateCreated"):
+                built.sort(key=lambda i: (i["DateCreated"], i["Name"]), reverse=True)
+            elif by.startswith("SortName"):
+                built.sort(key=lambda i: i["Name"])
             limit = int(_param(request, "limit") or len(built) or 1)
-            return ok({"Items": built[:limit], "TotalRecordCount": len(built), "StartIndex": 0})
+            start = int(_param(request, "startIndex") or 0)
+            return ok(
+                {
+                    "Items": built[start : start + limit],
+                    "TotalRecordCount": len(built),
+                    "StartIndex": start,
+                }
+            )
 
         def sessions() -> httpx.Response:
             live = [s for s in world.streams if s.server == d.name]
@@ -656,6 +674,8 @@ def _play_row(world: World, number: int, play: Play) -> dict[str, Any]:
         "title": title.name,
         "grandparent_title": title.name if play.episode else "",
         "year": title.year,
+        "grandparent_rating_key": PLEX_KEYS["paper"] if play.episode else "",
+        "parent_rating_key": 650 + play.episode[0] if play.episode else "",
         "media_index": play.episode[1] if play.episode else None,
         "parent_media_index": play.episode[0] if play.episode else None,
         "transcode_decision": "transcode" if play.version == "uhd" else "direct play",
@@ -664,12 +684,34 @@ def _play_row(world: World, number: int, play: Play) -> dict[str, Any]:
     }
 
 
-def tautulli(world: World, request: httpx.Request) -> httpx.Response:
-    cmd = request.url.params.get("cmd", "")
+# The columns Tautulli's ``search`` looks in (``get_history``'s columns that are searchable).
+_SEARCHED = ("friendly_name", "ip_address", "platform", "product", "player", "full_title")
+
+
+def _history_rows(world: World, params: Mapping[str, str]) -> list[dict[str, Any]]:
+    """The made-up plays that Tautulli's ``get_history`` narrows to, by each filter it takes."""
     plays = sorted(
         (p for p in world.plays if p.server == "plex"), key=lambda p: p.when, reverse=True
     )
     rows = [_play_row(world, n + 1, p) for n, p in enumerate(plays)]
+    if kind := params.get("media_type"):
+        rows = [r for r in rows if r["media_type"] == kind]
+    for name in ("rating_key", "parent_rating_key", "grandparent_rating_key"):
+        if wanted := params.get(name):
+            rows = [r for r in rows if str(r[name]) in wanted.split(",")]
+    if wanted := params.get("user_id"):
+        rows = [r for r in rows if str(r["user_id"]) in wanted.split(",")]
+    if text := params.get("search"):
+        rows = [
+            r
+            for r in rows
+            if any(text.casefold() in str(r.get(c, "")).casefold() for c in _SEARCHED)
+        ]
+    return rows
+
+
+def tautulli(world: World, request: httpx.Request) -> httpx.Response:
+    cmd = request.url.params.get("cmd", "")
 
     def envelope(data: object) -> httpx.Response:
         return ok({"response": {"result": "success", "message": None, "data": data}})
@@ -703,10 +745,24 @@ def tautulli(world: World, request: httpx.Request) -> httpx.Response:
                 ],
             }
         )
+    if cmd == "get_users":
+        # Tautulli's users table: every person the world has, with what it holds beyond the id.
+        return envelope(
+            [
+                {
+                    "row_id": n + 1,
+                    "user_id": str(p.plex_id),
+                    "username": p.tautulli.lower().replace(" ", "-"),
+                    "friendly_name": p.tautulli,
+                    "email": p.email,
+                    "is_active": 1,
+                    "is_archived": 0,
+                }
+                for n, p in enumerate(world.people)
+            ]
+        )
     if cmd == "get_history":
-        kind = request.url.params.get("media_type")
-        if kind:
-            rows = [r for r in rows if r["media_type"] == kind]
+        rows = _history_rows(world, request.url.params)
         start = int(request.url.params.get("start", "0"))
         length = int(request.url.params.get("length", "25"))
         return envelope(
@@ -727,7 +783,7 @@ def tautulli(world: World, request: httpx.Request) -> httpx.Response:
                         "section_name": "Movies",
                         "section_type": "movie",
                         "count": "5",
-                        "plays": len(rows),
+                        "plays": len(_history_rows(world, {})),
                         "is_active": 1,
                     },
                     {

@@ -106,6 +106,7 @@ from mcparr.kinds.common import (
     unexpected,
     word,
 )
+from mcparr.kinds.servarr import MAX_OFFSET, OffsetInput
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.rules import BodyKind, RequestList, RequestRule
@@ -2252,7 +2253,7 @@ _PROGRESS_KEY: Final = "progress"
 _UNJUDGED: Final = frozenset(reason.value for reason in Unjudged)
 
 
-class MissingVideoInput(InstanceInput):
+class MissingVideoInput(OffsetInput):
     narrows = ("frame_percent_below", "rate_percent_below")
     files: int = Field(
         default=20,
@@ -2284,6 +2285,16 @@ class MissingVideoInput(InstanceInput):
         description=f"Most suspects to return (1 to {MAX_SUSPECTS}); each one listed costs "
         "a request to Tdarr, to check it still has the file",
     )
+    offset: Annotated[
+        int,
+        Field(
+            ge=0,
+            le=MAX_OFFSET,
+            description="Suspects to skip, lowest ratio first. After the first page nothing new is "
+            "judged: it reads the suspects among the files judged so far, so the pages of one "
+            "scan do not move under it",
+        ),
+    ] = 0
 
 
 class Suspect(ToolItem):
@@ -2327,6 +2338,7 @@ class MissingVideo(ToolOutput):
     total_suspects: int
     returned: int
     truncated: bool
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     judged: int = Field(description="Files judged so far, on this call and earlier ones")
     judged_now: int = Field(
         description="Files this call looked at: each is judged, or counted in not_judged when "
@@ -2361,7 +2373,13 @@ class MissingVideo(ToolOutput):
             f"{self.instance}: {self.total_suspects} suspects of {self.judged} files judged in "
             f"all, {unjudged} not judged; this call looked at {self.judged_now} "
             f"file{'' if self.judged_now == 1 else 's'}, "
-            + ("scan complete" if self.scan_complete else "scan goes on: call again")
+            + (
+                f"reading the files judged so far (suspects {self.offset + 1} on)"
+                if self.offset
+                else "scan complete"
+                if self.scan_complete
+                else "scan goes on: call again"
+            )
         ]
         lines.extend(
             f"{s.file or s.footprint_id}: {s.frames} frames"
@@ -2374,12 +2392,18 @@ class MissingVideo(ToolOutput):
         return "\n".join(lines)
 
     def own_notes(self) -> list[str]:
-        if not self.suspects:
-            return []
-        return [
-            "Each is a health check that decoded too few frames, not proof of damage: play "
-            "the file to confirm."
-        ]
+        said = []
+        if self.offset:
+            said.append(
+                "Nothing new is judged on a page after the first: this reads the files judged by "
+                "earlier calls. Ask for the first page to go on with the scan."
+            )
+        if self.suspects:
+            said.append(
+                "Each is a health check that decoded too few frames, not proof of damage: play "
+                "the file to confirm."
+            )
+        return said
 
 
 def _video_stream(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -2734,6 +2758,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
     through = _check_date({"lastHealthCheckDate": _obj(state.get(_SCAN_KEY)).get("through")})
     scan = _pass_of((await memory.read(_PROGRESS_KEY)).get(_PROGRESS_KEY))
     began = scan.offset
+    # With an offset the call only pages what is judged: no scan, so no suspect moves meanwhile.
+    scanning = arguments.offset == 0
     judged_now = unreadable = counted = 0
     failure: str | None = None
     # Suspects are checked unless Tdarr failed while the scan read it.
@@ -2743,7 +2769,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
     client = context.client(instance)
     try:
         names = {lib.library_id: lib.name for lib in await _libraries(client, None)}
-        for _ in range(MAX_HEALTHY_PAGES):
+        for _ in range(MAX_HEALTHY_PAGES if scanning else 0):
             start = max(0, scan.offset - PAGE_OVERLAP)
             sent[0] += 1
             try:
@@ -2826,10 +2852,12 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
                 break
     finally:
         await client.aclose()
-    if failure is None and not scan.done and judged_now == 0 and scan.offset <= began:
+    if scanning and failure is None and not scan.done and judged_now == 0 and scan.offset <= began:
         failure = NO_HEADWAY
     try:
-        if scan.done:
+        if not scanning:
+            pass
+        elif scan.done:
             done: dict[str, object] = {_PROGRESS_KEY: {}}
             if scan.newest is not None:
                 done[_SCAN_KEY] = {"through": max(scan.newest, through or 0)}
@@ -2868,7 +2896,7 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         # A suspect whose file Tdarr no longer has is dropped: one replaced under another path,
         # or removed, leaves the table and would otherwise stay a suspect for good. Unchecked:
         # one whose path was not kept, and all once Tdarr fails or MAX_SUSPECTS are found gone.
-        for _, suspect in suspects:
+        for _, suspect in suspects[arguments.offset :]:
             if len(shown) >= arguments.limit:
                 break
             path = _file_path(kept[suspect.footprint_id].get("path"))
@@ -2896,7 +2924,8 @@ async def missing_video(context: ToolContext, arguments: MissingVideoInput) -> M
         suspects=shown,
         total_suspects=total_suspects,
         returned=len(shown),
-        truncated=total_suspects > len(shown),
+        truncated=total_suspects > arguments.offset + len(shown),
+        offset=arguments.offset,
         judged=judged - len(gone),
         judged_now=judged_now,
         requests_sent=sent[0],

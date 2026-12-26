@@ -277,15 +277,21 @@ async def test_collections_are_projected_without_free_text_ids_or_settings() -> 
     assert "not scheduled" in output.text()
 
 
-async def test_collections_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mt, "MAX_COLLECTIONS", 2)
-    output, _ = await call(MAINTAINERR, "maintainerr_collections", answers())
+async def test_collections_are_bounded_by_the_limit_and_read_on_with_the_offset() -> None:
+    # With no limit a client gets what it always got: up to MAX_COLLECTIONS.
+    assert mt.CollectionsInput.model_fields["limit"].default == mt.MAX_COLLECTIONS == 200
+    output, _ = await call(MAINTAINERR, "maintainerr_collections", answers(), {"limit": 2})
     assert isinstance(output, mt.Collections)
-    assert (len(output.collections), output.more_collections) == (2, True)
-    monkeypatch.setattr(mt, "MAX_COLLECTIONS", 5)
-    output, _ = await call(MAINTAINERR, "maintainerr_collections", answers())
+    assert (len(output.collections), output.more_collections, output.truncated) == (2, True, True)
+    assert output.total == 5
+    output, _ = await call(MAINTAINERR, "maintainerr_collections", answers(), {"limit": 5})
     assert isinstance(output, mt.Collections)
     assert (len(output.collections), output.more_collections) == (5, False)
+    last, _ = await call(
+        MAINTAINERR, "maintainerr_collections", answers(), {"limit": 2, "offset": 4}
+    )
+    assert isinstance(last, mt.Collections)
+    assert (len(last.collections), last.more_collections, last.total) == (1, False, 5)
 
 
 @pytest.mark.parametrize(

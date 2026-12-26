@@ -11,6 +11,7 @@ import {
   ScrollText,
   Send,
   Server,
+  KeyRound,
   Settings,
   SlidersHorizontal,
   Sun,
@@ -42,6 +43,7 @@ const SETTINGS: readonly NavItem[] = [
     label: "General",
     icon: <SlidersHorizontal size={16} aria-hidden />,
   },
+  { route: "/settings/access", label: "Access", icon: <KeyRound size={16} aria-hidden /> },
   { route: "/settings/logging", label: "Logging", icon: <Send size={16} aria-hidden /> },
   { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];

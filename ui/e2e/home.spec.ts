@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./test";
 
 import { shellWord, tomlString } from "../src/clients";
-import { FakeInstances, KIND, logIn } from "./fake-api";
+import { FakeInstances, KIND, logIn, makeToken } from "./fake-api";
 
 // Home (#460) and the state on each Instances card (#462). The kept answer of the server's states
 // is routed in the browser, so no app is asked; its rules (60 seconds, one run, a rejected login
@@ -227,9 +227,8 @@ test("making a token leads to a connected assistant, and says when the first cal
     await route.fulfill({ response, json: body });
   });
   await logIn(page);
-  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  await makeToken(page);
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
   const token = (await dialog.getByLabel("New bearer token").textContent()) ?? "";
   expect(token.length).toBeGreaterThan(20);
   await expect(dialog.getByLabel("Setup for Claude Code")).toContainText(`Bearer ${token}`);
@@ -246,9 +245,8 @@ test("the token dialog holds on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
   await logIn(page);
-  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  await makeToken(page);
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
   await expect(dialog.getByLabel("New bearer token")).toBeVisible();
   const wide = await dialog.evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(wide).toBe(false);
@@ -667,9 +665,8 @@ test("a new token that is not copied is not lost to Back, a link or a reload wit
 }) => {
   await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
   await logIn(page);
-  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
+  await makeToken(page);
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
   await expect(dialog.getByLabel("New bearer token")).toBeVisible();
   const asked: string[] = [];
   page.on("dialog", (confirm) => {
@@ -691,32 +688,6 @@ test("a new token that is not copied is not lost to Back, a link or a reload wit
   });
   await expect(page).toHaveURL(/#\/activity$/);
   expect(asked.length).toBe(1);
-});
-
-test("a second session that makes a newer token is noticed by the first dialog", async ({ page }) => {
-  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
-  let tag = "";
-  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { token: string };
-    tag = "aaaaaaaa";
-    await route.fulfill({ response, json: { ...body, tag } });
-  });
-  let other = false;
-  await page.route(/\/api\/v1\/home$/, async (route) => {
-    const response = await route.fetch();
-    const body = (await response.json()) as { mcp: Record<string, unknown> };
-    body.mcp["token_tag"] = other ? "bbbbbbbb" : tag === "" ? null : tag;
-    await route.fulfill({ response, json: body });
-  });
-  await logIn(page);
-  await page.getByRole("button", { name: /^(Make a token|Make a new token)$/ }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
-  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
-  await expect(dialog.getByText("Copy it now. It is not shown again.")).toBeVisible();
-  other = true;
-  await expect(dialog.getByText(/no longer works/)).toBeVisible({ timeout: 10000 });
 });
 
 async function figureBoxes(page: Page): Promise<{ box: { x: number; y: number; width: number; height: number }; value: number; label: number; line: number }[]> {

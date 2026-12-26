@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./test";
 
-import { logIn, PASSWORD } from "./fake-api";
+import { logIn, makeToken as makeNamedToken, PASSWORD } from "./fake-api";
 
 const dataDir = process.env["MCPARR_E2E_DIR"] ?? "";
 
@@ -142,22 +142,18 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
   expect(puts).toEqual([]);
 });
 
-const MAKE = /^(Make a token|Make a new token)$/;
+const MAKE = /^Make a token$/;
 
-// Opens the token dialog from Home and makes the token, whether or not one is set already.
+// Opens the token dialog from Home and makes a token beside the others.
 async function makeToken(page: Page): Promise<string> {
-  await page.getByRole("button", { name: MAKE }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /^(Make the token|Replace the token)$/ }).click();
-  const shown = dialog.getByLabel("New bearer token");
-  await expect(shown).toBeVisible();
-  return (await shown.textContent()) ?? "";
+  return makeNamedToken(page);
 }
 
-test("General points to Home for the token, which is made there", async ({ page }) => {
+test("General points to Access for the tokens, which are made there and on Home", async ({ page }) => {
   await general(page);
   await expect(page.getByRole("button", { name: MAKE })).toHaveCount(0);
-  await page.getByRole("main").getByRole("link", { name: "Home" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Access" }).click();
+  await expect(page).toHaveURL(/#\/settings\/access$/);
   await expect(page.getByRole("button", { name: MAKE })).toBeVisible();
 });
 
@@ -184,27 +180,28 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
   await expect(page.getByText(token)).toHaveCount(0);
 });
 
-test("replacing a token that is set says so first, and a cancel changes nothing", async ({
+test("making a token adds one beside the others: nothing is replaced, and a cancel sends nothing", async ({
   page,
 }) => {
   await logIn(page);
   const posts: string[] = [];
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith("/settings/token")) {
+    if (request.method() === "POST" && request.url().endsWith("/settings/tokens")) {
       posts.push(request.url());
     }
   });
-  // Make sure one is set, then open the dialog again.
   await makeToken(page);
   await page.getByRole("dialog").getByLabel("I have saved the token").check();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
   const before = posts.length;
 
-  const open = page.getByRole("button", { name: "Make a new token" });
+  // Another is made the same way: there is no warning of a replacement, and no other wording.
+  const open = page.getByRole("button", { name: "Make a token" });
   await open.click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("note")).toContainText("every client that uses it stops working");
+  await expect(dialog.getByRole("note")).toHaveCount(0);
+  await expect(dialog.getByText(/Replace|replac|old one|every client/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   // Focus comes back to the button that opened it, and nothing was sent.
@@ -233,7 +230,7 @@ test("closing the dialog asks first while the token is neither copied nor marked
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   // Focus is back on the button that opened it.
-  await expect(page.getByRole("button", { name: "Make a new token" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Make a token" })).toBeFocused();
 });
 
 test("changing the login keeps this session and ends every other", async ({ page, browser }) => {
@@ -352,10 +349,14 @@ test("a copy the browser refuses says so", async ({ page }) => {
   await expect(dialog.getByText(/The text is selected: press Ctrl\+C/)).toBeVisible();
 });
 
-test("a token that is made and not yet in force says so, and that the old one still works", async ({
+test("a token that is made and not yet in force says so, and that the others still work", async ({
   page,
 }) => {
-  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.fallback();
+      return;
+    }
     const real = await route.fetch();
     await route.fulfill({ response: real, json: { ...(await real.json()), applied: false } });
   });
@@ -363,7 +364,7 @@ test("a token that is made and not yet in force says so, and that the old one st
   await makeToken(page);
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("not in force yet");
-  await expect(dialog.getByRole("alert")).toContainText("The old token still works");
+  await expect(dialog.getByRole("alert")).toContainText("Other tokens keep working");
   await expect(dialog.getByRole("alert")).toContainText(
     "The reason is on Home, under Needs attention",
   );

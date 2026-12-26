@@ -58,7 +58,12 @@ from mcparr.tools.registry import (
 from mcparr.words import noun
 
 MAX_STATUS_MESSAGES: Final = 5
-MAX_OFFSET: Final = 10_000
+# The largest ``offset`` of a list that is read by page number or sliced in MCParr: Sonarr counts
+# its pages from a SQL ``OFFSET (Page - 1) * PageSize`` with no cap (``BasicRepository.cs``, v4;
+# Radarr, Lidarr and Prowlarr share it, not read separately), so a history of 20,000 rows is read
+# to its end. A
+# list with a limit of its own says it where it stands (qBittorrent's log, Docker's 2,000 lines).
+MAX_OFFSET: Final = 1_000_000
 MAX_SCAN: Final = 10_000
 SCAN_PAGE: Final = 500
 
@@ -306,7 +311,14 @@ def queue_note(
     if total <= read:
         return None
     other = total - read
-    how = "cannot be reached" if given else f"can be reached with `{native}`"
+    # The app may have matched some rows to no series, movie or artist, and no filter returns
+    # those; MCParr cannot tell which of the rows it did not read are such.
+    owner = native.removesuffix("_id")
+    how = (
+        "cannot be reached"
+        if given
+        else f"can be reached with `{native}`, except any the app has matched to no {owner}"
+    )
     return BEYOND_NOTE.format(rows=read, other=other, how=how)
 
 
@@ -401,6 +413,7 @@ class ReadQueue(Paged):
     only those, and the rest is asked for with the app's own filter (the queue's ``note`` says
     which)."""
 
+    counts_offset_rows = True
     read_rows: int | None = Field(
         default=None,
         exclude_if=lambda value: value is None,

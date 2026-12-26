@@ -362,6 +362,7 @@ async def test_the_next_offset_is_never_past_what_offset_takes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(sn, "EPISODE_BUDGET", 10**9)  # what is tested is the offset, not the size
+    monkeypatch.setattr(sn, "MAX_OFFSET", 10_000)  # the guard, at a size a test can build
     many = [episode(n) for n in range(1, 10_201)]
     answers_ = {"/api/v3/series/7": SERIES, "/api/v3/episode": many}
 

@@ -99,7 +99,7 @@ def test_a_password_before_a_host(value: str, now: str) -> None:
         ("user:hunter2x@" + "a-b" * 21 + ":5432", f"user:{E}:5432"),
         # No word host: a longer name, a name of a hash, a port of 6 digits or one with letters, a
         # name of digits only.
-        ("user:hunter2x@localhostx", "user:hunter2x@localhostx"),
+        ("user:pw@localhostx", "user:pw@localhostx"),
         ("user:pw@sha256:0123", "user:pw@sha256:0123"),
         ("user:pw@md5:0123", "user:pw@md5:0123"),
         ("user:pw@blake2:12", "user:pw@blake2:12"),

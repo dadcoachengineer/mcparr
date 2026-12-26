@@ -11,9 +11,13 @@ user-role token sees its own.
   probe. ``GET /api/health`` is not used: its error answer quotes the database's error.
 - ``GET /api/requests`` (``src/app/api/requests/route.ts``) lists stored requests, newest first,
   from ReadMeABook's database alone, with counts by status group: the probe's test of the token
-  (``take=1``), and ``readmeabook_requests``. ``take`` (at most 100) and ``status`` and ``type``,
-  from closed lists, are the only parameters sent. Checking a token also records when it was last
-  used, in ReadMeABook's own database.
+  (``take=1``), and ``readmeabook_requests``. ``take`` (at most 100), ``status`` and ``type``,
+  from closed lists, and ``cursor`` are the only parameters sent. The route has no ``skip``: it
+  pages by cursor (``findMany`` with ``cursor: {id}`` and ``skip: 1``, ``orderBy`` of the creation
+  time, newest first), the answer's ``nextCursor`` is the id of the last request of a page and is
+  null on the last, and the ``counts`` are of the whole list with the type and status group set,
+  whatever the page. A cursor is only a position in a read. Checking a token also records when it
+  was last used, in ReadMeABook's own database.
 
 Nothing that reaches Audible (``/api/audiobooks/*``, ``/api/authors/*``), Prowlarr or a download
 client (``/api/admin/downloads/active``) is used.
@@ -24,7 +28,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Self
 
 from pydantic import Field
 
@@ -60,7 +64,10 @@ REQUESTS: Final = RequestList(
     rules=(
         RequestRule("version", "GET", "/api/version"),
         RequestRule(
-            "requests", "GET", "/api/requests", free_query=frozenset({"take", "status", "type"})
+            "requests",
+            "GET",
+            "/api/requests",
+            free_query=frozenset({"take", "status", "type", "cursor"}),
         ),
     ),
 )
@@ -107,6 +114,7 @@ class BookType(StrEnum):
 
 
 class RequestsInput(InstanceInput):
+    pages_by = "cursor"
     narrows = ("status", "type")
     status: Group | None = Field(
         default=None,
@@ -119,6 +127,12 @@ class RequestsInput(InstanceInput):
         int,
         Field(ge=1, le=MAX_REQUESTS, description=f"Most requests to return (1 to {MAX_REQUESTS})"),
     ] = 50
+    cursor: str | None = Field(
+        default=None,
+        pattern=_UUID.pattern,
+        max_length=36,
+        description="The next_cursor of the last answer, to read the requests after it",
+    )
 
 
 class Request(ToolItem):
@@ -149,7 +163,14 @@ class Counts(ToolItem):
 class Requests(Paged):
     items_field = "requests"
 
+    def first(self, count: int) -> Self:
+        # What was cut off is not what next_cursor leads to, so no cursor is given.
+        return super().first(count).model_copy(update={"next_cursor": None})
+
     requests: list[Request]
+    next_cursor: str | None = Field(
+        default=None, description="Pass as cursor to read the page after this one; null on the last"
+    )
     counts: Counts = Field(
         description="Requests by status group, of the type asked for, whatever the status asked for"
     )
@@ -196,6 +217,8 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
         query["status"] = arguments.status.value
     if arguments.type is not None:
         query["type"] = arguments.type.value
+    if arguments.cursor is not None:
+        query["cursor"] = arguments.cursor
     data = as_dict(await read(context, instance, "requests", query=query), KIND, instance)
     items = as_list(data.get("requests"), KIND, instance)
     found = [_request(item) for item in items[: arguments.limit] if isinstance(item, dict)]
@@ -205,11 +228,17 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     group = arguments.status.value if arguments.status is not None else "all"
     reported = getattr(counts, group)
     total = max(reported if reported is not None else 0, len(found))
+    after = data.get("nextCursor")
+    # The cursor is the id of the page's last request. One that is no id, or that comes with no
+    # request (a cursor the app no longer knows), leads nowhere: then nothing follows.
+    usable = isinstance(after, str) and _UUID.fullmatch(after) is not None and bool(found)
+    next_cursor = after if usable and isinstance(after, str) else None
     return Requests(
         instance=instance,
         total=total,
         returned=len(found),
-        truncated=total > len(found),
+        truncated=next_cursor is not None,
+        next_cursor=next_cursor,
         requests=found,
         counts=counts,
     )

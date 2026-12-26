@@ -119,7 +119,7 @@ def test_qbittorrent_is_registered() -> None:
     )
 
 
-def test_the_request_list_is_the_login_and_four_reads() -> None:
+def test_the_request_list_is_the_login_and_five_reads() -> None:
     assert [(r.method, r.path) for r in REQUESTS.rules] == [
         ("POST", LOGIN),
         ("GET", "/api/v2/app/version"),
@@ -127,6 +127,7 @@ def test_the_request_list_is_the_login_and_four_reads() -> None:
         ("GET", "/api/v2/torrents/info"),
         ("GET", "/api/v2/torrents/count"),
         ("GET", "/api/v2/torrents/categories"),
+        ("GET", "/api/v2/log/main"),
     ]
     assert QBITTORRENT.login is not None
     assert QBITTORRENT.login.rule == "login"
@@ -155,7 +156,9 @@ def test_the_request_list_is_the_login_and_four_reads() -> None:
         ("POST", "/api/v2/torrents/reannounce"),
         ("POST", "/api/v2/search/start"),
         ("GET", "/api/v2/rss/items"),
-        ("GET", "/api/v2/log/main"),
+        ("GET", "/api/v2/log/peers"),
+        ("GET", "/api/v2/log/main?last_known_id=3"),
+        ("POST", "/api/v2/log/main"),
         ("GET", "/api/v2/torrents/info?sort=added_on&reverse=true&hashes=abc"),
         ("GET", "/api/v2/torrents/info?sort=name&reverse=true"),
         ("GET", "/api/v2/torrents/info?sort=added_on&reverse=true&includeTrackers=true"),

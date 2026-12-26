@@ -258,13 +258,26 @@ _ONE_WORD_HOSTS = [
     ("localhost", "a word glued on"),
     ("localhost", "a long run glued on"),
 ]
+# A password of 8 characters or more with no dot, a letter, and a digit or a mark is hidden before
+# such a host too (#562). The rest is left shown on purpose: it reads as ordinary text as often.
+_WEAK_PASSWORDS = [
+    "percent-encoded",  # 6 characters
+    "with a colon",  # ``ter2x``, after the last colon
+    "100 characters",  # letters of one kind
+    "hex digits, then !",  # 4 characters
+    "hex digits, then ^ and *",  # 6 characters
+    "hex digits, then a dot",  # a dot
+]
 _ONE_WORD_GAPS: list[dict[str, str | None]] = [
-    {"host": kind, "ending": after, "scheme": "none"} for kind, after in _ONE_WORD_HOSTS
+    {"host": kind, "ending": after, "scheme": "none", "password": weak}
+    for kind, after in _ONE_WORD_HOSTS
+    for weak in _WEAK_PASSWORDS
 ]
 KNOWN_GAPS: list[tuple[str, str, list[dict[str, str | None]]]] = [
     (
-        "#357",
-        "a password before an @ and one word with no port as a host, with no scheme",
+        "#562",
+        "a password that does not look like one (7 characters or fewer, one kind of character, "
+        "a dot) before an @ and one word with no port, with no scheme",
         _ONE_WORD_GAPS,
     ),
 ]

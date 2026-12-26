@@ -14,6 +14,7 @@ import { Layout } from "./components/Layout";
 import { confirmLeave, hasUnsavedChanges, useRoute, useTheme } from "./hooks";
 import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
+import { AccessPage } from "./pages/Access";
 import { AppsPage } from "./pages/Apps";
 import { InstancesPage } from "./pages/Instances";
 import { LoggingSettingsPage } from "./pages/Logging";
@@ -163,6 +164,8 @@ export function App(): ReactNode {
         >
           {route === "/settings/general" ? (
             <GeneralSettingsPage onLoginChanged={onSession} />
+          ) : route === "/settings/access" ? (
+            <AccessPage />
           ) : route === "/settings/logging" ? (
             <LoggingSettingsPage />
           ) : route === "/settings/masking" ? (

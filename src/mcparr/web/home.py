@@ -12,12 +12,27 @@ from typing import Any, Final
 
 from mcparr.db import ActivityRecord, Database
 from mcparr.masking_policy import KindMasking
+from mcparr.tokens import TokenError, load_tokens
 from mcparr.web.assistant import RECOMMENDED_INSTRUCTIONS
 from mcparr.web.instances import Workspace, instance_labels
 from mcparr.web.masking import masking_view
 from mcparr.web.tools import all_specs
 
 DAY_SECONDS: Final = 24 * 3600
+
+
+def _token_counts(ws: Workspace, now: float) -> dict[str, Any] | None:
+    """How many tokens there are, and how many are near their end or past it: counts only, no
+    name. None, which is not zero, when the token file cannot be read."""
+    try:
+        listed = load_tokens(ws.data_dir, ws.credentials.mcp_token_sha256)
+    except TokenError:
+        return None
+    return {
+        "count": len(listed.tokens),
+        "expiring": listed.expiring(now),
+        "expired": listed.expired_count(now),
+    }
 
 
 def _failure(record: ActivityRecord) -> dict[str, Any]:
@@ -69,6 +84,7 @@ def home_view(
             "path": f"{config.server.url_base}/mcp",
             "enabled": config.server.http_transport.enabled,
             "token_set": ws.credentials.mcp_token_sha256 is not None,
+            "tokens": _token_counts(ws, moment),
             # The first characters of the token's hash: enough for a page to tell that another
             # session made a newer token, nothing a token could be found from.
             "token_tag": (ws.credentials.mcp_token_sha256 or "")[:8] or None,

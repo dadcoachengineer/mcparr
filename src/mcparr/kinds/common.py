@@ -161,6 +161,21 @@ class Paged(ToolOutput):
     truncated: bool
 
 
+# Letters that Unicode does not take apart into a base letter and a mark, as they are read in
+# English: "aesop" finds "Æsop", "lodz" finds "Łódź". Applied to the case-folded text.
+_UNDECOMPOSED: Final = {
+    ord("æ"): "ae",
+    ord("œ"): "oe",
+    ord("ø"): "o",
+    ord("ł"): "l",
+    ord("đ"): "d",
+    ord("ð"): "d",
+    ord("þ"): "th",
+    ord("ħ"): "h",
+    0x131: "i",
+}
+
+
 def fold(value: str) -> str:
     """``value`` without accents and case, to match a title the way a person reads it.
 
@@ -169,7 +184,8 @@ def fold(value: str) -> str:
     """
     bare = "".join(c for c in value if not unicodedata.combining(c))
     parts = unicodedata.normalize("NFKD", bare)
-    return "".join(c for c in parts if not unicodedata.combining(c)).casefold()
+    folded = "".join(c for c in parts if not unicodedata.combining(c)).casefold()
+    return folded.translate(_UNDECOMPOSED)
 
 
 def choose_instance(context: ToolContext, kind: str, wanted: str | None) -> str:
@@ -627,19 +643,23 @@ def unfenced(fenced: str | None) -> str:
     return _FENCE_OPEN.sub("", fenced, count=1).removesuffix(FENCE_CLOSE)
 
 
-def searchable(fenced: str | None) -> str:
-    """A kind's fenced text as an assistant reads it, for a search by text the caller gives: the
-    masked text, escapes undone, the cut notice and a marker's number left out, in one letter
-    case. Never raw text, so a text that matches only what is hidden matches nothing."""
+def as_read(fenced: str | None) -> str:
+    """A kind's fenced text as an assistant reads it: the masked text, escapes undone, the cut
+    notice and a marker's number left out. Never raw text."""
     shown = (
         unfenced(fenced).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     ).removesuffix(TRUNCATION_MARKER)
     # A sentinel is what a numbered marker is written as until the call's last step (see
-    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
-    shown = SENTINEL.sub(
+    # :mod:`mcparr.safety.markers`): read as the marker the call has without numbers.
+    return SENTINEL.sub(
         lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
     )
-    return shown.casefold()
+
+
+def searchable(fenced: str | None) -> str:
+    """:func:`as_read` in one letter case, for a search by text the caller gives. A text that
+    matches only what is hidden matches nothing."""
+    return as_read(fenced).casefold()
 
 
 # A fence's opening markup, as fence() writes it.

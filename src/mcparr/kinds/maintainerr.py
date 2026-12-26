@@ -29,17 +29,16 @@ one stored: Radarr's handler runs "unmonitor and delete existing" on a movie as 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 from pydantic import Field
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
+    MAX_LIMIT,
     SCHEDULED_NOT_UNWATCHED,
-    InstanceInput,
     Paged,
-    PagedInput,
     app_version,
     as_dict,
     as_list,
@@ -51,7 +50,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import NoOptions
+from mcparr.kinds.servarr import NoOptions, OffsetInput, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -147,13 +146,26 @@ class Collection(ToolOutput):
     created: str | None
 
 
-class Collections(ToolOutput):
-    instance: str
+class CollectionsInput(OffsetInput):
+    limit: Annotated[
+        int,
+        Field(ge=1, le=MAX_LIMIT, description=f"Most collections to return (1 to {MAX_LIMIT})"),
+    ] = MAX_COLLECTIONS
+
+
+class Collections(Paged):
+    counts_offset_rows = True
+    items_field = "collections"
+
     collections: list[Collection]
-    more_collections: bool
+    more_collections: bool = Field(description="True if more collections follow these")
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {len(self.whole().collections)} collections"]
+        lines = [
+            f"{KIND} {self.instance}: {self.total} collections"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         for c in self.collections:
             if not c.scheduled:
                 state = "not scheduled"
@@ -165,13 +177,20 @@ class Collections(ToolOutput):
         return "\n".join(lines)
 
 
-async def collections(context: ToolContext, arguments: InstanceInput) -> Collections:
+async def collections(context: ToolContext, arguments: CollectionsInput) -> Collections:
     instance = choose_instance(context, KIND, arguments.instance)
     found = await _collections(context, instance)
+    # One request answers every collection and cannot start later: the page is cut from it here.
+    page = [_collection(c) for c in found[arguments.offset : arguments.offset + arguments.limit]]
+    more = arguments.offset + len(page) < len(found)
     return Collections(
         instance=instance,
-        collections=[_collection(c) for c in found[:MAX_COLLECTIONS]],
-        more_collections=len(found) > MAX_COLLECTIONS,
+        total=len(found),
+        returned=len(page),
+        truncated=more,
+        offset=arguments.offset,
+        collections=page,
+        more_collections=more,
     )
 
 
@@ -192,7 +211,7 @@ def _collection(collection: dict[str, Any]) -> Collection:
     )
 
 
-class PendingInput(PagedInput):
+class PendingInput(OffsetInput):
     collection_id: int | None = Field(
         default=None, ge=1, le=2**31 - 1, description="Only this collection's items"
     )
@@ -216,10 +235,12 @@ class PendingItem(ToolOutput):
 
 
 class Pending(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     collection_id: int | None
     items: list[PendingItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     skipped_items: int = Field(
         description="Items in scheduled collections that the worker skips because their rule "
         "evaluation failed"
@@ -229,7 +250,10 @@ class Pending(Paged):
     )
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} items scheduled"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} items scheduled"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         lines += [
             f"{i.due or '?'}: {i.action} {i.type} tmdb {i.tmdb_id} tvdb {i.tvdb_id} "
             f"in {i.collection}"
@@ -257,12 +281,13 @@ async def pending(context: ToolContext, arguments: PendingInput) -> Pending:
                 continue
             items.append(_pending(collection, item, window))
     items.sort(key=lambda pair: (pair[0] is None, pair[0] or datetime.min))
-    shown = [item for _, item in items[: arguments.limit]]
+    shown = [item for _, item in items[arguments.offset : arguments.offset + arguments.limit]]
     return Pending(
         instance=instance,
         total=len(items),
         returned=len(shown),
-        truncated=len(items) > len(shown),
+        truncated=arguments.offset + len(shown) < len(items),
+        offset=arguments.offset,
         collection_id=arguments.collection_id,
         items=shown,
         skipped_items=skipped,
@@ -307,7 +332,7 @@ TOOLS: Final = (
         "count, and whether its worker acts on it. Read from Maintainerr's database alone. "
         + SCHEDULED_NOT_UNWATCHED,
         service=KIND,
-        input_model=InstanceInput,
+        input_model=CollectionsInput,
         output_model=Collections,
         run=collections,
         requests=("collections",),

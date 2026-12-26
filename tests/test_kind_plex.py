@@ -207,7 +207,7 @@ def fenced(field: str, value: str) -> str:
 
 def test_the_request_list_is_exactly_these_reads() -> None:
     page = (("X-Plex-Container-Start", "0"),)
-    size = ("X-Plex-Container-Size",)
+    window = ("X-Plex-Container-Size", "X-Plex-Container-Start")
     both = ("X-Plex-Container-Size", "title")
     assert {
         (r.method, r.path, tuple(sorted(r.fixed_query.items())), tuple(sorted(r.free_query)))
@@ -215,8 +215,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
     } == {
         ("GET", "/identity", (), ()),
         ("GET", "/library/sections", (), ()),
-        ("GET", "/library/recentlyAdded", page, size),
-        ("GET", "/library/sections/{section:int}/recentlyAdded", page, size),
+        ("GET", "/library/recentlyAdded", (), window),
+        ("GET", "/library/sections/{section:int}/recentlyAdded", (), window),
         (
             "GET",
             "/library/metadata/{item:int}",
@@ -224,8 +224,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
             (),
         ),
         ("GET", "/status/sessions", (), ()),
-        ("GET", "/library/sections/{section:int}/collections", page, size),
-        ("GET", "/library/collections/{collection:int}/items", page, size),
+        ("GET", "/library/sections/{section:int}/collections", (), window),
+        ("GET", "/library/collections/{collection:int}/items", (), window),
         ("GET", "/library/sections/{section:int}/all", (*page, ("includeGuids", "1")), both),
         (
             "GET",
@@ -272,12 +272,12 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/security/token",
         "/status/sessions/terminate?sessionId=x",
         "/status/sessions?X-Plex-Token=x",
-        "/library/recentlyAdded",
-        "/library/recentlyAdded?X-Plex-Container-Start=10",
+        "/library/recentlyAdded?X-Plex-Container-Start=10&checkFiles=1",
+        "/library/recentlyAdded?X-Plex-Container-Start=10&X-Plex-Token=x",
         "/",
         "/butler",
         "/library/collections",
-        "/library/collections/9001/items",  # a page always starts at 0
+        "/library/collections/9001/items?X-Plex-Container-Start=10&X-Plex-Container-Size=5&sort=x",
         "/library/collections/9001/items?X-Plex-Container-Start=0&uri=x",
         "/library/collections/x/items?X-Plex-Container-Start=0",
         "/library/collections/9001/items/77?X-Plex-Container-Start=0",
@@ -291,6 +291,19 @@ def test_the_request_list_is_exactly_these_reads() -> None:
 def test_any_other_request_is_refused(target: str) -> None:
     with pytest.raises(RequestNotAllowed):
         REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/library/recentlyAdded?X-Plex-Container-Start=10&X-Plex-Container-Size=5",
+        "/library/sections/2/recentlyAdded?X-Plex-Container-Start=10&X-Plex-Container-Size=5",
+        "/library/sections/1/collections?X-Plex-Container-Start=10&X-Plex-Container-Size=5",
+        "/library/collections/9001/items?X-Plex-Container-Start=10&X-Plex-Container-Size=5",
+    ],
+)
+def test_the_lists_that_read_on_take_a_start_and_a_size(target: str) -> None:
+    REQUESTS.match(httpx.Request("GET", f"{BASE}{target}"))
 
 
 def test_a_put_or_post_is_refused() -> None:
@@ -1160,3 +1173,54 @@ def test_plex_item_says_an_id_belongs_to_its_own_server() -> None:
     text = tool(PLEX, "plex_item").description
     assert "belongs to its own server" in text
     assert "another title or none" in text
+
+
+async def test_a_full_page_with_no_total_may_have_more_and_a_short_one_is_the_last() -> None:
+    metas = [{**MOVIE, "ratingKey": n} for n in range(1, 4)]
+    answer = container(size=3, Metadata=metas)
+    output, _ = await call(
+        PLEX, "plex_recent", answers(**{"/library/recentlyAdded": answer}), {"limit": 3}
+    )
+    assert isinstance(output, px.Recent)
+    assert output.truncated is True
+    short, _ = await call(
+        PLEX, "plex_recent", answers(**{"/library/recentlyAdded": answer}), {"limit": 4}
+    )
+    assert isinstance(short, px.Recent)
+    assert short.truncated is False
+
+
+async def test_a_server_that_starts_elsewhere_than_asked_is_an_error() -> None:
+    answer = container(size=1, totalSize=9, offset=0, Metadata=[MOVIE])
+    with pytest.raises(ToolError, match="did not apply the start"):
+        await call(
+            PLEX,
+            "plex_recent",
+            answers(**{"/library/recentlyAdded": answer}),
+            {"limit": 5, "offset": 5},
+        )
+
+
+async def test_a_page_past_the_total_of_the_server_is_an_error_not_a_larger_total() -> None:
+    """A server that ignores the start and does not say where it starts sends page one again: the
+    page ends past its own total, and the total must not grow to fit it."""
+    answer = container(size=1, totalSize=2, Metadata=[MOVIE, MOVIE, MOVIE])
+    with pytest.raises(ToolError, match="past Plex's own total"):
+        await call(
+            PLEX,
+            "plex_recent",
+            answers(**{"/library/recentlyAdded": answer}),
+            {"limit": 5, "offset": 0},
+        )
+
+
+async def test_a_page_past_the_end_has_the_right_total_and_is_not_cut() -> None:
+    answer = container(size=0, totalSize=5, offset=40, Metadata=[])
+    output, _ = await call(
+        PLEX,
+        "plex_recent",
+        answers(**{"/library/recentlyAdded": answer}),
+        {"limit": 5, "offset": 40},
+    )
+    assert isinstance(output, px.Recent)
+    assert (output.returned, output.total, output.truncated) == (0, 5, False)
