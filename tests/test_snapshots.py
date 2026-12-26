@@ -337,7 +337,7 @@ async def test_a_locked_database_is_logged_and_the_answer_stands(
     good, _ = await health(gone, now=T0, keep=False)
     answer, _ = await health(gone, now=T0)
     assert answer.text() == good.text()
-    assert "snapshots were not taken" in caplog.text
+    assert "snapshots were not" in caplog.text
 
 
 async def test_without_the_installations_key_no_look_is_taken_and_the_answer_stands(
@@ -388,7 +388,8 @@ async def test_with_no_store_given_the_default_keeps_nothing() -> None:
 
 
 def seeded(db: Database, *rows: SnapshotRow) -> None:
-    for each in rows:
+    # Oldest first: a look dated after the time it is taken at is from a wrong clock, and goes.
+    for each in sorted(rows, key=lambda r: r.taken):
         assert db.snapshot_take([each], now=each.taken) == 1, each  # none dropped by the gap
 
 
@@ -398,7 +399,11 @@ async def timeline(
     store: Any = None,
     arguments: dict[str, Any] | None = None,
 ) -> StackTimeline:
-    chosen = store if store is not None else (Snapshots(db) if db is not None else None)
+    chosen = (
+        store
+        if store is not None
+        else (Snapshots(db, clock=lambda: T0) if db is not None else None)
+    )
     spec = stack_timeline_tool(
         StackSources(lambda: INSTANCES, KINDS, list, snapshots=lambda: chosen),
         clock=lambda: NOW,
@@ -523,7 +528,8 @@ async def test_nothing_changed_is_said_only_for_what_was_compared(db: Database) 
     assert output.app_changes == []
     assert output.looks.compared == 1
     text = said(output)
-    assert "Compared 1 app with their snapshots: no version, warning or answering differs." in text
+    assert "Compared with their snapshots: no version differs (1 app); " in text
+    assert "no warning differs (1 app); none stopped or began answering (1 app)." in text
     # the other six instances have no look at all: they are named, not called unchanged
     assert skipped(output)["no_earlier_look"]
     assert "sonarr tv" not in " ".join(skipped(output)["no_earlier_look"])
@@ -586,7 +592,7 @@ async def test_an_address_that_changed_is_not_compared(db: Database) -> None:
 
     with sqlite3.connect(db.path) as conn:
         conn.execute(
-            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2','')", (LATE,)
+            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2','',0)", (LATE,)
         )
     output = await timeline(db)
     assert output.app_changes == []
@@ -652,14 +658,15 @@ async def test_what_is_still_not_compared_is_named_beside_the_comparison(db: Dat
 
 async def test_many_changes_are_cut_and_the_rest_counted(db: Database) -> None:
     names = [Instance(kind="sonarr", name=f"zq{n:02d}", url=ADDRESS) for n in range(25)]
-    for instance in names:
-        seeded(
-            db,
-            row(instance.name, at=EARLY, version="4.0.8"),
-            row(instance.name, at=LATE, version="4.0.9"),
-        )
+    with snapshots.deriving(TEST_SECRET):
+        here = snapshots.code(ADDRESS)
+    seeded(
+        db,
+        *(row(i.name, at=EARLY, version="4.0.8", address=here) for i in names),
+        *(row(i.name, at=LATE, version="4.0.9", address=here) for i in names),
+    )
     spec = stack_timeline_tool(
-        StackSources(lambda: names, KINDS, list, snapshots=lambda: Snapshots(db)),
+        StackSources(lambda: names, KINDS, list, snapshots=lambda: Snapshots(db, clock=lambda: T0)),
         clock=lambda: NOW,
     )
     world = {i.name: others()["tv"] for i in names}
@@ -707,3 +714,29 @@ async def test_turned_on_again_it_keeps_what_comes_after(site: Site) -> None:
         await save(c, {"keep_snapshots": True})
     site.db.snapshot_take([row(at=T0)], now=T0)
     assert stored(site.db) == [T0]
+
+
+async def test_what_stopped_answering_is_never_behind_the_cut(db: Database) -> None:
+    names = [Instance(kind="sonarr", name=f"zq{n:02d}", url=ADDRESS) for n in range(25)]
+    with snapshots.deriving(TEST_SECRET):
+        here = snapshots.code(ADDRESS)
+    seeded(
+        db,
+        *(row(i.name, at=EARLY, version="4.0.8", address=here) for i in names),
+        *(
+            row(i.name, at=LATE, version="4.0.9", answered=i.name != "zq24", address=here)
+            for i in names
+        ),
+    )
+    spec = stack_timeline_tool(
+        StackSources(lambda: names, KINDS, list, snapshots=lambda: Snapshots(db, clock=lambda: T0)),
+        clock=lambda: NOW,
+    )
+    context = FakeContext(
+        KUMA, spec, {}, instances=(), others={i.name: others()["tv"] for i in names}
+    )
+    with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
+        output = await spec.run(context, spec.input_model.model_validate({"since": "6h"}))
+    assert isinstance(output, StackTimeline)
+    assert output.app_changes[0].what == "stopped_answering"
+    assert output.app_changes[0].instance == "zq24"

@@ -639,11 +639,17 @@ async def _read_places(
     return None
 
 
-async def _look_at(context: ToolContext, instance: Instance, kind: ServiceKind) -> None:
+async def _look_at(
+    context: ToolContext, instance: Instance, kind: ServiceKind, done: set[str]
+) -> None:
+    """Probe one instance for a look. ``done`` gets its name once the probe has ended: one that
+    ends without a look was not asked (switched off, or not confirmed), which is no failure."""
     try:
         await _probe(context, instance, kind)
     except Exception:  # noqa: BLE001 - one odd instance must not stop the other looks
         _log.exception("a look at %s was not taken", instance.name)
+    else:
+        done.add(instance.name)
 
 
 async def probe_for_looks(
@@ -664,19 +670,27 @@ async def probe_for_looks(
     if not chosen:
         return 0, []
     looks: list[Look] = []
+    done: set[str] = set()
     first = _LOOKS.set(looks)
     second = _DUE.set(frozenset(due))
     try:
         with anyio.move_on_after(seconds):
             async with anyio.create_task_group() as group:
                 for instance in chosen:
-                    group.start_soon(_look_at, context, instance, kinds[instance.kind])
+                    group.start_soon(_look_at, context, instance, kinds[instance.kind], done)
     finally:
         _DUE.reset(second)
         _LOOKS.reset(first)
-    kept = await store.take(looks)
     got = {(look.kind, look.instance) for look in looks}
-    return kept, [i.name for i in chosen if (i.kind, i.name) not in got]
+    missing = [i for i in chosen if (i.kind, i.name) not in got and i.name not in done]
+    # What gave no look in time is noted, not left out: it is asked for again after an hour, not
+    # at every call, and it is no change of the app (it says nothing of it).
+    marks = [
+        Look(i.kind, i.name, i.url, False, None, None, None, (), (), cut=True) for i in missing
+    ]
+    kept = await store.take(looks)
+    await store.take(marks)
+    return kept, [i.name for i in missing]
 
 
 def _incomplete(gaps: Sequence[SetupGap]) -> dict[str, list[Incomplete]]:
@@ -801,9 +815,9 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             _DUE.reset(reset_due)
         # A look at each app, of what these probes already gave: no other request, and never
         # a reason for this answer to fail.
-        if store is not None:
+        if store is not None and due:
             try:
-                await store.take(looks)
+                await store.take([k for k in looks if (k.kind, k.instance) in due])
             except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
                 _log.exception("a look at the apps was not kept")
         held = sources.messages()

@@ -26,7 +26,7 @@ import logging
 import re
 import time
 from collections.abc import Callable, Collection, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, Literal
 
 import anyio
@@ -50,6 +50,8 @@ _PLAIN: Final = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,4}(?:[-+][0-9A-Za-z.]{
 SPACE_MIN_BYTES: Final = 50_000_000_000
 SPACE_MIN_SHARE: Final = 0.10
 MAX_PLACES: Final = 20
+# All the time one call gives the database for its looks, read and write together.
+DB_SECONDS: Final = 1.0
 # Two apps on one disk give one line: the figures at both looks agree within this share.
 SAME_DISK: Final = 0.005
 # A look older than this many windows before ``since`` is not compared with.
@@ -109,6 +111,8 @@ class Look:
     errors: int | None
     texts: Sequence[str]
     places: Sequence[Place] = ()
+    # Not given: the app did not answer in the time this call had. Kept as a mark, not as a look.
+    cut: bool = False
 
 
 def row(look: Look, now: float) -> SnapshotRow:
@@ -125,11 +129,14 @@ def row(look: Look, now: float) -> SnapshotRow:
         codes=codes,
         address=code(look.address or ""),
         space=tuple(f"{code(place.path)}:{place.free}" for place in look.places[:MAX_PLACES]),
+        cut=look.cut,
     )
 
 
 class Snapshots:
-    """The looks, in MCParr's database."""
+    """The looks, in MCParr's database. One call of a tool makes one of these, and every read or
+    write it makes shares ``DB_SECONDS`` in all: a database that another process holds locked
+    costs the call that long and no more, and the answer goes without the looks."""
 
     def __init__(self, db: Database, clock: Callable[[], float] | None = None) -> None:
         self._db = db
@@ -138,11 +145,32 @@ class Snapshots:
         # What every deletion of the looks raises, as read when this store first asked the
         # database; a deletion after that stops this store's write (in the database's transaction).
         self._epoch: int | None = None
+        self._left = DB_SECONDS
 
     def _read_epoch(self) -> int | None:
         if self._epoch is None:
             self._epoch = self._db.snapshot_epoch()
         return self._epoch
+
+    async def _within[T](self, work: Callable[[], T], otherwise: T, what: str) -> T:
+        """``work`` in a worker thread, in what is left of this store's second: ``otherwise`` if
+        it is out, or the database fails (said in the log, never raised)."""
+        if self._left <= 0:
+            return otherwise
+        began = anyio.current_time()
+        try:
+            with anyio.move_on_after(self._left) as scope:
+                found = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+        except (DatabaseError, RuntimeError, ValueError, OSError):
+            self._left -= anyio.current_time() - began
+            _log.warning("snapshots were not %s", what, exc_info=True)
+            return otherwise
+        self._left -= anyio.current_time() - began
+        if scope.cancelled_caught:
+            self._left = 0.0
+            _log.warning("snapshots were not %s: the database took too long", what)
+            return otherwise
+        return found
 
     async def take(self, looks: Sequence[Look], *, now: float | None = None) -> int:
         """Keep a look of each instance not looked at within six hours; never raises. Returns how
@@ -150,41 +178,30 @@ class Snapshots:
         if not looks:
             return 0
         moment = self._clock() if now is None else now
-        try:
+
+        def write() -> int:
             rows = [row(look, moment) for look in looks]
+            return self._db.snapshot_take(rows, now=moment, epoch=self._read_epoch())
 
-            def write() -> int:
-                return self._db.snapshot_take(rows, now=moment, epoch=self._read_epoch())
-
-            return await anyio.to_thread.run_sync(write)
-        except (DatabaseError, RuntimeError, ValueError, OSError):
-            _log.warning("snapshots were not taken", exc_info=True)
-            return 0
+        return await self._within(write, 0, "taken")
 
     async def due(self, instances: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
-        """The instances with no look in the last six hours; none if the database cannot be read
-        (then nothing is asked of an app for a look that could not be kept)."""
-        try:
+        """The instances to look at: none within the last six hours (or an hour, where the last
+        was not given); none if the database cannot be read in time (then nothing is asked of an
+        app for a look that could not be kept)."""
 
-            def ask() -> set[tuple[str, str]]:
-                self._read_epoch()
-                return self._db.snapshot_due(instances, self._clock())
+        def ask() -> set[tuple[str, str]]:
+            self._read_epoch()
+            return self._db.snapshot_due(instances, self._clock())
 
-            return await anyio.to_thread.run_sync(ask)
-        except DatabaseError:
-            _log.warning("snapshots were not read", exc_info=True)
-            return set()
+        return await self._within(ask, set(), "read")
 
     async def looks(
         self, instances: Collection[tuple[str, str]], at: float
     ) -> dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]] | None:
         """The nearest look at or before ``at`` and the latest look, for each instance; None if
-        the database cannot be read."""
-        try:
-            return await anyio.to_thread.run_sync(lambda: self._db.snapshot_looks(instances, at))
-        except DatabaseError:
-            _log.warning("snapshots were not read", exc_info=True)
-            return None
+        the database cannot be read in time."""
+        return await self._within(lambda: self._db.snapshot_looks(instances, at), None, "read")
 
 
 type Skipped = Literal["no_earlier_look", "earlier_too_old", "no_later_look", "address_changed"]
@@ -234,6 +251,12 @@ class Comparison:
     skipped: dict[Skipped, list[tuple[str, str]]]
     earlier: dict[tuple[str, str], float]
     later: dict[tuple[str, str], float]
+    # What was read at both looks, by field: an app that was down at one, or whose list or version
+    # was not read at one, was not compared in that field.
+    versions_compared: int = 0
+    warnings_compared: int = 0
+    # Down at both looks: nothing but that can be said of them.
+    down_at_both: list[tuple[str, str]] = field(default_factory=list)
 
 
 def compare(
@@ -253,6 +276,9 @@ def compare(
     skipped: dict[Skipped, list[tuple[str, str]]] = {}
     earlier_at: dict[tuple[str, str], float] = {}
     later_at: dict[tuple[str, str], float] = {}
+    versions = 0
+    lists = 0
+    down: list[tuple[str, str]] = []
     window = max(now - since, 1.0)
     for key in sorted(looks):
         earlier, latest = looks[key]
@@ -269,6 +295,11 @@ def compare(
             skipped.setdefault(why or "no_earlier_look", []).append(key)
             continue
         compared.append(key)
+        if earlier.answered and latest.answered:
+            versions += earlier.version is not None and latest.version is not None
+            lists += earlier.warnings is not None and latest.warnings is not None
+        elif not earlier.answered and not latest.answered:
+            down.append(key)
         earlier_at[key] = earlier.taken
         later_at[key] = latest.taken
         changes.extend(_differences(key, earlier, latest))
@@ -277,7 +308,16 @@ def compare(
         if seen:
             space_compared.append(key)
     return Comparison(
-        changes, _one_line_a_disk(drops), space_compared, compared, skipped, earlier_at, later_at
+        changes,
+        _one_line_a_disk(drops),
+        space_compared,
+        compared,
+        skipped,
+        earlier_at,
+        later_at,
+        versions_compared=versions,
+        warnings_compared=lists,
+        down_at_both=down,
     )
 
 

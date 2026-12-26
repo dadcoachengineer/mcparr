@@ -316,28 +316,133 @@ async def test_one_app_down_is_a_look_of_an_app_that_did_not_answer(db: Database
     assert output.looks.space_compared == 1
 
 
-async def test_one_app_slow_costs_the_rest_nothing(
+async def test_one_app_that_hangs_costs_one_call_and_is_asked_again_after_an_hour(
     db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(tl, "LOOK_SECONDS", 0.3)
     real = stack_module._probe
+    hanging = {"on": True}
+    probed: list[str] = []
 
     async def probe(context: Any, instance: Instance, kind: Any) -> Any:
-        if instance.name == "tv4k":
+        probed.append(instance.name)
+        if instance.name == "tv4k" and hanging["on"]:
             await anyio.sleep(30)
         return await real(context, instance, kind)
 
     monkeypatch.setattr(stack_module, "_probe", probe)
     listed = instances("tv", "tv4k")
-    seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 5 * TB, version="4.0.8"))
+    seeded(
+        db,
+        with_space("tv", T0 - 25 * HOUR, TV_PATH, 5 * TB, version="4.0.8"),
+        with_space("tv4k", T0 - 25 * HOUR, FILM_PATH, 5 * TB, version="4.0.8"),
+    )
+    world = {"tv": tv_world(), "tv4k": tv_world(version="4.0.8", path=FILM_PATH, free=5 * TB)}
+    # The first call: tv gives its look, tv4k is cut at the limit and noted as not given.
     started = time.monotonic()
-    output, _ = await look_around(db, listed, {"tv": tv_world(), "tv4k": tv_world()})
+    output, _ = await look_around(db, listed, world)
     assert time.monotonic() - started < 3
     assert output.looks.taken == 1
     assert output.looks.not_taken == ["tv4k"]
-    assert [c.what for c in output.app_changes] == ["version_changed"]
-    assert "No look in time for: tv4k" in said(output)
-    assert stored(db, "sonarr", "tv4k") == []
+    assert [c.what for c in output.app_changes] == ["version_changed"]  # not "stopped answering"
+    assert "Did not answer within 0.3 s" in said(output)
+    assert "not a change of the app" in said(output)
+    assert len(stored(db, "sonarr", "tv4k")) == 2  # the old look and the mark
+    # The second call, a minute later: tv4k is not asked at all, so it costs nothing.
+    probed.clear()
+    started = time.monotonic()
+    output, _ = await look_around(db, listed, world, now=T0 + 60)
+    assert time.monotonic() - started < 0.2
+    assert "tv4k" not in probed
+    assert output.looks.not_taken == []
+    assert not [c for c in output.app_changes if c.instance == "tv4k"]
+    # An hour on it is asked again; this time it answers, and its look replaces the mark.
+    hanging["on"] = False
+    output, _ = await look_around(db, listed, world, now=T0 + HOUR + 61)
+    assert "tv4k" in probed
+    assert output.looks.not_taken == []
+    assert len(stored(db, "sonarr", "tv4k")) == 2  # the old look and the new look; no mark left
+
+
+async def test_a_look_dated_after_now_is_due_and_goes(db: Database) -> None:
+    ahead = T0 + 10 * 24 * HOUR  # a clock that was wrong
+    db.snapshot_take([row("tv", at=ahead)], now=ahead)
+    store = Snapshots(db, clock=lambda: T0)
+    assert await store.due([("sonarr", "tv")]) == {("sonarr", "tv")}
+    assert db.snapshot_take([row("tv", at=T0)], now=T0) == 1
+    assert stored(db) == [T0]
+
+
+async def test_the_nothing_differs_note_counts_what_was_read_at_both_looks(db: Database) -> None:
+    listed = instances("tv", "tv4k")
+    seeded(
+        db,
+        row("tv", at=T0 - 25 * HOUR, version=None, warnings=None, address=address_of("tv")),
+        row(
+            "tv4k",
+            at=T0 - 25 * HOUR,
+            answered=False,
+            version=None,
+            warnings=None,
+            address=address_of("tv4k"),
+        ),
+        row("tv", at=T0 - 7 * HOUR, version=None, warnings=None, address=address_of("tv")),
+        row(
+            "tv4k",
+            at=T0 - 7 * HOUR,
+            answered=False,
+            version=None,
+            warnings=None,
+            address=address_of("tv4k"),
+        ),
+    )
+    output, _ = await look_around(
+        db, listed, {"tv": tv_world(), "tv4k": tv_world()}, now=T0 - 2 * HOUR
+    )
+    looks = output.looks
+    assert (looks.versions_compared, looks.warnings_compared) == (0, 0)
+    assert looks.down_at_both == ["sonarr tv4k"]
+    text = said(output)
+    assert "no version differs" not in text
+    assert "no warning differs" not in text
+    assert "Did not answer at either look" in text
+    assert "sonarr tv4k" in text
+
+
+async def test_a_locked_database_costs_the_answer_one_second_at_most(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    monkeypatch.setattr(snapshots, "DB_SECONDS", 0.3)
+    db = Database(tmp_path / "mcparr.db")
+    holder = sqlite3.connect(db.path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        started = time.monotonic()
+        output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+        took = time.monotonic() - started
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert took < 2.0
+    assert output.looks.taken == 0
+
+
+async def test_nothing_is_written_when_nothing_is_due(db: Database, monkeypatch: Any) -> None:
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 5 * TB))
+    writes: list[int] = []
+    real = db.snapshot_take
+
+    def counted(*args: Any, **kwargs: Any) -> int:
+        writes.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "snapshot_take", counted)
+    await look_around(db, instances("tv"), {"tv": tv_world()})
+    assert writes == []
+    await health(db, now=T0)
+    assert writes == []
 
 
 async def test_with_the_setting_off_the_apps_are_asked_for_nothing_at_all(db: Database) -> None:
@@ -554,3 +659,43 @@ def test_a_refused_truncation_does_not_fail_the_clear(db: Database, monkeypatch:
     db.snapshot_clear()
     monkeypatch.undo()
     assert count(db) == 0
+
+
+async def test_two_apps_whose_figures_agree_are_said_to_be_probably_one_disk(db: Database) -> None:
+    listed = instances("tv", "tv4k")
+    seeded(
+        db,
+        with_space("tv", T0 - 25 * HOUR, TV_PATH, 5 * TB),
+        with_space("tv4k", T0 - 25 * HOUR, FILM_PATH, 5 * TB),
+    )
+    output, _ = await look_around(
+        db,
+        listed,
+        {
+            "tv": tv_world(free=3 * TB + 400 * GB),
+            "tv4k": tv_world(path=FILM_PATH, free=3 * TB + 400 * GB),
+        },
+    )
+    assert [len(d.apps) for d in output.space_drops] == [2]
+    assert "probably one disk, sonarr tv, sonarr tv4k" in said(output)
+
+
+async def test_a_cut_of_the_falls_in_free_space_says_how_many_more(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcparr.snapshots import SpaceChange
+
+    many = [SpaceChange((("sonarr", f"a{n}"),), 10 * TB, 5 * TB, T0 - 86400, T0) for n in range(25)]
+    real = snapshots.compare
+
+    def compare(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        found.space[:] = many
+        return found
+
+    monkeypatch.setattr(snapshots, "compare", compare)
+    seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 5 * TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()}, now=T0 - 2 * HOUR)
+    assert len(output.space_drops) == tl.MAX_CHANGES
+    assert output.space_drops_not_shown == 5
+    assert "5 more falls in free space not shown" in said(output)

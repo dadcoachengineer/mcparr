@@ -543,7 +543,7 @@ sends anyway, and for Sonarr, Radarr and Lidarr from one more request, the root 
 (`GET .../rootfolder`, which their storage tools read too). Those are sent only when a snapshot is
 due: an app with a snapshot younger than 6 hours is asked for nothing. `stack_timeline` takes a
 snapshot of an app whose last one is 6 hours old or more (or none), beside its other reads and in
-a time limit of its own (8 seconds), so a slow app costs the answer nothing; it compares with what
+a time limit of its own (4 seconds; an app that does not answer in it is noted as not given, asked for again after an hour and never reported as a change of the app; the database gets one second in all for reading and keeping looks, then the answer goes without), so a slow app costs the answer nothing; it compares with what
 it has just read. With the setting off it asks the apps for nothing for this. What a snapshot holds:
 
 - the time, and whether the app answered;

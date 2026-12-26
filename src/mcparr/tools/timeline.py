@@ -94,7 +94,7 @@ NOT_COMPARED_UNREAD: Final = (
 )
 # The looks taken by this call have this long, beside the other reads, and a slow app costs the rest
 # of the answer nothing.
-LOOK_SECONDS: Final = 8.0
+LOOK_SECONDS: Final = 4.0
 MAX_CHANGES: Final = 20
 _SKIP_WORDS: Final[Mapping[str, str]] = {
     "no_earlier_look": "no look at or before the start of the window",
@@ -395,6 +395,16 @@ class Looks(ToolItem):
         default=0,
         description="Apps whose free space was compared: both looks had a place in common",
     )
+    versions_compared: int = Field(
+        default=0, description="Apps whose version was read at both looks"
+    )
+    warnings_compared: int = Field(
+        default=0, description="Apps whose warnings list was read at both looks"
+    )
+    down_at_both: list[str] = Field(
+        default_factory=list,
+        description="Apps that did not answer at either look: nothing else of them was compared",
+    )
     taken: int = Field(
         default=0,
         description="Looks this call took itself, for apps whose last look was 6 hours old or "
@@ -403,8 +413,8 @@ class Looks(ToolItem):
     )
     not_taken: list[str] = Field(
         default_factory=list,
-        description="Apps due for a look that gave none in time: compared with older looks, or "
-        "not at all",
+        description="Apps due for a look that did not answer within the call's 4 seconds (not a "
+        "change of the app): compared with older looks, or not at all; asked again after an hour",
     )
 
 
@@ -444,6 +454,7 @@ class StackTimeline(ToolOutput):
         "said to be unchanged",
     )
     app_changes_not_shown: int = 0
+    space_drops_not_shown: int = 0
     space_drops: list[SpaceDrop] = Field(
         default_factory=list,
         description="Free space that fell by at least 50 GB and at least a tenth of what the place "
@@ -532,11 +543,23 @@ class StackTimeline(ToolOutput):
     def _looks_notes(whole: StackTimeline) -> list[str]:
         said: list[str] = []
         looks = whole.looks
-        if looks.state == "compared" and looks.compared and not whole.app_changes:
-            said.append(
-                f"Compared {counted(looks.compared, 'app')} with their snapshots: no version, "
-                "warning or answering differs."
-            )
+        if looks.state == "compared":
+            whats = {c.what for c in whole.app_changes}
+            parts = []
+            if looks.versions_compared and not whats & {"version_changed", "version_went_back"}:
+                parts.append(f"no version differs ({counted(looks.versions_compared, 'app')})")
+            if looks.warnings_compared and not whats & {"warnings_new", "warnings_cleared"}:
+                parts.append(f"no warning differs ({counted(looks.warnings_compared, 'app')})")
+            answering = looks.compared - len(looks.down_at_both)
+            if answering and not whats & {"stopped_answering", "answering_again"}:
+                parts.append(f"none stopped or began answering ({counted(answering, 'app')})")
+            if parts:
+                said.append(f"Compared with their snapshots: {'; '.join(parts)}.")
+            if looks.down_at_both:
+                said.append(
+                    f"Did not answer at either look, so nothing of them was compared: "
+                    f"{_names(looks.down_at_both)}."
+                )
         if looks.state == "compared" and looks.space_compared and not whole.space_drops:
             said.append(
                 f"Free space compared for {counted(looks.space_compared, 'app')}: none fell by "
@@ -549,12 +572,18 @@ class StackTimeline(ToolOutput):
             )
         if looks.not_taken:
             said.append(
-                f"No look in time for: {_names(looks.not_taken)}. Older looks were used, if any."
+                f"Did not answer within {LOOK_SECONDS:g} s, so no look was taken (this is not a "
+                f"change of the app; asked again after an hour): {_names(looks.not_taken)}. "
+                "Older looks were used, if any."
             )
         for skip in looks.skipped:
             said.append(f"Not compared, {_SKIP_WORDS[skip.why]}: {_names(skip.instances)}.")
         if looks.state == "compared" and whole.app_changes_not_shown:
             said.append(f"{counted(whole.app_changes_not_shown, 'more change')} not shown.")
+        if whole.space_drops_not_shown:
+            said.append(
+                f"{counted(whole.space_drops_not_shown, 'more fall')} in free space not shown."
+            )
         return said
 
     def text(self) -> str:
@@ -639,9 +668,10 @@ def _size(number: int) -> str:
 
 
 def _space_line(drop: SpaceDrop) -> str:
+    shared = "probably one disk, " if len(drop.apps) > 1 else ""
     return (
         f"Between looks  free space down by {_size(drop.down_bytes)} "
-        f"(to {_size(drop.after_bytes)}): {', '.join(drop.apps)} "
+        f"(to {_size(drop.after_bytes)}): {shared}{', '.join(drop.apps)} "
         f"(looks at {_short(drop.earlier)} and {_short(drop.later)}; {drop.see} shows where)"
     )
 
@@ -1387,15 +1417,15 @@ async def _compare(
     since: datetime,
     now: datetime,
     taken: tuple[int, list[str]],
-) -> tuple[list[AppChange], int, list[SpaceDrop], Looks, str]:
+) -> tuple[list[AppChange], tuple[int, int], list[SpaceDrop], Looks, str]:
     """What differs in the apps' versions, warnings and answering, from the snapshots; never
     raises: a database that cannot be read is said, not hidden."""
     store = sources.snapshots()
     if store is None:
-        return [], 0, [], Looks(state="off", compared=0), NOT_COMPARED_OFF
+        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF
     found = await store.looks(instances, since.timestamp())
     if found is None:
-        return [], 0, [], Looks(state="unavailable", compared=0), NOT_COMPARED_UNREAD
+        return [], (0, 0), [], Looks(state="unavailable", compared=0), NOT_COMPARED_UNREAD
     result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp())
     changes = [
         AppChange(
@@ -1409,12 +1439,16 @@ async def _compare(
             later=_iso(datetime.fromtimestamp(c.later, tz=UTC)),
             earlier_minutes_before_since=max(round((since.timestamp() - c.earlier) / 60), 0),
         )
-        for c in result.changes
+        # What stopped answering comes first, so a cut never drops it behind a version change.
+        for c in sorted(result.changes, key=lambda c: c.what != "stopped_answering")
     ]
     looks = Looks(
         state="compared",
         compared=len(result.compared),
         space_compared=len(result.space_compared),
+        versions_compared=result.versions_compared,
+        warnings_compared=result.warnings_compared,
+        down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
         taken=taken[0],
         not_taken=[f"{name}" for name in taken[1]],
         skipped=[
@@ -1433,11 +1467,11 @@ async def _compare(
             see=f"{d.apps[0][0]}_storage",
         )
         for d in result.space
-    ][:MAX_CHANGES]
+    ]
     return (
         changes[:MAX_CHANGES],
-        max(len(changes) - MAX_CHANGES, 0),
-        drops,
+        (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
+        drops[:MAX_CHANGES],
         looks,
         NOT_COMPARED,
     )
@@ -1599,7 +1633,8 @@ def stack_timeline_tool(
             only=only,
             app_changes=shown,
             space_drops=drops,
-            app_changes_not_shown=hidden,
+            app_changes_not_shown=hidden[0],
+            space_drops_not_shown=hidden[1],
             looks=looks,
             not_compared=not_compared,
         )

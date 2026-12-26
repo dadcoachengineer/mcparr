@@ -225,6 +225,7 @@ stack_health.reported
 stack_timeline.app_changes
 stack_timeline.began_before_because
 stack_timeline.detail
+stack_timeline.down_at_both
 stack_timeline.downloads
 stack_timeline.members
 stack_timeline.not_taken

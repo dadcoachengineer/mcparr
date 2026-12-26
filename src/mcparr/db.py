@@ -156,6 +156,7 @@ CREATE TABLE IF NOT EXISTS app_snapshot (
     codes TEXT NOT NULL,
     address TEXT NOT NULL,
     space TEXT NOT NULL DEFAULT '',
+    cut INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (kind, instance, taken)
 );
 CREATE TABLE IF NOT EXISTS masking_changes (
@@ -355,11 +356,18 @@ class SnapshotRow:
     # One ``code:free_bytes`` for each place the app keeps media: a keyed code of the path, and
     # the free bytes there. Never the path.
     space: tuple[str, ...] = ()
+    # True for a look that was not given: the app did not answer in the time a call gave it. It
+    # says nothing of the app, is not compared with, and is asked for again after an hour.
+    cut: bool = False
 
 
 # How a look is kept (#537): not twice within this long, and not longer than this.
 SNAPSHOT_GAP_SECONDS: Final = 6 * 3600.0
 SNAPSHOT_KEEP_SECONDS: Final = 30 * _DAY
+# A look that was not given (``SnapshotRow.cut``) is asked for again after this long.
+SNAPSHOT_RETRY_SECONDS: Final = 3600.0
+# A look dated this far after now is from a clock that was wrong: it goes.
+SNAPSHOT_SKEW_SECONDS: Final = 120.0
 
 
 class Database:
@@ -404,6 +412,7 @@ class Database:
             _add_masking_log_guard(conn)
             _add_rejection_seq(conn)
             _add_activity_transport(conn)
+            _add_snapshot_cut(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -981,20 +990,39 @@ class Database:
             if epoch is not None and _epoch_of(conn) != epoch:
                 return 0
             conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
+            # Looks dated after now are from a wrong clock: they go and hold nothing up.
+            conn.execute("DELETE FROM app_snapshot WHERE taken > ?", (now + SNAPSHOT_SKEW_SECONDS,))
             for row in rows:
                 conn.execute(
                     "DELETE FROM app_snapshot WHERE kind = ? AND instance = ? AND address != ?",
                     (row.kind, row.instance, row.address),
                 )
                 (last,) = conn.execute(
-                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?",
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0",
                     (row.kind, row.instance),
                 ).fetchone()
-                if last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS:
+                if row.cut:
+                    (tried,) = conn.execute(
+                        "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                        " AND cut = 1",
+                        (row.kind, row.instance),
+                    ).fetchone()
+                    # Not given: noted once an hour, and only where a look is due at all.
+                    if (last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS) or (
+                        tried is not None and not row.taken - tried >= SNAPSHOT_RETRY_SECONDS
+                    ):
+                        continue
+                elif last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS:
                     continue
+                # A look that was not given is replaced by the next one, given or not.
+                conn.execute(
+                    "DELETE FROM app_snapshot WHERE kind = ? AND instance = ? AND cut = 1",
+                    (row.kind, row.instance),
+                )
                 conn.execute(
                     "INSERT INTO app_snapshot (kind, instance, taken, answered, version, warnings,"
-                    " errors, codes, address, space) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " errors, codes, address, space, cut) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         row.kind,
                         row.instance,
@@ -1006,6 +1034,7 @@ class Database:
                         " ".join(row.codes),
                         row.address,
                         " ".join(row.space),
+                        int(row.cut),
                     ),
                 )
                 kept += 1
@@ -1021,13 +1050,13 @@ class Database:
                 earlier = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
                     " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
-                    " AND taken <= ? ORDER BY taken DESC LIMIT 1",
+                    " AND cut = 0 AND taken <= ? ORDER BY taken DESC LIMIT 1",
                     (kind, instance, at),
                 ).fetchone()
                 latest = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
                     " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
-                    " ORDER BY taken DESC LIMIT 1",
+                    " AND cut = 0 ORDER BY taken DESC LIMIT 1",
                     (kind, instance),
                 ).fetchone()
                 found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
@@ -1041,10 +1070,23 @@ class Database:
         with self._connect() as conn:
             for kind, instance in instances:
                 (last,) = conn.execute(
-                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?",
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0",
                     (kind, instance),
                 ).fetchone()
-                if last is None or now - last >= SNAPSHOT_GAP_SECONDS:
+                (tried,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 1",
+                    (kind, instance),
+                ).fetchone()
+                # A look dated after now is from a wrong clock: it holds nothing up.
+                stale = (
+                    last is None
+                    or now - last >= SNAPSHOT_GAP_SECONDS
+                    or last > now + SNAPSHOT_SKEW_SECONDS
+                )
+                waiting = tried is not None and 0 <= now - tried < SNAPSHOT_RETRY_SECONDS
+                if stale and not waiting:
                     due.add((kind, instance))
         return due
 
@@ -1191,7 +1233,7 @@ def _epoch_of(conn: sqlite3.Connection) -> int:
 def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
     if row is None:
         return None
-    kind, instance, taken, answered, version, warnings, errors, codes, address, space = row
+    kind, instance, taken, answered, version, warnings, errors, codes, address, space = row[:10]
     return SnapshotRow(
         kind=str(kind),
         instance=str(instance),
@@ -1291,6 +1333,13 @@ def _next_rejection_seq(conn: sqlite3.Connection) -> int:
         (_REJECTION_SEQ_KEY, str(seq)),
     )
     return seq
+
+
+def _add_snapshot_cut(conn: sqlite3.Connection) -> None:
+    """Add ``app_snapshot.cut`` to a database made before it (#537)."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(app_snapshot)")}
+    if "cut" not in columns:
+        conn.execute("ALTER TABLE app_snapshot ADD COLUMN cut INTEGER NOT NULL DEFAULT 0")
 
 
 def _add_rejection_seq(conn: sqlite3.Connection) -> None:

@@ -61,6 +61,12 @@ password. "Connect an assistant" on Home adds a token beside the others, never r
 - Turning the snapshots off deletes them for good: a call under way cannot write one after the
   delete (the database refuses it in the same transaction), the freed space is overwritten, and
   the write-ahead log is truncated, so no code is left in the bytes of the database files.
+- `stack_timeline` gives its own looks 4 seconds, not 8. An app that did not answer in them is noted
+  as not given and asked for again after an hour, so one hanging app costs one call, not every
+  call; it is never reported as having stopped answering. The notes count what was read at both
+  looks by field and name the apps down at both. A look dated after now is due and deleted. Reading
+  and keeping looks gets one second in all from the database. A cut at 20 says how many more, what
+  stopped answering comes first, and apps whose free space fell alike are "probably one disk".
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
