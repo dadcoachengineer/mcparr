@@ -129,6 +129,7 @@ type What = Literal[
     "download_ignored",
     "import_incomplete",
     "container_stopped",
+    "container_stopped_on_request",
     "container_restarting",
     "container_restarted_by_docker",
     "container_created",
@@ -149,6 +150,7 @@ TIERS: Final[Mapping[str, Tier]] = {
     "download_ignored": "trouble",
     "import_incomplete": "trouble",
     "container_stopped": "trouble",
+    "container_stopped_on_request": "changed",
     "container_restarting": "trouble",
     "container_restarted_by_docker": "trouble",
     "container_created": "changed",
@@ -285,6 +287,10 @@ class Source(ToolItem):
     requests: int = Field(description="Requests sent, a failed one too")
     undated: int = Field(description="Events with no date, not counted in any group")
     after_now: int = Field(description="Events dated after now, not counted in any group")
+    not_inspected: int = Field(
+        description="Containers listed as restarted whose own detail was not read, so that a "
+        "restart by Docker can't be told from one by hand"
+    )
     detail: str | None
 
 
@@ -368,6 +374,12 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
+        blind = sum(s.not_inspected for s in whole.sources.values())
+        if blind:
+            said.append(
+                f"{counted(blind, 'container')} listed as restarted had no detail read: one that "
+                "Docker keeps restarting can't be told from a restart by hand there."
+            )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -405,7 +417,7 @@ class StackTimeline(ToolOutput):
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
         if whole.now:
-            shown = "; ".join(f"{where}: {_names(names)}" for where, names in whole.now.items())
+            shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
             lines.append(f"Down or unhealthy now, whenever it began: {shown}{more}.")
         lines.extend(self.own_notes())
@@ -419,6 +431,10 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "download_ignored": ("download ignored", "downloads ignored"),
     "import_incomplete": ("import incomplete", "imports incomplete"),
     "container_stopped": ("container stopped", "containers stopped"),
+    "container_stopped_on_request": (
+        "container stopped on request",
+        "containers stopped on request",
+    ),
     "container_restarting": ("container restarting", "containers restarting"),
     "container_restarted_by_docker": (
         "container ended by itself, restarted by Docker",
@@ -530,7 +546,8 @@ class _Read:
     checked: int = 0
     requests: int = 0
     why: str | None = None
-    unhealthy: list[str] = field(default_factory=list)
+    unhealthy: list[tuple[int, float, str]] = field(default_factory=list)
+    not_inspected: int = 0
     more: bool = False
     undated: int = 0
     after_now: int = 0
@@ -701,7 +718,14 @@ def docker_span(words: str) -> tuple[float, float] | None:
 
 
 _KEPT_UP: Final = frozenset({"always", "unless-stopped"})  # Docker's restart policies for a service
-_ENDED: Final = frozenset({"container_stopped", "container_finished"})
+_ENDED: Final = frozenset(
+    {"container_stopped", "container_finished", "container_stopped_on_request"}
+)
+# The one rule for how a container's end counts, in the window and in "now": 143 (the stop signal)
+# and 130 (interrupted) are a stop on request, 137 is a stop that was forced or a kill for memory,
+# and Docker's own text cannot tell which. Only an inspected container's ``oom_killed`` does.
+_ON_REQUEST: Final = frozenset({143, 130})
+_FORCED: Final = 137
 
 
 def _down(detail: docker.Detail) -> int | None:
@@ -735,6 +759,12 @@ def _meaning(code: int | None, out_of_memory: bool | None) -> str | None:
     return None
 
 
+_PRIORITY: Final = {
+    "container_stopped": 0,
+    "container_restarting": 0,
+    "container_restarted": 1,
+    "container_finished": 2,
+}
 _UP: Final = re.compile(r"Up (?P<words>.+?)(?: \((?:Paused|healthy|unhealthy|health: starting)\))?")
 _AGO: Final = re.compile(
     r"(?P<head>Exited|Restarting) \((?P<code>-?[0-9]{1,5})\) (?P<words>.+) ago"
@@ -771,9 +801,16 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                     what = "container_restarting"
                 else:
                     # A one-shot job that ended well (a backup, a library run) is no trouble.
-                    what = "container_finished" if code == 0 else "container_stopped"
+                    if code == 0:
+                        what = "container_finished"
+                    elif code in _ON_REQUEST:
+                        what = "container_stopped_on_request"
+                    else:
+                        what = "container_stopped"
                 found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code))
-    found.sort(key=lambda s: s.least)
+    # The most telling first, since few get inspected: what ended badly, then what was restarted
+    # (whether Docker did it), then the rest; the most recent first within each.
+    found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
     return found
 
 
@@ -812,15 +849,22 @@ async def _docker(
                     ),
                 )
             )
+        label = c.name or "?"
         if c.health == "unhealthy" and c.state == "running":
-            found.unhealthy.append(f"{c.name or '?'} (unhealthy)")
+            found.unhealthy.append((0, 0.0, f"{label} (unhealthy)"))
         elif c.state in ("exited", "dead") and (ago := _AGO.fullmatch(unfenced(c.status))):
             span = docker_span(ago["words"])
-            # Down with an error from before the window: no event of it here, and nobody else says.
-            if span and span[0] > (now - since).total_seconds() and int(ago["code"]) != 0:
-                found.unhealthy.append(
-                    f"{c.name or '?'} (exit {int(ago['code'])}, {ago['words']} ago)"
-                )
+            code = int(ago["code"])
+            # Down from before the window: no event of it here, and nobody else says. A stop on
+            # request (or a clean end) is no fault.
+            if span and span[0] > (now - since).total_seconds() and code not in {0, *_ON_REQUEST}:
+                if code == _FORCED:
+                    said = "exit 137: stopped by force, or killed for memory"
+                    found.unhealthy.append((2, span[0], f"{label} ({said}, {ago['words']} ago)"))
+                else:
+                    found.unhealthy.append(
+                        (1, span[0], f"{label} (exit {code}, {ago['words']} ago)")
+                    )
     candidates = _timed(listing.containers, now, since)
     exact: dict[int, docker.Detail] = {}
     limiter = anyio.CapacityLimiter(INSPECT_AT_ONCE)
@@ -899,6 +943,8 @@ async def _docker(
         found.events.append(
             _Event("docker", instance, seen.what, at, approximate=True, member=member)
         )
+        if seen.what == "container_restarted":
+            found.not_inspected += 1
         found.why = found.why or "times_approximate"
     return found
 
@@ -1043,6 +1089,7 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
             requests=0,
             undated=0,
             after_now=0,
+            not_inspected=0,
             detail=None,
         )
     why: Literal["unreachable", "error"] = "error"
@@ -1064,6 +1111,7 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
         requests=0,
         undated=0,
         after_now=0,
+        not_inspected=0,
         detail=detail,
     )
 
@@ -1124,6 +1172,7 @@ def stack_timeline_tool(
                         requests=0,
                         undated=0,
                         after_now=0,
+                        not_inspected=0,
                         detail=None,
                     ),
                     None,
@@ -1147,6 +1196,7 @@ def stack_timeline_tool(
                     requests=read.requests,
                     undated=read.undated,
                     after_now=read.after_now,
+                    not_inspected=read.not_inspected,
                     detail=None,
                 ),
                 read,
@@ -1168,15 +1218,15 @@ def stack_timeline_tool(
         }
         everything = _group(events, partly, since_iso, before)
         page = everything[arguments.offset : arguments.offset + arguments.limit]
+        # Unhealthy and running first, then those that ended with an error (the latest first), then
+        # the forced stops: an old stop never pushes out a fault that is there now.
+        down = sorted(
+            (item, s.instance) for s, read in results if read is not None for item in read.unhealthy
+        )
         unhealthy: dict[str, list[str]] = {}
-        shown_names = 0
-        for s, read in results:
-            if read is None:
-                continue
-            for name in read.unhealthy:
-                if shown_names < MAX_NOW:
-                    unhealthy.setdefault(s.instance, []).append(name)
-                shown_names += 1
+        for (_rank, _age, label), where in down[:MAX_NOW]:
+            unhealthy.setdefault(where, []).append(label)
+        shown_names = len(down)
         left: Counter[str] = Counter(i.kind for i in enabled if i.kind not in ASKED_KINDS)
         by_reason: dict[str, dict[str, int]] = {}
         for kind, n in sorted(left.items()):
