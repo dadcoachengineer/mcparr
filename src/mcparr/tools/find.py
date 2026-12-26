@@ -555,7 +555,7 @@ STACK_FIND: Final = ToolSpec(
         "show and music libraries (a music library's albums), Jellyfin's and Emby's own "
         "title search, "
         "Calibre-Web's own catalogue "
-        "(whose search also matches authors, tags and series), ReadMeABook's newest 100 "
+        "(by title and author), ReadMeABook's newest 100 "
         "requests, and OpenAudible's library file where one is named (only each book's "
         "title, author, narrator, series and its number, year, length and ASIN, and the audio "
         "types its library lists for it, not files checked on disk). Each match also gives its "
