@@ -77,6 +77,7 @@ from mcparr.kinds.common import (
     InstanceInput,
     app_version,
     as_app_dict,
+    check_cancelled,
     choose_instance,
     flag,
     get_json,
@@ -973,7 +974,8 @@ class Log(ToolOutput):
         if self.search_reached_all is False:
             notes.append(
                 f"Only the newest {SEARCH_MAX:,} messages were searched: older ones were not. "
-                "Ask without contains, with offset, to read them."
+                "Raise `level` or set `since` to bring older ones into reach, or ask without "
+                "contains, with offset, to read them."
             )
         return notes
 
@@ -1106,6 +1108,7 @@ def _window(
     skipped = searched = 0
     more = False
     for item in reversed(kept[-SEARCH_MAX:]):
+        check_cancelled()  # a cancelled search frees its thread at the next message
         searched += 1
         message = _message(item)
         if needle not in _searchable(message.text):
@@ -1164,7 +1167,7 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
                 f"{KIND} instance {instance!r}: this qBittorrent has no log route (HTTP 404); "
                 "it may be too old, a proxy in front of it may pass no `log/main`, or another "
                 "program may hold its web port (if qBittorrent could not open it, the reason "
-                "stands in the container's log: docker_logs)"
+                "stands in the container's log: docker_logs, if this container is on its list)"
             ) from None
         if error.status == 403:
             raise Refused(
@@ -1178,7 +1181,7 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
                 instance,
                 f"{error.reason}. If qBittorrent could not open its web port (another program "
                 "may hold it), it has no web interface and this log cannot be read: the reason "
-                "stands in the container's log (docker_logs)",
+                "stands in the container's log (docker_logs, if this container is on its list)",
                 status=error.status,
                 code=error.code,
             ) from None
@@ -1279,7 +1282,8 @@ TOOLS: Final = (
             "severity; if qBittorrent restarts between two pages its ids begin again at 0 and "
             "the pages no longer fit, so start anew from offset 0). With its web port taken "
             "qBittorrent has no web interface: this tool then cannot reach it, and the reason "
-            "(`WebUI: Unable to bind ... port`) stands in docker_logs, not here. "
+            "(`WebUI: Unable to bind ... port`) stands in docker_logs (if this container is on its "
+            "list), not here. "
             "Tracker announce errors are not in this log. A message names a torrent by its name, "
             "never its hash, so it has no `download` code. Never the user name tried at a failed "
             "login, whatever the settings. Everyday messages (normal: a torrent added, removed or "

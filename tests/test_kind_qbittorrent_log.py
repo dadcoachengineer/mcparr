@@ -1086,3 +1086,57 @@ async def test_a_page_of_a_search_says_no_more_than_a_plain_page_does() -> None:
         asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate(arguments)
         note = read_on_note(page, asked)
         assert note == "Ask with offset=4 to read on."
+
+
+def test_a_cancelled_search_stops_at_the_next_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def cancelled() -> None:
+        seen.append(1)
+        if len(seen) == 3:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(qb, "check_cancelled", cancelled)
+    rows = [
+        {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(50)
+    ]
+    with pytest.raises(RuntimeError, match="cancelled"):
+        qb._window(rows, 0, 10, "zz")
+    assert len(seen) == 3
+
+
+async def test_a_cancelled_search_frees_its_slot_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two searches that would take 20 s each are cancelled; a small call is not kept waiting."""
+    import anyio
+
+    from mcparr.kinds.common import masking
+
+    real = qb._message
+
+    def slow(item: Any) -> Any:
+        time.sleep(0.01)
+        return real(item)
+
+    monkeypatch.setattr(qb, "_message", slow)
+    rows = [
+        {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(2000)
+    ]
+    started = time.perf_counter()
+    async with anyio.create_task_group() as group:
+        for _ in range(2):
+            group.start_soon(masking, qb.POOL, qb._window, rows, 0, 5, "zz")
+        await anyio.sleep(0.2)
+        group.cancel_scope.cancel()
+    assert time.perf_counter() - started < 3
+    small = await masking(qb.POOL, qb._window, rows[:3], 0, 5, "m")
+    assert len(small[0]) == 3
+    assert time.perf_counter() - started < 4
+
+
+def test_the_notes_name_level_and_since_and_docker_logs_if_it_is_on_the_list() -> None:
+    log = qb.Log.model_construct(search_reached_all=False, memory_note="m")
+    note = " ".join(qb.Log.own_notes(log))
+    assert "`level`" in note
+    assert "`since`" in note
+    spec = tool(QBITTORRENT, "qbittorrent_log")
+    assert "if this container is on its list" in spec.description
