@@ -266,6 +266,9 @@ UNJUDGED: dict[tuple[str, str], str] = {
     ("docker_logs", "contains"): _TEXT,
     ("docker_logs", "lines"): _TEXT,
     ("docker_logs", "since"): _TEXT,
+    ("qbittorrent_log", "contains"): _TEXT,
+    ("qbittorrent_log", "level"): _TEXT,
+    ("qbittorrent_log", "since"): _TEXT,
     ("emby_recent", "library_id"): "the made-up Emby has one library, so a filter cannot cut",
     (
         "jellyfin_recent",

@@ -62,6 +62,8 @@ SILENT: dict[str, str] = {
     "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
     "cut cannot be said in matches",
     "docker_logs": "a log has no total",
+    "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
+    "leads on; the cut note adds no count of its own",
 }
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]
