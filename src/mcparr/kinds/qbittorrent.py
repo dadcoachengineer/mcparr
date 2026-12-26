@@ -66,7 +66,7 @@ import anyio
 import httpx
 from pydantic import Field
 
-from mcparr import download_code, left_out
+from mcparr import download_code, left_out, reasons
 from mcparr.config import KindSchema
 from mcparr.kinds import standing as words
 from mcparr.kinds import torrents as tq
@@ -808,6 +808,10 @@ MEMORY_MESSAGES: Final = 20_000
 # What of one message is kept to be shown (a message is shown to MESSAGE_LENGTH characters).
 MAX_MESSAGE_CHARS: Final = 4096
 LOG_LINES: Final = 500
+# With ``contains``, the newest this many messages (of at most 20,000) are masked and searched, in
+# a worker thread: about 0.12 ms a message measured on a laptop, so 1.2 s here and a few times that
+# on a busy machine. The answer says how many were searched and when older ones were not.
+SEARCH_MAX: Final = 10_000
 _TYPES: Final[Mapping[int, str]] = {2: "info", 4: "warning", 8: "critical"}
 # qBittorrent's fourth severity, ``normal`` (type 1), is never asked for. It holds the everyday
 # messages: a torrent added, removed or resumed, and the command line of an external program, which
@@ -854,15 +858,15 @@ class LogInput(InstanceInput):
         ge=1,
         le=LOG_LINES,
         description="How many of the newest messages to read, at that severity and since the "
-        "time asked for. With contains, only these are searched",
+        "time asked for. With contains, how many of the matches",
     )
     offset: int = Field(
         default=0,
         ge=0,
         le=MEMORY_MESSAGES - 1,
-        description="Newest messages to skip, to read older ones: the next_offset of an answer. "
-        "The log grows between two calls, so a newer message shifts the rest and one may come "
-        "twice (its id says)",
+        description="Newest messages to skip (with contains, newest matches), to read older ones: "
+        "the next_offset of an answer. The log grows between two calls, so a newer message shifts "
+        "the rest and one may come twice (its id says)",
     )
     since: str | None = Field(
         default=None,
@@ -876,9 +880,10 @@ class LogInput(InstanceInput):
         min_length=1,
         max_length=100,
         json_schema_extra={FREE_TEXT: True},
-        description="Only the messages, of the `limit` read, whose text, as it is shown here, "
-        "holds this text, in any letter case. A plain text, no pattern. A value that is hidden "
-        "can't be found by it: [REDACTED] can. `searched` says how many messages were searched",
+        description="Only the messages whose text, as it is shown here, holds this text, in any "
+        "letter case: the newest 10,000 at that severity and since the time asked for are "
+        "searched, and `searched` says how many were. A plain text, no pattern. A value that is "
+        "hidden can't be found by it: [REDACTED] can",
     )
 
 
@@ -924,42 +929,27 @@ class Log(ToolOutput):
     )
     since: str | None = Field(description="The time since was read as, in UTC, to the second")
     searched: int | None = Field(
-        description="With contains, how many messages were searched. Null without it"
+        description="With contains, how many messages were masked and searched, the newest first "
+        "(at most 10,000, and as far as the page needed). Null without it"
     )
-    places: list[int] | None = Field(
+    search_reached_all: bool | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="Internal, and never in an answer: with contains, how far from the newest "
-        "message read (0) each message returned stood, so that a cut leads on from the right one",
+        description="With contains: false if older messages than the newest 10,000 exist and "
+        "were not searched; to read those, ask without contains, with offset. Absent without it",
     )
-    # Dropped from the answer last, so the size check still counts it (as docker_logs does).
-    hidden_fields = ("places",)
     memory_note: str = Field(
         description="What this log is: qBittorrent's memory of it, not its log file"
     )
 
     def first(self, count: int) -> Self:
         """The newest ``count`` messages: ``next_offset`` leads on from the oldest of them, so that
-        every message cut is read again, none skipped."""
+        every message cut is read again, none skipped (``offset`` counts matches with contains)."""
         shorter = super().first(count)
-        every = self.places
-        if every is None or len(every) != len(self.lines):
-            every = list(range(len(self.lines) - 1, -1, -1))
-        ranks = every[-count:] if count > 0 else []
-        return shorter.model_copy(
-            update={
-                "next_offset": self.offset + ranks[0] + 1 if ranks else None,
-                "places": ranks if self.places is not None else None,
-            }
-        )
-
-    def read_on_unsure(self) -> bool:
-        # ``messages`` is exact, so a page that has an older one says so. Only a search may find
-        # nothing in the next page: it reads the ``limit`` messages before it and keeps the matches.
-        return self.next_offset is not None and self.searched is not None
-
-    def unsure_words(self) -> str:
-        return "the next page may hold no match"
+        kept = len(shorter.lines)
+        if kept >= len(self.lines):
+            return shorter
+        return shorter.model_copy(update={"next_offset": self.offset + kept})
 
     def text(self) -> str:
         what = "matching messages" if self.searched is not None else "messages"
@@ -968,16 +958,24 @@ class Log(ToolOutput):
         if self.since:
             head += f", since {self.since}"
         if self.offset:
-            head += f", after the newest {self.offset}"
+            head += f", after the newest {self.offset}" + (
+                " matches" if self.searched is not None else ""
+            )
         if self.searched is not None:
-            head += f", of {self.searched} searched"
+            head += f", {self.searched} searched"
         if self.truncated:
             head += " (older messages not shown)"
         body = [f"{m.time or '?'} {m.level or '-'}: {m.text or ''}" for m in self.lines]
         return "\n".join([head, *self.own_notes(), *body])
 
     def own_notes(self) -> list[str]:
-        return [self.memory_note, LEFT_OUT]
+        notes = [self.memory_note, LEFT_OUT]
+        if self.search_reached_all is False:
+            notes.append(
+                f"Only the newest {SEARCH_MAX:,} messages were searched: older ones were not. "
+                "Ask without contains, with offset, to read them."
+            )
+        return notes
 
 
 MEMORY_NOTE: Final = (
@@ -1091,21 +1089,36 @@ def _message(item: Mapping[str, Any]) -> LogMessage:
 
 def _window(
     kept: Sequence[Mapping[str, Any]], offset: int, limit: int, contains: str | None
-) -> tuple[list[LogMessage], list[int], int]:
-    """The ``limit`` newest of ``kept`` after the ``offset`` newest, oldest first, masked; with
-    ``contains`` those of them whose shown text holds it, and the place of each from the newest
-    read; and how many were read. Runs in a worker thread."""
-    end = len(kept) - offset
-    window = kept[max(end - limit, 0) : max(end, 0)]
-    messages = [_message(item) for item in window]
-    ranks = list(range(len(messages) - 1, -1, -1))
-    if contains is not None:
-        needle = contains.casefold()
-        found = [
-            (r, m) for r, m in zip(ranks, messages, strict=True) if needle in _searchable(m.text)
-        ]
-        ranks, messages = [r for r, _ in found], [m for _, m in found]
-    return messages, ranks, len(window)
+) -> tuple[list[LogMessage], int, bool, int | None]:
+    """The page: the ``limit`` newest of ``kept`` after the ``offset`` newest, oldest first, masked;
+    how many were read; whether a message older than the page is left; and with ``contains`` how
+    many were searched (None without it). With ``contains``, the newest :data:`SEARCH_MAX` are
+    masked newest first and their shown text searched, the first ``offset`` matches are skipped
+    and ``limit`` kept, and one more is looked for, so that older matches are known to exist. Runs
+    in a worker thread."""
+    if contains is None:
+        end = len(kept) - offset
+        window = kept[max(end - limit, 0) : max(end, 0)]
+        older = max(end - limit, 0) > 0
+        return [_message(item) for item in window], len(window), older, None
+    needle = contains.casefold()
+    found: list[LogMessage] = []
+    skipped = searched = 0
+    more = False
+    for item in reversed(kept[-SEARCH_MAX:]):
+        searched += 1
+        message = _message(item)
+        if needle not in _searchable(message.text):
+            continue
+        if skipped < offset:
+            skipped += 1
+        elif len(found) < limit:
+            found.append(message)
+        else:
+            more = True
+            break
+    found.reverse()
+    return found, len(found), more, searched
 
 
 async def log(context: ToolContext, arguments: LogInput) -> Log:
@@ -1149,11 +1162,25 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         if error.status == 404:
             raise NotFound(
                 f"{KIND} instance {instance!r}: this qBittorrent has no log route (HTTP 404); "
-                "it may be too old, or a proxy in front of it passes no `log/main`"
+                "it may be too old, a proxy in front of it may pass no `log/main`, or another "
+                "program may hold its web port (if qBittorrent could not open it, the reason "
+                "stands in the container's log: docker_logs)"
             ) from None
         if error.status == 403:
             raise Refused(
                 f"{KIND} instance {instance!r}: this login or key may not read the log (HTTP 403)"
+            ) from None
+        if error.code in (reasons.UNREACHABLE, reasons.TIMED_OUT) or (
+            error.status is not None and error.status >= 500
+        ):
+            raise ServiceError(
+                KIND,
+                instance,
+                f"{error.reason}. If qBittorrent could not open its web port (another program "
+                "may hold it), it has no web interface and this log cannot be read: the reason "
+                "stands in the container's log (docker_logs)",
+                status=error.status,
+                code=error.code,
             ) from None
         raise
     finally:
@@ -1171,10 +1198,9 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         # ``timestamp`` is whole seconds since the epoch in every release read, whatever its
         # comment in the controller says.
         rows = [r for r in rows if isinstance(r["timestamp"], int) and r["timestamp"] >= since]
-    messages, ranks, read = await masking(
+    messages, read, older, searched = await masking(
         POOL, _window, rows, arguments.offset, arguments.limit, arguments.contains
     )
-    older = len(rows) - arguments.offset - read
     return Log(
         instance=instance,
         level=arguments.level,
@@ -1182,12 +1208,12 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         truncated=False,
         offset=arguments.offset,
         messages=len(rows),
-        next_offset=arguments.offset + read if older > 0 else None,
+        next_offset=arguments.offset + read if older else None,
         since=None
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
-        searched=read if arguments.contains is not None else None,
-        places=ranks if arguments.contains is not None else None,
+        searched=searched,
+        search_reached_all=None if searched is None else len(rows) <= SEARCH_MAX,
         memory_note=MEMORY_NOTE,
     )
 
@@ -1241,15 +1267,19 @@ TOOLS: Final = (
         title="qBittorrent log",
         description=(
             "qBittorrent's own log, newest last, as it keeps it in memory (its last 20,000 "
-            "messages, not its log file): why it cannot listen on a port, a torrent with an "
+            "messages, not its log file): a port it cannot open for torrents or for the embedded "
+            "tracker, a torrent with an "
             "error or missing files, a failed save, a failed WebAPI login, an external program "
             "that did not run. It starts anew each time qBittorrent restarts. By default only "
             "warnings and critical messages (`level` says more: info holds the address and port "
-            "it listens on and its external address). `since`, `contains` (searches the `limit` "
-            "newest read, shown text only), `limit` and `offset` (the next_offset of an answer "
-            "reads older messages; `messages` counts every one at that severity; if qBittorrent "
-            "restarts between two pages its ids begin again at 0 and the pages no longer fit, so "
-            "start anew from offset 0). With "
+            "it listens on and its external address). `since`, `contains` (searches the newest "
+            "10,000 messages at that severity, as shown here, and pages the matches by `limit` "
+            "and `offset`; `searched` says how many were searched), `limit` and `offset` (the "
+            "next_offset of an answer reads older messages; `messages` counts every one at that "
+            "severity; if qBittorrent restarts between two pages its ids begin again at 0 and "
+            "the pages no longer fit, so start anew from offset 0). With its web port taken "
+            "qBittorrent has no web interface: this tool then cannot reach it, and the reason "
+            "(`WebUI: Unable to bind ... port`) stands in docker_logs, not here. "
             "Tracker announce errors are not in this log. A message names a torrent by its name, "
             "never its hash, so it has no `download` code. Never the user name tried at a failed "
             "login, whatever the settings. Everyday messages (normal: a torrent added, removed or "
