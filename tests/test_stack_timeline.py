@@ -15,7 +15,9 @@ import pytest
 from kind_harness import TEST_SECRET, FakeContext, dumped
 from pydantic import ValidationError
 from sabnzbd_fixtures import FakeSab, failed, hist
-from test_kind_docker import inspection, summary
+from test_answers_that_fit import specs
+from test_kind_docker import inspection as docker_detail
+from test_kind_docker import summary
 from test_kind_sonarr import HISTORY as SONARR_HISTORY
 
 from mcparr import download_code, person_code
@@ -112,8 +114,16 @@ def container_list() -> list[dict[str, Any]]:
         summary("new-tool", "running", Created=int(at(4, 0).timestamp()), Status="Up 4 hours"),
         summary("job", "exited", Created=1_760_000_000, Status="Exited (0) 2 days ago"),
         summary("backup", "exited", Created=1_760_000_000, Status="Exited (0) 3 hours ago"),
+        summary("crasher", "running", Created=1_760_000_000, Status="Up 3 minutes"),
+        summary("old-batch", "exited", Created=1_760_000_000, Status="Exited (1) 28 hours ago"),
         summary("db", "running", Created=1_760_000_000, Status="Up 3 weeks (unhealthy)"),
     ]
+
+
+def inspection(name: str = "web", *, restarts: int = 0, **state: Any) -> dict[str, Any]:
+    """A container's detail. The fixture's own RestartCount is 2, which for a container that
+    started in the window means Docker restarted it: a test says so with ``restarts``."""
+    return {**docker_detail(name, **state), "RestartCount": restarts}
 
 
 def with_policy(detail: dict[str, Any], policy: str) -> dict[str, Any]:
@@ -125,7 +135,15 @@ def with_policy(detail: dict[str, Any], policy: str) -> dict[str, Any]:
 def docker_answers(**more: Any) -> dict[str, Any]:
     return {
         "/containers/json": container_list(),
-        "/containers/downloader/json": inspection("downloader", StartedAt="2026-12-25T03:10:12.5Z"),
+        "/containers/downloader/json": inspection(
+            "downloader", StartedAt="2026-12-25T03:10:12.5Z", FinishedAt="2026-12-25T03:07:31.5Z"
+        ),
+        "/containers/crasher/json": inspection(
+            "crasher",
+            restarts=40,
+            StartedAt="2026-12-25T07:57:00Z",
+            FinishedAt="2026-12-25T07:56:50Z",
+        ),
         "/containers/vpn/json": inspection(
             "vpn",
             Status="exited",
@@ -256,6 +274,7 @@ async def test_a_night_with_a_stopped_container_and_failed_downloads() -> None:
         ("sonarr", "download_failed"),  # Reason 0
         ("radarr", "download_failed"),  # Unable to connect, new at 05:00
         ("radarr", "download_failed"),  # No space: seen before the window, so after the sure ones
+        ("docker", "container_restarted_by_docker"),  # crasher: Docker restarts it, 40 times
         ("docker", "container_finished"),
         ("docker", "container_created"),
         ("docker", "container_restarted"),
@@ -315,7 +334,7 @@ async def test_the_first_ten_lines_hold_the_likely_cause() -> None:
     assert "exit 137" in head
     assert "out of memory" in head
     assert lines[0].startswith(
-        "stack_timeline: 15 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
+        "stack_timeline: 16 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
         "trouble oldest first, the rest newest first)"
     )
 
@@ -355,8 +374,13 @@ async def test_what_was_asked_and_what_was_not() -> None:
     }
     text = output.text()
     assert "Not asked: kuma (no date); qbittorrent (reads too much)." in text
-    assert output.now == {"host": ["<<untrusted:docker.container.name>>db<</>>"]}
-    assert "Unhealthy now, no time known" in text
+    assert output.now == {
+        "host": [
+            "<<untrusted:docker.container.name>>db<</>> (unhealthy)",
+            "<<untrusted:docker.container.name>>old-batch<</>> (exit 1, 28 hours ago)",
+        ]
+    }
+    assert "Down or unhealthy now, whenever it began: host: " in text
 
 
 async def test_what_is_not_compared_is_said_in_the_field_the_text_and_the_notes() -> None:
@@ -398,6 +422,7 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
     assert sent == [
         ("film", "GET", "/api/v3/history"),
         ("host", "GET", "/containers/backup/json"),
+        ("host", "GET", "/containers/crasher/json"),
         ("host", "GET", "/containers/downloader/json"),
         ("host", "GET", "/containers/json"),
         ("host", "GET", "/containers/vpn/json"),
@@ -413,7 +438,7 @@ async def test_the_requests_each_source_reports_are_the_requests_sent() -> None:
     sent: dict[str, int] = {}
     for instance, _ in context.read_from:
         sent[instance] = sent.get(instance, 0) + 1
-    assert counted == sent == {"host": 4, "tv": 1, "film": 1, "music": 1, "usenet": 1}
+    assert counted == sent == {"host": 5, "tv": 1, "film": 1, "music": 1, "usenet": 1}
 
 
 def test_it_is_a_tool_of_the_stack_and_is_offered_with_no_app() -> None:
@@ -705,7 +730,7 @@ def test_the_forms_of_since_that_docker_takes_are_taken(since: str) -> None:
 
 async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     first, _ = await run({"limit": 4})
-    assert (first.total, first.returned, first.truncated, first.next_offset) == (15, 4, True, 4)
+    assert (first.total, first.returned, first.truncated, first.next_offset) == (16, 4, True, 4)
     second, _ = await run({"limit": 4, "offset": 4})
     third, _ = await run({"limit": 4, "offset": 8})
     last, _ = await run({"limit": 4, "offset": 12})
@@ -717,7 +742,10 @@ async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     assert seen == [(g.see, g.reason) for g in whole.groups]
     past, _ = await run({"offset": 50})
     assert past.groups == []
-    assert "Nothing at offset 50: there are 15 groups." in past.text()
+    # The one sentence for a page past the end of a list says it (#599), once.
+    asked = specs()["stack_timeline"].input_model.model_validate({"offset": 50})
+    assert past.past_end_note(asked) == "No row is at offset=50 or after: the list has 16."
+    assert "Nothing at offset" not in past.text()
 
 
 # --- what a review found --------------------------------------------------------------------------
@@ -728,6 +756,8 @@ async def test_a_job_that_ended_with_zero_is_no_trouble_and_other_codes_say_what
 ):
     listing = [
         summary("backup", "exited", Created=1_760_000_000, Status="Exited (0) 3 hours ago"),
+        summary("crasher", "running", Created=1_760_000_000, Status="Up 3 minutes"),
+        summary("old-batch", "exited", Created=1_760_000_000, Status="Exited (1) 28 hours ago"),
         summary("killed", "exited", Created=1_760_000_000, Status="Exited (137) 3 hours ago"),
         summary("polite", "exited", Created=1_760_000_000, Status="Exited (143) 3 hours ago"),
         summary("broken", "exited", Created=1_760_000_000, Status="Exited (1) 3 hours ago"),
@@ -742,11 +772,11 @@ async def test_a_job_that_ended_with_zero_is_no_trouble_and_other_codes_say_what
     assert stopped.tier == "trouble"
     said = {unfenced_name(m.name): (m.exit_code, m.meaning) for m in stopped.members}
     # 137 is a kill: "out of memory" only where Docker said so, which the list's text cannot.
-    assert said == {
-        "killed": (137, "killed"),
-        "polite": (143, "asked to stop"),
-        "broken": (1, None),
-    }
+    assert said == {"killed": (137, "killed"), "broken": (1, None)}
+    # A stop on request (143, 130) is a change somebody made, not trouble.
+    asked = by(output)[("docker", "host", "container_stopped_on_request")]
+    assert asked.tier == "changed"
+    assert {unfenced_name(m.name): m.meaning for m in asked.members} == {"polite": "asked to stop"}
     assert all(m.exit_code in (0, None) for m in finished.members)
 
 
@@ -806,17 +836,90 @@ async def test_a_run_of_failures_seen_before_the_window_may_have_begun_earlier()
     assert not by(output)[("sonarr", "tv", "download_failed")].began_before
     assert "may have begun before 2026-12-25 02:00Z" in output.text()
     trouble = [(g.kind, g.began_before) for g in output.groups if g.tier == "trouble"]
-    assert trouble[-1] == ("radarr", True)  # after trouble that surely began in the window
+    # after trouble that surely began in the window: the old "No space" run, then a container
+    # that Docker keeps restarting
+    assert trouble[-2:] == [("radarr", True), ("docker", True)]
 
 
-async def test_a_container_that_restarted_says_last_restart_and_how_often() -> None:
+async def test_a_restart_by_hand_is_a_change_and_says_how_long_it_was_down() -> None:
     output, _ = await run()
     group = by(output)[("docker", "host", "container_restarted")]
+    assert group.tier == "changed"
     [member] = [m for m in group.members if unfenced_name(m.name) == "downloader"]
-    assert member.restarts is not None
+    assert (member.restarts, member.down_seconds) == (0, 161)
     text = output.text()
-    assert "last restart" in text
-    assert f"{member.restarts} restarts in all" in text
+    assert "last restart, was down 2 min 41 s" in text
+    assert "restarts by Docker in all" not in text.split("downloader")[1].splitlines()[0]
+
+
+async def test_a_container_docker_keeps_restarting_is_trouble_not_a_change() -> None:
+    output, _ = await run()
+    group = by(output)[("docker", "host", "container_restarted_by_docker")]
+    assert group.tier == "trouble"
+    assert group.began_before  # made before the window: it may have begun long before
+    [member] = group.members
+    assert member.restarts == 40
+    text = output.text()
+    assert "crasher<</>> (last restart, was down 10 s, 40 restarts by Docker in all)" in text
+    assert "ended by itself, restarted by Docker" in text
+    assert "its log may tell why (docker_logs" in text
+    assert "its log may tell why" in " ".join(output.own_notes())
+    # The note is said once, and not where no container was restarted by Docker.
+    assert text.count("its log may tell why") == 1
+    quiet, _ = await run(world=others(host=(DOCKER, {"/containers/json": []})))
+    assert "its log may tell why" not in quiet.text()
+
+
+async def test_a_container_made_in_the_window_that_docker_restarts_is_not_marked_older() -> None:
+    listing = [
+        summary("fresh", "running", Created=int(at(4, 0).timestamp()), Status="Up 5 minutes")
+    ]
+    answers = {
+        "/containers/json": listing,
+        "/containers/fresh/json": inspection(
+            "fresh", restarts=3, StartedAt="2026-12-25T07:55:00Z", FinishedAt="2026-12-25T07:54:00Z"
+        ),
+    }
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    # Created in the window: it is "created", and not also a restart (the creation says it).
+    assert ("docker", "host", "container_created") in by(output)
+    assert ("docker", "host", "container_restarted_by_docker") not in by(output)
+
+
+async def test_a_restart_without_the_detail_stays_a_change() -> None:
+    listing = [summary("blind", "running", Created=1_760_000_000, Status="Up 5 hours")]
+    output, _ = await run(
+        world=others(host=(DOCKER, {"/containers/json": listing})),
+        tools=Tools(overrides={"docker_container": ToolDefault.DISABLED}),
+    )
+    group = by(output)[("docker", "host", "container_restarted")]
+    assert group.tier == "changed"
+    assert group.members[0].down_seconds is None
+
+
+async def test_the_outage_is_shown_only_where_the_container_gives_both_times() -> None:
+    from mcparr.tools.timeline import _span_words
+
+    assert _span_words(161) == "2 min 41 s"
+    assert _span_words(59) == "59 s"
+    assert _span_words(3 * 3600 + 120) == "3 h 2 min"
+    assert _span_words(2 * 86_400 + 5 * 3600) == "2 days 5 h"
+    listing = [summary("a", "running", Created=1_760_000_000, Status="Up 2 hours")]
+    answers = {
+        "/containers/json": listing,
+        "/containers/a/json": inspection(
+            "a", StartedAt="2026-12-25T06:00:00Z", FinishedAt="0001-01-01T00:00:00Z"
+        ),
+    }
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    [member] = by(output)[("docker", "host", "container_restarted")].members
+    assert member.down_seconds is None  # Docker's zero date: no end is known
+    answers["/containers/a/json"] = inspection(
+        "a", StartedAt="2026-12-25T06:00:00Z", FinishedAt="2026-12-25T06:30:00Z"
+    )
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    [member] = by(output)[("docker", "host", "container_restarted")].members
+    assert member.down_seconds is None  # an end after the start is no outage before it
 
 
 async def test_an_approximate_count_says_about() -> None:
@@ -852,14 +955,122 @@ async def test_nothing_new_is_not_said_where_events_were_left_out_for_their_date
     assert "Not counted: sonarr tv (1 event with no date)" in output.text()
 
 
-async def test_only_a_running_container_is_listed_as_unhealthy_now() -> None:
+async def test_unhealthy_and_down_with_an_error_are_listed_now_and_nothing_else() -> None:
     listing = [
         summary("db", "running", Created=1_760_000_000, Status="Up 3 weeks (unhealthy)"),
         summary("old", "exited", Created=1_760_000_000, Status="Exited (1) 3 weeks ago"),
+        summary("done", "exited", Created=1_760_000_000, Status="Exited (0) 3 weeks ago"),
         summary("fine", "running", Created=1_760_000_000, Status="Up 3 weeks (healthy)"),
     ]
     output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
-    assert output.now == {"host": ["<<untrusted:docker.container.name>>db<</>>"]}
+    assert output.now == {
+        "host": [
+            "<<untrusted:docker.container.name>>db<</>> (unhealthy)",
+            "<<untrusted:docker.container.name>>old<</>> (exit 1, 3 weeks ago)",
+        ]
+    }
+    # Down with an error inside the window is a group, not a line under "now".
+    inside, _ = await run()
+    assert all("backup" not in n and "vpn" not in n for ns in inside.now.values() for n in ns)
+
+
+async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> None:
+    listing = [
+        summary(
+            f"hand{n:02d}",
+            "exited",
+            Created=1_760_000_000,
+            Status=f"Exited (143) {n + 2} weeks ago",
+        )
+        for n in range(10)
+    ]
+    listing += [
+        summary(f"term{n:02d}", "exited", Created=1_760_000_000, Status="Exited (130) 3 weeks ago")
+        for n in range(5)
+    ]
+    listing += [
+        summary(
+            f"force{n:02d}",
+            "exited",
+            Created=1_760_000_000,
+            Status=f"Exited (137) {n + 2} days ago",
+        )
+        for n in range(10)
+    ]
+    listing += [
+        summary("broke", "exited", Created=1_760_000_000, Status="Exited (2) 9 days ago"),
+        summary("sick", "running", Created=1_760_000_000, Status="Up 4 days (unhealthy)"),
+        summary("zero", "exited", Created=1_760_000_000, Status="Exited (0) 3 weeks ago"),
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    names = output.now["host"]
+    # Running and unhealthy first, then an error, then the forced stops, though most of those are
+    # later than the error; no stop on request.
+    assert names[0].endswith("sick<</>> (unhealthy)")
+    assert names[1].endswith("broke<</>> (exit 2, 9 days ago)")
+    assert all("exit 137: stopped by force, or killed for memory" in n for n in names[2:])
+    assert not any("hand" in n or "term" in n or "zero" in n for n in names)
+    assert len(names) == tl.MAX_NOW
+    assert output.now_not_shown == 2  # sick, broke and 10 forced, of which 10 are shown
+    text = output.text()
+    line = next(x for x in text.splitlines() if x.startswith("Down or unhealthy now"))
+    assert line.count(" more") == 1  # one number, not two
+
+
+async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash() -> None:
+    listing = [
+        summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
+        for n in range(12)
+    ]
+    answers: dict[str, Any] = {"/containers/json": listing}
+    answers.update({f"/containers/c{n:02d}/json": inspection(f"c{n:02d}") for n in range(12)})
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    assert output.sources["host"].not_inspected == 2
+    assert "2 containers listed as restarted had no restart count read" in output.text()
+    off = Tools(overrides={"docker_container": ToolDefault.DISABLED})
+    output, _ = await run(world=others(host=(DOCKER, answers)), tools=off)
+    assert output.sources["host"].not_inspected == 12
+    assert "12 containers listed as restarted had no restart count read" in output.text()
+    quiet, _ = await run()
+    assert "had no restart count read" not in quiet.text()
+
+
+async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts() -> None:
+    listing = [
+        summary(f"hand{n}", "exited", Created=1_760_000_000, Status="Exited (143) 1 hours ago")
+        for n in range(6)
+    ]
+    listing += [
+        summary(f"up{n}", "running", Created=1_760_000_000, Status="Up 2 hours") for n in range(6)
+    ]
+    listing += [summary("bad", "exited", Created=1_760_000_000, Status="Exited (1) 5 hours ago")]
+    answers: dict[str, Any] = {"/containers/json": listing}
+    for c in listing:
+        name = c["Names"][0].lstrip("/")
+        answers[f"/containers/{name}/json"] = inspection(name)
+    _, context = await run(world=others(host=(DOCKER, answers)))
+    asked = [
+        r.url.path.split("/")[2]
+        for i, r in context.read_from
+        if "/json" in r.url.path and i == "host" and r.url.path != "/containers/json"
+    ]
+    assert "bad" in asked
+    assert sum(name.startswith("up") for name in asked) == 6  # a restart is read before a request
+    assert len(asked) == tl.MAX_INSPECTED
+    assert sum(name.startswith("hand") for name in asked) == 3  # what is left of the ten
+
+
+async def test_a_detail_with_no_restart_count_is_not_taken_for_a_restart_by_docker() -> None:
+    listing = [summary("odd", "running", Created=1_760_000_000, Status="Up 2 hours")]
+    detail = inspection("odd", StartedAt="2026-12-25T06:00:00Z")
+    del detail["RestartCount"]
+    output, _ = await run(
+        world=others(host=(DOCKER, {"/containers/json": listing, "/containers/odd/json": detail}))
+    )
+    assert ("docker", "host", "container_restarted") in by(output)
+    assert ("docker", "host", "container_restarted_by_docker") not in by(output)
+    assert output.sources["host"].not_inspected == 1
+    assert "1 container listed as restarted had no restart count read" in output.text()
 
 
 async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> None:

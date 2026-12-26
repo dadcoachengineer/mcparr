@@ -283,3 +283,22 @@ export async function logIn(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Log in" }).click();
   await page.getByRole("heading", { name: "Home" }).waitFor();
 }
+
+let madeNames = 0;
+
+// A name no other test of this run used: the tokens of one run share a server.
+export function tokenName(prefix = "e2e"): string {
+  madeNames += 1;
+  return `${prefix}-${Date.now().toString(36).slice(-5)}${madeNames}`;
+}
+
+// Opens the token dialog on Home, names the token, and makes it. Returns the token as shown.
+export async function makeToken(page: Page, name: string = tokenName()): Promise<string> {
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  const shown = dialog.getByLabel("New bearer token");
+  await shown.waitFor();
+  return (await shown.textContent()) ?? "";
+}

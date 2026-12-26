@@ -59,6 +59,10 @@ What is in it:
 - `test_clock.py`: one frozen clock for the whole world (`harness.world_clock`). The survey gives
   the same answers a year later and in another time zone. A new kind that reads the real clock
   fails there.
+- The library lists (#536): the questions `what-is-in-4k` and `what-takes-the-most-space` (Radarr's
+  whole library, filtered and sorted in MCParr, with the total of the whole filter), `added-last-month`
+  (Jellyfin's date filter, which the server lacks) and `movies-nobody-watched` (a user who could not
+  be read means no item is called played by nobody; another copy's mark is said as that copy's).
 - `scripts/ask_questions.py`: ask the same questions by hand, with any MCP client.
 
 Run it with `uv run pytest tests/scenarios`.

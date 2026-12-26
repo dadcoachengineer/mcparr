@@ -74,7 +74,7 @@ from mcparr.safety.unfence import unfence_arguments
 from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
-from mcparr.tools.fit import fit, hold_back, read_on_note, too_large
+from mcparr.tools.fit import fit, hold_back, page_note, too_large
 from mcparr.tools.memory import DatabaseMemory
 from mcparr.tools.registry import (
     BadArguments,
@@ -676,6 +676,21 @@ def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, s
         return "stdio", None
     address = client_address(ctx.request, runtime.config.server.trusted_proxies)
     return "http", address_text(address) if address is not None else None
+
+
+def _call_token(ctx: ServerRequestContext[Any]) -> tuple[str | None, str | None]:
+    """The id and name of the bearer token an HTTP call came with (#464), as the HTTP layer set
+    them; None for both over stdio, which has no token."""
+    if not isinstance(ctx.request, HTTPConnection):
+        return None, None
+    found = ctx.request.scope.get("mcparr.token")
+    if (
+        isinstance(found, tuple)
+        and len(found) == 2
+        and all(isinstance(part, str) for part in found)
+    ):
+        return found[0], found[1]
+    return None, None
 
 
 def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
@@ -1634,6 +1649,7 @@ class McpService:
                 own = {name for kind, name in used if kind == spec.service}
                 instance = own.pop() if len(own) == 1 else None
             transport, address = _transport(ctx, self.runtime)
+            token_id, token_name = _call_token(ctx)
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx, held),
@@ -1649,6 +1665,8 @@ class McpService:
                 transport=transport,
                 address=address,
                 masking_shown=shown.kinds_recorded(policy, spec.service if spec else None),
+                token_id=token_id,
+                token_name=token_name,
             )
             # The arguments, a validation error and log lines are noted too (#300).
             self._note_user_names(held, self.runtime)
@@ -1781,7 +1799,7 @@ class McpService:
         # How to read on, for a page that the caller's own limit ended (#580): first among the notes
         # and after the text, where a cut gives its own sentence instead.
         output, limit_said = hold_back(output, parsed)
-        note: str | None = limit_said or read_on_note(output, parsed)
+        note: str | None = limit_said or page_note(output, parsed)
         if own := [*([note] if note else []), *output.own_notes()]:
             output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")

@@ -358,6 +358,9 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "address": "192.0.2.40",
         "masking_shown": None,
         "reason": "timed out",
+        # #464: a call recorded with no token (stdio, or before they were kept) has none.
+        "token": None,
+        "token_name": None,
     }
     # #421: a call that did not fail, and one from before, have none.
     assert [e["reason"] for e in entries[1:]] == [None, None]
@@ -369,6 +372,7 @@ async def test_activity_lists_calls_newest_first(site: Site) -> None:
         "instance": ["main"],
         "outcome": ["error", "ok"],
         "reason": ["timed out"],
+        "token": [],
     }
 
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -200,91 +199,8 @@ async def test_a_stale_settings_revision_is_refused(site: Site) -> None:
 async def test_settings_need_a_session(site: Site) -> None:
     async with anonymous(site) as c:
         assert (await c.get("/api/v1/settings/general")).status_code == 401
-        assert (await c.post("/api/v1/settings/token", json={})).status_code == 401
-
-
-# --- the bearer token ---------------------------------------------------------------------------
-
-
-async def test_a_new_token_is_shown_once_and_kept_as_a_hash(site: Site) -> None:
-    async with site.client() as c:
-        first = await c.post("/api/v1/settings/token", json={})
-        second = await c.post("/api/v1/settings/token", json={})
-        listed = await general(c)
-    assert first.status_code == 200
-    assert first.headers["cache-control"] == "no-store"
-    old, new = first.json()["token"], second.json()["token"]
-    credentials = read_credential_file(site.data_dir / "credentials.json")
-    assert credentials.mcp_token_matches(new)
-    assert not credentials.mcp_token_matches(old)
-    assert listed["token_set"] is True
-    # A page can tell that a newer token was made (its tag differs), and no token follows from it.
-    assert first.json()["tag"] != second.json()["tag"]
-    assert credentials.mcp_token_sha256 is not None
-    assert credentials.mcp_token_sha256.startswith(second.json()["tag"])
-    assert new not in str(listed)
-    assert new not in (site.data_dir / "credentials.json").read_text()
-
-
-async def test_a_new_token_keeps_a_change_written_after_the_files_were_checked(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # #25: the credential file is read again just before the token is written.
-    checked = api._workspace
-
-    def meanwhile(state: api.WebState) -> Any:
-        found = checked(state)
-        path = site.data_dir / CREDENTIAL_FILE
-        current = read_credential_file(path)
-        save_credential_file(
-            site.data_dir,
-            dataclasses.replace(current, stored={"other": {"api_key": "fake-api-key-0000"}}),
-        )
-        return found
-
-    async with site.client() as c:
-        monkeypatch.setattr(api, "_workspace", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={})
-    assert response.status_code == 200
-    credentials = read_credential_file(site.data_dir / CREDENTIAL_FILE)
-    assert credentials.stored == {"other": {"api_key": "fake-api-key-0000"}}
-    assert credentials.mcp_token_matches(response.json()["token"])
-
-
-async def test_a_new_token_is_refused_when_the_file_breaks_meanwhile(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    checked = api._workspace
-
-    def meanwhile(state: api.WebState) -> Any:
-        found = checked(state)
-        (site.data_dir / CREDENTIAL_FILE).write_text("{not json")
-        return found
-
-    async with site.client() as c:
-        monkeypatch.setattr(api, "_workspace", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={})
-    assert response.status_code == 409
-    assert "fix the credential file first" in response.json()["error"]
-    assert (site.data_dir / CREDENTIAL_FILE).read_text() == "{not json"
-
-
-async def test_a_new_token_is_refused_when_the_file_goes_meanwhile(
-    site: Site, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A new file would hold a new install secret, which resets every stored login rejection (R1).
-    checked = api._workspace
-
-    def meanwhile(state: api.WebState) -> Any:
-        found = checked(state)
-        (site.data_dir / CREDENTIAL_FILE).unlink()
-        return found
-
-    async with site.client() as c:
-        monkeypatch.setattr(api, "_workspace", meanwhile)
-        response = await c.post("/api/v1/settings/token", json={})
-    assert response.status_code == 409
-    assert not (site.data_dir / CREDENTIAL_FILE).exists()
+        assert (await c.get("/api/v1/settings/tokens")).status_code == 401
+        assert (await c.post("/api/v1/settings/tokens", json={})).status_code == 401
 
 
 # --- the login ----------------------------------------------------------------------------------
@@ -419,18 +335,3 @@ async def test_saving_general_settings_is_logged_without_a_value(
     [line] = [r.getMessage() for r in caplog.records if "were saved" in r.getMessage()]
     assert line == "the general settings (the server section of config.yaml) were saved"
     assert "192.0.2.77" not in caplog.text
-
-
-async def test_the_token_tag_is_eight_characters_and_never_the_whole_hash(site: Site) -> None:
-    async with site.client() as c:
-        made = await c.post("/api/v1/settings/token", json={})
-        home = await c.get("/api/v1/home")
-    credentials = read_credential_file(site.data_dir / "credentials.json")
-    stored = credentials.mcp_token_sha256
-    assert stored is not None
-    tag = made.json()["tag"]
-    assert len(tag) == 8
-    assert home.json()["mcp"]["token_tag"] == tag
-    for body in (made.text, home.text):
-        assert stored not in body
-        assert stored[:9] not in body

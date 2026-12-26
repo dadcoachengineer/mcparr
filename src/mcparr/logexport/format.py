@@ -101,6 +101,9 @@ def activity_entry(record: ActivityRecord) -> Entry:
             "result_bytes": entry.result_bytes,
             # Only for a failed call, so a record of any other has the fields it always had (#421).
             **({"reason": entry.reason} if entry.reason is not None else {}),
+            # The name the token had at the call, so a later rename does not change a line already
+            # sent. Over HTTP only; a record of a call over stdio has the fields it always had.
+            **({"token": entry.token_name} if entry.token_name is not None else {}),
         },
     )
 
@@ -193,6 +196,7 @@ def _message(entry: Entry, destination: LogDestination, budget: int | None) -> s
             f" instance={_pair_value(fields['instance'] or '-')}"
             f" duration_ms={fields['duration_ms']} result_bytes={fields['result_bytes']}"
             + (f" reason={_pair_value(fields['reason'])}" if "reason" in fields else "")
+            + (f" token={_pair_value(fields['token'])}" if "token" in fields else "")
             + f" arguments={escape_text(str(fields['arguments']))}"
         )
     text = f"{entry.level} {fields.get('logger', '-')}: {message}"

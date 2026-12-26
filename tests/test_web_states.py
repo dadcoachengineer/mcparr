@@ -201,6 +201,7 @@ async def test_home_counts_the_last_day_and_names_the_failures(tmp_path: Path) -
         "enabled": False,
         "token_set": False,
         "token_tag": None,
+        "tokens": {"count": 0, "expiring": 0, "expired": 0},
     }
     assert body["tools"]["on"] >= 1
     assert body["masking"] == []

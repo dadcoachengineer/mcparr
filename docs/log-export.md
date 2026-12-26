@@ -38,7 +38,10 @@ log_export:
   The record of a call that failed has one more field, `reason` (JSON) or `reason=` (plain text,
   just before the arguments), a word of the fixed list in
   [Activity](web-interface.md#tools-and-activity). A record of a call that did not fail, or that an
-  earlier release made, has no such field, and no other field has moved.
+  earlier release made, has no such field, and no other field has moved. The record of a call
+  that came over HTTP has one more, `token` (or `token=`, just before the arguments): the name its
+  bearer token had at the call, so a later rename does not change a line already sent. Neither its
+  id nor the client's address is sent, and a call over stdio has no such field.
   Records are already redacted, as everywhere else.
 - A new destination starts with the records written after it is added, and so does a destination
   or stream switched off and on again (MCParr reads the settings every second, so a switch undone
