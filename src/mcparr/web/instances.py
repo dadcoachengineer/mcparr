@@ -802,10 +802,12 @@ def _stand_in_value(rest: dict[str, Any], error: InstanceError) -> bool:
     return True
 
 
-def read_draft(ws: Workspace, data: object, previous: str | None) -> Draft:
+def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: bool = False) -> Draft:
     """:func:`parse_draft`, and every wrong field at once: where the name, the friendly name or a
     stored value is wrong, the rest of the draft is read with a stand-in for each, and the faults
-    of the address, the credential and the options are added to the refusal (#613)."""
+    of the address, the credential and the options are added to the refusal (#613). ``saving``
+    also refuses a friendly name that holds a stored value (:func:`refuse_secret_name`), first,
+    as a Save always has; a Test saves no name."""
     rest = dict(data) if isinstance(data, dict) else data
     first: InstanceError | None = None
     problems: list[Problem] = []
@@ -833,6 +835,12 @@ def read_draft(ws: Workspace, data: object, previous: str | None) -> Draft:
                 break
             first = first or again
             add(again)
+    if draft is not None and saving:
+        try:
+            refuse_secret_name(draft)
+        except InstanceError as secret:
+            first = first or secret
+            add(secret)
     if draft is not None:
         entries = _documents(ws.config)
         try:

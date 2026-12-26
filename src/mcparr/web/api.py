@@ -1371,8 +1371,7 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        draft = inst.read_draft(ws, body["instance"], previous)
-        inst.refuse_secret_name(draft)
+        draft = inst.read_draft(ws, body["instance"], previous, saving=True)
         change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
         revision = _apply(state, ws, change)
