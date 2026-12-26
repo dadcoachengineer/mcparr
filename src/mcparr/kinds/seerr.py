@@ -55,7 +55,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput, ToolSpec
 
 KIND: Final = "seerr"
 
@@ -283,6 +283,24 @@ class Requests(Paged):
             shorter = shorter.model_copy(update={"next_offset": after})
         return shorter
 
+    empty_page_is_the_end = True
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        """Seerr's list has ``total`` requests. Without ``tmdb_id`` an empty page is its end. With
+        it the requests are matches among those read from ``offset`` on, so an empty page below
+        the total is no end, and only an ``offset`` that is not below it is past the end."""
+        start = getattr(arguments, "offset", 0)
+        if self.returned != 0 or not isinstance(start, int) or start <= 0:
+            return None
+        if self.searched is None:
+            if self.resume_offset(arguments) is not None:
+                return None
+        elif not isinstance(self.total, int) or start < self.total:
+            return None
+        said = f"No request is at offset={start} or after"
+        counted = isinstance(self.total, int) and start >= self.total
+        return f"{said}: Seerr lists {self.total}." if counted else f"{said}."
+
     def unsure_words(self) -> str:
         return (
             "the next page may hold no match"
@@ -296,7 +314,11 @@ class Requests(Paged):
     def _searched(self) -> str:
         """Which requests a search read: the newest, or those from the offset on."""
         if self.offset:
-            what = f"requests {self.offset + 1} to {self.offset + (self.searched or 0)}"
+            what = (
+                f"requests {self.offset + 1} to {self.offset + self.searched}"
+                if self.searched
+                else "no request"
+            )
             older = "others"
         else:
             what = f"the newest {self.searched} requests"
