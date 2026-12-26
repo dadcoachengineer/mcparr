@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
+  keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
+  the note about unread containers says that asking again may help only where it can; past the 100
+  containers whose details a call reads, it points to `docker_container` (#618).
+- `stack_timeline` now says that it can't see a removed container: Docker lists only those that
+  exist (#623).
+
 ## 0.6.2
 
 A token for each assistant, "what happened last night?" in one call, and lists of your whole
