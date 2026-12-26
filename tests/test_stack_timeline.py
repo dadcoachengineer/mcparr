@@ -116,6 +116,12 @@ def container_list() -> list[dict[str, Any]]:
     ]
 
 
+def with_policy(detail: dict[str, Any], policy: str) -> dict[str, Any]:
+    """A container's detail with another restart policy (the fixture's is unless-stopped)."""
+    host = {**detail["HostConfig"], "RestartPolicy": {"Name": policy}}
+    return {**detail, "HostConfig": host}
+
+
 def docker_answers(**more: Any) -> dict[str, Any]:
     return {
         "/containers/json": container_list(),
@@ -129,13 +135,16 @@ def docker_answers(**more: Any) -> dict[str, Any]:
             StartedAt="2026-12-20T00:00:00Z",
             FinishedAt="2026-12-25T03:05:40Z",
         ),
-        "/containers/backup/json": inspection(
-            "backup",
-            Status="exited",
-            Running=False,
-            ExitCode=0,
-            StartedAt="2026-12-25T04:50:00Z",
-            FinishedAt="2026-12-25T05:02:11Z",
+        "/containers/backup/json": with_policy(
+            inspection(
+                "backup",
+                Status="exited",
+                Running=False,
+                ExitCode=0,
+                StartedAt="2026-12-25T04:50:00Z",
+                FinishedAt="2026-12-25T05:02:11Z",
+            ),
+            "no",
         ),
         **more,
     }
@@ -167,10 +176,25 @@ def others(**override: Any) -> dict[str, Any]:
                         for n in range(12)
                     ]
                     + [row(OLD, "grabbed", 99)]
-                    # a run of failures that was going on before the window began at 02:00
+                    # an old run, "No space", going on before the window began at 02:00, and
+                    # a new one, "Unable to connect", at 05:00: two groups, not one
                     + [
-                        row(at(1, 30) + timedelta(minutes=20 * n), "downloadFailed", 400 + n)
-                        for n in range(5)
+                        row(
+                            at(1, 30) + timedelta(minutes=20 * n),
+                            "downloadFailed",
+                            400 + n,
+                            message="No space left on device",
+                        )
+                        for n in range(3)
+                    ]
+                    + [
+                        row(
+                            at(5, 0) + timedelta(minutes=10 * n),
+                            "downloadFailed",
+                            450 + n,
+                            message="Unable to connect",
+                        )
+                        for n in range(2)
                     ]
                 )
             },
@@ -221,13 +245,17 @@ def by(output: StackTimeline) -> dict[tuple[str, str, str], Any]:
 async def test_a_night_with_a_stopped_container_and_failed_downloads() -> None:
     output, _ = await run()
     order = [(g.kind, g.what) for g in output.groups]
-    # Trouble, oldest first (the stop at 03:05 began before the failures at 03:12 and 03:20), then
-    # what changed, then the routine counts, newest first.
+    # Trouble, oldest first (the stop at 03:05 began before the failures at 03:12 and 03:20), one
+    # group per app and reason, then what changed, then the routine counts, newest first.
     assert order == [
         ("docker", "container_stopped"),
-        ("sonarr", "download_failed"),
+        ("sonarr", "download_failed"),  # 31 alike
         ("sabnzbd", "download_failed"),
-        ("radarr", "download_failed"),  # may have begun before the window: after the sure ones
+        ("sonarr", "download_failed"),  # the 5 other reasons, joined
+        ("sonarr", "download_failed"),  # Reason 1
+        ("sonarr", "download_failed"),  # Reason 0
+        ("radarr", "download_failed"),  # Unable to connect, new at 05:00
+        ("radarr", "download_failed"),  # No space: seen before the window, so after the sure ones
         ("docker", "container_finished"),
         ("docker", "container_created"),
         ("docker", "container_restarted"),
@@ -237,23 +265,25 @@ async def test_a_night_with_a_stopped_container_and_failed_downloads() -> None:
         ("sonarr", "grabbed"),
     ]
     groups = by(output)
-    failed_group = groups[("sonarr", "tv", "download_failed")]
-    assert (failed_group.count, failed_group.first, failed_group.last) == (
-        38,
-        "2026-12-25T03:12:00Z",
-        "2026-12-25T04:40:00Z",
-    )
-    assert failed_group.tier == "trouble"
-    assert not failed_group.at_least
-    # Alike reasons are counted, and the others are said to be others.
-    assert next((r.count, r.text) for r in failed_group.reasons) == (
-        31,
-        f"<<untrusted:sonarr.history.reason>>{SAME_REASON}<</>>",
-    )
-    assert len(failed_group.reasons) == tl.MAX_REASONS
-    assert failed_group.other_reasons == 7 - (tl.MAX_REASONS - 1)
-    assert len(failed_group.downloads) == tl.MAX_CODES
-    assert all(code.startswith("dl-") for code in failed_group.downloads)
+    same = next(g for g in output.groups if g.kind == "sonarr" and g.count == 31)
+    assert (same.first, same.last) == ("2026-12-25T03:12:00Z", "2026-12-25T04:12:00Z")
+    assert same.reason == f"<<untrusted:sonarr.history.reason>>{SAME_REASON}<</>>"
+    assert same.tier == "trouble"
+    assert not same.at_least
+    assert not same.began_before
+    sonarr_failed = [g for g in output.groups if g.kind == "sonarr" and g.what == "download_failed"]
+    assert sum(g.count for g in sonarr_failed) == 38
+    # Many reasons of one app: the most common as groups, the rest counted in one.
+    [rest] = [g for g in sonarr_failed if g.reason is None]
+    assert (rest.count, rest.other_reasons) == (5, 5)
+    assert len(sonarr_failed) == tl.MAX_REASONS + 1
+    assert len(same.downloads) == tl.MAX_CODES
+    assert all(code.startswith("dl-") for code in same.downloads)
+    # An old failure does not hide a new one: each reason has its own first time and mark.
+    radarr_failed = {g.reason: g for g in output.groups if g.kind == "radarr" and g.reason}
+    new = radarr_failed["<<untrusted:radarr.history.reason>>Unable to connect<</>>"]
+    old = radarr_failed["<<untrusted:radarr.history.reason>>No space left on device<</>>"]
+    assert (new.began_before, old.began_before) == (False, True)
     stopped = groups[("docker", "host", "container_stopped")]
     [member] = stopped.members
     assert (member.at, member.exact, member.exit_code, member.out_of_memory) == (
@@ -279,12 +309,13 @@ async def test_the_first_ten_lines_hold_the_likely_cause() -> None:
     output, _ = await run()
     lines = output.text().splitlines()
     head = "\n".join(lines[:10])
-    assert "38 downloads failed" in head
+    assert "31 downloads failed" in head
+    assert "5 other reasons" in head
     assert "container stopped" in head
     assert "exit 137" in head
     assert "out of memory" in head
     assert lines[0].startswith(
-        "stack_timeline: 11 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
+        "stack_timeline: 15 groups since 2026-12-25 02:00Z (read 5 of 7 instances; "
         "trouble oldest first, the rest newest first)"
     )
 
@@ -296,14 +327,11 @@ async def test_a_failure_with_no_reason_is_counted_as_no_reason_given() -> None:
         row(at(3, 2), "downloadFailed", 3, message="Gone"),
     ]
     output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
-    group = by(output)[("sonarr", "tv", "download_failed")]
-    counted = {r.text: r.count for r in group.reasons}
+    counted = {g.reason: g.count for g in output.groups if g.what == "download_failed" and g.reason}
     assert counted["no reason given"] == 2
     assert counted["<<untrusted:sonarr.history.reason>>Gone<</>>"] == 1
-    # A group that has no reasons at all (an import) does not say "no reason given".
-    assert all(
-        r.text != "no reason given" for g in output.groups if g.tier != "trouble" for r in g.reasons
-    )
+    # A kind of event that has no reasons (an import) is not split by reason.
+    assert all(g.reason is None for g in output.groups if g.what == "imported")
 
 
 async def test_a_cut_by_size_says_where_to_read_on() -> None:
@@ -676,18 +704,19 @@ def test_the_forms_of_since_that_docker_takes_are_taken(since: str) -> None:
 
 async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     first, _ = await run({"limit": 4})
-    assert (first.total, first.returned, first.truncated, first.next_offset) == (11, 4, True, 4)
+    assert (first.total, first.returned, first.truncated, first.next_offset) == (15, 4, True, 4)
     second, _ = await run({"limit": 4, "offset": 4})
-    last, _ = await run({"limit": 4, "offset": 8})
-    assert second.next_offset == 8
+    third, _ = await run({"limit": 4, "offset": 8})
+    last, _ = await run({"limit": 4, "offset": 12})
+    assert (second.next_offset, third.next_offset) == (8, 12)
     assert last.next_offset is None
     assert not last.truncated
-    seen = [g.see for page in (first, second, last) for g in page.groups]
+    seen = [(g.see, g.reason) for page in (first, second, third, last) for g in page.groups]
     whole, _ = await run({"limit": 100})
-    assert seen == [g.see for g in whole.groups]
+    assert seen == [(g.see, g.reason) for g in whole.groups]
     past, _ = await run({"offset": 50})
     assert past.groups == []
-    assert "Nothing at offset 50: there are 11 groups." in past.text()
+    assert "Nothing at offset 50: there are 15 groups." in past.text()
 
 
 # --- what a review found --------------------------------------------------------------------------
@@ -843,8 +872,87 @@ async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> 
     assert not by(output)[("sonarr", "tv", "grabbed")].at_least
 
 
-async def test_the_description_is_short() -> None:
-    assert len(stack_timeline_tool(sources()).description) < 1000
+async def test_a_read_cut_by_the_page_limit_marks_trouble_as_possibly_older() -> None:
+    rows = [
+        row(at(7, 0) - timedelta(seconds=n), "downloadFailed", n, message="x") for n in range(250)
+    ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    group = by(output)[("sonarr", "tv", "download_failed")]
+    assert (group.at_least, group.began_before) == (True, True)
+    assert "may have begun before 2026-12-25 02:00Z" in output.text()
+    assert "oldest events were not read" in " ".join(output.own_notes())
+    # What was read in full is not marked.
+    whole, _ = await run()
+    assert not by(whole)[("docker", "host", "container_stopped")].began_before
+
+
+async def test_docker_saying_out_of_memory_is_said_whatever_the_exit_code() -> None:
+    listing = [summary("hog", "exited", Created=1_760_000_000, Status="Exited (1) 3 hours ago")]
+    answers = {
+        "/containers/json": listing,
+        "/containers/hog/json": inspection(
+            "hog",
+            Status="exited",
+            Running=False,
+            ExitCode=1,
+            OOMKilled=True,
+            FinishedAt="2026-12-25T05:00:00Z",
+        ),
+    }
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    [member] = by(output)[("docker", "host", "container_stopped")].members
+    assert (member.exit_code, member.out_of_memory, member.meaning) == (1, True, "out of memory")
+    assert "(exit 1, out of memory)" in output.text()
+
+
+async def test_sabnzbd_jobs_with_no_date_or_dated_after_now_are_counted_and_said() -> None:
+    rows = [
+        failed(1, completed=int(at(3, 0).timestamp())),
+        {**failed(2, completed=0), "completed": None},
+        failed(3, completed=int(at(9, 0).timestamp())),
+        hist(4, completed=int(at(10, 0).timestamp())),
+    ]
+    rows.sort(key=lambda r: r["completed"] or 0, reverse=True)
+    output, _ = await run(world=others(usenet=(SABNZBD, {"/api": FakeSab(history=rows)})))
+    source = output.sources["usenet"]
+    assert (source.undated, source.after_now) == (1, 2)
+    assert by(output)[("sabnzbd", "usenet", "download_failed")].count == 1
+    assert ("sabnzbd", "usenet", "downloaded") not in by(output)
+    assert "sabnzbd usenet (" in " ".join(output.own_notes())
+    assert "dated after now" in " ".join(output.own_notes())
+
+
+async def test_a_clock_two_minutes_ahead_is_no_future_but_three_minutes_is() -> None:
+    rows = [
+        row(NOW + timedelta(minutes=1), "downloadFailed", 1, message="x"),
+        row(NOW + timedelta(minutes=3), "downloadFailed", 2, message="x"),
+    ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    assert by(output)[("sonarr", "tv", "download_failed")].count == 1
+    assert (output.sources["tv"].undated, output.sources["tv"].after_now) == (0, 1)
+
+
+async def test_a_job_with_a_restart_policy_that_exited_with_zero_is_a_service_that_is_down() -> (
+    None
+):
+    listing = [summary("svc", "exited", Created=1_760_000_000, Status="Exited (0) 3 hours ago")]
+    detail = inspection(
+        "svc", Status="exited", Running=False, ExitCode=0, FinishedAt="2026-12-25T05:00:00Z"
+    )
+    answers: dict[str, Any] = {"/containers/json": listing, "/containers/svc/json": detail}
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    assert ("docker", "host", "container_stopped") in by(output)  # unless-stopped in the fixture
+    assert ("docker", "host", "container_finished") not in by(output)
+    answers["/containers/svc/json"] = with_policy(detail, "no")
+    output, _ = await run(world=others(host=(DOCKER, answers)))
+    assert ("docker", "host", "container_finished") in by(output)
+
+
+async def test_the_description_is_short_and_has_the_words_a_question_uses() -> None:
+    text = stack_timeline_tool(sources()).description
+    assert len(text) <= 700
+    for word in ("downloads", "failed", "container"):
+        assert word in text
 
 
 # --- privacy --------------------------------------------------------------------------------------
@@ -855,8 +963,9 @@ async def test_an_apps_text_is_fenced_and_a_held_value_in_it_is_hidden() -> None
     rows = [row(at(3, 0), "downloadFailed", 1, message=sneaky)]
     with holding(HeldSecrets(["zetakey123"])):
         output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
-    [reason] = by(output)[("sonarr", "tv", "download_failed")].reasons
-    assert reason.text.startswith("<<untrusted:sonarr.history.reason>>")
+    reason = by(output)[("sonarr", "tv", "download_failed")].reason
+    assert reason is not None
+    assert reason.startswith("<<untrusted:sonarr.history.reason>>")
     assert "ZetaKey123" not in dumped(output) + output.text()
     assert "192.0.2.77" not in dumped(output) + output.text()
 

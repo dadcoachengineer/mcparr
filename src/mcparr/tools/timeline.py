@@ -70,7 +70,6 @@ MAX_PAGES: Final = 2
 MAX_CONTAINERS: Final = 500
 MAX_MEMBERS: Final = 10
 MAX_REASONS: Final = 3
-TEXT_REASONS: Final = 2
 MAX_CODES: Final = 3
 MAX_NOW: Final = 10
 MAX_DAYS: Final = 14
@@ -221,11 +220,6 @@ class Member(ToolItem):
     )
 
 
-class Reason(ToolItem):
-    text: str = Field(description="The reason the app gave, as it wrote it, fenced")
-    count: int
-
-
 class Group(ToolItem):
     tier: Tier = Field(
         description="trouble (something failed or stopped), changed (recreated, restarted, "
@@ -251,10 +245,13 @@ class Group(ToolItem):
     )
     members: list[Member] = Field(description="Docker's containers, newest first, at most ten")
     members_not_shown: int
-    reasons: list[Reason] = Field(
-        description="The most common reasons the app gave, with how many events gave each"
+    reason: str | None = Field(
+        description="The reason the app gave, as it wrote it, fenced, or `no reason given`; a "
+        "group is one reason of one app. Null for the group of the other reasons"
     )
-    other_reasons: int = Field(description="Events whose reason is not one of those shown")
+    other_reasons: int = Field(
+        description="For the group of the other reasons of an app: how many reasons it joins"
+    )
     downloads: list[str] = Field(
         description="Download codes of some of the events, which the other apps take as `download`"
     )
@@ -363,6 +360,11 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
+        if any(g.began_before for g in whole.groups):
+            said.append(
+                'A group marked "may have begun before" was seen in the hour before the window, '
+                "or its oldest events were not read."
+            )
         said.append(NOT_COMPARED)
         if any(g.approximate for g in whole.groups):
             said.append(APPROXIMATE_NOTE)
@@ -458,6 +460,10 @@ def _group_lines(group: Group, since: str) -> str:
         when = f"about {when}"
     tool = group.see.split(" ")[0]
     early = f", may have begun before {_short(since)}" if group.began_before else ""
+    if group.reason:
+        what += f": {group.reason}"
+    elif group.other_reasons:
+        what += f", {counted(group.other_reasons, 'other reason')}"
     lines = [f"{when}  {group.kind} {group.instance}: {count} {what}{early} (see {tool})"]
     if group.members:
         parts = []
@@ -474,7 +480,6 @@ def _group_lines(group: Group, since: str) -> str:
             parts.append(f"{m.name or '?'}" + (f" ({', '.join(extra)})" if extra else ""))
         more = f", and {group.members_not_shown} more" if group.members_not_shown else ""
         lines.append(f"  {', '.join(parts)}{more}")
-    lines.extend(f"  {r.count}x {r.text}" for r in group.reasons[:TEXT_REASONS])
     return "\n".join(lines)
 
 
@@ -503,7 +508,7 @@ class _Read:
     more: bool = False
     undated: int = 0
     after_now: int = 0
-    before: set[str] = field(default_factory=set)
+    before: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _iso(moment_: datetime) -> str:
@@ -556,7 +561,7 @@ def _arr(module: Any, service: str) -> HistoryReader:
                     reached = True
                 if what is None:
                     continue
-                if not _dated(found, at, since, now, what):
+                if not _dated(found, at, since, now, what, item.reason):
                     continue
                 found.events.append(
                     _Event(
@@ -578,7 +583,14 @@ def _arr(module: Any, service: str) -> HistoryReader:
     return read
 
 
-def _dated(found: _Read, at: datetime | None, since: datetime, now: datetime, what: str) -> bool:
+def _reason_key(reason: str | None) -> str:
+    """The reason an app gave, fenced, or ``no reason given`` where it gave none."""
+    return reason if reason and unfenced(reason).strip() else NO_REASON
+
+
+def _dated(
+    found: _Read, at: datetime | None, since: datetime, now: datetime, what: str, reason: str | None
+) -> bool:
     """True if an event is dated and inside the window. One with no date, or dated after now, is
     counted on ``found`` and left out; one from before the window is noted if it is trouble."""
     if at is None:
@@ -589,7 +601,7 @@ def _dated(found: _Read, at: datetime | None, since: datetime, now: datetime, wh
         return False
     if at < since:
         if TIERS.get(what) == "trouble":
-            found.before.add(what)
+            found.before.add((what, _reason_key(reason)))
         return False
     return True
 
@@ -611,7 +623,7 @@ async def _sabnzbd(context: ToolContext, instance: str, since: datetime, now: da
             continue
         if at is not None and at <= now + _SKEW:
             last_in_window = at >= since
-        if not _dated(found, at, since, now, what):
+        if not _dated(found, at, since, now, what, job.error):
             continue
         found.events.append(
             _Event("sabnzbd", instance, what, at, reason=job.error, download=job.download)
@@ -661,14 +673,17 @@ def docker_span(words: str) -> tuple[float, float] | None:
     return 24 * 365 * n * _HOUR, 24 * 365 * (n + 1) * _HOUR
 
 
+_KEPT_UP: Final = frozenset({"always", "unless-stopped"})  # Docker's restart policies for a service
 _ENDED: Final = frozenset({"container_stopped", "container_finished"})
 
 
 def _meaning(code: int | None, out_of_memory: bool | None) -> str | None:
-    """What an exit code means where that is certain: 137 is a kill, a memory kill only if Docker
-    says so; 143 is the stop signal."""
+    """What an exit code means where that is certain: a memory kill whenever Docker says so (the
+    code can be 1 as well as 137), else 137 is a kill; 143 is the stop signal."""
+    if out_of_memory:
+        return "out of memory"
     if code == 137:
-        return "out of memory" if out_of_memory else "killed"
+        return "killed"
     if code == 143:
         return "asked to stop"
     return None
@@ -785,6 +800,10 @@ async def _docker(
             if exact_at < since:
                 # Docker's text rounds: the container's own time says it was outside the window.
                 continue
+            what = seen.what
+            if what == "container_finished" and unfenced(detail.restart_policy) in _KEPT_UP:
+                # Exit 0 is no trouble for a job, but a service that should be running is down.
+                what = "container_stopped"
             ended = seen.what in _ENDED
             member = Member(
                 name=seen.name,
@@ -795,7 +814,7 @@ async def _docker(
                 meaning=_meaning(detail.exit_code, detail.oom_killed) if ended else None,
                 restarts=detail.restart_count if seen.what == "container_restarted" else None,
             )
-            found.events.append(_Event("docker", instance, seen.what, exact_at, member=member))
+            found.events.append(_Event("docker", instance, what, exact_at, member=member))
             continue
         # No detail, or one with no time (Docker writes 0001-01-01 for one that never was): the
         # time of the text stands, marked about.
@@ -845,13 +864,24 @@ def _group(
     events: Sequence[_Event],
     partly: Mapping[tuple[str, str], bool],
     since: str,
-    before: set[tuple[str, str, str]],
+    before: set[tuple[str, str, str, str]],
 ) -> list[Group]:
-    by: dict[tuple[str, str, str], list[_Event]] = {}
+    """One group per app, kind of event and, for failures, reason: each has its own first time,
+    count and mark. An app with more than ``MAX_REASONS`` reasons for one kind of event keeps the
+    most common as groups and joins the rest in one."""
+    by: dict[tuple[str, str, str, str | None], list[_Event]] = {}
     for e in events:
-        by.setdefault((e.service, e.instance, e.what), []).append(e)
-    groups: list[Group] = []
-    for (service, instance, what), found in by.items():
+        reason = _reason_key(e.reason) if e.what in _REASONED else None
+        by.setdefault((e.service, e.instance, e.what, reason), []).append(e)
+
+    def make(
+        key: tuple[str, str, str, str | None],
+        found: list[_Event],
+        *,
+        other: int = 0,
+        earlier: bool = False,
+    ) -> Group:
+        service, instance, what, reason = key
         times = sorted(e.at for e in found if e.at is not None)
         members = sorted(
             (e.member for e in found if e.member is not None),
@@ -859,34 +889,48 @@ def _group(
             reverse=True,
         )
         tier = TIERS[what]
-        counts = Counter(
-            e.reason if e.reason and unfenced(e.reason).strip() else NO_REASON
-            for e in found
-            if e.reason or what in _REASONED
-        )
-        top = counts.most_common(MAX_REASONS)
         codes = sorted({e.download for e in found if e.download})[:MAX_CODES]
-        groups.append(
-            Group(
-                tier=tier,
-                what=what,  # type: ignore[arg-type]
-                kind=service,
-                instance=instance,
-                count=len(found),
-                at_least=partly.get((service, instance), False),
-                first=_iso(times[0]) if times else None,
-                last=_iso(times[-1]) if times else None,
-                approximate=any(e.approximate for e in found),
-                began_before=(service, instance, what) in before,
-                members=members[:MAX_MEMBERS],
-                members_not_shown=max(len(members) - MAX_MEMBERS, 0),
-                reasons=[Reason(text=t, count=n) for t, n in top],
-                other_reasons=sum(counts.values()) - sum(n for _, n in top),
-                downloads=codes if tier == "trouble" else [],
-                see=_see(service, instance, what, since, members),
-            )
+        cut = partly.get((service, instance), False)
+        return Group(
+            tier=tier,
+            what=what,  # type: ignore[arg-type]
+            kind=service,
+            instance=instance,
+            count=len(found),
+            at_least=cut,
+            first=_iso(times[0]) if times else None,
+            last=_iso(times[-1]) if times else None,
+            approximate=any(e.approximate for e in found),
+            # Older events not read (a page limit) leave ``first`` no more than the oldest read.
+            began_before=tier == "trouble" and service != "docker" and (earlier or cut),
+            members=members[:MAX_MEMBERS],
+            members_not_shown=max(len(members) - MAX_MEMBERS, 0),
+            reason=reason if other == 0 else None,
+            other_reasons=other,
+            downloads=codes if tier == "trouble" else [],
+            see=_see(service, instance, what, since, members),
         )
-    groups.sort(key=lambda g: (g.kind, g.instance, g.what))
+
+    groups: list[Group] = []
+    reasoned: dict[
+        tuple[str, str, str], list[tuple[tuple[str, str, str, str | None], list[_Event]]]
+    ]
+    reasoned = {}
+    for key, found in by.items():
+        if key[3] is None:
+            groups.append(make(key, found))
+        else:
+            reasoned.setdefault(key[:3], []).append((key, found))
+    for kind_key, listed in reasoned.items():
+        listed.sort(key=lambda item: (-len(item[1]), str(item[0][3])))
+        for key, found in listed[:MAX_REASONS]:
+            groups.append(make(key, found, earlier=(*kind_key, key[3] or "") in before))
+        rest = listed[MAX_REASONS:]
+        if rest:
+            joined = [e for _, found in rest for e in found]
+            earlier = any((*kind_key, key[3] or "") in before for key, _ in rest)
+            groups.append(make((*kind_key, None), joined, other=len(rest), earlier=earlier))
+    groups.sort(key=lambda g: (g.kind, g.instance, g.what, g.reason or ""))
     groups.sort(key=lambda g: g.last or "", reverse=True)
     # What began first comes first in trouble, where it is likelier the cause; the rest, newest.
     # A run that may have begun before the window sorts after the trouble that surely began in it.
@@ -894,8 +938,10 @@ def _group(
         (g for g in groups if g.tier == "trouble"),
         key=lambda g: (g.began_before, g.first or g.last or ""),
     )
-    rest = sorted((g for g in groups if g.tier != "trouble"), key=lambda g: _TIER_RANK[g.tier])
-    return trouble + rest
+    rest_groups = sorted(
+        (g for g in groups if g.tier != "trouble"), key=lambda g: _TIER_RANK[g.tier]
+    )
+    return trouble + rest_groups
 
 
 # --- the tool -------------------------------------------------------------------------------------
@@ -1038,10 +1084,10 @@ def stack_timeline_tool(
             (s.kind, s.instance): read.more for s, read in results if read is not None and read.more
         }
         before = {
-            (s.kind, s.instance, what)
+            (s.kind, s.instance, what, reason)
             for s, read in results
             if read is not None
-            for what in read.before
+            for what, reason in read.before
         }
         everything = _group(events, partly, since_iso, before)
         page = everything[arguments.offset : arguments.offset + arguments.limit]
@@ -1085,15 +1131,14 @@ def stack_timeline_tool(
         name="stack_timeline",
         title="What happened since",
         description=(
-            "What happened since a time (default 24 hours): what failed or stopped first, oldest "
-            "first, then what was recreated or restarted, then ordinary successes as counts. For "
-            "how it is now, use stack_health. Reads Docker's containers and the history of "
-            "Sonarr, Radarr, Lidarr and SABnzbd, nothing else, and keeps nothing between calls: "
-            "versions and warnings are not compared. `sources` says what was read in full, in "
-            "part or not at all, `not_asked` what was left out and why: nothing new is said only "
-            "of what was read. A time from Docker's rounded text is marked about, a count cut by "
-            f"a page of {MAX_PAGES * PAGE} events at least. `see` names the tool for each "
-            "group's events. Reasons are the apps' own words."
+            "What happened since a time (default 24 hours): failed downloads and imports, "
+            "stopped or restarted containers, and ordinary successes as counts. Trouble comes "
+            "first, oldest first, since the first failure is the likelier cause; one group per "
+            "app and reason. Reads Docker's containers and the history of Sonarr, Radarr, Lidarr "
+            "and SABnzbd only, keeps nothing between calls and compares no versions or "
+            "warnings. `sources` says what was read in full, in part or not at all, `not_asked` "
+            "what was left out and why. A time from Docker's rounded text is marked about. For "
+            "how it is now, use stack_health."
         ),
         service="stack",
         input_model=TimelineInput,
