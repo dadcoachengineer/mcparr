@@ -13,6 +13,7 @@ import {
 import {
   ApiError,
   type FieldProblem,
+  checkInstance,
   confirmInstance,
   type CredentialPart,
   deleteInstance,
@@ -497,12 +498,15 @@ interface Fault {
   message: string;
 }
 
+// The page's own faults, and what the server's check of the rest of the form answered.
 class FormFaults extends Error {
   readonly faults: Fault[];
+  readonly checked: unknown;
 
-  constructor(faults: Fault[]) {
+  constructor(faults: Fault[], checked: unknown) {
     super(faults.map((fault) => fault.message).join(" "));
     this.faults = faults;
+    this.checked = checked;
   }
 }
 
@@ -664,7 +668,9 @@ function InstanceEditor({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const original = instance?.name ?? null;
 
-  function draft(): InstanceDraft {
+  // What the form holds, and the faults the page itself finds. A field with a fault is left out
+  // of the draft, which is then only checked, never saved or tested.
+  function draft(): { built: InstanceDraft; faults: Fault[] } {
     const credential: Record<string, SourceDraft> = {};
     for (const part of kind.credential_parts) {
       const form = sources[part.name];
@@ -673,8 +679,8 @@ function InstanceEditor({
         credential[part.name] = source;
       }
     }
-    // The page's own faults are gathered, so that all are marked at once, and then nothing is
-    // sent. An empty address is one of them.
+    // The page's own faults are gathered, so that all are marked at once. An empty address is
+    // one of them.
     const faults: Fault[] = [];
     if (kind.url_required && url.trim() === "") {
       faults.push({ place: "url", message: "A URL is required for this app." });
@@ -689,9 +695,15 @@ function InstanceEditor({
       for (const error of caught.errors) {
         faults.push({ place: `option:${error.field}`, message: error.message });
       }
-    }
-    if (faults.length > 0) {
-      throw new FormFaults(faults);
+      const unread = new Set(caught.errors.map((error) => error.field));
+      options = optionValues(
+        fields.filter((field) => !unread.has(field.name)),
+        values,
+        Object.fromEntries(
+          Object.entries(instance?.options ?? {}).filter(([name]) => !unread.has(name)),
+        ),
+        touched,
+      );
     }
     const built: InstanceDraft = {
       kind: kind.name,
@@ -701,7 +713,23 @@ function InstanceEditor({
       credential,
       options,
     };
-    return kind.url_required ? { ...built, url: url.trim() } : built;
+    return { built: kind.url_required ? { ...built, url: url.trim() } : built, faults };
+  }
+
+  // The draft to save or test. Where the page itself refuses a field, nothing is saved or sent to
+  // the app: the server is asked what else is wrong, so that one press marks every field (#619).
+  async function checkedDraft(saving: boolean): Promise<InstanceDraft> {
+    const { built, faults } = draft();
+    if (faults.length === 0) {
+      return built;
+    }
+    let checked: unknown = null;
+    try {
+      await checkInstance(built, original, saving);
+    } catch (caught) {
+      checked = caught;
+    }
+    throw new FormFaults(faults, checked);
   }
 
   // What a place of the form holds now, as text: a refusal that comes back after the person has
@@ -752,10 +780,18 @@ function InstanceEditor({
     try {
       await action();
     } catch (caught) {
-      if (
+      if (caught instanceof FormFaults) {
+        const { faults, checked } = caught;
+        const refusal = checked instanceof ApiError ? checked : null;
+        showProblems(refusal, faults, unchanged);
+        // A check that could not be made: its sentence stands beside the page's own marks.
+        if (checked !== null && (refusal === null || refusal.problems.length === 0)) {
+          setError(describeError(checked));
+        }
+      } else if (
         caught instanceof ApiError &&
         caught.problems.length > 0 &&
-        showProblems(caught, unchanged)
+        showProblems(caught, [], unchanged)
       ) {
         // Marked at its fields.
       } else if (
@@ -776,14 +812,6 @@ function InstanceEditor({
       ) {
         setFriendlyProblem(caught.message);
         setFocusAt({ place: "friendly_name", round: Date.now() });
-      } else if (caught instanceof FormFaults) {
-        setProblems(caught.faults);
-        setSummary(caught.faults.length > 1 ? `${caught.faults.length} fields need a change.` : null);
-        const places = new Set(caught.faults.map((fault) => fault.place));
-        const first = order.find((place) => places.has(place)) ?? caught.faults[0]?.place;
-        if (first !== undefined) {
-          setFocusAt({ place: first, round: Date.now() });
-        }
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
       } else {
@@ -794,23 +822,32 @@ function InstanceEditor({
     }
   }
 
-  // Marks every field a refusal names, puts the focus on the first in the page's order, and says
-  // how many there are where there are several. False where it names none this page can mark.
-  function showProblems(refusal: ApiError, unchanged: (place: string) => boolean): boolean {
-    const placed: { place: string; message: string }[] = [];
+  // Marks every field the page or a refusal names, puts the focus on the first in the page's
+  // order, and says how many there are where there are several. The page's sentence stands for
+  // its own fields. False where there is none this page can mark.
+  function showProblems(
+    refusal: ApiError | null,
+    faults: Fault[],
+    unchanged: (place: string) => boolean,
+  ): boolean {
+    const own = new Set(faults.map((fault) => fault.place));
+    const placed = faults.filter((fault) => unchanged(fault.place));
     let named: { message: string; suggestion: string | null } | null = null;
     let friendlyMessage: string | null = null;
-    let skipped = 0;
-    for (const problem of refusal.problems) {
+    let skipped = faults.length - placed.length;
+    for (const problem of refusal?.problems ?? []) {
       const place = problem.field === "options" || problem.field === "credential" ? placeOf(problem) : problem.field;
+      if (own.has(place)) {
+        continue;
+      }
       if (!unchanged(place)) {
         skipped += 1;
       } else if (problem.field === "name") {
-        named = { message: problem.message, suggestion: refusal.suggestion };
+        named = { message: problem.message, suggestion: refusal?.suggestion ?? null };
       } else if (problem.field === "friendly_name") {
         friendlyMessage = problem.message;
       } else if (["url", "credential", "options"].includes(problem.field)) {
-        placed.push({ place: placeOf(problem), message: problem.message });
+        placed.push({ place, message: problem.message });
       }
     }
     const count =
@@ -843,20 +880,22 @@ function InstanceEditor({
   function save(event: FormEvent): void {
     event.preventDefault();
     void run(async () => {
-      await saveInstance(original, revision, draft());
+      await saveInstance(original, revision, await checkedDraft(true));
       onSaved();
     });
   }
 
   function test(): void {
     setResult(null);
-    void run(async () => setResult(await testInstance(draft(), original)));
+    void run(async () => setResult(await testInstance(await checkedDraft(false), original)));
   }
 
   // Sends the credential's login once more, clearing its rejection only if it succeeds (#46).
   // Only this button does it: a Test never does.
   function retryLogin(): void {
-    void run(async () => setResult(await testInstance(draft(), original, true)));
+    void run(async () =>
+      setResult(await testInstance(await checkedDraft(false), original, true)),
+    );
   }
 
   // Confirms the address the instance is saved with, for its credentials. A separate act from

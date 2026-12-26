@@ -734,6 +734,16 @@ def _valid_url(url: str) -> bool:
     return True
 
 
+def reference_error(part: str, reference: Mapping[str, object]) -> ConfigError | None:
+    """What is wrong with how one credential part's source is written, as :func:`parse_config`
+    says it of an instance, or None. The source is not read."""
+    try:
+        Instance.model_validate({"kind": "any", "name": "any", "credential": {part: reference}})
+    except ValidationError as error:
+        return ConfigError(f"config.yaml: {_first_error(error)}")
+    return None
+
+
 def _first_error(error: ValidationError) -> str:
     return _error_text(error.errors()[0])
 

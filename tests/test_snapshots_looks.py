@@ -29,10 +29,11 @@ from test_stack_health_warnings import check, sonarr
 from test_stack_timeline import NOW, paged
 
 from mcparr import download_code, person_code, snapshots
-from mcparr.config import Instance
+from mcparr.config import Instance, Tools
 from mcparr.db import Database
 from mcparr.kinds import KINDS
 from mcparr.kinds.kuma import KUMA
+from mcparr.kinds.radarr import RADARR
 from mcparr.kinds.sonarr import SONARR
 from mcparr.snapshots import Snapshots
 from mcparr.tools import stack as stack_module
@@ -93,14 +94,18 @@ async def look_around(
     *,
     now: float = T0,
     arguments: dict[str, Any] | None = None,
+    tools: Tools | None = None,
 ) -> tuple[StackTimeline, FakeContext]:
     store = Snapshots(db, clock=lambda: now) if db is not None else None
     spec = stack_timeline_tool(
-        StackSources(lambda: listed, KINDS, list, snapshots=lambda: store), clock=lambda: NOW
+        StackSources(
+            lambda: listed, KINDS, list, tools=lambda: tools or Tools(), snapshots=lambda: store
+        ),
+        clock=lambda: NOW,
     )
-    context = FakeContext(
-        KUMA, spec, {}, instances=(), others={n: (SONARR, a) for n, a in world.items()}
-    )
+    radarrs = {i.name for i in listed if i.kind == "radarr"}
+    others = {n: (RADARR if n in radarrs else SONARR, a) for n, a in world.items()}
+    context = FakeContext(KUMA, spec, {}, instances=(), others=others)
     model = spec.input_model.model_validate({"since": "1d", **(arguments or {})})
     with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET), wired():
         output = await spec.run(context, model)

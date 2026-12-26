@@ -143,6 +143,50 @@ def plan_general(ws: Workspace, data: object) -> Config:
         raise InstanceError(400, plain(error)) from None
 
 
+def check_general(
+    ws: Workspace, data: object, env: Mapping[str, str], host: str | None, origin: str | None
+) -> Config:
+    """:func:`plan_general` and :func:`check_reachable`, with every wrong field of both in one
+    refusal (#619)."""
+    try:
+        config = plan_general(ws, data)
+    except InstanceError as error:
+        if not isinstance(data, dict) or not error.problems:
+            raise
+        more = _unreachable_beside(ws, data, error.problems, env, host, origin)
+        order = list(Server.model_fields)
+        found = sorted((*error.problems, *more), key=lambda p: order.index(p.key or ""))
+        raise _refusal(*found) from None
+    check_reachable(config, env, host, origin)
+    return config
+
+
+def _unreachable_beside(
+    ws: Workspace,
+    data: Mapping[str, Any],
+    wrong: tuple[Problem, ...],
+    env: Mapping[str, str],
+    host: str | None,
+    origin: str | None,
+) -> tuple[Problem, ...]:
+    """What :func:`check_reachable` says of the allowlists that are not wrong already, with the
+    wrong fields left at their defaults. The config made here is only looked at, never written.
+
+    The default origins are made from the port, so with a wrong port they cannot be judged."""
+    keys = {problem.key for problem in wrong}
+    rest = {k: v for k, v in data.items() if k in Server.model_fields and k not in keys}
+    try:
+        config = plan_general(ws, rest)
+        if "port" in keys and effective_allowlists(config, env)[1].source == "default":
+            keys.add("allowed_origins")
+        check_reachable(config, env, host, origin)
+    except ConfigError:
+        return ()
+    except InstanceError as error:
+        return tuple(p for p in error.problems if p.key not in keys)
+    return ()
+
+
 def check_reachable(
     config: Config, env: Mapping[str, str], host: str | None, origin: str | None
 ) -> None:
