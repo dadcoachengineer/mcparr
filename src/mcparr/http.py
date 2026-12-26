@@ -27,14 +27,20 @@ from contextlib import asynccontextmanager
 from typing import Any, Final
 
 import anyio
+import anyio.to_thread
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
 from mcparr.config import host_without_port, normalized_origin
+from mcparr.db import Database, DatabaseError
 from mcparr.runtime import Runtime
 from mcparr.stop import ANSWERED_KEY
+from mcparr.token_watch import TokenWatch
+from mcparr.tokens import Token, TokenSet, UseClock
 from mcparr.web.api import SECURITY_HEADERS
 
 MCP_PATH: Final = "/mcp"
@@ -72,6 +78,14 @@ async def _respond(send: Send, status: int, text: str, headers: list[tuple[bytes
 type _Refusal = tuple[int, str, list[tuple[bytes, bytes]]]
 
 _CHALLENGE: Final = [(b"www-authenticate", b'Bearer realm="mcparr"')]
+# For a token that was made and has expired: only a holder of its value sees this answer
+# (RFC 6750).
+_EXPIRED_CHALLENGE: Final = [
+    (
+        b"www-authenticate",
+        b'Bearer realm="mcparr", error="invalid_token", error_description="token expired"',
+    )
+]
 _CLOSE: Final = [(b"connection", b"close")]
 
 
@@ -90,11 +104,34 @@ class HttpApp:
     """The ASGI application served on MCParr's port."""
 
     def __init__(
-        self, server: Any, runtime: Callable[[], Runtime], web: ASGIApp | None = None
+        self,
+        server: Any,
+        runtime: Callable[[], Runtime],
+        web: ASGIApp | None = None,
+        db: Database | None = None,
+        clock: Callable[[], float] = time.time,
+        tokens: Callable[[], TokenSet] | None = None,
     ) -> None:
         self._runtime = runtime
+        # The tokens in force are read apart from the configuration, so a configuration that
+        # fails to reload cannot keep a revoked token alive (#464). A server passes its own
+        # watch, which its web interface refreshes before it answers.
+        if tokens is None:
+            watch = TokenWatch(runtime().watched[0].parent)
+            tokens = lambda: watch.current  # noqa: E731 - a closure over the watch
+        self._tokens: Callable[[], TokenSet] = tokens
         self._web = web
         self._refused = _RefusalLog()
+        # Where a token's last use is written, at most once a minute for each token (#464).
+        self._db = db
+        self._clock = clock
+        self._use = UseClock()
+        # The last uses not written yet, by token, and whether a task is writing them: one write
+        # waits at a time, whatever the number of tokens (a locked database holds one, not 32).
+        self._pending_use: dict[str, float] = {}
+        self._writing_use = False
+        self._use_log = CoalescedLog(_log, REFUSAL_LOG_SECONDS)
+        self._tasks: anyio.abc.TaskGroup | None = None
         # Like the bind address and port, the URL base is read once, at start (PRD section 7): a
         # reload that moved it would cut off the page that saved it, and every MCP client.
         self.url_base = runtime().config.server.url_base
@@ -106,14 +143,18 @@ class HttpApp:
 
     @asynccontextmanager
     async def lifespan(self) -> AsyncIterator[None]:
-        try:
-            async with self.manager.run():
-                yield
-        finally:
-            from mcparr.kinds import lidarr, mediabrowser
+        from mcparr.kinds import lidarr, mediabrowser
 
-            lidarr.forget_albums()
-            mediabrowser.forget_scans()
+        async with anyio.create_task_group() as tasks:
+            self._tasks = tasks
+            try:
+                async with self.manager.run():
+                    yield
+            finally:
+                self._tasks = None
+                tasks.cancel_scope.cancel()
+                lidarr.forget_albums()
+                mediabrowser.forget_scans()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -158,10 +199,21 @@ class HttpApp:
             url_base = self.url_base
             path: str = scope.get("path", "")
             if path == f"{url_base}{MCP_PATH}":
-                refusal = self._mcp_refusal(scope, runtime)
-                if refusal is None:
-                    await self._serve_mcp(scope, receive, send, runtime)
+                token = self._mcp_auth(scope, runtime)
+                if isinstance(token, Token):
+                    # The MCP library keeps a session for the principal that opened it, and
+                    # answers another's request for it as it answers an unknown session: 404, so
+                    # a client begins a new one. The principal is the token and its hash, so a
+                    # replaced ``default`` is another. The value itself is never put in the scope.
+                    scope["user"] = AuthenticatedUser(
+                        AccessToken(
+                            token="", client_id=f"{token.id}:{token.sha256[:16]}", scopes=[]
+                        )
+                    )
+                    self._note_use(token)
+                    await self._serve_mcp(scope, receive, send, token)
                     return
+                refusal = token
             elif self._web is not None and (path == url_base or path.startswith(f"{url_base}/")):
                 await self._web({**scope, "root_path": url_base}, receive, send)
                 return
@@ -170,15 +222,38 @@ class HttpApp:
         status, text, headers = refusal
         await _respond(send, status, text, headers)
 
-    async def _serve_mcp(
-        self, scope: Scope, receive: Receive, send: Send, runtime: Runtime
-    ) -> None:
+    def _note_use(self, token: Token) -> None:
+        """Write the token's last use, if a minute has passed since it was last written. Runs as a
+        task of the server, so a slow disk holds up no call, and a failure refuses none."""
+        if self._db is None or self._tasks is None:
+            return
+        now = self._clock()
+        if self._use.due(token.id, now):
+            self._pending_use[token.id] = now
+            if not self._writing_use:
+                self._writing_use = True
+                self._tasks.start_soon(self._record_use, self._db)
+
+    async def _record_use(self, db: Database) -> None:
+        try:
+            while self._pending_use:
+                batch, self._pending_use = self._pending_use, {}
+                try:
+                    # A stop must not wait for a locked database (up to the busy timeout):
+                    # the worker thread is let go, and its write ends or fails by itself.
+                    await anyio.to_thread.run_sync(db.touch_tokens, batch, abandon_on_cancel=True)
+                except DatabaseError:
+                    # Not tried again before the next minute: the uses are dropped.
+                    self._use_log("the time a token was last used could not be written")
+        finally:
+            self._writing_use = False
+
+    async def _serve_mcp(self, scope: Scope, receive: Receive, send: Send, admitted: Token) -> None:
         """The MCP request, ended at its next message if by then the token it was let in with is no
         longer the token (or the transport is off; one switched off and on again between two
         messages is not noticed): a stream opened before a rotation
         does not go on serving the old token (#12). The MCP SDK's event streams carry a ping every
         15 seconds (sse-starlette's default), so even a quiet one ends within that."""
-        admitted = runtime.credentials.mcp_token_sha256
         started = closed = False
         # Only a POST has a body that MCP waits for: a GET opens a stream, a DELETE ends a session.
         waiting = scope.get("method") == "POST"
@@ -210,7 +285,8 @@ class HttpApp:
                 return
             current = self._runtime()
             enabled = current.config.server.http_transport.enabled
-            if enabled and current.credentials.mcp_token_sha256 == admitted:
+            why = self._tokens().current(admitted, self._clock()) if enabled else None
+            if enabled and why is None:
                 started = started or message["type"] == "http.response.start"
                 await send(message)
                 return
@@ -221,11 +297,13 @@ class HttpApp:
                 if not enabled:
                     self._refused("MCP transport switched off while a response was open")
                 else:
-                    self._refused("bearer token replaced while a response was open")
+                    self._refused(f"bearer token {why} while a response was open ({admitted.name})")
                 if started:
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                 elif not enabled:
                     await _respond(send, 404, "Not found\n", [])
+                elif why == "expired":
+                    await _respond(send, 401, "Bearer token expired\n", _EXPIRED_CHALLENGE)
                 else:
                     await _respond(send, 401, "Bearer token required\n", _CHALLENGE)
             finally:
@@ -260,19 +338,32 @@ class HttpApp:
                 return 403, "Origin not allowed\n", []
         return None
 
-    def _mcp_refusal(self, scope: Scope, runtime: Runtime) -> _Refusal | None:
+    def _mcp_auth(self, scope: Scope, runtime: Runtime) -> Token | _Refusal:
+        """The check of ``/mcp``: the token the request carries, or why it is refused. A refusal
+        says the same for a value that is wrong and for one whose token was revoked (its hash is
+        gone, so they cannot be told apart); it says more only to a holder of a token that has
+        expired."""
         if not runtime.config.server.http_transport.enabled:
             return 404, "Not found\n", []
-        challenge = _CHALLENGE
+        required: _Refusal = (401, "Bearer token required\n", _CHALLENGE)
         authorization = _header(scope, b"authorization")
         if len(authorization) != 1:
-            return 401, "Bearer token required\n", challenge
-        scheme, _, token = authorization[0].partition(" ")
+            return required
+        scheme, _, presented = authorization[0].partition(" ")
+        if scheme.lower() != "bearer":
+            self._refused("bearer token missing or wrong")
+            return required
         # Only the spaces and tabs HTTP allows around a value: a token is never padded with other
         # characters (a no-break space) and still accepted (#12).
-        if scheme.lower() != "bearer" or not runtime.credentials.mcp_token_matches(
-            token.strip(" \t")
-        ):
-            self._refused("bearer token missing or wrong")
-            return 401, "Bearer token required\n", challenge
-        return None
+        found = self._tokens().match(presented.strip(" \t"), self._clock())
+        if found.token is None:
+            self._refused(
+                "bearer token names a token that is not on the list"
+                if found.unlisted
+                else "bearer token missing or wrong"
+            )
+            return required
+        if found.expired:
+            self._refused(f"bearer token expired ({found.token.name})")
+            return 401, "Bearer token expired\n", _EXPIRED_CHALLENGE
+        return found.token

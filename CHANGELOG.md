@@ -28,6 +28,16 @@ heading to the next, as the notes of that version's GitHub Release.
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`
   stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
 
+The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
+when each was last used. An expired token gets a clear answer. The tokens are read apart from
+`config.yaml`: a revoke is in force at the next request (changes from the command line, which the
+server also reads every 2 seconds), before the answer in the web interface, and for an open response
+at its next message, so within about 15 seconds when quiet. A damaged `tokens.json` leaves `default`
+alone in force and the server running. A named token is hidden by its `mcp_` prefix in text, also
+right after a percent escape, and a file name such as `mcp_settings_backup_2024_final.json` is
+left alone. A stop no longer waits for a locked database to record a last use. The tokens are
+made in a later change.
+
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

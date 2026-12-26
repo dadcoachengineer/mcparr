@@ -717,8 +717,35 @@ _TRR_KEY: Final = re.compile(
 )
 
 
+# One of MCParr's own bearer tokens: ``mcp_``, an id of 8 lower-case letters and digits, ``_`` and
+# 43 characters of letters, digits, ``_`` and ``-``. Found by that prefix as the Tracearr key is,
+# with 20 or more characters after the id, or with any number where the text was cut (#464). A
+# token made before tokens had names is 43 plain characters with no prefix, so it is not told
+# apart here.
+#
+# The edge before ``mcp_`` is any character but a letter or digit, or a percent escape (``%20``,
+# ``%3D``): the escape's last character is a digit or letter, and a value right after it is still
+# a value. The run of 20 or more must hold a capital letter or a ``-``, which a file name such as
+# ``mcp_settings_backup_20241201_final.json`` does not: a made token lacks both with probability
+# ``(37/64)**43``, about 6 in 10**11 by calculation; none of 100,000 made-up values did, in the
+# tests.
+_EDGE: Final = r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))"
+_MCP_TOKEN: Final = re.compile(
+    _EDGE
+    + r"mcp_[a-z0-9]{8}_(?:(?=[A-Za-z0-9_-]*[A-Z-])[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*(?="
+    + re.escape(TRUNCATED)
+    + r"))|"
+    + _EDGE
+    + r"mcp_[a-z0-9]{0,8}(?="
+    + re.escape(TRUNCATED)
+    + ")"
+)
+
+
 def _prefixed_keys(text: str) -> str:
-    return _TRR_KEY.sub(REDACTED, text) if "trr_pub_" in text else text
+    if "trr_pub_" in text:
+        text = _TRR_KEY.sub(REDACTED, text)
+    return _MCP_TOKEN.sub(REDACTED, text) if "mcp_" in text else text
 
 
 def _link_logins(text: str) -> str:

@@ -40,7 +40,7 @@ def test_first_start_creates_a_private_file_with_an_install_secret(tmp_path: Pat
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert len(credentials.install_secret) == 32
     assert credentials.stored == {}
-    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "tokens.lock"] == [CREDENTIAL_FILE]
 
 
 def test_the_secret_survives_a_restart(tmp_path: Path) -> None:
@@ -62,7 +62,7 @@ def test_processes_racing_at_first_start_agree_on_one_secret(tmp_path: Path) -> 
     assert all(proc.returncode == 0 for proc in procs)
     assert len(secrets) == 1
     assert secrets == {open_credential_file(tmp_path, create=True).install_secret.hex().encode()}
-    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "tokens.lock"] == [CREDENTIAL_FILE]
 
 
 def test_a_file_readable_by_others_stops_startup(tmp_path: Path) -> None:
@@ -285,7 +285,7 @@ def test_losing_the_creation_race_reads_the_winners_file(
 
     monkeypatch.setattr(os, "link", link_after_winner)
     assert open_credential_file(tmp_path, create=True).install_secret == winner.install_secret
-    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "tokens.lock"] == [CREDENTIAL_FILE]
 
 
 def test_a_failed_save_leaves_no_temporary_file(
@@ -299,7 +299,7 @@ def test_a_failed_save_leaves_no_temporary_file(
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(CredentialError, match="cannot be replaced: OSError"):
         save_credential_file(tmp_path, CredentialFile(b"n" * 32))
-    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "tokens.lock"] == [CREDENTIAL_FILE]
     assert open_credential_file(tmp_path, create=True).install_secret == original.install_secret
 
 
@@ -352,7 +352,7 @@ def test_a_filesystem_without_hard_links_falls_back_to_exclusive_create(
     monkeypatch.setattr(os, "link", no_links)
     first = open_credential_file(tmp_path, create=True)
     assert stat.S_IMODE((tmp_path / CREDENTIAL_FILE).stat().st_mode) == 0o600
-    assert [p.name for p in tmp_path.iterdir()] == [CREDENTIAL_FILE]
+    assert [p.name for p in tmp_path.iterdir() if p.name != "tokens.lock"] == [CREDENTIAL_FILE]
     assert open_credential_file(tmp_path, create=True).install_secret == first.install_secret
 
 

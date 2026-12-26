@@ -35,7 +35,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +121,12 @@ CREATE TABLE IF NOT EXISTS export_lease (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     holder TEXT NOT NULL,
     expires REAL NOT NULL
+);
+-- When each bearer token was last used (#464). Made at every open, so a database from an earlier
+-- release gains it with no new version, and an older MCParr never reads it.
+CREATE TABLE IF NOT EXISTS token_use (
+    token_id TEXT PRIMARY KEY,
+    last_used REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS export_cursor (
     destination TEXT NOT NULL,
@@ -754,6 +760,40 @@ class Database:
                 (holder, now + seconds),
             )
             return True
+
+    def touch_token(self, token_id: str, when: float) -> None:
+        """Record a use of a bearer token."""
+        self.touch_tokens({token_id: when})
+
+    def touch_tokens(self, uses: Mapping[str, float]) -> None:
+        """Record the use of several bearer tokens in one write. The newest write wins, also if
+        its time is earlier than the stored one: a clock set back would otherwise leave a time in
+        the future for good."""
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT INTO token_use (token_id, last_used) VALUES (?, ?)"
+                " ON CONFLICT (token_id) DO UPDATE SET last_used = excluded.last_used",
+                list(uses.items()),
+            )
+
+    def token_last_used(self, now: float | None = None) -> dict[str, float]:
+        """When each token was last used. With ``now``, a time after it (written before the clock
+        was set back) is shown as ``now``, never as a time that has not come."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT token_id, last_used FROM token_use").fetchall()
+        return {
+            str(token_id): float(last) if now is None else min(float(last), now)
+            for token_id, last in rows
+        }
+
+    def prune_token_use(self, keep: Collection[str]) -> int:
+        """Forget the use of tokens that are no longer on the list; returns how many rows went."""
+        with self._connect() as conn:
+            known = [row[0] for row in conn.execute("SELECT token_id FROM token_use")]
+            gone = [token_id for token_id in known if token_id not in set(keep)]
+            for token_id in gone:
+                conn.execute("DELETE FROM token_use WHERE token_id = ?", (token_id,))
+        return len(gone)
 
     def release_export_lease(self, holder: str) -> None:
         with self._connect() as conn:
