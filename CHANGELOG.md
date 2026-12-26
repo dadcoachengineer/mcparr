@@ -5,6 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- Lists and histories, `tautulli_history` among them, can be read to the end however long they
+  are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
+  tools). No answer names a next page that its tool then refuses: where a limit of `offset`
+  stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

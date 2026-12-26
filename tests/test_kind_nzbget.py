@@ -429,7 +429,7 @@ async def test_a_tool_sends_only_pinned_bodies_whatever_its_arguments(name: str)
         {"limit": 0},
         {"limit": 501},
         {"offset": -1},
-        {"offset": 10_001},
+        {"offset": 1_000_001},
         {"outcome": "config"},
         {"outcome": "success"},
         {"instance": "../config"},

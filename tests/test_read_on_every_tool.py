@@ -995,7 +995,7 @@ def test_the_next_offset_is_never_the_one_asked_with_nor_past_the_most_the_tool_
     page = too_big(
         spec.output_model, "items" if "items" in spec.output_model.model_fields else "monitors"
     )
-    top = 10_000  # the largest ``offset`` of kuma_status
+    top = 1_000_000  # the largest ``offset`` of kuma_status
     asked = spec.input_model.model_validate_json(json.dumps({"offset": top - 1}))
     assert page.model_copy(update={"truncated": True, "returned": 0}).resume_offset(asked) is None
     assert page.model_copy(update={"truncated": True, "returned": 1}).resume_offset(asked) == top

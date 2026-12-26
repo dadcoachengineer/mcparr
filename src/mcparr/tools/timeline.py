@@ -199,7 +199,7 @@ class TimelineInput(ToolInput):
         int,
         Field(
             ge=0,
-            le=10_000,
+            le=1_000_000,
             description="Groups to skip, to read on: the offset an answer names. Every page "
             "is read again from the apps, so a new event can move the groups between two calls",
         ),
