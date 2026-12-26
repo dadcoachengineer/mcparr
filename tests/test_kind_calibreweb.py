@@ -430,7 +430,7 @@ async def test_no_match_is_an_empty_list() -> None:
         {"words": "x" * 201},
         {"words": "x", "limit": 0},
         {"words": "x", "offset": -1},
-        {"words": "x", "offset": 10_001},
+        {"words": "x", "offset": 1_000_001},
         {"words": "x", "instance": "Main"},
     ],
 )
