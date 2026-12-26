@@ -429,7 +429,7 @@ test("an address that is not an address is sent and marked, not stopped by the b
   await expect(page.locator("#instance-form")).toHaveAttribute("novalidate", "");
 });
 
-test("empty required fields are sent and marked by the server's sentences, all at once", async ({
+test("empty required fields are of the id and the key are marked by the server's sentences, all at once", async ({
   page,
 }) => {
   const fake = new FakeInstances();
@@ -445,10 +445,36 @@ test("empty required fields are sent and marked by the server's sentences, all a
     prob("url", null, "A URL is required for this app."),
     prob("credential", "api_key", "Enter a value for api key."),
   );
+  await dialog.getByLabel("URL").fill(URL);
   await dialog.getByRole("button", { name: "Save" }).click();
   for (const label of ["Id", "URL", "API key"]) {
     await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("aria-invalid", "true");
   }
   await expect(dialog.getByLabel("Id", { exact: true })).toBeFocused();
   await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
+});
+
+test("the page's own faults are shown together, the empty address among them, and nothing is sent", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  await dialog.getByLabel("URL").fill("");
+  await dialog.getByLabel("Timeout (optional)").fill("many");
+  await dialog.getByLabel("Ratio (optional)").fill("x");
+  for (const button of ["Save", "Test"]) {
+    await dialog.getByRole("button", { name: button }).click();
+    for (const [label, words] of [
+      ["URL", "A URL is required for this app."],
+      ["Timeout (optional)", "Timeout must be a whole number"],
+      ["Ratio (optional)", "Ratio must be a number"],
+    ] as const) {
+      const field = dialog.getByLabel(label);
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(await describedBy(field)).toContain(words);
+    }
+    await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
+    await expect(dialog.getByLabel("URL")).toBeFocused();
+  }
+  expect(fake.writes()).toHaveLength(0);
 });

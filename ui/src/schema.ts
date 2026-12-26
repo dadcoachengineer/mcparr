@@ -156,6 +156,16 @@ export class FieldError extends Error {
   }
 }
 
+// Every value of the form that cannot be sent, found in one pass, so that all are marked at once.
+export class FieldErrors extends Error {
+  readonly errors: FieldError[];
+
+  constructor(errors: FieldError[]) {
+    super(errors.map((error) => error.message).join(" "));
+    this.errors = errors;
+  }
+}
+
 // The option values to send: what the instance had for every field left alone, the form's value
 // for every field changed; a required field must have one.
 export function optionValues(
@@ -168,6 +178,7 @@ export function optionValues(
   const result: Record<string, unknown> = Object.fromEntries(
     Object.entries(original).filter(([name]) => !known.has(name)),
   );
+  const wrong: FieldError[] = [];
   for (const field of fields) {
     if (!touched.has(field.name) && field.name in original) {
       result[field.name] = original[field.name];
@@ -189,7 +200,7 @@ export function optionValues(
       if (field.required && field.nullable) {
         result[field.name] = null;
       } else if (field.required) {
-        throw new FieldError(`${field.label} is required`, field.name);
+        wrong.push(new FieldError(`${field.label} is required`, field.name));
       }
       continue;
     }
@@ -209,17 +220,18 @@ export function optionValues(
           !(integer ? INTEGER_TEXT : NUMBER_TEXT).test(text) ||
           !Number.isFinite(number)
         ) {
-          throw new FieldError(
-            `${field.label} must be a ${integer ? "whole number" : "number"}`,
-            field.name,
+          wrong.push(
+            new FieldError(
+              `${field.label} must be a ${integer ? "whole number" : "number"}`,
+              field.name,
+            ),
           );
+          break;
         }
         if (integer && !Number.isSafeInteger(number)) {
           // Past 2^53 a whole number is rounded, so the value sent would not be the one typed.
-          throw new FieldError(
-            `${field.label} is too large to send exactly`,
-            field.name,
-          );
+          wrong.push(new FieldError(`${field.label} is too large to send exactly`, field.name));
+          break;
         }
         result[field.name] = number;
         break;
@@ -228,12 +240,15 @@ export function optionValues(
         try {
           result[field.name] = JSON.parse(text) as unknown;
         } catch {
-          throw new FieldError(`${field.label} is not valid JSON`, field.name);
+          wrong.push(new FieldError(`${field.label} is not valid JSON`, field.name));
         }
         break;
       default:
         result[field.name] = text;
     }
+  }
+  if (wrong.length > 0) {
+    throw new FieldErrors(wrong);
   }
   return result;
 }

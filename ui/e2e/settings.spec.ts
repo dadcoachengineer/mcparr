@@ -55,7 +55,7 @@ test("a change that would refuse this page is refused", async ({ page }) => {
   await form.getByLabel("Allowed hosts, one per line").fill("mcparr.example.com");
   await saveServer(form);
   await expect(form.getByRole("alert")).toHaveText(
-    "the allowed hosts must include 127.0.0.1 you are using now",
+    "Allowed hosts must include 127.0.0.1, which you are using now",
   );
   expect(configText()).toMatch(/127\.0\.0\.1/);
 });
@@ -634,4 +634,72 @@ test("the endpoint and the hosts saved and not yet in force say so, across pages
   await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Instances" }).click();
   await expect(page.getByText("Saved, but it was not applied right away")).toHaveCount(1);
+});
+
+test("a wrong bind address, URL base and port are each marked with their own sentence", async ({
+  page,
+}) => {
+  const form = await general(page);
+  await form.getByLabel("Bind address").fill("localhost");
+  await form.getByLabel("Port").fill("0");
+  await form.getByLabel("URL base").fill("a b");
+  await saveServer(form);
+  for (const [label, sentence] of [
+    ["Bind address", "Bind address must be an IP address, such as 127.0.0.1 or 0.0.0.0"],
+    ["Port", "Port must be at least 1"],
+    ["URL base", "URL base must be empty or a path such as /mcparr"],
+  ] as const) {
+    const field = form.getByLabel(label);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(sentence);
+    await expect(field).not.toHaveAccessibleName(/must/);
+  }
+  await expect(form.getByLabel("Bind address")).toBeFocused();
+  await expect(form.getByRole("alert")).toHaveText("3 fields need a change.");
+});
+
+// Every field of the form, as the server names it and as the page labels it.
+const FIELDS = [
+  ["bind", "Bind address", "Bind address"],
+  ["port", "Port", "Port"],
+  ["url_base", "URL base", "URL base"],
+  ["allowed_hosts", "Allowed hosts, one per line", "Allowed hosts"],
+  ["allowed_origins", "Allowed origins, one per line", "Allowed origins"],
+  ["trusted_proxies", "Trusted proxies, one address or network per line", "Trusted proxies"],
+  ["http_transport", "Serve MCP over HTTP at /mcp", "Serve MCP over HTTP"],
+  ["log_level", "Log level", "Log level"],
+  ["activity_retention_days", "Keep activity (days)", "Keep activity (days)"],
+  ["log_retention_days", "Keep log records (days)", "Keep log records (days)"],
+  ["changed_credentials_held_days", "Hide changed credentials (days)", "Hide changed credentials (days)"],
+  ["keep_snapshots", "Keep small snapshots, for 30 days", "Snapshots of the apps"],
+] as const;
+
+test("every field the server can refuse is marked, named once, with the label outside its name", async ({
+  page,
+}) => {
+  const form = await general(page);
+  await page.route(/\/api\/v1\/settings\/general$/, (route) =>
+    route.request().method() !== "PUT"
+      ? route.fallback()
+      : route.fulfill({
+          status: 400,
+          json: {
+            error: "Bind address is refused",
+            problems: FIELDS.map(([key]) => ({ field: "server", key, message: "must be right" })),
+          },
+        }),
+  );
+  // Any change, so that Save can be pressed, whatever the tests before have stored.
+  const level = form.getByLabel("Log level");
+  await level.selectOption((await level.inputValue()) === "debug" ? "info" : "debug");
+  await saveServer(form);
+  for (const [, label, name] of FIELDS) {
+    const field = form.getByLabel(label);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(`${name} must be right`);
+    await expect(field).not.toHaveAccessibleName(/must be right/);
+  }
+  await expect(form.getByText("must be right")).toHaveCount(FIELDS.length);
+  await expect(form.getByRole("alert")).toHaveText(`${FIELDS.length} fields need a change.`);
+  await expect(form.getByLabel("Bind address")).toBeFocused();
 });

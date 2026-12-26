@@ -7,7 +7,7 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - Every wrong field of an instance form is marked at once, a wrong id included, and the browser no
   longer stops Save with its own bubble. Messages about options are plain ("must be a path that
-  starts with /"), and Settings, General names each wrong number as the page labels it (#613).
+  starts with /"), and Settings, General marks each wrong field, named as on the page (#613).
 
 - An instance form that is refused marks each wrong field where it is, with its sentence under it,
   and puts the focus on the first. A Docker instance has a "Check a log" box: it reads the last 500

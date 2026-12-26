@@ -12,7 +12,7 @@ import httpx
 import pytest
 from test_web_instances import ORIGIN, PASSWORD, Site
 
-from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS, ENV_BIND
+from mcparr.config import CONFIG_FILE, ENV_ALLOWED_HOSTS, ENV_BIND, Server
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     CredentialError,
@@ -106,10 +106,10 @@ async def test_a_change_is_written_and_loads(site: Site) -> None:
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"allowed_hosts": ["mcparr.example.com"]}, "allowed hosts must include localhost"),
-        ({"allowed_origins": ["https://mcparr.example.com"]}, "allowed origins must include"),
+        ({"allowed_hosts": ["mcparr.example.com"]}, "Allowed hosts must include localhost"),
+        ({"allowed_origins": ["https://mcparr.example.com"]}, "Allowed origins must include"),
         # A new port moves the default origins to it before the restart that would serve it.
-        ({"port": 9898}, "allowed origins must include http://localhost:9797"),
+        ({"port": 9898}, "Allowed origins must include http://localhost:9797"),
     ],
 )
 async def test_a_change_that_would_lock_out_this_page_is_refused(
@@ -373,7 +373,7 @@ async def test_a_wrong_number_changes_nothing_on_disk(site: Site) -> None:
     [
         ({"bind": "localhost"}, "Bind address must be an IP address, such as 127.0.0.1 or 0.0.0.0"),
         ({"url_base": "a b"}, "URL base must be empty or a path such as /mcparr"),
-        ({"trusted_proxies": ["x"]}, "Trusted proxies holds IP addresses or networks"),
+        ({"trusted_proxies": ["x"]}, "Trusted proxies must hold only IP addresses or networks"),
     ],
 )
 async def test_a_field_is_named_once_and_by_the_pages_label(
@@ -386,3 +386,49 @@ async def test_a_field_is_named_once_and_by_the_pages_label(
     assert body["error"] == sentence
     [problem] = body["problems"]
     assert not problem["message"].startswith(tuple(changes))
+
+
+# A value each field of the section refuses. A field with no entry fails the test below, so a new
+# field is given one, and with it a label.
+REFUSED: dict[str, Any] = {
+    "bind": "localhost",
+    "port": 0,
+    "url_base": "a b",
+    "allowed_hosts": ["host:80"],
+    "allowed_origins": ["host"],
+    "trusted_proxies": ["x"],
+    "http_transport": {"enabled": "maybe"},
+    "log_level": "loud",
+    "activity_retention_days": 0,
+    "log_retention_days": "abc",
+    "changed_credentials_held_days": -1,
+    "keep_snapshots": "maybe",
+}
+
+
+async def test_every_field_is_refused_by_key_with_a_sentence_that_names_no_field(
+    site: Site,
+) -> None:
+    assert set(REFUSED) == set(Server.model_fields)
+    async with site.client() as c:
+        answer = await save(c, REFUSED)
+    assert answer.status_code == 400
+    problems = answer.json()["problems"]
+    assert [p["key"] for p in problems] == list(Server.model_fields)
+    for problem in problems:
+        words = problem["message"]
+        named = (problem["key"], problem["key"].replace("_", " "))
+        assert not words.lower().startswith(named), words
+        assert words.startswith(("must ", "has ")), words
+
+
+async def test_both_allowlists_that_would_shut_the_page_out_are_named(site: Site) -> None:
+    async with site.client() as c:
+        answer = await save(
+            c,
+            {
+                "allowed_hosts": ["mcparr.example.com"],
+                "allowed_origins": ["https://mcparr.example.com"],
+            },
+        )
+    assert [p["key"] for p in answer.json()["problems"]] == ["allowed_hosts", "allowed_origins"]

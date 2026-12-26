@@ -43,7 +43,7 @@ import { useAdvanced, useStates } from "../hooks";
 import {
   defaultText,
   type Field,
-  FieldError,
+  FieldErrors,
   type FieldValue,
   fieldsOf,
   initialValue,
@@ -488,6 +488,21 @@ interface EditorProps {
   onSaved: () => void;
 }
 
+// A field the page itself refuses, before anything is sent.
+interface Fault {
+  place: string;
+  message: string;
+}
+
+class FormFaults extends Error {
+  readonly faults: Fault[];
+
+  constructor(faults: Fault[]) {
+    super(faults.map((fault) => fault.message).join(" "));
+    this.faults = faults;
+  }
+}
+
 const CHANGED_SINCE = "The form has changed since: save again.";
 
 // A field of the form that the server refused, as the page marks it (#558): the sentence under the
@@ -631,13 +646,33 @@ function InstanceEditor({
         credential[part.name] = source;
       }
     }
+    // The page's own faults are gathered, so that all are marked at once, and then nothing is
+    // sent. An empty address is one of them.
+    const faults: Fault[] = [];
+    if (kind.url_required && url.trim() === "") {
+      faults.push({ place: "url", message: "A URL is required for this app." });
+    }
+    let options: Record<string, unknown> = {};
+    try {
+      options = optionValues(fields, values, instance?.options ?? {}, touched);
+    } catch (caught) {
+      if (!(caught instanceof FieldErrors)) {
+        throw caught;
+      }
+      for (const error of caught.errors) {
+        faults.push({ place: `option:${error.field}`, message: error.message });
+      }
+    }
+    if (faults.length > 0) {
+      throw new FormFaults(faults);
+    }
     const built: InstanceDraft = {
       kind: kind.name,
       name: name.trim(),
       friendly_name: friendly.trim(),
       enabled,
       credential,
-      options: optionValues(fields, values, instance?.options ?? {}, touched),
+      options,
     };
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
@@ -695,11 +730,14 @@ function InstanceEditor({
       ) {
         setFriendlyProblem(caught.message);
         setFocusAt({ place: "friendly_name", round: Date.now() });
-      } else if (caught instanceof FieldError) {
-        setProblems([
-          { place: `option:${caught.field}`, message: caught.message },
-        ]);
-        setFocusAt({ place: `option:${caught.field}`, round: Date.now() });
+      } else if (caught instanceof FormFaults) {
+        setProblems(caught.faults);
+        setSummary(caught.faults.length > 1 ? `${caught.faults.length} fields need a change.` : null);
+        const places = new Set(caught.faults.map((fault) => fault.place));
+        const first = order.find((place) => places.has(place)) ?? caught.faults[0]?.place;
+        if (first !== undefined) {
+          setFocusAt({ place: first, round: Date.now() });
+        }
       } else if (caught instanceof ApiError && caught.status === 409) {
         setError(`${caught.message}. Close this form and refresh the page.`);
       } else {

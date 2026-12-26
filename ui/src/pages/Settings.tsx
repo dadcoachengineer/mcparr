@@ -78,23 +78,36 @@ function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-// The fields of this form that are numbers: the key of ServerSettings, and the label the page shows
-// for it, which the sentences use (#613).
-const NUMBERS = [
-  ["port", "Port"],
-  ["activity_retention_days", "Keep activity (days)"],
-  ["log_retention_days", "Keep log records (days)"],
-  ["changed_credentials_held_days", "Hide changed credentials (days)"],
-] as const;
-const LABELS: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(NUMBERS),
+// Every field of this form that the server can refuse, in the page's order, with the label the
+// sentences use. The server gives a field's key and words that name no field (#613): this is the
+// one place a name is put before them.
+const LABELS = {
   bind: "Bind address",
+  port: "Port",
   url_base: "URL base",
   allowed_hosts: "Allowed hosts",
   allowed_origins: "Allowed origins",
   trusted_proxies: "Trusted proxies",
+  http_transport: "Serve MCP over HTTP",
   log_level: "Log level",
-};
+  activity_retention_days: "Keep activity (days)",
+  log_retention_days: "Keep log records (days)",
+  changed_credentials_held_days: "Hide changed credentials (days)",
+  keep_snapshots: "Snapshots of the apps",
+} as const;
+type FieldKey = keyof typeof LABELS;
+const ORDER = Object.keys(LABELS) as FieldKey[];
+// The fields of them that are numbers, checked here before anything is sent.
+const NUMBERS = [
+  "port",
+  "activity_retention_days",
+  "log_retention_days",
+  "changed_credentials_held_days",
+] as const;
+
+function isField(key: string): key is FieldKey {
+  return Object.hasOwn(LABELS, key);
+}
 
 // Every wrong field at once: the key of the field, and a sentence that names it as the page does.
 class WrongFields extends Error {
@@ -135,9 +148,9 @@ function fieldChanged(field: keyof Draft, initial: Draft, draft: Draft): boolean
 function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerSettings {
   const changed = (field: keyof Draft): boolean => fieldChanged(field, initial, draft);
   const wrong = new Map<string, string>();
-  for (const [key, label] of NUMBERS) {
+  for (const key of NUMBERS) {
     if (changed(key) && !wholeNumber(draft[key])) {
-      wrong.set(key, `${label} must be a whole number, 0 or more`);
+      wrong.set(key, `${LABELS[key]} must be a whole number, 0 or more`);
     }
   }
   if (wrong.size > 0) {
@@ -319,7 +332,7 @@ function ServerForm({
   const [marks, setMarks] = useState<ReadonlyMap<string, string>>(new Map());
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const markId = useId();
-  const inputs = useRef(new Map<string, HTMLInputElement | null>());
+  const inputs = useRef(new Map<string, HTMLElement | null>());
   useEffect(() => {
     if (focusKey !== null) {
       inputs.current.get(focusKey)?.focus();
@@ -382,20 +395,26 @@ function ServerForm({
       const saved = await saveGeneralSettings(settings.revision as string, next);
       onSaved(saved, needsRestart);
     } catch (caught) {
+      // A refusal names fields this form has, each marked with its own sentence. One that names a
+      // field it has not is said whole at the foot, so that no sentence is lost.
       const named = new Map<string, string>();
+      let unplaced = false;
       if (caught instanceof ApiError) {
         for (const problem of caught.problems) {
-          if (problem.field === "server" && problem.key !== null) {
-            named.set(
-              problem.key,
-              `${LABELS[problem.key] ?? problem.key.replace(/_/g, " ")} ${problem.message}`,
-            );
+          if (problem.field !== "server") {
+            continue;
+          }
+          if (problem.key !== null && isField(problem.key)) {
+            named.set(problem.key, `${LABELS[problem.key]} ${problem.message}`);
+          } else {
+            unplaced = true;
           }
         }
       }
       if (named.size > 0) {
         showMarks(named);
-      } else {
+      }
+      if (named.size === 0 || unplaced) {
         setError(refusal(caught));
       }
     } finally {
@@ -407,20 +426,13 @@ function ServerForm({
   function showMarks(wrong: Map<string, string>): void {
     setError(null);
     setMarks(wrong);
-    const order = NUMBERS.map(([key]) => key as string);
-    const first = order.find((key) => wrong.has(key));
-    setFocusKey(first ?? null);
-    // A field this page has no mark for says its sentence with the others, at the foot.
+    setFocusKey(ORDER.find((key) => wrong.has(key)) ?? null);
   }
-  const unmarked = [...marks].filter(([key]) => !NUMBERS.some(([number]) => number === key));
-  const summary =
-    marks.size > 1
-      ? `${marks.size} fields need a change.`
-      : unmarked.length === 1
-        ? (unmarked[0]?.[1] ?? null)
-        : null;
-  // Where one field is wrong its own sentence is the alert; where several, the count is.
-  const note = (key: string): ReactNode => {
+  // Counted only where there are several marks to see; where one field is wrong its own sentence is
+  // the alert.
+  const summary = marks.size > 1 ? `${marks.size} fields need a change.` : null;
+  // Outside the field's label, so that the sentence is no part of the field's name.
+  const note = (key: FieldKey): ReactNode => {
     const message = marks.get(key);
     return message === undefined ? null : (
       <p className="field-error" id={`${markId}${key}`} role={marks.size === 1 ? "alert" : undefined}>
@@ -428,8 +440,8 @@ function ServerForm({
       </p>
     );
   };
-  const markOf = (key: string) => ({
-    ref: (element: HTMLInputElement | null) => void inputs.current.set(key, element),
+  const markOf = (key: FieldKey) => ({
+    ref: (element: HTMLElement | null) => void inputs.current.set(key, element),
     "aria-invalid": marks.has(key),
     "aria-describedby": marks.has(key) ? `${markId}${key}` : undefined,
   });
@@ -447,12 +459,14 @@ function ServerForm({
         <label>
           Bind address
           <input
+            {...markOf("bind")}
             disabled={bindFromEnv}
             value={bindFromEnv ? (effective?.bind?.value ?? "") : draft.bind}
             onChange={(event) => set("bind", event.target.value)}
           />
           {bindFromEnv && <span className="hint">Set by MCPARR_BIND; change it there.</span>}
         </label>
+        {note("bind")}
         <label>
           Port
           <input
@@ -461,7 +475,6 @@ function ServerForm({
             value={draft.port}
             onChange={(event) => set("port", event.target.value)}
           />
-          {note("port")}
           {effective?.allowed_origins.source === "default" && (
             <span className="hint">
               The default allowed origins follow the port: to change it, first add this page&apos;s
@@ -469,14 +482,17 @@ function ServerForm({
             </span>
           )}
         </label>
+        {note("port")}
         <label>
           URL base
           <input
+            {...markOf("url_base")}
             placeholder="none"
             value={draft.url_base}
             onChange={(event) => set("url_base", event.target.value)}
           />
         </label>
+        {note("url_base")}
       </fieldset>
       <fieldset disabled={busy}>
         <legend>Who may connect</legend>
@@ -484,6 +500,7 @@ function ServerForm({
         <label>
           Allowed hosts, one per line
           <textarea
+            {...markOf("allowed_hosts")}
             rows={3}
             placeholder="default: localhost"
             disabled={hostsFromEnv}
@@ -499,9 +516,11 @@ function ServerForm({
           )}
           <Effective list={effective?.allowed_hosts} />
         </label>
+        {note("allowed_hosts")}
         <label>
           Allowed origins, one per line
           <textarea
+            {...markOf("allowed_origins")}
             rows={3}
             placeholder="default: this server at localhost"
             disabled={originsFromEnv}
@@ -517,29 +536,35 @@ function ServerForm({
           )}
           <Effective list={effective?.allowed_origins} />
         </label>
+        {note("allowed_origins")}
         <label>
           Trusted proxies, one address or network per line
           <textarea
+            {...markOf("trusted_proxies")}
             rows={2}
             placeholder="none"
             value={draft.trusted_proxies}
             onChange={(event) => set("trusted_proxies", event.target.value)}
           />
         </label>
+        {note("trusted_proxies")}
         <label className="checkbox">
           <input
+            {...markOf("http_transport")}
             type="checkbox"
             checked={draft.http_transport}
             onChange={(event) => set("http_transport", event.target.checked)}
           />
           Serve MCP over HTTP at /mcp
         </label>
+        {note("http_transport")}
       </fieldset>
       <fieldset disabled={busy}>
         <legend>Logging and retention</legend>
         <label>
           Log level
           <select
+            {...markOf("log_level")}
             value={draft.log_level}
             onChange={(event) => set("log_level", event.target.value as LogLevel)}
           >
@@ -550,6 +575,7 @@ function ServerForm({
             ))}
           </select>
         </label>
+        {note("log_level")}
         <label>
           Keep activity (days)
           <input
@@ -558,8 +584,8 @@ function ServerForm({
             value={draft.activity_retention_days}
             onChange={(event) => set("activity_retention_days", event.target.value)}
           />
-          {note("activity_retention_days")}
         </label>
+        {note("activity_retention_days")}
         <label>
           Keep log records (days)
           <input
@@ -568,8 +594,8 @@ function ServerForm({
             value={draft.log_retention_days}
             onChange={(event) => set("log_retention_days", event.target.value)}
           />
-          {note("log_retention_days")}
         </label>
+        {note("log_retention_days")}
         <label>
           Hide changed credentials (days)
           <input
@@ -578,7 +604,6 @@ function ServerForm({
             value={draft.changed_credentials_held_days}
             onChange={(event) => set("changed_credentials_held_days", event.target.value)}
           />
-          {note("changed_credentials_held_days")}
           <span className="hint">
             After a credential changes, its old value is still removed from answers for this
             many days, since apps&apos; logs may hold it. An old value from an environment
@@ -588,10 +613,12 @@ function ServerForm({
             values kept so far.
           </span>
         </label>
+        {note("changed_credentials_held_days")}
         <label>
           Snapshots of the apps
           <label className="checkbox">
             <input
+              {...markOf("keep_snapshots")}
               type="checkbox"
               checked={draft.keep_snapshots}
               onChange={(event) => set("keep_snapshots", event.target.checked)}
@@ -611,6 +638,7 @@ function ServerForm({
             </p>
           )}
         </label>
+        {note("keep_snapshots")}
       </fieldset>
       <ErrorNote message={error ?? summary} />
       <div className="form-actions">
