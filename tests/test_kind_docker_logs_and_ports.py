@@ -8,10 +8,13 @@ one at or after ``since``), so the requests a call makes are the ones counted he
 from __future__ import annotations
 
 import json
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import call, tool
@@ -941,7 +944,10 @@ async def test_exclude_reads_back_until_as_many_lines_as_asked_for_are_left() ->
     assert output.count_reached
     assert not output.reach_limited
     assert engine.tails == ["2000"]
-    assert "1800 lines that hold the `exclude` text left out, of 1880 lines read" in output.text()
+    assert (
+        "1800 lines that hold the `exclude` text left out, of the 1850 lines looked at"
+        in output.text()
+    )
 
 
 async def test_a_log_that_starts_within_the_lines_read_says_it_has_no_more() -> None:
@@ -1068,3 +1074,142 @@ async def test_a_line_looked_at_twice_is_masked_once(monkeypatch: pytest.MonkeyP
     output, _ = await logs(texts, {"lines": 10, "offset": 500, "exclude": "progress"})
     assert (output.lines_held, output.blank_lines_read) == (100, 1)
     assert len(seen) == 101
+
+
+async def test_the_lines_left_out_are_counted_among_the_lines_looked_at() -> None:
+    """Far more of the log holds the text than the call looked at: the count says of what."""
+    texts = [f"progress {i}" for i in range(1_500)] + [f"kept {i}" for i in range(297)]
+    texts += [f"progress late {i}" for i in range(3)]
+    output, _ = await logs(texts, {"lines": 100, "exclude": "progress"})
+    assert (output.lines_excluded, output.lines_looked_at, output.lines_read) == (3, 103, 1_800)
+    assert "3 lines that hold the `exclude` text left out, of the 103 lines looked at" in (
+        output.text()
+    )
+    plain, _ = await logs(texts, {"lines": 100})
+    assert "lines_looked_at" not in plain.model_dump()
+
+
+# --- where the masking runs -----------------------------------------------------------------------
+
+LONG = [f"kept {i:04d} " + "x " * 5_000 for i in range(1_800)]
+BLANKS = ["" if i % 2 else f"line {i}" for i in range(400)]
+SHORT = [f"progress {i}" if i % 2 else f"kept {i}" for i in range(400)]
+SINCE = "2026-12-24T06:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("texts", "arguments", "tty"),
+    [
+        (SHORT, {}, False),
+        (BLANKS, {"lines": 100}, False),  # the blank lines' second request
+        (SHORT, {"since": SINCE}, False),
+        (SHORT, {"contains": "kept"}, False),
+        (SHORT, {"exclude": "progress"}, False),
+        (SHORT, {"exclude": "progress", "since": SINCE, "contains": "kept", "offset": 3}, False),
+        (SHORT, {"exclude": "progress", "offset": 1_000}, False),
+        (LONG, {"lines": 500, "offset": 1_000, "exclude": "nomatch"}, False),  # too large
+        (LONG, {"lines": 500, "offset": 1_000, "exclude": "nomatch"}, True),
+        ([*LONG[:-600], *[""] * 600], {"lines": 500, "exclude": "nomatch"}, False),
+        (SHORT, {"exclude": "progress"}, True),
+    ],
+)
+async def test_no_line_is_masked_on_the_event_loop_on_any_path(
+    texts: list[str], arguments: dict[str, Any], tty: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_loop: list[bool] = []
+    loop_thread = threading.get_ident()
+    real = dk._line
+
+    def watched(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        on_loop.append(threading.get_ident() == loop_thread)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", watched)
+    await run_log(texts, arguments, tty=tty)
+    assert on_loop
+    assert not any(on_loop)
+
+
+async def run_log(
+    texts: list[str], arguments: dict[str, Any], *, tty: bool
+) -> tuple[dk.Logs, Engine]:
+    engine = TtyEngine(texts) if tty else Engine(texts)
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(tty=tty), LOGS: engine},
+        {"container": "web", **arguments},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    return output, engine
+
+
+class TtyEngine(Engine):
+    """A container with a TTY: the lines with their times, and no frames."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        content = super().__call__(request).content
+        return httpx.Response(200, content=b"".join(part for _, part in dk.frames(content)))
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_the_read_as_without_exclude_is_what_a_call_without_it_reads(tty: bool) -> None:
+    """Lines too long to read far back, with and without a TTY: the same requests after the one
+    that was too large, the same lines, and reading on goes on."""
+    texts = list(LONG)
+    texts[-2] = "progress " + "x " * 5_000
+    output, engine = await run_log(texts, {"lines": 5, "exclude": "progress"}, tty=tty)
+    assert engine.tails == ["2000", "5"]
+    assert output.read_back_too_large
+    assert [t[:9] for t in shown(output)] == ["kept 1795", "kept 1796", "kept 1797", "kept 1799"]
+    assert (output.lines_excluded, output.lines_looked_at, output.next_offset) == (1, 5, 5)
+    older, _ = await run_log(texts, {"lines": 5, "offset": 5, "exclude": "progress"}, tty=tty)
+    assert [t[:9] for t in shown(older)] == [f"kept {n}" for n in range(1790, 1795)]
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_the_read_as_without_exclude_asks_again_for_blank_lines_too(tty: bool) -> None:
+    texts = [*LONG[:-20], *["" if i % 2 else f"line {i}" for i in range(20)]]
+    output, engine = await run_log(texts, {"lines": 10, "exclude": "nomatch"}, tty=tty)
+    _, plain = await run_log(texts, {"lines": 10}, tty=tty)
+    assert engine.tails == ["2000", *plain.tails]
+    assert len(plain.tails) == 2
+    assert len(output.lines) == 10
+
+
+@pytest.mark.parametrize("arguments", [{"exclude": "nomatch"}, {"since": SINCE}])
+async def test_a_cancelled_call_stops_masking_and_frees_its_thread(
+    arguments: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two calls that would mask for 20 s each are cancelled; a third, waiting for a thread, is
+    cancelled too, and a small call after them is not kept waiting."""
+    real = dk._line
+    started_on: list[bytes] = []
+
+    def slow(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        started_on.append(raw)
+        time.sleep(0.01)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", slow)
+    texts = [f"line {i}" for i in range(2_000)]
+    every = {"lines": 500, "offset": 1_400, **arguments}
+    began = time.perf_counter()
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(run_log_quietly, texts, every)
+        await anyio.sleep(0.3)
+        assert dk.POOL.statistics().borrowed_tokens == 2
+        assert dk.POOL.statistics().tasks_waiting == 1
+        group.cancel_scope.cancel()
+    assert time.perf_counter() - began < 3
+    done = len(started_on)
+    small, _ = await run_log(["one"], {}, tty=False)
+    assert shown(small) == ["one"]
+    assert time.perf_counter() - began < 4
+    assert len(started_on) == done + 1  # no thread went on masking
+
+
+async def run_log_quietly(texts: list[str], arguments: dict[str, Any]) -> None:
+    await run_log(texts, arguments, tty=False)

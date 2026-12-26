@@ -60,6 +60,7 @@ from mcparr.kinds.common import (
     choose_instance,
     flag,
     get_json,
+    masking,
     message,
     read_rows,
     redacted,
@@ -95,6 +96,7 @@ KIND: Final = "docker"
 NAME_PATTERN: Final = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"
 MAX_LOG_CONTAINERS: Final = 200
 MAX_LINES: Final = 500
+POOL: Final = anyio.CapacityLimiter(2)  # the threads that mask a log (#352)
 # What of one log line is read; a line is shown to 500 characters.
 MAX_LINE_BYTES: Final = 8 * 1024
 MAX_HEALTH_LOG: Final = 3
@@ -840,11 +842,18 @@ class Logs(ToolOutput):
         description="With contains, how many lines were searched: the lines read, blank ones "
         "not counted. Null without it"
     )
+    lines_looked_at: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With exclude, how many lines that are not blank this call looked at, from "
+        "the newest after `offset` back to the oldest one it needed: lines_excluded is counted "
+        "among these. Absent without exclude",
+    )
     lines_excluded: int | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With exclude, how many lines this call left out because they hold that "
-        "text, among those from the newest after `offset` back to the oldest one it looked at. "
+        description="With exclude, how many of the lines_looked_at this call left out because "
+        "they hold that text. "
         "After a page cut to fit, the next page reads the older of them again. Absent without "
         "exclude",
     )
@@ -982,8 +991,8 @@ class Logs(ToolOutput):
         if self.lines_excluded is not None:
             held = "line that holds" if self.lines_excluded == 1 else "lines that hold"
             notes.append(
-                f"{self.lines_excluded} {held} the `exclude` text left out, of {self.lines_read} "
-                "lines read"
+                f"{self.lines_excluded} {held} the `exclude` text left out, of the "
+                f"{self.lines_looked_at} lines looked at"
             )
         if not self.count_reached and (
             self.blank_lines_left_out or self.since or self.lines_excluded is not None
@@ -1124,9 +1133,11 @@ class _Partial:
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     """The last ``count`` lines of a log answer, oldest first, each masked (:func:`_line`)."""
-    return [
-        _line(stream, raw, first=first) for stream, raw, first in raw_lines(content, tty, count)
-    ]
+    lines: list[LogLine] = []
+    for stream, raw, first in raw_lines(content, tty, count):
+        check_cancelled()  # a cancelled call frees its thread at the next line
+        lines.append(_line(stream, raw, first=first))
+    return lines
 
 
 def raw_lines(content: bytes, tty: bool, count: int) -> list[tuple[Stream | None, bytes, bool]]:
@@ -1257,7 +1268,13 @@ async def _read_lines(
     if since is not None:
         query["since"] = since
     response = await client.send("logs", path={"name": name}, query=query)
-    return await anyio.to_thread.run_sync(_parsed, response.content, tty, tail, lazy)
+    return await masking(POOL, _parsed, response.content, tty, tail, lazy)
+
+
+def _kept(parsed: Sequence[LogLine]) -> int:
+    """How many lines are not blank. Runs in a worker thread: with ``exclude`` the lines are masked
+    as they are read."""
+    return sum(not _blank(line) for line in parsed)
 
 
 @dataclass
@@ -1380,7 +1397,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             )
         # Where the most was asked for, there is no second request, and no line need be read for it.
         if asked < TAIL_LIMIT and messages >= asked:
-            kept = sum(not _blank(line) for line in parsed)
+            kept = await masking(POOL, _kept, parsed)
             again = _wanted(len(parsed), kept, need)
             if kept < need and again > asked:
                 asked = again
@@ -1390,7 +1407,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
     finally:
         await client.aclose()
     unwanted = None if arguments.exclude is None else arguments.exclude.casefold()
-    window = await anyio.to_thread.run_sync(_window, parsed, arguments.offset, wanted, unwanted)
+    window = await masking(POOL, _window, parsed, arguments.offset, wanted, unwanted)
     shown_lines, ranks = window.lines, window.ranks
     read, looked, older_cut = len(shown_lines), window.looked, window.older_cut
     excluded, looked_back = window.excluded, window.looked_back
@@ -1429,6 +1446,7 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         lines_searched=read if searching else None,
+        lines_looked_at=looked if excluding else None,
         lines_excluded=excluded if excluding else None,
         read_back_too_large=too_large,
         older_lines_cut=older_cut,
