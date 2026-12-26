@@ -940,14 +940,12 @@ QUESTIONS: tuple[Question, ...] = (
         ),
         facts=(
             Fact(
-                "Jellyfin read 3 of 4 users and says so",
+                "Jellyfin lists no film as played by nobody, since one user cannot be read, and "
+                "says how many it left out",
                 lambda a: (
-                    (
-                        a.first("jellyfin_library")["users_read"],
-                        a.first("jellyfin_library")["users_total"],
-                    )
-                    == (3, 4)
-                    and "3 of 4 users" in a.text("jellyfin_library")
+                    a.first("jellyfin_library")["items"] == []
+                    and a.first("jellyfin_library")["left_out_unread"] == 2
+                    and "2 items left out" in a.text("jellyfin_library")
                 ),
             ),
             Fact(

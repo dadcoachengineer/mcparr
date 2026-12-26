@@ -154,6 +154,7 @@ class Selection:
     total: int
     size_bytes: float
     unclear: dict[str, int]
+    not_stated: dict[str, int]
     page: list[Row]
     next_offset: int | None
 
@@ -221,6 +222,14 @@ def select(rows: list[Row], arguments: LibraryInput, *, resolution: int | None =
         total=len(kept),
         size_bytes=sum(r.size or 0 for r in kept),
         unclear=unclear,
+        not_stated={
+            name: count
+            for name, count in (
+                ("size", sum(1 for r in kept if r.size is None)),
+                ("has_file", sum(1 for r in kept if r.has_file is None)),
+            )
+            if count
+        },
         page=page,
         next_offset=arguments.offset + len(page) if more and page else None,
     )
@@ -247,6 +256,13 @@ class LibraryPage(ToolOutput):
         description="How many entries could not answer a filter (no size, date or flag) and are "
         "left out of it, by the filter's name: they are not counted as matching or as not",
     )
+    not_stated: dict[str, int] | None = Field(
+        default=None,
+        exclude_if=lambda value: not value,
+        description="How many of the entries that match do not say their size or whether they "
+        "have a file (the app sent no statistics): they are in total, and the space leaves them "
+        "out",
+    )
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: reading on starts right after the last one kept."""
@@ -265,6 +281,12 @@ class LibraryPage(ToolOutput):
             said.append(
                 f"Some entries do not say what a filter asks about and are left out of it, "
                 f"neither matching nor not matching ({names})."
+            )
+        if self.not_stated:
+            names = ", ".join(f"{name}: {count}" for name, count in sorted(self.not_stated.items()))
+            said.append(
+                "Some matching entries do not say their size, or whether they have a file (the "
+                f"app sent no statistics): the space leaves them out ({names})."
             )
         return said
 

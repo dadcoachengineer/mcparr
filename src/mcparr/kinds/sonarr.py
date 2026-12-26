@@ -1246,6 +1246,7 @@ async def series_list(context: ToolContext, arguments: SeriesInput) -> SeriesLis
         truncated=chosen.next_offset is not None,
         next_offset=chosen.next_offset,
         unclear=chosen.unclear or None,
+        not_stated=chosen.not_stated or None,
         items=shown,
     )
 

@@ -1212,3 +1212,15 @@ async def test_a_page_past_the_total_of_the_server_is_an_error_not_a_larger_tota
             answers(**{"/library/recentlyAdded": answer}),
             {"limit": 5, "offset": 0},
         )
+
+
+async def test_a_page_past_the_end_has_the_right_total_and_is_not_cut() -> None:
+    answer = container(size=0, totalSize=5, offset=40, Metadata=[])
+    output, _ = await call(
+        PLEX,
+        "plex_recent",
+        answers(**{"/library/recentlyAdded": answer}),
+        {"limit": 5, "offset": 40},
+    )
+    assert isinstance(output, px.Recent)
+    assert (output.returned, output.total, output.truncated) == (0, 5, False)

@@ -15,7 +15,11 @@ heading to the next, as the notes of that version's GitHub Release.
   user is part way through, and count other copies of a title over the whole server.
 - `jellyfin_library` and `emby_library` keep the ids they read for a minute (never a mark), say
   when an item has no external id so that other copies are not known, and say whose view they give.
-- A page that reaches past the server's own total is refused for the Plex, Jellyfin and Emby lists.
+- The Plex, Jellyfin and Emby lists refuse a page only when it contradicts the server's own total
+  (more rows than the total). A page past the end has no rows, the list's own total (Emby says 0
+  there, so MCParr asks for the first row) and no word of more to read.
+- `jellyfin_library` and `emby_library` leave an item out of `nobody` or `somebody` when not every
+  user could be read for it, and count those. The arr lists count entries that sent no statistics.
 - The recent lists say that items added at the same moment have no fixed order.
 
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to

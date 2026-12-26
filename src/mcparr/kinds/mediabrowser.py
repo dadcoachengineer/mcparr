@@ -369,8 +369,35 @@ def _window(
                 f"{d.kind} instance {instance!r}: the page reaches item {reached}, past the "
                 f"server's own total of {reported}, so the start was not applied"
             )
-        return reported, reached < reported
+        return reported, rows > 0 and reached < reported
     return reached, rows >= limit
+
+
+async def _page(
+    d: Dialect,
+    client: ServiceClient,
+    rule: str,
+    query: Mapping[str, str | int],
+) -> object:
+    """One page of a list that reads on. A page past the end of the list has no rows, and Emby
+    then counts 0 for the whole list, not the list's own count: the count is read from the first
+    row of the list, so that no empty page claims a list of none."""
+    answer = await get_json(client, rule, query=query)
+    start = query.get(d.param("startIndex"), 0)
+    if (
+        isinstance(answer, dict)
+        and isinstance(start, int)
+        and start > 0
+        and not answer.get("Items")
+        and whole(answer.get("TotalRecordCount")) in (None, 0)
+    ):
+        first = await get_json(
+            client, rule, query={**query, d.param("startIndex"): 0, d.param("limit"): 1}
+        )
+        counted = whole(first.get("TotalRecordCount")) if isinstance(first, dict) else None
+        if counted is not None:
+            return {**answer, "TotalRecordCount": counted}
+    return answer
 
 
 def _id(d: Dialect, value: object) -> str | None:
@@ -680,7 +707,7 @@ async def recent(d: Dialect, context: ToolContext, arguments: RecentInput) -> Re
                     f"{d.kind}_libraries lists them"
                 )
             query[d.param("parentId")] = wanted
-        answer = await get_json(client, "recent", query=query)
+        answer = await _page(d, client, "recent", query)
     finally:
         await client.aclose()
     rows = _rows(answer, d.kind, instance)
@@ -1164,10 +1191,18 @@ class LibraryList(MediaOutput):
         description="The offset that reads on from the last item shown; null on the last page"
     )
     users_total: int | None = Field(description="Users the server lists, when `played` was asked")
-    users_read: int | None = Field(description="Users whose played items were read to the end")
+    users_read: int | None = Field(
+        description="The fewest users whose mark was read for any item shown; with no item shown, "
+        "the users whose played items were read to the end"
+    )
     list_seconds_ago: int | None = Field(
         description="How old the list of items is, in seconds, where MCParr kept it from an "
         "earlier call (for a minute): an item added since is not in it. Marks are always read now"
+    )
+    left_out_unread: int | None = Field(
+        description="`nobody` and `somebody`: items of the page left out because the mark of "
+        "not every user could be read for them, so they cannot be said to be played by nobody "
+        "(or by somebody); counted here"
     )
     left_out_part_way: int | None = Field(
         description="`nobody`: items of the page left out because a user is part way through "
@@ -1244,18 +1279,25 @@ class LibraryList(MediaOutput):
         if self.users_total is not None:
             if not self.users_total:
                 said.append("The list of users could not be read, so no mark was.")
-            elif self.users_read == self.users_total:
+            elif self.items and all(i.users_read == self.users_total for i in self.items):
                 said.append(
-                    f"Marks were read for all {self.users_total} users. A mark belongs to one "
-                    "item: another copy of a title in another folder has its own."
+                    f"For the items shown, marks were read for all {self.users_total} users. A "
+                    "mark belongs to one item: another copy of a title in another folder has "
+                    "its own."
                 )
-            else:
+            elif any(i.users_read != self.users_total for i in self.items):
                 said.append(
-                    f"Marks were read for {self.users_read} of {self.users_total} users: "
-                    "no item is said to be played by nobody, since an unread user may have "
-                    "played it. A user counts as unread for an item the server sends no mark "
-                    "or no saved position for."
+                    "For some items the marks of not every user could be read (`users_read` is "
+                    f"below {self.users_total}): such an item says `played_by_anyone` null, "
+                    "which is not played. A user counts as unread for an item the server sends "
+                    "no mark or no saved position for, or that the user may not see."
                 )
+        if self.left_out_unread:
+            said.append(
+                f"{self.left_out_unread} items left out: the mark of not every user could be "
+                f"read for them, so they cannot be said to be played by "
+                f"{'nobody' if self.played == 'nobody' else 'somebody'}."
+            )
         if self.played == "nobody":
             said.append(
                 "This is not the number of films that can be deleted: it counts items no user "
@@ -1710,10 +1752,11 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
             next_offset = arguments.offset + len(page_ids) if more and page_ids else None
             metas = await _details(d, client, instance, page_ids)
         else:
-            answer = await get_json(
+            answer = await _page(
+                d,
                 client,
                 "library_page",
-                query={
+                {
                     **query,
                     d.param("startIndex"): arguments.offset,
                     d.param("limit"): arguments.limit,
@@ -1764,6 +1807,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
     items: list[LibraryItem] = []
     places: list[int] = []
     part_way_left_out = 0
+    unread_left_out = 0
     for place, position in enumerate(page_ids, start=arguments.offset):
         meta = metas.get(position)
         if meta is None:
@@ -1780,6 +1824,9 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         if arguments.played is not None:
             played, read, part = marks.get(position, (0, 0, 0))
             verdict = _verdict(users, played, read)
+            if filtering and verdict is None:
+                unread_left_out += 1  # the name of the list says more than the item
+                continue
             if arguments.played == "nobody" and (verdict is True or part):
                 part_way_left_out += 1 if verdict is not True else 0
                 continue
@@ -1800,7 +1847,10 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         exact = False
         bound = "not_known"
     read_users = min(
-        [complete_users if filtering else len(users.ids), *(i.users_read or 0 for i in items)]
+        [
+            *(i.users_read or 0 for i in items),
+            *([] if items else [complete_users if filtering else len(users.ids)]),
+        ]
     )
     return LibraryList(
         instance=instance,
@@ -1816,6 +1866,7 @@ async def library_list(d: Dialect, context: ToolContext, arguments: LibraryInput
         next_offset=next_offset,
         users_total=users.total if arguments.played is not None else None,
         users_read=read_users if arguments.played is not None else None,
+        left_out_unread=unread_left_out if filtering else None,
         left_out_part_way=part_way_left_out if arguments.played == "nobody" else None,
         scanned=scan.read if scan is not None else None,
         list_seconds_ago=_age(scan),
@@ -1873,10 +1924,11 @@ async def collections(d: Dialect, context: ToolContext, arguments: OffsetInput) 
     instance = choose_instance(context, d.kind, arguments.instance)
     client = context.client(instance)
     try:
-        answer = await get_json(
+        answer = await _page(
+            d,
             client,
             "collections",
-            query={d.param("limit"): arguments.limit, d.param("startIndex"): arguments.offset},
+            {d.param("limit"): arguments.limit, d.param("startIndex"): arguments.offset},
         )
     finally:
         await client.aclose()
@@ -1938,10 +1990,11 @@ async def collection(
         if _kind_of(found[0].get("Type")) != "boxset":
             raise BadArguments(f"{d.kind} instance {instance!r}: that id is not a collection")
         promised = _positive_or_zero(found[0].get("ChildCount"))
-        answer = await get_json(
+        answer = await _page(
+            d,
             client,
             "collection_items",
-            query={
+            {
                 d.param("parentId"): wanted,
                 d.param("limit"): arguments.limit,
                 d.param("startIndex"): arguments.offset,

@@ -115,6 +115,8 @@ class Server:
             rows.sort(key=lambda m: m["Name"])
         total = len(rows)
         start = int(params.get("startindex", "0"))
+        if self.emby and start >= total > 0:
+            total = 0  # Emby counts 0 for a page past the end, not the list's own count
         rows = rows[start : start + int(params.get("limit", "100000"))]
         for m in rows:
             if "mediasources" not in params.get("fields", "").lower():
@@ -265,34 +267,38 @@ async def test_nobody_lists_the_items_no_user_has_played_and_counts_them(emby: b
     assert all(i.played_by_anyone is True for i in somebody.items)
 
 
-async def test_an_item_a_user_may_not_see_is_not_read_for_that_user_and_never_said_to_be_nobody(
-    emby: bool,
-) -> None:
+async def test_an_item_a_user_may_not_see_is_left_out_of_nobody_and_counted(emby: bool) -> None:
     """The user's own list and the read by id both leave the item out: that user is not read for
-    it, so it is listed as not known and never as played by nobody."""
+    it, so it is not said to be played by nobody, and it is not listed under that name."""
     server = library(emby)
     server.played = {USERS[1]: {mid(server, 2)}}
     server.hidden = {USERS[1]: {mid(server, 2)}}
     output = await run(server, played="nobody", sort="title")
-    row = {i.item_id: i for i in output.items}[mid(server, 2)]
-    assert (row.played_by_anyone, row.users_read) == (None, 2)
-    others = [i for i in output.items if i is not row]
-    assert others
-    assert all(i.played_by_anyone is False for i in others)
+    assert mid(server, 2) not in {i.item_id for i in output.items}
+    assert output.left_out_unread == 1
+    assert "1 items left out: the mark of not every user could be read" in " ".join(
+        output.own_notes()
+    )
+    assert output.items
+    assert all(i.played_by_anyone is False for i in output.items)
+    assert all(i.users_read == 3 for i in output.items)
+    assert "Marks were read for" not in " ".join(output.own_notes()).replace("For the items", "")
 
 
 async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: bool) -> None:
     server = library(emby)
     server.played = {USERS[0]: {mid(server, 6)}}
     server.refuse = {USERS[2]: 403}
-    output = await run(server, played="nobody", sort="title", limit=10)
-    assert titles(output)  # the items the other users did not play
-    assert all(i.played_by_anyone is None for i in output.items)
-    assert all(i.users_read == 2 for i in output.items)
-    assert (output.users_total, output.users_read) == (3, 2)
-    said = " ".join(output.own_notes())
-    assert "no item is said to be played by nobody" in said
-    assert "2 of 3 users" in said
+    nobody = await run(server, played="nobody", sort="title", limit=10)
+    assert nobody.items == []  # every item is unread for one user: none is called nobody's
+    assert nobody.left_out_unread == 5
+    shown = await run(server, played="show", sort="title", limit=10)
+    assert all(i.played_by_anyone in (None, True) for i in shown.items)
+    assert all(i.users_read == 2 for i in shown.items)
+    assert (shown.users_total, shown.users_read) == (3, 2)
+    said = " ".join(shown.own_notes())
+    assert "not every user could be read" in said
+    assert "`users_read` is below 3" in said
 
 
 async def test_users_read_counts_only_the_users_whose_list_was_read_to_its_end(emby: bool) -> None:
@@ -433,11 +439,13 @@ async def test_thirty_users_are_never_read_to_the_end_so_nobody_is_not_said(emby
     server = library(emby)
     server.users = [f"{n:032x}" for n in range(0xC00, 0xC00 + 30)]
     server.played = {server.users[27]: {mid(server, 1)}}  # a user beyond the 25 read
-    output = await run(server, played="nobody", sort="title", limit=10)
-    assert (output.users_total, output.users_read) == (30, 25)
-    assert "Film 001" in titles(output)  # it may have been played by the 28th: not known
-    assert all(i.played_by_anyone is None for i in output.items)
-    assert "25 of 30 users" in " ".join(output.own_notes())
+    nobody = await run(server, played="nobody", sort="title", limit=10)
+    assert nobody.items == []  # it may have been played by the 28th: none is said to be nobody's
+    assert nobody.left_out_unread == 6
+    shown = await run(server, played="show", sort="title", limit=10)
+    assert (shown.users_total, shown.users_read) == (30, 25)
+    assert all(i.played_by_anyone is None for i in shown.items)
+    assert "below 30" in " ".join(shown.own_notes())
 
 
 async def test_a_library_of_more_than_one_page_is_scanned_to_its_end(emby: bool) -> None:
@@ -698,8 +706,8 @@ async def test_a_hidden_library_and_a_copy_some_users_cannot_see(emby: bool) -> 
     assert by_title["Film 002"].played_by_anyone is None  # two users cannot see it: not known
     assert by_title["Film 003"].played_by_anyone is False
     nobody = await run(server, played="nobody", sort="title", limit=20)
-    assert "Film 002" in titles(nobody)  # listed, as not known
-    assert next(i for i in nobody.items if "Film 002" in i.title).played_by_anyone is None
+    assert "Film 002" not in titles(nobody)  # left out, and counted
+    assert nobody.left_out_unread == 1
 
 
 async def test_a_film_half_watched_by_one_user_and_watched_by_another(emby: bool) -> None:
@@ -801,3 +809,25 @@ async def test_five_calls_at_once_read_the_users_four_reads_at_a_time_in_all(emb
         for _ in range(5):
             group.start_soon(one)
     assert 2 <= most[0] <= mb.PLAYER_READS_AT_ONCE
+
+
+async def test_a_page_past_the_end_has_the_lists_own_total_and_nothing_after_it(emby: bool) -> None:
+    server = library(emby, count=9)
+    output = await run(server, offset=40)
+    assert (output.returned, output.total, output.exact_total) == (0, 9, True)
+    assert (output.truncated, output.next_offset) == (False, None)
+    recent, _ = await call(
+        server.kind, f"{server.tool.split('_')[0]}_recent", server.answers(), {"offset": 40}
+    )
+    assert isinstance(recent, mb.Recent)
+    assert (recent.returned, recent.total, recent.truncated, recent.next_offset) == (
+        0,
+        9,
+        False,
+        None,
+    )
+    collections, _ = await call(
+        server.kind, f"{server.tool.split('_')[0]}_collections", server.answers(), {"offset": 40}
+    )
+    assert isinstance(collections, mb.Collections)
+    assert collections.truncated is False

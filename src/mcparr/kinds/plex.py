@@ -207,7 +207,7 @@ def _total_of(
                 f"{KIND} instance {instance!r}: the page reaches item {reached}, past Plex's own "
                 f"total of {reported}, so the start was not applied"
             )
-        return reported, reached < reported
+        return reported, bool(metadata) and reached < reported
     return reached, len(metadata) >= arguments.limit
 
 

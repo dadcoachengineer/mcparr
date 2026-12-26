@@ -338,3 +338,23 @@ def test_what_points_to_the_plays_of_plex_is_named_and_the_case_of_no_app_is_sai
     assert "tautulli_history" in said
     assert "tracearr_history" in said
     assert "if none is, nothing here shows who played what" in said
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "path", "rows"),
+    [
+        (RADARR, "radarr_movies", "/api/v3/movie", [{"id": 1, "title": "No Stats"}]),
+        (SONARR, "sonarr_series", "/api/v3/series", [{"id": 1, "title": "No Stats"}]),
+        (LIDARR, "lidarr_artists", "/api/v1/artist", [{"id": 1, "artistName": "No Stats"}]),
+    ],
+)
+async def test_an_entry_with_no_statistics_is_counted_and_said(
+    kind: Any, name: str, path: str, rows: list[dict[str, Any]]
+) -> None:
+    plain = await listed(kind, name, path, rows)
+    assert plain.not_stated == {"has_file": 1, "size": 1}
+    assert "do not say their size, or whether they have a file" in " ".join(plain.own_notes())
+    filtered = await listed(kind, name, path, rows, has_file=True)
+    assert filtered.total == 0
+    assert filtered.unclear == {"has_file": 1}
+    assert "neither matching nor not matching (has_file: 1)" in " ".join(filtered.own_notes())
