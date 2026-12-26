@@ -21,7 +21,8 @@ log is counted apart (``already_hidden``): the app hid something before MCParr s
 found is the masker's: before a line is masked, the start of any text in it that reads like a
 marker (or like a numbered marker's first form) is changed to ``[REDACTE_D``, which hides nothing
 and says nothing, so the log cannot write a marker of its own, and no count is taken away from what
-the masker hid. The counts are a help, not a promise: a value in a form MCParr does not know is not counted.
+the masker hid. The counts are a help, not a promise: a value in a form MCParr does not know is
+not counted.
 
 The work ends by itself: lines are masked newest first, and it stops at its time or at its budget
 of bytes, saying how far it got. No thread is left working.
