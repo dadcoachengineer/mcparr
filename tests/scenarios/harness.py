@@ -263,9 +263,10 @@ class Stack:
     async def call(self, tool: str, **arguments: Any) -> Reply:
         # Lidarr's album list is kept a minute in the process: a made-up world is read afresh by
         # each call, and an answer must not hold the age of a list.
-        from mcparr.kinds import lidarr
+        from mcparr.kinds import lidarr, mediabrowser
 
         lidarr.forget_albums()
+        mediabrowser.forget_scans()
         with world_clock():
             return await self._call(tool, **arguments)
 

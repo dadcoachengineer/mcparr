@@ -465,8 +465,6 @@ class StackTimeline(ToolOutput):
         numbers and the names of its own instances, never a value from an app."""
         whole = self.whole()
         said: list[str] = []
-        if self.offset and not self.groups:
-            said.append(f"Nothing at offset {self.offset}: there are {whole.total} groups.")
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
         if not whole.groups and not skipped:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]

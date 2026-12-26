@@ -64,6 +64,32 @@ MCParr refuses a file that has one, so before going back, remove every `friendly
 friendly name in the Instances form, then save). The instance's name, its credential and its
 settings are not touched by it, so nothing else needs to change.
 
+Release 0.6.2 keeps several named bearer tokens (#464). The token of 0.6.1 stays where it was, in
+`credentials.json`, and is the token named `default`, so an upgrade cuts nobody off and writes
+nothing. The others, and each token's expiry, are in a new `tokens.json` that 0.6.1 never reads or
+writes, and when each was last used is in a new table of the database, which 0.6.1 ignores. After
+going back, `default` works as before and every other token is refused, since 0.6.1 does not know it.
+A `default` that was revoked stays revoked. A token with an expiry is not `default`: 0.6.1 cannot
+see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you upgrade again, and
+the other tokens are all still there. The activity table gains two columns, the token's id and its
+name at the call, with an index, keeping the schema version. 0.6.1 names the columns it uses, so it
+writes its rows with no token, and Activity shows none for them.
+
+How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
+a configuration that fails to reload cannot keep a revoked token alive. The server compares the
+size, modification time and inode of the two files at each request, and reads their contents every
+2 seconds, so a change made with `mcparr token` or by hand is in force at the next request. A file
+rewritten in place with the same size and modification time (so the same inode, too) differs in
+none of the three values, and is found by the 2 second read. A change made in this server's web
+interface is in force before the page is answered. A response already
+open ends at its next message, and the server sends a ping every 15 seconds (the MCP library's
+default), so a quiet connection ends within about 15 seconds (from the library's default, not
+timed). If `tokens.json` cannot be read later, every named token is refused, `default` goes on, and
+`stack_health` says so. If it is damaged at the start, the server and the web interface start with
+`default` alone, and `mcparr check` reports an error. This version takes one lock around every
+write of the credential file and `tokens.json`. 0.6.1 does not, so one process of each version
+writing at the same instant can still lose a change: run one version against a data directory.
+
 **After upgrading.** Recreate the container (with Compose, `docker compose up -d` after changing
 the tag), or restart the server where you installed it from PyPI, and restart or reconnect every MCP
 client that runs MCParr over stdio. A client starts its `mcparr --stdio` process once and keeps it,
@@ -282,7 +308,10 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr` | The server: one HTTP port for the web interface and, when switched on, MCP at `/mcp`. |
 | `mcparr --stdio` | MCP over standard input and output, for a client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
-| `mcparr token` | Creates the HTTP transport's bearer token. It's printed once and stored only as a hash. |
+| `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash. |
+| `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
+| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. |
+| `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |
 | `mcparr admin create` | Creates the web interface's administrator. It prompts for the password and never takes it as an argument. |
 
 ## MCP over HTTP

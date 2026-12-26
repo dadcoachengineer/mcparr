@@ -1,12 +1,26 @@
 // The interface's client for MCParr's /api/v1. Every path is relative to the page, so the
 // interface works under any URL base. The CSRF token lives in memory only.
 
+// A field of the instance form that a refusal is about: the field is ``name``, ``friendly_name``,
+// ``url``, ``credential`` or ``options``, and the key a credential part or an option, where the
+// server knows it (#558).
+export interface FieldProblem {
+  readonly field: string;
+  readonly key: string | null;
+  readonly message: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter: number | null;
   // The form field a refusal is about, and a value the server offers in its place (#463).
   readonly field: string | null;
   readonly suggestion: string | null;
+  // Every field the refusal is about, each with its sentence; empty for one that is about none.
+  readonly problems: FieldProblem[] = [];
+  // A word the server adds where the page must tell two refusals of one status apart: ``stale``
+  // for a list that changed since the page read it (#464).
+  readonly code: string | null;
 
   constructor(
     status: number,
@@ -14,8 +28,10 @@ export class ApiError extends Error {
     retryAfter: number | null,
     field: string | null = null,
     suggestion: string | null = null,
+    code: string | null = null,
   ) {
     super(message);
+    this.code = code;
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
@@ -146,13 +162,30 @@ async function request<T>(
     const body = (data ?? {}) as Record<string, unknown>;
     const named = (key: string): string | null =>
       typeof body[key] === "string" ? body[key] : null;
-    throw new ApiError(
+    const refusal = new ApiError(
       response.status,
       message,
       Number.isFinite(retry) && retry > 0 ? retry : null,
       named("field"),
       named("suggestion"),
+      named("code"),
     );
+    if (Array.isArray(body["problems"])) {
+      for (const item of body["problems"] as unknown[]) {
+        const found = (item ?? {}) as Record<string, unknown>;
+        if (
+          typeof found["field"] === "string" &&
+          typeof found["message"] === "string"
+        ) {
+          refusal.problems.push({
+            field: found["field"],
+            key: typeof found["key"] === "string" ? found["key"] : null,
+            message: found["message"],
+          });
+        }
+      }
+    }
+    throw refusal;
   }
   if (method !== "GET" && notice) {
     // Kept until an answer says ``applied: true``: a Test, a read or a move to another page does
@@ -294,7 +327,14 @@ export function states(refresh: boolean): Promise<States> {
 
 export interface HomeData {
   error?: string;
-  mcp?: { path: string; enabled: boolean; token_set: boolean; token_tag?: string | null };
+  mcp?: {
+    path: string;
+    enabled: boolean;
+    token_set: boolean;
+    token_tag?: string | null;
+    // Counts only, no name. Null, which is not zero, where the token file cannot be read (#464).
+    tokens?: { count: number; expiring: number; expired: number } | null;
+  };
   // The friendly names of the instances, by id (#468).
   labels?: Record<string, string>;
   activity: {
@@ -476,6 +516,36 @@ export interface ChoiceItem {
   stopped: boolean;
 }
 
+// What a check of one container's log found: counts, and nothing from the log (#480).
+export interface LogCheckResult {
+  lines_read: number;
+  lines_asked: number;
+  lines_checked: number;
+  lines_available: number;
+  // Why the check stopped before the oldest line: its time or its budget; null if it did not.
+  stopped: "time" | "size" | null;
+  tracker_links: number;
+  links_with_login: number;
+  emails: number;
+  addresses: number;
+  other_values: number;
+  // Places where the log itself already says [REDACTED]: not in the counts.
+  already_hidden: number;
+}
+
+export function checkLog(
+  name: string,
+  container: string,
+): Promise<LogCheckResult> {
+  return request<LogCheckResult>(
+    "POST",
+    `instances/${encodeURIComponent(name)}/log-check`,
+    {
+      container,
+    },
+  );
+}
+
 export interface Choices {
   names: string[] | null;
   items?: ChoiceItem[];
@@ -570,9 +640,13 @@ export interface ActivityEntry {
   // Why a failed call failed (#421): one word of MCParr's own, never an app's text; null for a
   // call that did not fail, and for a call recorded before it was kept.
   reason: string | null;
+  // The bearer token an HTTP call came with (#464): its id, and the name it had at the call. Null
+  // over stdio and for a call recorded before they were kept.
+  token: string | null;
+  token_name: string | null;
 }
 
-export type ActivityFilter = "tool" | "instance" | "outcome" | "reason";
+export type ActivityFilter = "tool" | "instance" | "outcome" | "reason" | "token";
 
 export interface ActivityPage {
   entries: ActivityEntry[];
@@ -580,6 +654,8 @@ export interface ActivityPage {
   values: Record<ActivityFilter, string[]>;
   // The friendly names of the instances there are now, by id (#468).
   labels?: Record<string, string>;
+  // What each token id is called now, or by its last name and "(revoked)" (#464).
+  token_labels?: Record<string, string>;
 }
 
 export function activity(
@@ -651,12 +727,67 @@ export function saveGeneralSettings(
   return request<GeneralSettings>("PUT", "settings/general", { revision, server });
 }
 
-// ``applied`` is false where the token is made and not yet in force: the old one still works.
-export function newBearerToken(): Promise<{ token: string; tag?: string; applied?: boolean }> {
-  return request<{ token: string; tag?: string; applied?: boolean }>(
-    "POST",
-    "settings/token",
-    {},
+// --- settings, access: the bearer tokens (#464). A change names the revision of the list it was
+// drawn from: a list that changed meanwhile is a 409 with the code ``stale`` and nothing is
+// written; a name in use is a 409 with no code.
+
+export type TokenExpiry = "never" | "30d" | "90d" | "1y" | string;
+
+export interface TokenInfo {
+  id: string;
+  name: string;
+  // Null for the token made before tokens had names, whose time is not known.
+  made: number | null;
+  expires: number | null;
+  last_used: number | null;
+  // False where the use could not be read: a null ``last_used`` is then not "never used".
+  last_used_known?: boolean;
+  state: "active" | "expiring" | "expired";
+  // From Activity. Null is not known, not none.
+  last_client: string | null;
+  last_address: string | null;
+  open_sessions: number | null;
+}
+
+export interface TokenList {
+  revision: string;
+  max: number;
+  tokens: TokenInfo[];
+  // False where the change is written and not yet in force in this process.
+  applied?: boolean;
+}
+
+// The answer to making a token: the value is in this answer only. The list is left out
+// (``list_unavailable``) where it could not be read after the write; the token is made all the same.
+export interface MadeToken extends Partial<TokenList> {
+  token: string;
+  name: string;
+  list_unavailable?: boolean;
+}
+
+export function tokenList(): Promise<TokenList> {
+  return request<TokenList>("GET", "settings/tokens");
+}
+
+// The token comes back once, in this answer only.
+export function makeToken(name: string, expires: TokenExpiry, revision: string): Promise<MadeToken> {
+  return request<MadeToken>("POST", "settings/tokens", { name, expires, revision }, false);
+}
+
+export function renameToken(name: string, to: string, revision: string): Promise<TokenList> {
+  return request<TokenList>(
+    "PUT",
+    `settings/tokens/${encodeURIComponent(name)}`,
+    { name: to, revision },
+    false,
+  );
+}
+
+export function revokeToken(name: string, revision: string): Promise<TokenList> {
+  return request<TokenList>(
+    "DELETE",
+    `settings/tokens/${encodeURIComponent(name)}`,
+    { revision },
     false,
   );
 }

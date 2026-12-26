@@ -25,6 +25,7 @@ from typing import Annotated, Any, Final, Self
 from pydantic import Field, model_validator
 
 from mcparr import download_code
+from mcparr.kinds import library as lib
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -734,6 +735,108 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
     )
 
 
+# --- radarr_movies --------------------------------------------------------------------------------
+
+
+class MoviesInput(lib.LibraryInput):
+    narrows = (*lib.LibraryInput.narrows, "resolution")
+    resolution: int | None = Field(
+        default=None,
+        ge=144,
+        le=4320,
+        description="Only movies whose file has this resolution in Radarr's quality, such as 2160 "
+        "for 4K, 1080 or 720. It is the quality Radarr gave the file (from its name and what was "
+        "grabbed), not a measure of the picture; a movie with no file is never matched",
+    )
+
+
+class MovieRow(ToolItem):
+    id: int | None
+    title: str | None
+    year: int | None
+    monitored: bool | None
+    has_file: bool | None
+    size_on_disk_bytes: float | None
+    quality: str | None = Field(description="The quality of its file, as Radarr names it")
+    resolution: int | None = Field(description="The quality's resolution: 2160, 1080, 720...")
+    added: str | None = Field(description="When Radarr got the movie (UTC)")
+    tmdb_id: int | None
+
+
+class Movies(lib.LibraryPage):
+    items: list[MovieRow]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {lib.header_text(self, 'movies')}"]
+        for m in self.items:
+            gib = f"{m.size_on_disk_bytes / lib.GIB:.1f} GiB" if m.size_on_disk_bytes else "no file"
+            lines.append(
+                f"{m.id}: {m.title} ({m.year}), {m.quality or 'no quality'}, {gib}, "
+                f"added {(m.added or '?')[:10]}"
+            )
+        lines.extend(self.own_notes())
+        return "\n".join(lines)
+
+
+def _movie_row(entry: Mapping[str, Any]) -> lib.Row:
+    nested = entry.get("movieFile")
+    stored: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
+    known = stored.get("quality")
+    deep = known.get("quality") if isinstance(known, dict) else None
+    resolution = whole(deep.get("resolution")) if isinstance(deep, dict) else None
+    return lib.Row(
+        title=lib.sort_title(entry, "sortTitle", "title"),
+        size=number(entry.get("sizeOnDisk")),
+        added=when(entry.get("added")),
+        has_file=flag(entry.get("hasFile")),
+        resolution=resolution if resolution is not None and resolution > 0 else None,
+        entry=(
+            entry.get("id"),
+            entry.get("title"),
+            entry.get("year"),
+            entry.get("monitored"),
+            entry.get("tmdbId"),
+            deep.get("name") if isinstance(deep, dict) else None,
+        ),
+    )
+
+
+def _movie_page_row(row: lib.Row) -> MovieRow:
+    movie_id, title, year, monitored, tmdb_id, named = row.entry
+    return MovieRow(
+        id=whole(movie_id),
+        title=text(KIND, "movie.title", title),
+        year=whole(year),
+        monitored=flag(monitored),
+        has_file=row.has_file,
+        size_on_disk_bytes=row.size,
+        quality=word(named, max_length=60),
+        resolution=row.resolution,
+        added=row.added,
+        tmdb_id=whole(tmdb_id),
+    )
+
+
+async def movies(context: ToolContext, arguments: MoviesInput) -> Movies:
+    instance = choose_instance(context, KIND, arguments.instance)
+    rows = await lib.read_library(context, instance, _movie_row, ("id", "title"))
+    chosen = lib.select(rows, arguments, resolution=arguments.resolution)
+    shown = [_movie_page_row(r) for r in chosen.page]
+    return Movies(
+        instance=instance,
+        library_total=chosen.library_total,
+        total=chosen.total,
+        matching_size_bytes=chosen.size_bytes,
+        offset=arguments.offset,
+        returned=len(shown),
+        truncated=chosen.next_offset is not None,
+        next_offset=chosen.next_offset,
+        unclear=chosen.unclear or None,
+        not_stated=chosen.not_stated or None,
+        items=shown,
+    )
+
+
 UNLISTED: Final = (
     "A root folder is on none of the disks Radarr lists, so its size is not known here; "
     "another arr's storage tool may have it."
@@ -845,6 +948,24 @@ TOOLS: Final = (
         output_model=Calendar,
         run=calendar,
         requests=("calendar",),
+    ),
+    ToolSpec(
+        name="radarr_movies",
+        title="Radarr movies",
+        description=(
+            "Radarr's whole movie library as a list, filtered and sorted, with the totals of "
+            "the whole filter: how many movies match and how much space they take. Ask it for "
+            "what is in 4K (`resolution`=2160), what takes the most space (`sort`=size), what "
+            "was added in a period (`added_since`, `added_before`), or movies with no file "
+            "(`has_file`=false). Each row: Radarr's id, title, year, quality and resolution of "
+            "its file, size on disk, when Radarr got it. Read from Radarr's own library, never "
+            "a search. " + lib.NOT_PLAYED
+        ),
+        service=KIND,
+        input_model=MoviesInput,
+        output_model=Movies,
+        run=movies,
+        requests=("library",),
     ),
     ToolSpec(
         name="radarr_item",

@@ -38,7 +38,7 @@ import math
 import re
 import struct
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -81,6 +81,7 @@ from mcparr.tools.registry import (
     BadArguments,
     NotFound,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -818,6 +819,19 @@ class Logs(ToolOutput):
         "were cut: the answer does not reach back to the time asked for, or does not search it"
     )
 
+    lines_held: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set when `offset` is past the newest lines read and none is left to show: "
+        "how many lines, not blank, were read (with `since`, those since that time), all of "
+        "them skipped",
+    )
+    blank_lines_read: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="With `lines_held`, how many blank lines were read besides, not counted",
+    )
+
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -850,6 +864,23 @@ class Logs(ToolOutput):
         if self.next_offset is None:
             return False
         return self.older_lines_cut == 0 or self.lines_searched is not None
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        if self.lines_held is None:
+            return None
+        held = self.lines_held
+        since = " since that time" if self.since is not None else ""
+        blank = f", not counting {self.blank_lines_read} blank" if self.blank_lines_read else ""
+        if self.older_lines_unread:
+            # Docker gave every line it was asked for: older ones may exist, unread.
+            return (
+                f"The {held} lines read{since}{blank} are all newer than offset={self.offset}: "
+                "older ones may exist."
+            )
+        return (
+            f"No line is that far back: the log has {held} lines{since}{blank}, "
+            f"and offset={self.offset} skips them all."
+        )
 
     def unsure_words(self) -> str:
         if self.lines_searched is not None:
@@ -965,13 +996,20 @@ def _whole_words(decoded: str, next_byte: bytes) -> str:
     return decoded[:end]
 
 
-def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
+def _line(
+    stream: Stream | None,
+    raw: bytes,
+    *,
+    first: bool = False,
+    prepare: Callable[[str], str] | None = None,
+) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
     of each stream may go on from a line split before it, and a line cut at ``MAX_LINE_BYTES``
     ends where it was cut: the part of a held value at that edge is masked too, and with values
     held a word the cut is in is not shown, which a form the masker does not read (a Base64
     run, half a character) could still be. A first line that is also cut has both edges, which the
-    masker takes one at a time: with values held, it is not shown."""
+    masker takes one at a time: with values held, it is not shown. ``prepare``, given by the log
+    check, is the last step on the text before the masker gets it."""
     cut = len(raw) > MAX_LINE_BYTES
     held = cut and bool(held_values())
     decoded = _decoded(raw)
@@ -980,6 +1018,8 @@ def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
     shown = rest if moment is not None else decoded
+    if prepare is not None:
+        shown = prepare(shown)
     if held and first:
         return LogLine(time=moment, stream=stream, text=redacted(KIND, "log.line", shown))
     edge: Edge | None = "start" if first else "end" if cut else None
@@ -1012,7 +1052,16 @@ class _Partial:
 
 
 def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
-    """The last ``count`` lines of a log answer, oldest first.
+    """The last ``count`` lines of a log answer, oldest first, each masked (:func:`_line`)."""
+    return [
+        _line(stream, raw, first=first) for stream, raw, first in raw_lines(content, tty, count)
+    ]
+
+
+def raw_lines(content: bytes, tty: bool, count: int) -> list[tuple[Stream | None, bytes, bool]]:
+    """The last ``count`` lines of a log answer as they were written, oldest first: the stream
+    (None with a TTY), the line's bytes with its time, and whether it is the first of its stream.
+    Nothing is masked here, and the work is bounded by the size of ``content``.
 
     Docker splits a line longer than its 16 KiB buffer (moby daemon/logger/copier.go) into partial
     messages, and writes each on its own, with the line's time and no ``\n``
@@ -1022,7 +1071,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
     read of it."""
     if tty:
         raws, firsts = _pieces(content, count)
-        return [_line(None, raw, first=f) for raw, f in zip(raws, firsts, strict=True)]
+        return [(None, raw, f) for raw, f in zip(raws, firsts, strict=True)]
     kept: deque[tuple[Stream, bytes | _Partial, bool]] = deque(maxlen=count)
     split: dict[Stream, _Partial] = {}
     seen: set[Stream] = set()
@@ -1046,7 +1095,7 @@ def parse_logs(content: bytes, tty: bool, count: int) -> list[LogLine]:
             lines[-1] = split[stream]
         kept.extend((stream, line, f) for line, f in zip(lines, flags, strict=True))
     return [
-        _line(stream, b"".join(line.parts) if isinstance(line, _Partial) else line, first=f)
+        (stream, b"".join(line.parts) if isinstance(line, _Partial) else line, f)
         for stream, line, f in kept
     ]
 
@@ -1199,6 +1248,10 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         lines_wanted=wanted,
         next_offset=arguments.offset + read if more else None,
         places=ranks if searching else None,
+        lines_held=skipped if read == 0 and arguments.offset > 0 else None,
+        blank_lines_read=sum(_blank(line) for line in parsed)
+        if read == 0 and arguments.offset > 0
+        else 0,
         blank_lines_left_out=blanks,
         lines_read=len(parsed),
         count_reached=read >= wanted,

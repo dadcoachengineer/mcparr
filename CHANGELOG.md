@@ -5,6 +5,27 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- An instance form that is refused marks each wrong field where it is, with its sentence under it,
+  and puts the focus on the first. A Docker instance has a "Check a log" box: it reads the last 500
+  lines of a container and shows only counts of what MCParr would hide, never a line or a value.
+- A page asked for past the end of a list now says so, and `docker_logs` says how many lines the
+  log has.
+- The lists of recently added items and of collections, and the items of a collection, in Plex,
+  Jellyfin and Emby take `offset` and can be read to their end.
+- New tools list a whole library with filters, a sort and the totals of the whole filter:
+  `radarr_movies`, `sonarr_series`, `lidarr_artists`, `jellyfin_library` and `emby_library`. They
+  answer what is in 4K, what takes the most space and what was added lately.
+- `jellyfin_library` and `emby_library` can say whether any user has played each item, and list
+  the items nobody has played. They say "nobody" only when every user was read, leave out a film a
+  user is part way through, and count other copies of a title over the whole server.
+- `jellyfin_library` and `emby_library` keep the ids they read for a minute (never a mark), say
+  when an item has no external id so that other copies are not known, and say whose view they give.
+- The Plex, Jellyfin and Emby lists refuse a page only when it contradicts the server's own total
+  (more rows than the total). A page past the end has no rows, the list's own total (Emby says 0
+  there, so MCParr asks for the first row) and no word of more to read.
+- `jellyfin_library` and `emby_library` leave an item out of `nobody` or `somebody` when not every
+  user could be read for it, and count those. The arr lists count entries that sent no statistics.
+- The recent lists say that items added at the same moment have no fixed order.
 - Lists and histories, `tautulli_history` among them, can be read to the end however long they
   are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`
@@ -15,6 +36,28 @@ heading to the next, as the notes of that version's GitHub Release.
   created. A group says why it "may have begun before": the same seen in the hour before, older
   entries not read, or Docker's restart count (`began_before_because`); a failure from more than
   an hour before the window no longer marks it.
+
+The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
+when each was last used. An expired token gets a clear answer. The tokens are read apart from
+`config.yaml`: a revoke is in force at the next request (changes from the command line, which the
+server also reads every 2 seconds), before the answer in the web interface, and for an open response
+at its next message, so within about 15 seconds when quiet. A damaged `tokens.json` leaves `default`
+alone in force and the server running. A named token is hidden by its `mcp_` prefix in text, also
+right after a percent escape, and a file name such as `mcp_settings_backup_2024_final.json` is
+left alone. A stop no longer waits for a locked database to record a last use.
+
+`mcparr token make NAME`, `list`, `revoke NAME` and `rename OLD NEW` manage them. Plain
+`mcparr token` still prints one new token and replaces only the one named `default`. The web
+interface gets matching routes that refuse a stale page. The old route that replaced the one
+token is gone, so a page left open across the upgrade cannot replace `default` unwarned.
+
+Activity records which token a call came with and can filter by it. A renamed token keeps its
+history under the new name, and a revoked one shows as `name (revoked)`. The log export adds
+`token`, the name at the call.
+
+The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
+password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
+
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary

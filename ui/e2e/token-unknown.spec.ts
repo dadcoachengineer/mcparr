@@ -50,7 +50,7 @@ test("a page that is still loading says nothing of the token", async ({ page }) 
   await expect(MAKE(page)).toHaveCount(0);
   release();
   await expect(page.locator(".token-row")).toContainText("A token is set.");
-  await expect(MAKE(page)).toHaveText("Make a new token");
+  await expect(MAKE(page)).toHaveText("Make a token");
 });
 
 test("a request that failed says nothing of config.yaml or of the token, and offers none", async ({
@@ -82,7 +82,7 @@ test("a repaired config.yaml is read again without Refresh, on the status poll",
   await page.clock.runFor(31_000);
   await expect(page.locator(".token-row")).toContainText("A token is set.");
   await expect(page.getByText(SENTENCE)).toHaveCount(0);
-  await expect(MAKE(page)).toHaveText("Make a new token");
+  await expect(MAKE(page)).toHaveText("Make a token");
   // Whole, it asks no more on the poll: only what is missing is asked for.
   const whole = asked;
   expect(whole).toBeGreaterThan(before);
@@ -105,81 +105,18 @@ test("the first steps do not count an unknown token as open or done", async ({ p
   await expect(step).not.toContainText("needs one");
 });
 
-test("a token set by another session before the press is warned of, and nothing is sent", async ({
+test("an unreadable token file says the count is not known, and offers no token", async ({
   page,
 }) => {
-  let tokenSet = false;
-  await home(page, () => WHOLE(tokenSet));
-  let made = 0;
-  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
-    made += 1;
-    await route.fulfill({ json: { token: "t".repeat(40), tag: "bbbbbbbb", applied: true } });
-  });
+  await home(page, () => ({
+    ...WHOLE(true),
+    mcp: { path: "/mcp", enabled: true, token_set: true, tokens: null },
+  }));
   await logIn(page);
-  await MAKE(page).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("note")).toHaveCount(0);
-  tokenSet = true;
-  await dialog.getByRole("button", { name: "Make the token" }).click();
-  await expect(dialog.getByRole("note")).toContainText("A token is set already.");
-  await expect(dialog.getByRole("button", { name: "Replace the token" })).toBeVisible();
-  expect(made).toBe(0);
-  // The focus is on the warning itself, not on the button: a second Enter right away sends nothing.
-  await expect(dialog.getByRole("note")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(150);
-  expect(made).toBe(0);
-  await expect(dialog.getByRole("button", { name: "Replace the token" })).toHaveAccessibleDescription(
-    /A token is set already\./,
-  );
-  // Tab from there reaches the button (after Cancel), and a press on it then sends.
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("button", { name: "Replace the token" })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
-  expect(made).toBe(1);
-});
-
-test("a state that cannot be read at the press is warned of as a token that may be set", async ({
-  page,
-}) => {
-  let fail = false;
-  await page.route(/\/api\/v1\/home$/, (route) =>
-    fail ? route.fulfill({ status: 500, json: { error: "boom" } }) : route.fulfill({ json: WHOLE(false) }),
-  );
-  let made = 0;
-  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
-    made += 1;
-    await route.fulfill({ json: { token: "t".repeat(40), applied: true } });
-  });
-  await logIn(page);
-  await MAKE(page).click();
-  const dialog = page.getByRole("dialog");
-  fail = true;
-  await dialog.getByRole("button", { name: "Make the token" }).click();
-  await expect(dialog.getByRole("note")).toContainText("A token may be set already.");
-  expect(made).toBe(0);
-  await dialog.getByRole("button", { name: "Replace the token" }).click();
-  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
-  expect(made).toBe(1);
-});
-
-test("a token already set warns at the opening, and a press then sends at once", async ({ page }) => {
-  await home(page, () => WHOLE(true));
-  let made = 0;
-  await page.route(/\/api\/v1\/settings\/token$/, async (route) => {
-    made += 1;
-    await route.fulfill({ json: { token: "t".repeat(40), applied: true } });
-  });
-  await logIn(page);
-  await MAKE(page).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("note")).toContainText("A token is set already.");
-  await dialog.getByRole("button", { name: "Replace the token" }).click();
-  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
-  expect(made).toBe(1);
+  await expect(page.getByText("MCParr can't count the tokens until its token file can be read.")).toBeVisible();
+  await expect(NO_TOKEN(page)).toHaveCount(0);
+  await expect(page.getByText(/^\d+ tokens?\./)).toHaveCount(0);
+  await expect(MAKE(page)).toHaveCount(0);
 });
 
 test("General does not say no token while the answer has no word on it", async ({ page }) => {
@@ -265,9 +202,6 @@ test("only the answer to the newest request counts on Home", async ({ page }) =>
     }
     await route.fulfill({ json: WHOLE(tokenSet) });
   });
-  await page.route(/\/api\/v1\/settings\/token$/, (route) =>
-    route.fulfill({ json: { token: "t".repeat(40), tag: "aaaaaaaa", applied: true } }),
-  );
   await logIn(page);
   // The page has the first request in flight. A Refresh is a newer request, answered at once.
   tokenSet = true;

@@ -19,7 +19,7 @@ import { ClientPicker } from "../components/ClientPicker";
 import { CopyButton } from "../components/CopyButton";
 import { Instructions, TokenDialog } from "../components/Token";
 import { formatTime, useStates } from "../hooks";
-import { TOKEN_UNKNOWN, tokenState } from "../token";
+import { TOKEN_UNKNOWN, TOKENS_UNKNOWN, tokenCountLine, tokenState } from "../token";
 
 // Home (#460): is it working, what may the assistant see, and how do I connect it. Everything but
 // the apps' states comes from MCParr's own data, so the page is there at once and the states fill
@@ -879,6 +879,9 @@ function Connect({
   // The address the browser uses, so it works under a URL base and from another machine.
   const address = new URL("mcp", document.baseURI).href;
   const token = tokenState(data?.mcp?.token_set);
+  // Counts only. Undefined while loading or from an older server, null where the token file
+  // cannot be read: neither is "none".
+  const tokens = data?.mcp?.tokens;
   // The sentence is for the one case it is true in: the server answered that config.yaml cannot
   // be used. While loading, or after a failed request (the error line above says that), nothing.
   const unreadable = data !== null && data.mcp === undefined;
@@ -904,12 +907,25 @@ function Connect({
             {TOKEN_UNKNOWN}
           </p>
         ) : null
+      ) : tokens === null ? (
+        <p className="hint" role="status">
+          {TOKENS_UNKNOWN}
+        </p>
       ) : (
         <div className="token-row">
-          <p>{token === "set" ? "A token is set." : "No token is set."}</p>
+          <p>
+            {tokens === undefined
+              ? token === "set"
+                ? "A token is set."
+                : "No token is set."
+              : tokens.count === 0
+                ? "No token is set."
+                : tokenCountLine(tokens.count, tokens.expiring, tokens.expired)}{" "}
+            <a href="#/settings/access">Manage tokens</a>
+          </p>
           <button type="button" onClick={() => setMaking(true)}>
             <KeyRound size={16} aria-hidden />
-            {token === "set" ? "Make a new token" : "Make a token"}
+            Make a token
           </button>
         </div>
       )}
@@ -917,7 +933,6 @@ function Connect({
       {data?.instructions !== undefined && <Instructions text={data.instructions} />}
       {making && (
         <TokenDialog
-          tokenState={token}
           address={address}
           instructions={data?.instructions}
           onMade={onMade}

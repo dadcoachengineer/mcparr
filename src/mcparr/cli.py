@@ -45,10 +45,7 @@ from mcparr.applog import configure_logging, mask_early_records, set_level
 from mcparr.config import CONFIG_FILE, Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
-    new_mcp_token,
-    open_credential_file,
     prune_retired,
-    save_credential_file,
 )
 from mcparr.db import Database, DatabaseError
 from mcparr.health import Health, Severity
@@ -74,6 +71,10 @@ from mcparr.stop import (
     StopGuard,
     watch_uvicorn,
 )
+from mcparr.token_cli import ACTIONS as TOKEN_ACTIONS
+from mcparr.token_cli import run as token_run
+from mcparr.token_watch import REPAIR_HINT, TokenWatch
+from mcparr.tokens import EXPIRES_HELP, TOKENS_FILE, WARN_SECONDS, TokenError, load_tokens
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
@@ -81,6 +82,11 @@ from mcparr.web.states import StateBoard
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
+HTTP_EXPIRING_KEY: Final = "http:token-expiring"
+HTTP_EXPIRED_KEY: Final = "http:token-expired"
+HTTP_FILES_KEY: Final = "http:token-files"
+TOKEN_HEALTH_SECONDS: Final = 600.0
+WARN_DAYS: Final = WARN_SECONDS // 86_400
 ADMIN_HEALTH_KEY: Final = "admin"
 PRUNE_INTERVAL_SECONDS: Final = 3600.0
 INSTALL_CHECK_SECONDS: Final = 600.0
@@ -201,10 +207,15 @@ def _parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         choices=["check", "token", "admin"],
-        help="check: validate and exit; token: create the HTTP transport's bearer token; "
-        "admin create: create the web interface's administrator",
+        help="check: validate and exit; token: make a new bearer token for the HTTP transport "
+        "named default (token make NAME, token list, token revoke NAME and token rename OLD NEW "
+        "work on the named ones); admin create: create the web interface's administrator",
     )
-    parser.add_argument("action", nargs="?", choices=["create"], help=argparse.SUPPRESS)
+    parser.add_argument("action", nargs="?", help=argparse.SUPPRESS)
+    parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--expires", default="never", help=f"a token's expiry (token make): {EXPIRES_HELP}"
+    )
     parser.add_argument(
         "--username", default="admin", help="the administrator's name (admin create)"
     )
@@ -223,7 +234,9 @@ def _load(
     first_start: bool = False,
 ) -> Runtime:
     """Load the runtime. Only a process's first load may create the credential file, and only in a
-    new data directory; every reload passes ``first_start=False``."""
+    new data directory; every reload passes ``first_start=False``. The bearer tokens are not part
+    of it: a fault in ``config.yaml`` must not keep a revoked token alive
+    (:mod:`mcparr.token_watch`)."""
     schemas = {name: kind.schema for name, kind in kinds.items()}
     create = first_start and is_new_data_dir(data_dir)
     return load_runtime(
@@ -385,18 +398,69 @@ async def serve_stdio(
         group.cancel_scope.cancel()
 
 
-def transport_health(runtime: Runtime, health: Health) -> None:
-    """Raise a health message when the HTTP transport is on but has no token to accept."""
+def transport_health(
+    runtime: Runtime, health: Health, watch: TokenWatch, now: float | None = None
+) -> None:
+    """Raise health messages about the HTTP transport's bearer tokens when it is on: that none can
+    be used, that the token file cannot be used, and how many expire soon or have expired.
+    ``stack_health`` hands these to the assistant, so they carry counts only, never a name (R7)."""
     server = runtime.config.server
-    if server.http_transport.enabled and runtime.credentials.mcp_token_sha256 is None:
+    when = time.time() if now is None else now
+    tokens = watch.current
+    if not server.http_transport.enabled:
+        for key in (HTTP_HEALTH_KEY, HTTP_EXPIRING_KEY, HTTP_EXPIRED_KEY, HTTP_FILES_KEY):
+            health.clear(key)
+        return
+    if watch.problem is not None:
+        # The text names a file and the way out, never a value or a name of a token (R7).
+        health.set(HTTP_FILES_KEY, Severity.ERROR, watch.problem)
+    else:
+        health.clear(HTTP_FILES_KEY)
+    if tokens.usable(when) == 0:
+        reason = (
+            "has no bearer token"
+            if not tokens.tokens
+            else "has no bearer token that has not expired"
+        )
         health.set(
             HTTP_HEALTH_KEY,
             Severity.ERROR,
-            "the HTTP transport is on but has no bearer token, so it refuses every client: "
+            f"the HTTP transport is on but {reason}, so it refuses every client: "
             "run `mcparr token`",
         )
     else:
         health.clear(HTTP_HEALTH_KEY)
+    expiring, expired = tokens.expiring(when), tokens.expired_count(when)
+    if expiring:
+        word = "bearer token expires" if expiring == 1 else "bearer tokens expire"
+        health.set(
+            HTTP_EXPIRING_KEY, Severity.WARNING, f"{expiring} {word} within {WARN_DAYS} days"
+        )
+    else:
+        health.clear(HTTP_EXPIRING_KEY)
+    if expired and tokens.usable(when) > 0:
+        word = "bearer token has" if expired == 1 else "bearer tokens have"
+        health.set(HTTP_EXPIRED_KEY, Severity.WARNING, f"{expired} {word} expired")
+    else:
+        health.clear(HTTP_EXPIRED_KEY)
+
+
+def keep_token_health_true(
+    watch: TokenWatch, runtime: Callable[[], Runtime], health: Health
+) -> None:
+    """Say the token messages again whenever the tokens or the fault in their files change, at
+    once and not at the next hourly pass: a revoke that leaves no usable token is told as it
+    happens."""
+    watch.on_change = lambda: transport_health(runtime(), health, watch)
+
+
+async def _token_health_forever(
+    health: Health, runtime: Callable[[], Runtime], watch: TokenWatch
+) -> None:
+    """Keep the token messages true as time passes: an expiry comes with no change of any file."""
+    while True:
+        await anyio.sleep(TOKEN_HEALTH_SECONDS)
+        transport_health(runtime(), health, watch)
 
 
 def prune_old_credentials(data_dir: Path, days: int) -> None:
@@ -408,7 +472,21 @@ def prune_old_credentials(data_dir: Path, days: int) -> None:
         _log.exception("old credential values not pruned")
 
 
-async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Runtime]) -> None:
+def prune_token_use(db: Database, watch: TokenWatch) -> int:
+    """Forget the last use of tokens no longer on the list. Not while the token file cannot be
+    used: the list is then ``default`` alone, and the last use of every named token would go."""
+    if watch.problem is not None:
+        return 0
+    return db.prune_token_use([t.id for t in watch.current.tokens])
+
+
+async def _prune_forever(
+    db: Database,
+    data_dir: Path,
+    runtime: Callable[[], Runtime],
+    watch: TokenWatch | None = None,
+) -> None:
+    watch = watch if watch is not None else TokenWatch(data_dir)
     while True:
         server = runtime().config.server
         try:
@@ -421,6 +499,7 @@ async def _prune_forever(db: Database, data_dir: Path, runtime: Callable[[], Run
             )
             await anyio.to_thread.run_sync(auth.prune_sessions, db)
             await anyio.to_thread.run_sync(drop_unconfigured_memory, db, runtime().config)
+            await anyio.to_thread.run_sync(prune_token_use, db, watch)
         except (DatabaseError, sqlite3.Error):
             _log.exception("database not pruned")
         prune_old_credentials(data_dir, server.changed_credentials_held_days)
@@ -497,6 +576,7 @@ def web_state(
         tools=tool_names(kinds),
         env=env,
         choices=service.choices_context,
+        log_check=service.check_log,
         states=StateBoard(
             lambda: service.runtime.config.instances,
             kinds,
@@ -545,8 +625,13 @@ async def serve_http(
         service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
         state = web_state(service, db, data_dir, health, kinds, env)
         web = build_api(state)
-        app = HttpApp(service.server, lambda: service.runtime, web)
-        transport_health(runtime, health)
+        watch = TokenWatch(data_dir)
+        state.tokens = watch
+        app = HttpApp(
+            service.server, lambda: service.runtime, web, db, tokens=lambda: watch.current
+        )
+        transport_health(runtime, health, watch)
+        keep_token_health_true(watch, lambda: service.runtime, health)
         has_admin = admin_setup(db, data_dir, health)
 
         reloader = process_reloader(
@@ -555,7 +640,7 @@ async def serve_http(
             kinds,
             env,
             health,
-            also=lambda new: transport_health(new, health),
+            also=lambda new: transport_health(new, health, watch),
             audit=logged_reload(changes),
         )
         # A save on the Tools and Masking page applies when it returns, through this reloader
@@ -617,8 +702,10 @@ async def serve_http(
         async with anyio.create_task_group() as group:
             group.start_soon(reloader.run)
             group.start_soon(end_calls_in_time)
-            group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime)
+            group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime, watch)
             group.start_soon(_check_install_forever, health)
+            group.start_soon(_token_health_forever, health, lambda: service.runtime, watch)
+            group.start_soon(watch.run)
             group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
             if not has_admin:
                 group.start_soon(_wait_for_admin, db, data_dir, health)
@@ -665,6 +752,16 @@ def create_admin_command(
     return 0
 
 
+def _token_use_is_right(args: argparse.Namespace) -> bool:
+    """Whether ``token`` has an action it knows and the names that action takes."""
+    if args.action is None:
+        return bool(not args.names and args.expires == "never")
+    wanted = TOKEN_ACTIONS.get(args.action)
+    if wanted is None or len(args.names) != wanted:
+        return False
+    return bool(args.action == "make" or args.expires == "never")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -673,9 +770,20 @@ def main(
     prompt: Callable[[str], str] = getpass.getpass,
 ) -> int:
     args = _parser().parse_args(argv)
-    if (args.command == "admin") != (args.action == "create"):
+    if args.command == "admin" and (args.action != "create" or args.names):
         _parser().print_usage(sys.stderr)
         sys.stderr.write("mcparr: use `mcparr admin create`\n")
+        return EXIT_CONFIG
+    if args.command == "token" and not _token_use_is_right(args):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write(
+            "mcparr: use `mcparr token`, `token make NAME`, `token list`, `token revoke NAME` "
+            "or `token rename OLD NEW`; a name that begins with a dash follows `--`\n"
+        )
+        return EXIT_CONFIG
+    if args.command not in ("admin", "token") and (args.action or args.names):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write(f"mcparr: {args.command} takes no argument\n")
         return EXIT_CONFIG
     environment = dict(os.environ) if env is None else env
     data_dir: Path = args.data_dir or default_data_dir(environment)
@@ -687,19 +795,28 @@ def main(
         _prepare(data_dir)
         if args.command == "check":
             runtime = _load(data_dir, kinds, environment, first_start=True)
+            try:
+                load_tokens(data_dir, runtime.credentials.mcp_token_sha256)
+            except TokenError as error:
+                # The server starts with `default` alone, so the web interface can repair it;
+                # `check` says it is an error all the same.
+                sys.stderr.write(
+                    f"mcparr: error: {TOKENS_FILE} cannot be used: {error}. {REPAIR_HINT}\n"
+                )
+                return EXIT_CONFIG
             instances = len(runtime.config.instances)
             sys.stdout.write(f"configuration is valid: {instances} instances\n")
             return 0
         if args.command == "token":
-            credentials = open_credential_file(data_dir, create=is_new_data_dir(data_dir))
-            token, updated = new_mcp_token(credentials)
-            save_credential_file(data_dir, updated)
-            sys.stdout.write(f"{token}\n")
-            sys.stderr.write(
-                "mcparr: this is the HTTP transport's new bearer token. It is shown once and "
-                "stored only as a hash; any earlier token no longer works.\n"
+            return token_run(
+                data_dir,
+                args.action,
+                args.names,
+                args.expires,
+                out=sys.stdout,
+                err=sys.stderr,
+                tty=sys.stdout.isatty(),
             )
-            return 0
         if args.command == "admin":
             return create_admin_command(data_dir, kinds, environment, args.username, prompt)
         if args.stdio:

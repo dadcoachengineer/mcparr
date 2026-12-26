@@ -21,9 +21,11 @@ test("every call that changes something goes through the one function that reads
     (m) => [m[1], m[2]] as const,
   );
   expect(calls.length).toBeGreaterThanOrEqual(15);
-  // The ones that do not tell the shell say so by a ``false`` at the end: the token's, whose
-  // dialog says it itself, and nothing else.
+  // The ones that do not tell the shell say so by a ``false`` at the end: the three of the tokens
+  // (#464), whose dialogs say it themselves, and nothing else.
   const quiet = [...SOURCE.matchAll(/request(?:<[^(]*?>)?\(\s*"(?:POST|PUT|DELETE|PATCH)",\s*([^;]*?),\s*false,?\s*\)/gs)].map((m) => m[1]);
-  expect(quiet).toHaveLength(1);
-  expect(quiet[0]).toContain("settings/token");
+  expect(quiet).toHaveLength(3);
+  for (const path of quiet) {
+    expect(path).toContain("settings/tokens");
+  }
 });

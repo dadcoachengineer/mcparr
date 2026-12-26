@@ -39,18 +39,32 @@ async def status_with(lab: Lab, token: str) -> int:
     return answer.status_code
 
 
-async def test_a_new_token_works_and_the_old_one_is_refused_at_once_in_20_rounds(
+async def test_a_made_token_works_and_a_revoked_one_is_refused_at_once_in_20_rounds(
     lab: Lab,
     web: httpx.AsyncClient,
 ) -> None:
-    old = lab.token
-    assert await status_with(lab, old) == 200
+    # The request that makes or revokes a token returns when the change is in force (#530, #464).
+    old: tuple[str, str] | None = None
+    assert await status_with(lab, lab.token) == 200
     for n in range(20):
-        made = await web.post("/api/v1/settings/token", json={})
+        revision = (await web.get("/api/v1/settings/tokens")).json()["revision"]
+        made = await web.post(
+            "/api/v1/settings/tokens", json={"name": f"round-{n}", "revision": revision}
+        )
         assert made.status_code == 200, made.text
         assert made.json()["applied"] is True
-        new = made.json()["token"]
-        # Both directions, with no wait: the new token is let in, the replaced one is not.
-        assert await status_with(lab, new) == 200, n
-        assert await status_with(lab, old) == 401, n
+        new = (made.json()["name"], made.json()["token"])
+        # Both directions, with no wait: the new token is let in, and the default is not touched.
+        assert await status_with(lab, new[1]) == 200, n
+        assert await status_with(lab, lab.token) == 200, n
+        if old is not None:
+            revoked = await web.request(
+                "DELETE",
+                f"/api/v1/settings/tokens/{old[0]}",
+                json={"revision": made.json()["revision"]},
+            )
+            assert revoked.status_code == 200, revoked.text
+            assert revoked.json()["applied"] is True
+            assert await status_with(lab, old[1]) == 401, n
+            assert await status_with(lab, new[1]) == 200, n
         old = new
