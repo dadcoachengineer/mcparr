@@ -61,6 +61,7 @@ from mcparr.kinds.common import (
     as_list,
     check_cancelled,
     choose_instance,
+    fold,
     get_json,
     library_item_key,
     masking,
@@ -280,7 +281,8 @@ class RequestsInput(OffsetInput):
         min_length=1,
         max_length=_SEARCH_MAX,
         json_schema_extra={FREE_TEXT: True},
-        description="Only requests whose title holds this text, in any case. The titles are "
+        description="Only requests whose title holds this text, in any case, with or without "
+        "accents. The titles are "
         "Sonarr's and Radarr's, as shown here: a request neither library holds has none and "
         f"cannot match. MCParr reads up to {SCAN_REQUESTS} requests from `offset` (the newest, "
         "with none); the answer says how many, and `next_offset` reads on",
@@ -320,7 +322,8 @@ class RequestsInput(OffsetInput):
         if value is None:
             return None
         found = value.strip()
-        if not found or any(ord(c) < 32 or ord(c) == 127 for c in found):
+        # A text of accents alone folds to nothing, and nothing is in every title.
+        if not fold(found).strip() or any(ord(c) < 32 or ord(c) == 127 for c in found):
             raise ValueError("search: give some text of a title, without control characters")
         return found
 
@@ -447,6 +450,7 @@ class Requests(Paged):
     person_scanned: bool = Field(default=False, exclude=True)
     text_asked: bool = Field(default=False, exclude=True)
     time_up: bool = Field(default=False, exclude=True)
+    shrank: bool = Field(default=False, exclude=True)
 
     def past_end_note(self, arguments: ToolInput) -> str | None:
         """What an empty page is, by Seerr's own count: past the end from that count on. Below it,
@@ -462,6 +466,11 @@ class Requests(Paged):
             return f"No request is at offset={start} or after: Seerr lists {self.total}."
         if self.searched is None:
             return f"Seerr gave no request from offset={start} on, though it counts {self.total}."
+        if self.searched == 0:
+            return (
+                f"Seerr gave no request from offset={start} on, though it counts {self.total}: "
+                "those were not searched."
+            )
         return None
 
     def unsure_words(self) -> str:
@@ -475,6 +484,11 @@ class Requests(Paged):
         said = [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
         if any(r.person_from for r in self.requests):
             said.append(LINKED)
+        if self.shrank:
+            said.append(
+                "Requests were removed while MCParr read, so one may have been passed over: ask "
+                "again."
+            )
         if self.text_asked:
             said.extend(self._title_notes())
         if self.person_asked is not None and not self.returned:
@@ -504,7 +518,11 @@ class Requests(Paged):
 
     def _title_notes(self) -> list[str]:
         """What a title search could not match, so that no match is not read as no request."""
-        said: list[str] = []
+        # Said of every title search, so that it tells nothing of this answer.
+        said = [
+            "Titles are compared as this answer shows them: text that MCParr does not show "
+            "cannot match."
+        ]
         if self.untitled:
             said.append(
                 f"{self.untitled} of the requests read have no title in the Sonarr and Radarr "
@@ -540,6 +558,8 @@ class Requests(Paged):
             read = what if self.offset else f"the newest {self.searched}"
             of = f"{self.total}" if self.offset else f"{self.total} requests"
             return f" (searched {read} of {of}, {older} not searched)"
+        if self.shrank:
+            return f" (searched {what}; the list changed while it was read)"
         cut = ", and more matches than the limit shows" if self.truncated else ""
         if self.offset:
             return f" (searched {what}, the end{cut})"
@@ -684,6 +704,9 @@ class _Scan:
     matches: list[tuple[int, Request]]
     untitled: int
     time_up: bool
+    # Seerr's count fell between two reads: requests were removed, and one may have moved into
+    # the pages already read.
+    shrank: bool
 
 
 def _matching(
@@ -711,7 +734,7 @@ def _matching(
             matches.append((at, request))
         elif request.title is None:
             untitled += 1
-        elif wanted in searchable(request.title):
+        elif wanted in fold(searchable(request.title)):
             matches.append((at, request))
     return matches, untitled
 
@@ -731,6 +754,8 @@ async def _scan(
     results: list[dict[str, Any]] = []
     stop = time.monotonic() + SCAN_SECONDS
     time_up = False
+    counted: int | None = None
+    shrank = False
     while True:
         rows, reported = await _read_requests(
             context,
@@ -738,6 +763,9 @@ async def _scan(
             {**query, "take": SCAN_TAKE, "skip": arguments.offset + len(results)},
         )
         rows = rows[:SCAN_TAKE]
+        if counted is not None and reported is not None and reported < counted:
+            shrank = True
+        counted = reported if reported is not None else counted
         # After the read, so that an answer that is not Seerr's is said to be that.
         if wanted is not None and not any(context.instances(kind) for kind, _, _ in _LIBRARIES):
             raise BadArguments(
@@ -762,12 +790,12 @@ async def _scan(
         if time.monotonic() > stop:
             time_up = True
             break
-    return _Scan(results, reported, matches, untitled, time_up)
+    return _Scan(results, reported, matches, untitled, time_up, shrank)
 
 
 async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     instance = choose_instance(context, KIND, arguments.instance)
-    wanted = None if arguments.search is None else arguments.search.casefold()
+    wanted = None if arguments.search is None else fold(arguments.search)
     linked = _linked(context, instance)
     query: dict[str, str | int] = {}
     if arguments.filter is not None:
@@ -785,7 +813,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     searching = wanted is not None or arguments.tmdb_id is not None or picked is not None
     libraries = _Libraries(context)
     untitled = None
-    time_up = False
+    time_up = shrank = False
     if wanted is None and picked is None:
         take = SEARCH_TAKE if searching else arguments.limit
         read_results, reported = await _read_requests(
@@ -802,6 +830,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     else:
         scan = await _scan(context, instance, arguments, query, libraries, wanted, linked, picked)
         read_results, reported, time_up = scan.results, scan.reported, scan.time_up
+        shrank = scan.shrank
         matched = len(scan.matches)
         untitled = scan.untitled
         found = [r for _, r in scan.matches[: arguments.limit]]
@@ -837,12 +866,15 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
         past_end = not read_results
         total = reported if reported is not None and (reported >= read_to or past_end) else None
         unread = not past_end and (total is None or total > read_to)
+        # Nothing given from an offset below Seerr's count: those were not searched, and there is
+        # no further offset to name.
+        missing = past_end and reported is not None and reported > arguments.offset
         cut = len(found) < matched
         output = Requests(
             instance=instance,
             total=total,
             returned=len(found),
-            truncated=unread or cut,
+            truncated=unread or cut or missing or shrank,
             requests=found,
             searched=len(read_results),
             untitled=untitled,
@@ -855,6 +887,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             person_scanned=picked is not None,
             text_asked=wanted is not None,
             time_up=time_up,
+            shrank=shrank,
         )
     return output
 
