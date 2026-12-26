@@ -56,6 +56,7 @@ from mcparr.db import ACTIVITY_FILTERS, Database, DatabaseError
 from mcparr.forwarded import Network, client_address
 from mcparr.health import Health
 from mcparr.kinds.base import ServiceKind
+from mcparr.kinds.docker_check import LogCheck
 from mcparr.logexport.exporter import default_hostname, send_probe
 from mcparr.logexport.transport import EXPORT_ERRORS
 from mcparr.logins import LoginLocks
@@ -66,7 +67,7 @@ from mcparr.safety.markers import Table
 from mcparr.safety.masker import mask_for_log
 from mcparr.safety.redact import holding_also, without_held
 from mcparr.token_watch import TokenWatch
-from mcparr.tools.registry import ToolContext, ToolError
+from mcparr.tools.registry import BadArguments, NotFound, ToolContext, ToolError
 from mcparr.web import apps as apps_page
 from mcparr.web import auth, media_containers
 from mcparr.web import home as home_page
@@ -182,6 +183,9 @@ class WebState:
     # The MCP service's context for the tool that lists an option's names (#503), by tool. None
     # where this process has no MCP service.
     choices: Callable[[str], ToolContext] | None = field(default=None, repr=False)
+    # The MCP service's log check (#480): an instance and a container in, counts out. None where
+    # this process has no MCP service.
+    log_check: Callable[[str, str], Awaitable[LogCheck]] | None = field(default=None, repr=False)
 
 
 APPLY_SECONDS: Final = 8.0
@@ -215,6 +219,7 @@ NOT_SAVES: Final = frozenset(
         ("POST", "/settings/logging/test"),
         ("POST", "/lookup"),
         ("POST", "/instances/test"),
+        ("POST", "/instances/{name}/log-check"),
         # A token change is in force in this process before its answer (TokenWatch.refresh), so
         # these wait for nothing from the reloader of the configuration (#464).
         ("POST", "/settings/tokens"),
@@ -631,6 +636,10 @@ def _instance_error(error: inst.InstanceError) -> Response:
     if error.field is not None:
         body["field"] = error.field
         body["suggestion"] = error.suggestion
+    if error.problems:
+        body["problems"] = [
+            {"field": p.field, "key": p.key, "message": p.message} for p in error.problems
+        ]
     return JSONResponse(body, status_code=error.status)
 
 
@@ -1440,6 +1449,68 @@ async def _instance_choices(request: Request, state: WebState) -> Response:
     return JSONResponse({"names": [str(i["name"]) for i in items], "items": items})
 
 
+async def _check_log(request: Request, state: WebState) -> Response:
+    """Count what MCParr would hide in the recent log of one container of a Docker instance (#480).
+    The answer is integers and one flag: no line, value, container name or address, and the
+    application log gets one line without the container. Only the interface reaches it: no tool
+    does (R7). It sends the two requests ``docker_logs`` may, to the saved, confirmed address, and
+    takes a Test slot, so it cannot be used to hammer an app."""
+    body = await _json_object(request, frozenset({"container"}))
+    container = body["container"]
+    if not isinstance(container, str) or not 0 < len(container) <= 128:
+        raise _Refused(400, "container must be a container's name")
+    name = request.path_params["name"]
+    try:
+        ws = _workspace(state)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    instance = next((i for i in ws.config.instances if i.name == name), None)
+    if instance is None or instance.kind != "docker":
+        return _error(404, "not found")
+    if state.log_check is None:
+        return JSONResponse({"error": "not available", "reason": reasons.INTERNAL}, status_code=503)
+    _take_test_slot(request, state)
+    try:
+        found = await state.log_check(name, container)
+    except TimeoutError:
+        _log.info("a log check on instance %s timed out", name)
+        return JSONResponse(
+            {"error": "Docker did not answer in time", "reason": reasons.TIMED_OUT},
+            status_code=504,
+        )
+    except NotFound:
+        return JSONResponse(
+            {"error": "Docker has no container of that name", "reason": reasons.NOT_FOUND},
+            status_code=404,
+        )
+    except BadArguments as error:
+        return JSONResponse({"error": str(error), "reason": reasons.BAD_ARGUMENTS}, status_code=400)
+    except (ToolError, ServiceError) as error:
+        _log.info("a log check on instance %s failed: %s", name, type(error).__name__)
+        return JSONResponse(
+            {"error": without_held(mask_for_log(str(error))), "reason": reasons.of(error)},
+            status_code=502,
+        )
+    finally:
+        state.test_slots.release()
+    _log.info("a log check ran on instance %s", name)
+    return JSONResponse(
+        {
+            "lines_read": found.lines_read,
+            "lines_asked": found.lines_asked,
+            "lines_checked": found.lines_checked,
+            "lines_available": found.lines_available,
+            "stopped": found.stopped,
+            "tracker_links": found.counts.tracker_links,
+            "links_with_login": found.counts.links_with_login,
+            "emails": found.counts.emails,
+            "addresses": found.counts.addresses,
+            "other_values": found.counts.other_values,
+            "already_hidden": found.already_hidden,
+        }
+    )
+
+
 async def _test_instance(request: Request, state: WebState) -> Response:
     body = await _json_object(
         request, frozenset({"instance"}), frozenset({"original", "retry_login"})
@@ -1562,6 +1633,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/instances/{name}", _replace_instance, ["PUT"]),
             route("/instances/{name}/confirm", _confirm_instance, ["POST"]),
             route("/instances/{name}/choices/{option}", _instance_choices, ["GET"]),
+            route("/instances/{name}/log-check", _check_log, ["POST"]),
             route("/instances/{name}", _delete_instance, ["DELETE"]),
             Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
             Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),

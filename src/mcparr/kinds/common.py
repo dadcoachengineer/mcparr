@@ -643,19 +643,23 @@ def unfenced(fenced: str | None) -> str:
     return _FENCE_OPEN.sub("", fenced, count=1).removesuffix(FENCE_CLOSE)
 
 
-def searchable(fenced: str | None) -> str:
-    """A kind's fenced text as an assistant reads it, for a search by text the caller gives: the
-    masked text, escapes undone, the cut notice and a marker's number left out, in one letter
-    case. Never raw text, so a text that matches only what is hidden matches nothing."""
+def as_read(fenced: str | None) -> str:
+    """A kind's fenced text as an assistant reads it: the masked text, escapes undone, the cut
+    notice and a marker's number left out. Never raw text."""
     shown = (
         unfenced(fenced).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
     ).removesuffix(TRUNCATION_MARKER)
     # A sentinel is what a numbered marker is written as until the call's last step (see
-    # :mod:`mcparr.safety.markers`): searched as the marker the call has without numbers.
-    shown = SENTINEL.sub(
+    # :mod:`mcparr.safety.markers`): read as the marker the call has without numbers.
+    return SENTINEL.sub(
         lambda m: REDACTED if m.group(2) == "^" else f"[REDACTED-{m.group(1)}]", shown
     )
-    return shown.casefold()
+
+
+def searchable(fenced: str | None) -> str:
+    """:func:`as_read` in one letter case, for a search by text the caller gives. A text that
+    matches only what is hidden matches nothing."""
+    return as_read(fenced).casefold()
 
 
 # A fence's opening markup, as fence() writes it.
