@@ -27,6 +27,7 @@ import dataclasses
 import hashlib
 import hmac
 import json
+import logging
 import math
 import re
 import secrets
@@ -36,7 +37,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from mcparr.credentials import (
     CredentialError,
@@ -45,7 +46,11 @@ from mcparr.credentials import (
     replace_private_file,
     save_credential_file,
 )
+from mcparr.db import Database, DatabaseError
 from mcparr.files import FileTooLargeError, read_regular
+
+_log = logging.getLogger(__name__)
+DATABASE_FILE: Final = "mcparr.db"
 
 TOKENS_FILE: Final = "tokens.json"
 DEFAULT_NAME: Final = "default"
@@ -495,9 +500,36 @@ def revoke_token(
         _write_entries(data_dir, [e for e in entries if e.name != name])
 
 
+class Renamed(NamedTuple):
+    """A token's new name, by its id, and when it got it."""
+
+    token_id: str
+    name: str
+    at: float
+
+
+def keep_renamed_name(data_dir: Path, renamed: Renamed) -> None:
+    """Keep the new name of a renamed token where Activity can find it after a revoke (#607),
+    for a token renamed and revoked with no call between. Called after the tokens' lock is let
+    go, since a locked database makes it wait; and off the event loop in the server. Only where a
+    database exists: with none there is no call to label. A database that cannot be written never
+    fails the rename, nor the revoke after it: Activity then shows the name of the token's last
+    call."""
+    path = data_dir / DATABASE_FILE
+    if not path.exists():
+        return
+    try:
+        Database(path).note_token_names({renamed.token_id: renamed.name}, renamed.at)
+    except (DatabaseError, OSError):
+        _log.warning("a renamed bearer token's name was not kept for Activity")
+
+
 def rename_token(
     data_dir: Path, ref: str, new: str, *, expected: str | None = None, by_id: bool = False
-) -> None:
+) -> Renamed:
+    """Give a token a new name; returns it for :func:`keep_renamed_name`, which the caller runs
+    once this has returned and the lock is gone. The time is taken here, under the lock, so that of
+    two renames whose names are kept late the last one wins."""
     check_name(new)
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
@@ -513,6 +545,7 @@ def rename_token(
         _write_entries(
             data_dir, [dataclasses.replace(e, name=new) if e.name == old else e for e in entries]
         )
+        return Renamed(next(e.id for e in entries if e.name == old), new, time.time())
 
 
 def replace_default(data_dir: Path, *, now: float | None = None) -> str:

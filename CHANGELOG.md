@@ -53,7 +53,8 @@ token is gone, so a page left open across the upgrade cannot replace `default` u
 
 Activity records which token a call came with and can filter by it. A renamed token keeps its
 history under the new name, and a revoked one shows as `name (revoked)`. The log export adds
-`token`, the name at the call.
+`token`, the name at the call. A token renamed and then revoked with no call between still
+shows under its last name (#607).
 
 The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
 password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
