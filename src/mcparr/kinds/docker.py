@@ -81,6 +81,7 @@ from mcparr.tools.registry import (
     BadArguments,
     NotFound,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -818,6 +819,19 @@ class Logs(ToolOutput):
         "were cut: the answer does not reach back to the time asked for, or does not search it"
     )
 
+    lines_held: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set when `offset` is past the newest lines read and none is left to show: "
+        "how many lines, not blank, were read (with `since`, those since that time), all of "
+        "them skipped",
+    )
+    blank_lines_read: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="With `lines_held`, how many blank lines were read besides, not counted",
+    )
+
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -850,6 +864,23 @@ class Logs(ToolOutput):
         if self.next_offset is None:
             return False
         return self.older_lines_cut == 0 or self.lines_searched is not None
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        if self.lines_held is None:
+            return None
+        held = self.lines_held
+        since = " since that time" if self.since is not None else ""
+        blank = f", not counting {self.blank_lines_read} blank" if self.blank_lines_read else ""
+        if self.older_lines_unread:
+            # Docker gave every line it was asked for: older ones may exist, unread.
+            return (
+                f"The {held} lines read{since}{blank} are all newer than offset={self.offset}: "
+                "older ones may exist."
+            )
+        return (
+            f"No line is that far back: the log has {held} lines{since}{blank}, "
+            f"and offset={self.offset} skips them all."
+        )
 
     def unsure_words(self) -> str:
         if self.lines_searched is not None:
@@ -1199,6 +1230,10 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         lines_wanted=wanted,
         next_offset=arguments.offset + read if more else None,
         places=ranks if searching else None,
+        lines_held=skipped if read == 0 and arguments.offset > 0 else None,
+        blank_lines_read=sum(_blank(line) for line in parsed)
+        if read == 0 and arguments.offset > 0
+        else 0,
         blank_lines_left_out=blanks,
         lines_read=len(parsed),
         count_reached=read >= wanted,
