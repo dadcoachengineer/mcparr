@@ -177,6 +177,10 @@ export class FakeInstances {
       this.refuse = null;
       return [refusal.status, refusal.body, {}];
     }
+    // The check of a form the page cannot send as it is (#619): nothing is written.
+    if (call.path === "instances/check") {
+      return [200, {}, {}];
+    }
     if (call.method === "GET" && call.path === "kinds") {
       return [200, { kinds: [this.kind, ...this.moreKinds] }, {}];
     }
@@ -255,8 +259,9 @@ export class FakeInstances {
     return this.revision;
   }
 
+  // What would change something or send something to an app: not the check of a form.
   writes(): Call[] {
-    return this.calls.filter((call) => call.method !== "GET");
+    return this.calls.filter((call) => call.method !== "GET" && call.path !== "instances/check");
   }
 }
 

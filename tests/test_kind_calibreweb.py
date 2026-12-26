@@ -940,3 +940,12 @@ async def test_the_cut_notice_of_a_long_title_is_not_something_to_search_for() -
         )
         assert isinstance(output, cw.Books)
         assert output.total == total, words
+
+
+async def test_words_that_match_no_book_do_not_read_as_an_empty_library() -> None:
+    output, _ = await call(
+        CALIBREWEB, "calibreweb_find", answers(**{SEARCH: feed()}), {"words": "zzqx"}
+    )
+    assert output.text().splitlines()[0] == (
+        "calibreweb main: no book's title or authors match the words"
+    )

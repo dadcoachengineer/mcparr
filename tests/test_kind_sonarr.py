@@ -1137,3 +1137,8 @@ async def test_folders_without_an_answer_are_never_cut_by_the_limit_of_64() -> N
     assert output.text().splitlines()[0].index("root folder 500: not") < 30
     assert "and 61 more root folders, with more free space" in output.text().splitlines()[0]
     assert "and 7 more root folders not shown" in output.text().splitlines()[0]
+
+
+async def test_a_title_that_matches_no_series_does_not_read_as_an_empty_library() -> None:
+    output, _ = await call(SONARR, "sonarr_item", {"/api/v3/series": [SERIES]}, {"title": "zzqx"})
+    assert output.text() == "sonarr main: no series matches the title"

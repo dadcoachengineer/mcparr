@@ -733,3 +733,8 @@ async def test_since_past_the_end_is_not_truncated() -> None:
     )
     data = later.model_dump()
     assert (data["total"], data["items"], data["truncated"]) == (None, [], False)
+
+
+async def test_a_title_that_matches_no_movie_does_not_read_as_an_empty_library() -> None:
+    output, _ = await call(RADARR, "radarr_item", {"/api/v3/movie": [MOVIE]}, {"title": "zzqx"})
+    assert output.text() == "radarr main: no movie matches the title"

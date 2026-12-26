@@ -59,6 +59,8 @@ from mcparr.config import (
     part_is_secret,
     part_label,
     part_order,
+    reference_error,
+    same_friendly,
     suggest_name,
 )
 from mcparr.credentials import (
@@ -643,17 +645,32 @@ def _text(value: object, what: str, *, limit: int = MAX_VALUE_LENGTH) -> str:
     return value
 
 
+# A credential part's name as a schema writes one: only such a name is repeated.
+_PART_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
 def _enter_a_value(part: str) -> InstanceError:
     """A stored credential part with no value, marked at its field. The part's name is repeated
     only if it is a plain name, as a schema's are: never a piece of what was typed."""
     words = part.replace("_", " ")
-    plain_name = re.fullmatch(r"[a-z][a-z0-9_]{0,31}", part) is not None
+    plain_name = _PART_NAME.fullmatch(part) is not None
     sentence = f"Enter a value for {words}." if plain_name else "Enter a value."
     return InstanceError(
         400,
         sentence,
         field="credential",
         problems=(Problem("credential", part if plain_name else None, sentence),),
+    )
+
+
+def _enter_values(parts: list[str]) -> InstanceError:
+    """:func:`_enter_a_value` for each of ``parts``, as one refusal."""
+    errors = [_enter_a_value(part) for part in parts]
+    return InstanceError(
+        400,
+        errors[0].message,
+        field="credential",
+        problems=tuple(error.problems[0] for error in errors),
     )
 
 
@@ -692,6 +709,8 @@ def parse_draft(data: object) -> Draft:
         entry["friendly_name"] = cleaned
     url = data.get("url")
     if url is not None and url != "":
+        if isinstance(url, str) and len(url) > 2048:
+            raise InstanceError(400, "url must be text of at most 2048 characters", field="url")
         entry["url"] = _text(url, "url", limit=2048).strip()
     enabled = data.get("enabled", True)
     if not isinstance(enabled, bool):
@@ -708,34 +727,57 @@ def parse_draft(data: object) -> Draft:
     new_values: dict[str, str] = {}
     for part, source in credential.items():
         part = _text(part, "a credential part", limit=64)
-        if not isinstance(source, dict):
-            raise InstanceError(400, f"credential {part!r} must be an object")
-        kind = source.get("source")
-        if kind == "stored":
-            if not set(source) <= {"source", "value"}:
-                raise InstanceError(400, f"credential {part!r}: unknown fields")
-            sources[part] = {"stored": True}
-            if source.get("value") is not None:
-                new_values[part] = _secret(source["value"], part)
-        elif kind == "env":
-            if not set(source) <= {"source", "env"}:
-                raise InstanceError(400, f"credential {part!r}: unknown fields")
-            sources[part] = {"env": _text(source.get("env"), f"credential {part!r}", limit=128)}
-        elif kind == "file":
-            if not set(source) <= {"source", "file", "format", "key"}:
-                raise InstanceError(400, f"credential {part!r}: unknown fields")
-            reference: dict[str, Any] = {"file": _text(source.get("file"), f"credential {part!r}")}
-            fmt = source.get("format", "raw")
-            if fmt not in _FILE_FORMATS:
-                raise InstanceError(400, f"credential {part!r}: format is raw, dotenv or yaml")
-            reference["format"] = fmt
-            if source.get("key") is not None:
-                reference["key"] = _text(source["key"], f"credential {part!r}", limit=256)
-            sources[part] = reference
-        else:
-            raise InstanceError(400, f"credential {part!r}: source is stored, env or file")
+        try:
+            sources[part], value = _source(part, source)
+        except InstanceError as error:
+            # Every refusal of a part is a refusal of its field (#619).
+            if error.problems:
+                raise
+            key = part if _PART_NAME.fullmatch(part) else None
+            raise InstanceError(
+                error.status,
+                error.message,
+                field="credential",
+                problems=(Problem("credential", key, error.message),),
+            ) from None
+        if value is not None:
+            new_values[part] = value
     entry["credential"] = sources
     return Draft(entry, new_values)
+
+
+def _source(part: str, source: object) -> tuple[dict[str, Any], str | None]:
+    """One credential part of the form: its entry for the config, and a newly typed value."""
+    if not isinstance(source, dict):
+        raise InstanceError(400, f"credential {part!r} must be an object")
+    kind = source.get("source")
+    if kind == "stored":
+        if not set(source) <= {"source", "value"}:
+            raise InstanceError(400, f"credential {part!r}: unknown fields")
+        value = source.get("value")
+        return {"stored": True}, None if value is None else _secret(value, part)
+    reference: dict[str, Any]
+    if kind == "env":
+        if not set(source) <= {"source", "env"}:
+            raise InstanceError(400, f"credential {part!r}: unknown fields")
+        reference = {"env": _text(source.get("env"), f"credential {part!r}", limit=128)}
+    elif kind == "file":
+        if not set(source) <= {"source", "file", "format", "key"}:
+            raise InstanceError(400, f"credential {part!r}: unknown fields")
+        reference = {"file": _text(source.get("file"), f"credential {part!r}")}
+        fmt = source.get("format", "raw")
+        if fmt not in _FILE_FORMATS:
+            raise InstanceError(400, f"credential {part!r}: format is raw, dotenv or yaml")
+        reference["format"] = fmt
+        if source.get("key") is not None:
+            reference["key"] = _text(source["key"], f"credential {part!r}", limit=256)
+    else:
+        raise InstanceError(400, f"credential {part!r}: source is stored, env or file")
+    # A reference written wrong is said at its own field, and hides no other fault (#619).
+    refused = reference_error(part, reference)
+    if refused is not None:
+        raise InstanceError(400, plain(refused))
+    return reference, None
 
 
 # --- a change -------------------------------------------------------------------------------------
@@ -793,79 +835,122 @@ def _find(config: Config, name: str) -> int:
 _STAND_IN = "name-being-fixed"
 
 
-def _stand_in_value(rest: dict[str, Any], error: InstanceError) -> bool:
-    """Gives the stored part that ``error`` is about a stand-in value, so that the rest of the
-    draft can be read. False where it is not about a part that is there to be given one."""
-    credential = rest.get("credential")
-    part = error.problems[0].key if error.problems else None
-    if part is None or not isinstance(credential, dict):
+def _stand_in(rest: dict[str, Any], error: InstanceError, done: set[str]) -> bool:
+    """Puts a stand-in for what ``error`` is about, so that the rest of the draft can be read.
+    False where there is none to put, so the reading ends there."""
+    if error.field == "credential":
+        credential = rest.get("credential")
+        part = error.problems[0].key
+        if part is None or f"credential:{part}" in done or not isinstance(credential, dict):
+            return False
+        if part not in credential:
+            return False
+        done.add(f"credential:{part}")
+        rest["credential"] = {**credential, part: {"source": "stored", "value": _STAND_IN}}
+        return True
+    if error.field == "name" and "name" not in done:
+        done.add("name")
+        rest["name"] = _STAND_IN
+    elif error.field == "url" and "url" not in done:
+        done.add("url")
+        rest.pop("url", None)
+    elif error.field == "friendly_name" and "friendly_name" not in done:
+        done.add("friendly_name")
+        rest.pop("friendly_name", None)
+    else:
         return False
-    source = credential.get(part)
-    if not isinstance(source, dict):
-        return False
-    credential[part] = {**source, "value": "stand-in-value"}
     return True
 
 
+def _refuse_taken(ws: Workspace, entry: Mapping[str, Any], previous: str | None) -> None:
+    """Refuse an id or a friendly name that clashes with another instance's, at its field. Loading
+    a config says this of whichever entry comes later, so an edit of an earlier one would be
+    refused for its own faults first and hide it (#619). A friendly name that is another's id is
+    said of the draft's own entry, so loading it is enough."""
+    others = [i for i in ws.config.instances if i.name != previous]
+    name: str = entry["name"]
+    if any(i.name == name for i in others):
+        raise InstanceError(400, "Instance name used twice", field="name")
+    if any(same_friendly(i.friendly_name or "") == same_friendly(name) for i in others):
+        raise InstanceError(400, "This is the name of another instance.", field="name")
+    friendly: str | None = entry.get("friendly_name")
+    if friendly is None:
+        return
+    key = same_friendly(friendly)
+    if any(same_friendly(i.friendly_name or "") == key for i in others):
+        raise InstanceError(400, "Another instance has this friendly name.", field="friendly_name")
+
+
+def _missing_values(ws: Workspace, draft: Draft, previous: str | None) -> InstanceError | None:
+    """The stored parts of the app's that have no value, where the draft cannot be read as a
+    whole and :func:`_stored_values` so never runs (#619)."""
+    kind = ws.kinds.get(draft.entry["kind"])
+    if kind is None:
+        return None
+    old = ws.credentials.stored.get(previous, {}) if previous is not None else {}
+    missing = [
+        part
+        for part, source in draft.entry["credential"].items()
+        if part in kind.schema.credential_parts
+        and source == {"stored": True}
+        and part not in draft.new_values
+        and part not in old
+    ]
+    return _enter_values(missing) if missing else None
+
+
 def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: bool = False) -> Draft:
-    """:func:`parse_draft`, and every wrong field at once: where the name, the friendly name or a
-    stored value is wrong, the rest of the draft is read with a stand-in for each, and the faults
-    of the address, the credential and the options are added to the refusal (#613). ``saving``
-    also refuses a friendly name that holds a stored value (:func:`refuse_secret_name`), first,
+    """:func:`parse_draft`, and every wrong field at once: where a field is refused, the rest of
+    the draft is read with a stand-in for it, and the faults of the others are added to the
+    refusal (#613, #619). A draft with any fault is refused, so a stand-in is never saved.
+    ``saving`` also refuses a friendly name that holds a stored value (:func:`refuse_secret_name`),
     as a Save always has; a Test saves no name."""
+    if previous is not None:
+        # Nothing of a draft is read for an instance that is not there.
+        _find(ws.config, previous)
     rest = dict(data) if isinstance(data, dict) else data
     first: InstanceError | None = None
     problems: list[Problem] = []
+    done: set[str] = set()
 
     def add(error: InstanceError) -> None:
+        nonlocal first
+        first = first or error
         for problem in error.problems:
-            if problem not in problems:
+            # A field read with a stand-in keeps its first sentence, about what was typed in it.
+            part = f":{problem.key}" if problem.field == "credential" else ""
+            if problem.field + part not in done and problem not in problems:
                 problems.append(problem)
 
     draft: Draft | None = None
-    for _ in range(12):
+    for _ in range(2 * MAX_PARTS + 4):
+        parsed: Draft | None = None
         try:
-            draft = parse_draft(rest)
+            parsed = draft = parse_draft(rest)
+            if saving:
+                refuse_secret_name(parsed)
+            _refuse_taken(ws, parsed.entry, previous)
+            entries = _documents(ws.config)
+            if previous is None:
+                entries.append(parsed.entry)
+            else:
+                entries[_find(ws.config, previous)] = parsed.entry
+            config = _with_instances(ws, entries, parsed.new_values.values())
+            instance = next(i for i in config.instances if i.name == parsed.entry["name"])
+            _stored_values(instance, parsed, previous, ws)
             break
         except InstanceError as again:
-            if not isinstance(rest, dict):
-                raise
-            if again.field == "name":
-                rest["name"] = _STAND_IN
-            elif again.field == "friendly_name":
-                rest.pop("friendly_name", None)
-            elif again.field != "credential" or not _stand_in_value(rest, again):
+            if not again.problems:
                 if first is None:
                     raise
                 break
-            first = first or again
             add(again)
-    if draft is not None and saving:
-        try:
-            refuse_secret_name(draft)
-        except InstanceError as secret:
-            first = first or secret
-            add(secret)
-    if draft is not None:
-        entries = _documents(ws.config)
-        try:
-            if previous is None:
-                entries.append(draft.entry)
-            else:
-                entries[_find(ws.config, previous)] = draft.entry
-            config = _with_instances(ws, entries, draft.new_values.values())
-            instance = next(i for i in config.instances if i.name == draft.entry["name"])
-            _stored_values(instance, draft, previous, ws)
-        except InstanceError as others:
-            if first is None:
-                if not others.problems:
-                    raise
-                first = others
-                add(others)
-            else:
-                for problem in others.problems:
-                    if problem.field not in ("name", "friendly_name") and problem not in problems:
-                        problems.append(problem)
+            if isinstance(rest, dict) and _stand_in(rest, again, done):
+                continue
+            missing = None if parsed is None else _missing_values(ws, parsed, previous)
+            if missing is not None:
+                add(missing)
+            break
     if first is None and draft is not None:
         return draft
     if first is None:
@@ -875,7 +960,7 @@ def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: boo
         first.message,
         field=first.field,
         suggestion=first.suggestion,
-        problems=tuple(problems) or first.problems,
+        problems=tuple(problems),
     )
 
 
@@ -888,7 +973,7 @@ def _with_instances(
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
     except ConfigError as error:
         text = str(error)
-        if "friendly name" in text and "used twice" in text:
+        if "friendly name used twice" in text:
             raise InstanceError(
                 400, "Another instance has this friendly name.", field="friendly_name"
             ) from None

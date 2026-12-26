@@ -703,3 +703,50 @@ test("every field the server can refuse is marked, named once, with the label ou
   await expect(form.getByRole("alert")).toHaveText(`${FIELDS.length} fields need a change.`);
   await expect(form.getByLabel("Bind address")).toBeFocused();
 });
+
+test("a wrong address and URL base are marked with a number that is not one, by one Save", async ({
+  page,
+}) => {
+  // #619: the number was refused by the page before anything was sent, so the others waited.
+  const form = await general(page);
+  const puts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") {
+      puts.push(request.url());
+    }
+  });
+  const bind = form.getByLabel("Bind address");
+  const stored = await bind.inputValue();
+  await bind.fill("nowhere");
+  await form.getByLabel("URL base").fill("a b");
+  await form.getByLabel("Port", { exact: true }).fill("abc");
+  await saveServer(form);
+  for (const [field, words] of [
+    [bind, "Bind address must be an IP address, such as 127.0.0.1 or 0.0.0.0"],
+    [form.getByLabel("Port", { exact: true }), "Port must be a whole number, in digits only"],
+    [form.getByLabel("URL base"), "URL base must be empty or a path such as /mcparr"],
+  ] as const) {
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByText(words)).toBeVisible();
+  }
+  await expect(bind).toBeFocused();
+  await expect(form.getByRole("alert")).toHaveText("3 fields need a change.");
+  expect(puts).toEqual([]);
+  await page.reload();
+  await expect(form.getByLabel("Bind address")).toHaveValue(stored);
+});
+
+test("a check that fails shows its sentence beside the page's mark", async ({ page }) => {
+  await page.route("**/api/v1/settings/general/check", (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "the check failed" }),
+    }),
+  );
+  const form = await general(page);
+  await form.getByLabel("Port", { exact: true }).fill("abc");
+  await saveServer(form);
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("the check failed")).toBeVisible();
+});

@@ -560,6 +560,20 @@ export function instanceChoices(name: string, option: string): Promise<Choices> 
   );
 }
 
+// What a Save or a Test of this draft would refuse at its fields; nothing is written or sent to
+// an app. Asked where the form holds a value it cannot send (#619).
+export function checkInstance(
+  instance: InstanceDraft,
+  original: string | null,
+  saving: boolean,
+): Promise<object> {
+  const body: Record<string, unknown> = { instance, saving };
+  if (original !== null) {
+    body["original"] = original;
+  }
+  return request("POST", "instances/check", body);
+}
+
 export function testInstance(
   instance: InstanceDraft,
   original: string | null,
@@ -718,6 +732,11 @@ export interface GeneralSettings {
 
 export function generalSettings(): Promise<GeneralSettings> {
   return request<GeneralSettings>("GET", "settings/general");
+}
+
+// What a Save of these settings would refuse; nothing is written (#619).
+export function checkGeneralSettings(server: ServerSettings): Promise<object> {
+  return request("POST", "settings/general/check", { server });
 }
 
 export function saveGeneralSettings(

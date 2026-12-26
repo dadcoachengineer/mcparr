@@ -5,6 +5,43 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **One Save or Test marks every wrong field** of a form (#619). In Settings, General, a number not
+  written in digits no longer hides a wrong bind address or URL base, and a port out of range no
+  longer hides allowed hosts or origins that leave you out. In the instance form, a wrong address,
+  id, credential or value the page cannot read no longer hides another, and a taken id is marked at
+  the id field.
+
+**New:**
+
+- `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
+  lines ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). As `contains`, it is a
+  plain text in any letter case, compared with each line as it is shown. The call reads further
+  back, up to the last 2,000 lines, until the lines asked for are left, and `lines_excluded` says
+  how many were left out.
+
+**Fixed:**
+
+- A search that matches nothing says so, and no longer reads like an empty app
+  ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` says that no
+  proxy host matches and how many were searched (`hosts_searched`), where it said "0 of 0 proxy
+  hosts". `radarr_item`, `sonarr_item`, `lidarr_item` and `calibreweb_find` say so too.
+- A page of `qbittorrent_log` that is cut to fit says how many older messages follow in all, not
+  only how many of the page are left out
+  ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)). With `contains` the number of
+  matches is not known, so none is claimed.
+
+**New:**
+- **Narrow `seerr_requests` by title or by person**
+  ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
+  and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says how
+  many it read. `person` takes the code an earlier answer gave, and Seerr filters by that user. For
+  `person`, MCParr now reads Seerr's user list (`GET /api/v1/user`).
+
+**Fixed:**
+- **`seerr_requests` names the next `offset` on a last page that is cut for size**
+  ([#624](https://github.com/dadcoachengineer/mcparr/issues/624)). Before, a reader that followed
+  `offset` stopped early: at 252 of 655 requests with `limit=500`.
+
 - `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
   keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
   the note about unread containers says that asking again may help only where it can; past the 100

@@ -213,10 +213,15 @@ The Instances page edits `config.yaml` and the credential file for you.
   belongs to no field stands at the top of the form. A refusal that
   arrives after you changed a field leaves that field alone; if every field it names has changed,
   one line at the foot says "The form has changed since: save again." The browser's own checks are off on this form, so its
-  bubble never stands in for a sentence of ours. A wrong id does not hide the other wrong fields.
-  Settings, General marks each wrong field the same way, a text field as well as a number, and names
-  it as the page labels it. Some checks run only after others pass, so another field can be marked
-  at the next Save. A credential that comes from an environment
+  bubble never stands in for a sentence of ours. One wrong field does not hide another: a wrong or
+  taken id, a blank credential and a value the page cannot read are marked by the same press. Where
+  the page cannot read a value, it asks MCParr what else is wrong; that check writes nothing and
+  sends nothing to the app. Settings, General marks each wrong field the same way, a text field as
+  well as a number, and names it as the page labels it. Two checks can still come later. With no
+  list of allowed origins, the default one is made from the port, so this page's origin is checked
+  once the port is right. An environment variable or a file that a credential names is read only
+  once the rest of the form is right, and what is wrong there stands at the top of the form. A
+  credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
   sentence of a credential field never holds what was typed in it.
