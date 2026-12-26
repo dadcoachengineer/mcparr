@@ -10,6 +10,14 @@ commit 5406d98, read 2026-12-16) with an ``X-API-KEY`` header (``bazarr/api/util
   first, paged by ``start`` and ``length``;
 - ``GET /api/episodes/history`` and ``GET /api/movies/history``: subtitle events, newest first.
 
+``start`` and ``length`` are read by the handlers (``wanted.py`` and ``history.py`` of each) as
+integers and used only as a SQL ``LIMIT`` and ``OFFSET`` of a read, with ``length`` above 0
+(``length`` of 0 or less returns everything, so MCParr always sends one of 1 or more). The list of
+wanted items is ordered by its media id, newest first, a unique key, and the history by its
+``timestamp``, newest first (not unique: two events of one second may swap between two pages). A
+page past the end holds no rows, and ``total`` is a count with the same conditions as the rows
+(``select count`` after the same ``where``), so it is the same on every page.
+
 Not on the list: ``GET /api/system/status``, which asks Sonarr and Radarr for their versions as it
 answers, so Bazarr's own version is not reported; ``/api/providers/*``, which searches subtitle
 providers; and ``/api/system/settings``, which holds credentials.
@@ -28,7 +36,6 @@ from mcparr.kinds.base import AppWarning, Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
-    PagedInput,
     as_app_dict,
     as_dict,
     as_list,
@@ -42,7 +49,7 @@ from mcparr.kinds.common import (
     whole,
     word,
 )
-from mcparr.kinds.servarr import schema
+from mcparr.kinds.servarr import OffsetInput, schema, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -56,7 +63,6 @@ _LOCAL_TIME: Final = re.compile(r"[0-9][0-9/.:, -]{4,30}")
 
 SCHEMA: Final = schema(KIND)
 
-_PAGE = {"start": "0"}
 REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
@@ -65,29 +71,25 @@ REQUESTS: Final = RequestList(
             "episodes_wanted",
             "GET",
             "/api/episodes/wanted",
-            fixed_query=_PAGE,
-            free_query=frozenset({"length"}),
+            free_query=frozenset({"start", "length"}),
         ),
         RequestRule(
             "movies_wanted",
             "GET",
             "/api/movies/wanted",
-            fixed_query=_PAGE,
-            free_query=frozenset({"length"}),
+            free_query=frozenset({"start", "length"}),
         ),
         RequestRule(
             "episodes_history",
             "GET",
             "/api/episodes/history",
-            fixed_query=_PAGE,
-            free_query=frozenset({"length"}),
+            free_query=frozenset({"start", "length"}),
         ),
         RequestRule(
             "movies_history",
             "GET",
             "/api/movies/history",
-            fixed_query=_PAGE,
-            free_query=frozenset({"length"}),
+            free_query=frozenset({"start", "length"}),
         ),
     ),
 )
@@ -124,7 +126,7 @@ class Media(StrEnum):
     MOVIES = "movies"
 
 
-class MediaInput(PagedInput):
+class MediaInput(OffsetInput):
     narrows = ("media",)
     media: Media = Field(default=Media.EPISODES, description="Episodes (from Sonarr) or movies")
 
@@ -241,15 +243,18 @@ class WantedItem(ToolItem):
 
 
 class Wanted(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     media: Media
     items: list[WantedItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
         lines = [
             f"{KIND} {self.instance}: {self.returned} of {self.total} {self.media.value} "
             "missing subtitles"
+            f"{shown_range(self.returned, self.offset)}"
         ]
         for w in self.items:
             missing = ", ".join(m.code or m.name or "?" for m in w.missing)
@@ -260,7 +265,12 @@ class Wanted(Paged):
 async def wanted(context: ToolContext, arguments: MediaInput) -> Wanted:
     instance = choose_instance(context, KIND, arguments.instance)
     rule = f"{arguments.media.value}_wanted"
-    data = await read(context, instance, rule, query={"length": arguments.limit})
+    data = await read(
+        context,
+        instance,
+        rule,
+        query={"start": arguments.offset, "length": arguments.limit},
+    )
     items, total = _page(data, instance, "missing_subtitles", "sonarrEpisodeId", "radarrId")
     projected = [
         WantedItem(
@@ -274,7 +284,8 @@ async def wanted(context: ToolContext, arguments: MediaInput) -> Wanted:
         media=arguments.media,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -299,11 +310,13 @@ class History(Paged):
 
     media: Media
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
         lines = [
             f"{KIND} {self.instance}: {self.returned} of {self.total} {self.media.value} "
             "subtitle events"
+            f"{shown_range(self.returned, self.offset)}"
         ]
         for h in self.items:
             language = h.language.code if h.language else None
@@ -325,7 +338,12 @@ def _score(value: object) -> str | None:
 async def history(context: ToolContext, arguments: MediaInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
     rule = f"{arguments.media.value}_history"
-    data = await read(context, instance, rule, query={"length": arguments.limit})
+    data = await read(
+        context,
+        instance,
+        rule,
+        query={"start": arguments.offset, "length": arguments.limit},
+    )
     items, total = _page(data, instance, "timestamp", "action", "description")
     projected = [
         HistoryItem(
@@ -346,7 +364,8 @@ async def history(context: ToolContext, arguments: MediaInput) -> History:
         media=arguments.media,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 
@@ -383,7 +402,8 @@ TOOLS: Final = (
         title="Bazarr history",
         description=(
             "Bazarr's subtitle history for episodes or movies, newest first: what was downloaded, "
-            "upgraded or removed, from which provider."
+            "upgraded or removed, from which provider. Entries of the same second can change "
+            "places between two pages."
         ),
         service=KIND,
         input_model=MediaInput,

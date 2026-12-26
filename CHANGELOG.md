@@ -11,6 +11,17 @@ history. What failed or stopped comes first, then what was recreated or restarte
 successes as counts. It says which apps it read, which in part and which not at all, and it does
 not compare versions or warnings: MCParr still keeps nothing between calls.
 
+More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
+autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
+collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook
+requests, Seerr requests and Tdarr suspects. A tmdb_id search in Seerr can read further back.
+The category lists and the answers that were not seen as lists are cut to fit like the others.
+A Seerr request by a local account says why its person is empty.
+Calibre-Web find, and the Calibre-Web part of stack_find, return a book only if each word is
+in its title or its authors as shown, ignoring case, accents and punctuation, and count only
+those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
+With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
+
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
   and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
