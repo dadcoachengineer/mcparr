@@ -44,8 +44,9 @@ The reads (every list has no paging: NPM ignores ``limit`` and ``offset``, so MC
   source at v2.17.1: whether a release build stamps it is not in that repository, so it is shown as
   NPM reports it.
 - ``GET /api/nginx/proxy-hosts`` (``routes/nginx/proxy_hosts.js`` 31-56, ``internal/proxy-host.js``
-  435-464), with ``query`` (a ``LIKE %query%`` on the domain names) for ``npm_proxy_hosts``. No
-  ``expand``, so no owner, certificate or access list is read with it.
+  435-464), asked with no parameter at all. ``npm_proxy_hosts`` matches its ``search`` itself, on
+  the names it shows, and sends it nowhere. No ``expand``, so no owner, certificate or access
+  list is read with it.
 - ``GET /api/nginx/certificates`` (``routes/nginx/certificates.js`` 32-57,
   ``internal/certificate.js`` 655-684) for ``npm_certificates``, with ``expand`` of the four
   host lists to tell whether a certificate is used (see "Certificate use" below). NPM removes
@@ -123,6 +124,7 @@ from mcparr.kinds.common import (
     get_json,
     masking,
     read_rows,
+    searchable,
     text,
     unexpected,
     when,
@@ -177,9 +179,7 @@ REQUESTS: Final = RequestList(
             free_body=frozenset({"identity", "secret"}),
         ),
         RequestRule("status", "GET", "/api/"),
-        RequestRule(
-            "proxy_hosts", "GET", "/api/nginx/proxy-hosts", free_query=frozenset({"query"})
-        ),
+        RequestRule("proxy_hosts", "GET", "/api/nginx/proxy-hosts"),
         RequestRule("certificates", "GET", "/api/nginx/certificates"),
         RequestRule(
             "certificate_uses",
@@ -331,14 +331,14 @@ async def probe(client: ServiceClient) -> Probe:
 
 
 async def _list(
-    context: ToolContext, instance: str, rule: str, query: Mapping[str, str] | None = None
+    context: ToolContext, instance: str, rule: str
 ) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
     """The rows of the array a list route answers (each holds ``id``), and the login's token,
     which the caller declares so that it is masked wherever it stands. The client is closed
     first."""
     client = context.client(instance)
     try:
-        data = await get_json(client, rule, query=query)
+        data = await get_json(client, rule)
         token = (client.session_value or "").removeprefix("Bearer ")
     except ServiceError as error:
         raise _refused(instance, error) from None
@@ -399,7 +399,7 @@ async def status(context: ToolContext, arguments: InstanceInput) -> Status:
 
 # --- npm_proxy_hosts ------------------------------------------------------------------------------
 
-_SEARCH: Final = r"^[^\x00-\x1f\x7f%\\]+$"
+_SEARCH: Final = r"^[^\x00-\x1f\x7f]+$"
 
 
 class HostsInput(OffsetInput):
@@ -409,8 +409,9 @@ class HostsInput(OffsetInput):
         min_length=1,
         max_length=100,
         pattern=_SEARCH,
-        description="Only hosts with a domain name that holds this text; an underscore matches "
-        "any one character",
+        description="Only hosts with a domain name that holds this text, in any letter case, as "
+        "the name is shown (a name that is masked is searched as its marker). Every character "
+        "stands for itself",
     )
 
 
@@ -462,6 +463,9 @@ class NpmPaged(Paged):
     def reach(self, arguments: ToolInput) -> int | None:
         return self.total - self.unread
 
+    def own_notes(self) -> list[str]:
+        return _cut_note(self.unread)
+
 
 def _unread(rows: list[Any]) -> int:
     return max(0, len(rows) - MAX_ROWS)
@@ -475,6 +479,28 @@ class ProxyHosts(NpmPaged):
     items_field = "hosts"
 
     hosts: list[ProxyHost]
+    searched: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="True when a `search` was given: `total` then counts the matching hosts "
+        "among the rows read, and a host in rows not read (see `unread`) was not searched",
+    )
+
+    def reach(self, arguments: ToolInput) -> int | None:
+        # A search is matched on the rows read, and every host it found can be paged to.
+        return None if self.searched else super().reach(arguments)
+
+    def own_notes(self) -> list[str]:
+        if not self.searched:
+            return super().own_notes()
+        return (
+            [
+                f"(NPM has {self.unread} more rows than the 2,000 read, which the search did not "
+                "look in)"
+            ]
+            if self.unread
+            else []
+        )
 
     def text(self) -> str:
         lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} proxy hosts"]
@@ -497,7 +523,7 @@ class ProxyHosts(NpmPaged):
             )
         if self.truncated:
             lines.append(f"(showing {self.returned} of {self.total})")
-        lines.extend(_cut_note(self.unread))
+        lines.extend(self.own_notes())
         return "\n".join(lines)
 
 
@@ -656,10 +682,14 @@ def _numeric(host: str) -> bool:
     )
 
 
-def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int, start: int = 0) -> list[ProxyHost]:
-    """The hosts shown. Runs in a worker thread: the declaring and the masking are CPU work that
-    no other request waits for (#352). Every forward host of every row read is declared, the rows
-    past the limit too: its value is masked wherever it stands."""
+def _hosts(
+    rows: list[Any], tokens: tuple[str, ...], limit: int, start: int = 0, search: str | None = None
+) -> tuple[list[ProxyHost], int]:
+    """The hosts shown, and how many hosts there are to page through: the rows read, or with a
+    ``search`` the ones whose shown domain names hold it (see :func:`searchable`), never the raw
+    names. Runs in a worker thread: the declaring and the masking are CPU work that no other
+    request waits for (#352). Every forward host of every row read is declared, the rows past the
+    limit too: its value is masked wherever it stands."""
     wanted = [r for r in rows[:MAX_ROWS] if isinstance(r, dict)]
     found = _tokens(tokens)
     forwards: list[str | None] = []
@@ -670,12 +700,22 @@ def _hosts(rows: list[Any], tokens: tuple[str, ...], limit: int, start: int = 0)
         found.update(more)
         found.update(_name_forms(row.get("domain_names")))
     declared = _declare(found)
+    names: list[list[str]] | None = None
+    chosen = list(range(len(wanted)))
+    if search is not None:
+        # Every row is masked, whatever the text: the work does not tell what matched.
+        needle = search.casefold()
+        names = []
+        for row in wanted:
+            check_cancelled()
+            names.append(_domains(row, declared))
+        chosen = [i for i in chosen if any(needle in searchable(name) for name in names[i])]
     hosts: list[ProxyHost] = []
     budget = Budget()
-    for row, forward in zip(wanted[start : start + limit], forwards[start:], strict=False):
+    for i in chosen[start : start + limit]:
         check_cancelled()
-        hosts.append(_host(row, forward, declared, budget))
-    return hosts
+        hosts.append(_host(wanted[i], forwards[i], declared, budget, names[i] if names else None))
+    return hosts, len(chosen) if search is not None else len(rows)
 
 
 def _id(value: object) -> int | None:
@@ -700,17 +740,26 @@ def _location_rules(locations: object, budget: Budget) -> Verdict | None:
     return RULES if RULES in found else UNKNOWN if UNKNOWN in found else NO_RULES
 
 
-def _host(
-    row: dict[str, Any], forward: str | None, declared: masker.Declared, budget: Budget
-) -> ProxyHost:
+def _domains(row: dict[str, Any], declared: masker.Declared) -> list[str]:
+    """The domain names of a row as they are shown: masked and fenced."""
     names = row.get("domain_names")
-    domains = [
+    return [
         shown
         for name in (names[:MAX_NAMES] if isinstance(names, list) else [])
         if (
             shown := text(KIND, "proxy_host.domain", _name(name), max_length=255, declared=declared)
         )
     ]
+
+
+def _host(
+    row: dict[str, Any],
+    forward: str | None,
+    declared: masker.Declared,
+    budget: Budget,
+    shown_names: list[str] | None = None,
+) -> ProxyHost:
+    domains = shown_names if shown_names is not None else _domains(row, declared)
     scheme = row.get("forward_scheme")
     port = whole(row.get("forward_port"))
     locations = row.get("locations")
@@ -737,15 +786,17 @@ def _host(
 
 async def proxy_hosts(context: ToolContext, arguments: HostsInput) -> ProxyHosts:
     instance = choose_instance(context, KIND, arguments.instance)
-    query = {"query": arguments.search} if arguments.search is not None else None
-    rows, tokens = await _list(context, instance, "proxy_hosts", query)
-    hosts = await masking(POOL, _hosts, rows, tokens, arguments.limit, arguments.offset)
+    rows, tokens = await _list(context, instance, "proxy_hosts")
+    hosts, total = await masking(
+        POOL, _hosts, rows, tokens, arguments.limit, arguments.offset, arguments.search
+    )
     return ProxyHosts(
         instance=instance,
-        total=len(rows),
+        total=total,
         returned=len(hosts),
-        truncated=arguments.offset + len(hosts) < len(rows),
+        truncated=arguments.offset + len(hosts) < total,
         unread=_unread(rows),
+        searched=arguments.search is not None,
         hosts=hosts,
     )
 
