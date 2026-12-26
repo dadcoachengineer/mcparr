@@ -488,7 +488,7 @@ function ServerForm({
           <span className="hint">
             Lets an assistant answer &ldquo;what has changed since yesterday?&rdquo; When it calls
             stack_health or stack_timeline, at most every 6 hours, MCParr notes each app&apos;s
-            version, number of warnings and free space. No titles, names, paths or messages. About
+            version, number of warnings and free space. No titles, paths or messages. About
             500 KB for 25 apps.
           </span>
           {initial.keep_snapshots && !draft.keep_snapshots && (
