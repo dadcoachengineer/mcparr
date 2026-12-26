@@ -572,6 +572,7 @@ class Row(ToolItem):
 
 class Rows(ToolOutput):
     items_field = "items"
+    empty_page_is_the_end = True
 
     instance: str
     total: int
