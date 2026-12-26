@@ -30,9 +30,12 @@ With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as p
   complete; the command line is also hidden where it stands between backticks, as a second guard.
   With its web port taken qBittorrent has no web interface, so this tool cannot reach it: the reason
   (`WebUI: Unable to bind ... port`) stands in `docker_logs`, which the description and the error
-  say. `contains` searches the newest 10,000 messages at that severity (every message read, not only
-  the `limit` newest), pages the matches by `limit` and `offset`, and says how many it searched and
-  if older ones were not searched (#598).
+  say. `contains` searches every message read, not only the `limit` newest: up to 10,000 a call, to
+  the `limit`-th match, and `next_offset` is the place in the log where it stopped, so a page never
+  searches a message twice. The answer says how many it searched and why it stopped (the page was
+  full, or the 10,000 limit). The search gives way to other calls between messages: with a small
+  call beside a search of 10,000 messages, the event loop lagged 1.3 ms on average (24 ms at most
+  before, 3 ms after) and the search took 2.0 s in place of 1.4 s (#598).
 
 **Fixed:**
 - **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at
