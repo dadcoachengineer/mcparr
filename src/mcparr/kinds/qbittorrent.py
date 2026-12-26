@@ -809,10 +809,18 @@ MEMORY_MESSAGES: Final = 20_000
 # What of one message is kept to be shown (a message is shown to MESSAGE_LENGTH characters).
 MAX_MESSAGE_CHARS: Final = 4096
 LOG_LINES: Final = 500
-# With ``contains``, the newest this many messages (of at most 20,000) are masked and searched, in
-# a worker thread: about 0.12 ms a message measured on a laptop, so 1.2 s here and a few times that
-# on a busy machine. The answer says how many were searched and when older ones were not.
+# With ``contains``, one call masks and searches at most this many messages (of the 20,000), from
+# the newest after ``offset``, in a worker thread: about 0.14 ms a message measured on a laptop. A
+# page leads on from the place where it stopped, so no message is masked twice for one search.
 SEARCH_MAX: Final = 10_000
+# What holds the interpreter: none of the messages (one takes 0.1 to 0.4 ms) but the thread, which
+# runs on for the interpreter's switch interval (5 ms) at a time and keeps the event loop and every
+# other call waiting for it again and again. So after this much work the search sleeps for the rest.
+# Measured with a small call beside a search of 10,000 messages: the loop lagged 6.8 ms on
+# average and 24 ms at most, a small call took 20 ms; with 3 ms of work and 1 ms of rest, 1.3 ms
+# and 3 ms, and 4 ms; the search took 1.99 s in place of 1.38 s.
+SEARCH_WORK: Final = 0.003
+SEARCH_REST: Final = 0.001
 _TYPES: Final[Mapping[int, str]] = {2: "info", 4: "warning", 8: "critical"}
 # qBittorrent's fourth severity, ``normal`` (type 1), is never asked for. It holds the everyday
 # messages: a torrent added, removed or resumed, and the command line of an external program, which
@@ -865,9 +873,10 @@ class LogInput(InstanceInput):
         default=0,
         ge=0,
         le=MEMORY_MESSAGES - 1,
-        description="Newest messages to skip (with contains, newest matches), to read older ones: "
-        "the next_offset of an answer. The log grows between two calls, so a newer message shifts "
-        "the rest and one may come twice (its id says)",
+        description="Newest messages to skip (with contains too: messages, not matches), to read "
+        "older ones: the next_offset of an answer, the place where the last page stopped. The "
+        "log grows between two calls, so a newer message shifts the rest and one may come "
+        "twice (its id says)",
     )
     since: str | None = Field(
         default=None,
@@ -882,9 +891,10 @@ class LogInput(InstanceInput):
         max_length=100,
         json_schema_extra={FREE_TEXT: True},
         description="Only the messages whose text, as it is shown here, holds this text, in any "
-        "letter case: the newest 10,000 at that severity and since the time asked for are "
-        "searched, and `searched` says how many were. A plain text, no pattern. A value that is "
-        "hidden can't be found by it: [REDACTED] can",
+        "letter case: from the newest after `offset` on, at most 10,000 messages at that severity "
+        "and since the time asked for are searched in one call, to the `limit`-th match, and "
+        "`searched` says how many were. `next_offset` leads on. A plain text, no pattern. A "
+        "value that is hidden can't be found by it: [REDACTED] can",
     )
 
 
@@ -930,27 +940,52 @@ class Log(ToolOutput):
     )
     since: str | None = Field(description="The time since was read as, in UTC, to the second")
     searched: int | None = Field(
-        description="With contains, how many messages were masked and searched, the newest first "
-        "(at most 10,000, and as far as the page needed). Null without it"
+        description="With contains, how many messages were masked and searched in this call, the "
+        "newest first after `offset` (at most 10,000, to the last match of the page). Null "
+        "without it"
     )
-    search_reached_all: bool | None = Field(
+    search_stopped: Literal["page", "bound"] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With contains: false if older messages than the newest 10,000 exist and "
-        "were not searched; to read those, ask without contains, with offset. Absent without it",
+        description="With contains: why the search stopped before the oldest message, if it did: "
+        "`page` (the page was full) or `bound` (a call searches at most 10,000 messages). The "
+        "older messages are then not searched yet: `next_offset` leads on. Absent otherwise",
     )
+    places: list[int] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Internal, and never in an answer: with contains, how far from the newest "
+        "message read (0) each message returned stood, so that a cut leads on from the right one",
+    )
+    # Dropped from the answer last, so the size check still counts it (as docker_logs does).
+    hidden_fields = ("places",)
     memory_note: str = Field(
         description="What this log is: qBittorrent's memory of it, not its log file"
     )
 
     def first(self, count: int) -> Self:
         """The newest ``count`` messages: ``next_offset`` leads on from the oldest of them, so that
-        every message cut is read again, none skipped (``offset`` counts matches with contains)."""
+        every message cut is read again, none skipped. With a search the messages between matches
+        were searched, so the place of each (``places``) says where to lead on from."""
         shorter = super().first(count)
-        kept = len(shorter.lines)
-        if kept >= len(self.lines):
-            return shorter
-        return shorter.model_copy(update={"next_offset": self.offset + kept})
+        every = self.places
+        if every is None or len(every) != len(self.lines):
+            every = list(range(len(self.lines) - 1, -1, -1))
+        ranks = every[-count:] if count > 0 else []
+        return shorter.model_copy(
+            update={
+                "next_offset": self.offset + ranks[0] + 1 if ranks else None,
+                "places": ranks if self.places is not None else None,
+            }
+        )
+
+    def read_on_unsure(self) -> bool:
+        # ``messages`` is exact, so a page of a plain read that has an older one says so. A search
+        # stops at its last match, so the next page may hold none.
+        return self.next_offset is not None and self.searched is not None
+
+    def unsure_words(self) -> str:
+        return "the next page may hold no match"
 
     def text(self) -> str:
         what = "matching messages" if self.searched is not None else "messages"
@@ -959,9 +994,7 @@ class Log(ToolOutput):
         if self.since:
             head += f", since {self.since}"
         if self.offset:
-            head += f", after the newest {self.offset}" + (
-                " matches" if self.searched is not None else ""
-            )
+            head += f", after the newest {self.offset}"
         if self.searched is not None:
             head += f", {self.searched} searched"
         if self.truncated:
@@ -971,11 +1004,16 @@ class Log(ToolOutput):
 
     def own_notes(self) -> list[str]:
         notes = [self.memory_note, LEFT_OUT]
-        if self.search_reached_all is False:
+        if self.search_stopped == "page":
             notes.append(
-                f"Only the newest {SEARCH_MAX:,} messages were searched: older ones were not. "
-                "Raise `level` or set `since` to bring older ones into reach, or ask without "
-                "contains, with offset, to read them."
+                f"Searched {self.searched:,} messages, the newest after the offset, and stopped "
+                "there because the page was full: the older ones are not searched yet."
+            )
+        elif self.search_stopped == "bound":
+            notes.append(
+                f"Searched {self.searched:,} messages, the newest after the offset: the most one "
+                "call searches. The older ones are not searched yet. Raise `level` or set "
+                "`since` to leave fewer to search."
             )
         return notes
 
@@ -1091,37 +1129,45 @@ def _message(item: Mapping[str, Any]) -> LogMessage:
 
 def _window(
     kept: Sequence[Mapping[str, Any]], offset: int, limit: int, contains: str | None
-) -> tuple[list[LogMessage], int, bool, int | None]:
-    """The page: the ``limit`` newest of ``kept`` after the ``offset`` newest, oldest first, masked;
-    how many were read; whether a message older than the page is left; and with ``contains`` how
-    many were searched (None without it). With ``contains``, the newest :data:`SEARCH_MAX` are
-    masked newest first and their shown text searched, the first ``offset`` matches are skipped
-    and ``limit`` kept, and one more is looked for, so that older matches are known to exist. Runs
+) -> tuple[
+    list[LogMessage], list[int] | None, int, bool, int | None, Literal["page", "bound"] | None
+]:
+    """The page, oldest first and masked: the ``limit`` newest of ``kept`` after the ``offset``
+    newest. Also, with ``contains``, the place of each message from the newest read; how many
+    messages were read (all of them for a plain page, and for a search, up to its last match, at
+    most :data:`SEARCH_MAX`); whether an older one is left; how many a search searched (None
+    without one); and why it stopped before the oldest (``page`` or ``bound``). With ``contains``
+    the messages are masked newest first and their shown text searched, and the search stops at
+    the ``limit``-th match, so the next page, which begins after it, masks no message twice. Runs
     in a worker thread."""
+    end = len(kept) - offset
     if contains is None:
-        end = len(kept) - offset
         window = kept[max(end - limit, 0) : max(end, 0)]
-        older = max(end - limit, 0) > 0
-        return [_message(item) for item in window], len(window), older, None
+        return [_message(item) for item in window], None, len(window), end - limit > 0, None, None
     needle = contains.casefold()
     found: list[LogMessage] = []
-    skipped = searched = 0
-    more = False
-    for item in reversed(kept[-SEARCH_MAX:]):
+    places: list[int] = []
+    scanned = 0
+    stopped: Literal["page", "bound"] | None = None
+    last = time.perf_counter()
+    for rank, index in enumerate(range(end - 1, max(end - 1 - SEARCH_MAX, -1), -1)):
         check_cancelled()  # a cancelled search frees its thread at the next message
-        searched += 1
-        message = _message(item)
-        if needle not in _searchable(message.text):
-            continue
-        if skipped < offset:
-            skipped += 1
-        elif len(found) < limit:
+        if time.perf_counter() - last >= SEARCH_WORK:
+            time.sleep(SEARCH_REST)  # others get the interpreter: see SEARCH_WORK
+            last = time.perf_counter()
+        scanned = rank + 1
+        message = _message(kept[index])
+        if needle in _searchable(message.text):
             found.append(message)
-        else:
-            more = True
-            break
+            places.append(rank)
+            if len(found) == limit:
+                break
+    older = end - scanned > 0
+    if older:
+        stopped = "page" if len(found) == limit else "bound"
     found.reverse()
-    return found, len(found), more, searched
+    places.reverse()
+    return found, places, scanned, older, scanned, stopped
 
 
 async def log(context: ToolContext, arguments: LogInput) -> Log:
@@ -1201,7 +1247,7 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         # ``timestamp`` is whole seconds since the epoch in every release read, whatever its
         # comment in the controller says.
         rows = [r for r in rows if isinstance(r["timestamp"], int) and r["timestamp"] >= since]
-    messages, read, older, searched = await masking(
+    messages, places, read, older, searched, stopped = await masking(
         POOL, _window, rows, arguments.offset, arguments.limit, arguments.contains
     )
     return Log(
@@ -1216,7 +1262,8 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         searched=searched,
-        search_reached_all=None if searched is None else len(rows) <= SEARCH_MAX,
+        search_stopped=stopped,
+        places=places,
         memory_note=MEMORY_NOTE,
     )
 
@@ -1275,9 +1322,10 @@ TOOLS: Final = (
             "error or missing files, a failed save, a failed WebAPI login, an external program "
             "that did not run. It starts anew each time qBittorrent restarts. By default only "
             "warnings and critical messages (`level` says more: info holds the address and port "
-            "it listens on and its external address). `since`, `contains` (searches the newest "
-            "10,000 messages at that severity, as shown here, and pages the matches by `limit` "
-            "and `offset`; `searched` says how many were searched), `limit` and `offset` (the "
+            "it listens on and its external address). `since`, `contains` (searches, as shown "
+            "here, up to 10,000 messages a call from the newest after `offset`, to the "
+            "`limit`-th match; `searched` says how many were searched and `next_offset` is "
+            "where to go on from), `limit` and `offset` (the "
             "next_offset of an answer reads older messages; `messages` counts every one at that "
             "severity; if qBittorrent restarts between two pages its ids begin again at 0 and "
             "the pages no longer fit, so start anew from offset 0). With its web port taken "

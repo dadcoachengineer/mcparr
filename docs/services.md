@@ -98,11 +98,15 @@ secret the owner wrote and which the backtick rule below does not hide in every 
 log is not complete, and the answer says so. The answer
 says what it is: qBittorrent's memory of its log, which starts anew when it restarts: its ids begin again at 0, so
 if it restarts between two pages the second page shows other messages with no sign of it (MCParr keeps no state
-between calls to notice it), and the description says to start anew from offset 0. `contains` (#598) searches the newest 10,000 messages at that severity and since the time asked for,
-not only the `limit` newest: each is masked in a worker thread, newest first (about 0.12 ms each on a laptop),
-the first `offset` matches are skipped, `limit` kept, and one more looked for, so `next_offset` (a count of
-matches then) is only given when an older match exists. `searched` says how many were searched, and a note
-says when older ones were not (ask without `contains`, with `offset`, to read them). An answer of HTTP 404 is said as "this
+between calls to notice it), and the description says to start anew from offset 0. `contains` (#598) searches from the newest message after `offset` on, at most 10,000 messages a call, to the
+`limit`-th match: each message is masked in a worker thread (about 0.14 ms each on a laptop) and its shown text
+searched. `offset` is then a place in the log and not a count of matches, and `next_offset` is the place where
+the search stopped, so a page masks no message that an earlier page masked, and the pages need no memory. `searched`
+says how many messages the call searched, and a note says why it stopped (`page`: the page was full; `bound`: the
+most one call searches). The thread sleeps 1 ms for each 3 ms of work, since it would otherwise keep the interpreter,
+and with it the event loop and every other call, waiting for 5 ms at a time: measured with a small call beside a
+search of 10,000 messages, the event loop lagged 6.8 ms on average (24 ms at most) before and 1.3 ms (3 ms) after, and
+the search took 1.98 s in place of 1.38 s. An answer of HTTP 404 is said as "this
 qBittorrent has no log route" and one of 403 as "this login or key may not read the log". `messages` is
 the exact count at that severity (and since the time asked for) at that moment. A message names a
 torrent by its name, never its hash, so the answer gives
