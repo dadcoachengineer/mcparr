@@ -510,6 +510,37 @@ is already set: that asks once more in place, with no password, since it disconn
 - Settings that come from environment variables (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`,
   `MCPARR_BIND`) are shown read-only, since the environment wins.
 
+- **Snapshots of the apps** (`server.keep_snapshots`, on by default) lets `stack_timeline` answer
+  "what has changed since yesterday?" for versions, warnings and whether an app answered. See below.
+  Turning it off and saving deletes every snapshot at once. The page says so before you save.
+
+**Snapshots of the apps (#537).** A call of `stack_health` keeps one small snapshot of each app it
+probes, at most once in 6 hours for each, in `mcparr.db`, table `app_snapshot`. It is made from the
+probe and the app's own warnings list, which that call sends anyway: no request is added, and
+`stack_timeline` takes none. What a snapshot holds:
+
+- the time, and whether the app answered;
+- its version, as it is if it has the form of a version (digits and dots, with a short suffix), else
+  a keyed code of it;
+- the number of warnings and of errors, where the list was read;
+- one keyed code for each warning (up to 50): a hash of its level, source and text;
+- a keyed code of the instance's address, so a look at another address is never compared with an
+  older one: the older ones are deleted when one at the new address is kept;
+- the instance's kind and name, as you set them.
+
+A keyed code is an HMAC-SHA256 under a key derived from the installation's secret (the way person
+and download codes are made, with a label of its own). Reading the database file does not let anyone
+test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
+match, so every warning looks new once. No title, name, path or message of an app, and no free disk
+space, channel count or other number of an app, is kept, and a test reads the database file to check.
+
+Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
+hourly prune, and turning the setting off in Settings deletes all of them when you save. If you
+switch it off by editing `config.yaml`, they go at the next hourly prune, and none are taken after
+the change is read. An app's snapshot is a note of how it was at the time of a call, not a record
+between calls: a stack nobody asks `stack_health` about gets no snapshots, and `stack_timeline` then
+says which apps it could not compare.
+
 **Logging** adds, edits, switches off and removes [log export](log-export.md) destinations, and
 shows each one's health. A change applies when you save it, with no password. **Test** sends one
 test record to the destination.

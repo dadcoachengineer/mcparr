@@ -798,6 +798,15 @@ async def _save_general(request: Request, state: WebState) -> Response:
             ) from None
         written = dataclasses.replace(ws, raw=raw, config=config)
         _log.info("the general settings (the server section of config.yaml) were saved")
+        # Turned off: the snapshots of the apps are deleted now, not at the next hourly prune.
+        if not config.server.keep_snapshots:
+            try:
+                state.db.snapshot_clear()
+            except DatabaseError as error:
+                _log.error("the snapshots could not be deleted: %s", error)
+                raise inst.InstanceError(
+                    500, "the setting is saved, but the snapshots could not be deleted: see the log"
+                ) from None
         # 0 takes every old credential value off the disk now (#148). A shorter time does not:
         # each value's time was fixed when it was stored, and the hourly prune takes it off.
         try:

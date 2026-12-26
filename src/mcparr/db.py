@@ -21,6 +21,8 @@ processes can write to it at once. It holds:
   cookie itself;
 - ``export_lease``: which server process exports logs, until when (section 8);
 - ``export_cursor``: per log export destination and stream, the last record sent;
+- ``app_snapshot``: a small look at each app (time, answered, version, counts, keyed codes of its
+  warnings), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537);
 - ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
   service shows, and the policy last logged (#333).
 
@@ -35,7 +37,7 @@ import os
 import sqlite3
 import stat
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -134,6 +136,18 @@ CREATE TABLE IF NOT EXISTS tool_memory (
     key TEXT NOT NULL,
     value TEXT NOT NULL,
     PRIMARY KEY (kind, instance, key)
+);
+CREATE TABLE IF NOT EXISTS app_snapshot (
+    kind TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    taken REAL NOT NULL,
+    answered INTEGER NOT NULL,
+    version TEXT,
+    warnings INTEGER,
+    errors INTEGER,
+    codes TEXT NOT NULL,
+    address TEXT NOT NULL,
+    PRIMARY KEY (kind, instance, taken)
 );
 CREATE TABLE IF NOT EXISTS masking_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -303,6 +317,29 @@ class Session:
     csrf: str = field(repr=False)
     created_at: float
     last_seen: float
+
+
+@dataclass(frozen=True)
+class SnapshotRow:
+    """One look at an app, as ``app_snapshot`` keeps it. ``version`` is a plain version or a keyed
+    code, ``codes`` one keyed code per warning, ``address`` a keyed code of the instance's address.
+    ``answered`` False, or a count None, means the app did not answer, or the list was not read:
+    never a zero."""
+
+    kind: str
+    instance: str
+    taken: float
+    answered: bool
+    version: str | None
+    warnings: int | None
+    errors: int | None
+    codes: tuple[str, ...]
+    address: str
+
+
+# How a look is kept (#537): not twice within this long, and not longer than this.
+SNAPSHOT_GAP_SECONDS: Final = 6 * 3600.0
+SNAPSHOT_KEEP_SECONDS: Final = 30 * _DAY
 
 
 class Database:
@@ -841,6 +878,88 @@ class Database:
                         (kind, instance),
                     )
 
+    # --- snapshots of the apps (#537) -----------------------------------------------------------
+
+    def snapshot_take(self, rows: Sequence[SnapshotRow], *, now: float) -> int:
+        """Keep each of ``rows`` unless its instance was looked at within the last six hours, in
+        one transaction, so two calls at once keep one. A look of an instance at another address
+        replaces the older looks: they were of another server. Looks past 30 days go. Returns how
+        many were kept."""
+        kept = 0
+        with self._connect() as conn:
+            conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
+            for row in rows:
+                conn.execute(
+                    "DELETE FROM app_snapshot WHERE kind = ? AND instance = ? AND address != ?",
+                    (row.kind, row.instance, row.address),
+                )
+                (last,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?",
+                    (row.kind, row.instance),
+                ).fetchone()
+                if last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS:
+                    continue
+                conn.execute(
+                    "INSERT INTO app_snapshot (kind, instance, taken, answered, version, warnings,"
+                    " errors, codes, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        row.kind,
+                        row.instance,
+                        row.taken,
+                        int(row.answered),
+                        row.version,
+                        row.warnings,
+                        row.errors,
+                        " ".join(row.codes),
+                        row.address,
+                    ),
+                )
+                kept += 1
+        return kept
+
+    def snapshot_looks(
+        self, instances: Collection[tuple[str, str]], at: float
+    ) -> dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]]:
+        """For each (kind, instance): the nearest look at or before ``at``, and the latest look."""
+        found: dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]] = {}
+        with self._connect() as conn:
+            for kind, instance in instances:
+                earlier = conn.execute(
+                    "SELECT kind, instance, taken, answered, version, warnings, errors,"
+                    " codes, address FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND taken <= ? ORDER BY taken DESC LIMIT 1",
+                    (kind, instance, at),
+                ).fetchone()
+                latest = conn.execute(
+                    "SELECT kind, instance, taken, answered, version, warnings, errors,"
+                    " codes, address FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " ORDER BY taken DESC LIMIT 1",
+                    (kind, instance),
+                ).fetchone()
+                found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
+        return found
+
+    def snapshot_clear(self) -> None:
+        """Delete every look."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM app_snapshot")
+
+    def snapshot_keep(self, keep: set[tuple[str, str]], *, now: float, enabled: bool) -> None:
+        """Delete every look when ``enabled`` is False, else those past 30 days and those of an
+        instance that is not in ``keep``: one that was removed, or renamed, starts again."""
+        with self._connect() as conn:
+            if not enabled:
+                conn.execute("DELETE FROM app_snapshot")
+                return
+            conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
+            rows = conn.execute("SELECT DISTINCT kind, instance FROM app_snapshot").fetchall()
+            for kind, instance in rows:
+                if (kind, instance) not in keep:
+                    conn.execute(
+                        "DELETE FROM app_snapshot WHERE kind = ? AND instance = ?",
+                        (kind, instance),
+                    )
+
     # --- masking log ----------------------------------------------------------------------------
 
     def update_masking(
@@ -922,6 +1041,23 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM activity WHERE time < ?", (current - activity_days * _DAY,))
             conn.execute("DELETE FROM app_log WHERE time < ?", (current - log_days * _DAY,))
+
+
+def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
+    if row is None:
+        return None
+    kind, instance, taken, answered, version, warnings, errors, codes, address = row
+    return SnapshotRow(
+        kind=str(kind),
+        instance=str(instance),
+        taken=float(taken),  # type: ignore[arg-type]
+        answered=bool(answered),
+        version=None if version is None else str(version),
+        warnings=None if warnings is None else int(warnings),  # type: ignore[call-overload]
+        errors=None if errors is None else int(errors),  # type: ignore[call-overload]
+        codes=tuple(str(codes).split()),
+        address=str(address),
+    )
 
 
 _REJECTION_SEQ_KEY: Final = "login_rejection_seq"

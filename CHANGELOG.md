@@ -13,8 +13,21 @@ New tool `stack_timeline`: what has happened since a time (24 hours unless you a
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
 successes as counts. It says which apps it read, which in part and which not at all, and it does
-not compare versions or warnings: MCParr still keeps nothing between calls. A container that
-Docker keeps restarting is trouble, not a change.
+also compares versions, warnings and whether an app answered (see the next paragraph). A container
+that Docker keeps restarting is trouble, not a change.
+
+MCParr now keeps small snapshots of the apps, on by default, so `stack_timeline` can say that a
+version changed or went back, that warnings are new or gone, or that an app stopped answering. A
+call of `stack_health` takes one of each app it probes, at most once in 6 hours for each, from the
+probe and the app's own warnings list it already sends: no extra request. A snapshot holds the time,
+whether the app answered, its version (a keyed code if it does not look like a version), how many
+warnings and errors it reported, and one keyed code for each warning. No title, name, path or
+message, and no free disk space or other number of an app. Snapshots stay 30 days, go when an
+instance is removed or renamed, and the ones of an instance whose address changes go too, since it
+may be another server. The setting is `server.keep_snapshots` (Settings, General): turning it off
+deletes every snapshot when you save. `stack_timeline` compares the nearest snapshot at or before the
+start of the window with the latest, says both times, and names the apps it could not compare and
+why. It says nothing is different only for the apps it compared.
 
 More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
 autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr

@@ -42,6 +42,7 @@ from mcparr.safety.own import quoted_name, without_own_user_names
 from mcparr.safety.redact import REDACTED, current_held, holding
 from mcparr.safety.shown import reading_as
 from mcparr.setup_gaps import SetupGap, setup_gaps
+from mcparr.snapshots import Look, Snapshots
 from mcparr.tools.registry import (
     ToolContext,
     ToolError,
@@ -359,6 +360,8 @@ class StackSources:
     installed_version: Callable[[], str | None] = installed_version
     # The tool allowlist, for the tools a kind cannot serve yet for want of an option (#479).
     tools: Callable[[], Tools] = Tools
+    # Where a look at each app is kept (#537), or None while ``server.keep_snapshots`` is off.
+    snapshots: Callable[[], Snapshots | None] = lambda: None
 
 
 @dataclass(frozen=True)
@@ -548,19 +551,48 @@ def reported_by(instance: str, kind: ServiceKind, result: ProbeResult) -> Report
         return Reported(read=False, see=kind.warnings_tool)
 
 
-async def _probe(context: ToolContext, instance: Instance, kind: ServiceKind) -> InstanceHealth:
+async def _probe(
+    context: ToolContext, instance: Instance, kind: ServiceKind
+) -> tuple[InstanceHealth, ProbeResult]:
     base: dict[str, Any] = {
         "instance": instance.name,
         "kind": instance.kind,
         "friendly_name": instance.friendly_name,
     }
     result = await probe_instance(context, instance, kind, warnings=True)
-    return InstanceHealth(
+    health = InstanceHealth(
         **base,
         state=result.state,
         version=result.version,
         detail=result.detail,
         reported=reported_by(instance.name, kind, result),
+    )
+    return health, result
+
+
+def _look(instance: Instance, health: InstanceHealth, result: ProbeResult) -> Look | None:
+    """What a snapshot keeps of a probe, or None where the app was not asked (switched off, not
+    confirmed, read from files). Counts only where the app's own list was read; the warnings' raw
+    texts go to :func:`mcparr.snapshots.row`, which keeps keyed codes of them and nothing else."""
+    if health.state not in {"ok", "unreachable", "error"}:
+        return None
+    answered = health.state == "ok"
+    reported = health.reported
+    listed = answered and reported is not None and reported.read and result.warnings is not None
+    texts = (
+        [f"{w.level}\x00{w.source or ''}\x00{w.text or ''}" for w in result.warnings or ()]
+        if listed
+        else []
+    )
+    return Look(
+        kind=instance.kind,
+        instance=instance.name,
+        address=instance.url,
+        answered=answered,
+        version=health.version if answered else None,
+        warnings=reported.warnings if listed and reported is not None else None,
+        errors=reported.errors if listed and reported is not None else None,
+        texts=texts,
     )
 
 
@@ -657,12 +689,14 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         elif arguments.kind is not None:
             only = f"kind {arguments.kind}"
         results: list[InstanceHealth | None] = [None] * len(instances)
+        looks: list[Look | None] = [None] * len(instances)
 
         allowed = sources.tools()
         gaps = _incomplete(setup_gaps(instances, sources.kinds, allowed))
 
         async def one(index: int, instance: Instance) -> None:
-            probed = await _probe(context, instance, sources.kinds[instance.kind])
+            probed, result = await _probe(context, instance, sources.kinds[instance.kind])
+            looks[index] = _look(instance, probed, result)
             update: dict[str, Any] = {"incomplete": gaps.get(instance.name, [])}
             reported = probed.reported
             if reported is not None and not allowed.is_enabled(reported.see):
@@ -675,6 +709,14 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
         async with anyio.create_task_group() as group:
             for index, instance in enumerate(instances):
                 group.start_soon(one, index, instance)
+        # A look at each app, of what these probes already gave: no other request, and never
+        # a reason for this answer to fail.
+        store = sources.snapshots()
+        if store is not None:
+            try:
+                await store.take([look for look in looks if look is not None])
+            except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
+                _log.exception("a look at the apps was not kept")
         held = sources.messages()
         installed = await _installed(sources.installed_version)
         # This call's own read says whether the install is stale; while another read runs, it

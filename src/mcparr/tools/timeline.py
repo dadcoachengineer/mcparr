@@ -1,9 +1,11 @@
 """``stack_timeline``: what happened in the stack since a time, from the apps that date it.
 
 It answers "what has changed since yesterday?" for the parts of the stack that already keep a date,
-and says plainly which parts it did not read. It stores nothing: what needs an earlier state to
-compare against (a version that changed, a warning that is new or gone, an instance that stopped
-answering) is not here, and ``not_compared`` says so.
+and says plainly which parts it did not read. It stores nothing itself. A version that changed, a
+warning that is new or gone and an instance that stopped answering need an earlier state: they are
+compared from the snapshots ``stack_health`` keeps (:mod:`mcparr.snapshots`, #537), the nearest
+look at or before the start of the window against the latest look, and ``looks`` says which apps
+could not be compared and why. ``not_compared`` says what is not compared at all.
 
 What it reads, each through the kind's own reader and its own R1 rules, one request a page:
 
@@ -36,6 +38,7 @@ from typing import Annotated, Any, Final, Literal, Self
 import anyio
 from pydantic import Field
 
+from mcparr import snapshots
 from mcparr.config import Tools
 from mcparr.kinds import docker, lidarr, radarr, sabnzbd, sonarr
 from mcparr.kinds.common import InstanceName, unfenced
@@ -77,9 +80,34 @@ DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 100
 
 NOT_COMPARED: Final = (
-    "App versions, new or cleared warnings and instances that stopped answering are not compared: "
-    "MCParr keeps nothing between calls yet."
+    "Versions, warnings and whether an app answered are compared with the snapshots a call of "
+    "stack_health keeps, at most one in 6 hours for each app. Not compared: free disk space, "
+    "channel counts and anything else an app reports."
 )
+NOT_COMPARED_OFF: Final = (
+    "Versions, warnings and whether an app answered are not compared: snapshots are switched off "
+    "in the settings (server.keep_snapshots), and so are free disk space and anything else an app "
+    "reports."
+)
+NOT_COMPARED_UNREAD: Final = (
+    "Versions, warnings and whether an app answered are not compared: MCParr's database could not "
+    "be read. Nor are free disk space and anything else an app reports."
+)
+MAX_CHANGES: Final = 20
+_SKIP_WORDS: Final[Mapping[str, str]] = {
+    "no_earlier_look": "no look at or before the start of the window",
+    "earlier_too_old": "the look before the window is more than twice the window older than it",
+    "no_later_look": "no look after that one",
+    "address_changed": "the address changed, so it may be another server",
+}
+_CHANGE_WORDS: Final[Mapping[str, str]] = {
+    "version_changed": "version changed",
+    "version_went_back": "version went back",
+    "warnings_new": "new warnings",
+    "warnings_cleared": "warnings gone",
+    "stopped_answering": "stopped answering",
+    "answering_again": "answering again",
+}
 APPROXIMATE_NOTE: Final = (
     "A time marked about comes from Docker's rounded text ('Up 3 hours'), not from the container's "
     "own start or stop time."
@@ -299,6 +327,39 @@ class NotAsked(ToolItem):
     instances: int
 
 
+class AppChange(ToolItem):
+    """What differs between two looks at one app (#537). ``before`` and ``after`` are the versions
+    where both have the form of one, else null; ``count`` is how many warnings are new or gone
+    (never their words). ``earlier`` and ``later`` are the times of the two looks, and
+    ``earlier_minutes_before_since`` is how far the first is before the start of the window."""
+
+    kind: str
+    instance: str
+    what: Literal[
+        "version_changed",
+        "version_went_back",
+        "warnings_new",
+        "warnings_cleared",
+        "stopped_answering",
+        "answering_again",
+    ]
+    before: str | None = None
+    after: str | None = None
+    count: int | None = None
+    earlier: str
+    later: str
+    earlier_minutes_before_since: int
+
+
+class Looks(ToolItem):
+    """How far the apps could be compared with the snapshots. ``skipped`` names, by reason, the
+    apps that were not: for them nothing is said, not even that nothing changed."""
+
+    state: Literal["compared", "off", "unavailable"]
+    compared: int
+    skipped: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class StackTimeline(ToolOutput):
     items_field = "groups"
     counts_offset_rows = True
@@ -327,6 +388,15 @@ class StackTimeline(ToolOutput):
     )
     now_not_shown: int
     only: str | None = Field(description="What the question was narrowed to, if it was")
+    app_changes: list[AppChange] = Field(
+        default_factory=list,
+        description="What differs in an app's version, warnings or answering between the nearest "
+        "look at or before since and the latest look, taken by stack_health. Empty with looks."
+        "compared above 0 means nothing differs in those apps; apps in looks.skipped are not "
+        "said to be unchanged",
+    )
+    app_changes_not_shown: int = 0
+    looks: Looks
     not_compared: str = Field(description="What this answer does not compare")
 
     def first(self, count: int) -> Self:
@@ -398,9 +468,25 @@ class StackTimeline(ToolOutput):
                 "Finished is by the exit code alone where the container's detail was not read: "
                 "one with a restart policy may be a service that is down."
             )
-        said.append(NOT_COMPARED)
+        said.extend(self._looks_notes(whole))
+        said.append(whole.not_compared)
         if any(g.approximate for g in whole.groups):
             said.append(APPROXIMATE_NOTE)
+        return said
+
+    @staticmethod
+    def _looks_notes(whole: StackTimeline) -> list[str]:
+        said: list[str] = []
+        looks = whole.looks
+        if looks.state == "compared" and looks.compared and not whole.app_changes:
+            said.append(
+                f"Compared {counted(looks.compared, 'app')} with their snapshots: no version, "
+                "warning or answering differs."
+            )
+        for why, names in looks.skipped.items():
+            said.append(f"Not compared, {_SKIP_WORDS[why]}: {_names(names)}.")
+        if looks.state == "compared" and whole.app_changes_not_shown:
+            said.append(f"{counted(whole.app_changes_not_shown, 'more change')} not shown.")
         return said
 
     def text(self) -> str:
@@ -416,6 +502,7 @@ class StackTimeline(ToolOutput):
         )
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
+        lines.extend(_change_line(c) for c in whole.app_changes)
         if whole.now:
             shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
@@ -456,6 +543,19 @@ _WORDS: Final[Mapping[str, tuple[str, str]]] = {
 def _short(iso: str | None) -> str:
     """``2026-12-25T03:12:09Z`` as ``2026-12-25 03:12Z``."""
     return f"{iso[:10]} {iso[11:16]}Z" if iso and len(iso) >= 16 else "unknown time"
+
+
+def _change_line(change: AppChange) -> str:
+    words = _CHANGE_WORDS[change.what]
+    if change.before is not None and change.after is not None:
+        words += f": {change.before} to {change.after}"
+    elif change.count is not None:
+        words = f"{change.count} {words}"
+    return (
+        f"Between looks  {change.kind} {change.instance}: {words} (looks at "
+        f"{_short(change.earlier)}, {change.earlier_minutes_before_since} min before the "
+        f"window, and {_short(change.later)})"
+    )
 
 
 def _names(names: Any, most: int = 8) -> str:
@@ -1118,6 +1218,45 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
     )
 
 
+async def _compare(
+    sources: StackSources,
+    instances: Sequence[tuple[str, str]],
+    since: datetime,
+    now: datetime,
+) -> tuple[list[AppChange], int, Looks, str]:
+    """What differs in the apps' versions, warnings and answering, from the snapshots; never
+    raises: a database that cannot be read is said, not hidden."""
+    store = sources.snapshots()
+    if store is None:
+        return [], 0, Looks(state="off", compared=0), NOT_COMPARED_OFF
+    found = await store.looks(instances, since.timestamp())
+    if found is None:
+        return [], 0, Looks(state="unavailable", compared=0), NOT_COMPARED_UNREAD
+    result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp())
+    changes = [
+        AppChange(
+            kind=c.kind,
+            instance=c.instance,
+            what=c.what,
+            before=c.before,
+            after=c.after,
+            count=c.count,
+            earlier=_iso(datetime.fromtimestamp(c.earlier, tz=UTC)),
+            later=_iso(datetime.fromtimestamp(c.later, tz=UTC)),
+            earlier_minutes_before_since=max(round((since.timestamp() - c.earlier) / 60), 0),
+        )
+        for c in result.changes
+    ]
+    looks = Looks(
+        state="compared",
+        compared=len(result.compared),
+        skipped={
+            why: [f"{kind} {name}" for kind, name in names] for why, names in result.skipped.items()
+        },
+    )
+    return changes[:MAX_CHANGES], max(len(changes) - MAX_CHANGES, 0), looks, NOT_COMPARED
+
+
 def stack_timeline_tool(
     sources: StackSources, clock: Callable[[], datetime] | None = None
 ) -> ToolSpec:
@@ -1237,6 +1376,9 @@ def stack_timeline_tool(
             why: NotAsked(kinds=list(kinds), instances=sum(kinds.values()))
             for why, kinds in by_reason.items()
         }
+        shown, hidden, looks, not_compared = await _compare(
+            sources, [(i.kind, i.name) for i in enabled], since, now
+        )
         return StackTimeline(
             since=since_iso,
             until=_iso(now),
@@ -1253,7 +1395,10 @@ def stack_timeline_tool(
             now=unhealthy,
             now_not_shown=max(shown_names - MAX_NOW, 0),
             only=only,
-            not_compared=NOT_COMPARED,
+            app_changes=shown,
+            app_changes_not_shown=hidden,
+            looks=looks,
+            not_compared=not_compared,
         )
 
     return ToolSpec(
@@ -1263,11 +1408,10 @@ def stack_timeline_tool(
             "What happened since a time (default 24 hours): failed downloads and imports, "
             "stopped or restarted containers, and ordinary successes as counts. Trouble comes "
             "first, oldest first, since the first failure is the likelier cause; one group per "
-            "app and reason. Reads Docker's containers and the history of Sonarr, Radarr, Lidarr "
-            "and SABnzbd only, keeps nothing between calls and compares no versions or "
-            "warnings. `sources` says what was read in full, in part or not at all, `not_asked` "
-            "what was left out and why. A time from Docker's rounded text is marked about. For "
-            "how it is now, use stack_health."
+            "app and reason. Reads Docker and the history of Sonarr, Radarr, Lidarr and SABnzbd. "
+            "A changed or older version, new or gone warnings and an app that stopped answering "
+            "come from snapshots stack_health keeps (`app_changes`, `looks`). `sources` and "
+            "`not_asked` say what was not read. For how it is now, use stack_health."
         ),
         service="stack",
         input_model=TimelineInput,

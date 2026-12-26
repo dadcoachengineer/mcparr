@@ -42,7 +42,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, download_code, left_out, person_code, reasons
+from mcparr import __version__, download_code, left_out, person_code, reasons, snapshots
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -1140,6 +1140,9 @@ class McpService:
                 kinds=kinds,
                 messages=health.messages,
                 tools=lambda: self.runtime.config.tools,
+                snapshots=lambda: (
+                    snapshots.Snapshots(db) if self.runtime.config.server.keep_snapshots else None
+                ),
             ),
         )
         self._hold_for_log()
@@ -1659,6 +1662,7 @@ class McpService:
             shown.calling(policy, spec.service),
             download_code.deriving(self.runtime.credentials.install_secret),
             person_code.deriving(self.runtime.credentials.install_secret),
+            snapshots.deriving(self.runtime.credentials.install_secret),
         ):
             return await self._run_called(spec, arguments, used)
 

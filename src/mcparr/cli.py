@@ -327,6 +327,12 @@ def drop_unconfigured_memory(db: Database, config: Config) -> None:
     """Drop what tools keep of an instance that was removed or renamed (#118): only the memory of
     a configured kind and name is kept."""
     db.keep_memory({(i.kind, i.name) for i in config.instances})
+    # The looks at the apps go the same way, and all of them when the setting is off (#537).
+    db.snapshot_keep(
+        {(i.kind, i.name) for i in config.instances},
+        now=time.time(),
+        enabled=config.server.keep_snapshots,
+    )
 
 
 async def serve_stdio(
