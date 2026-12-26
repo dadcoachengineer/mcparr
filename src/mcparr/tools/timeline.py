@@ -30,7 +30,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, Self
@@ -39,7 +39,8 @@ import anyio
 from pydantic import Field, PrivateAttr
 
 from mcparr import snapshots
-from mcparr.config import Tools
+from mcparr.config import Instance, Tools
+from mcparr.db import SnapshotRow
 from mcparr.kinds import docker, lidarr, radarr, sabnzbd, sonarr
 from mcparr.kinds.common import InstanceName, unfenced
 from mcparr.kinds.servarr import moment
@@ -82,11 +83,16 @@ MAX_DAYS: Final = 14
 DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 100
 
-NOT_COMPARED: Final = (
+_COMPARED: Final = (
     "Versions, warnings and whether an app answered are compared with the snapshots a call of "
-    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, and free space for "
-    "Sonarr, Radarr and Lidarr. Not compared: anything else an app reports."
+    "stack_health or stack_timeline keeps, at most one in 6 hours for each app"
 )
+# The apps whose look keeps the free space of their root folders, by kind.
+_SPACE_KINDS: Final[Mapping[str, str]] = {
+    "sonarr": "Sonarr",
+    "radarr": "Radarr",
+    "lidarr": "Lidarr",
+}
 NOT_COMPARED_OFF: Final = (
     "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
     "switched off in the settings (server.keep_snapshots), and so is anything else an app reports."
@@ -99,6 +105,7 @@ NOT_COMPARED_UNREAD: Final = (
 # of the answer nothing.
 LOOK_SECONDS: Final = 4.0
 MAX_CHANGES: Final = 20
+MAX_FREE: Final = 10
 _SKIP_WORDS: Final[Mapping[str, str]] = {
     "no_earlier_look": "no look at or before the start of the window",
     "earlier_too_old": "the look before the window is more than twice the window older than it",
@@ -387,6 +394,24 @@ class SpaceDrop(ToolItem):
     earlier: str
     later: str
     see: str
+    probably_one_disk: bool = Field(
+        description="True where more than one root folder fell alike, of one app or several"
+    )
+
+
+class DiskFree(ToolItem):
+    """The free space of one figure at a look, of Sonarr, Radarr and Lidarr's root folders. It is
+    what the look read, at ``at``, not a reading of this call's own. Root folders whose figures
+    agree are probably one disk and make one entry; ``apps`` are the instances that have one of
+    them. No path is kept."""
+
+    apps: list[str]
+    free_bytes: int
+    probably_one_disk: bool = Field(
+        description="True where more than one root folder gave the figure, of one app or several"
+    )
+    at: str = Field(description="When the look that read the figure was taken, UTC")
+    see: str = Field(description="The tool that gives the current figure")
 
 
 class NotCompared(ToolItem):
@@ -481,6 +506,14 @@ class StackTimeline(ToolOutput):
         "had at the earlier look, Sonarr, Radarr and Lidarr only; an app that shares a disk is "
         "named in the same line",
     )
+    free_space: list[DiskFree] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Free space at each app's latest look, the least free first: not a current "
+        "reading, see `at`. An app is left out where its latest look has no figure or this call "
+        "could not read it",
+    )
+    free_space_not_shown: int = Field(default=0, exclude_if=lambda value: value == 0)
     looks: Looks
     not_compared: str = Field(description="What this answer does not compare")
     # Of the containers not inspected, over all instances: see ``_Read``.
@@ -642,6 +675,7 @@ class StackTimeline(ToolOutput):
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
         lines.extend(_between_lines(whole.app_changes, whole.space_drops))
+        lines.extend(_free_lines(whole.free_space, whole.free_space_not_shown))
         if whole.now:
             shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
@@ -759,12 +793,54 @@ def _size(number: int) -> str:
     return f"{value:.1f} TB"
 
 
+def _and(words: Sequence[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _not_compared(space: Collection[tuple[str, str]], off: Collection[tuple[str, str]]) -> str:
+    """What a comparison of looks covered: the free space of the kinds in ``space``, the
+    instances it was compared for, and of none whose storage tool is off (``off``)."""
+    compared, clauses, said = {kind for kind, _ in space}, [], []
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in compared]:
+        clauses.append(f"free space for {_and(names)}")
+    switched = {kind for kind, _ in off}
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in switched]:
+        tools = [f"{kind}_storage" for kind in _SPACE_KINDS if kind in switched]
+        said.append(
+            f" Free space is not compared for {_and(names)}: {_and(tools)} "
+            f"{'is' if len(tools) == 1 else 'are'} switched off in the settings."
+        )
+    return (
+        _COMPARED
+        + "".join(f", and {clause}" for clause in clauses)
+        + "."
+        + "".join(said)
+        + " Not compared: anything else an app reports."
+    )
+
+
 def _space_line(drop: SpaceDrop) -> str:
-    shared = "probably one disk, " if len(drop.apps) > 1 else ""
+    shared = "probably one disk, " if drop.probably_one_disk else ""
     return (
         f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
         f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
     )
+
+
+def _free_lines(disks: Sequence[DiskFree], not_shown: int) -> list[str]:
+    """One line for figures that agree, each with the time of its look: not a current one."""
+    if not disks:
+        return []
+    lines = ["Free space at the latest look:"]
+    for disk in disks:
+        shared = "probably one disk, " if disk.probably_one_disk else ""
+        lines.append(
+            f"  {_size(disk.free_bytes)} free at {_short(disk.at)}: "
+            f"{shared}{', '.join(disk.apps)} ({disk.see} shows the current figure)"
+        )
+    if not_shown:
+        lines.append(f"  {counted(not_shown, 'more disk')} with more free space not shown.")
+    return lines
 
 
 def _names(names: Any, most: int = 8) -> str:
@@ -1546,22 +1622,66 @@ def _reads(kinds: Mapping[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
     return tuple((kind, tuple(names)) for kind, names in merged.items())
 
 
+async def _disks(
+    store: snapshots.Snapshots,
+    instances: Sequence[Instance],
+    found: Mapping[tuple[str, str], tuple[object, SnapshotRow | None]],
+    left_out: Collection[tuple[str, str]],
+) -> tuple[list[DiskFree], int]:
+    """The free space the latest look of each app read, from what is stored: no request. Left
+    out: the apps in ``left_out`` (the storage tool switched off, or not read in this call), one
+    marked as not having given its last look, and a look at another address than the app has
+    now."""
+    unanswered = await store.unanswered(list(found))
+    # Without the key an address can't be told from another one, and then no figure is shown.
+    if unanswered is None or not snapshots.has_key():
+        return [], 0
+    addresses = {(i.kind, i.name): snapshots.code(i.url or "") for i in instances}
+    latest = {
+        key: row
+        for key, (_, row) in found.items()
+        if row is not None
+        and key not in left_out
+        and key not in unanswered
+        and row.address == addresses[key]
+    }
+    disks = []
+    for disk in snapshots.free_space(latest):
+        disks.append(
+            DiskFree(
+                apps=[f"{kind} {name}" for kind, name in disk.apps],
+                free_bytes=disk.free,
+                probably_one_disk=disk.places > 1,
+                at=_iso(datetime.fromtimestamp(disk.taken, tz=UTC)),
+                see=f"{disk.apps[0][0]}_storage",
+            )
+        )
+    return disks[:MAX_FREE], max(len(disks) - MAX_FREE, 0)
+
+
 async def _compare(
     sources: StackSources,
-    instances: Sequence[tuple[str, str]],
+    instances: Sequence[Instance],
     since: datetime,
     now: datetime,
     taken: tuple[int, list[str]],
-) -> tuple[list[AppChange], tuple[int, int], list[SpaceDrop], Looks, str]:
+    allowed: Tools,
+    failed: set[tuple[str, str]],
+) -> tuple[
+    list[AppChange], tuple[int, int], list[SpaceDrop], Looks, str, tuple[list[DiskFree], int]
+]:
     """What differs in the apps' versions, warnings and answering, from the snapshots; never
     raises: a database that cannot be read is said, not hidden."""
     store = sources.snapshots()
     if store is None:
-        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF
-    found = await store.looks(instances, since.timestamp())
+        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF, ([], 0)
+    found = await store.looks([(i.kind, i.name) for i in instances], since.timestamp())
     if found is None:
-        return [], (0, 0), [], Looks(state="unavailable", compared=0), NOT_COMPARED_UNREAD
-    result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp())
+        unavailable = Looks(state="unavailable", compared=0)
+        return [], (0, 0), [], unavailable, NOT_COMPARED_UNREAD, ([], 0)
+    # An app whose storage tool is switched off shows no figure of its disks anywhere.
+    hidden = {key for key in found if not allowed.is_enabled(f"{key[0]}_storage")}
+    result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp(), no_space=hidden)
     changes = [
         AppChange(
             kind=c.kind,
@@ -1609,6 +1729,7 @@ async def _compare(
             earlier=_iso(datetime.fromtimestamp(d.earlier, tz=UTC)),
             later=_iso(datetime.fromtimestamp(d.later, tz=UTC)),
             see=f"{d.apps[0][0]}_storage",
+            probably_one_disk=d.places > 1,
         )
         for d in result.space
     ]
@@ -1617,7 +1738,8 @@ async def _compare(
         (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
         drops[:MAX_CHANGES],
         looks,
-        NOT_COMPARED,
+        _not_compared(result.space_compared, hidden),
+        await _disks(store, instances, found, hidden | failed),
     )
 
 
@@ -1756,8 +1878,14 @@ def stack_timeline_tool(
             why: NotAsked(kinds=list(kinds), instances=sum(kinds.values()))
             for why, kinds in by_reason.items()
         }
-        shown, hidden, drops, looks, not_compared = await _compare(
-            sources, [(i.kind, i.name) for i in enabled], since, now, taken
+        # Asked in this call and not read: nothing older is said of their disks.
+        failed = {
+            (s.kind, s.instance)
+            for s, _ in results
+            if s.state == "not_read" and s.why != "switched_off"
+        }
+        shown, hidden, drops, looks, not_compared, (disks, more_disks) = await _compare(
+            sources, enabled, since, now, taken, allowed, failed
         )
         answer = StackTimeline(
             since=since_iso,
@@ -1781,6 +1909,8 @@ def stack_timeline_tool(
             space_drops_not_shown=hidden[1],
             looks=looks,
             not_compared=not_compared,
+            free_space=disks,
+            free_space_not_shown=more_disks,
         )
         answer._ask_again = sum(read.ask_again for _, read in results if read is not None)
         answer._logs_on = allowed.is_enabled("docker_logs")

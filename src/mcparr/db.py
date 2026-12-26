@@ -1099,6 +1099,15 @@ class Database:
                 found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
         return found
 
+    def snapshot_unanswered(self, instances: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+        """The (kind, instance) pairs marked as not having given a look in the time a call had,
+        kept until one is given. The mark is made only where a look was due (the last one at
+        least :data:`SNAPSHOT_GAP_SECONDS` old, or none): an app that failed to answer while
+        its look was younger has none."""
+        with self._connect() as conn:
+            marked = conn.execute("SELECT DISTINCT kind, instance FROM app_snapshot WHERE cut = 1")
+            return {(kind, instance) for kind, instance in marked} & set(instances)
+
     def snapshot_due(
         self, instances: Collection[tuple[str, str]], now: float
     ) -> set[tuple[str, str]]:
