@@ -22,12 +22,17 @@ in its title or its authors as shown, ignoring case, accents and punctuation, an
 those books. A book Calibre-Web finds only by series, tag or transliteration is not returned.
 With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as plain letters.
 
-- New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
-  failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
-  and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
-  Everyday messages (qBittorrent's normal level: a torrent added, removed or resumed, and the
-  command line of an external program) are never read, so the log is not complete; the command
-  line is also hidden where it stands between backticks, as a second guard.
+- New tool `qbittorrent_log`: qBittorrent's own log (a port it cannot open for torrents or for the
+  embedded tracker, a torrent in error, a failed login), warnings and critical messages by default.
+  It is qBittorrent's memory of its log and starts anew when qBittorrent restarts. It never shows
+  the name tried at a failed login. Everyday messages (qBittorrent's normal level: a torrent added,
+  removed or resumed, and the command line of an external program) are never read, so the log is not
+  complete; the command line is also hidden where it stands between backticks, as a second guard.
+  With its web port taken qBittorrent has no web interface, so this tool cannot reach it: the reason
+  (`WebUI: Unable to bind ... port`) stands in `docker_logs`, which the description and the error
+  say. `contains` searches the newest 10,000 messages at that severity (every message read, not only
+  the `limit` newest), pages the matches by `limit` and `offset`, and says how many it searched and
+  if older ones were not searched (#598).
 
 **Fixed:**
 - **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at

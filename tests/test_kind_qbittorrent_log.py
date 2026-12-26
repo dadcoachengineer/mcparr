@@ -21,7 +21,6 @@ import httpx
 import pytest
 from kind_harness import call, dumped, tool
 from pydantic import ValidationError
-from test_service import Setup, client, setup, swap  # noqa: F401
 
 from mcparr import left_out
 from mcparr.config import ToolDefault, Tools
@@ -335,7 +334,6 @@ async def test_contains_searches_the_messages_read_as_they_are_shown_in_any_case
     output, _ = await read(rows, {"contains": "NO space left"})
     assert [m.id for m in output.lines] == [0, 2]
     assert output.searched == 3
-    assert output.places == [2, 0]
     assert "matching messages" in output.text()
 
 
@@ -365,17 +363,87 @@ async def test_contains_never_matches_the_fence_and_reads_a_text_as_it_is_writte
         assert len(output.lines) == count, needle
 
 
-async def test_a_cut_page_of_a_search_leads_on_from_the_right_message() -> None:
-    rows = [(WARNING, f"match {n:04d}" if n % 2 == 0 else f"other {n:04d}") for n in range(40)]
+async def test_contains_searches_every_message_read_and_not_only_the_limit_newest() -> None:
+    rows = [(WARNING, "needle early" if n == 5 else f"filler {n}") for n in range(400)]
+    output, _ = await read(rows, {"contains": "needle", "limit": 10})
+    assert [m.id for m in output.lines] == [5]
+    assert output.searched == 400
+    assert output.next_offset is None
+    assert output.search_reached_all is True
+    assert output.messages == 400
+
+
+async def test_the_matches_are_paged_by_limit_and_offset_with_no_gap_and_no_repeat() -> None:
+    rows = [(WARNING, f"match {n:04d}" if n % 3 == 0 else f"other {n:04d}") for n in range(300)]
+    ids: list[int] = []
+    offset = 0
+    for _ in range(40):
+        page, _ = await read(rows, {"contains": "match", "limit": 7, "offset": offset})
+        ids = [m.id for m in page.lines] + ids
+        if page.next_offset is None:
+            break
+        assert page.next_offset == offset + 7
+        offset = page.next_offset
+    assert ids == list(range(0, 300, 3))
+
+
+async def test_a_page_that_ends_with_the_last_match_says_no_more_and_one_before_it_says_more() -> (
+    None
+):
+    rows = [(WARNING, f"match {n}") for n in range(10)]
+    last, _ = await read(rows, {"contains": "match", "limit": 10})
+    assert last.next_offset is None
+    before, _ = await read(rows, {"contains": "match", "limit": 9})
+    assert before.next_offset == 9
+    assert [m.id for m in before.lines] == list(range(1, 10))
+
+
+async def test_the_search_stops_when_the_page_and_one_more_match_are_found() -> None:
+    rows = [(WARNING, f"match {n}") for n in range(2000)]
+    output, _ = await read(rows, {"contains": "match", "limit": 5})
+    assert output.searched == 6
+    assert output.next_offset == 5
+
+
+async def test_the_search_is_bound_and_says_that_older_messages_were_not_searched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(qb, "SEARCH_MAX", 50)
+    rows = [(WARNING, "needle" if n in (3, 80) else f"filler {n}") for n in range(120)]
+    output, _ = await read(rows, {"contains": "needle"})
+    assert [m.id for m in output.lines] == [80]  # id 3 is beyond the newest 50
+    assert output.searched == 50
+    assert output.search_reached_all is False
+    assert output.next_offset is None
+    assert any("Only the newest 50" in note for note in output.own_notes())
+    assert "Only the newest 50" in output.text()
+    whole, _ = await read(rows, {"contains": "needle", "since": "1d"})
+    assert whole.search_reached_all is True  # since drops the old rows: nothing is left unsearched
+    plain, _ = await read(rows)
+    assert plain.search_reached_all is None
+
+
+async def test_what_a_search_finds_is_what_the_answer_shows_over_a_log_of_every_kind() -> None:
+    """The oracle: read the log whole, as it is shown, and search that text by hand."""
+    kinds = [row for row in LINES]
+    rows = [(row[1], row[2]) for _ in range(6) for row in kinds]
+    shown_all, _ = await read(rows, {"limit": 500, "level": "info"})
+    assert len(shown_all.lines) == len(rows)
+    for needle in ["REDACTED", "listening", "Reason", "198.51", "fake", "`", "[", "&", "no space"]:
+        wanted = [m.id for m in shown_all.lines if needle.casefold() in qb._searchable(m.text)]
+        found, _ = await read(rows, {"limit": 500, "level": "info", "contains": needle})
+        assert [m.id for m in found.lines] == wanted, needle
+
+
+async def test_a_cut_page_of_a_search_leads_on_from_the_right_match() -> None:
+    rows = [(WARNING, f"match {n:04d}" if n % 2 == 0 else f"other {n:04d}") for n in range(60)]
     output, _ = await read(rows, {"contains": "match", "limit": 30})
-    assert output.searched == 30
-    assert [m.id for m in output.lines][-1] == 38
+    assert [m.id for m in output.lines][-1] == 58
     kept = output.first(5)
-    assert [m.id for m in kept.lines] == [30, 32, 34, 36, 38]
-    # Id 30 stood tenth among the 30 read, newest first (rank 9): the next read begins after it.
-    assert kept.next_offset == 10
+    assert [m.id for m in kept.lines] == [50, 52, 54, 56, 58]
+    assert kept.next_offset == 5
     onwards, _ = await read(rows, {"contains": "match", "limit": 30, "offset": kept.next_offset})
-    assert [m.id for m in onwards.lines][-1] == 28
+    assert [m.id for m in onwards.lines][-1] == 48
 
 
 # --- what is hidden: each kind of line qBittorrent writes ----------------------------------------
@@ -803,6 +871,27 @@ async def test_a_missing_route_and_a_refused_login_are_said_as_what_they_mean(
     assert "192.0.2" not in str(raised.value)
 
 
+def _refuse_connection(_: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused")
+
+
+@pytest.mark.parametrize(
+    "answer", [_refuse_connection, lambda _: httpx.Response(502, text="Bad Gateway")]
+)
+async def test_a_web_interface_that_cannot_be_reached_points_to_docker_logs(answer: Any) -> None:
+    """With its web port taken qBittorrent has no web interface: the reason is in its container's
+    log, which this tool cannot show."""
+    with pytest.raises(ServiceError, match=r"docker_logs") as raised:
+        await call(QBITTORRENT, "qbittorrent_log", {LOG: answer}, {})
+    assert "web port" in str(raised.value)
+    assert "192.0.2" not in str(raised.value)
+
+
+async def test_a_404_names_another_program_on_the_port_too() -> None:
+    with pytest.raises(NotFound, match="docker_logs"):
+        await call(QBITTORRENT, "qbittorrent_log", {LOG: lambda _: httpx.Response(404)}, {})
+
+
 async def test_another_failure_of_the_read_is_left_as_it_is() -> None:
     with pytest.raises(ServiceError, match="HTTP 500"):
         await call(
@@ -835,9 +924,10 @@ def test_the_output_is_json_with_every_hint_in_the_notes_and_the_text() -> None:
     spec = tool(QBITTORRENT, "qbittorrent_log")
     properties = spec.output_model.model_json_schema()["properties"]
     assert "memory_note" in properties
-    assert "never in an answer" in properties["places"]["description"]
-    assert qb.Log.hidden_fields == ("places",)
+    assert "places" not in properties
     assert "places" not in spec.description
+    assert "docker_logs" in spec.description
+    assert "10,000" in spec.description
 
 
 def offered(default: ToolDefault, overrides: dict[str, ToolDefault] | None = None) -> bool:
@@ -886,13 +976,12 @@ async def test_the_text_form_says_what_was_asked_and_what_is_missing() -> None:
     asked = await read(recent([7200, 60]), {"since": "1h", "offset": 0, "contains": "ago"})
     head = asked[0].text().splitlines()[0]
     assert "matching messages of 1 at warning and above, since 20" in head
-    assert "of 1 searched" in head
+    assert "1 searched" in head
     skipped, _ = await read(rows, {"limit": 10, "offset": 5})
     assert "after the newest 5" in skipped.text().splitlines()[0]
     cut = skipped.first(3)
     assert "(older messages not shown)" in cut.text().splitlines()[0]
     assert cut.next_offset == 8
-    assert cut.places is None  # without a search the messages follow one another
 
 
 async def test_a_message_with_nothing_to_show_has_no_text_and_no_time() -> None:
@@ -988,48 +1077,66 @@ async def test_a_name_that_is_not_the_whole_form_of_a_bind_line_is_hidden_in_a_b
     assert "[REDACTED]" in line
 
 
-async def test_the_places_of_a_search_are_never_in_an_answer(setup: Setup) -> None:  # noqa: F811
-    lines = [qb.LogMessage(id=n, time=None, level="warning", text=f"hit {n}") for n in range(3)]
-
-    async def answer(context: Any, arguments: Any) -> qb.Log:
-        return qb.Log.model_construct(
-            instance="main",
-            level=qb.LogLevel.WARNING,
-            lines=lines,
-            truncated=False,
-            offset=0,
-            messages=3,
-            next_offset=None,
-            since=None,
-            searched=3,
-            places=[2, 1, 0],
-            memory_note=qb.MEMORY_NOTE,
-        )
-
-    swap(setup, "fakearr_status", run=answer, output_model=qb.Log)
-    async with client(setup) as c:
-        result = await c.call_tool("fakearr_status", {"instance": "main"})
-    assert not result.is_error
-    assert result.structured_content is not None
-    assert "places" not in result.structured_content
-    assert '"places"' not in result.content[0].text  # type: ignore[union-attr]
-
-
-async def test_a_page_of_a_search_says_the_next_may_hold_no_match_and_a_plain_page_does_not() -> (
-    None
-):
+async def test_a_page_of_a_search_says_no_more_than_a_plain_page_does() -> None:
     from mcparr.tools.fit import read_on_note
 
     rows = [(WARNING, f"line {n}") for n in range(10)]
-    searched, _ = await read(rows, {"limit": 4, "contains": "line"})
-    asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate(
-        {"limit": 4, "contains": "line"}
-    )
-    note = read_on_note(searched, asked)
-    assert note is not None
-    assert "the next page may hold no match" in note
-    plain, _ = await read(rows, {"limit": 4})
-    plain_asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate({"limit": 4})
-    note = read_on_note(plain, plain_asked)
-    assert note is not None
-    assert "may" not in note
+    for arguments in ({"limit": 4, "contains": "line"}, {"limit": 4}):
+        page, _ = await read(rows, arguments)
+        asked = tool(QBITTORRENT, "qbittorrent_log").input_model.model_validate(arguments)
+        note = read_on_note(page, asked)
+        assert note == "Ask with offset=4 to read on."
+
+
+def test_a_cancelled_search_stops_at_the_next_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def cancelled() -> None:
+        seen.append(1)
+        if len(seen) == 3:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(qb, "check_cancelled", cancelled)
+    rows = [
+        {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(50)
+    ]
+    with pytest.raises(RuntimeError, match="cancelled"):
+        qb._window(rows, 0, 10, "zz")
+    assert len(seen) == 3
+
+
+async def test_a_cancelled_search_frees_its_slot_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two searches that would take 20 s each are cancelled; a small call is not kept waiting."""
+    import anyio
+
+    from mcparr.kinds.common import masking
+
+    real = qb._message
+
+    def slow(item: Any) -> Any:
+        time.sleep(0.01)
+        return real(item)
+
+    monkeypatch.setattr(qb, "_message", slow)
+    rows = [
+        {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(2000)
+    ]
+    started = time.perf_counter()
+    async with anyio.create_task_group() as group:
+        for _ in range(2):
+            group.start_soon(masking, qb.POOL, qb._window, rows, 0, 5, "zz")
+        await anyio.sleep(0.2)
+        group.cancel_scope.cancel()
+    assert time.perf_counter() - started < 3
+    small = await masking(qb.POOL, qb._window, rows[:3], 0, 5, "m")
+    assert len(small[0]) == 3
+    assert time.perf_counter() - started < 4
+
+
+def test_the_notes_name_level_and_since_and_docker_logs_if_it_is_on_the_list() -> None:
+    log = qb.Log.model_construct(search_reached_all=False, memory_note="m")
+    note = " ".join(qb.Log.own_notes(log))
+    assert "`level`" in note
+    assert "`since`" in note
+    spec = tool(QBITTORRENT, "qbittorrent_log")
+    assert "if this container is on its list" in spec.description
