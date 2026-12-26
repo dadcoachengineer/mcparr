@@ -135,6 +135,7 @@ def with_policy(detail: dict[str, Any], policy: str) -> dict[str, Any]:
 def docker_answers(**more: Any) -> dict[str, Any]:
     return {
         "/containers/json": container_list(),
+        "/containers/new-tool/json": inspection("new-tool", StartedAt="2026-12-25T04:00:02Z"),
         "/containers/downloader/json": inspection(
             "downloader", StartedAt="2026-12-25T03:10:12.5Z", FinishedAt="2026-12-25T03:07:31.5Z"
         ),
@@ -385,10 +386,11 @@ async def test_what_was_asked_and_what_was_not() -> None:
 
 async def test_what_is_not_compared_is_said_in_the_field_the_text_and_the_notes() -> None:
     output, _ = await run()
-    assert output.not_compared == tl.NOT_COMPARED
-    assert tl.NOT_COMPARED in output.text()
-    assert tl.NOT_COMPARED in output.own_notes()
-    assert tl.NOT_COMPARED.count(".") == 1  # one short sentence
+    # With no store (the setting off) it says that, in the field, the text and the notes.
+    assert output.not_compared == tl.NOT_COMPARED_OFF
+    assert tl.NOT_COMPARED_OFF in output.text()
+    assert tl.NOT_COMPARED_OFF in output.own_notes()
+    assert output.looks.state == "off"
 
 
 async def test_nothing_is_stored() -> None:
@@ -409,13 +411,15 @@ async def test_nothing_is_stored() -> None:
 
 async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> None:
     spec = stack_timeline_tool(sources())
-    assert dict(spec.reads) == {
-        "docker": ("containers", "inspect"),
-        "sonarr": ("history",),
-        "radarr": ("history",),
-        "lidarr": ("history",),
-        "sabnzbd": ("history",),
-    }
+    reads = dict(spec.reads)
+    # The history and container reads, and for a look at any app only what stack_health sends.
+    for kind, names in tl.READS:
+        assert set(names) <= set(reads[kind])
+    for name, each in KINDS.items():
+        extra = {*each.probe_requests, *each.warning_requests, *each.place_requests}
+        own = {n for k, ns in tl.READS if k == name for n in ns}
+        assert set(reads.get(name, ())) == own | extra, name
+    assert reads["sonarr"] == ("history", "status", "health", "rootfolder")
     assert allowed_for(spec, KINDS) == {k: frozenset(n) for k, n in spec.reads}
     _, context = await run()
     sent = sorted((i, r.method, r.url.path) for i, r in context.read_from)
@@ -425,6 +429,7 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
         ("host", "GET", "/containers/crasher/json"),
         ("host", "GET", "/containers/downloader/json"),
         ("host", "GET", "/containers/json"),
+        ("host", "GET", "/containers/new-tool/json"),
         ("host", "GET", "/containers/vpn/json"),
         ("music", "GET", "/api/v1/history"),
         ("tv", "GET", "/api/v3/history"),
@@ -438,7 +443,7 @@ async def test_the_requests_each_source_reports_are_the_requests_sent() -> None:
     sent: dict[str, int] = {}
     for instance, _ in context.read_from:
         sent[instance] = sent.get(instance, 0) + 1
-    assert counted == sent == {"host": 5, "tv": 1, "film": 1, "music": 1, "usenet": 1}
+    assert counted == sent == {"host": 6, "tv": 1, "film": 1, "music": 1, "usenet": 1}
 
 
 def test_it_is_a_tool_of_the_stack_and_is_offered_with_no_app() -> None:
@@ -536,7 +541,10 @@ async def test_a_container_whose_own_time_is_before_the_window_is_not_reported()
     assert ("docker", "host", "container_restarted") not in by(output)
 
 
-async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text() -> None:
+async def test_at_most_ten_containers_are_inspected_and_the_rest_keep_their_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(14)
@@ -870,20 +878,61 @@ async def test_a_container_docker_keeps_restarting_is_trouble_not_a_change() -> 
     assert "its log may tell why" not in quiet.text()
 
 
-async def test_a_container_made_in_the_window_that_docker_restarts_is_not_marked_older() -> None:
+async def test_a_container_made_in_the_window_that_docker_restarts_is_trouble_and_says_both() -> (
+    None
+):
     listing = [
-        summary("fresh", "running", Created=int(at(4, 0).timestamp()), Status="Up 5 minutes")
+        summary("fresh", "running", Created=int(at(4, 0).timestamp()), Status="Up 5 minutes"),
+        summary("plain", "running", Created=int(at(4, 0).timestamp()), Status="Up 4 hours"),
     ]
     answers = {
         "/containers/json": listing,
         "/containers/fresh/json": inspection(
-            "fresh", restarts=3, StartedAt="2026-12-25T07:55:00Z", FinishedAt="2026-12-25T07:54:00Z"
+            "fresh",
+            restarts=21,
+            StartedAt="2026-12-25T07:55:00Z",
+            FinishedAt="2026-12-25T07:54:00Z",
         ),
     }
     output, _ = await run(world=others(host=(DOCKER, answers)))
-    # Created in the window: it is "created", and not also a restart (the creation says it).
-    assert ("docker", "host", "container_created") in by(output)
-    assert ("docker", "host", "container_restarted_by_docker") not in by(output)
+    group = by(output)[("docker", "host", "container_restarted_by_docker")]
+    assert group.tier == "trouble"
+    # It began inside the window: made, then restarted. No "may have begun before".
+    assert not group.began_before
+    [member] = group.members
+    assert member.created == "2026-12-25T04:00:00Z"
+    assert "created 04:00Z, then restarted by Docker 21 times" in output.text()
+    # What was only made stays a creation, and the restarted one is not also one.
+    created = by(output)[("docker", "host", "container_created")]
+    assert [m.name for m in created.members] == ["<<untrusted:docker.container.name>>plain<</>>"]
+
+
+async def test_a_container_made_in_the_window_that_ended_badly_is_one_event() -> None:
+    listing = [
+        summary(
+            "broken",
+            "exited",
+            Created=int(at(4, 0).timestamp()),
+            Status="Exited (1) 10 minutes ago",
+        )
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    stopped = by(output)[("docker", "host", "container_stopped")]
+    assert stopped.tier == "trouble"
+    assert stopped.members[0].created == "2026-12-25T04:00:00Z"
+    assert ("docker", "host", "container_created") not in by(output)
+
+
+async def test_what_ended_badly_or_restarts_is_inspected_before_what_was_only_made() -> None:
+    made = [
+        summary(f"new{n}", "running", Created=int(at(5, 0).timestamp()), Status="Up 3 hours")
+        for n in range(15)
+    ]
+    ended = [summary("bad", "exited", Created=1_760_000_000, Status="Exited (1) 3 hours ago")]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": made + ended})))
+    assert ("docker", "host", "container_stopped") in by(output)
+    # With a made one for every creation of an update, the ones that need a look still come first.
+    assert by(output)[("docker", "host", "container_stopped")].members[0].exit_code == 1
 
 
 async def test_a_restart_without_the_detail_stays_a_change() -> None:
@@ -1017,7 +1066,10 @@ async def test_25_stopped_by_hand_do_not_push_out_the_one_unhealthy_now() -> Non
     assert line.count(" more") == 1  # one number, not two
 
 
-async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash() -> None:
+async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"c{n:02d}", "running", Created=1_760_000_000, Status="Up 2 hours")
         for n in range(12)
@@ -1026,16 +1078,19 @@ async def test_a_restart_where_no_detail_was_read_says_it_cannot_be_told_from_a_
     answers.update({f"/containers/c{n:02d}/json": inspection(f"c{n:02d}") for n in range(12)})
     output, _ = await run(world=others(host=(DOCKER, answers)))
     assert output.sources["host"].not_inspected == 2
-    assert "2 containers listed as restarted had no restart count read" in output.text()
+    assert "2 containers listed as restarted or new had no restart count read" in output.text()
     off = Tools(overrides={"docker_container": ToolDefault.DISABLED})
     output, _ = await run(world=others(host=(DOCKER, answers)), tools=off)
     assert output.sources["host"].not_inspected == 12
-    assert "12 containers listed as restarted had no restart count read" in output.text()
+    assert "12 containers listed as restarted or new had no restart count read" in output.text()
     quiet, _ = await run()
     assert "had no restart count read" not in quiet.text()
 
 
-async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts() -> None:
+async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tl, "MAX_INSPECTED", 10)  # the limit is 100; a small one is easier to fill
     listing = [
         summary(f"hand{n}", "exited", Created=1_760_000_000, Status="Exited (143) 1 hours ago")
         for n in range(6)
@@ -1070,7 +1125,7 @@ async def test_a_detail_with_no_restart_count_is_not_taken_for_a_restart_by_dock
     assert ("docker", "host", "container_restarted") in by(output)
     assert ("docker", "host", "container_restarted_by_docker") not in by(output)
     assert output.sources["host"].not_inspected == 1
-    assert "1 container listed as restarted had no restart count read" in output.text()
+    assert "1 container listed as restarted or new had no restart count read" in output.text()
 
 
 async def test_a_page_that_reached_the_window_s_start_is_the_last_one_read() -> None:
@@ -1329,3 +1384,37 @@ async def timeline_run(count: int, arguments: dict[str, Any]) -> StackTimeline:
         output = await spec.run(context, model)
     assert isinstance(output, StackTimeline)
     return output
+
+
+async def test_a_failure_older_than_the_hour_before_is_no_sign_of_an_earlier_run() -> None:
+    rows = [
+        failed(1, completed=int(at(2, 46).timestamp())),
+        failed(2, completed=int(at(0, 57).timestamp())),
+    ]
+    rows.sort(key=lambda r: r["completed"], reverse=True)
+    output, _ = await run(world=others(usenet=(SABNZBD, {"/api": FakeSab(history=rows)})))
+    group = next(g for g in output.groups if g.what == "download_failed" and g.kind == "sabnzbd")
+    assert not group.began_before
+    assert group.began_before_because is None
+
+
+async def test_a_failure_in_the_hour_before_the_window_says_why_it_may_have_begun_earlier() -> None:
+    rows = [
+        failed(1, completed=int(at(2, 46).timestamp())),
+        failed(2, completed=int(at(1, 30).timestamp())),
+    ]
+    rows.sort(key=lambda r: r["completed"], reverse=True)
+    output, _ = await run(world=others(usenet=(SABNZBD, {"/api": FakeSab(history=rows)})))
+    group = next(g for g in output.groups if g.what == "download_failed" and g.kind == "sabnzbd")
+    assert group.began_before_because == "seen_before"
+    assert "(the same was seen in the hour before)" in output.text()
+
+
+async def test_a_read_cut_short_says_that_older_entries_were_not_read() -> None:
+    rows = [
+        row(at(7, 0) - timedelta(seconds=n), "downloadFailed", n, message="x") for n in range(250)
+    ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    group = by(output)[("sonarr", "tv", "download_failed")]
+    assert group.began_before_because == "older_not_read"
+    assert "(older entries were not read)" in output.text()

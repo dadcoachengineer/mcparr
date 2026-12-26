@@ -94,6 +94,20 @@ type ProbeFunction = Callable[[ServiceClient], Awaitable[Probe]]
 # Reads the app's stored list of its own warnings (never starts a check). It may send only the
 # requests in ``warning_requests``.
 type WarningsFunction = Callable[[ServiceClient], Awaitable[Sequence[AppWarning]]]
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where an app keeps its media, and how much room is left there: a root folder's path and
+    its free bytes, as the app wrote them. ``stack_health`` keeps only a keyed code of the path
+    and the free bytes (#537); a path is never kept or shown."""
+
+    path: str
+    free: int
+
+
+# Reads the places of the app (its root folders), with the requests in ``place_requests``.
+type PlacesFunction = Callable[[ServiceClient], Awaitable[Sequence[Place]]]
 type HeaderFunction = Callable[[Mapping[str, str]], Mapping[str, str]]
 type PathFunction = Callable[[BaseModel], Sequence[Path]]
 
@@ -145,6 +159,10 @@ class ServiceKind:
     warnings: WarningsFunction | None = None
     warning_requests: tuple[str, ...] = ()
     warnings_tool: str | None = None
+    # For an app that tells how much room is left where it keeps its media: how a snapshot reads
+    # it (#537), and the rules it sends, on the request list and sent by no other call.
+    places: PlacesFunction | None = None
+    place_requests: tuple[str, ...] = ()
     # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
     # are missing, beside a state that stays what it was.
     needs: tuple[ToolNeed, ...] = ()
@@ -176,6 +194,10 @@ class ServiceKind:
             tool.name for tool in self.tools
         }:
             raise ValueError(f"{self.schema.name}: {self.warnings_tool} is not one of its tools")
+        if (self.places is None) != (not self.place_requests):
+            raise ValueError(f"{self.schema.name}: places and their requests come together")
+        if not set(self.place_requests) <= self.rule_names:
+            raise ValueError(f"{self.schema.name}: place requests are not on the request list")
         for option, listing in self.choices.items():
             if option not in self.schema.options.model_fields:
                 raise ValueError(f"{self.schema.name}: {option} is not one of its options")

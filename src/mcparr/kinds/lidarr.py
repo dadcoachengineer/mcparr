@@ -76,6 +76,7 @@ from mcparr.kinds.servarr import (
     quality,
     queue_note,
     queue_rows,
+    read_places,
     read_status,
     read_storage,
     read_warnings,
@@ -95,6 +96,7 @@ from mcparr.tools.registry import (
     MAX_STRING_LENGTH,
     BadArguments,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -436,6 +438,10 @@ class History(Paged):
     items: list[HistoryItem]
     offset: int = Field(default=0, exclude_if=lambda value: value == 0)
     order_unproven: bool = Field(default=False, exclude_if=lambda value: not value)
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        # With ``since`` the total is not known, and the text says what an empty page means.
+        return None if self.total is None else super().past_end_note(arguments)
 
     def text(self) -> str:
         if self.total is None and self.returned == 0 and self.offset > 0:
@@ -1531,6 +1537,8 @@ LIDARR: Final = ServiceKind(
     probe=probe,
     probe_requests=("status",),
     warnings=read_warnings,
+    places=read_places,
+    place_requests=("rootfolder",),
     warning_requests=("health",),
     warnings_tool="lidarr_status",
     headers=headers,

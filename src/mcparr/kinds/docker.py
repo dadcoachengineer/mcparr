@@ -32,13 +32,14 @@ Every log line is redacted and fenced.
 
 from __future__ import annotations
 
+import contextlib
 import heapq
 import ipaddress
 import math
 import re
 import struct
 from collections import deque
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -662,6 +663,26 @@ def _detail(instance: str, found: Mapping[str, Any]) -> Detail:
         )[:20],
         mounts=_mounts(found.get("Mounts")),
     )
+
+
+@contextlib.asynccontextmanager
+async def inspecting(
+    context: ToolContext, instance: str
+) -> AsyncIterator[Callable[[str], Awaitable[Detail]]]:
+    """One client for many containers' details, closed at the end also when the caller is cut or
+    cancelled. A client of its own for each costs about 10 ms of SSL setup on the event loop."""
+    chosen = choose_instance(context, KIND, instance)
+    client = context.client(chosen)
+
+    async def one(container: str) -> Detail:
+        name = ContainerInput(instance=chosen, container=container).container
+        return _detail(chosen, await _inspect(client, name))
+
+    try:
+        yield one
+    finally:
+        with anyio.CancelScope(shield=True):
+            await client.aclose()
 
 
 async def container(context: ToolContext, arguments: ContainerInput) -> Detail:

@@ -21,6 +21,8 @@ processes can write to it at once. It holds:
   cookie itself;
 - ``export_lease``: which server process exports logs, until when (section 8);
 - ``export_cursor``: per log export destination and stream, the last record sent;
+- ``app_snapshot``: a small look at each app (time, answered, version, counts, keyed codes of its
+  warnings), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537);
 - ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
   service shows, and the policy last logged (#333).
 
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import sqlite3
 import stat
@@ -43,6 +46,7 @@ from typing import Final
 
 DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
+_log = logging.getLogger("mcparr.db")
 SCHEMA_VERSION: Final = 2
 MAX_LOG_LABEL: Final = 100
 # The masking log is kept for good, so a file that flips without end must not fill the disk. At
@@ -147,6 +151,20 @@ CREATE TABLE IF NOT EXISTS tool_memory (
     key TEXT NOT NULL,
     value TEXT NOT NULL,
     PRIMARY KEY (kind, instance, key)
+);
+CREATE TABLE IF NOT EXISTS app_snapshot (
+    kind TEXT NOT NULL,
+    instance TEXT NOT NULL,
+    taken REAL NOT NULL,
+    answered INTEGER NOT NULL,
+    version TEXT,
+    warnings INTEGER,
+    errors INTEGER,
+    codes TEXT NOT NULL,
+    address TEXT NOT NULL,
+    space TEXT NOT NULL DEFAULT '',
+    cut INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, instance, taken)
 );
 CREATE TABLE IF NOT EXISTS masking_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -326,6 +344,39 @@ class Session:
     last_seen: float
 
 
+@dataclass(frozen=True)
+class SnapshotRow:
+    """One look at an app, as ``app_snapshot`` keeps it. ``version`` is a plain version or a keyed
+    code, ``codes`` one keyed code per warning, ``address`` a keyed code of the instance's address.
+    ``answered`` False, or a count None, means the app did not answer, or the list was not read:
+    never a zero."""
+
+    kind: str
+    instance: str
+    taken: float
+    answered: bool
+    version: str | None
+    warnings: int | None
+    errors: int | None
+    codes: tuple[str, ...]
+    address: str
+    # One ``code:free_bytes`` for each place the app keeps media: a keyed code of the path, and
+    # the free bytes there. Never the path.
+    space: tuple[str, ...] = ()
+    # True for a look that was not given: the app did not answer in the time a call gave it. It
+    # says nothing of the app, is not compared with, and is asked for again after an hour.
+    cut: bool = False
+
+
+# How a look is kept (#537): not twice within this long, and not longer than this.
+SNAPSHOT_GAP_SECONDS: Final = 6 * 3600.0
+SNAPSHOT_KEEP_SECONDS: Final = 30 * _DAY
+# A look that was not given (``SnapshotRow.cut``) is asked for again after this long.
+SNAPSHOT_RETRY_SECONDS: Final = 3600.0
+# A look dated this far after now is from a clock that was wrong: it goes.
+SNAPSHOT_SKEW_SECONDS: Final = 120.0
+
+
 class Database:
     """Access to ``mcparr.db``. Safe to use from several processes."""
 
@@ -368,6 +419,7 @@ class Database:
             _add_masking_log_guard(conn)
             _add_rejection_seq(conn)
             _add_activity_transport(conn)
+            _add_snapshot_cut(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -954,6 +1006,179 @@ class Database:
                         (kind, instance),
                     )
 
+    # --- snapshots of the apps (#537) -----------------------------------------------------------
+
+    def snapshot_epoch(self) -> int:
+        """The number that every deletion of all the looks raises. A store that took it before a
+        deletion cannot write after it (``snapshot_take``)."""
+        with self._connect() as conn:
+            return _epoch_of(conn)
+
+    def snapshot_take(
+        self, rows: Sequence[SnapshotRow], *, now: float, epoch: int | None = None
+    ) -> int:
+        """Keep each of ``rows`` unless its instance was looked at within the last six hours, in
+        one transaction, so two calls at once keep one. A look of an instance at another address
+        replaces the older looks: they were of another server. Looks past 30 days go. Returns how
+        many were kept. With ``epoch``, nothing is kept if all the looks were deleted since that
+        number was read, decided in the same transaction as the write."""
+        kept = 0
+        with self._connect() as conn:
+            if epoch is not None and _epoch_of(conn) != epoch:
+                return 0
+            conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
+            # Looks dated after now are from a wrong clock: they go and hold nothing up.
+            conn.execute("DELETE FROM app_snapshot WHERE taken > ?", (now + SNAPSHOT_SKEW_SECONDS,))
+            for row in rows:
+                conn.execute(
+                    "DELETE FROM app_snapshot WHERE kind = ? AND instance = ? AND address != ?",
+                    (row.kind, row.instance, row.address),
+                )
+                (last,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0",
+                    (row.kind, row.instance),
+                ).fetchone()
+                if row.cut:
+                    (tried,) = conn.execute(
+                        "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                        " AND cut = 1",
+                        (row.kind, row.instance),
+                    ).fetchone()
+                    # Not given: noted once an hour, and only where a look is due at all.
+                    if (last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS) or (
+                        tried is not None and not row.taken - tried >= SNAPSHOT_RETRY_SECONDS
+                    ):
+                        continue
+                elif last is not None and not row.taken - last >= SNAPSHOT_GAP_SECONDS:
+                    continue
+                # A look that was not given is replaced by the next one, given or not.
+                conn.execute(
+                    "DELETE FROM app_snapshot WHERE kind = ? AND instance = ? AND cut = 1",
+                    (row.kind, row.instance),
+                )
+                conn.execute(
+                    "INSERT INTO app_snapshot (kind, instance, taken, answered, version, warnings,"
+                    " errors, codes, address, space, cut) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        row.kind,
+                        row.instance,
+                        row.taken,
+                        int(row.answered),
+                        row.version,
+                        row.warnings,
+                        row.errors,
+                        " ".join(row.codes),
+                        row.address,
+                        " ".join(row.space),
+                        int(row.cut),
+                    ),
+                )
+                kept += 1
+        return kept
+
+    def snapshot_looks(
+        self, instances: Collection[tuple[str, str]], at: float
+    ) -> dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]]:
+        """For each (kind, instance): the nearest look at or before ``at``, and the latest look."""
+        found: dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]] = {}
+        with self._connect() as conn:
+            for kind, instance in instances:
+                earlier = conn.execute(
+                    "SELECT kind, instance, taken, answered, version, warnings, errors,"
+                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0 AND taken <= ? ORDER BY taken DESC LIMIT 1",
+                    (kind, instance, at),
+                ).fetchone()
+                latest = conn.execute(
+                    "SELECT kind, instance, taken, answered, version, warnings, errors,"
+                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0 ORDER BY taken DESC LIMIT 1",
+                    (kind, instance),
+                ).fetchone()
+                found[(kind, instance)] = (_snapshot_of(earlier), _snapshot_of(latest))
+        return found
+
+    def snapshot_due(
+        self, instances: Collection[tuple[str, str]], now: float
+    ) -> set[tuple[str, str]]:
+        """The (kind, instance) pairs with no look in the last six hours."""
+        due: set[tuple[str, str]] = set()
+        with self._connect() as conn:
+            for kind, instance in instances:
+                (last,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 0",
+                    (kind, instance),
+                ).fetchone()
+                (tried,) = conn.execute(
+                    "SELECT MAX(taken) FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " AND cut = 1",
+                    (kind, instance),
+                ).fetchone()
+                # A look dated after now is from a wrong clock: it holds nothing up.
+                stale = (
+                    last is None
+                    or now - last >= SNAPSHOT_GAP_SECONDS
+                    or last > now + SNAPSHOT_SKEW_SECONDS
+                )
+                waiting = tried is not None and 0 <= now - tried < SNAPSHOT_RETRY_SECONDS
+                if stale and not waiting:
+                    due.add((kind, instance))
+        return due
+
+    def snapshot_clear(self) -> None:
+        """Delete every look, for good: the epoch is raised in the same transaction (a call under
+        way cannot write one after it), the freed space is overwritten, and the write-ahead log is
+        truncated, so the codes are not left in the bytes of the files. Where the log cannot be
+        truncated now (another reader holds it), the hourly prune does it."""
+        with self._connect() as conn:
+            self._erase_looks(conn)
+        self._truncate_log()
+
+    def _erase_looks(self, conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA secure_delete=ON")
+        conn.execute("DELETE FROM app_snapshot")
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('snapshot_epoch', '1')"
+            " ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+        )
+
+    def _truncate_log(self) -> None:
+        """Checkpoint the log and cut it to nothing; a refusal is not an error."""
+        try:
+            conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+        except sqlite3.Error:
+            return
+        try:
+            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.Error:
+            _log.warning("the write-ahead log was not truncated; the next prune will try")
+        finally:
+            conn.close()
+
+    def snapshot_keep(self, keep: set[tuple[str, str]], *, now: float, enabled: bool) -> None:
+        """Delete every look when ``enabled`` is False, else those past 30 days and those of an
+        instance that is not in ``keep``: one that was removed, or renamed, starts again."""
+        if not enabled:
+            with self._connect() as conn:
+                (left,) = conn.execute("SELECT COUNT(*) FROM app_snapshot").fetchone()
+                if left:
+                    self._erase_looks(conn)
+            # Also when nothing is left: an earlier truncation may have been refused.
+            self._truncate_log()
+            return
+        with self._connect() as conn:
+            conn.execute("DELETE FROM app_snapshot WHERE taken < ?", (now - SNAPSHOT_KEEP_SECONDS,))
+            rows = conn.execute("SELECT DISTINCT kind, instance FROM app_snapshot").fetchall()
+            for kind, instance in rows:
+                if (kind, instance) not in keep:
+                    conn.execute(
+                        "DELETE FROM app_snapshot WHERE kind = ? AND instance = ?",
+                        (kind, instance),
+                    )
+
     # --- masking log ----------------------------------------------------------------------------
 
     def update_masking(
@@ -1035,6 +1260,29 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM activity WHERE time < ?", (current - activity_days * _DAY,))
             conn.execute("DELETE FROM app_log WHERE time < ?", (current - log_days * _DAY,))
+
+
+def _epoch_of(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'snapshot_epoch'").fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
+    if row is None:
+        return None
+    kind, instance, taken, answered, version, warnings, errors, codes, address, space = row[:10]
+    return SnapshotRow(
+        kind=str(kind),
+        instance=str(instance),
+        taken=float(taken),  # type: ignore[arg-type]
+        answered=bool(answered),
+        version=None if version is None else str(version),
+        warnings=None if warnings is None else int(warnings),  # type: ignore[call-overload]
+        errors=None if errors is None else int(errors),  # type: ignore[call-overload]
+        codes=tuple(str(codes).split()),
+        address=str(address),
+        space=tuple(str(space).split()),
+    )
 
 
 _REJECTION_SEQ_KEY: Final = "login_rejection_seq"
@@ -1122,6 +1370,13 @@ def _next_rejection_seq(conn: sqlite3.Connection) -> int:
         (_REJECTION_SEQ_KEY, str(seq)),
     )
     return seq
+
+
+def _add_snapshot_cut(conn: sqlite3.Connection) -> None:
+    """Add ``app_snapshot.cut`` to a database made before it (#537)."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(app_snapshot)")}
+    if "cut" not in columns:
+        conn.execute("ALTER TABLE app_snapshot ADD COLUMN cut INTEGER NOT NULL DEFAULT 0")
 
 
 def _add_rejection_seq(conn: sqlite3.Connection) -> None:

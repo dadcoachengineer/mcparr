@@ -83,7 +83,10 @@ class _FrozenTime:
 
 def _kind_modules() -> Iterator[Any]:
     for name, module in sorted(sys.modules.items()):
-        if (name.startswith("mcparr.kinds.") or name == "mcparr.tools.timeline") and module:
+        if (
+            name.startswith("mcparr.kinds.")
+            or name in {"mcparr.tools.timeline", "mcparr.snapshots"}
+        ) and module:
             yield module
 
 
@@ -177,7 +180,13 @@ class Stack:
             yaml.safe_dump(
                 json.loads(
                     json.dumps(
-                        {"instances": instances, **({"masking": masking} if masking else {})}
+                        {
+                            # What a call takes of the apps depends on the calls before it, so the
+                            # worlds keep no snapshots: tests/test_snapshots*.py hold those.
+                            "server": {"keep_snapshots": False},
+                            "instances": instances,
+                            **({"masking": masking} if masking else {}),
+                        }
                     )
                 )
             ),

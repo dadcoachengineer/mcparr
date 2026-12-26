@@ -55,7 +55,7 @@ from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.shown import declare
-from mcparr.tools.registry import ToolContext, ToolError, ToolOutput, ToolSpec
+from mcparr.tools.registry import ToolContext, ToolError, ToolInput, ToolOutput, ToolSpec
 
 KIND: Final = "seerr"
 
@@ -283,6 +283,26 @@ class Requests(Paged):
             shorter = shorter.model_copy(update={"next_offset": after})
         return shorter
 
+    empty_page_is_the_end = True
+
+    counted: bool = Field(default=True, exclude=True)
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        """What an empty page is, by Seerr's own count: past the end from that count on. Below it,
+        Seerr gave fewer requests than it counts. With ``tmdb_id`` the requests are matches among
+        those read from ``offset`` on, so an empty page below the count may only have no match."""
+        start = getattr(arguments, "offset", 0)
+        if self.returned != 0 or not isinstance(start, int) or start <= 0:
+            return None
+        if not self.counted or self.total is None:
+            # No number to name, and with tmdb_id not even an end.
+            return f"No request is at offset={start} or after." if self.searched is None else None
+        if start >= self.total:
+            return f"No request is at offset={start} or after: Seerr lists {self.total}."
+        if self.searched is None:
+            return f"Seerr gave no request from offset={start} on, though it counts {self.total}."
+        return None
+
     def unsure_words(self) -> str:
         return (
             "the next page may hold no match"
@@ -296,7 +316,11 @@ class Requests(Paged):
     def _searched(self) -> str:
         """Which requests a search read: the newest, or those from the offset on."""
         if self.offset:
-            what = f"requests {self.offset + 1} to {self.offset + (self.searched or 0)}"
+            what = (
+                f"requests {self.offset + 1} to {self.offset + self.searched}"
+                if self.searched
+                else "no request"
+            )
             older = "others"
         else:
             what = f"the newest {self.searched} requests"
@@ -376,7 +400,9 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             searched=None,
             titles_unavailable=unavailable,
             offset=arguments.offset,
-            next_offset=shown_to if more else None,
+            # An empty page leads nowhere, even where Seerr counts more than it gives.
+            next_offset=shown_to if more and found else None,
+            counted=reported is not None,
         )
     else:
         # Searching, only Seerr's own count says whether every request was read, and only a whole

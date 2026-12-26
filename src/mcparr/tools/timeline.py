@@ -1,15 +1,17 @@
 """``stack_timeline``: what happened in the stack since a time, from the apps that date it.
 
 It answers "what has changed since yesterday?" for the parts of the stack that already keep a date,
-and says plainly which parts it did not read. It stores nothing: what needs an earlier state to
-compare against (a version that changed, a warning that is new or gone, an instance that stopped
-answering) is not here, and ``not_compared`` says so.
+and says plainly which parts it did not read. It stores nothing itself. A version that changed, a
+warning that is new or gone and an instance that stopped answering need an earlier state: they are
+compared from the snapshots ``stack_health`` keeps (:mod:`mcparr.snapshots`, #537), the nearest
+look at or before the start of the window against the latest look, and ``looks`` says which apps
+could not be compared and why. ``not_compared`` says what is not compared at all.
 
 What it reads, each through the kind's own reader and its own R1 rules, one request a page:
 
-- Docker: the list of containers (one request) and, for the few whose "Up 3 hours" or "Exited ...
-  ago" says they started or stopped inside the window, the container's own detail (at most
-  :data:`MAX_INSPECTED`, four at once), which gives the exact times. A container whose detail was
+- Docker: the list of containers (one request) and, for each whose "Up 3 hours" or "Exited ...
+  ago" says it started or stopped inside the window, the container's own detail (at most
+  :data:`MAX_INSPECTED`, eight at once), which gives the exact times. A container whose detail was
   not read keeps the approximate time of Docker's text, marked as such. Docker's wording is
   ``units.HumanDuration`` of go-units (``duration.go``) and ``State.String`` of moby
   (``daemon/container/state.go``), read 2026-12-25.
@@ -29,13 +31,14 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal, Self
 
 import anyio
 from pydantic import Field
 
+from mcparr import snapshots
 from mcparr.config import Tools
 from mcparr.kinds import docker, lidarr, radarr, sabnzbd, sonarr
 from mcparr.kinds.common import InstanceName, unfenced
@@ -54,7 +57,7 @@ from mcparr.tools.registry import (
     ToolSpec,
     UnknownInstance,
 )
-from mcparr.tools.stack import StackSources
+from mcparr.tools.stack import StackSources, probe_for_looks
 from mcparr.words import counted
 
 _log = logging.getLogger("mcparr.tools.timeline")
@@ -62,8 +65,11 @@ _log = logging.getLogger("mcparr.tools.timeline")
 # One source may take this long, and Docker's detail requests the last part of it.
 SOURCE_SECONDS: Final = 6.0
 INSPECT_SECONDS: Final = 3.0
-INSPECT_AT_ONCE: Final = 4
-MAX_INSPECTED: Final = 10
+# A host after a reboot or a round of updates restarts most of its containers at once, and a
+# loop among them can only be told from a restart by its own detail, so nearly all are read. The
+# numbers are measured (see docs/services.md): 100 details, 8 at a time, in 3 seconds in all.
+INSPECT_AT_ONCE: Final = 8
+MAX_INSPECTED: Final = 100
 # A history is read at most this many pages of this many events, then said to hold at least that.
 PAGE: Final = 100
 MAX_PAGES: Final = 2
@@ -77,9 +83,39 @@ DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 100
 
 NOT_COMPARED: Final = (
-    "App versions, new or cleared warnings and instances that stopped answering are not compared: "
-    "MCParr keeps nothing between calls yet."
+    "Versions, warnings and whether an app answered are compared with the snapshots a call of "
+    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, and free space for "
+    "Sonarr, Radarr and Lidarr. Not compared: anything else an app reports."
 )
+NOT_COMPARED_OFF: Final = (
+    "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
+    "switched off in the settings (server.keep_snapshots), and so is anything else an app reports."
+)
+NOT_COMPARED_UNREAD: Final = (
+    "Versions, warnings, free space and whether an app answered are not compared: MCParr's "
+    "database could not be read. Nor is anything else an app reports."
+)
+# The looks taken by this call have this long, beside the other reads, and a slow app costs the rest
+# of the answer nothing.
+LOOK_SECONDS: Final = 4.0
+MAX_CHANGES: Final = 20
+_SKIP_WORDS: Final[Mapping[str, str]] = {
+    "no_earlier_look": "no look at or before the start of the window",
+    "earlier_too_old": "the look before the window is more than twice the window older than it",
+    "no_later_look": "no look after that one",
+    "address_changed": "the address changed, so it may be another server",
+}
+# In the order they are listed: what is trouble first, so that a cut never drops it behind a
+# version change.
+_CHANGE_WORDS: Final[Mapping[str, str]] = {
+    "stopped_answering": "stopped answering",
+    "warnings_new": "warnings new",
+    "version_went_back": "version went back",
+    "answering_again": "answering again",
+    "warnings_cleared": "warnings gone",
+    "version_changed": "version changed",
+}
+_CHANGE_ORDER: Final = tuple(_CHANGE_WORDS)
 APPROXIMATE_NOTE: Final = (
     "A time marked about comes from Docker's rounded text ('Up 3 hours'), not from the container's "
     "own start or stop time."
@@ -227,6 +263,12 @@ class Member(ToolItem):
         description="For a restart: how long it was down, from the end of its last run to its "
         "start, where the container's own detail gives both"
     )
+    created: str | None = Field(
+        default=None,
+        description="When the container was created, UTC, where that was inside the window and "
+        "it then ended, restarted or was restarted by Docker: such a container is one event, "
+        "not also a creation",
+    )
 
 
 class Group(ToolItem):
@@ -249,8 +291,14 @@ class Group(ToolItem):
         "from the container"
     )
     began_before: bool = Field(
-        description="True if an event of this kind from before `since` was seen, so the run may "
-        "have begun earlier than `first`"
+        description="True if the run may have begun earlier than `first`: see "
+        "`began_before_because`"
+    )
+    began_before_because: Literal["seen_before", "older_not_read", "restart_count"] | None = Field(
+        default=None,
+        description="Why: seen_before (one of this kind and reason was seen in the hour before "
+        "`since`), older_not_read (the app's older entries were not read, so an earlier one may "
+        "exist), or restart_count (Docker's count of restarts covers all its restarts)",
     )
     members: list[Member] = Field(description="Docker's containers, newest first, at most ten")
     members_not_shown: int
@@ -299,6 +347,93 @@ class NotAsked(ToolItem):
     instances: int
 
 
+class AppChange(ToolItem):
+    """What differs between two looks at one app (#537). ``before`` and ``after`` are the versions
+    where both have the form of one, else null; ``count`` is how many warnings are new or gone
+    (never their words). ``earlier`` and ``later`` are the times of the two looks, and
+    ``earlier_minutes_before_since`` is how far the first is before the start of the window."""
+
+    kind: str
+    instance: str
+    what: Literal[
+        "version_changed",
+        "version_went_back",
+        "warnings_new",
+        "warnings_cleared",
+        "stopped_answering",
+        "answering_again",
+    ]
+    before: str | None = None
+    after: str | None = None
+    count: int | None = None
+    earlier: str
+    later: str
+    earlier_minutes_before_since: int
+
+
+class SpaceDrop(ToolItem):
+    """Free space that fell at one place, as at two looks. ``apps`` are the instances that report
+    it, more than one where their figures say they share a disk. The place itself is never named
+    or kept: ``see`` is the tool that shows it."""
+
+    apps: list[str]
+    before_bytes: int
+    after_bytes: int
+    down_bytes: int
+    earlier: str
+    later: str
+    see: str
+
+
+class NotCompared(ToolItem):
+    why: Literal["no_earlier_look", "earlier_too_old", "no_later_look", "address_changed"]
+    instances: list[str]
+
+
+class Looks(ToolItem):
+    """How far the apps could be compared with the snapshots. ``skipped`` names, by reason, the
+    apps that were not: for them nothing is said, not even that nothing changed."""
+
+    state: Literal["compared", "off", "unavailable"]
+    compared: int
+    skipped: list[NotCompared] = Field(default_factory=list)
+    space_compared: int = Field(
+        default=0,
+        description="Apps whose free space was compared: both looks had a place in common",
+    )
+    versions_compared: int = Field(
+        default=0, description="Apps whose version was read at both looks"
+    )
+    warnings_compared: int = Field(
+        default=0, description="Apps whose warnings list was read at both looks"
+    )
+    down_at_both: list[str] = Field(
+        default_factory=list,
+        description="Apps that did not answer at either look: nothing else of them was compared",
+    )
+    taken: int = Field(
+        default=0,
+        description="Looks this call took itself, for apps whose last look was 6 hours old or "
+        "more (or none), with the probe and warnings of stack_health: none for an app with a "
+        "younger look",
+    )
+    changes: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many changes of each kind the comparison found, by `what` of "
+        "app_changes: also those that app_changes leaves out",
+    )
+    first_looks: int = Field(
+        default=0,
+        description="Of `taken`, the apps that had no look at all before this call's: their "
+        "first. Nothing is compared for them yet; a comparison is possible from the next look",
+    )
+    not_taken: list[str] = Field(
+        default_factory=list,
+        description="Apps due for a look that did not answer within the call's 4 seconds (not a "
+        "change of the app): compared with older looks, or not at all; asked again after an hour",
+    )
+
+
 class StackTimeline(ToolOutput):
     items_field = "groups"
     counts_offset_rows = True
@@ -327,6 +462,22 @@ class StackTimeline(ToolOutput):
     )
     now_not_shown: int
     only: str | None = Field(description="What the question was narrowed to, if it was")
+    app_changes: list[AppChange] = Field(
+        default_factory=list,
+        description="What differs in an app's version, warnings or answering between the nearest "
+        "look at or before since and the latest look, taken by stack_health. Empty with looks."
+        "compared above 0 means nothing differs in those apps; apps in looks.skipped are not "
+        "said to be unchanged",
+    )
+    app_changes_not_shown: int = 0
+    space_drops_not_shown: int = 0
+    space_drops: list[SpaceDrop] = Field(
+        default_factory=list,
+        description="Free space that fell by at least 50 GB and at least a tenth of what the place "
+        "had at the earlier look, Sonarr, Radarr and Lidarr only; an app that shares a disk is "
+        "named in the same line",
+    )
+    looks: Looks
     not_compared: str = Field(description="What this answer does not compare")
 
     def first(self, count: int) -> Self:
@@ -341,6 +492,18 @@ class StackTimeline(ToolOutput):
         numbers and the names of its own instances, never a value from an app."""
         whole = self.whole()
         said: list[str] = []
+        # First, since a container Docker keeps restarting may be among them.
+        blind = sum(s.not_inspected for s in whole.sources.values())
+        if blind:
+            said.append(
+                f"{counted(blind, 'container')} listed as restarted or new had no restart count "
+                "read "
+                f"(the details of at most {MAX_INSPECTED} containers are read, in "
+                f"{INSPECT_SECONDS:g} seconds in all, and one may fail): one that Docker keeps "
+                "restarting can't be told from one restarted by hand or only just made there. "
+                "Ask again, or look at "
+                "docker_containers."
+            )
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
         if not whole.groups and not skipped:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
@@ -372,12 +535,6 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
-        blind = sum(s.not_inspected for s in whole.sources.values())
-        if blind:
-            said.append(
-                f"{counted(blind, 'container')} listed as restarted had no restart count read: "
-                "one that Docker keeps restarting can't be told from a restart by hand there."
-            )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -396,9 +553,72 @@ class StackTimeline(ToolOutput):
                 "Finished is by the exit code alone where the container's detail was not read: "
                 "one with a restart policy may be a service that is down."
             )
-        said.append(NOT_COMPARED)
+        said.extend(self._looks_notes(whole))
+        said.append(whole.not_compared)
         if any(g.approximate for g in whole.groups):
             said.append(APPROXIMATE_NOTE)
+        return said
+
+    @staticmethod
+    def _looks_notes(whole: StackTimeline) -> list[str]:
+        said: list[str] = []
+        looks = whole.looks
+        if looks.state == "compared":
+            # Every change found, not only those listed: a cut must never make "none" of "one".
+            whats = set(looks.changes)
+            parts = []
+            if looks.versions_compared and not whats & {"version_changed", "version_went_back"}:
+                parts.append(f"no version differs ({counted(looks.versions_compared, 'app')})")
+            if looks.warnings_compared and not whats & {"warnings_new", "warnings_cleared"}:
+                parts.append(f"no warning differs ({counted(looks.warnings_compared, 'app')})")
+            answering = looks.compared - len(looks.down_at_both)
+            if answering and not whats & {"stopped_answering", "answering_again"}:
+                parts.append(f"none stopped or began answering ({counted(answering, 'app')})")
+            if parts:
+                said.append(f"Compared with their snapshots: {'; '.join(parts)}.")
+            if looks.down_at_both:
+                said.append(
+                    f"Did not answer at either look, so nothing of them was compared: "
+                    f"{_names(looks.down_at_both)}."
+                )
+        if looks.state == "compared" and looks.space_compared and not whole.space_drops:
+            said.append(
+                f"Free space compared for {counted(looks.space_compared, 'app')}: none fell by "
+                "50 GB and a tenth."
+            )
+        if looks.taken and looks.first_looks:
+            said.append(
+                f"First look at {counted(looks.first_looks, 'app')}: nothing is compared for "
+                "them yet, and a comparison is possible from the next look on."
+            )
+        if looks.taken > looks.first_looks:
+            said.append(
+                f"Took {counted(looks.taken - looks.first_looks, 'look')} at the apps just now, "
+                "as their last look was 6 hours old or more."
+            )
+        if looks.not_taken:
+            said.append(
+                f"Did not answer within {LOOK_SECONDS:g} s, so no look was taken (this is not a "
+                f"change of the app; asked again after an hour): {_names(looks.not_taken)}. "
+                "Older looks were used, if any."
+            )
+        for skip in looks.skipped:
+            said.append(f"Not compared, {_SKIP_WORDS[skip.why]}: {_names(skip.instances)}.")
+        if looks.state == "compared" and whole.app_changes_not_shown:
+            listed = Counter[str](c.what for c in whole.app_changes)
+            missing = [
+                f"{_CHANGE_WORDS[what]} {number - listed[what]}"
+                for what, number in looks.changes.items()
+                if number > listed[what]
+            ]
+            said.append(
+                f"{counted(whole.app_changes_not_shown, 'more change')} not shown: "
+                f"{', '.join(missing)}."
+            )
+        if whole.space_drops_not_shown:
+            said.append(
+                f"{counted(whole.space_drops_not_shown, 'more fall')} in free space not shown."
+            )
         return said
 
     def text(self) -> str:
@@ -414,6 +634,7 @@ class StackTimeline(ToolOutput):
         )
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
+        lines.extend(_between_lines(whole.app_changes, whole.space_drops))
         if whole.now:
             shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
@@ -456,6 +677,58 @@ def _short(iso: str | None) -> str:
     return f"{iso[:10]} {iso[11:16]}Z" if iso and len(iso) >= 16 else "unknown time"
 
 
+def _between_lines(changes: Sequence[AppChange], drops: Sequence[SpaceDrop]) -> list[str]:
+    """What differs between two looks: the times once, for all that was seen between them, and
+    under it one line for each kind of change with its apps."""
+    pairs: dict[tuple[str, str], list[str]] = {}
+    before: dict[str, int] = {}
+    grouped: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for change in changes:
+        pair = (_short(change.earlier), _short(change.later))
+        before.setdefault(pair[0], change.earlier_minutes_before_since)
+        grouped.setdefault(pair, {}).setdefault(change.what, []).append(_changed(change))
+    for pair, kinds in grouped.items():
+        pairs[pair] = [
+            f"  {_CHANGE_WORDS[what]}: {', '.join(apps)}" for what, apps in kinds.items()
+        ]
+    for drop in drops:
+        pairs.setdefault((_short(drop.earlier), _short(drop.later)), []).append(_space_line(drop))
+    lines: list[str] = []
+    for (earlier, later), below in pairs.items():
+        ago = f" ({before[earlier]} min before the window)" if earlier in before else ""
+        lines.append(f"Between the looks at {earlier}{ago} and {later}:")
+        lines.extend(below)
+    return lines
+
+
+def _changed(change: AppChange) -> str:
+    """One app in a line of :func:`_between_lines`, with its versions or its number of warnings."""
+    app = f"{change.kind} {change.instance}"
+    if change.before is not None and change.after is not None:
+        return f"{app} {change.before} to {change.after}"
+    if change.count is not None:
+        return f"{app} ({change.count})"
+    return app
+
+
+def _size(number: int) -> str:
+    """Bytes as the storage tools show them, in powers of 1000."""
+    value = float(number)
+    for unit in ("B", "kB", "MB", "GB", "TB"):
+        if value < 1000 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit not in ("B", "kB") else f"{value:.0f} {unit}"
+        value /= 1000
+    return f"{value:.1f} TB"
+
+
+def _space_line(drop: SpaceDrop) -> str:
+    shared = "probably one disk, " if len(drop.apps) > 1 else ""
+    return (
+        f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
+        f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
+    )
+
+
 def _names(names: Any, most: int = 8) -> str:
     listed = list(names)
     shown = ", ".join(listed[:most])
@@ -496,7 +769,13 @@ def _group_lines(group: Group, since: str) -> str:
     if group.approximate:
         when = f"about {when}"
     tool = group.see.split(" ")[0]
-    early = f", may have begun before {_short(since)}" if group.began_before else ""
+    early = ""
+    if group.began_before:
+        early = f", may have begun before {_short(since)}" + {
+            "seen_before": " (the same was seen in the hour before)",
+            "older_not_read": " (older entries were not read)",
+            "restart_count": " (Docker's count covers all its restarts)",
+        }.get(group.began_before_because or "", "")
     if group.reason:
         what += f": {group.reason}"
     elif group.other_reasons:
@@ -510,8 +789,14 @@ def _group_lines(group: Group, since: str) -> str:
                 extra.append(f"exit {m.exit_code}")
             if m.meaning:
                 extra.append(m.meaning)
-            if group.what in ("container_restarted", "container_restarted_by_docker"):
-                extra.append("last restart")
+            if m.created:
+                extra.append(f"created {_short(m.created)[11:]}")
+            if group.what == "container_restarted_by_docker" and m.created and m.restarts:
+                extra.append(f"then restarted by Docker {counted(m.restarts, 'time')}")
+                if m.down_seconds:
+                    extra.append(f"last down {_span_words(m.down_seconds)}")
+            elif group.what in ("container_restarted", "container_restarted_by_docker"):
+                extra.append("last restart" if not m.created else "then restarted")
                 if m.down_seconds:
                     extra.append(f"was down {_span_words(m.down_seconds)}")
                 if m.restarts:
@@ -641,7 +926,9 @@ def _dated(
         found.after_now += 1
         return False
     if at < since:
-        if TIERS.get(what) == "trouble":
+        # Only the hour before the window is evidence that a run began earlier: an older failure
+        # of the same kind is another run, or the same one with a quiet hour in between.
+        if TIERS.get(what) == "trouble" and at >= since - LOOKBACK:
             found.before.add((what, _reason_key(reason)))
         return False
     return True
@@ -762,7 +1049,12 @@ _PRIORITY: Final = {
     "container_restarting": 0,
     "container_restarted": 1,
     "container_finished": 2,
+    # Made in the window: read after what ended badly or restarted.
+    "container_new": 4,
 }
+# A container is started within seconds of its creation: more than this between the two, past
+# the rounding of Docker's text, says it was started again.
+_CREATION_SLACK: Final = 120.0
 _UP: Final = re.compile(r"Up (?P<words>.+?)(?: \((?:Paused|healthy|unhealthy|health: starting)\))?")
 _AGO: Final = re.compile(
     r"(?P<head>Exited|Restarting) \((?P<code>-?[0-9]{1,5})\) (?P<words>.+) ago"
@@ -777,6 +1069,8 @@ class _Seen:
     least: float
     most: float
     code: int | None = None
+    # When it was created, if that was inside the window.
+    created: datetime | None = None
 
 
 def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_Seen]:
@@ -787,10 +1081,16 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
     for c in containers:
         text = unfenced(c.status)
         created = moment(c.created)
+        new = created if created is not None and created >= since else None
         if c.state == "running" and (up := _UP.fullmatch(text)):
             span = docker_span(up["words"])
-            if span and span[0] <= window and not (created is not None and created >= since):
-                found.append(_Seen(c.name, unfenced(c.name), "container_restarted", *span))
+            if span and span[0] <= window:
+                # One created inside the window whose uptime is about its age was only made, or
+                # was restarted within minutes: its detail tells, and it is read after the rest.
+                what = "container_restarted"
+                if new is not None and span[1] + _CREATION_SLACK >= (now - new).total_seconds():
+                    what = "container_new"
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, created=new))
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
@@ -805,9 +1105,9 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                         what = "container_stopped_on_request"
                     else:
                         what = "container_stopped"
-                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code))
-    # The most telling first, since few get inspected: what ended badly, then what was restarted
-    # (whether Docker did it), then the rest; the most recent first within each.
+                found.append(_Seen(c.name, unfenced(c.name), what, *span, code=code, created=new))
+    # The most telling first, in case not all are inspected: what ended badly, then what was
+    # restarted (whether Docker did it), then the rest; the most recent first within each.
     found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
     return found
 
@@ -844,12 +1144,18 @@ async def _docker(
                         meaning=None,
                         restarts=None,
                         down_seconds=None,
+                        created=None,
                     ),
                 )
             )
         label = c.name or "?"
         if c.health == "unhealthy" and c.state == "running":
-            found.unhealthy.append((0, 0.0, f"{label} (unhealthy)"))
+            born = (
+                f", created {_short(_iso(created))[11:]}"
+                if created is not None and created >= since
+                else ""
+            )
+            found.unhealthy.append((0, 0.0, f"{label} (unhealthy{born})"))
         elif c.state in ("exited", "dead") and (ago := _AGO.fullmatch(unfenced(c.status))):
             span = docker_span(ago["words"])
             code = int(ago["code"])
@@ -870,23 +1176,36 @@ async def _docker(
         [(i, s) for i, s in enumerate(candidates[:MAX_INSPECTED]) if s.raw] if exact_times else []
     )
 
-    async def inspect(index: int, seen: _Seen) -> None:
+    async def inspect(index: int, seen: _Seen, ask: Callable[[str], Awaitable[Any]]) -> None:
         async with limiter:
             found.requests += 1  # a failed or cut-off request was sent as well
             try:
-                detail = await docker.container(
-                    context, docker.ContainerInput(instance=instance, container=seen.raw or "")
-                )
+                detail = await ask(seen.raw or "")
             except (ToolError, ServiceError, ValueError):
                 return
             exact[index] = detail
 
-    with anyio.move_on_after(INSPECT_SECONDS):
-        async with anyio.create_task_group() as group:
-            for index, seen in inspected:
-                group.start_soon(inspect, index, seen)
+    if inspected:
+        try:
+            async with docker.inspecting(context, instance) as ask:
+                with anyio.move_on_after(INSPECT_SECONDS):
+                    async with anyio.create_task_group() as group:
+                        for index, seen in inspected:
+                            group.start_soon(inspect, index, seen, ask)
+        except (ToolError, ServiceError, ValueError):
+            _log.warning("stack_timeline read no container detail of %s", instance, exc_info=True)
+    merged: set[str | None] = set()
     for index, seen in enumerate(candidates):
         detail = exact.get(index)
+        if seen.what == "container_new":
+            # Made in the window, and its uptime is about its age: only its restart count says
+            # whether it was restarted since. One that was not is only the creation above.
+            if detail is None or detail.restart_count is None:
+                found.not_inspected += 1
+                continue
+            if detail.restart_count == 0:
+                continue
+            seen = replace(seen, what="container_restarted")
         exact_at = None
         if detail is not None:
             exact_at = moment(
@@ -919,12 +1238,23 @@ async def _docker(
                 meaning=_meaning(detail.exit_code, detail.oom_killed) if ended else None,
                 restarts=detail.restart_count if seen.what == "container_restarted" else None,
                 down_seconds=_down(detail) if seen.what == "container_restarted" else None,
+                created=None if seen.created is None else _iso(seen.created),
             )
             if what == "container_restarted" and detail.restart_count is None:
                 found.not_inspected += 1
             found.events.append(
-                _Event("docker", instance, what, exact_at, member=member, early=restarted_by_docker)
+                _Event(
+                    "docker",
+                    instance,
+                    what,
+                    exact_at,
+                    member=member,
+                    # Its restarts all came after its creation, inside the window: it began here.
+                    early=restarted_by_docker and seen.created is None,
+                )
             )
+            if seen.created is not None and TIERS[what] == "trouble":
+                merged.add(seen.name)
             continue
         # No detail, or one with no time (Docker writes 0001-01-01 for one that never was): the
         # time of the text stands, marked about.
@@ -939,13 +1269,23 @@ async def _docker(
             meaning=_meaning(seen.code, None) if seen.what in _ENDED else None,
             restarts=None,
             down_seconds=None,
+            created=None if seen.created is None else _iso(seen.created),
         )
         found.events.append(
             _Event("docker", instance, seen.what, at, approximate=True, member=member)
         )
+        if seen.created is not None and TIERS[seen.what] == "trouble":
+            merged.add(seen.name)
         if seen.what == "container_restarted":
             found.not_inspected += 1
         found.why = found.why or "times_approximate"
+    # A container created inside the window that then ended badly or was restarted by Docker is
+    # one event, with its creation said in it, not trouble and a creation beside it.
+    found.events = [
+        e
+        for e in found.events
+        if not (e.what == "container_created" and e.member and e.member.name in merged)
+    ]
     return found
 
 
@@ -1004,6 +1344,14 @@ def _group(
         tier = TIERS[what]
         codes = sorted({e.download for e in found if e.download})[:MAX_CODES]
         cut = partly.get((service, instance), False)
+        because: Literal["seen_before", "older_not_read", "restart_count"] | None = None
+        if tier == "trouble":
+            if service != "docker" and earlier:
+                because = "seen_before"
+            elif service != "docker" and cut:
+                because = "older_not_read"
+            elif any(e.early for e in found):
+                because = "restart_count"
         return Group(
             tier=tier,
             what=what,  # type: ignore[arg-type]
@@ -1015,8 +1363,8 @@ def _group(
             last=_iso(times[-1]) if times else None,
             approximate=any(e.approximate for e in found),
             # Older events not read (a page limit) leave ``first`` no more than the oldest read.
-            began_before=tier == "trouble"
-            and ((service != "docker" and (earlier or cut)) or any(e.early for e in found)),
+            began_before=because is not None,
+            began_before_because=because,
             members=members[:MAX_MEMBERS],
             members_not_shown=max(len(members) - MAX_MEMBERS, 0),
             reason=reason if other == 0 else None,
@@ -1116,6 +1464,93 @@ def _failed(service: str, instance: str, error: BaseException) -> Source:
     )
 
 
+def _reads(kinds: Mapping[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """What this tool may send: the history and container reads, and, for a look at any app, the
+    probe, the warnings list and the places that ``stack_health`` sends (and no other request)."""
+    merged: dict[str, list[str]] = {kind: list(names) for kind, names in READS}
+    for name, kind in kinds.items():
+        extra = (*kind.probe_requests, *kind.warning_requests, *kind.place_requests)
+        if extra:
+            own = merged.setdefault(name, [])
+            own.extend(rule for rule in extra if rule not in own)
+    return tuple((kind, tuple(names)) for kind, names in merged.items())
+
+
+async def _compare(
+    sources: StackSources,
+    instances: Sequence[tuple[str, str]],
+    since: datetime,
+    now: datetime,
+    taken: tuple[int, list[str]],
+) -> tuple[list[AppChange], tuple[int, int], list[SpaceDrop], Looks, str]:
+    """What differs in the apps' versions, warnings and answering, from the snapshots; never
+    raises: a database that cannot be read is said, not hidden."""
+    store = sources.snapshots()
+    if store is None:
+        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF
+    found = await store.looks(instances, since.timestamp())
+    if found is None:
+        return [], (0, 0), [], Looks(state="unavailable", compared=0), NOT_COMPARED_UNREAD
+    result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp())
+    changes = [
+        AppChange(
+            kind=c.kind,
+            instance=c.instance,
+            what=c.what,
+            before=c.before,
+            after=c.after,
+            count=c.count,
+            earlier=_iso(datetime.fromtimestamp(c.earlier, tz=UTC)),
+            later=_iso(datetime.fromtimestamp(c.later, tz=UTC)),
+            earlier_minutes_before_since=max(round((since.timestamp() - c.earlier) / 60), 0),
+        )
+        for c in sorted(result.changes, key=lambda c: _CHANGE_ORDER.index(c.what))
+    ]
+    # A first look is one with none before it at all: one inside the window is a look already.
+    fresh = [
+        key
+        for key, (earlier, latest) in found.items()
+        if earlier is None and latest is not None and latest.taken >= now.timestamp() - 60
+    ]
+    older = await store.looks(fresh, now.timestamp() - 60) if fresh else {}
+    first = sum(1 for key in fresh if older is not None and older[key][0] is None)
+    looks = Looks(
+        state="compared",
+        compared=len(result.compared),
+        space_compared=len(result.space_compared),
+        versions_compared=result.versions_compared,
+        warnings_compared=result.warnings_compared,
+        down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
+        taken=taken[0],
+        first_looks=min(first, taken[0]),
+        changes=dict(Counter(c.what for c in changes)),
+        not_taken=[f"{name}" for name in taken[1]],
+        skipped=[
+            NotCompared(why=why, instances=[f"{kind} {name}" for kind, name in names])
+            for why, names in result.skipped.items()
+        ],
+    )
+    drops = [
+        SpaceDrop(
+            apps=[f"{kind} {name}" for kind, name in d.apps],
+            before_bytes=d.before,
+            after_bytes=d.after,
+            down_bytes=d.before - d.after,
+            earlier=_iso(datetime.fromtimestamp(d.earlier, tz=UTC)),
+            later=_iso(datetime.fromtimestamp(d.later, tz=UTC)),
+            see=f"{d.apps[0][0]}_storage",
+        )
+        for d in result.space
+    ]
+    return (
+        changes[:MAX_CHANGES],
+        (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
+        drops[:MAX_CHANGES],
+        looks,
+        NOT_COMPARED,
+    )
+
+
 def stack_timeline_tool(
     sources: StackSources, clock: Callable[[], datetime] | None = None
 ) -> ToolSpec:
@@ -1202,7 +1637,23 @@ def stack_timeline_tool(
                 read,
             )
 
+        taken: tuple[int, list[str]] = (0, [])
+        store = sources.snapshots()
+
+        async def looking() -> None:
+            # Beside the reads above, and in a limit of its own: a look is taken only for an app
+            # whose last look is 6 hours old or more, with the probe and the warnings (and, for
+            # Sonarr, Radarr and Lidarr, the root folders) that stack_health reads.
+            nonlocal taken
+            if store is None or not enabled:
+                return
+            try:
+                taken = await probe_for_looks(context, enabled, sources.kinds, store, LOOK_SECONDS)
+            except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
+                _log.exception("looks at the apps were not taken")
+
         async with anyio.create_task_group() as group:
+            group.start_soon(looking)
             for index, i in enumerate(asked):
                 group.start_soon(one, index, i.kind, i.name)
         results = [r for r in slots if r is not None]
@@ -1235,6 +1686,9 @@ def stack_timeline_tool(
             why: NotAsked(kinds=list(kinds), instances=sum(kinds.values()))
             for why, kinds in by_reason.items()
         }
+        shown, hidden, drops, looks, not_compared = await _compare(
+            sources, [(i.kind, i.name) for i in enabled], since, now, taken
+        )
         return StackTimeline(
             since=since_iso,
             until=_iso(now),
@@ -1251,7 +1705,12 @@ def stack_timeline_tool(
             now=unhealthy,
             now_not_shown=max(shown_names - MAX_NOW, 0),
             only=only,
-            not_compared=NOT_COMPARED,
+            app_changes=shown,
+            space_drops=drops,
+            app_changes_not_shown=hidden[0],
+            space_drops_not_shown=hidden[1],
+            looks=looks,
+            not_compared=not_compared,
         )
 
     return ToolSpec(
@@ -1261,17 +1720,16 @@ def stack_timeline_tool(
             "What happened since a time (default 24 hours): failed downloads and imports, "
             "stopped or restarted containers, and ordinary successes as counts. Trouble comes "
             "first, oldest first, since the first failure is the likelier cause; one group per "
-            "app and reason. Reads Docker's containers and the history of Sonarr, Radarr, Lidarr "
-            "and SABnzbd only, keeps nothing between calls and compares no versions or "
-            "warnings. `sources` says what was read in full, in part or not at all, `not_asked` "
-            "what was left out and why. A time from Docker's rounded text is marked about. For "
-            "how it is now, use stack_health."
+            "app and reason. Reads Docker and the history of Sonarr, Radarr, Lidarr and SABnzbd. "
+            "A changed or older version, new or gone warnings and an app that stopped answering "
+            "come from snapshots stack_health keeps (`app_changes`, `looks`). `sources` and "
+            "`not_asked` say what was not read. For how it is now, use stack_health."
         ),
         service="stack",
         input_model=TimelineInput,
         output_model=StackTimeline,
         run=run,
-        reads=READS,
+        reads=_reads(sources.kinds),
     )
 
 

@@ -31,6 +31,12 @@ heading to the next, as the notes of that version's GitHub Release.
   are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
   tools). No answer names a next page that its tool then refuses: where a limit of `offset`
   stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
+- `stack_timeline`: a container created inside the window and then restarted by Docker (or ended
+  badly) is one piece of trouble that says both ("created 01:02Z, then restarted by Docker 21
+  times"), not only a creation. What ended badly or restarts is inspected before what was only
+  created. A group says why it "may have begun before": the same seen in the hour before, older
+  entries not read, or Docker's restart count (`began_before_because`); a failure from more than
+  an hour before the window no longer marks it.
 
 The HTTP port can now check several named bearer tokens, each with an optional expiry, and keeps
 when each was last used. An expired token gets a clear answer. The tokens are read apart from
@@ -54,12 +60,50 @@ shows under its last name (#607).
 The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
 password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
 
+- Turning the snapshots off deletes them for good: a call under way cannot write one after the
+  delete (the database refuses it in the same transaction), the freed space is overwritten, and
+  the write-ahead log is truncated, so no code is left in the bytes of the database files.
+- `stack_timeline` gives its own looks 4 seconds, not 8. An app that did not answer in them is noted
+  as not given and asked for again after an hour, so one hanging app costs one call, not every
+  call; it is never reported as having stopped answering. The notes count what was read at both
+  looks by field and name the apps down at both. A look dated after now is due and deleted. Reading
+  and keeping looks gets one second in all from the database. A cut at 20 says how many more, what
+  stopped answering comes first, and apps whose free space fell alike are "probably one disk".
+- `stack_timeline` reads the detail of up to 100 containers that started or ended in the window
+  (it was 10), eight at a time, in 3 seconds in all, so a container that Docker keeps restarting
+  is not lost among those restarted by an update. What was not read is the first note. A version
+  with a leading "v" is kept as the version without it (v2.19.2 and 2.19.2 are one), and the first
+  look at an app says so and that a comparison is possible from the next one on.
+- `stack_timeline` also reads the containers created in the window, so one killed and restarted
+  minutes after it was made is said to be. It reads all of an instance's container details with one
+  client (100 took 1.3 s with a client each, 0.23 s with one, on a local fake). A first look is one
+  with no look before it at all, and a version that was kept as a code by an unreleased build is
+  not a change.
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
 history. What failed or stopped comes first, then what was recreated or restarted, then ordinary
 successes as counts. It says which apps it read, which in part and which not at all, and it does
-not compare versions or warnings: MCParr still keeps nothing between calls. A container that
-Docker keeps restarting is trouble, not a change.
+also compares versions, warnings and whether an app answered (see the next paragraph). A container
+that Docker keeps restarting is trouble, not a change.
+
+MCParr now keeps small snapshots of the apps, on by default, so `stack_timeline` can say that a
+version changed or went back, that warnings are new or gone, or that an app stopped answering. A
+call of `stack_health` or `stack_timeline` takes one of each app it probes, at most once in 6 hours
+for each, from the probe and the app's own warnings list `stack_health` already sends, and for
+Sonarr, Radarr and Lidarr one more request, their root folders. `stack_timeline` probes an app
+itself only when its last snapshot is 6 hours old or more, beside its other reads and in a time
+limit of its own, and says how many looks it took; with a younger snapshot, or with the setting
+off, it asks the apps for nothing more. A snapshot holds the time, whether the app answered, its
+version (a keyed code if it does not look like a version), how many warnings and errors it
+reported, one keyed code for each warning and, for those three, a keyed code of each root folder
+and its free bytes. No title, name, path or message. `stack_timeline` says "free space down by 1.2
+TB (to 3.4 TB)" where a place lost at least 50 GB and a tenth of its room; apps on one disk are one
+line. Snapshots stay 30 days, go when an
+instance is removed or renamed, and the ones of an instance whose address changes go too, since it
+may be another server. The setting is `server.keep_snapshots` (Settings, General): turning it off
+deletes every snapshot when you save. `stack_timeline` compares the nearest snapshot at or before the
+start of the window with the latest (the look it has just taken, where it took one), says both times, and names the apps it could not compare and
+why. It says nothing is different only for the apps it compared.
 
 More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
 autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
