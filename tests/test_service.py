@@ -661,9 +661,7 @@ async def test_the_last_page_and_a_page_with_no_row_name_no_next_page(setup: Set
     assert "read on" not in result.content[0].text
     # A page past the end says so (#599), and still names no next page.
     result = await read_rows(setup, page_of(0, 10, False), offset=20)
-    assert result.structured_content["notes"] == [
-        "No row is at offset=20 or after: the list has 0."
-    ]
+    assert result.structured_content["notes"] == ["No row is at offset=20 or after."]
     assert "read on" not in result.content[0].text
 
 
