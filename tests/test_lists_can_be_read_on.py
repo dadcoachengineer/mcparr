@@ -76,31 +76,22 @@ REACHED_ANOTHER_WAY: dict[str, tuple[str, str]] = {
     "jellyfin_tasks": ("handful", "the server's own scheduled tasks: about thirty"),
     "emby_tasks": ("handful", "the server's own scheduled tasks: about thirty"),
     "autobrr_irc": ("handful", "one network for each tracker the operator watches: a handful"),
+    "deluge_categories": ("few", "the labels of the Label plugin: a handful, a longer list is cut"),
+    "transmission_categories": ("few", "the distinct labels of the torrents, refused past a cap"),
+    "nzbget_categories": ("few", "at most 200 names in use, and `truncated` says when more were"),
+    "sabnzbd_categories": ("counted", "at most 500 names read, `left_unread` says how many more"),
+    "kometa_last_run": ("counted", "at most 20 problems, `more_problems` says"),
+    "recyclarr_last_run": ("counted", "at most 10 problems and a capped list of instances"),
 }
 
 # Lists that can be cut, and have no way on yet: each needs the app's own paging confirmed from its
 # source, or a place to keep the rest. The test fails if one of these gets a way on: take it out.
-NOT_YET: dict[str, str] = {
-    "autobrr_filters": "filters; `id` shows one filter's detail, not the next ones",
-    "bazarr_history": "Bazarr's own `start` is pinned to 0",
-    "bazarr_wanted": "Bazarr's own `start` is pinned to 0",
-    "calibreweb_find": "OPDS pages by its own offset, not read yet",
-    "calibreweb_recent": "OPDS pages by its own offset, not read yet",
-    "calibreweb_ingest": "files of the ingest folder, the longest unchanged first",
-    "nzbget_messages": "the log's window is read whole, not paged",
-    "openaudible_status": "events read from a log, at most 100",
-    "prowlarr_history": "Prowlarr's `page` is pinned to 1",
-    "readmeabook_requests": "at most 100, the app's own `skip` is not read yet",
-    "tdarr_missing_video": "a scan that is kept in the tool's memory between calls",
-}
+NOT_YET: dict[str, str] = {}
 
 
 def list_of(model: type[ToolOutput]) -> str:
-    """The field the server cuts: the one the result names, else its biggest list."""
-    named = model.items_field or model.cut_field
-    if named is not None:
-        return named
-    return max(fits.lists_of(model), key=lambda n: len(getattr(fits.too_big(model, n), n)))
+    """The field the server cuts (see :func:`test_answers_that_fit.cut_list`)."""
+    return fits.cut_list(model)
 
 
 def has_way_on(name: str) -> bool:
@@ -151,6 +142,19 @@ def test_every_tool_with_a_list_reads_on_or_gives_its_reason() -> None:
         f"{lost}: a list that can be cut needs an `offset` (see mcparr.kinds.servarr.OffsetInput) "
         "or a reason in REACHED_ANOTHER_WAY"
     )
+
+
+def test_a_list_inside_a_sub_model_is_not_overlooked() -> None:
+    """``lists_of`` sees the fields of an answer. A tool whose only lists are inside a sub-model
+    (``last_run.problems``) is not in LISTED, so it must give its cap as its reason."""
+    hidden = sorted(
+        name
+        for name, spec in fits.specs().items()
+        if name not in LISTED and fits.nested_lists_of(spec.output_model)
+    )
+    unexplained = [n for n in hidden if n not in REACHED_ANOTHER_WAY]
+    assert not unexplained, f"{unexplained}: give the cap that bounds the list, as the reason"
+    assert {"kometa_last_run", "recyclarr_last_run"} <= set(hidden)
 
 
 def test_no_tool_that_reads_on_is_still_listed_as_one_that_cannot() -> None:
@@ -210,7 +214,7 @@ def test_the_reasons_are_given_in_words() -> None:
 
 
 def test_the_list_of_gaps_only_gets_shorter() -> None:
-    assert len(NOT_YET) <= 12, "a gap is to be closed, not added"
+    assert len(NOT_YET) == 0, "a gap is to be closed, not added"
 
 
 # --- every tool that reads on says how, whatever ended its page (#580) ------------------------

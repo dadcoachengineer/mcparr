@@ -282,15 +282,6 @@ async def test_a_title_is_found_across_the_stack() -> None:
             "by " + fenced("calibreweb", "book.author", "Example Author"),
         ),
         (
-            "calibreweb",
-            "cw",
-            "book",
-            "7",
-            output.matches[7].title,
-            None,
-            output.matches[7].detail,
-        ),
-        (
             "readmeabook",
             "rmab",
             "request",
@@ -305,7 +296,7 @@ async def test_a_title_is_found_across_the_stack() -> None:
         ("sonarr", "ok", 2, False),
         ("radarr", "ok", 1, False),
         ("plex", "ok", 3, False),
-        ("calibreweb", "ok", 2, False),
+        ("calibreweb", "ok", 1, False),
         ("readmeabook", "ok", 1, False),
     ]
     out = dumped(output) + output.text()
@@ -373,6 +364,11 @@ async def test_readmeabook_titles_ignore_accents_and_case() -> None:
     ]
 
 
+async def test_a_book_that_matched_only_in_a_field_not_shown_is_not_a_match() -> None:
+    output, _ = await run({"title": "expanse"})
+    assert [m.id for m in output.matches if m.service == "calibreweb"] == ["42"]
+
+
 async def test_each_instance_keeps_its_limit_and_says_if_there_were_more() -> None:
     output, _ = await run({"title": "expanse", "limit": 1})
     by = {s.service: (s.matches, s.more) for s in output.sources}
@@ -380,7 +376,7 @@ async def test_each_instance_keeps_its_limit_and_says_if_there_were_more() -> No
         "sonarr": (1, True),
         "radarr": (1, False),
         "plex": (1, True),
-        "calibreweb": (1, True),
+        "calibreweb": (1, False),
         "readmeabook": (1, False),
     }
     assert len(output.matches) == 5
