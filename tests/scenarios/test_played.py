@@ -127,10 +127,15 @@ SAYS = {
     "maintainerr_collections": SCHEDULED_NOT_UNWATCHED,
     "radarr_item": NO_PLAY_DATA,
     "sonarr_item": NO_PLAY_DATA,
+    "radarr_movies": NO_PLAY_DATA,
+    "sonarr_series": NO_PLAY_DATA,
+    "lidarr_artists": NO_PLAY_DATA,
 }
 NEEDS_NO_SENTENCE = {
     "emby_item": "its answer says played_by_anyone, how many users were read, and a note",
     "jellyfin_item": "its answer says played_by_anyone, how many users were read, and a note",
+    "emby_library": "reads every user's mark when `played` is set, and says so when it was not",
+    "jellyfin_library": "reads every user's mark when `played` is set, and says so when it was not",
     "emby_sessions": "live sessions, not a list of titles to judge",
     "jellyfin_sessions": "live sessions, not a list of titles to judge",
     "plex_sessions": "live sessions, not a list of titles to judge",

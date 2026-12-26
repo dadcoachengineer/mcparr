@@ -34,6 +34,7 @@ from typing import Annotated, Any, Final, Self
 from pydantic import Field, model_validator
 
 from mcparr import download_code
+from mcparr.kinds import library as lib
 from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -1143,6 +1144,113 @@ async def _season_page(
     )
 
 
+# --- sonarr_series --------------------------------------------------------------------------------
+
+
+class SeriesInput(lib.LibraryInput):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_quality(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "resolution" in data:
+            raise ValueError(
+                "resolution: Sonarr's series list carries no quality of the files, so there is "
+                "no resolution filter for series; radarr_movies has one for movies"
+            )
+        return data
+
+
+class SeriesRow(ToolItem):
+    id: int | None
+    title: str | None
+    year: int | None
+    status: str | None
+    monitored: bool | None
+    seasons: int | None
+    episodes: int | None
+    episodes_with_files: int | None
+    size_on_disk_bytes: float | None
+    added: str | None = Field(description="When Sonarr got the series (UTC)")
+    tvdb_id: int | None
+
+
+class SeriesList(lib.LibraryPage):
+    items: list[SeriesRow]
+
+    def text(self) -> str:
+        lines = [f"{KIND} {self.instance}: {lib.header_text(self, 'series')}"]
+        for r in self.items:
+            gib = (
+                f"{r.size_on_disk_bytes / lib.GIB:.1f} GiB" if r.size_on_disk_bytes else "no files"
+            )
+            lines.append(
+                f"{r.id}: {r.title} ({r.year}), {r.episodes_with_files}/{r.episodes} episodes, "
+                f"{gib}, added {(r.added or '?')[:10]}"
+            )
+        lines.extend(self.own_notes())
+        return "\n".join(lines)
+
+
+def _series_row(entry: Mapping[str, Any]) -> lib.Row:
+    nested = entry.get("statistics")
+    stats: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
+    with_files = whole(stats.get("episodeFileCount"))
+    return lib.Row(
+        title=lib.sort_title(entry, "sortTitle", "title"),
+        size=number(stats.get("sizeOnDisk")),
+        added=when(entry.get("added")),
+        has_file=None if with_files is None else with_files > 0,
+        resolution=None,
+        entry=(
+            entry.get("id"),
+            entry.get("title"),
+            entry.get("year"),
+            entry.get("status"),
+            entry.get("monitored"),
+            entry.get("tvdbId"),
+            stats.get("seasonCount"),
+            stats.get("episodeCount"),
+            stats.get("episodeFileCount"),
+        ),
+    )
+
+
+def _series_page_row(row: lib.Row) -> SeriesRow:
+    series_id, title, year, status, monitored, tvdb_id, seasons, episodes, with_files = row.entry
+    return SeriesRow(
+        id=whole(series_id),
+        title=text(KIND, "series.title", title),
+        year=whole(year),
+        status=word(status),
+        monitored=flag(monitored),
+        seasons=whole(seasons),
+        episodes=whole(episodes),
+        episodes_with_files=whole(with_files),
+        size_on_disk_bytes=row.size,
+        added=row.added,
+        tvdb_id=whole(tvdb_id),
+    )
+
+
+async def series_list(context: ToolContext, arguments: SeriesInput) -> SeriesList:
+    instance = choose_instance(context, KIND, arguments.instance)
+    rows = await lib.read_library(context, instance, _series_row, ("id", "title"))
+    chosen = lib.select(rows, arguments)
+    shown = [_series_page_row(r) for r in chosen.page]
+    return SeriesList(
+        instance=instance,
+        library_total=chosen.library_total,
+        total=chosen.total,
+        matching_size_bytes=chosen.size_bytes,
+        offset=arguments.offset,
+        returned=len(shown),
+        truncated=chosen.next_offset is not None,
+        next_offset=chosen.next_offset,
+        unclear=chosen.unclear or None,
+        not_stated=chosen.not_stated or None,
+        items=shown,
+    )
+
+
 UNLISTED: Final = (
     "Sonarr lists fixed drives only, so a network share is not in its list and has no size here; "
     "another arr's storage tool (Radarr's) may have it."
@@ -1258,6 +1366,25 @@ TOOLS: Final = (
         output_model=Calendar,
         run=calendar,
         requests=("calendar",),
+    ),
+    ToolSpec(
+        name="sonarr_series",
+        title="Sonarr series",
+        description=(
+            "Sonarr's whole series library as a list, filtered and sorted, with the totals of "
+            "the whole filter: how many series match and how much space they take. Ask it for "
+            "what takes the most space (`sort`=size), what was added in a period (`added_since`, "
+            "`added_before`) or series with no episode files (`has_file`=false). Each row: "
+            "Sonarr's id, title, year, status, seasons, episodes and those with files, size on "
+            "disk, when Sonarr got it. It has no quality or resolution: Sonarr's series list "
+            "does not carry the quality of its files. Read from Sonarr's own library, never a "
+            "search. " + lib.NOT_PLAYED
+        ),
+        service=KIND,
+        input_model=SeriesInput,
+        output_model=SeriesList,
+        run=series_list,
+        requests=("library",),
     ),
     ToolSpec(
         name="sonarr_item",

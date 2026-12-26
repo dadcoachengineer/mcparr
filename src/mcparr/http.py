@@ -143,7 +143,7 @@ class HttpApp:
 
     @asynccontextmanager
     async def lifespan(self) -> AsyncIterator[None]:
-        from mcparr.kinds import lidarr
+        from mcparr.kinds import lidarr, mediabrowser
 
         async with anyio.create_task_group() as tasks:
             self._tasks = tasks
@@ -154,6 +154,7 @@ class HttpApp:
                 self._tasks = None
                 tasks.cancel_scope.cancel()
                 lidarr.forget_albums()
+                mediabrowser.forget_scans()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

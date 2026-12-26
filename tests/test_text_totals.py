@@ -53,6 +53,9 @@ SAYS_IT = frozenset(
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
         "stack_timeline",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
+        "radarr_movies", "sonarr_series", "lidarr_artists",
+        "plex_recent", "plex_collections", "plex_collection",
+        "jellyfin_collections", "jellyfin_collection", "emby_collections", "emby_collection",
         "autobrr_filters", "bazarr_wanted", "prowlarr_history", "maintainerr_collections",
         "maintainerr_pending", "calibreweb_find", "calibreweb_ingest",
     }
@@ -66,6 +69,14 @@ SILENT: dict[str, str] = {
     "tautulli_history": "with a title text its total counts plays, not matches: what follows a "
     "cut cannot be said in matches",
     "docker_logs": "a log has no total",
+    "jellyfin_recent": "it leaves out rows the server sent (a box set among the films), so the "
+    "rows it lists are fewer than the rows offset counts",
+    "emby_recent": "it leaves out rows the server sent (a box set among the films), so the rows "
+    "it lists are fewer than the rows offset counts",
+    "jellyfin_library": "its total is a bound, not a count, when `played` or a date filter is "
+    "set, and offset counts rows of the filtered list that a check then drops",
+    "emby_library": "its total is a bound, not a count, when `played` or a date filter is set, "
+    "and offset counts rows of the filtered list that a check then drops",
     "bazarr_history": "its total is counted without the join its rows have, so they may differ",
     "calibreweb_recent": "the feed gives no count: the total is known only at the last page",
     "nzbget_messages": "no total once the log holds 1000 entries, where offset stops",

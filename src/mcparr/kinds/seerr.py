@@ -222,7 +222,8 @@ class Request(ToolOutput):
         + " Here the requester: the same code in tracearr_history, tautulli_history and the "
         "media server's own tools is the same person, who asked and who watched. Null for a "
         "request by a local Seerr account, which has no media server account to make the code "
-        "from: linking it to its media server account in Seerr gives it one"
+        "from: linking it to its media server account in Seerr gives it one, except for a managed "
+        "Plex Home profile, which has no Plex login to link"
     )
     created: str | None
     updated: str | None
@@ -235,7 +236,9 @@ class Request(ToolOutput):
 
 LOCAL_ACCOUNT: Final = (
     "A request here is by a local Seerr account, which has no media server account, so its "
-    "person is null: linking the account to its media server account in Seerr gives it a code."
+    "person is null. Linking it to its media server account in Seerr gives it a code. A managed "
+    "Plex Home profile has no Plex login to link, so for its requests only the requester's name "
+    "can be compared, and a name isn't proof."
 )
 
 
