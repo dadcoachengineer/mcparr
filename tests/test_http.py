@@ -364,7 +364,7 @@ async def test_the_server_process_end_to_end(tmp_path: Path) -> None:
             async with httpx.AsyncClient() as anonymous:
                 refused = await anonymous.post(url, json=INITIALIZE, headers=MCP_HEADERS)
         stop.set()
-    assert [t.name for t in tools] == ["stack_health", "stack_find"]
+    assert [t.name for t in tools] == ["stack_health", "stack_find", "stack_timeline"]
     assert result.structured_content is not None
     assert refused.status_code == 401
     db = Database(tmp_path / "mcparr.db")
@@ -1071,7 +1071,7 @@ async def test_no_tool_returns_the_client_address(proxied: Harness) -> None:
     forwarded = "203.0.113.5"
     await _call_over_http(proxied, "192.0.2.9", forwarded=forwarded)
     offered = {spec.name for spec in proxied.service.offered()}
-    calls = {"stack_health": {}, "stack_find": {"title": "Example"}}
+    calls = {"stack_health": {}, "stack_find": {"title": "Example"}, "stack_timeline": {}}
     assert offered == set(calls)
     for tool, arguments in calls.items():
         text = await _call_over_http(proxied, "192.0.2.9", tool, arguments, forwarded=forwarded)

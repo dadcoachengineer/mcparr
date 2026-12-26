@@ -756,7 +756,8 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             "transport says whether this MCParr was reached over http or stdio (a stdio process "
             "has the settings of its own computer, so another MCParr may offer other tools), and "
             "tools_switched_off counts the tools of apps that have an instance that are switched "
-            "off in the settings, so not offered."
+            "off in the settings, so not offered. For what happened since a time, not how it is "
+            "now, use stack_timeline."
         ),
         service="stack",
         input_model=HealthInput,
