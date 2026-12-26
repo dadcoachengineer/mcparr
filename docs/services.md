@@ -326,7 +326,9 @@ minutes of its creation looks the same in the list. Measured on fakes with
 list request and up to 100 small detail requests in a call, all `GET`. No limit of MCParr's counts
 them: the rule for the requests names the route, not how many. What is not read when the time is
 up, or past the 100, is the first note of the answer, since a loop may be among it. The note
-says to ask again only for what another call can read.
+says that asking again may read only those a time limit or a failed request left out. Past the 100
+a shorter `since` reads nothing new, since the window always ends now: the note points to
+`docker_container`, which reads any one container.
 
 The details are asked by the container's id, as the list gives it, not by its name: a name that is
 also a value MCParr holds is masked, and could not be asked for (#618). The Engine API takes an id

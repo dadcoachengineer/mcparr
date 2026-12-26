@@ -543,6 +543,7 @@ class StackTimeline(ToolOutput):
     _past_limit: int = PrivateAttr(default=0)
     # What the looks say of removals, by Docker instance, for the notes.
     _removals: tuple[_Compared, ...] = PrivateAttr(default=())
+    _logs_on: bool = PrivateAttr(default=True)
 
     def first(self, count: int) -> Self:
         shorter = super().first(count)
@@ -593,9 +594,14 @@ class StackTimeline(ToolOutput):
             said.append(f"Not asked: {asked}.")
         said.extend(_removal_notes(whole))
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
+            why = (
+                ": its log may tell why (docker_logs, if it is on that tool's list)."
+                if whole._logs_on
+                else "."
+            )
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
-                "that mattered: its log may tell why (docker_logs, if it is on that tool's list)."
+                f"that mattered{why}"
             )
         if any(g.began_before for g in whole.groups):
             said.append(
@@ -715,19 +721,22 @@ def _blind_note(blind: int, ask_again: int, past_limit: int) -> str:
     )
     if ask_again:
         said += (
-            f" Details have {INSPECT_SECONDS:g} seconds in all, and one may fail: ask again for "
-            f"{counted(ask_again, 'container')}."
+            f" Details have {INSPECT_SECONDS:g} seconds in all, and one may fail: asking again "
+            f"may read them for {counted(ask_again, 'container')}."
         )
     if past_limit:
+        # A shorter since reads nothing new: the window ends now, and these are its older ones.
         said += (
-            f" The details of at most {MAX_INSPECTED} containers are read in a call: ask with a "
-            f"shorter since for {counted(past_limit, 'container')}."
+            f" A call reads the details of at most {MAX_INSPECTED} containers, the most telling "
+            f"first, so {counted(past_limit, 'container')} were not asked for: docker_container "
+            "reads any one of them (docker_containers lists them)."
         )
     rest = blind - ask_again - past_limit
     if rest:
         said += (
-            f" Asking again changes nothing for {counted(rest, 'container')} (docker_container "
-            "is switched off, or Docker gave no count); docker_containers shows the state now."
+            f" Asking again changes nothing for {counted(rest, 'container')} (reading details is "
+            "switched off in the settings, or Docker gave no count); docker_containers shows the "
+            "state now."
         )
     return said
 
@@ -1526,8 +1535,15 @@ async def _docker(
     # A container created inside the window that then ended badly or was restarted by Docker is
     # one event, with its creation said in it, not trouble and a creation beside it.
     found.events = [
-        e for e in found.events if not (e.what == "container_created" and e.container in merged)
+        e
+        for e in found.events
+        # One with no id and no name shown can't be told from another such: its creation stays.
+        if not (e.what == "container_created" and e.container and e.container in merged)
     ]
+    if not exact_times:
+        # docker_container is switched off: no pointer may name it.
+        for e in found.events:
+            e.handle = None
     return found
 
 
@@ -2015,6 +2031,7 @@ def stack_timeline_tool(
         )
         answer._removals = removed[1]
         answer._ask_again = sum(read.ask_again for _, read in results if read is not None)
+        answer._logs_on = allowed.is_enabled("docker_logs")
         answer._past_limit = sum(read.past_limit for _, read in results if read is not None)
         return answer
 

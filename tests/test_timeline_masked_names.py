@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from test_kind_docker import summary
-from test_stack_timeline import at, by, full_id, inspection, others, run
+from test_stack_timeline import at, by, full_id, inspection, others, run, run_as_listed
 
 from mcparr.config import ToolDefault, Tools
 from mcparr.kinds.docker import DOCKER
@@ -106,21 +106,22 @@ async def test_two_containers_masked_alike_are_not_taken_for_one() -> None:
     assert groups[("docker", "host", "container_created")].count == 1
 
 
-async def test_details_that_failed_are_worth_asking_again() -> None:
+async def test_details_that_failed_may_be_read_by_asking_again() -> None:
     made = world("plain")
     del made["host"][1][f"/containers/{full_id('plain')}/json"]
     output, _ = await run(world=made)
     note = output.own_notes()[0]
-    assert "ask again for 1 container." in note
+    assert "asking again may read them for 1 container." in note
     assert "Asking again changes nothing" not in note
 
 
-async def test_past_the_limit_asks_for_a_shorter_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tl, "MAX_INSPECTED", 0)
-    output, _ = await run(world=world("plain"))
+async def test_past_the_limit_no_shorter_window_is_advised() -> None:
+    names = [f"app{n:03d}" for n in range(tl.MAX_INSPECTED + 50)]
+    output, _ = await run(world=world(*names, restarts=0, up="Up 3 hours"))
     note = output.own_notes()[0]
-    assert "ask with a shorter since for 1 container." in note
-    assert "ask again for" not in note
+    assert "so 50 containers were not asked for: docker_container reads any one" in note
+    assert "since" not in note
+    assert "asking again may" not in note
 
 
 @pytest.mark.parametrize("why", ["switched_off", "no_count"])
@@ -134,5 +135,98 @@ async def test_no_call_to_ask_again_where_it_changes_nothing(why: str) -> None:
     output, _ = await run(world=made, tools=tools)
     note = output.own_notes()[0]
     assert "Asking again changes nothing for 1 container" in note
-    assert "ask again for" not in note
-    assert "shorter since" not in note
+    assert "asking again may" not in note
+    assert "docker_container " not in note
+
+
+BAD_IDS = {
+    "missing": None,
+    "short": "abc123abc123",
+    "upper": "A" * 64,
+    "not-text": 12345,
+    "hostile": "a" * 64 + "/../../version?x=zzqxbad",
+}
+
+
+def with_id(made: dict[str, Any], name: str, value: object) -> dict[str, Any]:
+    """The same world, its container's row with ``value`` as id, its detail asked by name."""
+    listing, answers = made["host"][1]["/containers/json"], made["host"][1]
+    row = {**listing[0], "Id": value}
+    if value is None:
+        del row["Id"]
+    detail = answers.pop(f"/containers/{full_id(name)}/json")
+    answers["/containers/json"] = [row]
+    answers[f"/containers/{name}/json"] = detail
+    return made
+
+
+def detail_paths(context: Any) -> list[str]:
+    return [r.url.path for i, r in context.read_from if i == "host"][1:]
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+async def test_an_id_that_is_not_docker_s_is_not_asked_by_or_named(bad: str) -> None:
+    output, context = await run_as_listed(with_id(world("plain"), "plain", BAD_IDS[bad]))
+    assert detail_paths(context) == ["/containers/plain/json"]
+    group = by(output)[("docker", "host", "container_restarted_by_docker")]
+    assert group.see == "docker_container with instance=host, container=plain"
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+async def test_with_no_usable_id_a_masked_container_is_not_asked_for(bad: str) -> None:
+    with holding(held()):
+        output, context = await run_as_listed(with_id(world(HELD), HELD, BAD_IDS[bad]))
+        said = output.text() + output.model_dump_json()
+    assert detail_paths(context) == []
+    group = by(output)[("docker", "host", "container_restarted")]
+    assert group.see == "docker_containers with instance=host"
+    for value in (HELD, "zzqxbad", "abc123abc123", "AAAAAAAAAAAA"):
+        assert value not in said
+    assert "Asking again changes nothing for 1 container" in output.own_notes()[0]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("web\u200bx", id="shown-as-another-name"),
+        pytest.param("my app", id="no-name-docker-container-takes"),
+    ],
+)
+async def test_a_name_that_docker_container_would_not_find_is_not_pointed_at(name: str) -> None:
+    output, _ = await run(world=world(name))
+    see = by(output)[("docker", "host", "container_restarted_by_docker")].see
+    assert see == f"docker_container with instance=host, container={full_id(name)[:12]}"
+
+
+async def test_with_no_id_and_no_name_one_event_does_not_drop_the_others_creation() -> None:
+    made = world(HELD, OTHER, made=True, up="Up 4 hours", restarts=0)
+    listing = made["host"][1]["/containers/json"]
+    for row in listing:
+        del row["Id"]
+    listing[0].update(State="exited", Status="Exited (1) 3 hours ago")
+    with holding(held()):
+        output, _ = await run_as_listed(made)
+    assert by(output)[("docker", "host", "container_created")].count == 2
+
+
+async def test_with_docker_container_off_no_pointer_names_it() -> None:
+    off = Tools(overrides={"docker_container": ToolDefault.DISABLED})
+    output, _ = await run(world=world("plain"), tools=off)
+    assert [g.see for g in output.groups if g.kind == "docker"] == [
+        "docker_containers with instance=host"
+    ]
+    assert "docker_container " not in output.text()
+
+
+@pytest.mark.parametrize("on", [True, False])
+async def test_the_log_is_pointed_to_only_where_docker_logs_is_on(on: bool) -> None:
+    tools = None if on else Tools(overrides={"docker_logs": ToolDefault.DISABLED})
+    output, _ = await run(world=world("plain"), tools=tools)
+    assert "keeps only its last exit" in output.text()
+    assert ("docker_logs" in output.text()) is on
+
+
+async def test_nothing_is_said_of_removals_where_docker_could_not_be_read() -> None:
+    output, _ = await run(world=others(host=(DOCKER, {})))
+    assert output.sources["host"].state == "not_read"
+    assert tl.REMOVED_UNSEEN not in output.text()
