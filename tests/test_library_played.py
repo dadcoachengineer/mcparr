@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import call, tool
@@ -721,3 +722,82 @@ async def test_the_episodes_of_a_show_each_have_a_mark_of_their_own(emby: bool) 
     assert marks == [(True, 1, 0), (False, 0, 1), (False, 0, 0)]
     nobody = await run(server, type="episode", played="nobody", sort="title")
     assert titles(nobody) == ["Film 003"]  # the one not begun, and not the one at 30 percent
+
+
+def scan_reads(server: Server) -> int:
+    return len(
+        [r for r in server.sent if "DateCreated,ProviderIds" in str(r.url).replace("%2C", ",")]
+    )
+
+
+async def test_a_kept_scan_is_not_used_for_another_credential_or_another_address(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import kind_harness
+
+    server = library(emby, count=6)
+    part = next(iter(server.kind.schema.credential_parts))
+    await call(server.kind, server.tool, server.answers(), {"played": "nobody"})
+    made = scan_reads(server)
+    assert made == 1
+    await call(server.kind, server.tool, server.answers(), {"played": "nobody"})
+    assert scan_reads(server) == made  # the same instance: kept
+    await call(
+        server.kind,
+        server.tool,
+        server.answers(),
+        {"played": "nobody"},
+        credentials={part: "another-key-0123456789"},
+    )
+    assert scan_reads(server) == made + 1  # another credential: read anew
+    monkeypatch.setattr(kind_harness, "BASE_URL", "http://192.0.2.77:8096")
+    await call(server.kind, server.tool, server.answers(), {"played": "nobody"})
+    assert scan_reads(server) == made + 2  # another address: read anew
+
+
+async def test_two_calls_at_once_share_one_read_of_the_scan(
+    emby: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = library(emby, count=6)
+    real = mb._scan
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        await anyio.sleep(0.05)  # the read is under way when the second call comes
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(mb, "_scan", slow)
+    answers = server.answers()
+
+    async def one() -> None:
+        await call(server.kind, server.tool, answers, {"played": "nobody"})
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(one)
+        group.start_soon(one)
+    assert scan_reads(server) == 1
+
+
+async def test_five_calls_at_once_read_the_users_four_reads_at_a_time_in_all(emby: bool) -> None:
+    server = library(emby, count=6)
+    answers = server.answers()
+    most = [0]
+    inner = server.items
+
+    def watch(request: httpx.Request) -> httpx.Response:
+        for limiter in mb._LIMITERS.values():
+            most[0] = max(most[0], limiter.statistics().borrowed_tokens)
+        return inner(request)
+
+    key = ("/emby" if emby else "") + "/Items"
+    answers[key] = watch
+    if emby:
+        for user in server.users:
+            answers[f"/emby/Users/{user}/Items"] = watch
+
+    async def one() -> None:
+        await call(server.kind, server.tool, answers, {"played": "nobody"})
+
+    async with anyio.create_task_group() as group:
+        for _ in range(5):
+            group.start_soon(one)
+    assert 2 <= most[0] <= mb.PLAYER_READS_AT_ONCE

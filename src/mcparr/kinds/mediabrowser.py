@@ -1335,7 +1335,7 @@ async def _played_ids(
     played: set[str] = set()
     complete = 0
     stopped = False
-    limiter = anyio.CapacityLimiter(PLAYER_READS_AT_ONCE)
+    limiter = _limiter(client, instance)
 
     async def read(user: str) -> None:
         nonlocal complete, stopped
@@ -1451,9 +1451,24 @@ def _clock() -> float:
     return time.monotonic()
 
 
+_LIMITERS: dict[tuple[str, str], anyio.CapacityLimiter] = {}
+
+
+def _limiter(client: ServiceClient, instance: str) -> anyio.CapacityLimiter:
+    """One limit on the reads of users' marks for a server, across the calls that run at once:
+    five calls read each user for themselves, but never more than :data:`PLAYER_READS_AT_ONCE`
+    reads are on their way to one server."""
+    key = (instance, client.fingerprint())
+    found = _LIMITERS.get(key)
+    if found is None:
+        found = _LIMITERS[key] = anyio.CapacityLimiter(PLAYER_READS_AT_ONCE)
+    return found
+
+
 def forget_scans() -> None:
     """Drop every kept scan: the server calls it when it stops, and tests between tests."""
     _KEPT_SCANS.clear()
+    _LIMITERS.clear()
 
 
 def _keep_scan(key: tuple[object, ...], found: _Scan) -> None:
@@ -1519,7 +1534,7 @@ async def _marks_of(
     for it, is not counted as having read it."""
     seen: dict[str, list[tuple[bool, bool]]] = {i: [] for i in ids}
     stopped = False
-    limiter = anyio.CapacityLimiter(PLAYER_READS_AT_ONCE)
+    limiter = _limiter(client, instance)
 
     async def read(user: str, chunk: list[str]) -> None:
         nonlocal stopped
