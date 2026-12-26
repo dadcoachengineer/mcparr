@@ -365,6 +365,14 @@ class StackTimeline(ToolOutput):
                 'A group marked "may have begun before" was seen in the hour before the window, '
                 "or its oldest events were not read."
             )
+        if any(
+            g.what == "container_finished" and any(not m.exact for m in g.members)
+            for g in whole.groups
+        ):
+            said.append(
+                "Finished is by the exit code alone where the container's detail was not read: "
+                "one with a restart policy may be a service that is down."
+            )
         said.append(NOT_COMPARED)
         if any(g.approximate for g in whole.groups):
             said.append(APPROXIMATE_NOTE)
@@ -641,6 +649,7 @@ _SPAN: Final = re.compile(
     r"(?P<unit>seconds?|minutes|hours|days|weeks|months|years)"
 )
 _HOUR: Final = 3600.0
+_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 # Read a little before the window, only to say that a run of failures began before it.
 LOOKBACK: Final = timedelta(hours=1)
 _SKEW: Final = timedelta(minutes=2)  # a clock a little ahead is not an event from the future
@@ -922,10 +931,19 @@ def _group(
         else:
             reasoned.setdefault(key[:3], []).append((key, found))
     for kind_key, listed in reasoned.items():
-        listed.sort(key=lambda item: (-len(item[1]), str(item[0][3])))
-        for key, found in listed[:MAX_REASONS]:
+        # Most common first, then the one that began first. The reason that began first of all is
+        # always kept, whatever its count: it is the likeliest cause.
+        def began(item: Any) -> tuple[datetime, str]:
+            return min((e.at for e in item[1] if e.at is not None), default=_EPOCH), str(item[0][3])
+
+        listed.sort(key=lambda item: (-len(item[1]), *began(item)))
+        shown = listed[:MAX_REASONS]
+        earliest = min(listed, key=began)
+        if earliest not in shown:
+            shown = [*shown[: MAX_REASONS - 1], earliest]
+        for key, found in shown:
             groups.append(make(key, found, earlier=(*kind_key, key[3] or "") in before))
-        rest = listed[MAX_REASONS:]
+        rest = [item for item in listed if item not in shown]
         if rest:
             joined = [e for _, found in rest for e in found]
             earlier = any((*kind_key, key[3] or "") in before for key, _ in rest)

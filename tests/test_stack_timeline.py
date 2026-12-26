@@ -948,6 +948,45 @@ async def test_a_job_with_a_restart_policy_that_exited_with_zero_is_a_service_th
     assert ("docker", "host", "container_finished") in by(output)
 
 
+async def test_the_reason_that_began_first_is_kept_whatever_its_count() -> None:
+    rows = [
+        row(at(2, 30), "downloadFailed", 1, message="Zzz rare, but first"),
+        row(at(1, 40), "downloadFailed", 2, message="Rare two"),  # before the window
+        row(at(3, 0), "downloadFailed", 3, message="Rare two"),
+    ]
+    for n, letter in enumerate("ABC"):
+        rows += [
+            row(
+                at(4, 0) + timedelta(minutes=n * 10 + m),
+                "downloadFailed",
+                10 + n * 10 + m,
+                message=f"Reason {letter}",
+            )
+            for m in range(5)
+        ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    failed = [g for g in output.groups if g.kind == "sonarr" and g.what == "download_failed"]
+    early = next(g for g in failed if g.reason and "Zzz rare" in g.reason)
+    assert (early.count, early.first, early.began_before) == (1, "2026-12-25T02:30:00Z", False)
+    assert failed[0] is early  # it began first, so it comes first
+    [joined] = [g for g in failed if g.reason is None]
+    assert joined.other_reasons == 2  # the least common of A, B, C and "Rare two"
+    assert joined.began_before  # "Rare two" was seen before the window
+    assert "may have begun before" in output.text()
+    assert sum(g.count for g in failed) == 17
+
+
+async def test_finished_by_the_exit_code_alone_is_said_where_the_details_ran_out() -> None:
+    listing = [
+        summary(f"job{n:02d}", "exited", Created=1_760_000_000, Status="Exited (0) 2 hours ago")
+        for n in range(12)
+    ]
+    output, _ = await run(world=others(host=(DOCKER, {"/containers/json": listing})))
+    assert "Finished is by the exit code alone" in output.text()
+    quiet, _ = await run()
+    assert "Finished is by the exit code alone" not in quiet.text()
+
+
 async def test_the_description_is_short_and_has_the_words_a_question_uses() -> None:
     text = stack_timeline_tool(sources()).description
     assert len(text) <= 700
