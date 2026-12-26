@@ -80,7 +80,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.plex import RatingKey
-from mcparr.kinds.servarr import OffsetInput, schema
+from mcparr.kinds.servarr import MAX_OFFSET, OffsetInput, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -96,7 +96,6 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tautulli"
-MAX_OFFSET: Final = 1_000_000
 MAX_SESSIONS: Final = 100
 
 SCHEMA: Final = schema(KIND)

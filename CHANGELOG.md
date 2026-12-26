@@ -5,9 +5,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- `tautulli_history` can be read to the end of a history of any length: `offset` goes up to
-  1,000,000. No answer names a `next_offset` that its tool then refuses: where a limit of `offset`
-  stays, the answer says it is the limit.
+- Lists and histories, `tautulli_history` among them, can be read to the end however long they
+  are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
+  tools). No answer names a next page that its tool then refuses: where a limit of `offset`
+  stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
 More lists can be read to their end with `offset`, or with `cursor` where the app pages by one:
 autobrr filters, Bazarr wanted and history, Calibre-Web recent, find and ingest, Maintainerr
 collections and pending, NZBGet messages, OpenAudible events, Prowlarr history, ReadMeABook

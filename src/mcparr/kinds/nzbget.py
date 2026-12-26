@@ -98,7 +98,8 @@ KIND: Final = "nzbget"
 PATH: Final = "/jsonrpc"
 # The log entries asked for: NZBGet's own default buffer (``LogBufferSize``) holds 1000.
 LOG_WINDOW: Final = 1000
-MAX_OFFSET: Final = 10_000
+# NZBGet answers each list whole and MCParr slices it: as far as a list goes.
+MAX_OFFSET: Final = 1_000_000
 # The most distinct URLs read for their secrets in one answer, the page's or not: reading one costs
 # time in proportion to its length (:class:`mcparr.safety.urls.Budget`).
 MAX_URLS: Final = 1000

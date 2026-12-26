@@ -86,12 +86,12 @@ def _noted(output: ToolOutput, said: str) -> ToolOutput:
 
 def hold_back(output: ToolOutput, arguments: ToolInput) -> tuple[ToolOutput, str | None]:
     """``output`` without a ``next_offset`` that the tool would refuse as an ``offset``, and the
-    sentence that says so: the field never names a value the next call is refused with. One place
-    for every tool that has the field, so a limit of ``offset`` (10,000, a million, Docker's 2,000
-    lines) is said as a limit and never as a page to ask for."""
-    following = getattr(output, "next_offset", None)
+    sentence that says so, for every tool that pages by offset, with the field or without it: the
+    next page is never named as one to ask for, and the limit is said as a limit (the arrs and
+    Tautulli a million, Docker's 2,000 lines, qBittorrent's 20,000 log messages)."""
+    following = output.next_start(arguments)
     top = offset_top(arguments)
-    if top is None or not isinstance(following, int) or following <= top:
+    if top is None or following is None or following <= top:
         return output, None
     said = (
         f"The next page would start at offset {following}, but offset takes {top} at most, "
@@ -99,7 +99,12 @@ def hold_back(output: ToolOutput, arguments: ToolInput) -> tuple[ToolOutput, str
     )
     if narrows := unused_narrows(arguments):
         said += " Narrow the question with " + ", ".join(f"`{name}`" for name in narrows) + "."
-    return output.model_copy(update={"next_offset": None}), said
+    held = (
+        output.model_copy(update={"next_offset": None})
+        if "next_offset" in type(output).model_fields
+        else output
+    )
+    return held, said
 
 
 def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:

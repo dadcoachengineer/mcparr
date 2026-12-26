@@ -150,3 +150,57 @@ async def test_a_page_cut_for_size_does_not_name_an_offset_beyond_the_limit() ->
     assert fitted.count < 40
     assert getattr(fitted.output, "next_offset") is None  # noqa: B009
     assert "takes 1000000 at most" in fitted.note
+
+
+def paged_tools() -> list[str]:
+    return sorted(
+        name
+        for name, spec in specs().items()
+        if spec.input_model.pages_by == "offset"
+        and offset_top(spec.input_model.model_construct()) is not None
+    )
+
+
+def _page(name: str, offset: int) -> tuple[Any, Any]:
+    spec = specs()[name]
+    top = offset_top(spec.input_model.model_construct())
+    assert top is not None
+    arguments = spec.input_model.model_construct(offset=offset)
+    fields: dict[str, Any] = {
+        name: (
+            [] if name == spec.output_model.items_field else 0 if found.annotation is int else None
+        )
+        for name, found in spec.output_model.model_fields.items()
+        if found.is_required()
+    }
+    fields |= {"returned": 1, "truncated": True, "total": top + 50}
+    if "next_offset" in spec.output_model.model_fields:
+        fields["next_offset"] = offset + 1
+    return spec.output_model.model_construct(**fields), arguments
+
+
+@pytest.mark.parametrize("tool", paged_tools())
+def test_every_paged_tool_at_its_limit_leads_on_or_says_why_not(tool: str) -> None:
+    top = offset_top(specs()[tool].input_model.model_construct())
+    assert top is not None
+    # One row before the limit the next page is one the tool takes: it leads on, and says nothing.
+    inside, arguments = _page(tool, top - 1)
+    led = inside.resume_offset(arguments)
+    held, said = hold_back(inside, arguments)
+    assert said is None, tool
+    # At the limit the next page is refused: no field and no sentence names it as one to ask for,
+    # and the answer says that the limit is the limit.
+    outside, arguments = _page(tool, top)
+    if led is None:
+        pytest.skip(f"{tool} reads no further whatever the offset (its own reach)")
+    assert outside.resume_offset(arguments) is None
+    held, said = hold_back(outside, arguments)
+    assert said is not None, tool
+    assert f"takes {top} at most" in said
+    assert getattr(held, "next_offset", None) is None
+
+
+def test_the_limits_that_stay_are_the_ones_with_a_reason() -> None:
+    limits = {t: offset_top(specs()[t].input_model.model_construct()) for t in paged_tools()}
+    stays = {t: top for t, top in limits.items() if top != 1_000_000}
+    assert stays == {"docker_logs": 1999, "qbittorrent_log": 19999}

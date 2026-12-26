@@ -149,12 +149,11 @@ class ToolOutput(BaseModel):
         whole list can be reached by it."""
         return None
 
-    def resume_offset(self, arguments: ToolInput) -> int | None:
-        """The ``offset`` that holds the next row that offset can get at, after this page, or None
-        where there is none: the last page, a page past the end, a page that returned nothing, and
-        a list whose rest is out of reach (:meth:`reach`) or past the largest ``offset`` the tool
-        takes. Never the offset the call was made with. The one answer that a page ended by
-        ``limit`` and a page cut for size both give."""
+    def next_start(self, arguments: ToolInput) -> int | None:
+        """The ``offset`` that holds the next row that offset can get at, after this page, with
+        no regard to the largest ``offset`` the tool takes; None where there is none: the last
+        page, a page past the end, a page that returned nothing, a list whose rest is out of
+        reach (:meth:`reach`). Never the offset the call was made with."""
         fields = type(self).model_fields
         start = getattr(arguments, "offset", 0)
         start = start if isinstance(start, int) else 0
@@ -174,8 +173,15 @@ class ToolOutput(BaseModel):
                 return None
         if following is None or following <= start:
             return None
+        return following
+
+    def resume_offset(self, arguments: ToolInput) -> int | None:
+        """The ``offset`` that holds the next row that offset can get at, after this page, or None
+        where there is none (:meth:`next_start`) or it is past the largest ``offset`` the tool
+        takes. The one answer that a page ended by ``limit`` and a page cut for size both give."""
+        following = self.next_start(arguments)
         top = offset_top(arguments)
-        if top is not None and following > top:
+        if following is None or (top is not None and following > top):
             return None
         return following
 
