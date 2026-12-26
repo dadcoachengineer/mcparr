@@ -478,3 +478,63 @@ test("the page's own faults are shown together, the empty address among them, an
   }
   expect(fake.writes()).toHaveLength(0);
 });
+
+// Where the page refuses a field itself, the server is asked what else is wrong, so that one press
+// marks every field (#619).
+test("the page's faults and the server's are marked by one press, and nothing is saved", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  await dialog.getByLabel("Id", { exact: true }).fill("Wrong Id");
+  await dialog.getByLabel("Timeout (optional)").fill("abc");
+  for (const [button, saving] of [["Save", true], ["Test", false]] as const) {
+    fake.refuse = refusal(prob("name", null, "An id has lower case letters."), urlProblem, {
+      field: "options",
+      key: "timeout",
+      message: "The server's own sentence for the left out option",
+    });
+    await dialog.getByRole("button", { name: button }).click();
+    for (const label of ["Id", "URL", "Timeout (optional)"]) {
+      await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("aria-invalid", "true");
+    }
+    await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
+    await expect(dialog.getByLabel("Id", { exact: true })).toBeFocused();
+    // The page's sentence stands for its own field.
+    expect(await describedBy(dialog.getByLabel("Timeout (optional)"))).toBe("Timeout must be a whole number");
+    const sent = fake.calls.filter((call) => call.method !== "GET").at(-1);
+    expect(sent?.path).toBe("instances/check");
+    expect(sent?.body?.["saving"]).toBe(saving);
+    expect((sent?.body?.["instance"] as Record<string, unknown>)["options"]).toEqual({});
+  }
+  expect(fake.writes()).toHaveLength(0);
+});
+
+test("a check that cannot be made leaves the page's marks, with its sentence", async ({ page }) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = { status: 500, body: { error: "the check failed" } };
+  await dialog.getByLabel("Timeout (optional)").fill("abc");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByText("the check failed")).toBeVisible();
+  expect(fake.writes()).toHaveLength(0);
+});
+
+test("the server marks a blank address, a wrong id and a blank key with the page's own fault", async ({
+  page,
+}) => {
+  // Against the real server: nothing has an address, so nothing is sent to an app.
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Radarr", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add Radarr" });
+  await dialog.getByLabel("Id", { exact: true }).fill("Wrong Id");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  for (const label of ["Id", "URL", "API key"]) {
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("aria-invalid", "true");
+  }
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
+});

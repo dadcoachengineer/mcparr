@@ -18,6 +18,7 @@ import {
   generalSettings,
   type ServerLogLevel as LogLevel,
   type ServerSettings,
+  checkGeneralSettings,
   saveGeneralSettings,
   type Session,
 } from "../api";
@@ -109,14 +110,31 @@ function isField(key: string): key is FieldKey {
   return Object.hasOwn(LABELS, key);
 }
 
-// Every wrong field at once: the key of the field, and a sentence that names it as the page does.
-class WrongFields extends Error {
-  readonly marks: Map<string, string>;
+// The form as it would be saved, and the fields the page itself refuses: each with a sentence
+// that names it as the page does. Such a field is null in ``server``, which no Save accepts.
+interface Read {
+  server: ServerSettings;
+  wrong: Map<string, string>;
+}
 
-  constructor(marks: Map<string, string>) {
-    super([...marks.values()].join(" "));
-    this.marks = marks;
+// The fields a refusal of the server's names that this form has, each with its sentence; and
+// whether it names one the form has not.
+function namedBy(caught: unknown): { named: Map<string, string>; unplaced: boolean } {
+  const named = new Map<string, string>();
+  let unplaced = false;
+  if (caught instanceof ApiError) {
+    for (const problem of caught.problems) {
+      if (problem.field !== "server") {
+        continue;
+      }
+      if (problem.key !== null && isField(problem.key)) {
+        named.set(problem.key, `${LABELS[problem.key]} ${problem.message}`);
+      } else {
+        unplaced = true;
+      }
+    }
   }
+  return { named, unplaced };
 }
 
 function wholeNumber(text: string): boolean {
@@ -145,7 +163,7 @@ function fieldChanged(field: keyof Draft, initial: Draft, draft: Draft): boolean
 
 // The server section to send: every field the administrator left alone as loaded, the rest from
 // the form. An empty allowlist means the default (null), never an empty list.
-function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerSettings {
+function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): Read {
   const changed = (field: keyof Draft): boolean => fieldChanged(field, initial, draft);
   const wrong = new Map<string, string>();
   for (const key of NUMBERS) {
@@ -153,14 +171,11 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
       wrong.set(key, `${LABELS[key]} must be a whole number, in digits only`);
     }
   }
-  if (wrong.size > 0) {
-    throw new WrongFields(wrong);
-  }
   const list = (text: string): string[] | null => {
     const values = lines(text);
     return values.length === 0 ? null : values;
   };
-  return {
+  const server: ServerSettings = {
     ...loaded,
     bind: changed("bind") ? draft.bind.trim() : loaded.bind,
     port: changed("port") ? Number(draft.port) : loaded.port,
@@ -187,6 +202,8 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
       : loaded.changed_credentials_held_days,
     keep_snapshots: draft.keep_snapshots,
   };
+  const unsent = Object.fromEntries([...wrong.keys()].map((key) => [key, null]));
+  return { server: { ...server, ...unsent }, wrong };
 }
 
 function refusal(caught: unknown): string {
@@ -370,15 +387,9 @@ function ServerForm({
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    let next: ServerSettings;
-    try {
-      next = serverOf(server, initial, draft);
-    } catch (invalid) {
-      if (invalid instanceof WrongFields) {
-        showMarks(invalid.marks);
-      } else {
-        setError(invalid instanceof Error ? invalid.message : String(invalid));
-      }
+    const { server: next, wrong } = serverOf(server, initial, draft);
+    if (wrong.size > 0) {
+      await markAll(next, wrong);
       return;
     }
     // A restart is needed when a value sent differs from the one loaded, not when its text does
@@ -397,20 +408,7 @@ function ServerForm({
     } catch (caught) {
       // A refusal names fields this form has, each marked with its own sentence. One that names a
       // field it has not is said whole at the foot, so that no sentence is lost.
-      const named = new Map<string, string>();
-      let unplaced = false;
-      if (caught instanceof ApiError) {
-        for (const problem of caught.problems) {
-          if (problem.field !== "server") {
-            continue;
-          }
-          if (problem.key !== null && isField(problem.key)) {
-            named.set(problem.key, `${LABELS[problem.key]} ${problem.message}`);
-          } else {
-            unplaced = true;
-          }
-        }
-      }
+      const { named, unplaced } = namedBy(caught);
       if (named.size > 0) {
         showMarks(named);
       }
@@ -420,6 +418,28 @@ function ServerForm({
     } finally {
       setBusy(false);
     }
+  }
+
+  // Where the page itself refuses a field, nothing is saved: the server is asked what else is
+  // wrong, so that one Save marks every field (#619). The page's sentence stands for its own.
+  async function markAll(next: ServerSettings, wrong: Map<string, string>): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setMarks(new Map());
+    let named = new Map<string, string>();
+    let failed: string | null = null;
+    try {
+      await checkGeneralSettings(next);
+    } catch (caught) {
+      const found = namedBy(caught);
+      named = found.named;
+      if (named.size === 0 || found.unplaced) {
+        failed = refusal(caught);
+      }
+    }
+    setBusy(false);
+    showMarks(new Map([...named, ...wrong]));
+    setError(failed);
   }
 
   // Marks every wrong field, and puts the focus on the first one in the page's order.

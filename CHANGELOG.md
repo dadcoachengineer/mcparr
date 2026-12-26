@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **One Save or Test marks every wrong field** of a form (#619). In Settings, General, a number not
+  written in digits no longer hides a wrong bind address or URL base, and a port out of range no
+  longer hides allowed hosts or origins that leave you out. In the instance form, a wrong address,
+  id, credential or value the page cannot read no longer hides another, and a taken id is marked at
+  the id field.
+
 ## 0.6.2
 
 A token for each assistant, "what happened last night?" in one call, and lists of your whole
