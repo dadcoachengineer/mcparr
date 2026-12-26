@@ -54,6 +54,11 @@ def lines(text: str) -> list[str]:
     return found
 
 
+def all_read(output: Any) -> None:
+    """Where something is not shown, it is not because the app could not be read."""
+    assert [name for name, s in output.sources.items() if s.state == "not_read"] == []
+
+
 async def test_the_figure_of_the_latest_look_is_said_with_its_time_and_no_request_is_made(
     db: Database,
 ) -> None:
@@ -109,6 +114,7 @@ async def test_an_app_whose_storage_tool_is_off_shows_no_figure(db: Database) ->
     seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 3 * TB))
     off = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED})
     output, _ = await look_around(db, instances("tv"), {"tv": tv_world()}, tools=off)
+    all_read(output)
     assert output.free_space == []
     assert lines(output.text()) == []
     assert "3.0 TB" not in output.text()
@@ -127,7 +133,9 @@ async def test_a_shared_disk_names_only_the_apps_whose_tool_is_on(db: Database) 
     )
     listed = [*instances("tv"), Instance(kind="radarr", name="film", url=film)]
     off = Tools(overrides={"radarr_storage": ToolDefault.DISABLED})
-    output, _ = await look_around(db, listed, {"tv": tv_world()}, tools=off)
+    world = {"tv": tv_world(), "film": tv_world()}
+    output, _ = await look_around(db, listed, world, tools=off)
+    all_read(output)
     (disk,) = output.free_space
     assert (disk.apps, disk.see, disk.free_bytes) == (["sonarr tv"], "sonarr_storage", 4 * TB)
     assert "radarr film" not in "".join(lines(output.text()))
@@ -165,6 +173,7 @@ async def test_an_app_whose_latest_look_has_no_figure_has_no_line(
         listed = [Instance(kind="sonarr", name="tv", url="http://192.0.2.99:8989")]
         # A look less than six hours old: none is taken at the new address.
     output, _ = await look_around(db, listed, {"tv": tv_world()}, now=now)
+    all_read(output)
     assert output.free_space == []
     assert lines(output.text()) == []
     assert "3.0 TB" not in output.text()
@@ -211,7 +220,7 @@ async def test_only_the_disks_of_what_was_asked_for(
     listed = [*instances("tv", "tv4k"), Instance(kind="radarr", name="film", url=film)]
     world = {**BOTH, "film": tv_world()}
     output, _ = await look_around(db, listed, world, arguments=arguments)
-    assert [s.state for s in output.sources.values() if s.state == "not_read"] == []
+    all_read(output)
     assert [app for d in output.free_space for app in d.apps] == expected
     assert len(lines(output.text())) == 1
 
@@ -220,6 +229,7 @@ async def test_a_fall_shows_no_figure_of_an_app_whose_storage_tool_is_off(db: Da
     seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB))
     off = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED})
     output, _ = await look_around(db, instances("tv"), {"tv": tv_world(free=TB)}, tools=off)
+    all_read(output)
     assert output.space_drops == []
     assert "free space down" not in output.text()
     said = output.text() + output.model_dump_json()
@@ -248,6 +258,7 @@ async def test_a_shared_fall_uses_only_the_apps_whose_tool_is_on(db: Database) -
     off = Tools(overrides={"radarr_storage": ToolDefault.DISABLED})
     world = {"tv": tv_world(), "film": tv_world()}
     output, _ = await look_around(db, listed, world, tools=off)
+    all_read(output)
     (drop,) = output.space_drops
     assert (drop.apps, drop.see) == (["sonarr tv"], "sonarr_storage")
     (line,) = [s for s in output.text().split("\n") if s.startswith("  free space down")]
@@ -312,3 +323,90 @@ async def test_one_folder_alone_is_not_said_to_be_probably_one_disk(db: Database
     output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
     assert [d.probably_one_disk for d in output.free_space] == [False]
     assert "probably" not in lines(output.text())[0]
+
+
+async def test_of_two_sonarrs_only_the_one_that_fails_loses_its_line(db: Database) -> None:
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 4 * TB))
+    seeded(db, with_space("tv4k", T0 - HOUR, FILM_PATH, TB))
+    broken = {**tv_world(), "/api/v3/history": lambda r: httpx.Response(503)}
+    world = {"tv": broken, "tv4k": tv_world()}
+    output, _ = await look_around(db, instances("tv", "tv4k"), world)
+    assert output.sources["tv"].state == "not_read"
+    assert [d.apps for d in output.free_space] == [["sonarr tv4k"]]
+
+
+async def test_two_folders_of_one_app_that_fell_alike_are_probably_one_disk(
+    db: Database,
+) -> None:
+    def looked(at: float, free: int) -> Any:
+        space = (place(TV_PATH, free), place(FILM_PATH, free + GB))
+        return row("tv", at=at, address=address_of("tv"), space=space)
+
+    seeded(db, looked(T0 - 25 * HOUR, 4 * TB), looked(T0 - HOUR, TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    (drop,) = output.space_drops
+    assert drop.probably_one_disk
+    (line,) = [s for s in output.text().split("\n") if s.startswith("  free space down")]
+    assert "probably one disk, sonarr tv (" in line
+
+
+async def test_one_folder_that_fell_is_not_said_to_be_probably_one_disk(db: Database) -> None:
+    seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world(free=TB)})
+    assert [d.probably_one_disk for d in output.space_drops] == [False]
+    assert "probably" not in output.text()
+
+
+@pytest.mark.parametrize(
+    ("off", "compared", "unsaid"),
+    [
+        pytest.param([], "and free space for Sonarr and Radarr.", [], id="all-on"),
+        pytest.param(
+            ["radarr"],
+            "and free space for Sonarr.",
+            ["not compared for Radarr: radarr_storage is switched off"],
+            id="some-on",
+        ),
+        pytest.param(
+            ["sonarr", "radarr"],
+            "for each app.",
+            ["not compared for Sonarr and Radarr: sonarr_storage and radarr_storage are"],
+            id="none-on",
+        ),
+    ],
+)
+async def test_what_is_said_to_be_compared_is_what_was(
+    db: Database, off: list[str], compared: str, unsaid: list[str]
+) -> None:
+    film = "http://192.0.2.30:7878"
+    with wired():
+        address = snapshots.code(film)
+
+    def film_row(at: float) -> Any:
+        space = (place(FILM_PATH, TB),)
+        return row("film", kind="radarr", at=at, address=address, space=space)
+
+    seeded(
+        db,
+        film_row(T0 - 25 * HOUR),
+        with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB),
+        film_row(T0 - HOUR),
+        with_space("tv", T0 - HOUR, TV_PATH, 4 * TB),
+    )
+    listed = [*instances("tv"), Instance(kind="radarr", name="film", url=film)]
+    tools = Tools(overrides={f"{kind}_storage": ToolDefault.DISABLED for kind in off})
+    world = {"tv": tv_world(), "film": tv_world()}
+    output, _ = await look_around(db, listed, world, tools=tools)
+    said = output.not_compared
+    assert compared in said
+    assert said in output.text()
+    assert "Lidarr" not in said  # not set up
+    for words in unsaid:
+        assert words in said
+    assert ("switched off" in said) is bool(off)
+
+
+async def test_with_snapshots_off_no_free_space_is_said_to_be_compared() -> None:
+    output, _ = await look_around(None, instances("tv"), {"tv": tv_world()})
+    assert output.not_compared == tl.NOT_COMPARED_OFF
+    assert tl.NOT_COMPARED_OFF in output.text()

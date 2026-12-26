@@ -504,8 +504,14 @@ async def test_docker_s_containers_are_said_compared_only_where_they_are(db: Dat
 
 
 def test_with_no_docker_nothing_is_said_of_its_containers() -> None:
-    said = tl._not_compared([Instance(kind="kuma", name="k", url=URL)], Tools())
-    assert "Docker" not in said
+    kuma = [Instance(kind="kuma", name="k", url=URL)]
+    off = Tools(overrides={"docker_containers": ToolDefault.DISABLED})
+    assert "Docker" not in tl._not_compared((), (), kuma, off, ())
+
+
+async def test_containers_are_not_said_compared_before_two_lists_were(db: Database) -> None:
+    output, _ = await call(db, BOTH, at=T0)
+    assert "which containers Docker has" not in output.not_compared
 
 
 async def test_a_look_too_old_is_not_compared(db: Database) -> None:

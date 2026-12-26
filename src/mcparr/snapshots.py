@@ -290,6 +290,7 @@ class SpaceChange:
     after: int
     earlier: float
     later: float
+    places: int = 1
 
 
 @dataclass(frozen=True)
@@ -457,8 +458,11 @@ def _one_line_a_disk(drops: list[SpaceChange]) -> list[SpaceChange]:
             room = SAME_DISK * max(line.before, drop.before)
             if abs(line.before - drop.before) <= room and abs(line.after - drop.after) <= room:
                 apps = tuple(sorted({*line.apps, *drop.apps}))
-                lines[index] = SpaceChange(
-                    apps, line.before, line.after, min(line.earlier, drop.earlier), line.later
+                lines[index] = replace(
+                    line,
+                    apps=apps,
+                    earlier=min(line.earlier, drop.earlier),
+                    places=line.places + drop.places,
                 )
                 break
         else:

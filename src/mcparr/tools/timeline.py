@@ -85,16 +85,14 @@ MAX_LIMIT: Final = 100
 
 _COMPARED: Final = (
     "Versions, warnings and whether an app answered are compared with the snapshots a call of "
-    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, free space for "
-    "Sonarr, Radarr and Lidarr"
+    "stack_health or stack_timeline keeps, at most one in 6 hours for each app"
 )
-_REST: Final = ". Not compared: anything else an app reports."
-NOT_COMPARED: Final = f"{_COMPARED}, and which containers Docker has{_REST}"
-NOT_COMPARED_NO_DOCKER: Final = f"{_COMPARED}{_REST}"
-NOT_COMPARED_LIST_OFF: Final = (
-    f"{NOT_COMPARED_NO_DOCKER} Nor is which containers Docker has: docker_containers is switched "
-    "off in the settings."
-)
+# The apps whose look keeps the free space of their root folders, by kind.
+_SPACE_KINDS: Final[Mapping[str, str]] = {
+    "sonarr": "Sonarr",
+    "radarr": "Radarr",
+    "lidarr": "Lidarr",
+}
 NOT_COMPARED_OFF: Final = (
     "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
     "switched off in the settings (server.keep_snapshots), and so is anything else an app reports."
@@ -411,6 +409,9 @@ class SpaceDrop(ToolItem):
     earlier: str
     later: str
     see: str
+    probably_one_disk: bool = Field(
+        description="True where more than one root folder fell alike, of one app or several"
+    )
 
 
 class DiskFree(ToolItem):
@@ -838,8 +839,48 @@ def _size(number: int) -> str:
     return f"{value:.1f} TB"
 
 
+def _and(words: Sequence[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _not_compared(
+    space: Collection[tuple[str, str]],
+    off: Collection[tuple[str, str]],
+    instances: Sequence[Instance],
+    allowed: Tools,
+    removals: Sequence[_Compared],
+) -> str:
+    """What a comparison of looks covered: the free space of the kinds in ``space``, the
+    instances it was compared for, and of none whose storage tool is off (``off``); and which
+    containers Docker has, only where ``removals`` says that two lists were compared."""
+    compared, clauses, said = {kind for kind, _ in space}, [], []
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in compared]:
+        clauses.append(f"free space for {_and(names)}")
+    switched = {kind for kind, _ in off}
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in switched]:
+        tools = [f"{kind}_storage" for kind in _SPACE_KINDS if kind in switched]
+        said.append(
+            f" Free space is not compared for {_and(names)}: {_and(tools)} "
+            f"{'is' if len(tools) == 1 else 'are'} switched off in the settings."
+        )
+    if any(found.why is None for found in removals):
+        clauses.append("which containers Docker has")
+    elif any(i.kind == "docker" for i in instances) and not allowed.is_enabled("docker_containers"):
+        said.append(
+            " Which containers Docker has is not compared: docker_containers is switched off in "
+            "the settings."
+        )
+    return (
+        _COMPARED
+        + "".join(f", and {clause}" for clause in clauses)
+        + "."
+        + "".join(said)
+        + " Not compared: anything else an app reports."
+    )
+
+
 def _space_line(drop: SpaceDrop) -> str:
-    shared = "probably one disk, " if len(drop.apps) > 1 else ""
+    shared = "probably one disk, " if drop.probably_one_disk else ""
     return (
         f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
         f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
@@ -1010,13 +1051,6 @@ class _Present:
     names: frozenset[str]
     ids: frozenset[str]
     whole: bool
-
-
-def _not_compared(instances: Sequence[Instance], allowed: Tools) -> str:
-    """What is compared, and of Docker's containers only where removals are."""
-    if not any(i.kind == "docker" for i in instances):
-        return NOT_COMPARED_NO_DOCKER
-    return NOT_COMPARED if allowed.is_enabled("docker_containers") else NOT_COMPARED_LIST_OFF
 
 
 def _removals(
@@ -1923,17 +1957,19 @@ async def _compare(
             earlier=_iso(datetime.fromtimestamp(d.earlier, tz=UTC)),
             later=_iso(datetime.fromtimestamp(d.later, tz=UTC)),
             see=f"{d.apps[0][0]}_storage",
+            probably_one_disk=d.places > 1,
         )
         for d in result.space
     ]
+    removed = _removals(instances, found, since, now, allowed, current)
     return (
         changes[:MAX_CHANGES],
         (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
         drops[:MAX_CHANGES],
         looks,
-        _not_compared(instances, allowed),
+        _not_compared(result.space_compared, hidden, instances, allowed, removed[1]),
         await _disks(store, instances, found, hidden | failed),
-        _removals(instances, found, since, now, allowed, current),
+        removed,
     )
 
 
