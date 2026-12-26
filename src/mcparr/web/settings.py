@@ -14,16 +14,28 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Final
 
+from pydantic import ValidationError
+
 from mcparr.config import (
     Config,
     ConfigError,
+    Server,
     effective_allowlists,
     effective_bind,
     host_without_port,
+    in_words,
     normalized_origin,
     parse_config,
 )
-from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas, plain
+from mcparr.web.instances import (
+    _BOUNDS,
+    InstanceError,
+    Problem,
+    Workspace,
+    config_document,
+    kind_schemas,
+    plain,
+)
 
 # These are read once, when the server starts listening.
 RESTART_FIELDS: Final = ("bind", "port", "url_base")
@@ -51,10 +63,42 @@ def general_view(ws: Workspace, env: Mapping[str, str], username: str | None) ->
     }
 
 
+def _server_problems(data: Mapping[str, Any]) -> tuple[Problem, ...]:
+    """Every field of the ``server`` section that is wrong, in the order of the section, each
+    with what is wrong in words that go after the field's name (#613). The page names the field
+    as it is labelled there. A key is given only for a field the section has."""
+    try:
+        Server.model_validate(data)
+    except ValidationError as error:
+        seen: set[str] = set()
+        found: list[Problem] = []
+        for item in error.errors():
+            place = str(item["loc"][0]) if item["loc"] else ""
+            if place in seen or place not in Server.model_fields:
+                continue
+            seen.add(place)
+            words = in_words(item).removeprefix("Value error, ")
+            for pattern, replacement in _BOUNDS:
+                words = pattern.sub(replacement, words)
+            found.append(Problem("server", place, words))
+        order = list(Server.model_fields)
+        return tuple(sorted(found, key=lambda p: order.index(p.key or "")))
+    return ()
+
+
 def plan_general(ws: Workspace, data: object) -> Config:
     """The config with ``data`` as its whole ``server`` section, validated as a start would."""
     if not isinstance(data, dict):
         raise InstanceError(400, "server must be an object")
+    problems = _server_problems(data)
+    if problems:
+        first = problems[0]
+        raise InstanceError(
+            400,
+            f"{first.key.replace('_', ' ').capitalize() if first.key else 'Server'} "
+            f"{first.message}",
+            problems=problems,
+        )
     document = config_document(ws.config)
     document["server"] = data
     try:

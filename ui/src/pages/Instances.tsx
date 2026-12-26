@@ -879,7 +879,7 @@ function InstanceEditor({
       guardEdits
     >
       <ErrorNote message={error} />
-      <form id="instance-form" className="form" onSubmit={save}>
+      <form id="instance-form" className="form" noValidate onSubmit={save}>
         <label>
           Friendly name
           <input

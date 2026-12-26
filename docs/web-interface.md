@@ -212,7 +212,9 @@ The Instances page edits `config.yaml` and the credential file for you.
   are, a line says how many need a change. A mark goes when its field is changed. A problem that
   belongs to no field stands at the top of the form. A refusal that
   arrives after you changed a field leaves that field alone; if every field it names has changed,
-  one line at the foot says "The form has changed since: save again." A credential that comes from an environment
+  one line at the foot says "The form has changed since: save again." The browser's own checks are off on this form, so its
+  bubble never stands in for a sentence of ours. A wrong id does not hide the other wrong fields.
+  Settings, General marks each wrong number the same way and names it as the page labels it. A credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
   sentence of a credential field never holds what was typed in it.

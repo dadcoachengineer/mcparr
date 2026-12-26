@@ -202,6 +202,15 @@ def _safe(sentence: str, typed: Iterable[str]) -> bool:
     return not holds_a_credential(sentence, typed) and mask_text(sentence) == sentence
 
 
+def _option_label(path: str) -> str:
+    """An option's path in words: ``log_containers.1`` is "Log containers, entry 2"."""
+    words, *places = path.split(".")
+    label = words.replace("_", " ").capitalize()
+    for place in places:
+        label += f", entry {int(place) + 1}" if place.isdigit() else ""
+    return label
+
+
 def _read_message(
     text: str, typed: Iterable[str] = (), schema: KindSchema | None = None
 ) -> tuple[str, str | None, tuple[Problem, ...]]:
@@ -253,8 +262,8 @@ def _read_message(
     invalid = re.fullmatch(r"invalid options: ([\w.]+): (.*)", rest, re.DOTALL)
     if invalid is not None:
         path = invalid.group(1)
-        label = path.replace("_", " ").capitalize()
-        message = invalid.group(2)
+        label = _option_label(path)
+        message = invalid.group(2).removeprefix("Value error, ")
         for pattern, words in _BOUNDS:
             message = pattern.sub(words, message)
         sentence = f"{label}: {message}"
@@ -634,10 +643,24 @@ def _text(value: object, what: str, *, limit: int = MAX_VALUE_LENGTH) -> str:
     return value
 
 
+def _enter_a_value(part: str) -> InstanceError:
+    """A stored credential part with no value, marked at its field. The part's name is repeated
+    only if it is a plain name, as a schema's are: never a piece of what was typed."""
+    words = part.replace("_", " ")
+    plain_name = re.fullmatch(r"[a-z][a-z0-9_]{0,31}", part) is not None
+    sentence = f"Enter a value for {words}." if plain_name else "Enter a value."
+    return InstanceError(
+        400,
+        sentence,
+        field="credential",
+        problems=(Problem("credential", part if plain_name else None, sentence),),
+    )
+
+
 def _secret(value: object, part: str) -> str:
     text = _text(value, f"credential {part!r}").strip()
     if not text:
-        raise InstanceError(400, f"credential {part!r}: enter a value")
+        raise _enter_a_value(part)
     if any(ord(c) < 0x20 or ord(c) == 0x7F for c in text):
         raise InstanceError(400, f"credential {part!r}: the value holds control characters")
     return text
@@ -760,6 +783,89 @@ def _find(config: Config, name: str) -> int:
     raise InstanceError(404, f"no instance named {name!r}")
 
 
+# A name that is only a stand-in while the rest of a draft is read, so that a wrong name does not
+# hide the other wrong fields (#613).
+_STAND_IN = "name-being-fixed"
+
+
+def _stand_in_value(rest: dict[str, Any], error: InstanceError) -> bool:
+    """Gives the stored part that ``error`` is about a stand-in value, so that the rest of the
+    draft can be read. False where it is not about a part that is there to be given one."""
+    credential = rest.get("credential")
+    part = error.problems[0].key if error.problems else None
+    if part is None or not isinstance(credential, dict):
+        return False
+    source = credential.get(part)
+    if not isinstance(source, dict):
+        return False
+    credential[part] = {**source, "value": "stand-in-value"}
+    return True
+
+
+def read_draft(ws: Workspace, data: object, previous: str | None) -> Draft:
+    """:func:`parse_draft`, and every wrong field at once: where the name, the friendly name or a
+    stored value is wrong, the rest of the draft is read with a stand-in for each, and the faults
+    of the address, the credential and the options are added to the refusal (#613)."""
+    rest = dict(data) if isinstance(data, dict) else data
+    first: InstanceError | None = None
+    problems: list[Problem] = []
+
+    def add(error: InstanceError) -> None:
+        for problem in error.problems:
+            if problem not in problems:
+                problems.append(problem)
+
+    draft: Draft | None = None
+    for _ in range(12):
+        try:
+            draft = parse_draft(rest)
+            break
+        except InstanceError as again:
+            if not isinstance(rest, dict):
+                raise
+            if again.field == "name":
+                rest["name"] = _STAND_IN
+            elif again.field == "friendly_name":
+                rest.pop("friendly_name", None)
+            elif again.field != "credential" or not _stand_in_value(rest, again):
+                if first is None:
+                    raise
+                break
+            first = first or again
+            add(again)
+    if draft is not None:
+        entries = _documents(ws.config)
+        try:
+            if previous is None:
+                entries.append(draft.entry)
+            else:
+                entries[_find(ws.config, previous)] = draft.entry
+            config = _with_instances(ws, entries, draft.new_values.values())
+            instance = next(i for i in config.instances if i.name == draft.entry["name"])
+            _stored_values(instance, draft, previous, ws)
+        except InstanceError as others:
+            if first is None:
+                if not others.problems:
+                    raise
+                first = others
+                add(others)
+            else:
+                for problem in others.problems:
+                    if problem.field not in ("name", "friendly_name") and problem not in problems:
+                        problems.append(problem)
+    if first is None and draft is not None:
+        return draft
+    if first is None:
+        raise InstanceError(400, "the instance could not be read")
+    raise InstanceError(
+        first.status,
+        first.message,
+        field=first.field,
+        suggestion=first.suggestion,
+        problems=tuple(problems) or first.problems,
+    )
+
+
 def _with_instances(
     ws: Workspace, entries: list[dict[str, Any]], typed: Iterable[str] = ()
 ) -> Config:
@@ -853,7 +959,7 @@ def _stored_values(
         elif part in old:
             values[part] = old[part]
         else:
-            raise InstanceError(400, f"credential {part!r}: enter a value")
+            raise _enter_a_value(part)
     return values
 
 

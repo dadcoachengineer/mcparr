@@ -138,8 +138,55 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
   });
   await form.getByLabel("Keep activity (days)").fill("thirty");
   await saveServer(form);
-  await expect(form.getByRole("alert")).toHaveText("Activity retention must be a whole number");
+  await expect(form.getByRole("alert")).toHaveText(
+    "Keep activity (days) must be a whole number",
+  );
   expect(puts).toEqual([]);
+});
+
+test("every wrong number is named as the page labels it, marked, and the focus goes to the first", async ({
+  page,
+}) => {
+  const form = await general(page);
+  const puts: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT") {
+      puts.push(request.url());
+    }
+  });
+  await form.getByLabel("Keep activity (days)").fill("abc");
+  await form.getByLabel("Keep log records (days)").fill("-5");
+  await saveServer(form);
+  const activity = form.getByLabel("Keep activity (days)");
+  const log = form.getByLabel("Keep log records (days)");
+  await expect(activity).toHaveAttribute("aria-invalid", "true");
+  await expect(log).toHaveAttribute("aria-invalid", "true");
+  await expect(activity).toBeFocused();
+  await expect(form.getByText("Keep activity (days) must be a whole number")).toBeVisible();
+  await expect(form.getByText("Keep log records (days) must be a whole number")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveText("2 fields need a change.");
+  // A mark goes when its field is changed; the other stays.
+  await activity.fill("30");
+  await expect(activity).toHaveAttribute("aria-invalid", "false");
+  await expect(log).toHaveAttribute("aria-invalid", "true");
+  expect(puts).toEqual([]);
+});
+
+test("numbers the server refuses for their size are named by the page's labels too", async ({
+  page,
+}) => {
+  const form = await general(page);
+  await form.getByLabel("Keep activity (days)").fill("0");
+  await form.getByLabel("Hide changed credentials (days)").fill("999999");
+  await saveServer(form);
+  await expect(form.getByLabel("Keep activity (days)")).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByText("Keep activity (days) must be at least 1")).toBeVisible();
+  await expect(form.getByLabel("Hide changed credentials (days)")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expect(form.getByLabel("Keep activity (days)")).toBeFocused();
+  await expect(form.getByRole("alert")).toHaveText("2 fields need a change.");
 });
 
 const MAKE = /^Make a token$/;

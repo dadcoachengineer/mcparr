@@ -335,3 +335,34 @@ async def test_saving_general_settings_is_logged_without_a_value(
     [line] = [r.getMessage() for r in caplog.records if "were saved" in r.getMessage()]
     assert line == "the general settings (the server section of config.yaml) were saved"
     assert "192.0.2.77" not in caplog.text
+
+
+async def test_every_wrong_number_is_named_with_its_own_words(site: Site) -> None:
+    async with site.client() as c:
+        answer = await save(
+            c,
+            {"activity_retention_days": 0, "log_retention_days": 9999, "port": 70000},
+        )
+    assert answer.status_code == 400
+    body = answer.json()
+    assert body["problems"] == [
+        {"field": "server", "key": "port", "message": "must be at most 65535"},
+        {"field": "server", "key": "activity_retention_days", "message": "must be at least 1"},
+        {"field": "server", "key": "log_retention_days", "message": "must be at most 3650"},
+    ]
+    # The first sentence stays, for a page loaded before an upgrade.
+    assert body["error"] == "Port must be at most 65535"
+
+
+async def test_a_number_that_is_text_is_a_whole_number_problem(site: Site) -> None:
+    async with site.client() as c:
+        answer = await save(c, {"activity_retention_days": "abc", "log_retention_days": "x"})
+    assert [p["message"] for p in answer.json()["problems"]] == ["must be a whole number"] * 2
+
+
+async def test_a_wrong_number_changes_nothing_on_disk(site: Site) -> None:
+    async with site.client() as c:
+        before = await general(c)
+        await save(c, {"activity_retention_days": 0})
+        after = await general(c)
+    assert after["server"] == before["server"]

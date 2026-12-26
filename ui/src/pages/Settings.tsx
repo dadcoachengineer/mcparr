@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 
@@ -77,11 +78,36 @@ function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-function wholeNumber(text: string, label: string): number {
-  if (!/^\s*\d+\s*$/.test(text)) {
-    throw new Error(`${label} must be a whole number`);
+// The fields of this form that are numbers: the key of ServerSettings, and the label the page shows
+// for it, which the sentences use (#613).
+const NUMBERS = [
+  ["port", "Port"],
+  ["activity_retention_days", "Keep activity (days)"],
+  ["log_retention_days", "Keep log records (days)"],
+  ["changed_credentials_held_days", "Hide changed credentials (days)"],
+] as const;
+const LABELS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(NUMBERS),
+  bind: "Bind address",
+  url_base: "URL base",
+  allowed_hosts: "Allowed hosts",
+  allowed_origins: "Allowed origins",
+  trusted_proxies: "Trusted proxies",
+  log_level: "Log level",
+};
+
+// Every wrong field at once: the key of the field, and a sentence that names it as the page does.
+class WrongFields extends Error {
+  readonly marks: Map<string, string>;
+
+  constructor(marks: Map<string, string>) {
+    super([...marks.values()].join(" "));
+    this.marks = marks;
   }
-  return Number(text);
+}
+
+function wholeNumber(text: string): boolean {
+  return /^\s*\d+\s*$/.test(text);
 }
 
 const LIST_FIELDS: ReadonlySet<keyof Draft> = new Set([
@@ -108,6 +134,15 @@ function fieldChanged(field: keyof Draft, initial: Draft, draft: Draft): boolean
 // the form. An empty allowlist means the default (null), never an empty list.
 function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerSettings {
   const changed = (field: keyof Draft): boolean => fieldChanged(field, initial, draft);
+  const wrong = new Map<string, string>();
+  for (const [key, label] of NUMBERS) {
+    if (changed(key) && !wholeNumber(draft[key])) {
+      wrong.set(key, `${label} must be a whole number`);
+    }
+  }
+  if (wrong.size > 0) {
+    throw new WrongFields(wrong);
+  }
   const list = (text: string): string[] | null => {
     const values = lines(text);
     return values.length === 0 ? null : values;
@@ -115,7 +150,7 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
   return {
     ...loaded,
     bind: changed("bind") ? draft.bind.trim() : loaded.bind,
-    port: changed("port") ? wholeNumber(draft.port, "The port") : loaded.port,
+    port: changed("port") ? Number(draft.port) : loaded.port,
     url_base: changed("url_base") ? draft.url_base.trim() : loaded.url_base,
     allowed_hosts: changed("allowed_hosts") ? list(draft.allowed_hosts) : loaded.allowed_hosts,
     allowed_origins: changed("allowed_origins")
@@ -129,13 +164,13 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
       : loaded.http_transport,
     log_level: draft.log_level,
     activity_retention_days: changed("activity_retention_days")
-      ? wholeNumber(draft.activity_retention_days, "Activity retention")
+      ? Number(draft.activity_retention_days)
       : loaded.activity_retention_days,
     log_retention_days: changed("log_retention_days")
-      ? wholeNumber(draft.log_retention_days, "Log retention")
+      ? Number(draft.log_retention_days)
       : loaded.log_retention_days,
     changed_credentials_held_days: changed("changed_credentials_held_days")
-      ? wholeNumber(draft.changed_credentials_held_days, "Hiding changed credentials")
+      ? Number(draft.changed_credentials_held_days)
       : loaded.changed_credentials_held_days,
     keep_snapshots: draft.keep_snapshots,
   };
@@ -279,6 +314,17 @@ function ServerForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useId();
+  // The fields that are wrong, by key, each with its sentence; the line that counts them; and the
+  // field the focus is to go to (#613).
+  const [marks, setMarks] = useState<ReadonlyMap<string, string>>(new Map());
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const markId = useId();
+  const inputs = useRef(new Map<string, HTMLInputElement | null>());
+  useEffect(() => {
+    if (focusKey !== null) {
+      inputs.current.get(focusKey)?.focus();
+    }
+  }, [focusKey, marks]);
 
   const effective =
     settings.effective !== undefined && "allowed_hosts" in settings.effective
@@ -298,6 +344,14 @@ function ServerForm({
   useLeaveGuard(dirty, (route) => route === "/settings/general");
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]): void => {
+    setMarks((current) => {
+      if (!current.has(field)) {
+        return current;
+      }
+      const next = new Map(current);
+      next.delete(field);
+      return next;
+    });
     setDraft((current) => ({ ...current, [field]: value }));
   };
 
@@ -307,7 +361,11 @@ function ServerForm({
     try {
       next = serverOf(server, initial, draft);
     } catch (invalid) {
-      setError(invalid instanceof Error ? invalid.message : String(invalid));
+      if (invalid instanceof WrongFields) {
+        showMarks(invalid.marks);
+      } else {
+        setError(invalid instanceof Error ? invalid.message : String(invalid));
+      }
       return;
     }
     // A restart is needed when a value sent differs from the one loaded, not when its text does
@@ -319,15 +377,62 @@ function ServerForm({
     );
     setBusy(true);
     setError(null);
+    setMarks(new Map());
     try {
       const saved = await saveGeneralSettings(settings.revision as string, next);
       onSaved(saved, needsRestart);
     } catch (caught) {
-      setError(refusal(caught));
+      const named = new Map<string, string>();
+      if (caught instanceof ApiError) {
+        for (const problem of caught.problems) {
+          if (problem.field === "server" && problem.key !== null) {
+            named.set(
+              problem.key,
+              `${LABELS[problem.key] ?? problem.key.replace(/_/g, " ")} ${problem.message}`,
+            );
+          }
+        }
+      }
+      if (named.size > 0) {
+        showMarks(named);
+      } else {
+        setError(refusal(caught));
+      }
     } finally {
       setBusy(false);
     }
   }
+
+  // Marks every wrong field, and puts the focus on the first one in the page's order.
+  function showMarks(wrong: Map<string, string>): void {
+    setError(null);
+    setMarks(wrong);
+    const order = NUMBERS.map(([key]) => key as string);
+    const first = order.find((key) => wrong.has(key));
+    setFocusKey(first ?? null);
+    // A field this page has no mark for says its sentence with the others, at the foot.
+  }
+  const unmarked = [...marks].filter(([key]) => !NUMBERS.some(([number]) => number === key));
+  const summary =
+    marks.size > 1
+      ? `${marks.size} fields need a change.`
+      : unmarked.length === 1
+        ? (unmarked[0]?.[1] ?? null)
+        : null;
+  // Where one field is wrong its own sentence is the alert; where several, the count is.
+  const note = (key: string): ReactNode => {
+    const message = marks.get(key);
+    return message === undefined ? null : (
+      <p className="field-error" id={`${markId}${key}`} role={marks.size === 1 ? "alert" : undefined}>
+        {message}
+      </p>
+    );
+  };
+  const markOf = (key: string) => ({
+    ref: (element: HTMLInputElement | null) => void inputs.current.set(key, element),
+    "aria-invalid": marks.has(key),
+    "aria-describedby": marks.has(key) ? `${markId}${key}` : undefined,
+  });
 
   return (
     <form
@@ -352,9 +457,11 @@ function ServerForm({
           Port
           <input
             inputMode="numeric"
+            {...markOf("port")}
             value={draft.port}
             onChange={(event) => set("port", event.target.value)}
           />
+          {note("port")}
           {effective?.allowed_origins.source === "default" && (
             <span className="hint">
               The default allowed origins follow the port: to change it, first add this page&apos;s
@@ -447,25 +554,31 @@ function ServerForm({
           Keep activity (days)
           <input
             inputMode="numeric"
+            {...markOf("activity_retention_days")}
             value={draft.activity_retention_days}
             onChange={(event) => set("activity_retention_days", event.target.value)}
           />
+          {note("activity_retention_days")}
         </label>
         <label>
           Keep log records (days)
           <input
             inputMode="numeric"
+            {...markOf("log_retention_days")}
             value={draft.log_retention_days}
             onChange={(event) => set("log_retention_days", event.target.value)}
           />
+          {note("log_retention_days")}
         </label>
         <label>
           Hide changed credentials (days)
           <input
             inputMode="numeric"
+            {...markOf("changed_credentials_held_days")}
             value={draft.changed_credentials_held_days}
             onChange={(event) => set("changed_credentials_held_days", event.target.value)}
           />
+          {note("changed_credentials_held_days")}
           <span className="hint">
             After a credential changes, its old value is still removed from answers for this
             many days, since apps&apos; logs may hold it. An old value from an environment
@@ -499,7 +612,7 @@ function ServerForm({
           )}
         </label>
       </fieldset>
-      <ErrorNote message={error} />
+      <ErrorNote message={error ?? summary} />
       <div className="form-actions">
         <button type="submit" className="primary" disabled={!dirty || busy}>
           <Save size={16} aria-hidden />

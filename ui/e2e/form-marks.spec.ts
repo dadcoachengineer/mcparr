@@ -20,6 +20,7 @@ const SAVED = {
   confirmed: true,
 };
 
+const prob = (field: string, key: string | null, message: string) => ({ field, key, message });
 const urlProblem = { field: "url", key: null, message: URL_WORDS };
 const timeoutProblem = {
   field: "options",
@@ -407,4 +408,47 @@ test("a refusal from a proxy in front, which is HTML and not JSON, is said at th
   await expect(dialog.getByRole("alert")).toHaveCount(1);
   await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "false");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+});
+
+// The browser checks nothing on this form (#613): its own bubble ("Please enter a URL.") stopped
+// Save before the server could mark every wrong field. Each rule it enforced is the server's now:
+// an empty id, an empty address and an empty key are refused and marked like any other.
+test("an address that is not an address is sent and marked, not stopped by the browser", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = refusal(urlProblem);
+  await dialog.getByLabel("URL").fill("not an address");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel("URL")).toBeFocused();
+  expect(fake.calls.filter((call) => call.method !== "GET")).toHaveLength(1);
+  // No bubble of the browser's: the field's validity is not consulted.
+  expect(await dialog.getByLabel("URL").evaluate((el) => (el as HTMLInputElement).validationMessage)).not.toBe("");
+  await expect(page.locator("#instance-form")).toHaveAttribute("novalidate", "");
+});
+
+test("empty required fields are sent and marked by the server's sentences, all at once", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.reload();
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  fake.refuse = refusal(
+    prob("name", null, "An id has lower case letters, digits and dashes."),
+    prob("url", null, "A URL is required for this app."),
+    prob("credential", "api_key", "Enter a value for api key."),
+  );
+  await dialog.getByRole("button", { name: "Save" }).click();
+  for (const label of ["Id", "URL", "API key"]) {
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveAttribute("aria-invalid", "true");
+  }
+  await expect(dialog.getByLabel("Id", { exact: true })).toBeFocused();
+  await expect(dialog.getByRole("alert")).toHaveText("3 fields need a change.");
 });

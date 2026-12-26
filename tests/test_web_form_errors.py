@@ -280,3 +280,67 @@ def test_two_faults_in_one_option_are_one_problem() -> None:
     assert caught.value.more == ()
     problems = form_problems(caught.value, (), kind_schemas(KINDS)["docker"])
     assert [(p.field, p.key) for p in problems] == [("options", "log_containers")]
+
+
+async def test_a_wrong_name_does_not_hide_the_other_wrong_fields(site: Site) -> None:
+    body = await _refused(
+        site, arr(name="Bad Name!", url="ftp://192.0.2.9", options={"page_size": "many"})
+    )
+    assert body["field"] == "name"
+    problems = body["problems"]
+    assert isinstance(problems, list)
+    assert [(p["field"], p["key"]) for p in problems] == [
+        ("name", None),
+        ("url", None),
+        ("options", "page_size"),
+    ]
+
+
+async def test_a_wrong_name_and_a_wrong_friendly_name_are_both_marked(site: Site) -> None:
+    body = await _refused(site, arr(name="Bad Name!", friendly_name="<b>x</b>", url="nope"))
+    problems = body["problems"]
+    assert isinstance(problems, list)
+    assert [p["field"] for p in problems] == ["name", "friendly_name", "url"]
+
+
+async def test_a_wrong_name_alone_is_still_one_problem_and_writes_nothing(site: Site) -> None:
+    body = await _refused(site, arr(name="Bad Name!"))
+    problems = body["problems"]
+    assert isinstance(problems, list)
+    assert [p["field"] for p in problems] == ["name"]
+    assert body["suggestion"] == "bad-name"
+
+
+async def test_a_wrong_name_on_a_test_names_the_rest_too(site: Site) -> None:
+    async with site.client() as c:
+        from test_web_instances import revision  # noqa: F401
+
+        answer = await c.post(
+            "/api/v1/instances/test",
+            json={"instance": arr(name="Bad Name!", url="ftp://192.0.2.9")},
+        )
+    assert answer.status_code == 400
+    assert [p["field"] for p in answer.json()["problems"]] == ["name", "url"]
+
+
+async def test_an_empty_key_and_a_wrong_address_are_both_marked(site: Site) -> None:
+    body = await _refused(site, arr(url="nope", value=""))
+    assert [(p["field"], p["key"]) for p in body["problems"]] == [
+        ("credential", "api_key"),
+        ("url", None),
+    ] or [(p["field"], p["key"]) for p in body["problems"]] == [
+        ("url", None),
+        ("credential", "api_key"),
+    ]
+
+
+async def test_a_stored_key_never_given_is_marked_with_the_address(site: Site) -> None:
+    body = await _refused(site, arr(url="http://192.0.2.9:8989", value=None))
+    assert [(p["field"], p["key"], p["message"]) for p in body["problems"]] == [
+        ("credential", "api_key", "Enter a value for api key.")
+    ]
+
+
+async def test_a_wrong_name_with_an_empty_key_marks_both(site: Site) -> None:
+    body = await _refused(site, arr(name="Bad Name!", value=""))
+    assert [p["field"] for p in body["problems"]] == ["name", "credential"]
