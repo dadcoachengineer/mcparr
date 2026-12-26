@@ -102,14 +102,17 @@ _SKIP_WORDS: Final[Mapping[str, str]] = {
     "no_later_look": "no look after that one",
     "address_changed": "the address changed, so it may be another server",
 }
+# In the order they are listed: what is trouble first, so that a cut never drops it behind a
+# version change.
 _CHANGE_WORDS: Final[Mapping[str, str]] = {
-    "version_changed": "version changed",
-    "version_went_back": "version went back",
-    "warnings_new": "new warnings",
-    "warnings_cleared": "warnings gone",
     "stopped_answering": "stopped answering",
+    "warnings_new": "warnings new",
+    "version_went_back": "version went back",
     "answering_again": "answering again",
+    "warnings_cleared": "warnings gone",
+    "version_changed": "version changed",
 }
+_CHANGE_ORDER: Final = tuple(_CHANGE_WORDS)
 APPROXIMATE_NOTE: Final = (
     "A time marked about comes from Docker's rounded text ('Up 3 hours'), not from the container's "
     "own start or stop time."
@@ -411,6 +414,11 @@ class Looks(ToolItem):
         "more (or none), with the probe and warnings of stack_health: none for an app with a "
         "younger look",
     )
+    changes: dict[str, int] = Field(
+        default_factory=dict,
+        description="How many changes of each kind the comparison found, by `what` of "
+        "app_changes: also those that app_changes leaves out",
+    )
     not_taken: list[str] = Field(
         default_factory=list,
         description="Apps due for a look that did not answer within the call's 4 seconds (not a "
@@ -544,7 +552,8 @@ class StackTimeline(ToolOutput):
         said: list[str] = []
         looks = whole.looks
         if looks.state == "compared":
-            whats = {c.what for c in whole.app_changes}
+            # Every change found, not only those listed: a cut must never make "none" of "one".
+            whats = set(looks.changes)
             parts = []
             if looks.versions_compared and not whats & {"version_changed", "version_went_back"}:
                 parts.append(f"no version differs ({counted(looks.versions_compared, 'app')})")
@@ -579,7 +588,16 @@ class StackTimeline(ToolOutput):
         for skip in looks.skipped:
             said.append(f"Not compared, {_SKIP_WORDS[skip.why]}: {_names(skip.instances)}.")
         if looks.state == "compared" and whole.app_changes_not_shown:
-            said.append(f"{counted(whole.app_changes_not_shown, 'more change')} not shown.")
+            listed = Counter[str](c.what for c in whole.app_changes)
+            missing = [
+                f"{_CHANGE_WORDS[what]} {number - listed[what]}"
+                for what, number in looks.changes.items()
+                if number > listed[what]
+            ]
+            said.append(
+                f"{counted(whole.app_changes_not_shown, 'more change')} not shown: "
+                f"{', '.join(missing)}."
+            )
         if whole.space_drops_not_shown:
             said.append(
                 f"{counted(whole.space_drops_not_shown, 'more fall')} in free space not shown."
@@ -599,8 +617,7 @@ class StackTimeline(ToolOutput):
         )
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
-        lines.extend(_change_line(c) for c in whole.app_changes)
-        lines.extend(_space_line(d) for d in whole.space_drops)
+        lines.extend(_between_lines(whole.app_changes, whole.space_drops))
         if whole.now:
             shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
             more = f" and {whole.now_not_shown} more" if whole.now_not_shown else ""
@@ -643,18 +660,38 @@ def _short(iso: str | None) -> str:
     return f"{iso[:10]} {iso[11:16]}Z" if iso and len(iso) >= 16 else "unknown time"
 
 
-def _change_line(change: AppChange) -> str:
-    words = _CHANGE_WORDS[change.what]
+def _between_lines(changes: Sequence[AppChange], drops: Sequence[SpaceDrop]) -> list[str]:
+    """What differs between two looks: the times once, for all that was seen between them, and
+    under it one line for each kind of change with its apps."""
+    pairs: dict[tuple[str, str], list[str]] = {}
+    before: dict[str, int] = {}
+    grouped: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for change in changes:
+        pair = (_short(change.earlier), _short(change.later))
+        before.setdefault(pair[0], change.earlier_minutes_before_since)
+        grouped.setdefault(pair, {}).setdefault(change.what, []).append(_changed(change))
+    for pair, kinds in grouped.items():
+        pairs[pair] = [
+            f"  {_CHANGE_WORDS[what]}: {', '.join(apps)}" for what, apps in kinds.items()
+        ]
+    for drop in drops:
+        pairs.setdefault((_short(drop.earlier), _short(drop.later)), []).append(_space_line(drop))
+    lines: list[str] = []
+    for (earlier, later), below in pairs.items():
+        ago = f" ({before[earlier]} min before the window)" if earlier in before else ""
+        lines.append(f"Between the looks at {earlier}{ago} and {later}:")
+        lines.extend(below)
+    return lines
+
+
+def _changed(change: AppChange) -> str:
+    """One app in a line of :func:`_between_lines`, with its versions or its number of warnings."""
+    app = f"{change.kind} {change.instance}"
     if change.before is not None and change.after is not None:
-        words += f": {change.before} to {change.after}"
-    elif change.count is not None:
-        noun = counted(change.count, "warning")
-        words = f"{noun} new" if change.what == "warnings_new" else f"{noun} gone"
-    return (
-        f"Between looks  {change.kind} {change.instance}: {words} (looks at "
-        f"{_short(change.earlier)}, {change.earlier_minutes_before_since} min before the "
-        f"window, and {_short(change.later)})"
-    )
+        return f"{app} {change.before} to {change.after}"
+    if change.count is not None:
+        return f"{app} ({change.count})"
+    return app
 
 
 def _size(number: int) -> str:
@@ -670,9 +707,8 @@ def _size(number: int) -> str:
 def _space_line(drop: SpaceDrop) -> str:
     shared = "probably one disk, " if len(drop.apps) > 1 else ""
     return (
-        f"Between looks  free space down by {_size(drop.down_bytes)} "
-        f"(to {_size(drop.after_bytes)}): {shared}{', '.join(drop.apps)} "
-        f"(looks at {_short(drop.earlier)} and {_short(drop.later)}; {drop.see} shows where)"
+        f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
+        f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
     )
 
 
@@ -1439,8 +1475,7 @@ async def _compare(
             later=_iso(datetime.fromtimestamp(c.later, tz=UTC)),
             earlier_minutes_before_since=max(round((since.timestamp() - c.earlier) / 60), 0),
         )
-        # What stopped answering comes first, so a cut never drops it behind a version change.
-        for c in sorted(result.changes, key=lambda c: c.what != "stopped_answering")
+        for c in sorted(result.changes, key=lambda c: _CHANGE_ORDER.index(c.what))
     ]
     looks = Looks(
         state="compared",
@@ -1450,6 +1485,7 @@ async def _compare(
         warnings_compared=result.warnings_compared,
         down_at_both=[f"{kind} {name}" for kind, name in result.down_at_both],
         taken=taken[0],
+        changes=dict(Counter(c.what for c in changes)),
         not_taken=[f"{name}" for name in taken[1]],
         skipped=[
             NotCompared(why=why, instances=[f"{kind} {name}" for kind, name in names])

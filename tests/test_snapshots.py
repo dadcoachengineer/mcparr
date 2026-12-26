@@ -448,9 +448,10 @@ async def test_a_version_that_changed_says_both_versions_and_both_times(db: Data
     assert change.earlier == "2026-12-25T01:50:00Z"
     assert change.later == "2026-12-25T07:55:00Z"
     text = said(output)
-    assert "version changed: 4.0.8 to 4.0.9" in text
-    assert "01:50Z, 10 min before the window" in text
-    assert "07:55Z" in text
+    assert "version changed: sonarr tv 4.0.8 to 4.0.9" in text
+    assert (
+        "Between the looks at 2026-12-25 01:50Z (10 min before the window) and 2026-12-25 07:55Z:"
+    ) in text
     assert output.looks.compared == 2
 
 
@@ -485,8 +486,8 @@ async def test_new_and_gone_warnings_are_counted_never_worded(db: Database) -> N
     assert by["warnings_new"].count == 2
     assert by["warnings_cleared"].count == 1
     text = said(output)
-    assert "2 warnings new" in text
-    assert "1 warning gone" in text
+    assert "warnings new: sonarr tv (2)" in text
+    assert "warnings gone: sonarr tv (1)" in text
     assert "sc-" not in text
     assert "sc-" not in str(output.model_dump())
 
@@ -676,7 +677,41 @@ async def test_many_changes_are_cut_and_the_rest_counted(db: Database) -> None:
     assert isinstance(output, StackTimeline)
     assert len(output.app_changes) == 20
     assert output.app_changes_not_shown == 5
-    assert "5 more changes not shown" in said(output)
+    assert "5 more changes not shown: version changed 5." in said(output)
+
+
+async def test_a_change_behind_the_cut_is_never_said_not_to_exist(db: Database) -> None:
+    """An evening of updates: 24 new versions, and one app with a new warning. Nothing in the
+    notes may say that no warning differs, and the text says the looks' times once."""
+    names = [Instance(kind="sonarr", name=f"zq{n:02d}", url=ADDRESS) for n in range(25)]
+    with snapshots.deriving(TEST_SECRET):
+        here = snapshots.code(ADDRESS)
+    seeded(
+        db,
+        *(row(i.name, at=EARLY, version="4.0.8", address=here) for i in names),
+        *(row(i.name, at=LATE, version="4.0.9", address=here) for i in names[:-1]),
+        row("zq24", at=LATE, version="4.0.9", address=here, warnings=1, codes=("w",)),
+    )
+    spec = stack_timeline_tool(
+        StackSources(lambda: names, KINDS, list, snapshots=lambda: Snapshots(db, clock=lambda: T0)),
+        clock=lambda: NOW,
+    )
+    context = FakeContext(
+        KUMA, spec, {}, instances=(), others={i.name: others()["tv"] for i in names}
+    )
+    with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
+        output = await spec.run(context, spec.input_model.model_validate({"since": "6h"}))
+    assert isinstance(output, StackTimeline)
+    assert output.looks.changes == {"warnings_new": 1, "version_changed": 25}
+    assert output.app_changes[0].what == "warnings_new"
+    assert "no warning differs" not in said(output)
+    assert "no version differs" not in said(output)
+    assert output.text().count("Between the looks at") == 1
+    # The notes speak of what was found, not of what is listed.
+    without = output.model_copy(
+        update={"app_changes": [c for c in output.app_changes if c.what != "warnings_new"]}
+    )
+    assert "no warning differs" not in " ".join(StackTimeline._looks_notes(without))
 
 
 async def test_the_timeline_itself_still_writes_nothing(db: Database) -> None:
