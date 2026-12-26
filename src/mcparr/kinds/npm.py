@@ -485,6 +485,11 @@ class ProxyHosts(NpmPaged):
         description="True when a `search` was given: `total` then counts the matching hosts "
         "among the rows read, and a host in rows not read (see `unread`) was not searched",
     )
+    hosts_searched: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With `search`: how many hosts were searched, whether they matched or not",
+    )
 
     def reach(self, arguments: ToolInput) -> int | None:
         # A search is matched on the rows read, and every host it found can be paged to.
@@ -503,7 +508,12 @@ class ProxyHosts(NpmPaged):
         )
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} proxy hosts"]
+        head = f"{self.returned} of {self.total} proxy hosts"
+        if self.searched and self.total == 0:
+            # "0 of 0" would read as if NPM had no hosts. The search text is not repeated, so
+            # that one matching only something hidden reads as one that matches nowhere.
+            head = f"no proxy host matches the search ({self.hosts_searched} searched)"
+        lines = [f"{KIND} {self.instance}: {head}"]
         for h in self.hosts:
             state = "on" if h.enabled else "off" if h.enabled is False else "?"
             where = (
@@ -797,6 +807,9 @@ async def proxy_hosts(context: ToolContext, arguments: HostsInput) -> ProxyHosts
         truncated=arguments.offset + len(hosts) < total,
         unread=_unread(rows),
         searched=arguments.search is not None,
+        hosts_searched=None
+        if arguments.search is None
+        else sum(isinstance(row, dict) for row in rows[:MAX_ROWS]),
         hosts=hosts,
     )
 

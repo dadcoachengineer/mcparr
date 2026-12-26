@@ -372,6 +372,8 @@ async def test_the_lines_shown_and_the_lines_said_to_be_missing_are_the_lines_as
     said = re.match(r"(\d+) older lines not shown", note)
     assert said
     assert shown_lines + int(said[1]) == lines
+    # A container's log knows only what it read: no number of older lines is claimed beyond it.
+    assert "follow in all" not in note
     structured = cut_output.model_dump(mode="json")
     assert structured["notes"][0] == note  # in notes, where Claude Code reads it
     assert note in result_text_of(cut_output)  # and in the text, where the desktop app does

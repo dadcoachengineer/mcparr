@@ -12,6 +12,25 @@ heading to the next, as the notes of that version's GitHub Release.
   the id field.
 
 **New:**
+
+- `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
+  lines ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). As `contains`, it is a
+  plain text in any letter case, compared with each line as it is shown. The call reads further
+  back, up to the last 2,000 lines, until the lines asked for are left, and `lines_excluded` says
+  how many were left out.
+
+**Fixed:**
+
+- A search that matches nothing says so, and no longer reads like an empty app
+  ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` says that no
+  proxy host matches and how many were searched (`hosts_searched`), where it said "0 of 0 proxy
+  hosts". `radarr_item`, `sonarr_item`, `lidarr_item` and `calibreweb_find` say so too.
+- A page of `qbittorrent_log` that is cut to fit says how many older messages follow in all, not
+  only how many of the page are left out
+  ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)). With `contains` the number of
+  matches is not known, so none is claimed.
+
+**New:**
 - **Narrow `seerr_requests` by title or by person**
   ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
   and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says how
@@ -33,9 +52,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
   keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
   the note about unread containers says that asking again may help only where it can; past the 100
-  containers whose details a call reads, it points to `docker_container` (#618).
-- `stack_timeline` now says that it can't see a removed container: Docker lists only those that
-  exist (#623).
+  containers whose details a call reads for each Docker, it points to `docker_container` (#618).
+- `stack_timeline` says which containers were removed between two snapshots of a Docker. A snapshot
+  keeps two keyed codes for each container and no name; names are held in memory only, so after a
+  restart only the number is given. It takes one more container list when a snapshot is due, and
+  nothing is said until two snapshots have been taken since the upgrade (#623).
 - `stack_timeline` says how much space was free where Sonarr, Radarr and Lidarr keep their media at
   the latest snapshot, with the time of that snapshot, and no request of its own (#627).
 

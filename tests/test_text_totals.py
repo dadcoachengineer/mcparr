@@ -51,7 +51,7 @@ SAYS_IT = frozenset(
         "sabnzbd_queue", "sabnzbd_history", "sabnzbd_warnings", "nzbget_queue", "nzbget_history",
         "docker_containers", "kuma_status", "prowlarr_indexers", "qbittorrent_torrents",
         "deluge_torrents", "transmission_torrents", "autobrr_releases",
-        "stack_timeline",
+        "stack_timeline", "qbittorrent_log",
         "npm_proxy_hosts", "npm_certificates", "npm_access_lists",
         "radarr_movies", "sonarr_series", "lidarr_artists",
         "plex_recent", "plex_collections", "plex_collection",
@@ -83,8 +83,6 @@ SILENT: dict[str, str] = {
     "openaudible_status": "it has no total: the events come from the end of a log",
     "seerr_requests": "with tmdb_id, offset counts the requests read and the rows are the matches",
     "tdarr_missing_video": "its suspects are those judged so far, which grow as calls go on",
-    "qbittorrent_log": "its count is `messages`, its own field, which is exact, and next_offset "
-    "leads on; the cut note adds no count of its own",
 }
 
 Run = Callable[[int, dict[str, Any]], Awaitable[ToolOutput]]

@@ -252,6 +252,12 @@ class ToolOutput(BaseModel):
     """Fields that a result keeps for MCParr's own use while it is read and cut, and that the
     answer leaves out: the server removes them last, from the text and the structured part."""
 
+    def offset_rows_total(self) -> int | None:
+        """How many rows ``offset`` counts in all, where this result knows: its ``total``, unless
+        a result names them another way. Read only where :attr:`counts_offset_rows`."""
+        total = getattr(self, "total", None)
+        return total if isinstance(total, int) and not isinstance(total, bool) else None
+
     def own_notes(self) -> list[str]:
         """The sentences of MCParr's own that this result's text writes beside its list, and its
         ``notes`` holds too (#566): the text shows them from here, so they are said once. Only

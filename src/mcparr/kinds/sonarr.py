@@ -829,7 +829,10 @@ class Items(ToolOutput):
     note: str | None
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} series"]
+        head = f"{self.returned} of {self.total} series"
+        if self.total == 0:  # only a title matches nothing: an id that is not there is an error
+            head = "no series matches the title"
+        lines = [f"{KIND} {self.instance}: {head}"]
         for s in self.items:
             have = f", {s.episodes_with_files}/{s.episodes} episodes" if s.episodes else ""
             lines.append(f"{s.id}: {s.title} ({s.year}), {s.status}{have}")

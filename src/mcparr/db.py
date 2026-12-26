@@ -22,7 +22,8 @@ processes can write to it at once. It holds:
 - ``export_lease``: which server process exports logs, until when (section 8);
 - ``export_cursor``: per log export destination and stream, the last record sent;
 - ``app_snapshot``: a small look at each app (time, answered, version, counts, keyed codes of its
-  warnings), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537);
+  warnings, root folders' paths and containers' names and ids, with the free bytes of each root
+  folder), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537, #623);
 - ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
   service shows, and the policy last logged (#333).
 
@@ -164,6 +165,7 @@ CREATE TABLE IF NOT EXISTS app_snapshot (
     address TEXT NOT NULL,
     space TEXT NOT NULL DEFAULT '',
     cut INTEGER NOT NULL DEFAULT 0,
+    containers TEXT,
     PRIMARY KEY (kind, instance, taken)
 );
 CREATE TABLE IF NOT EXISTS masking_changes (
@@ -366,6 +368,9 @@ class SnapshotRow:
     # True for a look that was not given: the app did not answer in the time a call gave it. It
     # says nothing of the app, is not compared with, and is asked for again after an hour.
     cut: bool = False
+    # One ``name.id`` pair of keyed codes for each container of a whole list, never a name or an
+    # id. None where no whole list was read, which is not the same as no container.
+    containers: tuple[str, ...] | None = None
 
 
 # How a look is kept (#537): not twice within this long, and not longer than this.
@@ -420,6 +425,7 @@ class Database:
             _add_rejection_seq(conn)
             _add_activity_transport(conn)
             _add_snapshot_cut(conn)
+            _add_snapshot_containers(conn)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -1059,7 +1065,8 @@ class Database:
                 )
                 conn.execute(
                     "INSERT INTO app_snapshot (kind, instance, taken, answered, version, warnings,"
-                    " errors, codes, address, space, cut) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " errors, codes, address, space, cut, containers)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         row.kind,
                         row.instance,
@@ -1072,6 +1079,7 @@ class Database:
                         row.address,
                         " ".join(row.space),
                         int(row.cut),
+                        None if row.containers is None else " ".join(row.containers),
                     ),
                 )
                 kept += 1
@@ -1086,13 +1094,15 @@ class Database:
             for kind, instance in instances:
                 earlier = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
-                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " codes, address, space, containers FROM app_snapshot"
+                    " WHERE kind = ? AND instance = ?"
                     " AND cut = 0 AND taken <= ? ORDER BY taken DESC LIMIT 1",
                     (kind, instance, at),
                 ).fetchone()
                 latest = conn.execute(
                     "SELECT kind, instance, taken, answered, version, warnings, errors,"
-                    " codes, address, space FROM app_snapshot WHERE kind = ? AND instance = ?"
+                    " codes, address, space, containers FROM app_snapshot"
+                    " WHERE kind = ? AND instance = ?"
                     " AND cut = 0 ORDER BY taken DESC LIMIT 1",
                     (kind, instance),
                 ).fetchone()
@@ -1279,7 +1289,19 @@ def _epoch_of(conn: sqlite3.Connection) -> int:
 def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
     if row is None:
         return None
-    kind, instance, taken, answered, version, warnings, errors, codes, address, space = row[:10]
+    (
+        kind,
+        instance,
+        taken,
+        answered,
+        version,
+        warnings,
+        errors,
+        codes,
+        address,
+        space,
+        containers,
+    ) = row[:11]
     return SnapshotRow(
         kind=str(kind),
         instance=str(instance),
@@ -1291,6 +1313,7 @@ def _snapshot_of(row: Sequence[object] | None) -> SnapshotRow | None:
         codes=tuple(str(codes).split()),
         address=str(address),
         space=tuple(str(space).split()),
+        containers=None if containers is None else tuple(str(containers).split()),
     )
 
 
@@ -1386,6 +1409,14 @@ def _add_snapshot_cut(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(app_snapshot)")}
     if "cut" not in columns:
         conn.execute("ALTER TABLE app_snapshot ADD COLUMN cut INTEGER NOT NULL DEFAULT 0")
+
+
+def _add_snapshot_containers(conn: sqlite3.Connection) -> None:
+    """Add ``app_snapshot.containers`` to a database made before it (#623). The schema version stays
+    2: an older MCParr names its columns, never reads this one, and deletes whole rows."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(app_snapshot)")}
+    if "containers" not in columns:
+        conn.execute("ALTER TABLE app_snapshot ADD COLUMN containers TEXT")
 
 
 def _add_rejection_seq(conn: sqlite3.Connection) -> None:

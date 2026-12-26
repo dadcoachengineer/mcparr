@@ -8,21 +8,25 @@ one at or after ``since``), so the requests a call makes are the ones counted he
 from __future__ import annotations
 
 import json
+import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 import httpx
 import pytest
-from kind_harness import call
+from kind_harness import call, tool
 from pydantic import ValidationError
 from test_kind_docker import ALLOWED, LIST, LOGS, frame, inspection, summary
 
 from mcparr.kinds import docker as dk
 from mcparr.kinds.docker import DOCKER, REQUESTS, LogsInput
+from mcparr.outbound.client import ResponseTooLarge
 from mcparr.safety import markers
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.tools.fit import fit
+from mcparr.tools.fit import fit, read_on_note
 from mcparr.tools.registry import BadArguments
 
 pytestmark = [pytest.mark.anyio, pytest.mark.usefixtures("still_clocks")]
@@ -664,13 +668,13 @@ def pieces(value: str) -> list[str]:
 def world(text: str, held: HeldSecrets | None) -> Callable[[dict[str, Any]], Any]:
     texts = ["start", f"user logged in from {text} ok", "", "end"]
 
-    async def run(arguments: dict[str, Any]) -> dk.Logs:
+    async def run(arguments: dict[str, Any]) -> tuple[dk.Logs, list[dict[str, str]]]:
         if held is None:
-            output, _ = await logs(texts, arguments)
+            output, engine = await logs(texts, arguments)
         else:
             with holding(held):
-                output, _ = await logs(texts, arguments)
-        return output
+                output, engine = await logs(texts, arguments)
+        return output, engine.queries
 
     return run
 
@@ -683,8 +687,9 @@ async def test_a_hidden_value_is_not_found_whole_or_in_pieces_and_nothing_tells_
     plain = world(marker, None)
     tried = [value, value.lower(), value.upper(), *pieces(value)]
     for needle in tried:
-        a = await hidden({"contains": needle, "lines": 100})
-        b = await plain({"contains": needle, "lines": 100})
+        a, asked_a = await hidden({"contains": needle, "lines": 100})
+        b, asked_b = await plain({"contains": needle, "lines": 100})
+        assert asked_a == asked_b, needle
         # The same answer, whole: lines, texts, counts, times, and the text a person reads.
         assert a.model_dump() == b.model_dump(), needle
         assert a.text() == b.text(), needle
@@ -757,3 +762,454 @@ async def test_at_the_most_lines_of_the_longest_text_the_answer_fits_a_client() 
     assert fitted.structured["truncated"] is True
     assert 0 < fitted.count < dk.MAX_LINES
     assert _answer_size(fitted.output, fitted.structured, fitted.note) <= MAX_RESULT_BYTES
+
+
+# --- exclude --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unwanted", "left"),
+    [
+        ("sync", 2),
+        ("SYNC STARTED", 1),
+        ("<gettorrents>", 1),
+        ("& rising", 1),
+        ("[REDACTED]", 1),
+        ("[redacted-ip]", 1),
+        ("nothing like it", 0),
+        (".*", 0),
+        ("^\\[Info", 0),
+        ("(Sync|Fetch)", 0),
+    ],
+)
+async def test_exclude_leaves_out_a_plain_text_in_any_case_over_the_text_as_shown(
+    unwanted: str, left: int
+) -> None:
+    with holding(HeldSecrets([SECRET])):
+        every = shown(await found({}))
+        output = await found({"exclude": unwanted})
+    needle = unwanted.casefold()
+    expected = [
+        t
+        for t in every
+        if needle
+        not in t.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").casefold()
+    ]
+    assert shown(output) == expected
+    assert (output.lines_excluded, len(expected)) == (left, 6 - left)
+    assert output.lines_searched is None  # that is contains' own count
+    assert output.blank_lines_left_out == 1
+    said = "line that holds" if left == 1 else "lines that hold"
+    assert f"{left} {said} the `exclude` text left out" in output.text()
+    assert output.text().splitlines()[0] == f"docker main: {6 - left} lines of web"
+
+
+async def test_without_exclude_the_answer_says_nothing_of_it() -> None:
+    output = await found({"contains": "sync"})
+    assert "lines_excluded" not in output.model_dump()
+    assert "exclude" not in output.text()
+
+
+async def test_exclude_beside_contains_counts_the_matches_it_left_out() -> None:
+    output = await found({"contains": "sync", "exclude": "finished"})
+    assert shown(output) == ["[Info] Sync started"]
+    assert (output.lines_excluded, output.lines_searched) == (1, 5)
+    assert output.text().splitlines()[0] == "docker main: 1 matching lines of web, of 5 searched"
+    nothing = await found({"contains": "sync", "exclude": "sync"})
+    assert (nothing.lines, nothing.lines_excluded, nothing.lines_searched) == ([], 2, 4)
+
+
+@pytest.mark.parametrize("beside", [{}, {"contains": "line"}])
+async def test_exclude_asks_once_for_all_docker_is_asked_for_whatever_its_text(
+    beside: dict[str, Any],
+) -> None:
+    texts = [f"line {i}" if i % 2 else "" for i in range(400)]
+    for unwanted in ("line 3", "line", "nothing like it"):
+        _, engine = await logs(texts, {"lines": 100, "exclude": unwanted, **beside})
+        assert engine.tails == ["2000"], unwanted
+    # Without it, what was asked before is asked: the blank lines' second request too.
+    _, engine = await logs(texts, {"lines": 100, **beside})
+    assert engine.tails == ["100", "250"]
+
+
+async def test_a_marker_s_number_and_the_cut_notice_are_not_left_out_by() -> None:
+    long = "x" * 600
+    output = await found({"exclude": "truncated"}, [long, "a truncated line"])
+    assert output.lines_excluded == 1
+    texts = ["from 192.0.2.50", "from 198.51.100.7", "plain"]
+    with markers.numbering(markers.Table()):
+        output, _ = await logs(texts, {"exclude": "[redacted-ip]"})
+        assert (shown(output), output.lines_excluded) == (["plain"], 2)
+        for needle in ("~", "[redacted-ip~", "-1]"):
+            none, _ = await logs(texts, {"exclude": needle})
+            assert none.lines_excluded == 0
+
+
+ARGUMENTS_WITH_EXCLUDE: list[dict[str, Any]] = [
+    {"lines": 100},
+    {"lines": 100, "contains": "user"},
+    {"lines": 100, "contains": "o"},
+    {"lines": 1, "offset": 1},
+    {"lines": 2, "offset": 1, "contains": "logged"},
+    {"lines": 100, "since": "2026-12-24T06:01:00Z"},
+    {"lines": 2, "offset": 1, "since": "2026-12-24T06:01:00Z", "contains": "e"},
+]
+
+
+@pytest.mark.parametrize("beside", ARGUMENTS_WITH_EXCLUDE)
+@pytest.mark.parametrize(("value", "marker", "held"), HIDDEN)
+async def test_nothing_of_a_hidden_value_can_be_found_out_by_what_exclude_leaves_out(
+    value: str, marker: str, held: HeldSecrets | None, beside: dict[str, Any]
+) -> None:
+    """The answer, its count of lines left out included, is that of a log that only ever held the
+    marker: whatever is asked, the hidden value plays no part in it."""
+    hidden = world(value, held)
+    plain = world(marker, None)
+    tried = [value, value.lower(), value.upper(), *pieces(value)]
+    for needle in [*tried, marker, marker.lower()]:
+        a, asked_a = await hidden({**beside, "exclude": needle})
+        b, asked_b = await plain({**beside, "exclude": needle})
+        # The same requests too: how far back a call reads tells nothing of the value.
+        assert asked_a == asked_b, needle
+        assert a.model_dump() == b.model_dump(), needle
+        assert a.text() == b.text(), needle
+
+
+async def test_reading_on_with_exclude_skips_no_line_and_repeats_none() -> None:
+    texts = [
+        "" if i % 7 == 0 else f"progress {i}" if 20 <= i < 60 or i % 3 == 0 else f"kept {i:03d}"
+        for i in range(120)
+    ]
+    seen: list[str] = []
+    sizes: list[int] = []
+    excluded = 0
+    offset: int | None = 0
+    for _ in range(len(texts)):
+        if offset is None:
+            break
+        output, _ = await logs(texts, {"lines": 10, "offset": offset, "exclude": "PROGRESS"})
+        seen = [*shown(output), *seen]
+        sizes.append(len(output.lines))
+        excluded += output.lines_excluded or 0
+        offset = output.next_offset
+    assert offset is None
+    assert seen == [t for t in texts if t.startswith("kept")]
+    assert excluded == sum(t.startswith("progress") for t in texts)
+    assert sizes[:-1] == [10] * (len(sizes) - 1)  # every page but the oldest is full
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        {},
+        {"contains": "kept"},
+        {"contains": "0"},
+        {"since": "2026-12-24T06:00:00Z"},
+        {"since": "2026-12-24T06:00:00Z", "contains": "kept"},
+    ],
+)
+async def test_a_page_cut_for_size_with_exclude_is_read_on_from_the_right_line(
+    beside: dict[str, Any],
+) -> None:
+    texts = [f"progress {i}" if i % 3 else f"kept {i:03d}" for i in range(90)]
+    asked: dict[str, Any] = {"lines": 30, "exclude": "progress", **beside}
+    seen: list[str] = []
+    offset: int | None = 0
+    for _ in range(len(texts)):
+        if offset is None:
+            break
+        arguments = {**asked, "offset": offset}
+        output, _ = await logs(texts, arguments)
+        spec = tool(DOCKER, "docker_logs")
+        fitted = fit(
+            output,
+            spec.input_model.model_validate({"container": "web", **arguments}),
+            lambda out, structured, note: len(structured["lines"]) * 100,
+            300,
+        )
+        if fitted is not None and len(output.lines) > 3:
+            assert isinstance(fitted.output, dk.Logs)
+            output = fitted.output
+        seen = [*shown(output), *seen]
+        offset = output.next_offset
+    assert offset is None
+    assert seen == [t for t in texts if t.startswith("kept") and beside.get("contains", "") in t]
+
+
+async def test_exclude_reads_back_until_as_many_lines_as_asked_for_are_left() -> None:
+    texts = [f"kept {i:03d}" for i in range(80)] + [f"progress {i}" for i in range(1_800)]
+    output, engine = await logs(texts, {"lines": 50, "exclude": "progress"})
+    assert shown(output) == [f"kept {i:03d}" for i in range(30, 80)]
+    assert (output.lines_excluded, output.lines_read, output.next_offset) == (1_800, 1_880, 1_850)
+    assert output.count_reached
+    assert not output.reach_limited
+    assert engine.tails == ["2000"]
+    assert (
+        "1800 lines that hold the `exclude` text left out, of the 1850 lines looked at"
+        in output.text()
+    )
+
+
+async def test_a_log_that_starts_within_the_lines_read_says_it_has_no_more() -> None:
+    output, _ = await logs(
+        ["kept one"] + [f"progress {i}" for i in range(300)], {"lines": 50, "exclude": "progress"}
+    )
+    assert (shown(output), output.lines_excluded) == (["kept one"], 300)
+    assert (output.older_lines_unread, output.reach_limited, output.next_offset) == (
+        False,
+        False,
+        None,
+    )
+    assert "fewer lines than asked for: the log has no more" in output.text()
+
+
+async def test_the_most_lines_docker_is_asked_for_is_said_as_the_end() -> None:
+    texts = ["kept old"] + [f"progress {i}" for i in range(2_100)]
+    output, _ = await logs(texts, {"lines": 50, "exclude": "progress"})
+    assert (output.lines, output.lines_excluded, output.lines_read) == ([], 2_000, 2_000)
+    assert (output.older_lines_unread, output.reach_limited, output.next_offset) == (
+        True,
+        True,
+        None,
+    )
+    assert output.looked_back_to == stamp(101)  # the oldest line looked at, though left out
+    said = output.text()
+    assert "Docker's last 2000 lines were read" in said
+    assert "fewer lines than asked for: older ones were not read" in said
+    assert "MCParr reads at most the last 2000 lines, and older ones may exist" in said
+
+
+async def test_a_page_of_only_excluded_lines_after_an_offset_is_not_past_the_end() -> None:
+    texts = [f"progress {i}" for i in range(30)] + ["kept"]
+    output, _ = await logs(texts, {"lines": 5, "offset": 1, "exclude": "progress"})
+    assert (output.lines, output.lines_excluded, output.lines_held) == ([], 30, None)
+
+
+async def test_a_page_after_an_exclude_page_may_show_no_line() -> None:
+    texts = [f"progress {i}" for i in range(40)] + [f"kept {i}" for i in range(10)]
+    arguments = {"lines": 10, "exclude": "progress"}
+    output, _ = await logs(texts, arguments)
+    assert (len(output.lines), output.next_offset, output.older_lines_cut) == (10, 10, 40)
+    asked = tool(DOCKER, "docker_logs").input_model.model_validate(
+        {"container": "web", **arguments}
+    )
+    assert read_on_note(output, asked) == (
+        "Ask with offset=10 to read on; the next page may show no line."
+    )
+
+
+async def test_lines_too_long_to_read_far_back_are_read_as_without_exclude() -> None:
+    texts = [f"kept {i:04d} " + "x " * 5_000 for i in range(1_800)]
+    texts[-2] = "progress " + "x " * 5_000
+    output, engine = await logs(texts, {"lines": 5, "exclude": "progress"})
+    assert engine.tails == ["2000", "5"]
+    assert output.read_back_too_large
+    assert [t[:9] for t in shown(output)] == ["kept 1795", "kept 1796", "kept 1797", "kept 1799"]
+    assert (output.lines_excluded, output.next_offset) == (1, 5)  # reading on goes on
+    assert "more than MCParr reads at once" in output.text()
+    older, _ = await logs(texts, {"lines": 5, "offset": 5, "exclude": "progress"})
+    assert [t[:9] for t in shown(older)][-1] == "kept 1794"
+    # Without exclude nothing is said of it, and a since reads as before.
+    plain, _ = await logs(texts, {"lines": 5})
+    assert "read_back_too_large" not in plain.model_dump()
+    with pytest.raises(ResponseTooLarge):
+        await logs(texts, {"lines": 5, "exclude": "progress", "since": "2026-12-24T06:00:00Z"})
+
+
+def test_exclude_is_free_text_of_a_bounded_length() -> None:
+    schema = dk.LogsInput.model_json_schema()["properties"]["exclude"]
+    assert schema["x-mcparr-free-text"] is True
+    assert schema["anyOf"][0] == {"maxLength": 100, "minLength": 1, "type": "string"}
+    for bad in ("", "x" * 101, ["a"]):
+        with pytest.raises(ValidationError):
+            dk.LogsInput.model_validate({"container": "web", "exclude": bad})
+
+
+@pytest.mark.parametrize(
+    ("arguments", "masked"),
+    [
+        ({"lines": 50, "exclude": "nothing like it"}, 51),  # one older line, to see there is one
+        ({"lines": 50, "exclude": "progress"}, 101),
+        ({"lines": 50, "offset": 10, "exclude": "progress"}, 111),
+    ],
+)
+async def test_with_exclude_only_the_lines_looked_at_are_masked(
+    arguments: dict[str, Any], masked: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Masking is what a call costs: the 2,000 lines Docker is asked for are not all masked."""
+    seen: list[bytes] = []
+    real = dk._line
+
+    def counting(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        seen.append(raw)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", counting)
+    texts = [f"progress {i}" if i % 2 else f"kept {i}" for i in range(2_000)]
+    output, _ = await logs(texts, arguments)
+    assert len(output.lines) == 50
+    assert len(seen) == len(set(seen)) == masked
+    assert output.lines_read == 2_000
+
+
+async def test_lines_older_than_an_exclude_window_that_are_all_blank_are_not_read_on_to() -> None:
+    texts = [""] * 30 + [f"kept {i}" for i in range(10)]
+    output, _ = await logs(texts, {"lines": 10, "exclude": "progress"})
+    assert (len(output.lines), output.older_lines_cut, output.next_offset) == (10, 0, None)
+    output, _ = await logs(["older", *texts], {"lines": 10, "exclude": "progress"})
+    assert (output.older_lines_cut, output.next_offset) == (31, 10)
+
+
+async def test_a_line_looked_at_twice_is_masked_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page past the end looks at every line to skip it, and again to count the blank ones."""
+    seen: list[bytes] = []
+    real = dk._line
+
+    def counting(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        seen.append(raw)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", counting)
+    texts = ["", *(f"kept {i}" for i in range(100))]
+    output, _ = await logs(texts, {"lines": 10, "offset": 500, "exclude": "progress"})
+    assert (output.lines_held, output.blank_lines_read) == (100, 1)
+    assert len(seen) == 101
+
+
+async def test_the_lines_left_out_are_counted_among_the_lines_looked_at() -> None:
+    """Far more of the log holds the text than the call looked at: the count says of what."""
+    texts = [f"progress {i}" for i in range(1_500)] + [f"kept {i}" for i in range(297)]
+    texts += [f"progress late {i}" for i in range(3)]
+    output, _ = await logs(texts, {"lines": 100, "exclude": "progress"})
+    assert (output.lines_excluded, output.lines_looked_at, output.lines_read) == (3, 103, 1_800)
+    assert "3 lines that hold the `exclude` text left out, of the 103 lines looked at" in (
+        output.text()
+    )
+    plain, _ = await logs(texts, {"lines": 100})
+    assert "lines_looked_at" not in plain.model_dump()
+
+
+# --- where the masking runs -----------------------------------------------------------------------
+
+LONG = [f"kept {i:04d} " + "x " * 5_000 for i in range(1_800)]
+BLANKS = ["" if i % 2 else f"line {i}" for i in range(400)]
+SHORT = [f"progress {i}" if i % 2 else f"kept {i}" for i in range(400)]
+SINCE = "2026-12-24T06:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("texts", "arguments", "tty"),
+    [
+        (SHORT, {}, False),
+        (BLANKS, {"lines": 100}, False),  # the blank lines' second request
+        (SHORT, {"since": SINCE}, False),
+        (SHORT, {"contains": "kept"}, False),
+        (SHORT, {"exclude": "progress"}, False),
+        (SHORT, {"exclude": "progress", "since": SINCE, "contains": "kept", "offset": 3}, False),
+        (SHORT, {"exclude": "progress", "offset": 1_000}, False),
+        (LONG, {"lines": 500, "offset": 1_000, "exclude": "nomatch"}, False),  # too large
+        (LONG, {"lines": 500, "offset": 1_000, "exclude": "nomatch"}, True),
+        ([*LONG[:-600], *[""] * 600], {"lines": 500, "exclude": "nomatch"}, False),
+        (SHORT, {"exclude": "progress"}, True),
+    ],
+)
+async def test_no_line_is_masked_on_the_event_loop_on_any_path(
+    texts: list[str], arguments: dict[str, Any], tty: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    on_loop: list[bool] = []
+    loop_thread = threading.get_ident()
+    real = dk._line
+
+    def watched(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        on_loop.append(threading.get_ident() == loop_thread)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", watched)
+    await run_log(texts, arguments, tty=tty)
+    assert on_loop
+    assert not any(on_loop)
+
+
+async def run_log(
+    texts: list[str], arguments: dict[str, Any], *, tty: bool
+) -> tuple[dk.Logs, Engine]:
+    engine = TtyEngine(texts) if tty else Engine(texts)
+    output, _ = await call(
+        DOCKER,
+        "docker_logs",
+        {"/containers/web/json": inspection(tty=tty), LOGS: engine},
+        {"container": "web", **arguments},
+        options=ALLOWED,
+    )
+    assert isinstance(output, dk.Logs)
+    return output, engine
+
+
+class TtyEngine(Engine):
+    """A container with a TTY: the lines with their times, and no frames."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        content = super().__call__(request).content
+        return httpx.Response(200, content=b"".join(part for _, part in dk.frames(content)))
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_the_read_as_without_exclude_is_what_a_call_without_it_reads(tty: bool) -> None:
+    """Lines too long to read far back, with and without a TTY: the same requests after the one
+    that was too large, the same lines, and reading on goes on."""
+    texts = list(LONG)
+    texts[-2] = "progress " + "x " * 5_000
+    output, engine = await run_log(texts, {"lines": 5, "exclude": "progress"}, tty=tty)
+    assert engine.tails == ["2000", "5"]
+    assert output.read_back_too_large
+    assert [t[:9] for t in shown(output)] == ["kept 1795", "kept 1796", "kept 1797", "kept 1799"]
+    assert (output.lines_excluded, output.lines_looked_at, output.next_offset) == (1, 5, 5)
+    older, _ = await run_log(texts, {"lines": 5, "offset": 5, "exclude": "progress"}, tty=tty)
+    assert [t[:9] for t in shown(older)] == [f"kept {n}" for n in range(1790, 1795)]
+
+
+@pytest.mark.parametrize("tty", [False, True])
+async def test_the_read_as_without_exclude_asks_again_for_blank_lines_too(tty: bool) -> None:
+    texts = [*LONG[:-20], *["" if i % 2 else f"line {i}" for i in range(20)]]
+    output, engine = await run_log(texts, {"lines": 10, "exclude": "nomatch"}, tty=tty)
+    _, plain = await run_log(texts, {"lines": 10}, tty=tty)
+    assert engine.tails == ["2000", *plain.tails]
+    assert len(plain.tails) == 2
+    assert len(output.lines) == 10
+
+
+@pytest.mark.parametrize("arguments", [{"exclude": "nomatch"}, {"since": SINCE}])
+async def test_a_cancelled_call_stops_masking_and_frees_its_thread(
+    arguments: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two calls that would mask for 20 s each are cancelled; a third, waiting for a thread, is
+    cancelled too, and a small call after them is not kept waiting."""
+    real = dk._line
+    started_on: list[bytes] = []
+
+    def slow(stream: Any, raw: bytes, **kwargs: Any) -> dk.LogLine:
+        started_on.append(raw)
+        time.sleep(0.01)
+        return real(stream, raw, **kwargs)
+
+    monkeypatch.setattr(dk, "_line", slow)
+    texts = [f"line {i}" for i in range(2_000)]
+    every = {"lines": 500, "offset": 1_400, **arguments}
+    began = time.perf_counter()
+    async with anyio.create_task_group() as group:
+        for _ in range(3):
+            group.start_soon(run_log_quietly, texts, every)
+        await anyio.sleep(0.3)
+        assert dk.POOL.statistics().borrowed_tokens == 2
+        assert dk.POOL.statistics().tasks_waiting == 1
+        group.cancel_scope.cancel()
+    assert time.perf_counter() - began < 3
+    done = len(started_on)
+    small, _ = await run_log(["one"], {}, tty=False)
+    assert shown(small) == ["one"]
+    assert time.perf_counter() - began < 4
+    assert len(started_on) == done + 1  # no thread went on masking
+
+
+async def run_log_quietly(texts: list[str], arguments: dict[str, Any]) -> None:
+    await run_log(texts, arguments, tty=False)

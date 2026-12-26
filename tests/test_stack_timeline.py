@@ -456,7 +456,12 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
     for kind, names in tl.READS:
         assert set(names) <= set(reads[kind])
     for name, each in KINDS.items():
-        extra = {*each.probe_requests, *each.warning_requests, *each.place_requests}
+        extra = {
+            *each.probe_requests,
+            *each.warning_requests,
+            *each.place_requests,
+            *each.roster_requests,
+        }
         own = {n for k, ns in tl.READS if k == name for n in ns}
         assert set(reads.get(name, ())) == own | extra, name
     assert reads["sonarr"] == ("history", "status", "health", "rootfolder")
@@ -1318,18 +1323,15 @@ async def test_the_description_is_short_and_has_the_words_a_question_uses() -> N
         assert word in text
 
 
-async def test_it_says_that_a_removed_container_cannot_be_seen() -> None:
+async def test_without_snapshots_it_says_that_a_removed_container_cannot_be_seen() -> None:
     output, _ = await run()
-    assert tl.REMOVED_NOTE in output.text()
-    assert tl.REMOVED_NOTE in output.own_notes()
-    assert "not removed ones" in stack_timeline_tool(sources()).description
-    tier = StackTimeline.model_json_schema()["$defs"]["Group"]["properties"]["tier"]
-    assert "removed" not in tier["description"]
+    assert tl.REMOVED_UNSEEN in output.text()
+    assert tl.REMOVED_UNSEEN in output.own_notes()
 
 
 async def test_nothing_is_said_of_removed_containers_where_docker_was_not_read() -> None:
     output, _ = await run({"kind": "sonarr"})
-    assert tl.REMOVED_NOTE not in output.text()
+    assert tl.REMOVED_UNSEEN not in output.text()
 
 
 # --- privacy --------------------------------------------------------------------------------------

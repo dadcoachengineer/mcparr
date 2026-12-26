@@ -919,6 +919,7 @@ class Log(ToolOutput):
 
     cut_field = "lines"
     newest_last = True
+    counts_offset_rows = True
 
     instance: str
     level: LogLevel
@@ -979,6 +980,11 @@ class Log(ToolOutput):
                 "places": ranks if self.places is not None else None,
             }
         )
+
+    def offset_rows_total(self) -> int | None:
+        # ``messages`` is exact and counts what ``offset`` counts. With a search, how many older
+        # messages match is not known, so a cut claims none.
+        return self.messages if self.searched is None else None
 
     def past_end_note(self, arguments: ToolInput) -> str | None:
         # ``messages`` is exact and counts what ``offset`` counts, a search or not (#599).

@@ -6,6 +6,7 @@ hides) must be answered as a text that matches nowhere, byte for byte.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -18,7 +19,8 @@ from mcparr.masking_policy import MaskPolicy, ValueKind
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.safety import shown as shown_module
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.tools.registry import ToolOutput
+from mcparr.tools.fit import page_note
+from mcparr.tools.registry import ToolOutput, result_text
 
 pytestmark = pytest.mark.anyio
 
@@ -199,3 +201,65 @@ async def test_a_search_with_unread_rows_can_still_be_read_on() -> None:
     found, _ = await search(rows, "tv", limit=5)
     assert (found.model_dump()["total"], found.model_dump()["unread"]) == (60, 100)
     assert found.resume_offset(HostsInput(search="tv", limit=5)) == 5
+
+
+async def test_a_search_with_no_match_says_so_and_how_many_hosts_were_searched() -> None:
+    output, _ = await search(ROWS, NOWHERE)
+    assert output.text().splitlines() == ["npm main: no proxy host matches the search (3 searched)"]
+    assert output.model_dump()["hosts_searched"] == 3
+    assert NOWHERE not in output.text() + output.model_dump_json()
+
+
+async def test_the_hosts_searched_are_the_hosts_read_and_no_search_says_nothing_of_them() -> None:
+    rows = [host(i, [f"h{i}.example.com"]) for i in range(1, 2_101)]
+    output, _ = await search(rows, NOWHERE)
+    assert output.model_dump()["hosts_searched"] == 2_000
+    found, _ = await search(rows, "h7.example")
+    assert found.model_dump()["hosts_searched"] == 2_000
+    assert found.text().splitlines()[0] == "npm main: 1 of 1 proxy hosts"
+    plain, _ = await search(rows, None)
+    assert "hosts_searched" not in plain.model_dump()
+
+
+async def test_a_list_with_no_host_and_no_search_is_as_before() -> None:
+    output, _ = await search([], None)
+    assert output.text() == "npm main: 0 of 0 proxy hosts"
+
+
+@pytest.mark.parametrize("page", [{}, {"offset": 3}, {"limit": 1}, {"offset": 3, "limit": 1}])
+@pytest.mark.parametrize(
+    "guess",
+    [
+        "192.0.2.77",  # a hidden address, whole and in part
+        "0.2.7",
+        "fake-user-0000",  # a held user name
+        "fake-held-secret",  # a held secret, in a domain name
+        "fake-secret-upstream",  # held, in the upstream only
+        "203.0",  # in an upstream's address
+    ],
+)
+async def test_a_hidden_match_and_no_match_are_the_same_bytes_in_all_that_is_sent(
+    guess: str, page: dict[str, int]
+) -> None:
+    rows: list[Any] = [
+        host(1, ["192.0.2.77"]),
+        host(2, ["fake-user-0000.example.com"]),
+        host(3, ["fake-held-secret-0000.example.com"]),
+        {**host(4, ["tv.example.com"]), "forward_host": "fake-secret-upstream-0000"},
+        {**host(5, ["wiki.example.com"]), "forward_host": "203.0.113.5"},
+        "a row that is none",
+    ]
+    held = HeldSecrets(
+        ["fake-user-0000", "fake-held-secret-0000", "fake-secret-upstream-0000"],
+        user_names=["fake-user-0000"],
+    )
+
+    async def sent(text: str) -> bytes:
+        output, _ = await search(rows, text, **page)
+        structured = output.model_dump(mode="json")
+        note = page_note(output, HostsInput.model_validate({"search": text, **page}))
+        block = result_text(output, structured, note)
+        return (block + "\0" + json.dumps(structured)).encode()
+
+    with holding(held):
+        assert await sent(guess) == await sent(NOWHERE)
