@@ -24,6 +24,25 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)). With `contains` the number of
   matches is not known, so none is claimed.
 
+**New:**
+- **Narrow `seerr_requests` by title or by person**
+  ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
+  and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says how
+  many it read. `person` takes the code an earlier answer gave, and Seerr filters by that user. For
+  `person`, MCParr now reads Seerr's user list (`GET /api/v1/user`).
+
+**Fixed:**
+- **`seerr_requests` names the next `offset` on a last page that is cut for size**
+  ([#624](https://github.com/dadcoachengineer/mcparr/issues/624)). Before, a reader that followed
+  `offset` stopped early: at 252 of 655 requests with `limit=500`.
+
+- `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
+  keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
+  the note about unread containers says that asking again may help only where it can; past the 100
+  containers whose details a call reads, it points to `docker_container` (#618).
+- `stack_timeline` now says that it can't see a removed container: Docker lists only those that
+  exist (#623).
+
 ## 0.6.2
 
 A token for each assistant, "what happened last night?" in one call, and lists of your whole
