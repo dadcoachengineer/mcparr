@@ -84,6 +84,7 @@ from mcparr.tools.registry import (
     BadArguments,
     NotFound,
     ToolContext,
+    ToolInput,
     ToolItem,
     ToolOutput,
     ToolSpec,
@@ -672,6 +673,11 @@ class Recent(MediaPage):
         "item shown, so that a cut leads on from the right one",
     )
     hidden_fields = ("places",)
+    empty_page_is_the_end = True
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        # A last page of entries that were all left out isn't past the end: the note says it.
+        return None if self.note else super().past_end_note(arguments)
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: the list is read on from the first one left out, whatever
@@ -1221,6 +1227,14 @@ class LibraryList(MediaOutput):
         "item shown, so that a cut leads on from the right one",
     )
     hidden_fields = ("places",)
+    empty_page_is_the_end = True
+
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        # Not where the list has items at this place: the check of each user's mark, or an entry
+        # that couldn't be read, emptied the page, and what was left out is said instead.
+        if self.note or self.offset < (self.total or 0):
+            return None
+        return super().past_end_note(arguments)
 
     def first(self, count: int) -> Self:
         """Cut to ``count`` items: reading on starts right after the last one kept."""
@@ -2189,6 +2203,8 @@ class Play(ToolItem):
 
 class History(MediaPage):
     items_field = "items"
+    # No next_offset means the scan reached the log's end, whatever the stops it found.
+    empty_page_is_the_end = True
 
     scanned: int = Field(description="Log entries read, newest first, of every kind")
     oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")

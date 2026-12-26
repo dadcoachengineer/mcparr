@@ -15,6 +15,7 @@ import pytest
 from kind_harness import TEST_SECRET, FakeContext, dumped
 from pydantic import ValidationError
 from sabnzbd_fixtures import FakeSab, failed, hist
+from test_answers_that_fit import specs
 from test_kind_docker import inspection as docker_detail
 from test_kind_docker import summary
 from test_kind_sonarr import HISTORY as SONARR_HISTORY
@@ -741,7 +742,10 @@ async def test_groups_are_paged_and_the_page_says_where_to_read_on() -> None:
     assert seen == [(g.see, g.reason) for g in whole.groups]
     past, _ = await run({"offset": 50})
     assert past.groups == []
-    assert "Nothing at offset 50: there are 16 groups." in past.text()
+    # The one sentence for a page past the end of a list says it (#599), once.
+    asked = specs()["stack_timeline"].input_model.model_validate({"offset": 50})
+    assert past.past_end_note(asked) == "No row is at offset=50 or after: the list has 16."
+    assert "Nothing at offset" not in past.text()
 
 
 # --- what a review found --------------------------------------------------------------------------

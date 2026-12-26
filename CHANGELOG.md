@@ -5,6 +5,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- A page asked for past the end of a list now says so, and `docker_logs` says how many lines the
+  log has.
 - The lists of recently added items and of collections, and the items of a collection, in Plex,
   Jellyfin and Emby take `offset` and can be read to their end.
 - New tools list a whole library with filters, a sort and the totals of the whole filter:
