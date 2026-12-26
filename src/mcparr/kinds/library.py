@@ -292,12 +292,8 @@ class LibraryPage(ToolOutput):
 
 
 def header_text(page: LibraryPage, what: str) -> str:
-    start = page.offset + 1 if page.returned else 0
-    end = page.offset + page.returned
-    return (
-        f"{page.returned} of {page.total} matching {what} (items {start} to {end}) of "
-        f"{page.library_total}"
-    )
+    span = f" (items {page.offset + 1} to {page.offset + page.returned})" if page.returned else ""
+    return f"{page.returned} of {page.total} matching {what}{span} of {page.library_total}"
 
 
 async def read_library(
