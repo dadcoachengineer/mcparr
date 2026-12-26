@@ -29,7 +29,6 @@ from mcparr.kinds.base import ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
-    PagedInput,
     as_list,
     choose_instance,
     flag,
@@ -49,7 +48,9 @@ from mcparr.kinds.servarr import (
     probe,
     read_status,
     read_warnings,
+    read_window,
     schema,
+    shown_range,
 )
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -71,8 +72,8 @@ REQUESTS: Final = RequestList(
             "history",
             "GET",
             "/api/v1/history",
-            fixed_query={"page": "1", "sortKey": "date", "sortDirection": "descending"},
-            free_query=frozenset({"pageSize", "eventType"}),
+            fixed_query={"sortKey": "date", "sortDirection": "descending"},
+            free_query=frozenset({"page", "pageSize", "eventType"}),
         ),
     ),
 )
@@ -173,7 +174,7 @@ class HistoryEvent(StrEnum):
 _EVENT_IDS: Final = {event: n for n, event in enumerate(HistoryEvent, start=1)}
 
 
-class HistoryInput(PagedInput):
+class HistoryInput(OffsetInput):
     narrows = ("event",)
     event: HistoryEvent | None = Field(default=None, description="Only events of this type")
 
@@ -193,12 +194,17 @@ class HistoryItem(ToolItem):
 
 
 class History(Paged):
+    counts_offset_rows = True
     items_field = "items"
 
     items: list[HistoryItem]
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} history events"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {self.total} history events"
+            f"{shown_range(self.returned, self.offset)}"
+        ]
         for h in self.items:
             outcome = "ok" if h.successful else "failed"
             subject = h.release or h.query or ""
@@ -221,16 +227,22 @@ def _elapsed(value: object) -> float | None:
 
 async def history(context: ToolContext, arguments: HistoryInput) -> History:
     instance = choose_instance(context, KIND, arguments.instance)
-    query: dict[str, int] = {"pageSize": arguments.limit}
+    extra: dict[str, int] = {}
     if arguments.event is not None:
-        query["eventType"] = _EVENT_IDS[arguments.event]
+        extra["eventType"] = _EVENT_IDS[arguments.event]
     client = context.client(instance)
+
+    async def fetch(page: int, size: int) -> tuple[list[dict[str, Any]], int]:
+        query: dict[str, int] = {"page": page, "pageSize": size, **extra}
+        return records(await get_json(client, "history", query=query), KIND, instance)
+
     try:
-        page = await get_json(client, "history", query=query)
+        # Prowlarr pages by page number (``HistoryController``), so an offset that is not a
+        # multiple of the page size reads the page it falls in and the next, and cuts from them.
+        items, total = await read_window(fetch, arguments.offset, arguments.limit)
         listed = as_list(await get_json(client, "indexers"), KIND, instance)
     finally:
         await client.aclose()
-    items, total = records(page, KIND, instance)
     names = {
         indexer_id: item.get("name")
         for item in listed
@@ -270,7 +282,8 @@ async def history(context: ToolContext, arguments: HistoryInput) -> History:
         instance=instance,
         total=total,
         returned=len(projected),
-        truncated=total > len(projected),
+        truncated=arguments.offset + len(projected) < total,
+        offset=arguments.offset,
         items=projected,
     )
 

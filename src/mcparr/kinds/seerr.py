@@ -9,8 +9,12 @@ the first administrator: neither has a read-only or scoped key.
   and ``seerr_request_counts``. ``GET /api/v1/status`` is not used: it asks GitHub for updates
   unless told not to, and Overseerr cannot be told. So Seerr's version is not reported.
 - ``GET /api/v1/request`` lists stored requests, newest first (both handlers order by id, newest
-  first, when no sort is sent). Only ``skip=0`` is fixed. ``take`` is the limit; ``filter`` and
-  ``mediaType`` are closed lists, and ``mediaType`` is Seerr's and Jellyseerr's only. Overseerr's
+  first, when no sort is sent, with the id as the second key, so the order is total). ``skip`` and
+  ``take`` are read as numbers and become the query's ``skip`` and ``take`` of a read
+  (``request.ts``, ``getManyAndCount``): ``take`` is the limit and ``skip`` the offset, and
+  ``pageInfo.results`` is the count of the requests the filters match, the same on every page and
+  past the end. ``filter`` and ``mediaType`` are closed lists, and ``mediaType`` is Seerr's and
+  Jellyseerr's only. Overseerr's
   validator refuses a parameter its specification lacks, such as ``sortDirection``, which is
   therefore never sent. Seerr 3 and Jellyseerr 2 also ask each configured Sonarr and Radarr for
   its quality profiles as they answer this (``request.ts``, cached for an hour): a read, which
@@ -24,7 +28,7 @@ id, read from each enabled instance's library (PRD section 5).
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Self
 
 import anyio
 from pydantic import Field
@@ -34,7 +38,6 @@ from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
     Paged,
-    PagedInput,
     as_app_dict,
     as_dict,
     as_list,
@@ -47,7 +50,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
-from mcparr.kinds.servarr import headers, schema
+from mcparr.kinds.servarr import OffsetInput, headers, schema, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -66,8 +69,7 @@ REQUESTS: Final = RequestList(
             "requests",
             "GET",
             "/api/v1/request",
-            fixed_query={"skip": "0"},
-            free_query=frozenset({"take", "filter", "mediaType"}),
+            free_query=frozenset({"skip", "take", "filter", "mediaType"}),
         ),
     ),
 )
@@ -165,7 +167,7 @@ class MediaType(StrEnum):
     TV = "tv"
 
 
-class RequestsInput(PagedInput):
+class RequestsInput(OffsetInput):
     filter: Filter | None = Field(
         default=None,
         description="Which requests: pending; approved (or processing: approved, not yet "
@@ -182,8 +184,9 @@ class RequestsInput(PagedInput):
         ge=1,
         le=2_000_000_000,
         description="Only requests for this TMDB id (a movie and a show can share one: see type). "
-        f"Seerr cannot filter by it, so MCParr reads its newest {SEARCH_TAKE} requests and "
-        "picks the matches: an older request is not found (see searched and total)",
+        f"Seerr cannot filter by it, so MCParr reads {SEARCH_TAKE} requests from `offset` (the "
+        "newest, with none) and picks the matches. Older requests are searched by reading on with "
+        "the offset the answer gives (see searched and total)",
     )
 
 
@@ -217,52 +220,118 @@ class Request(ToolOutput):
     person: str | None = Field(
         description=person_code.DESCRIPTION
         + " Here the requester: the same code in tracearr_history, tautulli_history and the "
-        "media server's own tools is the same person, who asked and who watched"
+        "media server's own tools is the same person, who asked and who watched. Null for a "
+        "request by a local Seerr account, which has no media server account to make the code "
+        "from: linking it to its media server account in Seerr gives it one"
     )
     created: str | None
     updated: str | None
+    local_account: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="True if the requester is a local Seerr account, whose person is null",
+    )
+
+
+LOCAL_ACCOUNT: Final = (
+    "A request here is by a local Seerr account, which has no media server account, so its "
+    "person is null: linking the account to its media server account in Seerr gives it a code."
+)
 
 
 class Requests(Paged):
+    hidden_fields = ("places",)
     items_field = "requests"
 
     total: int | None  # type: ignore[assignment]
     requests: list[Request]
     searched: int | None = Field(
-        description="With tmdb_id: how many of the newest requests were read to find the matches, "
-        "of total. A request older than these is not searched. Empty without tmdb_id"
+        description="With tmdb_id: how many requests were read to find the matches, from offset "
+        "on, of total. A request outside them is not searched. Empty without tmdb_id"
     )
     titles_unavailable: list[str] = Field(
         description="Sonarr and Radarr instances whose library could not be read for titles"
     )
+    offset: int = Field(default=0, exclude_if=lambda value: value == 0)
+    next_offset: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="The offset that reads on: the position after the last request read for this "
+        "page, which with tmdb_id is not the number of matches. Absent on the last page",
+    )
+
+    places: list[int] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="With tmdb_id: each match's place in Seerr's list, counting from 0, so that "
+        "offset can read on from just after any of them",
+    )
+
+    def first(self, count: int) -> Self:
+        shorter = super().first(count)
+        if self.places is not None:
+            shorter = shorter.model_copy(update={"places": self.places[:count]})
+        # Reading on starts after the last request kept, not after the last one read.
+        if self.next_offset is not None and 0 < count <= len(self.requests):
+            known = self.places is not None and count <= len(self.places)
+            after = self.places[count - 1] + 1 if self.places is not None and known else None
+            if after is None:
+                after = self.offset + count
+            shorter = shorter.model_copy(update={"next_offset": after})
+        return shorter
+
+    def unsure_words(self) -> str:
+        return (
+            "the next page may hold no match"
+            if self.searched is not None
+            else super().unsure_words()
+        )
+
+    def own_notes(self) -> list[str]:
+        return [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
+
+    def _searched(self) -> str:
+        """Which requests a search read: the newest, or those from the offset on."""
+        if self.offset:
+            what = f"requests {self.offset + 1} to {self.offset + (self.searched or 0)}"
+            older = "others"
+        else:
+            what = f"the newest {self.searched} requests"
+            older = "older ones"
+        last = self.offset + (self.searched or 0)
+        if self.total is None:
+            return f" (searched {what}; how many exist is not known, {older} may not be searched)"
+        if self.total > last:
+            read = what if self.offset else f"the newest {self.searched}"
+            of = f"{self.total}" if self.offset else f"{self.total} requests"
+            return f" (searched {read} of {of}, {older} not searched)"
+        cut = ", and more matches than the limit shows" if self.truncated else ""
+        if self.offset:
+            return f" (searched {what}, the end{cut})"
+        return f" (searched all {self.searched} requests{cut})"
 
     def text(self) -> str:
         shown = "?" if self.total is None else self.total
-        lines = [f"{KIND} {self.instance}: {self.returned} of {shown} requests"]
+        lines = [
+            f"{KIND} {self.instance}: {self.returned} of {shown} requests"
+            f"{'' if self.searched is not None else shown_range(self.returned, self.offset)}"
+        ]
         if self.searched is not None:
-            if self.total is None:
-                lines[0] += (
-                    f" (searched the newest {self.searched} requests; how many exist is not "
-                    "known, older ones may not be searched)"
-                )
-            elif self.total > self.searched:
-                lines[0] += (
-                    f" (searched the newest {self.searched} of {self.total} requests, "
-                    "older ones not searched)"
-                )
-            else:
-                cut = ", and more matches than the limit shows" if self.truncated else ""
-                lines[0] += f" (searched all {self.searched} requests{cut})"
+            lines[0] += self._searched()
         for r in self.requests:
             name = r.title or f"tmdb {r.tmdb_id} tvdb {r.tvdb_id}"
             lines.append(f"{r.created or '?'}: {r.type} {name} ({r.status}), by {r.requester}")
+        lines.extend(self.own_notes())
         return "\n".join(lines)
 
 
 async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     instance = choose_instance(context, KIND, arguments.instance)
     searching = arguments.tmdb_id is not None
-    query: dict[str, str | int] = {"take": SEARCH_TAKE if searching else arguments.limit}
+    query: dict[str, str | int] = {
+        "take": SEARCH_TAKE if searching else arguments.limit,
+        "skip": arguments.offset,
+    }
     if arguments.filter is not None:
         query["filter"] = arguments.filter.value
     if arguments.media_type is not None:
@@ -271,48 +340,71 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     results = as_list(data.get("results"), KIND, instance)
     page = as_dict(data.get("pageInfo"), KIND, instance)
     read_results = [as_dict(r, KIND, instance) for r in results]
-    if arguments.tmdb_id is not None:
-        matches = [r for r in read_results if _tmdb_of(r) == arguments.tmdb_id]
-    else:
-        matches = read_results
-    shown_results = matches[: arguments.limit]
+    # Each request that can be shown, with its place among the requests Seerr lists.
+    candidates = [
+        (arguments.offset + at, r)
+        for at, r in enumerate(read_results)
+        if arguments.tmdb_id is None or _tmdb_of(r) == arguments.tmdb_id
+    ]
+    shown_results = candidates[: arguments.limit]
     declare(
         ValueKind.DISPLAY_NAME,
         (
             r["requestedBy"].get("displayName")
-            for r in shown_results
+            for _, r in shown_results
             if isinstance(r.get("requestedBy"), dict)
         ),
     )
-    found = [_request(r) for r in shown_results]
+    found = [_request(r) for _, r in shown_results]
     found, unavailable = await _titles(context, found)
     reported = whole(page.get("results"))
+    read_to = arguments.offset + len(read_results)
     if not searching:
-        listed = max(reported if reported is not None else 0, len(found))
-        return Requests(
+        shown_to = arguments.offset + len(found)
+        # Seerr's own count is kept, however far past the end the offset is.
+        listed = reported if reported is not None else shown_to
+        more = listed > shown_to
+        output = Requests(
             instance=instance,
             total=listed,
             returned=len(found),
-            truncated=listed > len(found),
+            truncated=more,
             requests=found,
             searched=None,
             titles_unavailable=unavailable,
+            offset=arguments.offset,
+            next_offset=shown_to if more else None,
         )
-    # Searching, only Seerr's own count says whether every request was read, and only a whole
-    # number at least as large as the number read can be trusted: a missing or smaller one leaves
-    # the total unknown and the search incomplete (not "not found"). The matches that were read are
-    # all returned up to the limit.
-    total = reported if reported is not None and reported >= len(read_results) else None
-    unread = total is None or total > len(read_results)
-    return Requests(
-        instance=instance,
-        total=total,
-        returned=len(found),
-        truncated=unread or len(found) < len(matches),
-        requests=found,
-        searched=len(read_results),
-        titles_unavailable=unavailable,
-    )
+    else:
+        # Searching, only Seerr's own count says whether every request was read, and only a whole
+        # number at least as large as the number read can be trusted: a missing or smaller one
+        # leaves the total unknown and the search incomplete (not "not found"). The matches that
+        # were read are all returned up to the limit; reading on starts after the last one shown,
+        # or after the last one read when every match read is shown.
+        # Past the end nothing is read, and Seerr's count stands as it is.
+        past_end = not read_results
+        total = reported if reported is not None and (reported >= read_to or past_end) else None
+        unread = not past_end and (total is None or total > read_to)
+        cut = len(found) < len(candidates)
+        output = Requests(
+            instance=instance,
+            total=total,
+            returned=len(found),
+            truncated=unread or cut,
+            requests=found,
+            searched=len(read_results),
+            titles_unavailable=unavailable,
+            offset=arguments.offset,
+            next_offset=(shown_results[-1][0] + 1) if cut else (read_to if unread else None),
+            places=[at for at, _ in shown_results],
+        )
+    return output
+
+
+def _is_local(user: object) -> bool:
+    """Whether the requester is a local Seerr account (``UserType`` 2), which has no media server
+    account to make a person's code from."""
+    return isinstance(user, dict) and whole(user.get("userType")) == _LOCAL
 
 
 def _tmdb_of(item: dict[str, Any]) -> int | None:
@@ -360,12 +452,14 @@ def _request(item: dict[str, Any]) -> Request:
         person=_person(requester),
         created=when(item.get("createdAt")),
         updated=when(item.get("updatedAt")),
+        local_account=_is_local(requester),
     )
 
 
 # What kind of media server a Seerr user's account is on, by Seerr's ``UserType``
 # (``constants/user.ts``, v3.5.2): 1 Plex, 3 Jellyfin, 4 Emby. A local user (2) has none.
 _ACCOUNT_KIND: Final = {1: "plex", 3: "jellyfin", 4: "emby"}
+_LOCAL: Final = 2
 
 
 def _person(user: object) -> str | None:
@@ -462,9 +556,9 @@ TOOLS: Final = (
         "of the media (rating_key for plex_item, jellyfin_media_id for jellyfin_item or "
         "emby_item, null until Seerr has found it there), seasons and requester's display name. "
         "A title is given only where Sonarr's or Radarr's stored library holds that id; nothing "
-        f"is looked up at TMDB. With tmdb_id, the newest {SEARCH_TAKE} requests are searched "
-        "for it (Seerr has no filter for it): an older request is not found. "
-        + person_code.SENTENCE,
+        f"is looked up at TMDB. With tmdb_id, {SEARCH_TAKE} requests from offset (the newest, with "
+        "none) are searched for it (Seerr has no filter for it): read on with next_offset to "
+        "search older ones. " + person_code.SENTENCE,
         service=KIND,
         input_model=RequestsInput,
         output_model=Requests,

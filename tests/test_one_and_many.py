@@ -55,7 +55,17 @@ def _openaudible(number: int) -> str:
         converting=0,
     )
     out = openaudible.OpenAudibleStatus.model_construct(
-        instance="oa", status=status, library_error=None, events=[], warnings=number, severe=0
+        instance="oa",
+        status=status,
+        library_error=None,
+        events=[],
+        warnings=number,
+        severe=0,
+        log_cut=False,
+        events_read=0,
+        returned=0,
+        truncated=False,
+        offset=0,
     )
     return out.text()
 
