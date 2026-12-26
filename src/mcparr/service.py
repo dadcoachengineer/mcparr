@@ -42,7 +42,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
-from mcparr import __version__, download_code, left_out, person_code, reasons, snapshots
+from mcparr import __version__, download_code, left_out, person_code, reasons, seen_names, snapshots
 from mcparr.db import ActivityEntry, Database, DatabaseError
 from mcparr.forwarded import address_text, client_address
 from mcparr.health import Health, Severity
@@ -393,6 +393,7 @@ def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, f
             name: frozenset(kind.probe_requests)
             | frozenset(kind.warning_requests)
             | frozenset(kind.place_requests)
+            | frozenset(kind.roster_requests)
             for name, kind in kinds.items()
         }
     if spec.service == "stack":
@@ -1176,6 +1177,7 @@ class McpService:
             on_subscriptions_listen=ListenHandler(self.bus),
         )
         self._update_health()
+        self._keep_names()
 
     def initialization_options(self) -> InitializationOptions:
         return self.server.create_initialization_options()
@@ -1527,6 +1529,7 @@ class McpService:
         A value a Test used stays held, unless the reload turned holding off or an instance now
         has the value (#281)."""
         self.runtime = runtime
+        self._keep_names()
         self.unsaved.prune(
             held=_current_values(runtime),
             days=runtime.config.server.changed_credentials_held_days,
@@ -1534,6 +1537,15 @@ class McpService:
         )
         self._update_health()
         self._hold_for_log()
+
+    def _keep_names(self) -> None:
+        """Which Dockers' container names are held in memory: none while snapshots are off."""
+        config = self.runtime.config
+        seen_names.keep(
+            i.name
+            for i in config.instances
+            if config.server.keep_snapshots and i.kind == "docker" and i.enabled
+        )
 
     async def notify_tools_changed(self) -> None:
         await self.bus.publish(ToolsListChanged())

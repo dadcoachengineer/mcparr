@@ -119,6 +119,8 @@ async def test_past_the_limit_no_shorter_window_is_advised() -> None:
     names = [f"app{n:03d}" for n in range(tl.MAX_INSPECTED + 50)]
     output, _ = await run(world=world(*names, restarts=0, up="Up 3 hours"))
     note = output.own_notes()[0]
+    assert "at most 100 containers for each Docker" in note
+    assert "reads any one whose name docker_containers shows" in note
     assert "so 50 containers were not asked for: docker_container reads any one" in note
     assert "since" not in note
     assert "asking again may" not in note
@@ -182,7 +184,9 @@ async def test_with_no_usable_id_a_masked_container_is_not_asked_for(bad: str) -
     assert group.see == "docker_containers with instance=host"
     for value in (HELD, "zzqxbad", "abc123abc123", "AAAAAAAAAAAA"):
         assert value not in said
-    assert "Asking again changes nothing for 1 container" in output.own_notes()[0]
+    note = output.own_notes()[0]
+    assert "1 container has neither an ID nor a shown name" in note
+    assert "switched off" not in note
 
 
 @pytest.mark.parametrize(
@@ -206,7 +210,10 @@ async def test_with_no_id_and_no_name_one_event_does_not_drop_the_others_creatio
     listing[0].update(State="exited", Status="Exited (1) 3 hours ago")
     with holding(held()):
         output, _ = await run_as_listed(made)
-    assert by(output)[("docker", "host", "container_created")].count == 2
+    group = by(output)[("docker", "host", "container_created")]
+    assert group.count == 1
+    trouble = [g for g in output.groups if g.kind == "docker" and g.tier == "trouble"]
+    assert [g.count for g in trouble] == [1]
 
 
 async def test_with_docker_container_off_no_pointer_names_it() -> None:
@@ -229,4 +236,9 @@ async def test_the_log_is_pointed_to_only_where_docker_logs_is_on(on: bool) -> N
 async def test_nothing_is_said_of_removals_where_docker_could_not_be_read() -> None:
     output, _ = await run(world=others(host=(DOCKER, {})))
     assert output.sources["host"].state == "not_read"
-    assert tl.REMOVED_NOTE not in output.text()
+    assert tl.REMOVED_UNSEEN not in output.text()
+
+
+def test_one_container_past_the_limit_is_said_in_the_singular() -> None:
+    assert "so 1 container was not asked for" in tl._blind_note(1, 0, 1, 0)
+    assert "2 containers have neither an ID nor a shown name" in tl._blind_note(2, 0, 0, 2)

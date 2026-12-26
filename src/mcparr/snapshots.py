@@ -1,11 +1,11 @@
 """Small snapshots of the apps, so ``stack_timeline`` can say what changed (#537).
 
-A look at an app is taken only by a call of ``stack_health``, which makes the requests it needs
-anyway, and at most once in six hours for each instance. It holds a time, whether the app answered,
-its version (as it is if it has the form of a version, else a keyed code), how many warnings and
-errors it reported, and one keyed code for each warning. Never a title, a name, a path or a
-message of an app, and no free space or other number of the app's: no request that a call does
-not make anyway gives one.
+A look at an app is taken by a call of ``stack_health`` or ``stack_timeline``, at most once in six
+hours for each instance. It holds a time, whether the app answered, its version (as it is if it has
+the form of a version, else a keyed code), how many warnings and errors it reported, and one keyed
+code for each warning; for the arrs' root folders a keyed code of each path with its free bytes,
+and for Docker two keyed codes for each container, of its name and its id (#623). Never a title, a
+name, a path, an id or a message of an app.
 
 A code is an HMAC-SHA256 under a key derived from the installation's secret with a label of its own,
 as :mod:`mcparr.person_code` makes a person's code. Nobody who reads the database file can test a
@@ -33,13 +33,18 @@ import anyio
 
 from mcparr import download_code
 from mcparr.db import SNAPSHOT_GAP_SECONDS, Database, DatabaseError, SnapshotRow
-from mcparr.kinds.base import Place
+from mcparr.kinds.base import MAX_ROSTER, Listed, Place
 
 _log = logging.getLogger("mcparr.snapshots")
 
 # A label no other code has: it starts with a NUL byte.
 _LABEL: Final = b"\x00mcparr snapshot code v1"
+# Containers have codes of their own: no warning's or path's code can be one of them.
+_CONTAINER_LABEL: Final = b"\x00mcparr snapshot container code v1"
 _KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar("snapshot_key", default=None)
+_CONTAINER_KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar(
+    "snapshot_container_key", default=None
+)
 MAX_CODES: Final = 50
 # Digits and dots with at most a short suffix: 4.0.8.1234, 2.3.1-beta1, 1.40.0+build5.
 _PLAIN: Final = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,4}(?:[-+][0-9A-Za-z.]{1,12})?")
@@ -62,9 +67,11 @@ OLD_WINDOWS: Final = 2
 def deriving(secret: bytes) -> Iterator[None]:
     """Within this block :func:`code` derives codes from ``secret``."""
     token = _KEY.set(download_code.derive_key(secret, _LABEL))
+    containers = _CONTAINER_KEY.set(download_code.derive_key(secret, _CONTAINER_LABEL))
     try:
         yield
     finally:
+        _CONTAINER_KEY.reset(containers)
         _KEY.reset(token)
 
 
@@ -73,7 +80,12 @@ def code(text: str) -> str:
     key = _KEY.get()
     if key is None:
         raise RuntimeError("a snapshot code is derived inside a tool call")
-    return "sc-" + download_code.letters(key, text.encode("utf-8"))
+    return "sc-" + download_code.letters(key, _bytes(text))
+
+
+def _bytes(text: str) -> bytes:
+    # A lone surrogate, which an app's JSON can hold, must not take the answer down.
+    return text.encode("utf-8", "surrogatepass")
 
 
 def has_key() -> bool:
@@ -116,6 +128,35 @@ class Look:
     places: Sequence[Place] = ()
     # Not given: the app did not answer in the time this call had. Kept as a mark, not as a look.
     cut: bool = False
+    # The whole list of its containers, or None where it was not read whole (#623).
+    containers: Sequence[Listed] | None = None
+
+
+def container_codes(instance: str, listed: Sequence[Listed] | None) -> tuple[str, ...] | None:
+    """A ``name.id`` pair of keyed codes for each container; None for no list, or one longer than
+    is kept."""
+    if listed is None or len(listed) > MAX_ROSTER:
+        return None
+    pairs = {f"{name_code(instance, c.name)}.{ident_code(instance, c.ident)}" for c in listed}
+    return tuple(sorted(pairs))
+
+
+def _container_code(what: str, instance: str, text: str) -> str:
+    key = _CONTAINER_KEY.get()
+    if key is None:
+        raise RuntimeError("a snapshot code is derived inside a tool call")
+    return download_code.letters(key, _bytes("\0".join((what, instance, text))))
+
+
+def name_code(instance: str, name: str) -> str:
+    """The code that stands for a container's name in :func:`container_codes`: the same name on
+    another Docker has another code."""
+    return _container_code("name", instance, name)
+
+
+def ident_code(instance: str, ident: str) -> str:
+    """As :func:`name_code`, for its id."""
+    return _container_code("id", instance, ident)
 
 
 def row(look: Look, now: float) -> SnapshotRow:
@@ -133,6 +174,7 @@ def row(look: Look, now: float) -> SnapshotRow:
         address=code(look.address or ""),
         space=tuple(f"{code(place.path)}:{place.free}" for place in look.places[:MAX_PLACES]),
         cut=look.cut,
+        containers=container_codes(look.instance, look.containers),
     )
 
 
@@ -270,6 +312,21 @@ class Comparison:
     down_at_both: list[tuple[str, str]] = field(default_factory=list)
 
 
+def _not_comparable(
+    earlier: SnapshotRow | None, latest: SnapshotRow | None, since: float, window: float
+) -> Skipped | None:
+    """Why these two looks can't be compared, or None where they can."""
+    if earlier is None:
+        return "no_earlier_look"
+    if since - earlier.taken > OLD_WINDOWS * window:
+        return "earlier_too_old"
+    if latest is None or latest.taken <= earlier.taken:
+        return "no_later_look"
+    if latest.address != earlier.address:
+        return "address_changed"
+    return None
+
+
 def compare(
     looks: dict[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]],
     *,
@@ -295,15 +352,7 @@ def compare(
     window = max(now - since, 1.0)
     for key in sorted(looks):
         earlier, latest = looks[key]
-        why: Skipped | None = None
-        if earlier is None:
-            why = "no_earlier_look"
-        elif since - earlier.taken > OLD_WINDOWS * window:
-            why = "earlier_too_old"
-        elif latest is None or latest.taken <= earlier.taken:
-            why = "no_later_look"
-        elif latest.address != earlier.address:
-            why = "address_changed"
+        why = _not_comparable(earlier, latest, since, window)
         if why is not None or earlier is None or latest is None:
             skipped.setdefault(why or "no_earlier_look", []).append(key)
             continue
@@ -332,6 +381,47 @@ def compare(
         warnings_compared=lists,
         down_at_both=down,
     )
+
+
+type Unlisted = Literal["no_list", "none_in_common"]
+
+
+@dataclass(frozen=True)
+class Removals:
+    """The containers of the earlier look that the later one no longer has: ``gone`` is their name
+    and id codes. ``why`` says instead why nothing can be said."""
+
+    instance: tuple[str, str]
+    why: Skipped | Unlisted | None
+    gone: tuple[tuple[str, str], ...] = ()
+    earlier: float = 0.0
+    later: float = 0.0
+
+
+def removals(
+    key: tuple[str, str],
+    earlier: SnapshotRow | None,
+    latest: SnapshotRow | None,
+    *,
+    since: float,
+    now: float,
+) -> Removals:
+    """What was removed between two looks. A container is removed only if neither its name nor its
+    id is in the later list: one made anew keeps its name, a renamed one its id. Both lists must
+    be whole, and at least one container must be in both, else it may be another Docker."""
+    skipped = _not_comparable(earlier, latest, since, max(now - since, 1.0))
+    if skipped is not None or earlier is None or latest is None:
+        return Removals(key, skipped or "no_earlier_look")
+    if earlier.containers is None or latest.containers is None:
+        return Removals(key, "no_list")
+    before = [pair.partition(".")[::2] for pair in earlier.containers]
+    after = [pair.partition(".")[::2] for pair in latest.containers]
+    names = {name for name, _ in after}
+    ids = {ident for _, ident in after}
+    if before and not ids & {ident for _, ident in before}:
+        return Removals(key, "none_in_common")
+    gone = {(name, ident) for name, ident in before if name not in names and ident not in ids}
+    return Removals(key, None, tuple(sorted(gone)), earlier.taken, latest.taken)
 
 
 def _places(row: SnapshotRow) -> dict[str, int]:

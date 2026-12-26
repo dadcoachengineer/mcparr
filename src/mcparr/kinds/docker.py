@@ -48,14 +48,24 @@ from typing import Annotated, Any, Final, Literal, Self, overload
 import anyio
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
+from mcparr import seen_names
 from mcparr.config import KindSchema
-from mcparr.kinds.base import Choice, ChoiceList, Probe, ServiceKind, ToolNeed, clean_version
+from mcparr.kinds.base import (
+    Choice,
+    ChoiceList,
+    Listed,
+    Probe,
+    ServiceKind,
+    ToolNeed,
+    clean_version,
+)
 from mcparr.kinds.common import (
     MESSAGE_LENGTH,
     InstanceInput,
     Paged,
     as_app_dict,
     as_dict,
+    as_list,
     check_cancelled,
     choose_instance,
     flag,
@@ -329,6 +339,15 @@ class Containers(Paged):
 
     counts: dict[str, int] = Field(description="Every container, by state")
     containers: list[Container] = Field(description="By name")
+    # Never in an answer (see ``listed``).
+    _listed: tuple[tuple[str | None, str | None], ...] = PrivateAttr(default=())
+    _whole: bool = PrivateAttr(default=False)
+
+    @property
+    def listed(self) -> tuple[tuple[tuple[str | None, str | None], ...], bool]:
+        """Each row's own name and id, unmasked, for MCParr's own comparing, and whether that is
+        every row of Docker's list with both."""
+        return self._listed, self._whole
 
     def text(self) -> str:
         tally = ", ".join(f"{n} {s}" for s, n in sorted(self.counts.items()))
@@ -501,13 +520,57 @@ def _full_id(value: object) -> str:
 _ROW_KEYS: Final = ("Id", "Names", "Image", "State")
 
 
+# While Compose makes a container anew, one of the two is named <12 hex digits of the old id>_name
+# (``recreateContainer``, docker/compose ``pkg/compose/convergence.go``): the same container's name.
+_BEING_REPLACED: Final = re.compile(r"[0-9a-f]{12}_(?=.)")
+
+
+def _own_name(item: Mapping[str, Any]) -> str | None:
+    """A row's name as it is held in memory and coded in a snapshot, unmasked."""
+    reported = _primary(_items(item.get("Names")))
+    if not isinstance(reported, str):
+        return None
+    return _BEING_REPLACED.sub("", reported.removeprefix("/"), count=1) or None
+
+
+def _raw_ident(item: Mapping[str, Any]) -> str | None:
+    """A row's id as Docker gave it, which a snapshot codes."""
+    ident = item.get("Id")
+    return ident if isinstance(ident, str) and ident else None
+
+
+def shown_name(name: str) -> str | None:
+    """A name held in memory, as ``docker_containers`` would show it now."""
+    return _name(name)
+
+
+async def roster(client: ServiceClient) -> list[Listed] | None:
+    """Every container, for a snapshot; None unless each row of the whole list was read."""
+    answer = await get_json(client, "containers")
+    if not isinstance(answer, list):
+        return None
+    found: list[Listed] = []
+    for item in answer:
+        if not isinstance(item, dict):
+            return None
+        name, ident = _own_name(item), item.get("Id")
+        if name is None or not isinstance(ident, str) or not ident:
+            return None
+        found.append(Listed(name, ident))
+    seen_names.remember(client.instance, (c.name for c in found))
+    return found
+
+
 async def containers(context: ToolContext, arguments: ContainersInput) -> Containers:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        listed = read_rows(await get_json(client, "containers"), KIND, instance, *_ROW_KEYS)
+        answer = await get_json(client, "containers")
+        listed = read_rows(answer, KIND, instance, *_ROW_KEYS)
     finally:
         await client.aclose()
+    rows = tuple((_own_name(item), _raw_ident(item)) for item in listed)
+    seen_names.remember(instance, (name for name, _ in rows if name))
     every = [_summary(item) for item in listed]
     counts: dict[str, int] = {}
     for c in every:
@@ -517,7 +580,7 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
     # Docker keeps names unique, so the rest only orders containers that have none.
     wanted.sort(key=lambda c: (c.name or "", c.image or c.image_digest or "", c.created or ""))
     shown = wanted[arguments.offset : arguments.offset + arguments.limit]
-    return Containers(
+    result = Containers(
         instance=instance,
         total=len(wanted),
         returned=len(shown),
@@ -525,6 +588,11 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
         counts=counts,
         containers=shown,
     )
+    result._listed = rows
+    result._whole = len(listed) == len(as_list(answer, KIND, instance)) and all(
+        name and ident for name, ident in rows
+    )
+    return result
 
 
 class ContainerInput(InstanceInput):
@@ -1549,6 +1617,9 @@ DOCKER: Final = ServiceKind(
     schema=SCHEMA,
     request_list=REQUESTS,
     probe=probe,
+    roster=roster,
+    roster_requests=("containers",),
+    roster_tool="docker_containers",
     probe_requests=("version",),
     tools=TOOLS,
     needs=(ToolNeed("docker_logs", "log_containers", _has_log_containers),),

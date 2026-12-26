@@ -542,14 +542,17 @@ for your password again. Every other change applies when you save it.
   `MCPARR_BIND`) are shown read-only, since the environment wins.
 
 - **Snapshots of the apps** (`server.keep_snapshots`, on by default) lets `stack_timeline` answer
-  "what has changed since yesterday?" for versions, warnings and whether an app answered. See below.
+  "what has changed since yesterday?" for versions, warnings, whether an app answered and which
+  containers are gone. See below.
   Turning it off and saving deletes every snapshot at once. The page says so before you save.
 
 **Snapshots of the apps (#537).** A call of `stack_health` or `stack_timeline` keeps one small
 snapshot of each app it probes, at most once in 6 hours for each, in `mcparr.db`, table
 `app_snapshot`. It is made from the probe and the app's own warnings list, which `stack_health`
 sends anyway, and for Sonarr, Radarr and Lidarr from one more request, the root folders
-(`GET .../rootfolder`, which their storage tools read too). Those are sent only when a snapshot is
+(`GET .../rootfolder`, which their storage tools read too), and for Docker from one more, the list
+of containers (`GET /containers/json?all=true`, which `docker_containers` sends too; not sent where
+that tool is switched off). Those are sent only when a snapshot is
 due: an app with a snapshot younger than 6 hours is asked for nothing. `stack_timeline` takes a
 snapshot of an app whose last one is 6 hours old or more (or none), beside its other reads and in
 a time limit of its own (4 seconds; an app that does not answer in it is noted as not given, asked for again after an hour and never reported as a change of the app; the database gets one second in all for reading and keeping looks, then the answer goes without), so a slow app costs the answer nothing; it compares with what
@@ -583,6 +586,26 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   An app whose storage tool is switched off shows no free space figure anywhere in the answer:
   neither here nor in the line about a fall, and a shared disk names only the apps whose tool is
   on;
+- for Docker, for each container (up to 500), two keyed codes: one of its name and one of its id,
+  never the name, the id, the image or anything else of it. A longer list, one that did not come
+  whole (a failed or slow request, a row without a name or an id, Docker not answering its probe)
+  is not kept at all, since a part of a list would read as removals. `stack_timeline` compares two
+  such lists and says which containers were removed "between" the two snapshots' times. A container
+  made anew under its name (also while Compose is replacing it) is not removed, and a renamed one
+  keeps its id; one renamed and also made anew between the two can't be told from a removed one,
+  and the answer says so. A container that takes the name of a removed one hides that removal.
+  Nothing is said where no container of the earlier list is in the later
+  one (it may be another Docker behind the address, or all were made anew), where the address or
+  the secret changed, or where `docker_containers` is switched off. A container made and removed
+  between two snapshots is not seen, nor is one removed since the latest. A proxy that starts to
+  hide some containers from the list makes them read as removed. Names are **held in memory only**:
+  a removed container is named if this MCParr process has listed it since it started (at most 1,000
+  names for each Docker), masked as the settings are when the answer is made; otherwise only the
+  number is given, as after a restart. They are dropped when the Docker is removed or switched off
+  in the settings, or snapshots are. A container that the call itself lists is not said to be
+  removed; where the call could not read the whole list, the answer says that one named as removed
+  may be there again. A list that hangs can add up to 3 seconds to `stack_health`, as the other
+  lists read for a snapshot can;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;
@@ -591,11 +614,17 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
 A keyed code is an HMAC-SHA256 under a key derived from the installation's secret (the way person
 and download codes are made, with a label of its own). Reading the database file does not let anyone
 test a guessed warning against it without the secret. If the secret is replaced, old codes no longer
-match, and so does the address code: the older looks are deleted when the first look under the new secret is kept, and an app is not compared again until it has two looks under it. No title, name, path or message of an app, and no free disk
+match, and so does the address code: the older looks are deleted when the first look under the new secret is kept, and an app is not compared again until it has two looks under it. No title, name, path, id or message of an app (of a
+container's name and id only the keyed codes), and no free disk
 space (but the root folders') or other number of an app, is kept, and a test reads the database
 file to check. At most one snapshot per app in 6 hours for 30 days is 120 rows each. Measured with
 25 apps, each with two warnings and two root folders (the most it keeps), 3,000 rows added about
-490 KB to the database file.
+490 KB to the database file. A Docker's containers add to that: measured over the same 120 snapshots,
+30 containers added 74 KB and 500, the most kept, 1.2 MB (about 10 KB a snapshot).
+
+A snapshot taken by an older MCParr has no list of containers, so removals are first told between
+two snapshots taken after the upgrade. Going back to 0.6.2 needs nothing done: it does not read the
+list, and deletes it with its snapshot.
 
 Snapshots are kept 30 days. An instance that is removed or renamed loses its snapshots at the next
 hourly prune, and turning the setting off in Settings deletes all of them when you save, their

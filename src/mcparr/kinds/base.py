@@ -106,6 +106,24 @@ class Place:
     free: int
 
 
+# The most containers a snapshot keeps: a longer list is not kept at all, since a part of one
+# would read as removals.
+MAX_ROSTER: Final = 500
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One container of an app's whole list: its name and the id it was made with. A snapshot keeps
+    a keyed code of each, never either of them (#623)."""
+
+    name: str
+    ident: str
+
+
+# Reads the whole list of the app's containers, or None where it can't be sure that it is whole.
+type RosterFunction = Callable[[ServiceClient], Awaitable[Sequence[Listed] | None]]
+
+
 # Reads the places of the app (its root folders), with the requests in ``place_requests``.
 type PlacesFunction = Callable[[ServiceClient], Awaitable[Sequence[Place]]]
 type HeaderFunction = Callable[[Mapping[str, str]], Mapping[str, str]]
@@ -163,6 +181,11 @@ class ServiceKind:
     # it (#537), and the rules it sends, on the request list and sent by no other call.
     places: PlacesFunction | None = None
     place_requests: tuple[str, ...] = ()
+    # For an app that lists containers: how a snapshot reads the whole list (#623), the rules it
+    # sends, and the tool that lists them, which switched off stops the read.
+    roster: RosterFunction | None = None
+    roster_requests: tuple[str, ...] = ()
+    roster_tool: str | None = None
     # The options a tool of the kind cannot work without (#479): ``stack_health`` says which
     # are missing, beside a state that stays what it was.
     needs: tuple[ToolNeed, ...] = ()
@@ -198,6 +221,12 @@ class ServiceKind:
             raise ValueError(f"{self.schema.name}: places and their requests come together")
         if not set(self.place_requests) <= self.rule_names:
             raise ValueError(f"{self.schema.name}: place requests are not on the request list")
+        if (self.roster is None) != (not self.roster_requests) or (self.roster is None) != (
+            self.roster_tool is None
+        ):
+            raise ValueError(f"{self.schema.name}: a roster, its requests and its tool go together")
+        if not set(self.roster_requests) <= self.rule_names:
+            raise ValueError(f"{self.schema.name}: roster requests are not on the request list")
         for option, listing in self.choices.items():
             if option not in self.schema.options.model_fields:
                 raise ValueError(f"{self.schema.name}: {option} is not one of its options")

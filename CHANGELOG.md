@@ -45,9 +45,11 @@ heading to the next, as the notes of that version's GitHub Release.
 - `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
   keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
   the note about unread containers says that asking again may help only where it can; past the 100
-  containers whose details a call reads, it points to `docker_container` (#618).
-- `stack_timeline` now says that it can't see a removed container: Docker lists only those that
-  exist (#623).
+  containers whose details a call reads for each Docker, it points to `docker_container` (#618).
+- `stack_timeline` says which containers were removed between two snapshots of a Docker. A snapshot
+  keeps two keyed codes for each container and no name; names are held in memory only, so after a
+  restart only the number is given. It takes one more container list when a snapshot is due, and
+  nothing is said until two snapshots have been taken since the upgrade (#623).
 - `stack_timeline` says how much space was free where Sonarr, Radarr and Lidarr keep their media at
   the latest snapshot, with the time of that snapshot, and no request of its own (#627).
 
