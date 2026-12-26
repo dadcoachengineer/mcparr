@@ -83,11 +83,16 @@ MAX_DAYS: Final = 14
 DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 100
 
-NOT_COMPARED: Final = (
+_COMPARED: Final = (
     "Versions, warnings and whether an app answered are compared with the snapshots a call of "
-    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, and free space for "
-    "Sonarr, Radarr and Lidarr. Not compared: anything else an app reports."
+    "stack_health or stack_timeline keeps, at most one in 6 hours for each app"
 )
+# The apps whose look keeps the free space of their root folders, by kind.
+_SPACE_KINDS: Final[Mapping[str, str]] = {
+    "sonarr": "Sonarr",
+    "radarr": "Radarr",
+    "lidarr": "Lidarr",
+}
 NOT_COMPARED_OFF: Final = (
     "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
     "switched off in the settings (server.keep_snapshots), and so is anything else an app reports."
@@ -389,6 +394,9 @@ class SpaceDrop(ToolItem):
     earlier: str
     later: str
     see: str
+    probably_one_disk: bool = Field(
+        description="True where more than one root folder fell alike, of one app or several"
+    )
 
 
 class DiskFree(ToolItem):
@@ -785,8 +793,34 @@ def _size(number: int) -> str:
     return f"{value:.1f} TB"
 
 
+def _and(words: Sequence[str]) -> str:
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
+def _not_compared(space: Collection[tuple[str, str]], off: Collection[tuple[str, str]]) -> str:
+    """What a comparison of looks covered: the free space of the kinds in ``space``, the
+    instances it was compared for, and of none whose storage tool is off (``off``)."""
+    compared, clauses, said = {kind for kind, _ in space}, [], []
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in compared]:
+        clauses.append(f"free space for {_and(names)}")
+    switched = {kind for kind, _ in off}
+    if names := [title for kind, title in _SPACE_KINDS.items() if kind in switched]:
+        tools = [f"{kind}_storage" for kind in _SPACE_KINDS if kind in switched]
+        said.append(
+            f" Free space is not compared for {_and(names)}: {_and(tools)} "
+            f"{'is' if len(tools) == 1 else 'are'} switched off in the settings."
+        )
+    return (
+        _COMPARED
+        + "".join(f", and {clause}" for clause in clauses)
+        + "."
+        + "".join(said)
+        + " Not compared: anything else an app reports."
+    )
+
+
 def _space_line(drop: SpaceDrop) -> str:
-    shared = "probably one disk, " if len(drop.apps) > 1 else ""
+    shared = "probably one disk, " if drop.probably_one_disk else ""
     return (
         f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
         f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
@@ -1695,6 +1729,7 @@ async def _compare(
             earlier=_iso(datetime.fromtimestamp(d.earlier, tz=UTC)),
             later=_iso(datetime.fromtimestamp(d.later, tz=UTC)),
             see=f"{d.apps[0][0]}_storage",
+            probably_one_disk=d.places > 1,
         )
         for d in result.space
     ]
@@ -1703,7 +1738,7 @@ async def _compare(
         (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
         drops[:MAX_CHANGES],
         looks,
-        NOT_COMPARED,
+        _not_compared(result.space_compared, hidden),
         await _disks(store, instances, found, hidden | failed),
     )
 

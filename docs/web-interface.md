@@ -559,8 +559,9 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   path and the free bytes there, never the path. `stack_timeline` says "free space down by 1.2 TB
   (to 3.4 TB)" where it fell by at least 50 GB and at least a tenth of what the place had. A media
   stack's ordinary downloads move tens of gigabytes, so a smaller fall is noise on a big disk, and
-  50 GB alone would call every download on a small disk a trend, so both must hold. Apps whose
-  figures agree within half a percent at both looks are on one disk and make one line. The place
+  50 GB alone would call every download on a small disk a trend, so both must hold. Root folders
+  whose figures agree within half a percent at both looks, of one app or of several, are probably
+  one disk and make one line, which says so. The place
   itself is not named: the line names the storage tool that shows it.
 
   `stack_timeline` also says how much was free at each app's latest snapshot, with the time of that
