@@ -295,3 +295,28 @@ test("the list fits a phone", async ({ page }) => {
   expect((await code(dialog, 1).boundingBox())?.width).toBeGreaterThan(120);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
+
+// A refusal names a row by its number, so it must not mark one once the rows are not those sent.
+for (const [what, change] of [
+  ["removed", (dialog: Locator) => dialog.getByRole("button", { name: "Remove row 1" }).click()],
+  ["edited", (dialog: Locator) => code(dialog, 1).fill("pn-abcdefghj")],
+] as const) {
+  test(`a refused Save that comes back after the row was ${what} marks no row`, async ({ page }) => {
+    const { fake, dialog } = await open(page, true);
+    const message = "Local accounts, row 1, Person code: not a person code";
+    fake.refuse = {
+      status: 400,
+      body: { error: message, field: "options", problems: [BAD("local_accounts.0.person", message)] },
+    };
+    let release: () => void = () => undefined;
+    fake.refuseGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await change(dialog);
+    release();
+    await expect(dialog.getByText("The form has changed since: save again.")).toBeVisible();
+    await expect(dialog.getByText(message)).toHaveCount(0);
+    await expect(list(dialog).locator('[aria-invalid="true"]')).toHaveCount(0);
+  });
+}
