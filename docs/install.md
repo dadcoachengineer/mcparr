@@ -83,8 +83,8 @@ it. So before going back, turn the snapshots on again in Settings, General, or d
 Release 0.6.3 adds the option `local_accounts` to a Seerr instance (#611). 0.6.2 and older refuse a
 `config.yaml` that has it, the whole file and not only that instance. So before going back, remove
 every row in the Instances form and save, or delete the `local_accounts` lines from the file. If
-nothing else stands under that instance's `options:`, delete that line too: every version refuses an
-`options:` with nothing under it.
+nothing else stands under that instance's `options:`, delete that line too: 0.6.2 and 0.6.3 both
+refuse an `options:` with nothing under it.
 
 How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
 a configuration that fails to reload cannot keep a revoked token alive. The server compares the
