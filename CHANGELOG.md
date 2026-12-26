@@ -19,7 +19,8 @@ library. MCParr is still read-only, with the same 32 apps and seven new tools.
   changed. The switch is in Settings, General, and turning it off deletes them.
 - **Going back to 0.6.1:** `default` works, and 0.6.1 refuses the other tokens. If you turned the
   snapshots off, turn them on again first, or take the line `keep_snapshots` out of `config.yaml`:
-  0.6.1 refuses a file that has it. [The upgrade guide](docs/install.md) has the details.
+  0.6.1 refuses a file that has it. [The upgrade guide](https://github.com/dadcoachengineer/mcparr/blob/v0.6.2/docs/install.md)
+  has the details.
 
 **New:**
 
@@ -69,11 +70,13 @@ library. MCParr is still read-only, with the same 32 apps and seven new tools.
   more, no dot, a letter, and a digit or a mark. A shorter or simpler one can still show, unless
   MCParr holds it. The price: a label and a value written the same way are hidden as well, such as
   `commit:3f2a9bc1@main`.
-- **Every list can be read to its end** ([#519](https://github.com/dadcoachengineer/mcparr/issues/519), [#586](https://github.com/dadcoachengineer/mcparr/issues/586), [#597](https://github.com/dadcoachengineer/mcparr/issues/597)).
+- **The lists that 0.6.1 cut short can be read on**
+  ([#519](https://github.com/dadcoachengineer/mcparr/issues/519), [#586](https://github.com/dadcoachengineer/mcparr/issues/586), [#597](https://github.com/dadcoachengineer/mcparr/issues/597)).
   The notes of 0.6.1 said that 21 lists could still be cut without a way to read on. There were
-  more: the test that counted them had overlooked seven tools. None is left. `offset` goes up to
-  1,000,000. Two smaller limits stay: Docker's last 2,000 lines, and the 20,000 messages that
-  qBittorrent keeps.
+  more: the test that counted them had overlooked seven tools. `offset` goes up to 1,000,000 now.
+  Where MCParr reads only part of a list, the answer says so: the first 500 rows of a queue, 2,000
+  entries of Nginx Proxy Manager, Docker's last 2,000 lines and the 20,000 messages that
+  qBittorrent keeps. A very long list of categories is still cut, and says so too.
 - **A page past the end says so,** in every list
   ([#599](https://github.com/dadcoachengineer/mcparr/issues/599), [#614](https://github.com/dadcoachengineer/mcparr/issues/614)). Before, the answer was empty without
   a word.
