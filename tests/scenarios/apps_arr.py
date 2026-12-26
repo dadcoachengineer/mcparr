@@ -715,20 +715,24 @@ def _library_keys(world: World, request: Any) -> dict[str, Any]:
     }
 
 
+def _user(world: World, person: Any) -> dict[str, Any]:
+    local = person.key in world.local_requesters
+    return {
+        "id": 1 + world.people.index(person),
+        "displayName": person.seerr,
+        "email": person.email,
+        "plexUsername": None if local else person.plex,
+        "plexId": None if local else person.plex_id,
+        "userType": 2 if local else 1,
+    }
+
+
 def _requests(world: World) -> list[dict[str, Any]]:
     out = []
     for request in world.requests:
         title = world.title(request.title)
         person = world.person(request.person)
-        local = person.key in world.local_requesters
-        user = {
-            "id": 1 + world.people.index(person),
-            "displayName": person.seerr,
-            "email": person.email,
-            "plexUsername": None if local else person.plex,
-            "plexId": None if local else person.plex_id,
-            "userType": 2 if local else 1,
-        }
+        user = _user(world, person)
         out.append(
             {
                 "id": request.id,
@@ -776,6 +780,9 @@ def seerr(world: World, request: httpx.Request) -> httpx.Response:
             ]
         elif wanted == "available":
             rows = [r for r in rows if r["media"]["status"] == here]
+        by = request.url.params.get("requestedBy")
+        if by is not None:
+            rows = [r for r in rows if r["requestedBy"]["id"] == int(by)]
         skip = int(request.url.params.get("skip", "0"))
         take = int(request.url.params.get("take", "10"))
         return ok(
@@ -801,9 +808,15 @@ def seerr(world: World, request: httpx.Request) -> httpx.Response:
             }
         )
 
+    def users() -> httpx.Response:
+        found = [_user(world, person) for person in world.people]
+        skip = int(request.url.params.get("skip", "0"))
+        take = int(request.url.params.get("take", "10"))
+        return ok({"pageInfo": {"results": len(found)}, "results": found[skip : skip + take]})
+
     return route(
         request,
-        {"/api/v1/request": listed, "/api/v1/request/count": counts},
+        {"/api/v1/request": listed, "/api/v1/request/count": counts, "/api/v1/user": users},
     )
 
 

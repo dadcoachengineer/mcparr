@@ -1248,3 +1248,246 @@ async def test_a_name_the_operator_hides_is_matched_as_hidden_even_if_read_later
     assert _ids(hidden) == []
     assert _ids(found) == [1]
     assert "Zelda" not in dumped(found)
+
+
+@pytest.mark.parametrize(
+    ("title", "text"),
+    [("Amélie", "amelie"), ("Amelie", "AMÉLIE"), ("Æsop", "aesop")],
+)
+async def test_a_title_search_passes_over_accents_and_case(title: str, text: str) -> None:
+    served, others, _ = _world(2, titles={1: title, 2: "Other"})
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": text}, others=others)
+    assert _ids(output) == [1]
+
+
+async def test_a_text_that_folds_to_nothing_is_refused() -> None:
+    served, _others, asked = _world(1)
+    with pytest.raises(ValidationError, match="give some text of a title"):
+        await asked_of(SEERR, "seerr_requests", served, {"search": "\u0301"})
+    assert asked == []
+
+
+@pytest.mark.parametrize("text", ["untrusted", "radarr.title", "<</>>"])
+async def test_the_markup_around_a_title_is_not_searched(text: str) -> None:
+    served, others, _ = _world(1, titles={1: "Film"})
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": text}, others=others)
+    assert _ids(output) == []
+
+
+def _pages(
+    rows: list[dict[str, Any]], counts: list[object]
+) -> tuple[dict[str, object], list[tuple[int, int]]]:
+    """The request list, each read counted as the next of ``counts`` says (the last one stays;
+    None sends no count)."""
+    asked: list[tuple[int, int]] = []
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        take, skip = int(sent.url.params["take"]), int(sent.url.params["skip"])
+        counted = counts[min(len(asked), len(counts) - 1)]
+        asked.append((skip, take))
+        info = {} if counted is None else {"results": counted}
+        return httpx.Response(200, json={"pageInfo": info, "results": rows[skip : skip + take]})
+
+    return answers(**{LIST: listing}), asked
+
+
+def _films(count: int) -> list[dict[str, Any]]:
+    return [request(id=n, media=media(tmdbId=n)) for n in range(1, count + 1)]
+
+
+def _titled_films(count: int, title: str = "Film") -> dict[str, Any]:
+    return libraries(movies=[{"id": n, "title": title, "tmdbId": n} for n in range(1, count + 1)])
+
+
+@pytest.mark.parametrize(
+    ("rows", "counted", "arguments"),
+    [
+        (1200, 1200, {"search": "film", "limit": 2}),  # enough matches
+        (3, None, {"search": "zzz"}),  # a short page
+        (500, 500, {"search": "zzz"}),  # everything Seerr counts
+    ],
+)
+async def test_a_title_search_reads_no_further_than_it_needs(
+    rows: int, counted: int | None, arguments: dict[str, Any]
+) -> None:
+    served, asked = _pages(_films(rows), [counted])
+    await asked_of(SEERR, "seerr_requests", served, arguments, others=_titled_films(rows))
+    assert asked == [(0, 500)]
+
+
+async def test_a_title_search_takes_no_more_rows_of_a_read_than_it_asked_for() -> None:
+    rows = _films(501)
+    asked: list[int] = []
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        skip = int(sent.url.params["skip"])
+        asked.append(skip)
+        return httpx.Response(200, json={"pageInfo": {"results": 501}, "results": rows[skip:]})
+
+    output, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        answers(**{LIST: listing}),
+        {"search": "zzz"},
+        others=_titled_films(501),
+    )
+    assert asked == [0, 500]
+    assert output.searched == 501
+
+
+UNTITLED: Final = "of the requests read have no title"
+NO_MATCH: Final = "No match here does not mean that it was never requested."
+AS_SHOWN: Final = "text that MCParr does not show cannot match"
+
+
+async def test_the_notes_of_a_search_that_matched_nothing_say_only_what_holds() -> None:
+    served, _ = _pages(_films(2), [2])
+    complete, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "zzz"}, others=_titled_films(2)
+    )
+    assert NO_MATCH not in complete.text()
+    assert UNTITLED not in complete.text()
+    one_untitled, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "zzz"}, others=_titled_films(1)
+    )
+    assert not one_untitled.truncated
+    assert not one_untitled.titles_unavailable
+    assert f"1 {UNTITLED}" in one_untitled.text()
+    assert NO_MATCH in one_untitled.text()
+    some, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "film"}, others=_titled_films(1)
+    )
+    assert _ids(some) == [1]
+    assert NO_MATCH not in some.text()
+
+
+async def test_more_to_read_alone_keeps_no_match_from_reading_as_never() -> None:
+    served, _ = _pages(_films(2600), [2600])
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "zzz"}, others=_titled_films(2600)
+    )
+    assert output.truncated
+    assert not output.untitled
+    assert not output.titles_unavailable
+    assert NO_MATCH in output.text()
+
+
+async def test_an_unread_library_alone_keeps_no_match_from_reading_as_never() -> None:
+    served, _ = _pages(_films(2), [2])
+    others = {
+        **_titled_films(2),
+        "more": (RADARR, {"/api/v3/movie": lambda _: httpx.Response(500)}),
+    }
+    output, _ = await asked_of(SEERR, "seerr_requests", served, {"search": "zzz"}, others=others)
+    assert not output.truncated
+    assert not output.untitled
+    assert output.titles_unavailable == ["more"]
+    assert NO_MATCH in output.text()
+
+
+async def test_every_title_search_says_titles_are_compared_as_shown() -> None:
+    served, others, _ = _world(2, titles={1: "Film", 2: "Film"})
+    for arguments in ({"search": "film"}, {"search": "zzz"}):
+        output, _ = await asked_of(SEERR, "seerr_requests", served, arguments, others=others)
+        assert AS_SHOWN in output.text()
+    plain, _ = await asked_of(SEERR, "seerr_requests", served, {}, others=others)
+    assert AS_SHOWN not in plain.text()
+
+
+@pytest.mark.parametrize("arguments", [{"search": "film"}, {"tmdb_id": 3}])
+async def test_nothing_given_below_seerrs_count_is_not_the_end(
+    arguments: dict[str, Any],
+) -> None:
+    served, _ = _pages(_films(500), [1200])
+    output, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        served,
+        {**arguments, "offset": 500},
+        others=_titled_films(500),
+    )
+    assert (output.searched, output.total, output.truncated) == (0, 1200, True)
+    assert output.next_offset is None
+    said = output.past_end_note(RequestsInput(offset=500, **arguments))
+    assert said is not None
+    assert "those were not searched" in said
+
+
+@pytest.mark.parametrize(("after", "shrank"), [(1199, True), (1200, False), (1201, False)])
+async def test_requests_removed_between_reads_are_not_called_all_searched(
+    after: int, shrank: bool
+) -> None:
+    served, _ = _pages(_films(after), [1200, after])
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"search": "zzz"}, others=_titled_films(after)
+    )
+    said = output.text()
+    assert ("one may have been passed over" in said) is shrank
+    assert ("the list changed while it was read" in said) is shrank
+    assert ("searched all" in said) is not shrank
+    assert output.truncated is shrank
+
+
+async def test_the_person_note_is_only_for_an_empty_answer() -> None:
+    note = "Seerr lists only what was requested under this account"
+    served, others, _ = _world(1)
+    some, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"person": _person_of(502)}, others=others
+    )
+    none, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others
+    )
+    assert _ids(some) == [1]
+    assert note not in some.text()
+    assert _ids(none) == []
+    assert note in none.text()
+
+
+def _users(counted: int | None, size: int) -> tuple[Any, list[int]]:
+    """Seerr's users, ``size`` of them to a page whatever was asked, counted as ``counted``."""
+    pages: list[int] = []
+
+    def listed(sent: httpx.Request) -> httpx.Response:
+        skip = int(sent.url.params["skip"])
+        pages.append(skip)
+        found = [user(id=skip + n + 1, plexId=1000 + skip + n) for n in range(size)]
+        info = {} if counted is None else {"results": counted}
+        return httpx.Response(200, json={"pageInfo": info, "results": found})
+
+    return listed, pages
+
+
+@pytest.mark.parametrize(
+    ("counted", "size", "reads", "said"),
+    [
+        (900, 3, [0], "not all were read"),  # a short page while Seerr counts more
+        (100, 100, [0], "no user Seerr lists has that code"),  # every user counted was read
+        (None, 100, [0, 100, 200, 300, 400], "not all were read"),  # full pages, no count
+        (None, 3, [0], "no user Seerr lists has that code"),  # a short page, no count
+    ],
+)
+async def test_an_unknown_code_is_told_from_users_that_were_not_read(
+    counted: int | None, size: int, reads: list[int], said: str
+) -> None:
+    listed, pages = _users(counted, size)
+    served, others, _ = _world(1, users=listed)
+    with pytest.raises(ToolError, match=said):
+        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(999)}, others=others)
+    assert pages == reads
+
+
+async def test_a_hidden_name_of_any_user_read_for_a_person_is_hidden_in_the_answer() -> None:
+    offered = SEERR.values
+    hiding = MaskPolicy(
+        {"seerr": (DEFAULT_SHOWN - {ValueKind.DISPLAY_NAME}) & offered}, {"seerr": offered}
+    )
+    people = [user(id=2, displayName="Bea", plexId=502), user(id=3, displayName="Zelda", plexId=7)]
+    served, others, _ = _world(
+        1, titles={1: "Zelda's Film"}, users={"pageInfo": {"results": 2}, "results": people}
+    )
+    with shown.calling(hiding, "seerr"):
+        output, _ = await asked_of(
+            SEERR, "seerr_requests", served, {"person": _person_of(502)}, others=others
+        )
+    assert _ids(output) == [1]
+    assert "Zelda" not in dumped(output)

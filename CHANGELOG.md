@@ -9,9 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - **Narrow `seerr_requests` by title or by person**
   ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
-  and Radarr hold, among up to 2,000 requests a call, and says how many it read. `person` takes the
-  code an earlier answer gave, and Seerr filters by that user. For `person`, MCParr now reads Seerr's
-  user list (`GET /api/v1/user`).
+  and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says how
+  many it read. `person` takes the code an earlier answer gave, and Seerr filters by that user. For
+  `person`, MCParr now reads Seerr's user list (`GET /api/v1/user`).
 
 **Fixed:**
 
