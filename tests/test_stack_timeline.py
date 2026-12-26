@@ -261,16 +261,28 @@ def by_id(world: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
+async def run_as_listed(world: dict[str, Any]) -> tuple[StackTimeline, FakeContext]:
+    """:func:`run` with the world's ids and detail paths as they are."""
+    return await run(world=world, as_listed=True)
+
+
 async def run(
     arguments: dict[str, Any] | None = None,
     *,
     world: dict[str, Any] | None = None,
     instances: list[Instance] | None = None,
     tools: Tools | None = None,
+    as_listed: bool = False,
 ) -> tuple[StackTimeline, FakeContext]:
     spec = stack_timeline_tool(sources(instances, tools), clock=lambda: NOW)
     context = FakeContext(
-        KUMA, spec, {}, instances=(), others=by_id(others() if world is None else world)
+        KUMA,
+        spec,
+        {},
+        instances=(),
+        others=(others() if world is None else world)
+        if as_listed
+        else by_id(others() if world is None else world),
     )
     given = {"since": "6h", **(arguments or {})}
     model = spec.input_model.model_validate_json(json.dumps(given))
