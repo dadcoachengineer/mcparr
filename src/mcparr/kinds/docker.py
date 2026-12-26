@@ -38,7 +38,7 @@ import math
 import re
 import struct
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -996,13 +996,20 @@ def _whole_words(decoded: str, next_byte: bytes) -> str:
     return decoded[:end]
 
 
-def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
+def _line(
+    stream: Stream | None,
+    raw: bytes,
+    *,
+    first: bool = False,
+    prepare: Callable[[str], str] | None = None,
+) -> LogLine:
     """A line of ``<RFC 3339 time> <text>``, as Docker writes it with timestamps. The first line
     of each stream may go on from a line split before it, and a line cut at ``MAX_LINE_BYTES``
     ends where it was cut: the part of a held value at that edge is masked too, and with values
     held a word the cut is in is not shown, which a form the masker does not read (a Base64
     run, half a character) could still be. A first line that is also cut has both edges, which the
-    masker takes one at a time: with values held, it is not shown."""
+    masker takes one at a time: with values held, it is not shown. ``prepare``, given by the log
+    check, is the last step on the text before the masker gets it."""
     cut = len(raw) > MAX_LINE_BYTES
     held = cut and bool(held_values())
     decoded = _decoded(raw)
@@ -1011,6 +1018,8 @@ def _line(stream: Stream | None, raw: bytes, *, first: bool = False) -> LogLine:
     stamp, _, rest = decoded.partition(" ")
     moment = when(stamp)
     shown = rest if moment is not None else decoded
+    if prepare is not None:
+        shown = prepare(shown)
     if held and first:
         return LogLine(time=moment, stream=stream, text=redacted(KIND, "log.line", shown))
     edge: Edge | None = "start" if first else "end" if cut else None

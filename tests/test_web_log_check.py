@@ -268,9 +268,9 @@ async def test_a_check_that_runs_out_of_time_answers_how_far_it_got(
 
     real = dk._line
 
-    def slow(stream: Any, raw: bytes, *, first: bool = False) -> Any:
+    def slow(stream: Any, raw: bytes, **kw: Any) -> Any:
         time.sleep(0.05)
-        return real(stream, raw, first=first)
+        return real(stream, raw, **kw)
 
     monkeypatch.setattr("mcparr.kinds.docker_check._line", slow)
     monkeypatch.setattr(docker_check, "CHECK_SECONDS", 0.2)

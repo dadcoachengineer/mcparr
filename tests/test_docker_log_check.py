@@ -237,11 +237,11 @@ async def test_the_masking_stops_at_its_time_newest_first_and_the_thread_ends(
     calls: list[float] = []
     seen_threads: set[int] = set()
 
-    def slow(stream: Any, raw: bytes, *, first: bool = False) -> Any:
+    def slow(stream: Any, raw: bytes, **kw: Any) -> Any:
         seen_threads.add(threading.get_ident())
         time.sleep(0.05)
         calls.append(time.monotonic())
-        return real(stream, raw, first=first)
+        return real(stream, raw, **kw)
 
     monkeypatch.setattr("mcparr.kinds.docker_check._line", slow)
     lines = [f"line {i}" for i in range(199)] + ["last a@example.org"]
@@ -285,3 +285,71 @@ async def test_a_log_that_already_hides_a_value_says_so_apart_from_the_counts() 
     )
     assert found.already_hidden == 2
     assert found.counts == Counts(emails=1)
+
+
+INVISIBLE = ["\u200b", "\u200d", "\x00", "\x01", "\x7f", "\u202e", "\u2066", "\ufe0f", "\ufeff"]
+
+
+@pytest.mark.parametrize("hidden", INVISIBLE)
+async def test_a_marker_written_with_an_invisible_character_is_not_a_finding(hidden: str) -> None:
+    broken = f"[REDA{hidden}CTED]"
+    assert await counted(f"x {broken} y") == Counts()
+    assert await counted(f"a ://{broken}@host b") == Counts()
+    assert (
+        await counted(f"[RED{hidden}ACTED-IP] [REDACTED-EM{hidden}AIL] [REDACTED-URL{hidden}]")
+        == Counts()
+    )
+    assert (
+        await counted(f"[REDACTED-IP~{hidden}0123abcd] [REDACTED-EMAIL^8{hidden}9abcdef]")
+        == Counts()
+    )
+    # What the log writes is counted apart from the findings, in the form the fence leaves it.
+    found = await check_log(context(log(f"x {broken} y")), "main", "web")
+    # A variation selector the fence keeps leaves the text a different one: not a marker at all.
+    assert found.already_hidden == (0 if hidden == "\ufe0f" else 1)
+    assert found.counts == Counts()
+
+
+async def test_a_real_finding_next_to_an_invisible_marker_is_still_counted() -> None:
+    assert await counted("[REDA\u200bCTED] password=hunter2") == Counts(other_values=1)
+    assert await counted("[REDA\u200bCTED] from 192.0.2.44") == Counts(addresses=1)
+
+
+async def test_a_marker_over_the_cut_of_a_long_line_is_not_a_finding() -> None:
+    for pad in range(8185, 8195):
+        line = "q" * pad + " [REDACTED] [REDACTED-IP] tail"
+        assert await counted(line) == Counts()
+
+
+async def test_a_marker_the_log_writes_in_the_form_a_page_escapes_is_not_a_finding() -> None:
+    assert await counted("x &#91;REDACTED] y &lbrack;REDACTED-IP] z") == Counts()
+    assert await counted("x %5BREDACTED%5D y") == Counts()
+    assert await counted("x \\u005bREDACTED] y") == Counts()
+
+
+@pytest.mark.parametrize("seed", range(6))
+async def test_random_text_without_a_secret_gives_no_count_at_all(seed: int) -> None:
+    import random
+
+    pieces = [
+        "[REDACTED]",
+        "[REDACTED-IP]",
+        "[REDACTED-URL]",
+        "[REDACTED-EMAIL]",
+        "[REDACTED-HOST]",
+        "[REDACTED-IP~0123abcd]",
+        "[REDACTED-EMAIL^89abcdef]",
+        "[REDA",
+        "CTED]",
+        "[",
+        "]",
+        "@",
+        "q",
+        "zz",
+        " ",
+        *INVISIBLE,
+    ]
+    rng = random.Random(seed)  # noqa: S311 - a test's text, no secret
+    lines = ["".join(rng.choices(pieces, k=rng.randint(0, 14))) for _ in range(400)]
+    found = await check_log(context(log(*lines)), "main", "web")
+    assert found.counts == Counts()

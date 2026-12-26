@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -49,6 +50,7 @@ from mcparr.kinds.docker import (
     _line,
     raw_lines,
 )
+from mcparr.safety.fence import clean_text
 from mcparr.safety.redact import REDACTED, REDACTED_EMAIL, REDACTED_HOST, REDACTED_IP, REDACTED_URL
 from mcparr.tools.registry import BadArguments, NotFound, ToolContext, UnexpectedAnswer
 
@@ -69,8 +71,8 @@ CHECK_UNTICKED: Final = True
 
 _LOGIN: Final = "://" + REDACTED + "@"
 _NAME: Final = re.compile(NAME_PATTERN)
-_LOOKALIKE: Final = b"[REDACTED"
-_INERT: Final = b"[REDACTE_D"
+_LOOKALIKE: Final = "[REDACTED"
+_INERT: Final = "[REDACTE_D"
 
 
 @dataclass(frozen=True)
@@ -123,13 +125,31 @@ def count_markers(text: str) -> Counts:
     )
 
 
+def _defused(found: list[int]) -> Callable[[str], str]:
+    """The last step on a line's text before the masker gets it, in the form the fence leaves it
+    (:func:`clean_text`: invisible and control characters gone, line breaks spaces): the places
+    where it reads ``[REDACTED`` are counted in ``found`` and changed to ``[REDACTE_D``. The masker
+    and what follows it (a cut, the fence, the reading of its escapes) only keep, hide or cut text,
+    and none of them joins two pieces, so no marker in what it gives is the log's own."""
+
+    def defuse(text: str) -> str:
+        text = clean_text(text)
+        found[0] += text.count(_LOOKALIKE)
+        return text.replace(_LOOKALIKE, _INERT)
+
+    return defuse
+
+
 def _checked(
     raws: list[tuple[Stream | None, bytes, bool]], deadline: float
 ) -> tuple[Counts, int, int, int, str | None]:
     """Mask the lines newest first and count their markers; stop at ``deadline`` or past
-    :data:`CHECK_BYTES`. Runs in a worker thread, and ends by itself."""
+    :data:`CHECK_BYTES`. Runs in a worker thread, and ends by itself, at most one line after the
+    time: a line being masked is not interrupted, so a check may run past the limit by that line
+    (at most 8 KiB)."""
     counts = Counts()
-    shown = checked = hidden = 0
+    shown = checked = 0
+    found = [0]
     spent = 0
     stopped: str | None = None
     for stream, raw, first in reversed(raws):
@@ -140,13 +160,12 @@ def _checked(
             stopped = "size"
             break
         spent += min(len(raw), MAX_LINE_BYTES)
-        hidden += raw.count(_LOOKALIKE)
-        line = _line(stream, raw.replace(_LOOKALIKE, _INERT), first=first)
+        line = _line(stream, raw, first=first, prepare=_defused(found))
         checked += 1
         if not _blank(line):
             shown += 1
             counts += count_markers(as_read(line.text))
-    return counts, shown, checked, hidden, stopped
+    return counts, shown, checked, found[0], stopped
 
 
 async def check_log(
