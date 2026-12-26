@@ -656,10 +656,15 @@ async def test_a_page_ended_by_its_limit_says_how_to_read_on_once_in_text_and_no
 
 
 async def test_the_last_page_and_a_page_with_no_row_name_no_next_page(setup: Setup) -> None:
-    for page in (page_of(5, 10, False), page_of(0, 10, False)):
-        result = await read_rows(setup, page, offset=20)
-        assert "notes" not in result.structured_content
-        assert "read on" not in result.content[0].text
+    result = await read_rows(setup, page_of(5, 10, False), offset=20)
+    assert "notes" not in result.structured_content
+    assert "read on" not in result.content[0].text
+    # A page past the end says so (#599), and still names no next page.
+    result = await read_rows(setup, page_of(0, 10, False), offset=20)
+    assert result.structured_content["notes"] == [
+        "No row is at offset=20 or after: the list has 0."
+    ]
+    assert "read on" not in result.content[0].text
 
 
 async def test_the_hint_cannot_push_an_answer_over_the_limit(setup: Setup) -> None:
