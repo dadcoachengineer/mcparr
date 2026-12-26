@@ -97,7 +97,7 @@ class Row(ToolItem):
 
 
 class Page(ToolInput):
-    pages_by = "offset"  # type: ignore[assignment]
+    pages_by = "offset"
     instance: str | None = None
     offset: int = 0
 
@@ -125,3 +125,25 @@ async def test_the_sentence_is_in_the_text_and_in_the_notes(setup: Setup) -> Non
     said = "No row is at offset=9 or after."
     assert result.structured_content["notes"] == [said]
     assert said in result.content[0].text  # type: ignore[union-attr]
+
+
+class Scan(ToolOutput):
+    items_field = "items"
+    total: int
+    returned: int
+    truncated: bool
+    next_offset: int | None
+    items: list[Row]
+
+    def text(self) -> str:
+        return "scan"
+
+
+def test_an_empty_page_that_is_not_past_the_end_says_nothing_of_it() -> None:
+    empty = Rows(total=0, returned=0, truncated=False, items=[])
+    assert empty.past_end_note(Page(offset=0)) is None
+    # A scan that found no row to show, with more of the log to read: not the end.
+    scanning = Scan(total=0, returned=0, truncated=True, next_offset=60, items=[])
+    assert scanning.past_end_note(Page(offset=50)) is None
+    done = Scan(total=0, returned=0, truncated=False, next_offset=None, items=[])
+    assert done.past_end_note(Page(offset=50)) == "No row is at offset=50 or after."
