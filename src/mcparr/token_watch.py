@@ -9,7 +9,8 @@ Three things bring a change in: a request or an open response asks for :attr:`To
 which compares the two files' metadata with what was read and reads them again if one differs (two
 ``stat`` calls); this server's own web interface calls :meth:`TokenWatch.refresh` before it
 answers, so its own change is in force when the answer is given; and :meth:`TokenWatch.run` polls
-the files' contents every 2 seconds, which finds a change the metadata did not show.
+the files' contents every 2 seconds, which finds a change the metadata did not show (a file
+rewritten in place with the same size and modification time).
 
 A ``tokens.json`` that cannot be used leaves ``default`` alone in force and refuses every named
 token (closed): none that was revoked can come back, and the health message says so. A credential
@@ -31,6 +32,10 @@ from mcparr.reload import Fingerprint, fingerprint
 from mcparr.tokens import TOKENS_FILE, TokenError, TokenSet, default_only, load_tokens
 
 POLL_SECONDS: Final = 2.0
+# What to do about a token file that cannot be used. Said once, here, for health and for ``check``.
+REPAIR_HINT: Final = (
+    "Repair the file, or remove it and make the tokens again with `mcparr token make NAME`"
+)
 
 type _Stat = tuple[int, int, int] | None
 
@@ -103,8 +108,7 @@ class TokenWatch:
             self._set = default_only(self._default_hash)
             problems.append(
                 f"{TOKENS_FILE} cannot be used, so every named token is refused and only the "
-                f"default token works: {error}. Repair the file, or remove it and make the tokens "
-                "again with `mcparr token make NAME`"
+                f"default token works: {error}. {REPAIR_HINT}"
             )
         self.problem = "; ".join(problems) or None
         if self.problem != self._last_logged:

@@ -132,7 +132,7 @@ async def test_the_server_starts_with_a_damaged_token_file_and_default_alone(
     assert [t.name for t in watch.current.tokens] == ["default"]
     assert watch.problem is not None
     assert "tokens.json" in watch.problem
-    assert "mcparr token make" in watch.problem
+    assert "mcparr token make NAME" in watch.problem
     assert harness.token is not None
     assert harness.token not in watch.problem
 

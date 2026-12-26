@@ -73,7 +73,7 @@ from mcparr.stop import (
 )
 from mcparr.token_cli import ACTIONS as TOKEN_ACTIONS
 from mcparr.token_cli import run as token_run
-from mcparr.token_watch import TokenWatch
+from mcparr.token_watch import REPAIR_HINT, TokenWatch
 from mcparr.tokens import EXPIRES_HELP, TOKENS_FILE, WARN_SECONDS, TokenError, load_tokens
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
@@ -439,6 +439,15 @@ def transport_health(
         health.clear(HTTP_EXPIRED_KEY)
 
 
+def keep_token_health_true(
+    watch: TokenWatch, runtime: Callable[[], Runtime], health: Health
+) -> None:
+    """Say the token messages again whenever the tokens or the fault in their files change, at
+    once and not at the next hourly pass: a revoke that leaves no usable token is told as it
+    happens."""
+    watch.on_change = lambda: transport_health(runtime(), health, watch)
+
+
 async def _token_health_forever(
     health: Health, runtime: Callable[[], Runtime], watch: TokenWatch
 ) -> None:
@@ -615,7 +624,7 @@ async def serve_http(
             service.server, lambda: service.runtime, web, db, tokens=lambda: watch.current
         )
         transport_health(runtime, health, watch)
-        watch.on_change = lambda: transport_health(service.runtime, health, watch)
+        keep_token_health_true(watch, lambda: service.runtime, health)
         has_admin = admin_setup(db, data_dir, health)
 
         reloader = process_reloader(
@@ -785,8 +794,7 @@ def main(
                 # The server starts with `default` alone, so the web interface can repair it;
                 # `check` says it is an error all the same.
                 sys.stderr.write(
-                    f"mcparr: error: {TOKENS_FILE} cannot be used: {error}. Repair the file, or "
-                    "remove it and make the tokens again with `mcparr token make NAME`\n"
+                    f"mcparr: error: {TOKENS_FILE} cannot be used: {error}. {REPAIR_HINT}\n"
                 )
                 return EXIT_CONFIG
             instances = len(runtime.config.instances)
