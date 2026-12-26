@@ -976,6 +976,21 @@ async def test_the_reason_that_began_first_is_kept_whatever_its_count() -> None:
     assert sum(g.count for g in failed) == 17
 
 
+async def test_of_reasons_as_common_as_each_other_the_earliest_are_shown() -> None:
+    begins = {"Zeta": 3, "Yak": 4, "Xray": 5, "Alpha": 6}
+    rows = [
+        row(at(hour, minute), "downloadFailed", hour * 10 + minute, message=f"{name} failed")
+        for name, hour in begins.items()
+        for minute in (0, 1)
+    ]
+    output, _ = await run(world=others(tv=(SONARR, {"/api/v3/history": paged(rows)})))
+    failed = [g for g in output.groups if g.kind == "sonarr" and g.what == "download_failed"]
+    named = [g.reason for g in failed if g.reason is not None]
+    assert [next(n for n in begins if n in reason) for reason in named] == ["Zeta", "Yak", "Xray"]
+    [joined] = [g for g in failed if g.reason is None]
+    assert (joined.count, joined.other_reasons) == (2, 1)  # Alpha, though it sorts first
+
+
 async def test_finished_by_the_exit_code_alone_is_said_where_the_details_ran_out() -> None:
     listing = [
         summary(f"job{n:02d}", "exited", Created=1_760_000_000, Status="Exited (0) 2 hours ago")
