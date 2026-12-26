@@ -138,6 +138,55 @@ test("removing every row leaves the option out, and Escape asks before it is los
   expect(sentOptions(fake)).toEqual({});
 });
 
+test("a removed row is not lost to Back or a reload without a question", async ({ page }) => {
+  const { dialog } = await open(page, true);
+  const asked: string[] = [];
+  page.on("dialog", (confirm) => {
+    asked.push(confirm.message());
+    void confirm.dismiss();
+  });
+  const leaving = () =>
+    page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  expect(await leaving()).toBe(false);
+  await dialog.getByRole("button", { name: "Remove row 1" }).click();
+  expect(await leaving()).toBe(true);
+  await page.goBack();
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(dialog).toBeVisible();
+  await expect(id(dialog, 1)).toHaveValue("15");
+});
+
+test("an empty row that was added and not filled in is no change", async ({ page }) => {
+  const { dialog } = await open(page, true);
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByText("Test: error")).toBeVisible();
+  await expect(id(dialog, 3)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Add account" }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+});
+
+test("removing a row takes the marks of the rows with it", async ({ page }) => {
+  const { fake, dialog } = await open(page, true, {
+    local_accounts: [...ROWS, { seerr_user_id: 21, person: "pn-abcdefghj" }],
+  });
+  const message = "Local accounts, row 2, Person code: not a person code";
+  fake.refuse = {
+    status: 400,
+    body: { error: message, field: "options", problems: [BAD("local_accounts.1.person", message)] },
+  };
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(code(dialog, 2)).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("button", { name: "Remove row 1" }).click();
+  await expect(dialog.getByText(message)).toHaveCount(0);
+  await expect(code(dialog, 2)).toHaveAttribute("aria-invalid", "false");
+});
+
 const BAD = (key: string, message: string) => ({ field: "options", key, message });
 
 test("a half-empty row and a wrong one are marked at their boxes with the other fields", async ({

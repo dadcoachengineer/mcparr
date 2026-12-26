@@ -401,3 +401,12 @@ def test_a_local_account_listed_twice_is_said_at_the_second_rows_id() -> None:
     assert problem.message == (
         "Local accounts, row 3, Seerr user ID: the same Seerr user ID is there twice"
     )
+
+
+def test_an_unknown_key_of_a_row_names_the_row_and_not_the_key() -> None:
+    row = {"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}
+    refused = _seerr_refusal([row, {**row, "seerr_user_id": 15, "nickname": "x", "colour": "y"}])
+    [problem] = form_problems(refused, (), SEERR.schema)
+    assert (problem.field, problem.key) == ("options", "local_accounts")
+    assert problem.message == "Local accounts, row 2: has a field this app does not know."
+    assert form_error(refused)[0] == problem.message

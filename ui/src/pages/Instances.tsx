@@ -628,12 +628,15 @@ function InstanceEditor({
         (problem.place === `option:${field.name}` || problem.place.startsWith(`option:${field.name}.`)),
     ),
   );
-  // A row added or removed by its button is an edit too, which Escape asks about.
+  // A row removed by its button is an edit too, though no value was typed. A row with every box
+  // empty is not sent, so adding one is none.
+  const filled = (value: string): string =>
+    JSON.stringify(rowsOf(value).filter((row) => !emptyRow(row)));
   const rowsChanged = fields.some(
     (field) =>
       field.type === "records" &&
       touched.has(field.name) &&
-      values[field.name] !== initialValue(field, instance?.options ?? {}),
+      filled(values[field.name] ?? "") !== filled(initialValue(field, instance?.options ?? {})),
   );
   // Focus goes to the first wrong field once it is on the page: after the render that marks it,
   // and again after the advanced setting turns on a field that was not there.
@@ -958,9 +961,7 @@ function InstanceEditor({
       onClose={onClose}
       footer={footer}
       guardEdits
-      confirmClose={
-        rowsChanged ? { question: "Discard your changes?", leave: "Discard", stay: "Keep editing" } : null
-      }
+      changed={rowsChanged}
     >
       <ErrorNote message={error} />
       <form id="instance-form" className="form" noValidate onSubmit={save}>

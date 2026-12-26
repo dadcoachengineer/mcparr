@@ -1204,14 +1204,11 @@ async def test_a_person_beyond_the_users_read_is_said_to_be_unread() -> None:
     assert asked == []
 
 
-async def test_two_seerr_users_with_one_code_are_both_that_person() -> None:
+async def test_two_seerr_users_with_one_code_are_an_error() -> None:
     twins = [user(id=1, plexId=501), user(id=2, plexId=501)]
-    served, others, asked = _world(6, users={"pageInfo": {"results": 2}, "results": twins})
-    output, _ = await asked_of(
-        SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others
-    )
-    assert "requestedBy" not in asked[0]
-    assert _ids(output) == [2, 4, 6]
+    served, others, _ = _world(6, users={"pageInfo": {"results": 2}, "results": twins})
+    with pytest.raises(ToolError, match="more than one Seerr user"):
+        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others)
 
 
 @pytest.mark.parametrize(
@@ -1319,8 +1316,14 @@ async def test_the_setting_is_not_applied_to_an_account_that_is_not_local() -> N
     own = [r for r in output.requests if r.request_id == 3]
     assert (own[0].person, own[0].person_from) == (_person_of(501), None)
     assert se.LINKED not in output.own_notes()
+    # A row for a user that is not local, or for nobody: said as it is, without the ID.
+    for key in (1, 99):
+        with pytest.raises(ToolError, match="no local account in Seerr's list has") as refused:
+            await _linked_call({key: other}, {"person": other})
+        assert "links none" not in str(refused.value)
+        assert str(key) not in str(refused.value)
     with pytest.raises(ToolError, match="local_accounts links none to it"):
-        await _linked_call({1: other}, {"person": other})
+        await _linked_call({12: _person_of(998)}, {"person": other})
 
 
 async def test_person_finds_a_linked_local_account_by_seerrs_own_filter() -> None:
@@ -1702,3 +1705,46 @@ async def test_a_person_picked_by_mcparr_is_told_of_requests_removed_while_it_re
     )
     assert "one may have been passed over" in output.text()
     assert "searched all" not in output.text()
+
+
+async def test_a_person_with_two_accounts_needs_no_sonarr_or_radarr() -> None:
+    code = _person_of(501)
+    served, _, options = _local_world({12: code})
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"person": code}, others={}, options=options
+    )
+    assert _ids(output) == [1, 3, 4]
+
+
+async def test_one_request_picked_for_a_person_is_counted_in_the_singular() -> None:
+    code = _person_of(501)
+    served, _, options = _local_world({12: code})
+    output, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        served,
+        {"person": code, "tmdb_id": 1},
+        others=libraries(),
+        options=options,
+    )
+    assert f"1 request by {code}, of 5 in Seerr's list" in output.text()
+
+
+async def test_a_scan_for_a_person_alone_that_runs_out_of_time_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(se, "SCAN_TAKE", 2)
+    monkeypatch.setattr(se, "SCAN_SECONDS", -1.0)
+    code = _person_of(501)
+    output, _ = await _linked_call({12: code}, {"person": code})
+    assert output.next_offset == 2
+    assert "The time for reading ran out." in output.text()
+
+
+def test_the_answers_fields_say_what_they_hold_where_mcparr_picks_a_persons_requests() -> None:
+    fields = se.Requests.model_fields
+    for name in ("searched", "next_offset", "places"):
+        assert "a person whose requests MCParr picks itself" in str(fields[name].description)
+    assert "where MCParr picks their requests itself, it counts the whole list" in str(
+        fields["total"].description
+    )

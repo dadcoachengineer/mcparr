@@ -265,6 +265,12 @@ def _read_message(
             if about is None:
                 return words, None, ()
             return words, about, (Problem(about, None, words),)
+        inside = re.fullmatch(r"([a-z][a-z_]*)\.(\d+)\..+", match.group(1), re.DOTALL)
+        if inside is not None and (option := known(inside.group(1), options)) is not None:
+            # A key of a row that is not one of its boxes: the row is named, never the key.
+            number = int(inside.group(2)) + 1
+            sentence = f"{_option_label(option)}, row {number}: has a field this app does not know."
+            return sentence, about, (Problem("options", option, sentence),)
         named = _typed_key(match.group(1), typed)
         sentence = (
             "This app has no such option."

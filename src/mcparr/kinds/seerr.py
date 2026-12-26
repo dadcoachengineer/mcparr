@@ -404,12 +404,17 @@ class Requests(Paged):
     hidden_fields = ("places",)
     items_field = "requests"
 
-    total: int | None  # type: ignore[assignment]
+    total: int | None = Field(  # type: ignore[assignment]
+        description="Seerr's count of the list the requests were read from. With person it is "
+        "that person's count only where Seerr did the filtering: where MCParr picks their "
+        "requests itself, it counts the whole list"
+    )
     requests: list[Request]
     searched: int | None = Field(
-        description="With tmdb_id or search: how many requests were read to find the matches, "
-        "from offset on, of total (with person, of that person's). A request outside them is not "
-        "searched. Empty without tmdb_id and search"
+        description="With tmdb_id or search, or a person whose requests MCParr picks itself (more "
+        "than one account is theirs, or a linked account where not every user was read): how many "
+        "requests were read to find the matches, from offset on, of total. A request outside them "
+        "is not searched. Empty otherwise"
     )
     untitled: int | None = Field(
         default=None,
@@ -425,14 +430,16 @@ class Requests(Paged):
         default=None,
         exclude_if=lambda value: value is None,
         description="The offset that reads on: the position after the last request read for this "
-        "page, which with tmdb_id or search is not the number of matches. Absent on the last page",
+        "page, which with tmdb_id or search, or a person whose requests MCParr picks itself, is "
+        "not the number of matches. Absent on the last page",
     )
 
     places: list[int] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With tmdb_id or search: each match's place in Seerr's list, counting from 0, "
-        "so that offset can read on from just after any of them",
+        description="With tmdb_id or search, or a person whose requests MCParr picks itself: "
+        "each match's place in Seerr's list, counting from 0, so that offset can read on from "
+        "just after any of them",
     )
 
     def first(self, count: int) -> Self:
@@ -497,6 +504,8 @@ class Requests(Paged):
                 "Requests were removed while MCParr read, so one may have been passed over: ask "
                 "again."
             )
+        if self.time_up:
+            said.append("The time for reading ran out.")
         if self.text_asked:
             said.extend(self._title_notes())
         if self.person_asked is not None and not self.returned:
@@ -541,8 +550,6 @@ class Requests(Paged):
                 f"Not read for titles: {', '.join(self.titles_unavailable)}. A request only it "
                 "holds a title for cannot match."
             )
-        if self.time_up:
-            said.append("The time for reading ran out.")
         if not self.returned and (self.truncated or self.untitled or self.titles_unavailable):
             said.append("No match here does not mean that it was never requested.")
         return said
@@ -579,7 +586,8 @@ class Requests(Paged):
         counted = f"{self.returned} of {shown} requests{by}"
         if self.person_scanned:
             # Seerr's count is then of its whole list, not of the person's requests.
-            counted = f"{self.returned} requests{by}, of {shown} in Seerr's list"
+            noun = "request" if self.returned == 1 else "requests"
+            counted = f"{self.returned} {noun}{by}, of {shown} in Seerr's list"
         lines = [
             f"{KIND} {self.instance}: {counted}"
             f"{'' if self.searched is not None else shown_range(self.returned, self.offset)}"
@@ -620,6 +628,7 @@ async def _person_user(
     requested"."""
     rows = {key for key, code in linked.items() if code == person}
     found: set[int] = set()
+    own: set[int] = set()  # those of them with a media server account, not linked rows
     read_users = 0
     counted: int | None = None
     ended = False
@@ -636,11 +645,13 @@ async def _person_user(
             ValueKind.DISPLAY_NAME,
             (u.get("displayName") for u in users if isinstance(u, dict)),
         )
-        found.update(
-            key
-            for user in users
-            if _person_of(user, linked)[0] == person and (key := _id(user.get("id"))) is not None
-        )
+        for user in users:
+            code, from_setting = _person_of(user, linked)
+            if code != person or (key := _id(user.get("id"))) is None:
+                continue
+            found.add(key)
+            if not from_setting:
+                own.add(key)
         ended = len(users) < USERS_TAKE or (counted is not None and read_users >= counted)
         if ended:
             break
@@ -648,6 +659,9 @@ async def _person_user(
     # A linked row beyond the users read may be theirs: the requests themselves will tell.
     if rows and not every:
         return None
+    # Two accounts of a media server with one code are not one person MCParr can vouch for.
+    if len(own) > 1:
+        raise BadArguments("person: more than one Seerr user has that code")
     if len(found) > 1:
         return None
     if found:
@@ -657,6 +671,12 @@ async def _person_user(
             f"person: not among the {read_users} Seerr users read, and not all were read: this "
             "is not an answer that they never requested. Narrow by title with search, and read "
             "the requesters"
+        )
+    if rows:
+        raise BadArguments(
+            "person: no user Seerr lists has that code. The local_accounts setting links it to a "
+            "Seerr user ID that no local account in Seerr's list has: this is not an answer that "
+            "they never requested. Narrow by title with search, and read the requesters"
         )
     raise BadArguments(
         "person: no user Seerr lists has that code, and local_accounts links none to it. It may "
