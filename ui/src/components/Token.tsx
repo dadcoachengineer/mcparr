@@ -10,7 +10,7 @@ import {
   type TokenList,
   tokenList,
 } from "../api";
-import { ago, useLeaveGuard } from "../hooks";
+import { ago, useLeaveGuard, useRoute } from "../hooks";
 import {
   DAY_SECONDS,
   dateInput,
@@ -109,13 +109,14 @@ export function TokenDialog({
 
   // The list is read when the dialog opens, and again after a refusal that says it is stale, so
   // the revision a change is drawn from is the server's now. The typed name stays.
-  const load = useCallback(async (): Promise<boolean> => {
+  const load = useCallback(async (): Promise<TokenList | null> => {
     try {
-      setList(await tokenList());
-      return true;
+      const read = await tokenList();
+      setList(read);
+      return read;
     } catch (caught) {
       setError(`The tokens could not be read. ${refusal(caught)}`);
-      return false;
+      return null;
     }
   }, []);
   useEffect(() => {
@@ -138,24 +139,24 @@ export function TokenDialog({
   const dateMissing = choice === "date" && date === "";
 
   async function make(): Promise<void> {
-    if (list === null) {
-      if (!(await load())) {
-        return;
-      }
-      setError(null);
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      const made = await makeToken(name, expiryValue(choice, date), list.revision);
+      // A press while the list is still being read waits for it and goes on: it is never lost. If
+      // the list cannot be read at all, load() has said so in the dialog and nothing is made.
+      const current = list ?? (await load());
+      if (current === null) {
+        return;
+      }
+      const made = await makeToken(name, expiryValue(choice, date), current.revision);
       setMadeName(made.name);
       setNotInForce(made.applied === false);
       setToken(made.token);
       // Without the list (it could not be read after the write) the token is shown all the same,
       // and the list is read again behind it.
       if (made.tokens !== undefined && made.revision !== undefined) {
-        setList({ ...made, tokens: made.tokens, revision: made.revision, max: made.max ?? 32 });
+        // Built from these three alone: the token's value is never kept in the list.
+        setList({ tokens: made.tokens, revision: made.revision, max: made.max ?? 32 });
       } else {
         void load();
       }
@@ -177,9 +178,12 @@ export function TokenDialog({
   const unsafe = token !== null && !copied && !saved;
   // Back, Forward, a reload or closing the tab ends the dialog too: ask first while the new token
   // is neither copied nor marked as saved.
+  // The page that opened the dialog: a move to any other page ends it, and is asked about; the
+  // same page (Home or Access) is not a move.
+  const opened = useRef(useRoute());
   useLeaveGuard(
     unsafe,
-    (route) => route === "/home" || route === "/settings/access",
+    (route) => route === opened.current,
     "The new token is not copied or marked as saved, and it cannot be shown again. Leave anyway?",
   );
   return (
@@ -265,8 +269,8 @@ export function TokenDialog({
               </select>
               {choice !== "date" && (
                 <span className="hint" role="status">
-                {expiryHint(choice, date)}
-              </span>
+                  {expiryHint(choice, date)}
+                </span>
               )}
             </label>
             {choice === "date" && (
@@ -280,11 +284,16 @@ export function TokenDialog({
                   required
                 />
                 <span className="hint" role="status">
-                {expiryHint(choice, date)}
-              </span>
+                  {expiryHint(choice, date)}
+                </span>
               </label>
             )}
           </fieldset>
+          {list === null && error === null && (
+            <p className="hint" role="status">
+              Reading the list of tokens. Pressing Make the token waits for it.
+            </p>
+          )}
           {full && (
             <p className="warn-line" role="note">
               There are {list?.max} tokens already. Revoke one first.

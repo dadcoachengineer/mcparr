@@ -405,3 +405,193 @@ test("Rename is off for default, with the reason for the mouse and a screen read
   await expect(rename).toHaveAttribute("title", "default keeps its name, so that going back works");
   await expect(rename).toHaveAccessibleDescription("default keeps its name, so that going back works");
 });
+
+// --- review of the page (#464): focus, a press while the list loads, back, the limit -------------
+
+test("a press on Make the token while the list is still loading waits for it and goes on", async ({
+  page,
+}) => {
+  await openAccess(page);
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(tokenName("slow"));
+  await expect(dialog.getByText("Reading the list of tokens.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  // The press was not lost: the token is shown once the list has come.
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible({ timeout: 10000 });
+});
+
+test("a list that cannot be read at all is said in the dialog, and nothing is made", async ({
+  page,
+}) => {
+  await openAccess(page);
+  const posts: string[] = [];
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() === "POST") {
+      posts.push("post");
+    }
+    if (route.request().method() === "GET") {
+      await route.fulfill({ status: 500, json: { error: "the tokens cannot be read" } });
+      return;
+    }
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(tokenName("none"));
+  await expect(dialog.getByRole("alert")).toContainText("The tokens could not be read.");
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The tokens could not be read.");
+  await expect(dialog.getByLabel("New bearer token")).toHaveCount(0);
+  expect(posts).toEqual([]);
+});
+
+test("after a revoke focus is on Make a token and the page says it was revoked", async ({
+  page,
+}) => {
+  await openAccess(page);
+  const name = tokenName("foc");
+  await makeOnAccess(page, name);
+  await page.getByRole("button", { name: `Revoke ${name}` }).click();
+  await page.getByRole("dialog").getByRole("button", { name: `Revoke ${name}` }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(ROW(page, name)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make a token" }).first()).toBeFocused();
+  const live = page.locator('[role="status"][aria-live="polite"]');
+  await expect(live).toContainText(`Revoked ${name}.`);
+});
+
+test("after a rename focus is on the renamed token's Rename button", async ({ page }) => {
+  await openAccess(page);
+  const one = tokenName("fr");
+  await makeOnAccess(page, one);
+  const fresh = tokenName("fr");
+  await page.getByRole("button", { name: `Rename ${one}` }).click();
+  await page.getByRole("dialog").getByLabel("New name").fill(fresh);
+  await page.getByRole("dialog").getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("button", { name: `Rename ${fresh}` })).toBeFocused();
+});
+
+test("a dialog whose token went away elsewhere leaves focus on Make a token", async ({ page }) => {
+  await openAccess(page);
+  const name = tokenName("gone");
+  await makeOnAccess(page, name);
+  await page.getByRole("button", { name: `Revoke ${name}` }).click();
+  // Meanwhile the token is revoked by another session: the list no longer has it.
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    const real = await route.fetch();
+    const body = (await real.json()) as { tokens: { name: string }[] };
+    await route.fulfill({
+      response: real,
+      json: { ...body, tokens: body.tokens.filter((t) => t.name !== name) },
+    });
+  });
+  await page.route(/\/api\/v1\/settings\/tokens\/[^/]+$/, async (route) => {
+    await route.fulfill({ status: 409, json: { error: "stale", code: "stale" } });
+  });
+  await page.getByRole("dialog").getByRole("button", { name: `Revoke ${name}` }).click();
+  // The dialog says the list changed, and the list behind it no longer has the token.
+  await expect(page.getByRole("dialog").getByRole("alert").last()).toContainText("The tokens changed");
+  await expect(ROW(page, name)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Make a token" }).first()).toBeFocused();
+});
+
+test("Back with the new token shown and not saved asks first, on Access and on Home", async ({
+  page,
+}) => {
+  await logIn(page);
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Access" }).click();
+  await expect(page.getByRole("heading", { name: "Access" })).toBeVisible();
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill(tokenName("back"));
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  const asked: string[] = [];
+  page.on("dialog", (confirm) => {
+    asked.push(confirm.message());
+    void confirm.dismiss();
+  });
+  await page.goBack();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain("cannot be shown again");
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings\/access$/);
+  // Marked as saved: Back is let through, and the dialog goes with the page.
+  await dialog.getByLabel("I have saved the token").check();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  expect(asked.length).toBe(1);
+});
+
+test("at the limit of 32 tokens the dialog says so and makes none", async ({ page }) => {
+  await logIn(page);
+  const now = Date.now() / 1000;
+  const tokens = Array.from({ length: 32 }, (_, n) => ({
+    id: `id${String(n).padStart(6, "0")}`,
+    name: `tok-${n}`,
+    made: now - 1000,
+    expires: null,
+    last_used: null,
+    last_used_known: true,
+    state: "active",
+    last_client: null,
+    last_address: null,
+    open_sessions: null,
+  }));
+  const posts: string[] = [];
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() === "POST") {
+      posts.push("post");
+    }
+    await route.fulfill({ json: { revision: "r1", max: 32, tokens } });
+  });
+  await SIDEBAR(page).getByRole("link", { name: "Access" }).click();
+  await expect(page.getByText("32 tokens of 32")).toBeVisible();
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("one-more");
+  await expect(dialog.getByRole("note")).toContainText("There are 32 tokens already. Revoke one first.");
+  await expect(dialog.getByRole("button", { name: "Make the token" })).toBeDisabled();
+  expect(posts).toEqual([]);
+});
+
+test("Activity tells a revoked token from a new one of the same name", async ({ page }) => {
+  await page.route(/\/api\/v1\/activity\?/, async (route) => {
+    await route.fulfill({
+      json: {
+        entries: [],
+        next_before: null,
+        values: { tool: [], instance: [], outcome: [], reason: [], token: ["aaaa1111", "bbbb2222", "cccc3333", "dddd4444"] },
+        token_labels: {
+          aaaa1111: "laptop (revoked)",
+          bbbb2222: "laptop",
+          cccc3333: "phone",
+          dddd4444: "phone",
+        },
+      },
+    });
+  });
+  await logIn(page);
+  await SIDEBAR(page).getByRole("link", { name: "Activity" }).click();
+  await expect(page.locator('select[name="token"] option')).toHaveText([
+    "all",
+    "laptop (revoked)",
+    "laptop",
+    "phone (cccc)",
+    "phone (dddd)",
+  ]);
+});

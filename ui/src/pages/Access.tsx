@@ -67,6 +67,10 @@ export function AccessPage(): ReactNode {
   const [renaming, setRenaming] = useState<TokenInfo | null>(null);
   const [revoking, setRevoking] = useState<TokenInfo | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  // Where focus goes when a dialog closes and what had it is gone (a revoked row, a list that
+  // changed): the button that makes a token, or the renamed token's own Rename button.
+  const makeButton = useRef<HTMLButtonElement>(null);
+  const [landed, setLanded] = useState<{ rename: string | null } | null>(null);
   const [instructions, setInstructions] = useState<string | undefined>(undefined);
   // Only the latest read may set the list.
   const latest = useRef(0);
@@ -98,13 +102,38 @@ export function AccessPage(): ReactNode {
   }, []);
 
   const keepsName = useId();
+  useEffect(() => {
+    if (landed === null) {
+      return;
+    }
+    // The dialog has been taken away, and its cleanup has given focus to its opener if that is
+    // still there. Anything else is on the body: put it somewhere a keyboard can go on from.
+    const rename =
+      landed.rename === null
+        ? null
+        : document.querySelector<HTMLElement>(`button[aria-label="Rename ${landed.rename}"]`);
+    if (rename !== null) {
+      rename.focus();
+    } else if (document.activeElement === null || document.activeElement === document.body) {
+      makeButton.current?.focus();
+    } else if (landed.rename === null && !document.activeElement.isConnected) {
+      makeButton.current?.focus();
+    }
+    setLanded(null);
+  }, [landed]);
+
   const address = new URL("mcp", document.baseURI).href;
   const expiring = list?.tokens.filter((t) => t.state === "expiring").length ?? 0;
   const expired = list?.tokens.filter((t) => t.state === "expired").length ?? 0;
   return (
     <>
       <PageToolbar title="Access">
-        <button type="button" className="primary" onClick={() => setMaking(true)}>
+        <button
+          ref={makeButton}
+          type="button"
+          className="primary"
+          onClick={() => setMaking(true)}
+        >
           <Plus size={16} aria-hidden />
           Make a token
         </button>
@@ -114,11 +143,10 @@ export function AccessPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
-      {said !== null && (
-        <p className="ok" role="status">
-          {said}
-        </p>
-      )}
+      {/* Always in the page, so that what is put in it is read out when it appears. */}
+      <div role="status" aria-live="polite">
+        {said !== null && <p className="ok">{said}</p>}
+      </div>
       <section className="card">
         <p>
           Each assistant that connects over HTTP uses a token of its own, so you can see which one
@@ -214,6 +242,7 @@ export function AccessPage(): ReactNode {
           onMade={() => void load()}
           onClose={() => {
             setMaking(false);
+            setLanded({ rename: null });
             void load();
           }}
         />
@@ -222,11 +251,15 @@ export function AccessPage(): ReactNode {
         <RenameDialog
           token={renaming}
           revision={list?.revision ?? null}
-          onClose={() => setRenaming(null)}
+          onClose={() => {
+            setRenaming(null);
+            setLanded({ rename: null });
+          }}
           onDone={(next, to) => {
             setList(next);
             setSaid(`Renamed ${renaming.name} to ${to}.`);
             setRenaming(null);
+            setLanded({ rename: to });
           }}
           onStale={load}
         />
@@ -235,11 +268,15 @@ export function AccessPage(): ReactNode {
         <RevokeDialog
           token={revoking}
           revision={list?.revision ?? null}
-          onClose={() => setRevoking(null)}
+          onClose={() => {
+            setRevoking(null);
+            setLanded({ rename: null });
+          }}
           onDone={(next) => {
             setList(next);
-            setSaid(`Revoked ${revoking.name}.`);
+            setSaid(`Revoked ${revoking.name}. Other tokens keep working.`);
             setRevoking(null);
+            setLanded({ rename: null });
           }}
           onStale={load}
         />

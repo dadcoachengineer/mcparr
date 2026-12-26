@@ -36,6 +36,18 @@ function Via({ entry }: { entry: ActivityEntry }): ReactNode {
   return <span className="via hint">{text}</span>;
 }
 
+// A token's entry in the filter. Two tokens with one label (a name used again, where the token
+// file could not be read to say which one is revoked) are told apart by the start of their ids.
+function tokenOption(
+  id: string,
+  ids: readonly string[],
+  labels: ReadonlyMap<string, string>,
+): string {
+  const label = labels.get(id) ?? id;
+  const same = ids.filter((other) => (labels.get(other) ?? other) === label).length;
+  return same > 1 ? `${label} (${id.slice(0, 4)})` : label;
+}
+
 export function ActivityPage(): ReactNode {
   const [filters, setFilters] = useState<Partial<Record<ActivityFilter, string>>>({});
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
@@ -111,7 +123,7 @@ export function ActivityPage(): ReactNode {
                   {name === "instance"
                     ? instanceText(value, labels.get(value))
                     : name === "token"
-                      ? (tokenLabels.get(value) ?? value)
+                      ? tokenOption(value, values.token, tokenLabels)
                       : value}
                 </option>
               ))}

@@ -94,9 +94,9 @@ since and data directory, so Status is gone from the sidebar.
 
   The token lives only in the dialog: it is never in an address, in the browser's storage or in a
   log. The same choice of client is on Home without making a token, with `<token>` where it goes,
-  because a token can't be shown again. The commands for Claude Code, Claude Desktop and other clients
-  are those of the README. Codex's are from its own documentation, which has the server's address
-  in `config.toml` and the token in an environment variable
+  because a token can't be shown again. The commands for Claude Code, Claude Desktop and other
+  clients are those of the README. Codex's are from its own documentation, which has the server's
+  address in `config.toml` and the token in an environment variable
   ([Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli)). Open WebUI's
   are the steps of its documentation: Settings, Integrations, the + beside Connectors under Tools,
   a connection of the type MCP (Streamable HTTP) with the Bearer auth and the token as its key
@@ -337,8 +337,9 @@ instance, outcome, reason and token. The Token column names the bearer token an 
 with, by the name it has now: a token renamed later shows its new name on its old rows, a revoked
 one shows its last name and "(revoked)", and a call over stdio shows "none (stdio)". A call
 recorded before tokens were kept shows nothing, which is not "none". The Token filter lists the
-tokens by id, so a name reused for another token is a separate entry. Results aren't kept. A Test from the Instances page is logged too,
-with its outcome, the reason's word (below) and the short reason the page showed (such as
+tokens by id, so a name reused for another token is a separate entry (two with the same label are
+told apart by the start of the id). Results aren't kept. A Test from the Instances page is logged
+too, with its outcome, the reason's word (below) and the short reason the page showed (such as
 `request failed (HTTP 401)`).
 
 **Why a call failed.** Beside the outcome of a call that failed, Activity shows one word, the
