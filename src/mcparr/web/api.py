@@ -222,6 +222,8 @@ NOT_SAVES: Final = frozenset(
         ("POST", "/settings/logging/test"),
         ("POST", "/lookup"),
         ("POST", "/instances/test"),
+        ("POST", "/instances/check"),
+        ("POST", "/settings/general/check"),
         ("POST", "/instances/{name}/log-check"),
         # A token change is in force in this process before its answer (TokenWatch.refresh), so
         # these wait for nothing from the reloader of the configuration (#464).
@@ -839,15 +841,30 @@ async def _general(request: Request, state: WebState) -> Response:
     )
 
 
+def _checked_general(
+    request: Request, state: WebState, ws: inst.Workspace, server: object
+) -> Config:
+    host, origin = _single_header(request, "host"), _single_header(request, "origin")
+    return settings_page.check_general(ws, server, state.env, host, origin)
+
+
+async def _check_general(request: Request, state: WebState) -> Response:
+    """What a Save of these settings would refuse, with nothing written (#619): the page asks it
+    where it holds a value it cannot send, so that every wrong field is marked at once."""
+    body = await _json_object(request, required=frozenset({"server"}))
+    try:
+        _checked_general(request, state, _workspace(state), body["server"])
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse({})
+
+
 async def _save_general(request: Request, state: WebState) -> Response:
     body = await _json_object(request, required=frozenset({"revision", "server"}))
     try:
         ws = _workspace(state)
         _revision(body, ws)
-        config = settings_page.plan_general(ws, body["server"])
-        settings_page.check_reachable(
-            config, state.env, _single_header(request, "host"), _single_header(request, "origin")
-        )
+        config = _checked_general(request, state, ws, body["server"])
         try:
             raw = inst.write_config(state.data_dir, config, ws.raw)
         except OSError as error:
@@ -1388,6 +1405,22 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
     )
 
 
+async def _check_instance(request: Request, state: WebState) -> Response:
+    """What a Save or a Test of this draft would refuse at its fields, with nothing written and
+    nothing sent to an app (#619): the page asks it where it holds a value it cannot send."""
+    body = await _json_object(request, frozenset({"instance", "saving"}), frozenset({"original"}))
+    original, saving = body.get("original"), body["saving"]
+    if original is not None and not isinstance(original, str):
+        raise _Refused(400, "original must be an instance name")
+    if not isinstance(saving, bool):
+        raise _Refused(400, "saving must be true or false")
+    try:
+        inst.read_draft(_workspace(state), body["instance"], original, saving=saving)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse({})
+
+
 async def _create_instance(request: Request, state: WebState) -> Response:
     return await _save(request, state, None)
 
@@ -1633,6 +1666,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/tools/drop-unknown", _drop_unknown_overrides, ["POST"]),
             route("/settings/general", _general, ["GET"]),
             route("/settings/general", _save_general, ["PUT"]),
+            route("/settings/general/check", _check_general, ["POST"]),
             route("/settings/tokens", _tokens, ["GET"]),
             route("/settings/tokens", _make_token, ["POST"]),
             route("/settings/tokens/{name}", _rename_token, ["PUT"]),
@@ -1652,6 +1686,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/instances", _instances, ["GET"]),
             route("/instances", _create_instance, ["POST"]),
             route("/instances/test", _test_instance, ["POST"]),
+            route("/instances/check", _check_instance, ["POST"]),
             route("/instances/{name}", _replace_instance, ["PUT"]),
             route("/instances/{name}/confirm", _confirm_instance, ["POST"]),
             route("/instances/{name}/choices/{option}", _instance_choices, ["GET"]),

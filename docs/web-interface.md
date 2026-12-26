@@ -213,10 +213,15 @@ The Instances page edits `config.yaml` and the credential file for you.
   belongs to no field stands at the top of the form. A refusal that
   arrives after you changed a field leaves that field alone; if every field it names has changed,
   one line at the foot says "The form has changed since: save again." The browser's own checks are off on this form, so its
-  bubble never stands in for a sentence of ours. A wrong id does not hide the other wrong fields.
-  Settings, General marks each wrong field the same way, a text field as well as a number, and names
-  it as the page labels it. Some checks run only after others pass, so another field can be marked
-  at the next Save. A credential that comes from an environment
+  bubble never stands in for a sentence of ours. One wrong field does not hide another: a wrong or
+  taken id, a blank credential and a value the page cannot read are marked by the same press. Where
+  the page cannot read a value, it asks MCParr what else is wrong; that check writes nothing and
+  sends nothing to the app. Settings, General marks each wrong field the same way, a text field as
+  well as a number, and names it as the page labels it. Two checks can still come later. With no
+  list of allowed origins, the default one is made from the port, so this page's origin is checked
+  once the port is right. An environment variable or a file that a credential names is read only
+  once the rest of the form is right, and what is wrong there stands at the top of the form. A
+  credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
   sentence of a credential field never holds what was typed in it.
@@ -559,9 +564,25 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   path and the free bytes there, never the path. `stack_timeline` says "free space down by 1.2 TB
   (to 3.4 TB)" where it fell by at least 50 GB and at least a tenth of what the place had. A media
   stack's ordinary downloads move tens of gigabytes, so a smaller fall is noise on a big disk, and
-  50 GB alone would call every download on a small disk a trend, so both must hold. Apps whose
-  figures agree within half a percent at both looks are on one disk and make one line. The place
-  itself is not named: the line names the storage tool that shows it;
+  50 GB alone would call every download on a small disk a trend, so both must hold. Root folders
+  whose figures agree within half a percent at both looks, of one app or of several, are probably
+  one disk and make one line, which says so. The place
+  itself is not named: the line names the storage tool that shows it.
+
+  `stack_timeline` also says how much was free at each app's latest snapshot, with the time of that
+  snapshot ("3.4 TB free at 2026-12-25 02:00Z"): a stored figure, at times hours old, for which
+  nothing is asked of an app. Figures within half a percent of each other, of one app or of
+  several, are probably one disk and make one line, which has the newest snapshot's figure and
+  time; the line with the least free space comes first, at most ten lines. An app has no line if
+  its latest snapshot holds no free space, if this call asked it for something and the read failed
+  or timed out, if it did not give a snapshot that was due in the time a call had (which is noted
+  until it gives one), if its address has changed since, or if its storage tool is switched off. An
+  app that failed to answer while its snapshot was less than 6 hours old leaves nothing stored: if
+  this call does not ask it anything that fails, its line shows the snapshot's figure and time.
+
+  An app whose storage tool is switched off shows no free space figure anywhere in the answer:
+  neither here nor in the line about a fall, and a shared disk names only the apps whose tool is
+  on;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;

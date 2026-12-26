@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- **One Save or Test marks every wrong field** of a form (#619). In Settings, General, a number not
+  written in digits no longer hides a wrong bind address or URL base, and a port out of range no
+  longer hides allowed hosts or origins that leave you out. In the instance form, a wrong address,
+  id, credential or value the page cannot read no longer hides another, and a taken id is marked at
+  the id field.
+
 **New:**
 
 - `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
@@ -42,6 +48,8 @@ heading to the next, as the notes of that version's GitHub Release.
   containers whose details a call reads, it points to `docker_container` (#618).
 - `stack_timeline` now says that it can't see a removed container: Docker lists only those that
   exist (#623).
+- `stack_timeline` says how much space was free where Sonarr, Radarr and Lidarr keep their media at
+  the latest snapshot, with the time of that snapshot, and no request of its own (#627).
 
 ## 0.6.2
 
