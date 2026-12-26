@@ -96,6 +96,7 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tautulli"
+MAX_OFFSET: Final = 1_000_000
 MAX_SESSIONS: Final = 100
 
 SCHEMA: Final = schema(KIND)
@@ -342,6 +343,14 @@ class HistoryInput(OffsetInput):
         "search",
         "person",
         "media_type",
+    )
+    # A history can hold many thousand plays: its offset goes as far as the history does.
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_OFFSET,
+        description="Plays to skip before the first one read, newest first (with a title text: "
+        "plays of that history, not matches). To read on, pass the next_offset of the answer",
     )
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
     rating_key: RatingKey | None = Field(

@@ -105,6 +105,17 @@ class ToolItem(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def offset_top(arguments: ToolInput) -> int | None:
+    """The largest ``offset`` the tool takes, or None where its ``offset`` has no limit (or it has
+    none)."""
+    offset_field = type(arguments).model_fields.get("offset")
+    for rule in offset_field.metadata if offset_field is not None else ():
+        top = getattr(rule, "le", None)
+        if isinstance(top, int):
+            return top
+    return None
+
+
 class ToolOutput(BaseModel):
     """Base for tool results. ``text`` is the short text form: a count line, one line per item.
 
@@ -163,11 +174,9 @@ class ToolOutput(BaseModel):
                 return None
         if following is None or following <= start:
             return None
-        offset_field = type(arguments).model_fields.get("offset")
-        for rule in offset_field.metadata if offset_field is not None else ():
-            top = getattr(rule, "le", None)
-            if isinstance(top, int) and following > top:
-                return None
+        top = offset_top(arguments)
+        if top is not None and following > top:
+            return None
         return following
 
     def read_on_unsure(self) -> bool:

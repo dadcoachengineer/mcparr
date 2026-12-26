@@ -5,6 +5,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- `tautulli_history` can be read to the end of a history of any length: `offset` goes up to
+  1,000,000. No answer names a `next_offset` that its tool then refuses: where a limit of `offset`
+  stays, the answer says it is the limit.
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
   and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
