@@ -87,31 +87,39 @@ async def test_a_web_save_stopped_between_its_read_and_its_write_does_not_undo_a
     assert credentials.mcp_token_sha256 is None
 
 
-async def test_a_new_token_from_the_web_keeps_a_change_made_while_it_was_made(
+async def test_a_web_revoke_of_default_keeps_a_change_made_while_it_was_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from mcparr import tokens as tokens_module
+
     site = Site(tmp_path)
-    make = api.new_mcp_token  # type: ignore[attr-defined]
+    replace_default(site.data_dir)
+    read = tokens_module._read_entries
     waiting: list[bool] = []
     threads: list[threading.Thread] = []
 
-    def stopped(credentials: Any) -> Any:
-        made = make(credentials)
-        alive, thread = held_while(site.data_dir, lambda: stored_elsewhere(site.data_dir))
+    def stopped(data_dir: Path) -> Any:
+        entries = read(data_dir)
+        monkeypatch.setattr(tokens_module, "_read_entries", read)  # only the first read
+        # Between the revoke's read of the files and its write.
+        alive, thread = held_while(data_dir, lambda: stored_elsewhere(data_dir))
         waiting.append(alive)
         threads.append(thread)
-        return made
+        return entries
 
-    monkeypatch.setattr(api, "new_mcp_token", stopped)
     async with site.client() as c:
-        response = await c.post("/api/v1/settings/token", json={})
-    assert response.status_code == 200
+        current = (await c.get("/api/v1/settings/tokens")).json()["revision"]
+        monkeypatch.setattr(tokens_module, "_read_entries", stopped)
+        revoked = await c.request(
+            "DELETE", "/api/v1/settings/tokens/default", json={"revision": current}
+        )
+    assert revoked.status_code == 200, revoked.text
     for thread in threads:
         thread.join(5)
     assert waiting == [True]
     credentials = read_credential_file(site.data_dir / CREDENTIAL_FILE)
     assert credentials.stored == {"other": {"api_key": "fake-api-key-0000"}}
-    assert credentials.mcp_token_matches(response.json()["token"])
+    assert credentials.mcp_token_sha256 is None
 
 
 # --- the command line, and the two functions that write the file ---------------------------------

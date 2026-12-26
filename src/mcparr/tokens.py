@@ -34,6 +34,7 @@ import stat
 import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -67,6 +68,60 @@ class TokenError(CredentialError):
     """A token file or a change to the tokens is refused. The message never holds a value."""
 
 
+_DAYS: Final = re.compile(r"([1-9][0-9]{0,3})([dy])")
+_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+EXPIRES_HELP: Final = "never, 30d, 90d, 1y or a date as YYYY-MM-DD (the end of that day, UTC)"
+
+
+def _expires_help(for_page: bool) -> str:
+    return (
+        "never, 30 days, 90 days, 1 year or a date" if for_page else f"--expires is {EXPIRES_HELP}"
+    )
+
+
+def parse_expires(text: str, now: float, *, for_page: bool = False) -> float | None:
+    """The time an expiry value says, or None for ``never``. Raises TokenInvalid, with words for
+    the command line, or for the page where ``for_page`` is set. A date at the edge of what a
+    time can hold is refused as too far away, never a traceback."""
+    if text == "never":
+        return None
+    days = _DAYS.fullmatch(text)
+    if days is not None:
+        count = int(days.group(1)) * (365 if days.group(2) == "y" else 1)
+        return now + count * 86_400
+    if _DATE.fullmatch(text):
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
+            return (day + timedelta(days=1)).timestamp()
+        except OverflowError:
+            # 9999-12-31 and the days beside it: the end of that day is past what a date holds.
+            raise TokenInvalid("the expiry is more than ten years away") from None
+        except ValueError:
+            pass
+    raise TokenInvalid(
+        f"choose an expiry: {_expires_help(True)}" if for_page else _expires_help(False)
+    )
+
+
+class TokenInvalid(TokenError):
+    """What was asked for is not allowed whatever the list holds: a name or an expiry that breaks
+    a rule. Not a fault of the files."""
+
+
+class StaleTokens(TokenError):
+    """The list changed since the caller read it: nothing was written."""
+
+
+class TokenConflict(TokenError):
+    """A change that the list as it stands does not allow: a name in use, the most tokens, or a
+    token that is not there."""
+
+
+# The furthest an expiry may be: it is a date a person chose, and a typo must not make a token last
+# for good.
+MAX_EXPIRY_SECONDS: Final = 10 * 365 * 86_400
+
+
 @dataclass(frozen=True)
 class Token:
     id: str
@@ -77,6 +132,14 @@ class Token:
 
     def expired(self, now: float) -> bool:
         return self.expires is not None and now >= self.expires
+
+    def state(self, now: float) -> str:
+        """``expired``, ``expiring`` (within the warning time) or ``active``."""
+        if self.expired(now):
+            return "expired"
+        if self.expires is not None and self.expires - now <= WARN_SECONDS:
+            return "expiring"
+        return "active"
 
 
 @dataclass(frozen=True)
@@ -110,6 +173,16 @@ class TokenSet:
         named = _VALUE_ID.match(presented)
         unlisted = named is not None and all(t.id != named.group(1) for t in self.tokens)
         return Match(unlisted=unlisted)
+
+    @property
+    def revision(self) -> str:
+        """Names the list as it stands: the same for the same ids, names, hashes and expiries, and
+        another after any change to them, a replaced ``default`` included. A page sends the one it
+        read, and a change drawn from an older list is refused. It holds no secret: a hash is
+        cut to its first characters, as a token's tag was."""
+        parts = [[t.id, t.name, t.sha256[:16], t.expires] for t in self.tokens]
+        raw = json.dumps(parts, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:16]
 
     def usable(self, now: float) -> int:
         return sum(1 for t in self.tokens if not t.expired(now))
@@ -147,12 +220,14 @@ def check_name(name: str) -> str:
     from mcparr.safety.masker import mask_for_log
 
     if not name.isascii() or _NAME.fullmatch(name) is None:
-        raise TokenError(
+        raise TokenInvalid(
             "a token's name is 1 to 24 characters: lower-case letters and digits, then also "
             "dots, dashes and underscores"
         )
     if mask_for_log(name) != name:
-        raise TokenError("that name looks like a secret and would be hidden in the log: change it")
+        raise TokenInvalid(
+            "that name looks like a secret and would be hidden in the log: change it"
+        )
     return name
 
 
@@ -349,26 +424,41 @@ def _unused_id(taken: set[str]) -> str:
             return candidate
 
 
+def _check_expected(
+    credentials_hash: str | None, entries: Sequence[_Entry], expected: str | None
+) -> None:
+    if expected is not None and _build(credentials_hash, entries).revision != expected:
+        raise StaleTokens("the tokens changed since this was read: nothing was changed")
+
+
 def make_token(
-    data_dir: Path, name: str, expires: float | None = None, *, now: float | None = None
+    data_dir: Path,
+    name: str,
+    expires: float | None = None,
+    *,
+    now: float | None = None,
+    expected: str | None = None,
 ) -> str:
     """Make a named token and return its value, to be shown once. One file changes, so it either
     is on the list or is not. It never replaces anything: a name in use is refused."""
     when = time.time() if now is None else now
     check_name(name)
     if name == DEFAULT_NAME:
-        raise TokenError("the name default is kept for the token made before tokens had names")
+        raise TokenInvalid("the name default is kept for the token made before tokens had names")
     if expires is not None and expires <= when:
-        raise TokenError("the expiry is already past")
+        raise TokenInvalid("the expiry is already past")
+    if expires is not None and expires > when + MAX_EXPIRY_SECONDS:
+        raise TokenInvalid("the expiry is more than ten years away")
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
         entries = _read_entries(data_dir)
+        _check_expected(credentials.mcp_token_sha256, entries, expected)
         count = len([e for e in entries if e.sha256 is not None])
         count += credentials.mcp_token_sha256 is not None
         if count >= MAX_TOKENS:
-            raise TokenError(f"there are {MAX_TOKENS} tokens already: revoke one first")
+            raise TokenConflict(f"there are {MAX_TOKENS} tokens already: revoke one first")
         if any(e.name == name for e in entries):
-            raise TokenError("a token has that name already")
+            raise TokenConflict("a token has that name already")
         token_id = _unused_id({e.id for e in entries})
         value = f"mcp_{token_id}_{secrets.token_urlsafe(32)}"
         entry = _Entry(token_id, name, _digest(value), when, expires, None)
@@ -376,7 +466,19 @@ def make_token(
     return value
 
 
-def revoke_token(data_dir: Path, name: str) -> None:
+def _named(credentials_hash: str | None, entries: Sequence[_Entry], ref: str, by_id: bool) -> str:
+    """The name of the token ``ref`` says (by its id, or by its name), or a TokenConflict."""
+    if ref == DEFAULT_NAME and credentials_hash is not None:
+        return DEFAULT_NAME
+    for e in entries:
+        if e.sha256 is not None and (e.id if by_id else e.name) == ref:
+            return e.name
+    raise TokenConflict("there is no such token")
+
+
+def revoke_token(
+    data_dir: Path, ref: str, *, expected: str | None = None, by_id: bool = False
+) -> None:
     """Take a token off the list. A named token is in one file. ``default`` is in two: the
     credential file's hash goes first, so a crash between the two leaves ``default`` revoked and
     only its metadata behind, which is ignored; the other order would leave a revoked token that
@@ -384,27 +486,30 @@ def revoke_token(data_dir: Path, name: str) -> None:
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
         entries = _read_entries(data_dir)
+        _check_expected(credentials.mcp_token_sha256, entries, expected)
+        name = _named(credentials.mcp_token_sha256, entries, ref, by_id)
         if name == DEFAULT_NAME:
-            if credentials.mcp_token_sha256 is None:
-                raise TokenError("there is no token named default")
             save_credential_file(data_dir, dataclasses.replace(credentials, mcp_token_sha256=None))
             _write_entries(data_dir, [e for e in entries if e.id != DEFAULT_NAME])
             return
-        if not any(e.name == name and e.sha256 is not None for e in entries):
-            raise TokenError(f"there is no token named {name}")
         _write_entries(data_dir, [e for e in entries if e.name != name])
 
 
-def rename_token(data_dir: Path, old: str, new: str) -> None:
+def rename_token(
+    data_dir: Path, ref: str, new: str, *, expected: str | None = None, by_id: bool = False
+) -> None:
     check_name(new)
-    if DEFAULT_NAME in (old, new):
-        raise TokenError("the name default is kept for the token made before tokens had names")
     with _locked(data_dir):
+        credentials = open_credential_file(data_dir, create=False)
         entries = _read_entries(data_dir)
-        if not any(e.name == old for e in entries):
-            raise TokenError(f"there is no token named {old}")
+        _check_expected(credentials.mcp_token_sha256, entries, expected)
+        old = _named(credentials.mcp_token_sha256, entries, ref, by_id)
+        if DEFAULT_NAME in (old, new):
+            raise TokenInvalid(
+                "the name default is kept for the token made before tokens had names"
+            )
         if any(e.name == new for e in entries):
-            raise TokenError("a token has that name already")
+            raise TokenConflict("a token has that name already")
         _write_entries(
             data_dir, [dataclasses.replace(e, name=new) if e.name == old else e for e in entries]
         )

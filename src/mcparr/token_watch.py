@@ -33,7 +33,9 @@ from mcparr.tokens import TOKENS_FILE, TokenError, TokenSet, default_only, load_
 
 POLL_SECONDS: Final = 2.0
 # What to do about a token file that cannot be used. Said once, here, for health and for ``check``.
-REPAIR_HINT: Final = "Repair the file, or remove it and run `mcparr token` to make a token again"
+REPAIR_HINT: Final = (
+    "Repair the file, or remove it and make the tokens again with `mcparr token make NAME`"
+)
 
 type _Stat = tuple[int, int, int] | None
 

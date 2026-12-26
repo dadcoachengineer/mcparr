@@ -242,6 +242,11 @@ class ActivityEntry:
     # Why a failed call failed: one word of mcparr.reasons.REASONS, MCParr's own, never an app's
     # text (#421). None for a call that did not fail, and in a row recorded before MCParr kept it.
     reason: str | None = None
+    # Which bearer token an HTTP call came with (#464): its id, which a rename does not change,
+    # and its name when the call was made. None over stdio and in a row recorded before MCParr
+    # kept it. Never returned by an MCP tool.
+    token_id: str | None = None
+    token_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -261,7 +266,7 @@ class ActivitySummary:
     failures: list[ActivityRecord]
 
 
-ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome", "reason")
+ACTIVITY_FILTERS: Final = ("tool", "instance", "outcome", "reason", "token")
 _DISTINCT_ACTIVITY: Final = {
     "tool": "SELECT DISTINCT tool FROM activity ORDER BY tool LIMIT ?",
     "instance": "SELECT DISTINCT instance FROM activity WHERE instance IS NOT NULL"
@@ -269,6 +274,9 @@ _DISTINCT_ACTIVITY: Final = {
     "outcome": "SELECT DISTINCT outcome FROM activity ORDER BY outcome LIMIT ?",
     "reason": "SELECT DISTINCT reason FROM activity WHERE reason IS NOT NULL"
     " ORDER BY reason LIMIT ?",
+    # Ids, newest use first: the page labels each with the token's name now, or its last name.
+    "token": "SELECT token_id FROM activity WHERE token_id IS NOT NULL"
+    " GROUP BY token_id ORDER BY MAX(id) DESC LIMIT ?",
 }
 
 
@@ -406,8 +414,9 @@ class Database:
                 )
             conn.execute(
                 "INSERT INTO activity (time, client, tool, instance, arguments, outcome,"
-                " duration_ms, result_bytes, transport, address, masking_shown, reason)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " duration_ms, result_bytes, transport, address, masking_shown, reason,"
+                " token_id, token_name)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     entry.time,
                     entry.client,
@@ -421,6 +430,8 @@ class Database:
                     entry.address,
                     entry.masking_shown,
                     entry.reason,
+                    entry.token_id,
+                    entry.token_name,
                 ),
             )
             return _stored_highs(conn) if marker_highs else {}
@@ -429,7 +440,8 @@ class Database:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address, masking_shown, reason FROM activity"
+                " result_bytes, transport, address, masking_shown, reason, token_id, token_name"
+                " FROM activity"
                 " ORDER BY id DESC LIMIT ?",
                 (limit,),
             ).fetchall()
@@ -447,16 +459,18 @@ class Database:
         unknown = set(given) - set(ACTIVITY_FILTERS)
         if unknown:
             raise ValueError(f"no activity filter named {sorted(unknown)}")
-        tool, instance, outcome, reason = (given.get(column) for column in ACTIVITY_FILTERS)
+        tool, instance, outcome, reason, token = (given.get(c) for c in ACTIVITY_FILTERS)
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address, masking_shown, reason FROM activity"
+                " result_bytes, transport, address, masking_shown, reason, token_id, token_name"
+                " FROM activity"
                 " WHERE (:before IS NULL OR id < :before)"
                 " AND (:tool IS NULL OR tool = :tool)"
                 " AND (:instance IS NULL OR instance = :instance)"
                 " AND (:outcome IS NULL OR outcome = :outcome)"
                 " AND (:reason IS NULL OR reason = :reason)"
+                " AND (:token IS NULL OR token_id = :token)"
                 " ORDER BY id DESC LIMIT :limit",
                 {
                     "before": before_id,
@@ -464,6 +478,7 @@ class Database:
                     "instance": instance,
                     "outcome": outcome,
                     "reason": reason,
+                    "token": token,
                     "limit": limit,
                 },
             ).fetchall()
@@ -487,7 +502,8 @@ class Database:
             ).fetchall()
             bad = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
-                " result_bytes, transport, address, masking_shown, reason FROM activity"
+                " result_bytes, transport, address, masking_shown, reason, token_id, token_name"
+                " FROM activity"
                 " WHERE outcome NOT IN ('ok', 'cancelled') ORDER BY time DESC, id DESC LIMIT ?",
                 (failures,),
             ).fetchall()
@@ -497,6 +513,26 @@ class Database:
             clients=[(str(row[0]), float(row[1])) for row in seen],
             failures=[ActivityRecord(row[0], ActivityEntry(*row[1:])) for row in bad],
         )
+
+    def token_names(self) -> dict[str, str]:
+        """The name each token had at its latest recorded call, by token id: what Activity shows
+        for a token that is no longer on the list."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT token_id, token_name FROM activity WHERE id IN"
+                " (SELECT MAX(id) FROM activity WHERE token_id IS NOT NULL GROUP BY token_id)"
+                " AND token_name IS NOT NULL"
+            ).fetchall()
+        return {str(token_id): str(name) for token_id, name in rows}
+
+    def token_last_calls(self) -> dict[str, tuple[str, str | None]]:
+        """The client and address of each token's latest recorded call, by token id."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT token_id, client, address FROM activity WHERE id IN"
+                " (SELECT MAX(id) FROM activity WHERE token_id IS NOT NULL GROUP BY token_id)"
+            ).fetchall()
+        return {str(token_id): (str(client), address) for token_id, client, address in rows}
 
     def activity_values(self, limit: int = 500) -> dict[str, list[str]]:
         """The distinct values of each filter column, for the page's filter lists."""
@@ -730,7 +766,7 @@ class Database:
             rows = conn.execute(
                 "SELECT id, time, client, tool, instance, arguments, outcome, duration_ms,"
                 # The client's transport and address are not exported: NULL stands in for each.
-                " result_bytes, NULL, NULL, NULL, reason FROM activity"
+                " result_bytes, NULL, NULL, NULL, reason, NULL, token_name FROM activity"
                 " WHERE id > ? ORDER BY id LIMIT ?",
                 (after_id, limit),
             ).fetchall()
@@ -1061,15 +1097,17 @@ def _add_rejection_seq(conn: sqlite3.Connection) -> None:
 
 def _add_activity_transport(conn: sqlite3.Connection) -> None:
     """Add ``activity.transport``, ``activity.address``, ``activity.masking_shown`` and
-    ``activity.reason`` to a database made before them (#324, #333, #421):
+    ``activity.reason``, ``activity.token_id`` and ``activity.token_name`` to a database made before
+    them (#324, #333, #421, #464):
     older rows read as NULL, unknown. The schema version stays 2: an older MCParr names its
     columns, so it never reads these and its rows leave them NULL. The reason's index is made here,
     after the column, since a database from before it has none to index at open."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(activity)")}
-    for column in ("transport", "address", "masking_shown", "reason"):
+    for column in ("transport", "address", "masking_shown", "reason", "token_id", "token_name"):
         if column not in columns:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS activity_reason ON activity (reason)")
+    conn.execute("CREATE INDEX IF NOT EXISTS activity_token ON activity (token_id)")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:

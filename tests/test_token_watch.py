@@ -132,7 +132,7 @@ async def test_the_server_starts_with_a_damaged_token_file_and_default_alone(
     assert [t.name for t in watch.current.tokens] == ["default"]
     assert watch.problem is not None
     assert "tokens.json" in watch.problem
-    assert "run `mcparr token`" in watch.problem
+    assert "mcparr token make NAME" in watch.problem
     assert harness.token is not None
     assert harness.token not in watch.problem
 
@@ -150,7 +150,7 @@ def test_the_health_message_for_a_damaged_file_names_the_file_and_the_way_out_an
     [message] = [m for m in health.messages() if m.key == cli.HTTP_FILES_KEY]
     assert message.severity == Severity.ERROR
     assert "tokens.json" in message.message
-    assert "run `mcparr token`" in message.message
+    assert "mcparr token make NAME" in message.message
     assert harness.token is not None
     for secret in (harness.token, "work-desktop"):
         assert secret not in message.message
@@ -169,7 +169,7 @@ def test_mcparr_check_says_a_damaged_token_file_is_an_error(
     assert cli.main(["check", "--data-dir", str(tmp_path)], env={}) == 2
     err = capsys.readouterr().err
     assert "tokens.json cannot be used" in err
-    assert "run `mcparr token`" in err
+    assert "mcparr token make NAME" in err
 
 
 def test_the_watch_reads_a_credential_file_it_cannot_and_keeps_the_default_last_read(

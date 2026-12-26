@@ -35,8 +35,19 @@ server also reads every 2 seconds), before the answer in the web interface, and 
 at its next message, so within about 15 seconds when quiet. A damaged `tokens.json` leaves `default`
 alone in force and the server running. A named token is hidden by its `mcp_` prefix in text, also
 right after a percent escape, and a file name such as `mcp_settings_backup_2024_final.json` is
-left alone. A stop no longer waits for a locked database to record a last use. The tokens are
-made in a later change.
+left alone. A stop no longer waits for a locked database to record a last use.
+
+`mcparr token make NAME`, `list`, `revoke NAME` and `rename OLD NEW` manage them. Plain
+`mcparr token` still prints one new token and replaces only the one named `default`. The web
+interface gets matching routes that refuse a stale page. The old route that replaced the one
+token is gone, so a page left open across the upgrade cannot replace `default` unwarned.
+
+Activity records which token a call came with and can filter by it. A renamed token keeps its
+history under the new name, and a revoked one shows as `name (revoked)`. The log export adds
+`token`, the name at the call.
+
+The web interface has a page, Settings, Access, to make, rename and revoke tokens, with no
+password. "Connect an assistant" on Home adds a token beside the others, never replacing one.
 
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's

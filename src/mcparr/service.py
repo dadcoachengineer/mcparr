@@ -677,6 +677,21 @@ def _transport(ctx: ServerRequestContext[Any], runtime: Runtime) -> tuple[str, s
     return "http", address_text(address) if address is not None else None
 
 
+def _call_token(ctx: ServerRequestContext[Any]) -> tuple[str | None, str | None]:
+    """The id and name of the bearer token an HTTP call came with (#464), as the HTTP layer set
+    them; None for both over stdio, which has no token."""
+    if not isinstance(ctx.request, HTTPConnection):
+        return None, None
+    found = ctx.request.scope.get("mcparr.token")
+    if (
+        isinstance(found, tuple)
+        and len(found) == 2
+        and all(isinstance(part, str) for part in found)
+    ):
+        return found[0], found[1]
+    return None, None
+
+
 def _activity_arguments(held: HeldSecrets, arguments: Mapping[str, Any]) -> str:
     """A call's arguments as its Activity entry keeps them: ``held``'s values and every secret
     shape masked, and cut to length, never through a marker (#333)."""
@@ -1611,6 +1626,7 @@ class McpService:
                 own = {name for kind, name in used if kind == spec.service}
                 instance = own.pop() if len(own) == 1 else None
             transport, address = _transport(ctx, self.runtime)
+            token_id, token_name = _call_token(ctx)
             entry = ActivityEntry(
                 time=time.time(),
                 client=_client_name(ctx, held),
@@ -1626,6 +1642,8 @@ class McpService:
                 transport=transport,
                 address=address,
                 masking_shown=shown.kinds_recorded(policy, spec.service if spec else None),
+                token_id=token_id,
+                token_name=token_name,
             )
             # The arguments, a validation error and log lines are noted too (#300).
             self._note_user_names(held, self.runtime)

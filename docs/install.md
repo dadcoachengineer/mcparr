@@ -71,7 +71,9 @@ writes, and when each was last used is in a new table of the database, which 0.6
 going back, `default` works as before and every other token is refused, since 0.6.1 does not know it.
 A `default` that was revoked stays revoked. A token with an expiry is not `default`: 0.6.1 cannot
 see an expiry. If 0.6.1 replaces its token, that one becomes `default` when you upgrade again, and
-the other tokens are all still there.
+the other tokens are all still there. The activity table gains two columns, the token's id and its
+name at the call, with an index, keeping the schema version. 0.6.1 names the columns it uses, so it
+writes its rows with no token, and Activity shows none for them.
 
 How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
 a configuration that fails to reload cannot keep a revoked token alive. The server compares the
@@ -306,7 +308,10 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr` | The server: one HTTP port for the web interface and, when switched on, MCP at `/mcp`. |
 | `mcparr --stdio` | MCP over standard input and output, for a client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
-| `mcparr token` | Creates the HTTP transport's bearer token. It's printed once and stored only as a hash. |
+| `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash. |
+| `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
+| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. |
+| `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |
 | `mcparr admin create` | Creates the web interface's administrator. It prompts for the password and never takes it as an argument. |
 
 ## MCP over HTTP

@@ -45,11 +45,7 @@ from mcparr.applog import configure_logging, mask_early_records, set_level
 from mcparr.config import CONFIG_FILE, Bind, Config, ConfigError
 from mcparr.credentials import (
     CredentialError,
-    credential_lock,
-    new_mcp_token,
-    open_credential_file,
     prune_retired,
-    save_credential_file,
 )
 from mcparr.db import Database, DatabaseError
 from mcparr.health import Health, Severity
@@ -75,8 +71,10 @@ from mcparr.stop import (
     StopGuard,
     watch_uvicorn,
 )
+from mcparr.token_cli import ACTIONS as TOKEN_ACTIONS
+from mcparr.token_cli import run as token_run
 from mcparr.token_watch import REPAIR_HINT, TokenWatch
-from mcparr.tokens import TOKENS_FILE, WARN_SECONDS, TokenError, load_tokens
+from mcparr.tokens import EXPIRES_HELP, TOKENS_FILE, WARN_SECONDS, TokenError, load_tokens
 from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
@@ -209,10 +207,15 @@ def _parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         choices=["check", "token", "admin"],
-        help="check: validate and exit; token: create the HTTP transport's bearer token; "
-        "admin create: create the web interface's administrator",
+        help="check: validate and exit; token: make a new bearer token for the HTTP transport "
+        "named default (token make NAME, token list, token revoke NAME and token rename OLD NEW "
+        "work on the named ones); admin create: create the web interface's administrator",
     )
-    parser.add_argument("action", nargs="?", choices=["create"], help=argparse.SUPPRESS)
+    parser.add_argument("action", nargs="?", help=argparse.SUPPRESS)
+    parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--expires", default="never", help=f"a token's expiry (token make): {EXPIRES_HELP}"
+    )
     parser.add_argument(
         "--username", default="admin", help="the administrator's name (admin create)"
     )
@@ -742,6 +745,16 @@ def create_admin_command(
     return 0
 
 
+def _token_use_is_right(args: argparse.Namespace) -> bool:
+    """Whether ``token`` has an action it knows and the names that action takes."""
+    if args.action is None:
+        return bool(not args.names and args.expires == "never")
+    wanted = TOKEN_ACTIONS.get(args.action)
+    if wanted is None or len(args.names) != wanted:
+        return False
+    return bool(args.action == "make" or args.expires == "never")
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -750,9 +763,20 @@ def main(
     prompt: Callable[[str], str] = getpass.getpass,
 ) -> int:
     args = _parser().parse_args(argv)
-    if (args.command == "admin") != (args.action == "create"):
+    if args.command == "admin" and (args.action != "create" or args.names):
         _parser().print_usage(sys.stderr)
         sys.stderr.write("mcparr: use `mcparr admin create`\n")
+        return EXIT_CONFIG
+    if args.command == "token" and not _token_use_is_right(args):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write(
+            "mcparr: use `mcparr token`, `token make NAME`, `token list`, `token revoke NAME` "
+            "or `token rename OLD NEW`; a name that begins with a dash follows `--`\n"
+        )
+        return EXIT_CONFIG
+    if args.command not in ("admin", "token") and (args.action or args.names):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write(f"mcparr: {args.command} takes no argument\n")
         return EXIT_CONFIG
     environment = dict(os.environ) if env is None else env
     data_dir: Path = args.data_dir or default_data_dir(environment)
@@ -777,17 +801,15 @@ def main(
             sys.stdout.write(f"configuration is valid: {instances} instances\n")
             return 0
         if args.command == "token":
-            # Read inside the lock, so a change another writer makes meanwhile is not undone.
-            with credential_lock(data_dir):
-                credentials = open_credential_file(data_dir, create=is_new_data_dir(data_dir))
-                token, updated = new_mcp_token(credentials)
-                save_credential_file(data_dir, updated)
-            sys.stdout.write(f"{token}\n")
-            sys.stderr.write(
-                "mcparr: this is the HTTP transport's new bearer token. It is shown once and "
-                "stored only as a hash; any earlier token no longer works.\n"
+            return token_run(
+                data_dir,
+                args.action,
+                args.names,
+                args.expires,
+                out=sys.stdout,
+                err=sys.stderr,
+                tty=sys.stdout.isatty(),
             )
-            return 0
         if args.command == "admin":
             return create_admin_command(data_dir, kinds, environment, args.username, prompt)
         if args.stdio:

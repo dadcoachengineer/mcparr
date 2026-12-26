@@ -255,7 +255,19 @@ async def test_a_password_sent_with_a_change_is_an_unknown_field(site: Site, pas
             await c.request("DELETE", "/api/v1/instances/main", json=body),
             await c.put("/api/v1/tools", json={**body, "tools": {}}),
             await c.put("/api/v1/settings/general", json={**body, "server": {}}),
-            await c.post("/api/v1/settings/token", json={"password": password}),
+            await c.post(
+                "/api/v1/settings/tokens",
+                json={"name": "laptop", "revision": "x", "password": password},
+            ),
+            await c.put(
+                "/api/v1/settings/tokens/laptop",
+                json={"name": "phone", "revision": "x", "password": password},
+            ),
+            await c.request(
+                "DELETE",
+                "/api/v1/settings/tokens/laptop",
+                json={"revision": "x", "password": password},
+            ),
             await c.put("/api/v1/settings/logging", json={**body, "destinations": []}),
             await c.post(
                 "/api/v1/settings/logging/test",
