@@ -89,6 +89,7 @@ from mcparr.tools.registry import (
     ToolSpec,
     UnexpectedAnswer,
 )
+from mcparr.words import counted
 
 MAX_LIBRARIES: Final = 200
 MAX_SESSIONS: Final = 100
@@ -1286,10 +1287,9 @@ class LibraryList(MediaOutput):
                     "its own."
                 )
             elif not self.items and self.users_read != self.users_total:
-                said.append(
-                    f"Marks were read for {self.users_read} of {self.users_total} users: no item "
-                    "is shown, since for each the mark of a user was missing."
-                )
+                # Why the page is empty is said below, by the count of what was left out: a page
+                # past the end, or a filter nothing fits, is empty for another reason.
+                said.append(f"Marks were read for {self.users_read} of {self.users_total} users.")
             elif any(i.users_read != self.users_total for i in self.items):
                 said.append(
                     "For some items the marks of not every user could be read (`users_read` is "
@@ -1298,10 +1298,10 @@ class LibraryList(MediaOutput):
                     "no mark or no saved position for, or that the user may not see."
                 )
         if self.left_out_unread:
+            who = "nobody" if self.played == "nobody" else "somebody"
             said.append(
-                f"{self.left_out_unread} items left out: the mark of not every user could be "
-                f"read for them, so they cannot be said to be played by "
-                f"{'nobody' if self.played == 'nobody' else 'somebody'}."
+                f"{counted(self.left_out_unread, 'item')} left out, since not every user's mark "
+                f"could be read there: that is not enough to say played by {who}."
             )
         if self.played == "nobody":
             said.append(
