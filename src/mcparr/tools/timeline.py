@@ -83,11 +83,17 @@ MAX_DAYS: Final = 14
 DEFAULT_LIMIT: Final = 25
 MAX_LIMIT: Final = 100
 
-NOT_COMPARED: Final = (
+_COMPARED: Final = (
     "Versions, warnings and whether an app answered are compared with the snapshots a call of "
     "stack_health or stack_timeline keeps, at most one in 6 hours for each app, free space for "
-    "Sonarr, Radarr and Lidarr, and which containers Docker has. Not compared: anything else an "
-    "app reports."
+    "Sonarr, Radarr and Lidarr"
+)
+_REST: Final = ". Not compared: anything else an app reports."
+NOT_COMPARED: Final = f"{_COMPARED}, and which containers Docker has{_REST}"
+NOT_COMPARED_NO_DOCKER: Final = f"{_COMPARED}{_REST}"
+NOT_COMPARED_LIST_OFF: Final = (
+    f"{NOT_COMPARED_NO_DOCKER} Nor is which containers Docker has: docker_containers is switched "
+    "off in the settings."
 )
 NOT_COMPARED_OFF: Final = (
     "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
@@ -125,6 +131,10 @@ REMOVED_UNSEEN: Final = (
 REMOVED_LIMITS: Final = (
     "Removals are found by comparing two looks at Docker: one after the later look, or of a "
     "container made after the earlier one, isn't seen."
+)
+REMOVED_UNNAMED: Final = (
+    "A removed container's name isn't known where MCParr holds none: it keeps names in memory "
+    "only, so a restart drops them."
 )
 REMOVED_RENAMED: Final = (
     "A container renamed and also made anew between the two looks can't be told from a removed one."
@@ -544,6 +554,7 @@ class StackTimeline(ToolOutput):
     # Of the containers not inspected, over all instances: see ``_Read``.
     _ask_again: int = PrivateAttr(default=0)
     _past_limit: int = PrivateAttr(default=0)
+    _no_ref: int = PrivateAttr(default=0)
     # What the looks say of removals, by Docker instance, for the notes.
     _removals: tuple[_Compared, ...] = PrivateAttr(default=())
     _logs_on: bool = PrivateAttr(default=True)
@@ -563,7 +574,7 @@ class StackTimeline(ToolOutput):
         # First, since a container Docker keeps restarting may be among them.
         blind = sum(s.not_inspected for s in whole.sources.values())
         if blind:
-            said.append(_blind_note(blind, whole._ask_again, whole._past_limit))
+            said.append(_blind_note(blind, whole._ask_again, whole._past_limit, whole._no_ref))
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
         if not whole.groups and not skipped and not whole.removed_containers:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
@@ -714,7 +725,7 @@ class StackTimeline(ToolOutput):
 # --- the words of the text ------------------------------------------------------------------------
 
 
-def _blind_note(blind: int, ask_again: int, past_limit: int) -> str:
+def _blind_note(blind: int, ask_again: int, past_limit: int, no_ref: int) -> str:
     """The containers that may have been restarted by Docker and were not found out. It says to
     ask again only for those that another call can read."""
     said = (
@@ -730,11 +741,18 @@ def _blind_note(blind: int, ask_again: int, past_limit: int) -> str:
     if past_limit:
         # A shorter since reads nothing new: the window ends now, and these are its older ones.
         said += (
-            f" A call reads the details of at most {MAX_INSPECTED} containers, the most telling "
-            f"first, so {counted(past_limit, 'container')} were not asked for: docker_container "
-            "reads any one of them (docker_containers lists them)."
+            f" A call reads the details of at most {MAX_INSPECTED} containers for each Docker, the "
+            f"most telling first, so {counted(past_limit, 'container')} "
+            f"{'was' if past_limit == 1 else 'were'} not asked for: docker_container reads any "
+            "one whose name docker_containers shows."
         )
-    rest = blind - ask_again - past_limit
+    if no_ref:
+        has = "has" if no_ref == 1 else "have"
+        said += (
+            f" {counted(no_ref, 'container')} {has} neither an ID nor a shown name to ask for "
+            "details by."
+        )
+    rest = blind - ask_again - past_limit - no_ref
     if rest:
         said += (
             f" Asking again changes nothing for {counted(rest, 'container')} (reading details is "
@@ -832,16 +850,16 @@ def _removed_line(removed: RemovedContainers) -> str:
     named = list(removed.names)
     if removed.names_not_shown:
         named.append(f"and {removed.names_not_shown} more")
+    one = removed.count == 1
     if named and removed.names_unknown:
-        named.append(f"and {removed.names_unknown} whose names aren't known")
+        theirs = "name isn't" if removed.names_unknown == 1 else "names aren't"
+        named.append(f"and {removed.names_unknown} whose {theirs} known")
     what = counted(removed.count, "container")
     between = f"between {_short(removed.earlier)} and {_short(removed.later)}"
     said = f"docker {removed.instance}: {what} removed {between}"
     if not named:
-        return (
-            f"{said}; names aren't known, as MCParr keeps them in memory only and has not listed "
-            "them since it started."
-        )
+        theirs = "its name isn't" if one else "their names aren't"
+        return f"{said}; {theirs} known."
     return f"{said}: {', '.join(named)}"
 
 
@@ -860,6 +878,14 @@ def _removal_notes(whole: StackTimeline) -> list[str]:
                 f"No removal of a container of docker {found.instance} between the looks at "
                 f"{_short(found.earlier)} and {_short(found.later)}."
             )
+    for found in whole._removals:
+        if found.unchecked:
+            said.append(
+                f"This call could not read all of docker {found.instance}'s containers, so one "
+                "listed as removed may be there again."
+            )
+    if any(removed.names_unknown for removed in whole.removed_containers):
+        said.append(REMOVED_UNNAMED)
     if whole.removed_containers:
         said.append(REMOVED_RENAMED)
     if any(found.why is None for found in whole._removals):
@@ -973,6 +999,24 @@ class _Compared:
     count: int = 0
     earlier: str = ""
     later: str = ""
+    # Listed as removed, though this call could not read the whole list to see it is not back.
+    unchecked: bool = False
+
+
+@dataclass(frozen=True)
+class _Present:
+    """The containers one Docker listed in this call, as the codes a look keeps."""
+
+    names: frozenset[str]
+    ids: frozenset[str]
+    whole: bool
+
+
+def _not_compared(instances: Sequence[Instance], allowed: Tools) -> str:
+    """What is compared, and of Docker's containers only where removals are."""
+    if not any(i.kind == "docker" for i in instances):
+        return NOT_COMPARED_NO_DOCKER
+    return NOT_COMPARED if allowed.is_enabled("docker_containers") else NOT_COMPARED_LIST_OFF
 
 
 def _removals(
@@ -981,10 +1025,11 @@ def _removals(
     since: datetime,
     now: datetime,
     allowed: Tools,
+    current: Mapping[str, _Present],
 ) -> tuple[list[RemovedContainers], tuple[_Compared, ...]]:
-    """The containers each Docker's earlier look had and its latest has not. Nothing where the
-    tool that lists them is switched off. A name is shown where this process has listed it, masked
-    by the rules of this call."""
+    """The containers each Docker's earlier look had and its latest has not, less those this
+    call has listed. Nothing where the tool that lists them is switched off. A name is shown
+    where this process has listed it, masked by the rules of this call."""
     listed: list[RemovedContainers] = []
     compared: list[_Compared] = []
     if not allowed.is_enabled("docker_containers") or not snapshots.has_key():
@@ -1005,25 +1050,32 @@ def _removals(
             continue
         then = _iso(datetime.fromtimestamp(result.earlier, tz=UTC))
         later = _iso(datetime.fromtimestamp(result.later, tz=UTC))
-        compared.append(_Compared(i.name, None, len(result.gone), then, later))
-        if not result.gone:
+        present = current.get(i.name)
+        gone = {name for name, _ in result.gone}
+        if present is not None:
+            gone -= {
+                name for name, ident in result.gone if name in present.names or ident in present.ids
+            }
+        unchecked = bool(gone) and (present is None or not present.whole)
+        compared.append(_Compared(i.name, None, len(gone), then, later, unchecked))
+        if not gone:
             continue
-        held = {snapshots.name_code(name): name for name in seen_names.names(i.name)}
+        held = {snapshots.name_code(i.name, name): name for name in seen_names.names(i.name)}
         with reading_as("docker"):
             shown = sorted(
                 (
                     name
-                    for gone in result.gone
-                    if gone in held and (name := docker.shown_name(held[gone])) is not None
+                    for code in gone
+                    if code in held and (name := docker.shown_name(held[code])) is not None
                 ),
                 key=unfenced,
             )
         listed.append(
             RemovedContainers(
                 instance=i.name,
-                count=len(result.gone),
+                count=len(gone),
                 names=shown[:MAX_MEMBERS],
-                names_unknown=len(result.gone) - len(shown),
+                names_unknown=len(gone) - len(shown),
                 names_not_shown=max(len(shown) - MAX_MEMBERS, 0),
                 earlier=then,
                 later=later,
@@ -1062,6 +1114,9 @@ class _Read:
     # Of ``not_inspected``: those a second call may read, and those past ``MAX_INSPECTED``.
     ask_again: int = 0
     past_limit: int = 0
+    # Of ``not_inspected``: those with nothing to ask for their details by.
+    no_ref: int = 0
+    present: _Present | None = None  # Docker: what it listed
     more: bool = False
     undated: int = 0
     after_now: int = 0
@@ -1296,6 +1351,7 @@ _AGO: Final = re.compile(
 class _Seen:
     name: str | None
     ref: str | None  # what its details are asked by
+    key: str  # which container it is, also where it has no ref
     handle: str | None
     what: str
     least: float
@@ -1310,7 +1366,8 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
     far as a rounded text can say it: those whose least age is within it."""
     window = (now - since).total_seconds()
     found: list[_Seen] = []
-    for c in containers:
+    for index, c in enumerate(containers):
+        key = c.ref or f"#{index}"
         text = unfenced(c.status)
         created = moment(c.created)
         new = created if created is not None and created >= since else None
@@ -1322,7 +1379,7 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                 what = "container_restarted"
                 if new is not None and span[1] + _CREATION_SLACK >= (now - new).total_seconds():
                     what = "container_new"
-                found.append(_Seen(c.name, c.ref, c.handle, what, *span, created=new))
+                found.append(_Seen(c.name, c.ref, key, c.handle, what, *span, created=new))
         elif c.state in ("exited", "dead", "restarting") and (ago := _AGO.fullmatch(text)):
             span = docker_span(ago["words"])
             if span and span[0] <= window:
@@ -1337,7 +1394,9 @@ def _timed(containers: Sequence[Any], now: datetime, since: datetime) -> list[_S
                         what = "container_stopped_on_request"
                     else:
                         what = "container_stopped"
-                found.append(_Seen(c.name, c.ref, c.handle, what, *span, code=code, created=new))
+                found.append(
+                    _Seen(c.name, c.ref, key, c.handle, what, *span, code=code, created=new)
+                )
     # The most telling first, in case not all are inspected: what ended badly, then what was
     # restarted (whether Docker did it), then the rest; the most recent first within each.
     found.sort(key=lambda s: (_PRIORITY.get(s.what, 3), s.least))
@@ -1355,10 +1414,19 @@ async def _docker(
     )
     found.requests = 1
     found.checked = listing.returned
+    if snapshots.has_key():
+        rows, whole = listing.listed
+        found.present = _Present(
+            frozenset(snapshots.name_code(instance, name) for name, _ in rows if name),
+            frozenset(snapshots.ident_code(instance, ident) for _, ident in rows if ident),
+            whole,
+        )
     if listing.truncated:
         found.more = True
         found.why = "page_limit"
-    for c in listing.containers:
+    for index, c in enumerate(listing.containers):
+        # Which container: its id, or its row where there is nothing to ask for it by.
+        which = c.ref or f"#{index}"
         created = moment(c.created)
         if created is not None and created >= since:
             found.events.append(
@@ -1367,7 +1435,7 @@ async def _docker(
                     instance,
                     "container_created",
                     created,
-                    container=c.ref,
+                    container=which,
                     handle=c.handle,
                     member=Member(
                         name=c.name,
@@ -1431,14 +1499,17 @@ async def _docker(
 
     def unread(index: int, seen: _Seen) -> None:
         found.not_inspected += 1
-        if not exact_times or not seen.ref:
+        if not exact_times:
+            return
+        if not seen.ref:
+            found.no_ref += 1
             return
         if index >= MAX_INSPECTED:
             found.past_limit += 1
         elif index not in exact:  # cut by the time limit, or its request failed
             found.ask_again += 1
 
-    merged: set[str | None] = set()
+    merged: set[str] = set()
     for index, seen in enumerate(candidates):
         detail = exact.get(index)
         if seen.what == "container_new":
@@ -1493,14 +1564,14 @@ async def _docker(
                     what,
                     exact_at,
                     member=member,
-                    container=seen.ref,
+                    container=seen.key,
                     handle=seen.handle,
                     # Its restarts all came after its creation, inside the window: it began here.
                     early=restarted_by_docker and seen.created is None,
                 )
             )
             if seen.created is not None and TIERS[what] == "trouble":
-                merged.add(seen.ref)
+                merged.add(seen.key)
             continue
         # No detail, or one with no time (Docker writes 0001-01-01 for one that never was): the
         # time of the text stands, marked about.
@@ -1525,12 +1596,12 @@ async def _docker(
                 at,
                 approximate=True,
                 member=member,
-                container=seen.ref,
+                container=seen.key,
                 handle=seen.handle,
             )
         )
         if seen.created is not None and TIERS[seen.what] == "trouble":
-            merged.add(seen.ref)
+            merged.add(seen.key)
         if seen.what == "container_restarted":
             unread(index, seen)
         found.why = found.why or "times_approximate"
@@ -1539,7 +1610,6 @@ async def _docker(
     found.events = [
         e
         for e in found.events
-        # One with no id and no name shown can't be told from another such: its creation stays.
         if not (e.what == "container_created" and e.container and e.container in merged)
     ]
     if not exact_times:
@@ -1784,6 +1854,7 @@ async def _compare(
     taken: tuple[int, list[str]],
     allowed: Tools,
     failed: set[tuple[str, str]],
+    current: Mapping[str, _Present],
 ) -> tuple[
     list[AppChange],
     tuple[int, int],
@@ -1860,9 +1931,9 @@ async def _compare(
         (max(len(changes) - MAX_CHANGES, 0), max(len(drops) - MAX_CHANGES, 0)),
         drops[:MAX_CHANGES],
         looks,
-        NOT_COMPARED,
+        _not_compared(instances, allowed),
         await _disks(store, instances, found, hidden | failed),
-        _removals(instances, found, since, now, allowed),
+        _removals(instances, found, since, now, allowed, current),
     )
 
 
@@ -2009,8 +2080,14 @@ def stack_timeline_tool(
             for s, _ in results
             if s.state == "not_read" and s.why != "switched_off"
         }
+        # The containers this call has listed: none of them is removed, whatever a look says.
+        current = {
+            s.instance: read.present
+            for s, read in results
+            if s.kind == "docker" and read is not None and read.present is not None
+        }
         shown, hidden, drops, looks, not_compared, (disks, more_disks), removed = await _compare(
-            sources, enabled, since, now, taken, allowed, failed
+            sources, enabled, since, now, taken, allowed, failed, current
         )
         answer = StackTimeline(
             since=since_iso,
@@ -2042,6 +2119,7 @@ def stack_timeline_tool(
         answer._ask_again = sum(read.ask_again for _, read in results if read is not None)
         answer._logs_on = allowed.is_enabled("docker_logs")
         answer._past_limit = sum(read.past_limit for _, read in results if read is not None)
+        answer._no_ref = sum(read.no_ref for _, read in results if read is not None)
         return answer
 
     return ToolSpec(

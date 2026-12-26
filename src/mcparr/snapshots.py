@@ -39,7 +39,12 @@ _log = logging.getLogger("mcparr.snapshots")
 
 # A label no other code has: it starts with a NUL byte.
 _LABEL: Final = b"\x00mcparr snapshot code v1"
+# Containers have codes of their own: no warning's or path's code can be one of them.
+_CONTAINER_LABEL: Final = b"\x00mcparr snapshot container code v1"
 _KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar("snapshot_key", default=None)
+_CONTAINER_KEY: contextvars.ContextVar[bytes | None] = contextvars.ContextVar(
+    "snapshot_container_key", default=None
+)
 MAX_CODES: Final = 50
 # Digits and dots with at most a short suffix: 4.0.8.1234, 2.3.1-beta1, 1.40.0+build5.
 _PLAIN: Final = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,4}(?:[-+][0-9A-Za-z.]{1,12})?")
@@ -62,9 +67,11 @@ OLD_WINDOWS: Final = 2
 def deriving(secret: bytes) -> Iterator[None]:
     """Within this block :func:`code` derives codes from ``secret``."""
     token = _KEY.set(download_code.derive_key(secret, _LABEL))
+    containers = _CONTAINER_KEY.set(download_code.derive_key(secret, _CONTAINER_LABEL))
     try:
         yield
     finally:
+        _CONTAINER_KEY.reset(containers)
         _KEY.reset(token)
 
 
@@ -73,7 +80,12 @@ def code(text: str) -> str:
     key = _KEY.get()
     if key is None:
         raise RuntimeError("a snapshot code is derived inside a tool call")
-    return "sc-" + download_code.letters(key, text.encode("utf-8"))
+    return "sc-" + download_code.letters(key, _bytes(text))
+
+
+def _bytes(text: str) -> bytes:
+    # A lone surrogate, which an app's JSON can hold, must not take the answer down.
+    return text.encode("utf-8", "surrogatepass")
 
 
 def has_key() -> bool:
@@ -120,18 +132,31 @@ class Look:
     containers: Sequence[Listed] | None = None
 
 
-def container_codes(listed: Sequence[Listed] | None) -> tuple[str, ...] | None:
+def container_codes(instance: str, listed: Sequence[Listed] | None) -> tuple[str, ...] | None:
     """A ``name.id`` pair of keyed codes for each container; None for no list, or one longer than
     is kept."""
     if listed is None or len(listed) > MAX_ROSTER:
         return None
-    pairs = {f"{code(c.name)[3:]}.{code(c.ident)[3:]}" for c in listed}
+    pairs = {f"{name_code(instance, c.name)}.{ident_code(instance, c.ident)}" for c in listed}
     return tuple(sorted(pairs))
 
 
-def name_code(name: str) -> str:
-    """The code that stands for a container's name in :func:`container_codes`."""
-    return code(name)[3:]
+def _container_code(what: str, instance: str, text: str) -> str:
+    key = _CONTAINER_KEY.get()
+    if key is None:
+        raise RuntimeError("a snapshot code is derived inside a tool call")
+    return download_code.letters(key, _bytes("\0".join((what, instance, text))))
+
+
+def name_code(instance: str, name: str) -> str:
+    """The code that stands for a container's name in :func:`container_codes`: the same name on
+    another Docker has another code."""
+    return _container_code("name", instance, name)
+
+
+def ident_code(instance: str, ident: str) -> str:
+    """As :func:`name_code`, for its id."""
+    return _container_code("id", instance, ident)
 
 
 def row(look: Look, now: float) -> SnapshotRow:
@@ -149,7 +174,7 @@ def row(look: Look, now: float) -> SnapshotRow:
         address=code(look.address or ""),
         space=tuple(f"{code(place.path)}:{place.free}" for place in look.places[:MAX_PLACES]),
         cut=look.cut,
-        containers=container_codes(look.containers),
+        containers=container_codes(look.instance, look.containers),
     )
 
 
@@ -363,11 +388,11 @@ type Unlisted = Literal["no_list", "none_in_common"]
 @dataclass(frozen=True)
 class Removals:
     """The containers of the earlier look that the later one no longer has: ``gone`` is their name
-    codes, one each. ``why`` says instead why nothing can be said."""
+    and id codes. ``why`` says instead why nothing can be said."""
 
     instance: tuple[str, str]
     why: Skipped | Unlisted | None
-    gone: tuple[str, ...] = ()
+    gone: tuple[tuple[str, str], ...] = ()
     earlier: float = 0.0
     later: float = 0.0
 
@@ -394,7 +419,7 @@ def removals(
     ids = {ident for _, ident in after}
     if before and not ids & {ident for _, ident in before}:
         return Removals(key, "none_in_common")
-    gone = {name for name, ident in before if name not in names and ident not in ids}
+    gone = {(name, ident) for name, ident in before if name not in names and ident not in ids}
     return Removals(key, None, tuple(sorted(gone)), earlier.taken, latest.taken)
 
 

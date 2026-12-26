@@ -5,6 +5,7 @@ unless both lists are whole and surely of the same Docker."""
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -19,13 +20,17 @@ from kind_harness import TEST_SECRET, FakeContext
 from test_kind_docker import summary
 
 from mcparr import download_code, person_code, seen_names, snapshots
+from mcparr.cli import tool_names
 from mcparr.config import Instance, ToolDefault, Tools
-from mcparr.db import Database
+from mcparr.db import Database, SnapshotRow
+from mcparr.health import Health
 from mcparr.kinds import KINDS
+from mcparr.kinds.base import Listed
 from mcparr.kinds.kuma import KUMA
 from mcparr.outbound.client import ServiceClient
+from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.redact import HeldSecrets, holding
-from mcparr.service import allowed_for
+from mcparr.service import McpService, allowed_for
 from mcparr.snapshots import Snapshots
 from mcparr.tools import stack as stack_module
 from mcparr.tools import timeline as tl
@@ -55,7 +60,7 @@ def forgotten() -> Iterator[None]:
 
 
 def ident(seed: str) -> str:
-    return hashlib.sha256(f"fixture {seed}".encode()).hexdigest()
+    return hashlib.sha256(f"fixture {seed}".encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def box(name: str, made: str = "") -> dict[str, Any]:
@@ -74,7 +79,8 @@ def docker_world(listed: Any, *, version: int = 200) -> Any:
         if path == "/containers/json":
             if isinstance(listed, int):
                 return httpx.Response(listed)
-            return httpx.Response(200, json=listed)
+            # Written by hand, so that a lone surrogate travels as an app's JSON holds it.
+            return httpx.Response(200, content=json.dumps(listed).encode())
         return httpx.Response(404)
 
     return {"/version": answer, "/containers/json": answer}
@@ -192,7 +198,8 @@ async def test_after_a_restart_only_the_number_is_given(db: Database) -> None:
     output, _ = await call(db, [box(KEPT)], at=LATER)
     (removed,) = output.removed_containers
     assert (removed.count, removed.names, removed.names_unknown) == (1, [], 1)
-    assert "names aren't known" in output.text()
+    assert "its name isn't known." in output.text()
+    assert tl.REMOVED_UNNAMED in output.own_notes()
     assert GONE not in output.text() + output.model_dump_json()
 
 
@@ -429,3 +436,201 @@ async def test_a_database_of_before_gains_the_column_and_older_statements_still_
         conn.execute("ALTER TABLE app_snapshot DROP COLUMN containers")
     Database(db.path)  # opening adds it again
     assert stored(db) == [None, None]
+
+
+def running_note(output: StackTimeline) -> bool:
+    return any("may be there again" in n for n in output.own_notes())
+
+
+@pytest.mark.parametrize("name", [GONE, "zzqx-held-name"])
+async def test_one_that_is_there_again_now_is_not_removed(db: Database, name: str) -> None:
+    """The later look was taken while it was being made anew: an hour on it is listed."""
+    with holding(HeldSecrets(["zzqx-held-name"])):
+        await call(db, [box(KEPT), box(name)], at=T0)
+        await call(db, [box(KEPT)], at=LATER, tool="stack_health")
+        seen_names.clear()  # compared by code, so a restart between changes nothing
+        output, _ = await call(db, [box(KEPT), box(name, "made anew")], at=LATER + HOUR)
+    assert output.removed_containers == []
+    assert "removed between" not in output.text()
+    assert not running_note(output)
+
+
+async def test_one_there_now_under_another_name_is_not_removed(db: Database) -> None:
+    await call(db, BOTH, at=T0)
+    await call(db, [box(KEPT)], at=LATER, tool="stack_health")
+    output, _ = await call(db, [box(KEPT), box("renamed", GONE)], at=LATER + HOUR)
+    assert output.removed_containers == []
+
+
+async def test_only_the_ones_not_there_again_are_counted(db: Database) -> None:
+    await call(db, [*BOTH, box("zzqx-other")], at=T0)
+    await call(db, [box(KEPT)], at=LATER, tool="stack_health")
+    output, _ = await call(db, [box(KEPT), box(GONE, "made anew")], at=LATER + HOUR)
+    (removed,) = output.removed_containers
+    assert removed.count == 1
+    assert ["zzqx-other" in n for n in removed.names] == [True]
+    assert not running_note(output)
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        pytest.param(500, id="not-read"),
+        pytest.param([box(KEPT), {**box("x"), "Id": None}], id="a-row-with-no-id"),
+        pytest.param([box(KEPT), "half a row"], id="a-row-left-out"),
+    ],
+)
+async def test_where_the_list_is_not_read_whole_it_may_be_there_again(
+    db: Database, now: Any
+) -> None:
+    await call(db, BOTH, at=T0)
+    await call(db, [box(KEPT)], at=LATER, tool="stack_health")
+    output, _ = await call(db, now, at=LATER + HOUR)
+    assert [r.count for r in output.removed_containers] == [1]
+    assert running_note(output)
+    assert "may be there again" in output.text()
+
+
+async def test_a_whole_list_says_nothing_of_being_there_again(db: Database) -> None:
+    assert not running_note(await two_looks(db, BOTH, [box(KEPT)]))
+
+
+async def test_docker_s_containers_are_said_compared_only_where_they_are(db: Database) -> None:
+    assert "which containers Docker has." in (await two_looks(db, BOTH, BOTH)).not_compared
+    off = Tools(overrides={"docker_containers": ToolDefault.DISABLED})
+    output, _ = await call(db, BOTH, at=LATER + HOUR, tools=off)
+    assert "and which containers Docker has" not in output.text()
+    assert "docker_containers is switched off" in output.not_compared
+
+
+def test_with_no_docker_nothing_is_said_of_its_containers() -> None:
+    said = tl._not_compared([Instance(kind="kuma", name="k", url=URL)], Tools())
+    assert "Docker" not in said
+
+
+async def test_a_look_too_old_is_not_compared(db: Database) -> None:
+    await call(db, BOTH, at=T0)
+    output, _ = await call(db, [box(KEPT)], at=T0 + 20 * HOUR)
+    unsaid(output, "the look before the window is more than twice the window older")
+
+
+def codes(*names: str) -> tuple[str, ...]:
+    with snapshots.deriving(TEST_SECRET):
+        listed = [Listed(n, ident(n)) for n in names]
+        return snapshots.container_codes("host", listed) or ()
+
+
+def kept_row(taken: float, *names: str) -> SnapshotRow:
+    return SnapshotRow(
+        kind="docker",
+        instance="host",
+        taken=taken,
+        answered=True,
+        version=None,
+        warnings=None,
+        errors=None,
+        codes=(),
+        address="a",
+        space=(),
+        containers=codes(*names),
+    )
+
+
+@pytest.mark.parametrize(
+    ("earlier", "latest", "why"),
+    [
+        pytest.param(T0, T0, "no_later_look", id="one-look-with-itself"),
+        pytest.param(T0 - 20 * HOUR, LATER, "earlier_too_old", id="too-old"),
+    ],
+)
+def test_removals_need_two_looks_that_compare(earlier: float, latest: float, why: str) -> None:
+    found = snapshots.removals(
+        ("docker", "host"),
+        kept_row(earlier, KEPT, GONE),
+        kept_row(latest, KEPT),
+        since=T0 + HOUR,
+        now=LATER,
+    )
+    assert (found.why, found.gone) == (why, ())
+
+
+def test_a_container_has_another_code_on_another_docker_and_for_another_purpose() -> None:
+    with snapshots.deriving(TEST_SECRET):
+        here = snapshots.name_code("host", KEPT)
+        assert here != snapshots.name_code("other", KEPT)
+        assert here != snapshots.ident_code("host", KEPT)
+        assert here != snapshots.code(KEPT)[3:]
+        assert here != snapshots.code(f"name\0host\0{KEPT}")[3:]
+
+
+async def test_a_name_that_only_a_look_of_stack_health_listed_is_given(db: Database) -> None:
+    await call(db, BOTH, at=T0, tool="stack_health")
+    output, _ = await call(db, [box(KEPT)], at=LATER)
+    (removed,) = output.removed_containers
+    assert [GONE in n for n in removed.names] == [True]
+
+
+async def test_a_name_with_a_lone_surrogate_does_not_take_the_answer_down(db: Database) -> None:
+    bad = "zzqx-\ud800-name"
+    output = await two_looks(db, [box(KEPT), box(bad)], [box(KEPT)])
+    assert [r.count for r in output.removed_containers] == [1]
+    output.text().encode("utf-8")
+    output.model_dump_json().encode("utf-8")
+    again, _ = await call(db, [box(KEPT), box(bad)], at=LATER + HOUR)
+    assert again.removed_containers == []
+
+
+def test_names_are_dropped_for_an_instance_that_is_no_longer_kept() -> None:
+    seen_names.remember("a", ["1"])
+    seen_names.remember("b", ["2"])
+    seen_names.keep(["b"])
+    seen_names.remember("a", ["3"])
+    assert (seen_names.names("a"), seen_names.names("b")) == ((), ("2",))
+
+
+async def test_counts_of_one_are_said_in_the_singular(db: Database) -> None:
+    await call(db, [box(KEPT), box(GONE), box("zzqx-two")], at=T0)
+    seen_names.clear()
+    seen_names.remember("host", ["zzqx-two"])
+    output, _ = await call(db, [box(KEPT)], at=LATER)
+    assert "and 1 whose name isn't known" in output.text()
+    assert tl.REMOVED_UNNAMED in output.own_notes()
+
+
+async def test_nothing_new_is_not_said_beside_a_removal(db: Database) -> None:
+    quiet = await two_looks(db, BOTH, BOTH)
+    assert "Nothing new in what was read" in quiet.text()
+    output, _ = await call(db, [box(KEPT)], at=LATER + 7 * HOUR)
+    assert output.removed_containers
+    assert "Nothing new in what was read" not in output.text()
+
+
+def test_the_service_drops_names_when_snapshots_or_the_docker_go(tmp_path: Path) -> None:
+    def configured(server: str, instances: str) -> Runtime:
+        (tmp_path / "config.yaml").write_text(f"server: {server}\ninstances: {instances}\n")
+        return load_runtime(
+            tmp_path,
+            kinds={k: v.schema for k, v in KINDS.items()},
+            tools=tool_names(KINDS),
+            env={},
+            create_credentials=True,
+        )
+
+    docker = f"[{{kind: docker, name: host, url: '{URL}'}}]"
+    service = McpService(
+        runtime=configured("{}", docker),
+        kinds=KINDS,
+        db=Database(tmp_path / "mcparr.db"),
+        health=Health(),
+    )
+    for server, instances, held in [
+        ("{}", docker, True),
+        ("{keep_snapshots: false}", docker, False),
+        ("{}", "[]", False),
+    ]:
+        service.use(configured("{}", docker))
+        seen_names.remember("host", [GONE])
+        service.use(configured(server, instances))
+        assert seen_names.names("host") == ((GONE,) if held else ()), (server, instances)
+        seen_names.remember("host", [GONE])  # a listing that ends after the change
+        assert bool(seen_names.names("host")) == held

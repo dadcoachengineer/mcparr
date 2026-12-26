@@ -65,6 +65,7 @@ from mcparr.kinds.common import (
     Paged,
     as_app_dict,
     as_dict,
+    as_list,
     choose_instance,
     flag,
     get_json,
@@ -335,6 +336,15 @@ class Containers(Paged):
 
     counts: dict[str, int] = Field(description="Every container, by state")
     containers: list[Container] = Field(description="By name")
+    # Never in an answer (see ``listed``).
+    _listed: tuple[tuple[str | None, str | None], ...] = PrivateAttr(default=())
+    _whole: bool = PrivateAttr(default=False)
+
+    @property
+    def listed(self) -> tuple[tuple[tuple[str | None, str | None], ...], bool]:
+        """Each row's own name and id, unmasked, for MCParr's own comparing, and whether that is
+        every row of Docker's list with both."""
+        return self._listed, self._whole
 
     def text(self) -> str:
         tally = ", ".join(f"{n} {s}" for s, n in sorted(self.counts.items()))
@@ -520,6 +530,12 @@ def _own_name(item: Mapping[str, Any]) -> str | None:
     return _BEING_REPLACED.sub("", reported.removeprefix("/"), count=1) or None
 
 
+def _raw_ident(item: Mapping[str, Any]) -> str | None:
+    """A row's id as Docker gave it, which a snapshot codes."""
+    ident = item.get("Id")
+    return ident if isinstance(ident, str) and ident else None
+
+
 def shown_name(name: str) -> str | None:
     """A name held in memory, as ``docker_containers`` would show it now."""
     return _name(name)
@@ -546,10 +562,12 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
-        listed = read_rows(await get_json(client, "containers"), KIND, instance, *_ROW_KEYS)
+        answer = await get_json(client, "containers")
+        listed = read_rows(answer, KIND, instance, *_ROW_KEYS)
     finally:
         await client.aclose()
-    seen_names.remember(instance, (name for item in listed if (name := _own_name(item))))
+    rows = tuple((_own_name(item), _raw_ident(item)) for item in listed)
+    seen_names.remember(instance, (name for name, _ in rows if name))
     every = [_summary(item) for item in listed]
     counts: dict[str, int] = {}
     for c in every:
@@ -559,7 +577,7 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
     # Docker keeps names unique, so the rest only orders containers that have none.
     wanted.sort(key=lambda c: (c.name or "", c.image or c.image_digest or "", c.created or ""))
     shown = wanted[arguments.offset : arguments.offset + arguments.limit]
-    return Containers(
+    result = Containers(
         instance=instance,
         total=len(wanted),
         returned=len(shown),
@@ -567,6 +585,11 @@ async def containers(context: ToolContext, arguments: ContainersInput) -> Contai
         counts=counts,
         containers=shown,
     )
+    result._listed = rows
+    result._whole = len(listed) == len(as_list(answer, KIND, instance)) and all(
+        name and ident for name, ident in rows
+    )
+    return result
 
 
 class ContainerInput(InstanceInput):

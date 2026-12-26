@@ -318,7 +318,7 @@ After a reboot or a round of updates most containers have just restarted, and a 
 Docker keeps restarting looks the same in the list. Only the container's own detail
 (`GET /containers/{id}/json`, the same read-only request `docker_container` makes) tells a loop
 from a restart, so `stack_timeline` reads the detail of every container that the list says started
-or ended inside the window, up to 100, eight at a time over one connection pool, in 3 seconds in
+or ended inside the window, up to 100 for each Docker, eight at a time over one connection pool, in 3 seconds in
 all. Those only created in the window are read too, after the rest, since one restarted within
 minutes of its creation looks the same in the list. Measured on fakes with
 60 and 100 such containers: at 5 ms a detail the 60 took 0.10 s and the 100 0.16 s; at 50 ms,
@@ -328,7 +328,8 @@ them: the rule for the requests names the route, not how many. What is not read 
 up, or past the 100, is the first note of the answer, since a loop may be among it. The note
 says that asking again may read only those a time limit or a failed request left out. Past the 100
 a shorter `since` reads nothing new, since the window always ends now: the note points to
-`docker_container`, which reads any one container.
+`docker_container`, which reads any one container
+whose name `docker_containers` shows.
 
 The details are asked by the container's id, as the list gives it, not by its name: a name that is
 also a value MCParr holds is masked, and could not be asked for (#618). The Engine API takes an id

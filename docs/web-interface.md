@@ -594,7 +594,11 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   hide some containers from the list makes them read as removed. Names are **held in memory only**:
   a removed container is named if this MCParr process has listed it since it started (at most 1,000
   names for each Docker), masked as the settings are when the answer is made; otherwise only the
-  number is given, as after a restart;
+  number is given, as after a restart. They are dropped when the Docker is removed or switched off
+  in the settings, or snapshots are. A container that the call itself lists is not said to be
+  removed; where the call could not read the whole list, the answer says that one named as removed
+  may be there again. A list that hangs can add up to 3 seconds to `stack_health`, as the other
+  lists read for a snapshot can;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;
