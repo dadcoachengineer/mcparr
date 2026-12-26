@@ -84,7 +84,7 @@ async def test_the_counts_come_back_and_nothing_else(
         found = await c.post(URL, json={"container": CANARY_CONTAINER})
     assert found.status_code == 200
     body = found.json()
-    assert body == {**COUNTS, "listed": False}
+    assert body == COUNTS
     # Nothing of the log, the login or the container is in the answer, the application's log
     # or Activity.
     written = " ".join(r.getMessage() for r in caplog.records if r.name.startswith("mcparr"))
@@ -97,14 +97,6 @@ async def test_the_counts_come_back_and_nothing_else(
         f"GET /containers/{CANARY_CONTAINER}/json",
         f"GET /containers/{CANARY_CONTAINER}/logs",
     ]
-
-
-async def test_a_ticked_container_says_so(tmp_path: Path) -> None:
-    site = made(tmp_path, {**DOCKER, "options": {"log_containers": [CANARY_CONTAINER]}})
-    docker_replies(site)
-    async with site.client() as c:
-        body = (await c.post(URL, json={"container": CANARY_CONTAINER})).json()
-    assert body["listed"] is True
 
 
 async def test_with_the_condition_off_an_unticked_container_is_refused_and_asks_nothing(

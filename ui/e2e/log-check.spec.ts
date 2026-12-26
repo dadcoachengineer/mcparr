@@ -49,7 +49,6 @@ const FOUND = {
   addresses: 11,
   other_values: 9,
   already_hidden: 0,
-  listed: false,
 };
 const NOTHING = {
   ...FOUND,
@@ -129,7 +128,7 @@ test("while it runs the button is busy and the page says what is read; then the 
 
 test("a log with nothing to hide is not shown as safe", async ({ page }) => {
   const fake = new FakeInstances();
-  fake.logChecks = { sonarr: { ...NOTHING, listed: true } };
+  fake.logChecks = { sonarr: NOTHING };
   const dialog = await open(page, fake);
   const box = dialog.getByRole("region", { name: "Check a log" });
   await box.getByRole("combobox", { name: "Container" }).selectOption("sonarr");
@@ -237,4 +236,64 @@ test("only a Docker instance has the check", async ({ page }) => {
   await expect(
     page.getByRole("dialog", { name: "Edit main" }).getByText("Check a log"),
   ).toHaveCount(0);
+});
+
+test("pressing Check log without choosing checks the container shown, by keyboard", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.logChecks = { bazarr: FOUND };
+  const dialog = await open(page, fake);
+  const box = dialog.getByRole("region", { name: "Check a log" });
+  await expect(box.getByRole("combobox", { name: "Container" })).toHaveValue("bazarr");
+  await box.getByRole("button", { name: "Check log" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(box).toContainText("26 values MCParr would hide in 480 lines of bazarr.");
+  expect(fake.writes().map((c) => c.body)).toEqual([{ container: "bazarr" }]);
+});
+
+test("where the containers cannot be read the box says why it has nothing to pick", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.kind = DOCKER;
+  fake.instances = [SAVED];
+  fake.choices = { box: { error: "the Docker proxy did not answer" } };
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.reload();
+  await page.getByRole("button", { name: /box/ }).click();
+  const box = page
+    .getByRole("dialog", { name: "Edit box" })
+    .getByRole("region", { name: "Check a log" });
+  await expect(box).toContainText("There is no container to pick");
+  await expect(box.getByRole("button", { name: "Check log" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+});
+
+test("a list that is not valid JSON, in Advanced, is marked at its field and holds the focus", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  fake.kind = DOCKER;
+  fake.instances = [SAVED];
+  fake.choices = { box: { names: NAMES } };
+  await fake.install(page);
+  await logIn(page);
+  await page.evaluate(() =>
+    window.localStorage.setItem("mcparr.instances.advanced", "true"),
+  );
+  await page.goto("./#/instances");
+  await page.reload();
+  await page.getByRole("button", { name: /box/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit box" });
+  const json = dialog.getByRole("textbox", { name: /\(JSON\)/ });
+  await json.fill("[sonarr");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(json).toHaveAttribute("aria-invalid", "true");
+  await expect(json).toBeFocused();
+  expect(fake.writes()).toHaveLength(0);
 });

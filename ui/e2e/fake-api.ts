@@ -74,6 +74,8 @@ export class FakeInstances {
   retryDelayMs = 0;
   // The refusal the next Save or Test gets, as the server words it (#558): a status and a body.
   refuse: { status: number; body: Json } | null = null;
+  // Holds a refusal until it resolves, so a test can change the form before it comes back.
+  refuseGate: Promise<void> | null = null;
   // What a check of a container's log answers (#480), by container: the counts, or a failure. A
   // container with no entry is not found. ``logCheckGate``, if set, holds every answer until it
   // resolves, so a test can look at the page while a check runs.
@@ -99,6 +101,9 @@ export class FakeInstances {
           await new Promise((resolve) =>
             setTimeout(resolve, this.retryDelayMs),
           );
+        }
+        if (this.refuse !== null && this.refuseGate !== null && call.method !== "GET") {
+          await this.refuseGate;
         }
         if (
           /^instances\/[^/]+\/log-check$/.test(call.path) &&

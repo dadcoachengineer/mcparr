@@ -531,8 +531,6 @@ export interface LogCheckResult {
   other_values: number;
   // Places where the log itself already says [REDACTED]: not in the counts.
   already_hidden: number;
-  // The container is ticked in the instance now: an assistant can read its log.
-  listed: boolean;
 }
 
 export function checkLog(

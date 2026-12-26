@@ -488,6 +488,8 @@ interface EditorProps {
   onSaved: () => void;
 }
 
+const CHANGED_SINCE = "The form has changed since: save again.";
+
 // A field of the form that the server refused, as the page marks it (#558): the sentence under the
 // field, the mark on the field, and what a screen reader is told.
 interface Mark {
@@ -640,7 +642,26 @@ function InstanceEditor({
     return kind.url_required ? { ...built, url: url.trim() } : built;
   }
 
+  // What a place of the form holds now, as text: a refusal that comes back after the person has
+  // changed a field must not mark it (#558). Read through a ref, since the answer comes after the
+  // render this function was made in.
+  const stampOf = (place: string): string => {
+    if (place === "name") return name;
+    if (place === "friendly_name") return friendly;
+    if (place === "url") return url;
+    if (place === "credential:") return JSON.stringify(sources);
+    if (place.startsWith("credential:")) return JSON.stringify(sources[place.slice(11)] ?? null);
+    if (place === "option:") return JSON.stringify(values);
+    if (place.startsWith("option:")) return JSON.stringify(values[place.slice(7)] ?? null);
+    return "";
+  };
+  const latest = useRef(stampOf);
+  latest.current = stampOf;
+
   async function run(action: () => Promise<void>): Promise<void> {
+    const places = ["name", "friendly_name", "url", ...order];
+    const sent = new Map(places.map((place) => [place, stampOf(place)]));
+    const unchanged = (place: string): boolean => latest.current(place) === sent.get(place);
     setBusy(true);
     setError(null);
     setSummary(null);
@@ -653,9 +674,15 @@ function InstanceEditor({
       if (
         caught instanceof ApiError &&
         caught.problems.length > 0 &&
-        showProblems(caught)
+        showProblems(caught, unchanged)
       ) {
         // Marked at its fields.
+      } else if (
+        caught instanceof ApiError &&
+        (caught.field === "name" || caught.field === "friendly_name") &&
+        !unchanged(caught.field)
+      ) {
+        setSummary(CHANGED_SINCE);
       } else if (caught instanceof ApiError && caught.field === "name") {
         setNameProblem({
           message: caught.message,
@@ -685,12 +712,16 @@ function InstanceEditor({
 
   // Marks every field a refusal names, puts the focus on the first in the page's order, and says
   // how many there are where there are several. False where it names none this page can mark.
-  function showProblems(refusal: ApiError): boolean {
+  function showProblems(refusal: ApiError, unchanged: (place: string) => boolean): boolean {
     const placed: { place: string; message: string }[] = [];
     let named: { message: string; suggestion: string | null } | null = null;
     let friendlyMessage: string | null = null;
+    let skipped = 0;
     for (const problem of refusal.problems) {
-      if (problem.field === "name") {
+      const place = problem.field === "options" || problem.field === "credential" ? placeOf(problem) : problem.field;
+      if (!unchanged(place)) {
+        skipped += 1;
+      } else if (problem.field === "name") {
         named = { message: problem.message, suggestion: refusal.suggestion };
       } else if (problem.field === "friendly_name") {
         friendlyMessage = problem.message;
@@ -703,6 +734,10 @@ function InstanceEditor({
       (named !== null ? 1 : 0) +
       (friendlyMessage !== null ? 1 : 0);
     if (count === 0) {
+      if (skipped > 0) {
+        setSummary(CHANGED_SINCE);
+        return true;
+      }
       return false;
     }
     setNameProblem(named);

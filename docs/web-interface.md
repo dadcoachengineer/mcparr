@@ -210,7 +210,9 @@ The Instances page edits `config.yaml` and the credential file for you.
   page's order (address, credential, options). A screen reader is told which field is invalid and
   reads its sentence with it. Where one field is wrong its sentence is the alert; where several
   are, a line says how many need a change. A mark goes when its field is changed. A problem that
-  belongs to no field stands at the top of the form. A credential that comes from an environment
+  belongs to no field stands at the top of the form. A refusal that
+  arrives after you changed a field leaves that field alone; if every field it names has changed,
+  one line at the foot says "The form has changed since: save again." A credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
   sentence of a credential field never holds what was typed in it.

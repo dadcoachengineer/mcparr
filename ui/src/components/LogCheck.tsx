@@ -121,7 +121,7 @@ export function LogCheck({
           aria-disabled={running || picked === ""}
           aria-describedby={noteId}
           onClick={() => {
-            if (!running && chosen !== "") {
+            if (!running && picked !== "") {
               void run();
             }
           }}
@@ -129,6 +129,13 @@ export function LogCheck({
           {running ? "Checking…" : "Check log"}
         </button>
       </div>
+      {picked === "" && (
+        <p className="hint" id={`${noteId}-none`} role="note">
+          {names === null
+            ? "There is no container to pick: the list above has not been read, or can't be."
+            : "There is no container to pick: the app lists none."}
+        </p>
+      )}
       <div role="status" aria-live="polite">
         {phase.state === "running" && (
           <p className="hint">

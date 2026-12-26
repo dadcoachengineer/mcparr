@@ -296,3 +296,115 @@ test("a refused name is marked with its suggestion, as before", async ({
     "radarr-4k",
   );
 });
+
+// A refusal that comes back after the person changed the field must not mark it (#558).
+async function held(fake: FakeInstances): Promise<() => void> {
+  let release: () => void = () => undefined;
+  fake.refuseGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  return release;
+}
+
+test("a refused Save that comes back after the address was changed does not mark it", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = refusal(urlProblem, timeoutProblem);
+  const release = await held(fake);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByLabel("URL").fill(URL + "/other");
+  release();
+  // The timeout was not changed: still marked. The address was: not marked, not focused.
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "false");
+  await expect(dialog.getByText(URL_WORDS)).toHaveCount(0);
+  await expect(dialog.getByLabel("Timeout (optional)")).toBeFocused();
+});
+
+test("when every refused field has changed since, one line says to save again", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = refusal(urlProblem);
+  const release = await held(fake);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByLabel("URL").fill(URL + "/other");
+  release();
+  await expect(dialog.getByRole("alert")).toHaveText("The form has changed since: save again.");
+  await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "false");
+  await expect(dialog.getByLabel("URL")).toHaveValue(URL + "/other");
+});
+
+test("the same holds for a refused Test", async ({ page }) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  fake.refuse = refusal(timeoutProblem);
+  const release = await held(fake);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await dialog.getByLabel("Timeout (optional)").fill("45");
+  release();
+  await expect(dialog.getByRole("alert")).toHaveText("The form has changed since: save again.");
+  await expect(dialog.getByLabel("Timeout (optional)")).toHaveAttribute("aria-invalid", "false");
+});
+
+test("a value the page cannot send is marked at its field with Advanced on too", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake, true);
+  await dialog.getByLabel("Retries (optional)").fill("abc");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const field = dialog.getByLabel("Retries (optional)");
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toBeFocused();
+  expect(fake.writes()).toHaveLength(0);
+});
+
+test("a new instance's refused address is marked, and the form works by keyboard alone", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  await fake.install(page);
+  await logIn(page);
+  await page.goto("./#/instances");
+  await page.reload();
+  await page.getByRole("button", { name: "Add instance" }).click();
+  await page.getByRole("button", { name: "fakearr" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add fakearr" });
+  await dialog.getByLabel("Id", { exact: true }).fill("fresh");
+  await dialog.getByLabel("URL").fill(URL);
+  await dialog.getByLabel("API key", { exact: true }).fill("fake-api-key-0000");
+  fake.refuse = refusal(urlProblem);
+  // Enter in a field saves, as a person at a keyboard would.
+  await dialog.getByLabel("API key", { exact: true }).press("Enter");
+  const field = dialog.getByLabel("URL");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  // Typing in the focused field clears its mark with no pointer.
+  await page.keyboard.press("End");
+  await page.keyboard.type("/x");
+  await expect(field).toHaveAttribute("aria-invalid", "false");
+});
+
+test("a refusal from a proxy in front, which is HTML and not JSON, is said at the top and marks nothing", async ({
+  page,
+}) => {
+  const fake = new FakeInstances();
+  const dialog = await open(page, fake);
+  await page.route(/\/api\/v1\/instances\/main$/, (route) =>
+    route.request().method() === "GET"
+      ? route.fallback()
+      : route.fulfill({
+          status: 502,
+          contentType: "text/html",
+          body: "<html><body>Bad gateway</body></html>",
+        }),
+  );
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveCount(1);
+  await expect(dialog.getByLabel("URL")).toHaveAttribute("aria-invalid", "false");
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+});

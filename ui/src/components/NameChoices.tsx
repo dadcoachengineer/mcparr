@@ -214,7 +214,10 @@ export function NameChoices({
       className="name-choices"
       ref={(element) => {
         root.current = element;
-        problem?.ref(element);
+        // With the JSON field showing, the focus goes there; else to the list.
+        if (!advanced) {
+          problem?.ref(element);
+        }
       }}
       tabIndex={problem?.message != null ? -1 : undefined}
       aria-describedby={problem?.message != null ? problem.id : undefined}
@@ -368,7 +371,14 @@ export function NameChoices({
       {advanced && (
         <label className="name-choices-json">
           {label} (JSON)
-          <textarea rows={4} value={value} onChange={(event) => onChange(event.target.value)} />
+          <textarea
+            rows={4}
+            value={value}
+            ref={problem?.ref}
+            aria-invalid={problem?.message != null}
+            aria-describedby={problem?.message != null ? problem.id : undefined}
+            onChange={(event) => onChange(event.target.value)}
+          />
         </label>
       )}
     </fieldset>
