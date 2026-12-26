@@ -19,6 +19,7 @@ routes by the URL fragment, so it works under any URL base.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hmac
 import ipaddress
 import json
@@ -112,6 +113,8 @@ STATIC_DIR: Final = Path(__file__).parent / "static"
 _LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
 _log = logging.getLogger("mcparr.web")
+# How long the answer to a rename waits for its name to be kept for Activity.
+RENAME_NOTE_SECONDS: Final = 1.0
 
 
 class InstanceTestSlots:
@@ -1029,14 +1032,25 @@ async def _rename_token(request: Request, state: WebState) -> Response:
     if not isinstance(new, str):
         raise _Refused(400, "name must be text")
     old = request.path_params["name"]
+    renamed: dict[str, str] = {}
     try:
         _token_write(
             state,
-            lambda: tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body)),
+            lambda: renamed.update(
+                tokens_mod.rename_token(state.data_dir, old, new, expected=_revision_of(body))
+            ),
         )
         listed = _token_list(state)
     except inst.InstanceError as error:
         return _token_error(error)
+    # After the tokens' lock is gone, and off the loop. The answer waits a moment at most; a write
+    # that is still waiting for a locked database ends or fails by itself, and a stop does not
+    # wait for it.
+    with anyio.move_on_after(RENAME_NOTE_SECONDS):
+        await anyio.to_thread.run_sync(
+            functools.partial(tokens_mod.keep_renamed_names, state.data_dir, renamed),
+            abandon_on_cancel=True,
+        )
     _log.info("a bearer token was renamed")
     return JSONResponse(_in_force(state, listed))
 

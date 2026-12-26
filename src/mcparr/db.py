@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS token_use (
 -- call in between still stands under its last name in Activity.
 CREATE TABLE IF NOT EXISTS token_name (
     token_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    time REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS export_cursor (
     destination TEXT NOT NULL,
@@ -522,29 +523,33 @@ class Database:
 
     def token_names(self) -> dict[str, str]:
         """The last name each token is known to have had, by token id: what Activity shows for a
-        token that is no longer on the list. The name it was last renamed to wins; for a token
-        never renamed, the name at its latest recorded call."""
+        token that is no longer on the list. It is the name at the token's latest recorded call,
+        or the name it was renamed to, whichever is newer: a rename whose write failed leaves the
+        older one, and a call after it shows the name then."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT token_id, token_name FROM activity WHERE id IN"
+                "SELECT a.token_id, a.token_name, a.time FROM activity a WHERE a.id IN"
                 " (SELECT MAX(id) FROM activity WHERE token_id IS NOT NULL GROUP BY token_id)"
-                " AND token_name IS NOT NULL"
+                " AND a.token_name IS NOT NULL"
             ).fetchall()
-            renamed = conn.execute("SELECT token_id, name FROM token_name").fetchall()
-        names = {str(token_id): str(name) for token_id, name in rows}
-        names.update({str(token_id): str(name) for token_id, name in renamed})
-        return names
+            renamed = conn.execute("SELECT token_id, name, time FROM token_name").fetchall()
+        names = {str(token_id): (str(name), float(at)) for token_id, name, at in rows}
+        for token_id, name, at in renamed:
+            if str(token_id) not in names or float(at) > names[str(token_id)][1]:
+                names[str(token_id)] = (str(name), float(at))
+        return {token_id: name for token_id, (name, _) in names.items()}
 
-    def note_token_names(self, names: Mapping[str, str]) -> None:
-        """Keep the name each token was just renamed to, by token id, so that it's still known
-        when the token has left the list."""
+    def note_token_names(self, names: Mapping[str, str], when: float) -> None:
+        """Keep the name each token was just renamed to, by token id, with the time of the
+        rename, so that it's still known when the token has left the list."""
         if not names:
             return
         with self._connect() as conn:
             conn.executemany(
-                "INSERT INTO token_name (token_id, name) VALUES (?, ?)"
-                " ON CONFLICT (token_id) DO UPDATE SET name = excluded.name",
-                list(names.items()),
+                "INSERT INTO token_name (token_id, name, time) VALUES (?, ?, ?)"
+                " ON CONFLICT (token_id) DO UPDATE SET name = excluded.name, time = excluded.time"
+                " WHERE excluded.time >= token_name.time",
+                [(token_id, name, when) for token_id, name in names.items()],
             )
 
     def token_last_calls(self) -> dict[str, tuple[str, str | None]]:
@@ -1140,6 +1145,9 @@ def _add_activity_transport(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE activity ADD COLUMN {column} TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS activity_reason ON activity (reason)")
     conn.execute("CREATE INDEX IF NOT EXISTS activity_token ON activity (token_id)")
+    # token_name was made without its time by the first build of #607.
+    if "time" not in {row[1] for row in conn.execute("PRAGMA table_info(token_name)")}:
+        conn.execute("ALTER TABLE token_name ADD COLUMN time REAL NOT NULL DEFAULT 0")
 
 
 def _migrate_from_1(conn: sqlite3.Connection) -> None:

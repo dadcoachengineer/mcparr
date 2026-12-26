@@ -3,8 +3,11 @@ and a database of 0.6.1 or one that goes back to it."""
 
 from __future__ import annotations
 
+import dataclasses
 import socket
 import sqlite3
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +26,13 @@ from mcparr.db import ACTIVITY_FILTERS, ActivityEntry, ActivityRecord, Database
 from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.logexport.format import activity_entry, record
-from mcparr.tokens import current_tokens, make_token, rename_token, revoke_token
+from mcparr.tokens import (
+    current_tokens,
+    keep_renamed_names,
+    make_token,
+    rename_token,
+    revoke_token,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -136,7 +145,7 @@ async def test_a_token_renamed_and_revoked_with_no_call_between_stands_under_its
     make_token(tmp_path, "laptop")
     old = current_tokens(tmp_path).tokens[0].id
     site.db.add_activity(call(token_id=old, token_name="laptop"))
-    rename_token(tmp_path, "laptop", "work-desktop")
+    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "work-desktop"))
     revoke_token(tmp_path, "work-desktop")
     make_token(tmp_path, "work-desktop")
     new = current_tokens(tmp_path).tokens[0].id
@@ -153,7 +162,7 @@ def test_a_rename_with_the_server_off_is_kept_for_a_later_revoke(tmp_path: Path)
     db = Database(tmp_path / "mcparr.db")
     old = current_tokens(tmp_path).tokens[0].id
     db.add_activity(call(token_id=old, token_name="laptop"))
-    rename_token(tmp_path, "laptop", "phone")
+    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     revoke_token(tmp_path, "phone")
     assert db.token_names() == {old: "phone"}
 
@@ -161,7 +170,7 @@ def test_a_rename_with_the_server_off_is_kept_for_a_later_revoke(tmp_path: Path)
 def test_a_rename_makes_no_database_where_there_is_none(tmp_path: Path) -> None:
     open_credential_file(tmp_path, create=True)
     make_token(tmp_path, "laptop")
-    rename_token(tmp_path, "laptop", "phone")
+    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     assert not (tmp_path / "mcparr.db").exists()
 
 
@@ -171,7 +180,7 @@ def test_a_database_that_cannot_be_written_never_stops_a_rename_or_a_revoke(
     open_credential_file(tmp_path, create=True)
     make_token(tmp_path, "laptop")
     (tmp_path / "mcparr.db").write_text("this is not a database")
-    rename_token(tmp_path, "laptop", "phone")
+    keep_renamed_names(tmp_path, rename_token(tmp_path, "laptop", "phone"))
     revoke_token(tmp_path, "phone")
     assert current_tokens(tmp_path).tokens == ()
     assert "phone" not in caplog.text
@@ -182,9 +191,100 @@ def test_the_pruning_pass_keeps_a_name_while_the_activity_holds_a_call_of_the_to
 ) -> None:
     db = Database(tmp_path / "mcparr.db")
     db.add_activity(call(token_id="aaaaaaaa", token_name="laptop"))
-    db.note_token_names({"aaaaaaaa": "phone", "bbbbbbbb": "tablet"})
+    db.note_token_names({"aaaaaaaa": "phone", "bbbbbbbb": "tablet"}, WHEN + 99)
     db.prune_token_use([])
     assert db.token_names() == {"aaaaaaaa": "phone"}
+
+
+def test_the_newer_of_a_rename_and_a_call_gives_the_last_name(tmp_path: Path) -> None:
+    # Renamed to B (kept), renamed to C (the write failed), a call as C, then revoked: C.
+    db = Database(tmp_path / "mcparr.db")
+    db.note_token_names({"aaaaaaaa": "b"}, WHEN)
+    assert db.token_names() == {"aaaaaaaa": "b"}
+    db.add_activity(dataclasses.replace(call(token_id="aaaaaaaa", token_name="c"), time=WHEN + 10))
+    assert db.token_names() == {"aaaaaaaa": "c"}
+    # A rename after that call wins again, and an older note never replaces a newer one.
+    db.note_token_names({"aaaaaaaa": "d"}, WHEN + 20)
+    db.note_token_names({"aaaaaaaa": "old"}, WHEN + 5)
+    assert db.token_names() == {"aaaaaaaa": "d"}
+
+
+def test_a_database_of_the_first_build_gains_the_time_of_a_name(tmp_path: Path) -> None:
+    path = tmp_path / "mcparr.db"
+    Database(path)
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE token_name")
+        conn.execute("CREATE TABLE token_name (token_id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        conn.execute("INSERT INTO token_name VALUES ('aaaaaaaa', 'b')")
+    db = Database(path)
+    assert db.token_names() == {"aaaaaaaa": "b"}
+
+
+def test_a_locked_database_never_holds_the_tokens_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The rename returns at once and keeps no lock while its name waits for the database, so a
+    # revoke (the same lock) is not made to wait for it.
+    monkeypatch.setattr("mcparr.db.BUSY_TIMEOUT_MS", 1500)
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop")
+    make_token(tmp_path, "phone")
+    Database(tmp_path / "mcparr.db")
+    blocker = sqlite3.connect(tmp_path / "mcparr.db", isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    try:
+        started = time.monotonic()
+        names = rename_token(tmp_path, "laptop", "work-desktop")
+        assert time.monotonic() - started < 0.5
+        waiting = threading.Thread(target=keep_renamed_names, args=(tmp_path, names))
+        waiting.start()
+        time.sleep(0.2)
+        started = time.monotonic()
+        revoke_token(tmp_path, "phone")
+        assert time.monotonic() - started < 0.5
+        assert waiting.is_alive()
+    finally:
+        waiting.join()
+        blocker.close()
+    assert [t.name for t in current_tokens(tmp_path).tokens] == ["work-desktop"]
+
+
+async def test_the_web_rename_does_not_stop_the_loop_nor_wait_long_for_its_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where: list[str] = []
+
+    def slow(data_dir: Path, names: dict[str, str]) -> None:
+        where.append(threading.current_thread().name)
+        time.sleep(1.5)
+
+    monkeypatch.setattr("mcparr.tokens.keep_renamed_names", slow)
+    monkeypatch.setattr("mcparr.web.api.RENAME_NOTE_SECONDS", 0.2)
+    site = Site(tmp_path)
+    make_token(tmp_path, "laptop")
+    ticks = 0
+
+    async def tick() -> None:
+        nonlocal ticks
+        while True:
+            await anyio.sleep(0.02)
+            ticks += 1
+
+    async with site.client() as c:
+        revision = (await c.get("/api/v1/settings/tokens")).json()["revision"]
+        async with anyio.create_task_group() as group:
+            group.start_soon(tick)
+            started = time.monotonic()
+            done = await c.put(
+                "/api/v1/settings/tokens/laptop", json={"name": "phone", "revision": revision}
+            )
+            elapsed = time.monotonic() - started
+            group.cancel_scope.cancel()
+    assert done.status_code == 200
+    assert elapsed < 1.0
+    assert ticks >= 5
+    assert where
+    assert where[0] != threading.main_thread().name
 
 
 async def test_the_labels_follow_a_rename_and_say_revoked_after_a_revoke(tmp_path: Path) -> None:

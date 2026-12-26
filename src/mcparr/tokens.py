@@ -500,24 +500,27 @@ def revoke_token(
         _write_entries(data_dir, [e for e in entries if e.name != name])
 
 
-def _note_names(data_dir: Path, names: dict[str, str]) -> None:
+def keep_renamed_names(data_dir: Path, names: dict[str, str], *, now: float | None = None) -> None:
     """Keep the new name of a renamed token where Activity can find it after a revoke (#607),
-    for a token renamed and revoked with no call between, from this command or the interface. Only
-    where a database exists: with none there is no call to label. A database that cannot be
-    written never fails the rename, nor the revoke after it: Activity then shows the name of the
-    token's last call."""
+    for a token renamed and revoked with no call between. Called after the tokens' lock is let
+    go, since a locked database makes it wait; and off the event loop in the server. Only where a
+    database exists: with none there is no call to label. A database that cannot be written never
+    fails the rename, nor the revoke after it: Activity then shows the name of the token's last
+    call."""
     path = data_dir / DATABASE_FILE
     if not names or not path.exists():
         return
     try:
-        Database(path).note_token_names(names)
+        Database(path).note_token_names(names, time.time() if now is None else now)
     except (DatabaseError, OSError):
         _log.warning("a renamed bearer token's name was not kept for Activity")
 
 
 def rename_token(
     data_dir: Path, ref: str, new: str, *, expected: str | None = None, by_id: bool = False
-) -> None:
+) -> dict[str, str]:
+    """Give a token a new name; returns ``{id: new name}`` for :func:`keep_renamed_names`, which
+    the caller runs once this has returned and the lock is gone."""
     check_name(new)
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
@@ -533,7 +536,7 @@ def rename_token(
         _write_entries(
             data_dir, [dataclasses.replace(e, name=new) if e.name == old else e for e in entries]
         )
-        _note_names(data_dir, {e.id: new for e in entries if e.name == old})
+        return {e.id: new for e in entries if e.name == old}
 
 
 def replace_default(data_dir: Path, *, now: float | None = None) -> str:
