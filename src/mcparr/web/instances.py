@@ -673,13 +673,18 @@ def parse_draft(data: object) -> Draft:
     allowed = {"kind", "name", "friendly_name", "url", "enabled", "credential", "options"}
     if not set(data) <= allowed:
         raise InstanceError(400, f"instance has unknown fields: {sorted(set(data) - allowed)}")
-    entry: dict[str, Any] = {
-        "kind": _text(data.get("kind"), "kind", limit=64),
-        "name": _text(data.get("name"), "name", limit=64),
-    }
+    app = _text(data.get("kind"), "kind", limit=64)
+    name = data.get("name")
+    # A name that is only too long is refused at its field like any other wrong name, so that it
+    # hides no other fault (#613).
+    if isinstance(name, str) and len(name) > 64:
+        raise InstanceError(400, NAME_RULE, field="name", suggestion=suggest_name(name[:64]))
+    entry: dict[str, Any] = {"kind": app, "name": _text(name, "name", limit=64)}
     if not is_name(entry["name"]):
         raise InstanceError(400, NAME_RULE, field="name", suggestion=suggest_name(entry["name"]))
     friendly = data.get("friendly_name")
+    if isinstance(friendly, str) and len(friendly) > 200:
+        raise InstanceError(400, FRIENDLY_NAME_RULE, field="friendly_name")
     if friendly is not None and not (isinstance(friendly, str) and friendly.strip(" ") == ""):
         cleaned = clean_friendly_name(_text(friendly, "friendly name", limit=200))
         if cleaned is None:

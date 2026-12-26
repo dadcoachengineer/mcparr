@@ -366,3 +366,23 @@ async def test_a_wrong_number_changes_nothing_on_disk(site: Site) -> None:
         await save(c, {"activity_retention_days": 0})
         after = await general(c)
     assert after["server"] == before["server"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "sentence"),
+    [
+        ({"bind": "localhost"}, "Bind address must be an IP address, such as 127.0.0.1 or 0.0.0.0"),
+        ({"url_base": "a b"}, "URL base must be empty or a path such as /mcparr"),
+        ({"trusted_proxies": ["x"]}, "Trusted proxies holds IP addresses or networks"),
+    ],
+)
+async def test_a_field_is_named_once_and_by_the_pages_label(
+    site: Site, changes: dict[str, Any], sentence: str
+) -> None:
+    async with site.client() as c:
+        answer = await save(c, changes)
+    assert answer.status_code == 400
+    body = answer.json()
+    assert body["error"] == sentence
+    [problem] = body["problems"]
+    assert not problem["message"].startswith(tuple(changes))

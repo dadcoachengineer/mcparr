@@ -349,3 +349,11 @@ async def test_a_wrong_name_with_an_empty_key_marks_both(site: Site) -> None:
         "name",
         "credential",
     ]
+
+
+@pytest.mark.parametrize(("field", "value"), [("friendly_name", "x" * 300), ("name", "a" * 100)])
+async def test_a_name_that_is_far_too_long_hides_no_other_fault(
+    site: Site, field: str, value: str
+) -> None:
+    body = await _refused(site, arr(url="nope", **{field: value}))
+    assert [p["field"] for p in cast(list[dict[str, Any]], body["problems"])] == [field, "url"]

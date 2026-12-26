@@ -745,11 +745,17 @@ def _error_text(first: Any) -> str:
     return f"{location}: {in_words(first)}"
 
 
-# What a pattern of an option means, for a person. A pattern with no entry here is said as "has a
-# form that is not allowed": a test (tests/test_web_option_words.py) fails for any option whose
-# message is still pydantic's own, so a new pattern is given words when it is first used.
+# What a pattern of a setting or an option allows, for a person. A pattern with no entry here (and
+# that is not one of the two names above) is said as "has a form that is not allowed", which tells
+# nobody what to type: tests/test_web_option_words.py fails for any such pattern of config.yaml or
+# of a kind's options, so a new one is given words when it is first used.
+_PATH_PATTERN: Final = r"^/[^\x00-\x1f\x7f]*$"
 PATTERN_WORDS: Final = {
-    r"^/[^\x00-\x1f\x7f]*$": "must be a path that starts with /",
+    _PATH_PATTERN: "must be a path that starts with /",
+    r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$": (
+        "must be a container's name: at most 128 letters, digits, underscores, dots and hyphens, "
+        "starting with a letter or a digit"
+    ),
     r"^[A-Za-z0-9_+-]{1,32}(?:/[A-Za-z0-9_+-]{1,32}){0,2}$": (
         "must be a time zone name such as America/Chicago"
     ),
@@ -807,7 +813,11 @@ def in_words(item: Any) -> str:
         "finite_number": "must be a finite number",
     }
     if kind == "string_pattern_mismatch":
-        return PATTERN_WORDS.get(str(ctx.get("pattern")), "has a form that is not allowed")
+        pattern = str(ctx.get("pattern"))
+        # A path that starts as it should fails on what it holds further on.
+        if pattern == _PATH_PATTERN and str(item.get("input", "")).startswith("/"):
+            return "must not hold control characters, such as a line break"
+        return PATTERN_WORDS.get(pattern, "has a form that is not allowed")
     if kind in ("literal_error", "enum"):
         expected = str(ctx.get("expected", "")).replace("'", "")
         return f"must be one of {expected}" if expected else "is not one of the allowed values"

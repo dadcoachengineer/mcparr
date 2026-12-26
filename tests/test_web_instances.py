@@ -798,7 +798,7 @@ async def test_a_hand_edit_during_a_save_writes_nothing(
     [
         ("not an object", "must be an object"),
         ({**arr(), "kind": 5}, "kind must be text"),
-        ({**arr(), "name": "x" * 65}, "name must be text"),
+        ({**arr(), "name": "x" * 65}, "1 to 32 characters"),
         ({**arr(), "url": 5}, "url must be text"),
         ({**arr(), "enabled": "yes"}, "enabled must be true or false"),
         ({**arr(), "options": []}, "options must be an object"),

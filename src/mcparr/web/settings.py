@@ -63,6 +63,14 @@ def general_view(ws: Workspace, env: Mapping[str, str], username: str | None) ->
     }
 
 
+# What the General page calls each field, where its name in words is not the label.
+_LABELS: Final = {
+    "bind": "Bind address",
+    "url_base": "URL base",
+    "trusted_proxies": "Trusted proxies",
+}
+
+
 def _server_problems(data: Mapping[str, Any]) -> tuple[Problem, ...]:
     """Every field of the ``server`` section that is wrong, in the order of the section, each
     with what is wrong in words that go after the field's name (#613). The page names the field
@@ -77,7 +85,8 @@ def _server_problems(data: Mapping[str, Any]) -> tuple[Problem, ...]:
             if place in seen or place not in Server.model_fields:
                 continue
             seen.add(place)
-            words = in_words(item).removeprefix("Value error, ")
+            # A validator of the section starts with the field's name, which the label replaces.
+            words = in_words(item).removeprefix("Value error, ").removeprefix(f"{place} ")
             for pattern, replacement in _BOUNDS:
                 words = pattern.sub(replacement, words)
             found.append(Problem("server", place, words))
@@ -93,12 +102,9 @@ def plan_general(ws: Workspace, data: object) -> Config:
     problems = _server_problems(data)
     if problems:
         first = problems[0]
-        raise InstanceError(
-            400,
-            f"{first.key.replace('_', ' ').capitalize() if first.key else 'Server'} "
-            f"{first.message}",
-            problems=problems,
-        )
+        key = first.key or "server"
+        label = _LABELS.get(key, key.replace("_", " ").capitalize())
+        raise InstanceError(400, f"{label} {first.message}", problems=problems)
     document = config_document(ws.config)
     document["server"] = data
     try:

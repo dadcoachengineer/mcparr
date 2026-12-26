@@ -8,7 +8,14 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from mcparr.config import ConfigError, _option_problems
+from mcparr.config import (
+    _ENV_NAME,
+    _NAME,
+    PATTERN_WORDS,
+    Config,
+    ConfigError,
+    _option_problems,
+)
 from mcparr.kinds import KINDS
 from mcparr.web.instances import form_problems
 
@@ -80,6 +87,34 @@ def test_no_message_about_an_option_is_in_the_libraries_words(kind: str) -> None
                     problem = ConfigError(f"instances[0] (x): invalid options: {text}")
                     spoken += [p.message for p in form_problems(problem, (), schema)]
     assert [m for m in spoken if LIBRARY.search(m)] == []
+
+
+def _patterns(schema: Any) -> set[str]:
+    if isinstance(schema, dict):
+        own = {schema["pattern"]} if isinstance(schema.get("pattern"), str) else set()
+        return own.union(*(_patterns(v) for v in schema.values()))
+    if isinstance(schema, list):
+        return set().union(*(_patterns(v) for v in schema))
+    return set()
+
+
+def test_every_pattern_of_config_yaml_and_of_every_option_has_words_of_its_own() -> None:
+    found = _patterns(Config.model_json_schema())
+    for service in KINDS.values():
+        found |= _patterns(service.schema.options.model_json_schema())
+    assert found, "no pattern was found: the walk is broken"
+    # The two names are worded where the message is built.
+    assert found - set(PATTERN_WORDS) - {_NAME, _ENV_NAME} == set()
+
+
+@pytest.mark.parametrize("path", ["/a\n", "/a\x00b"])
+def test_a_path_with_a_control_character_is_told_that_and_not_how_to_start(path: str) -> None:
+    schema = KINDS["calibreweb"].schema
+    with pytest.raises(ValidationError) as caught:
+        schema.options.model_validate({"ingest_folder": path})
+    assert _option_problems(caught.value) == [
+        "ingest_folder: must not hold control characters, such as a line break"
+    ]
 
 
 def test_a_wrong_path_and_a_wrong_length_are_said_for_a_person() -> None:
