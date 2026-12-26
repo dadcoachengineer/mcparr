@@ -120,12 +120,13 @@ def unused_narrows(arguments: ToolInput) -> tuple[str, ...]:
 
 def _following(original: ToolOutput, arguments: ToolInput, kept: int) -> tuple[int, bool] | None:
     """How many rows follow the last one a cut leaves, in all and not only on this page, and
-    whether that is only what ``offset`` can reach; None unless the tool says that its ``total``
-    counts the rows ``offset`` counts (:attr:`ToolOutput.counts_offset_rows`), and knows it."""
-    total = getattr(original, "total", None)
+    whether that is only what ``offset`` can reach; None unless the tool says that it counts the
+    rows ``offset`` counts (:attr:`ToolOutput.counts_offset_rows`), and knows how many there are
+    (:meth:`ToolOutput.offset_rows_total`)."""
     if not type(original).counts_offset_rows or type(arguments).pages_by != "offset":
         return None
-    if not isinstance(total, int) or isinstance(total, bool):
+    total = original.offset_rows_total()
+    if total is None:
         return None
     start = getattr(arguments, "offset", 0)
     if not isinstance(start, int):

@@ -250,12 +250,14 @@ def test_a_page_that_is_not_the_last_names_the_next_one_and_the_last_names_none(
         "truncated": True,
         "returned": 2,
         "lines_searched": None,
+        "lines_excluded": None,
         "searched": None,
     }
     last: dict[str, Any] = {
         "truncated": False,
         "returned": 2,
         "lines_searched": None,
+        "lines_excluded": None,
         "searched": None,
     }
     if "next_offset" in fields:

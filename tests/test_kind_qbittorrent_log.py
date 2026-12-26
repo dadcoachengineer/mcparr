@@ -33,6 +33,7 @@ from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import RequestNotAllowed, build_request
 from mcparr.safety import shown
 from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.tools.fit import fit
 from mcparr.tools.registry import BadArguments, NotFound, Refused, Registry, TooLarge
 
 pytestmark = pytest.mark.anyio
@@ -1233,3 +1234,45 @@ async def test_a_search_for_a_hidden_value_tells_no_more_than_a_search_for_nothi
     for field in ("searched", "next_offset", "search_stopped", "messages"):
         assert getattr(hidden, field) == getattr(nothing, field), field
     assert hidden.lines == nothing.lines == []
+
+
+def _cut_for_size(output: Log, arguments: dict[str, Any]) -> tuple[Any, str]:
+    spec = tool(QBITTORRENT, "qbittorrent_log")
+
+    def measure(out: Any, structured: Any, note: str) -> int:
+        return len(out.lines) * 100
+
+    fitted = fit(output, spec.input_model.model_validate(arguments), measure, 2_000)
+    assert fitted is not None
+    return fitted.output, fitted.note
+
+
+async def test_a_page_cut_for_size_says_how_many_older_messages_follow_in_all() -> None:
+    rows = [(WARNING, f"line {n}") for n in range(819)]
+    output, _ = await read(rows, {"limit": 76})
+    _, note = _cut_for_size(output, {"limit": 76})
+    assert note == (
+        "56 older lines not shown to keep the answer short enough for a client. "
+        "799 more follow in all. Ask with offset=20 to read on."
+    )
+    later, _ = await read(rows, {"limit": 76, "offset": 700})
+    _, note = _cut_for_size(later, {"limit": 76, "offset": 700})
+    assert "99 more follow in all. Ask with offset=720 to read on." in note
+
+
+async def test_a_cut_page_that_is_the_last_claims_nothing_beyond_itself() -> None:
+    rows = [(WARNING, f"line {n}") for n in range(50)]
+    output, _ = await read(rows, {"limit": 100})
+    _, note = _cut_for_size(output, {"limit": 100})
+    assert note.startswith("30 older lines not shown")
+    assert "follow in all" not in note
+
+
+async def test_a_cut_page_of_a_search_claims_no_number_of_matches() -> None:
+    rows = [(WARNING, f"line {n}") for n in range(819)]
+    output, _ = await read(rows, {"limit": 76, "contains": "line"})
+    _, note = _cut_for_size(output, {"limit": 76, "contains": "line"})
+    assert note == (
+        "56 older lines not shown to keep the answer short enough for a client. "
+        "Ask with offset=20 to read on."
+    )

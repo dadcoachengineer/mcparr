@@ -346,6 +346,11 @@ class Found(Books):
     def own_notes(self) -> list[str]:
         return [NOT_FOUND_BY] if self.total < FEW_MATCHES else []
 
+    def _head(self) -> str:
+        if self.total == 0:  # "0 of 0 books" would read as if the library were empty
+            return f"{KIND} {self.instance}: no book's title or authors match the words"
+        return super()._head()
+
     def text(self) -> str:
         return "\n".join([super().text(), *self.own_notes()])
 

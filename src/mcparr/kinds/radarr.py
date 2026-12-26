@@ -693,7 +693,10 @@ class Items(ToolOutput):
     items: list[MovieItem]
 
     def text(self) -> str:
-        lines = [f"{KIND} {self.instance}: {self.returned} of {self.total} movies"]
+        head = f"{self.returned} of {self.total} movies"
+        if self.total == 0:  # only a title matches nothing: an id that is not there is an error
+            head = "no movie matches the title"
+        lines = [f"{KIND} {self.instance}: {head}"]
         lines.extend(
             _movie_line(m) + (f", file {m.file_name}" if m.file_name else "") for m in self.items
         )
