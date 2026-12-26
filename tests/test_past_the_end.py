@@ -16,6 +16,18 @@ from mcparr.tools.registry import ToolInput, ToolItem, ToolOutput
 
 pytestmark = pytest.mark.anyio
 
+# Tools that page by offset, return no row past the end, and say nothing of it, and why: their
+# rows are matches among what offset counts, or nobody has shown that an empty page is the end.
+SILENT: dict[str, str] = {
+    "tautulli_history": "plays are matched against a search after paging; its own sentence speaks",
+    "seerr_requests": "requests are matched against tmdb_id after paging",
+    "bazarr_history": "not shown to count the rows offset counts",
+    "calibreweb_recent": "the feed is not the library: its count is of another list",
+    "nzbget_messages": "not shown to count the rows offset counts",
+    "openaudible_status": "a status with a log section, not a list",
+    "tdarr_missing_video": "files judged by earlier calls; its own sentence speaks",
+}
+
 
 def far(case: Case) -> dict[str, Any]:
     return {case.size: PAGE, "offset": case.reach(case.count) + 40, **dict(case.fixed)}
@@ -34,8 +46,14 @@ async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(
         # A tool whose page is not a list of rows (a count of monitors) is not asked for one.
         assert said is None
         return
+    if not (type(output).counts_offset_rows or type(output).empty_page_is_the_end):
+        assert said is None, f"{case.tool}: an empty page may only be a page with no match"
+        assert case.tool in SILENT, f"{case.tool}: silent with no reason written down"
+        return
     assert said is not None, f"{case.tool}: an empty page past the end says nothing"
     assert f"offset={arguments['offset']}" in said
+    # One sentence of the end, not two: no sentence of the tool's own names the offset.
+    assert not any("offset" in own.lower() for own in output.own_notes()), case.tool
     if type(output).counts_offset_rows and isinstance(getattr(output, "total", None), int):
         assert said.endswith(f": the list has {output.total}."), said  # type: ignore[attr-defined]
 
@@ -127,6 +145,7 @@ class Page(ToolInput):
 
 class Rows(ToolOutput):
     items_field = "items"
+    empty_page_is_the_end = True
     total: int
     returned: int
     truncated: bool
@@ -152,6 +171,7 @@ async def test_the_sentence_is_in_the_text_and_in_the_notes(setup: Setup) -> Non
 
 class Scan(ToolOutput):
     items_field = "items"
+    empty_page_is_the_end = True
     total: int
     returned: int
     truncated: bool
@@ -170,3 +190,12 @@ def test_an_empty_page_that_is_not_past_the_end_says_nothing_of_it() -> None:
     assert scanning.past_end_note(Page(offset=50)) is None
     done = Scan(total=0, returned=0, truncated=False, next_offset=None, items=[])
     assert done.past_end_note(Page(offset=50)) == "No row is at offset=50 or after."
+
+
+class Matches(Rows):
+    empty_page_is_the_end = False
+
+
+def test_a_tool_whose_rows_are_matches_among_what_offset_counts_says_nothing() -> None:
+    matched = Matches(total=10, returned=0, truncated=False, items=[])
+    assert matched.past_end_note(Page(offset=5)) is None

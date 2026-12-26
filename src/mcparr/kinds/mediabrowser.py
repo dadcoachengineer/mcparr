@@ -1218,6 +1218,8 @@ class Play(ToolItem):
 
 class History(MediaPage):
     items_field = "items"
+    # No next_offset means the scan reached the log's end, whatever the stops it found.
+    empty_page_is_the_end = True
 
     scanned: int = Field(description="Log entries read, newest first, of every kind")
     oldest_entry: str | None = Field(description="The date of the oldest entry read (UTC)")

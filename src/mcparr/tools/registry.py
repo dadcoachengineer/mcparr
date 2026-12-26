@@ -183,12 +183,17 @@ class ToolOutput(BaseModel):
         """What a page asked for past the end of its list says, one sentence for every tool that
         pages by offset (#599): an empty page with an ``offset`` that no row reaches, where no
         row follows. How many there are is said only where the tool says its ``total`` counts the
-        rows ``offset`` counts (:attr:`counts_offset_rows`). None for any other page, and for one
+        rows ``offset`` counts (:attr:`counts_offset_rows`). None for a tool that has not said that
+        an empty page is the end (:attr:`empty_page_is_the_end`), since where its rows are matches
+        among the rows ``offset`` counts, an empty page may only be a page with no match. None for
+        any other page, and for one
         past what ``offset`` reaches of a longer list (:meth:`reach`): the tool says that."""
         if type(arguments).pages_by != "offset":
             return None
         start = getattr(arguments, "offset", 0)
         if not isinstance(start, int) or start <= 0 or getattr(self, "returned", None) != 0:
+            return None
+        if not (type(self).counts_offset_rows or type(self).empty_page_is_the_end):
             return None
         if self.resume_offset(arguments) is not None:
             return None
@@ -207,6 +212,12 @@ class ToolOutput(BaseModel):
     def unsure_words(self) -> str:
         """What the sentence that says how to read on adds where :meth:`read_on_unsure`."""
         return "the next page may be empty"
+
+    empty_page_is_the_end: ClassVar[bool] = False
+    """True where a page with no row, and nothing to read on from, is surely the end of the list,
+    though the tool's ``total`` does not count what ``offset`` counts (#599). False where rows are
+    matches among the rows ``offset`` counts (a search, a filter applied after paging): an empty
+    page may then hold plays that did not match. The tools that say neither say nothing."""
 
     counts_offset_rows: ClassVar[bool] = False
     """True where this result's ``total`` counts the same rows as ``offset`` does, for the whole
