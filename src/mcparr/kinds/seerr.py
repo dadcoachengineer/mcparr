@@ -285,21 +285,23 @@ class Requests(Paged):
 
     empty_page_is_the_end = True
 
+    counted: bool = Field(default=True, exclude=True)
+
     def past_end_note(self, arguments: ToolInput) -> str | None:
-        """Seerr's list has ``total`` requests. Without ``tmdb_id`` an empty page is its end. With
-        it the requests are matches among those read from ``offset`` on, so an empty page below
-        the total is no end, and only an ``offset`` that is not below it is past the end."""
+        """What an empty page is, by Seerr's own count: past the end from that count on. Below it,
+        Seerr gave fewer requests than it counts. With ``tmdb_id`` the requests are matches among
+        those read from ``offset`` on, so an empty page below the count may only have no match."""
         start = getattr(arguments, "offset", 0)
         if self.returned != 0 or not isinstance(start, int) or start <= 0:
             return None
+        if not self.counted or self.total is None:
+            # No number to name, and with tmdb_id not even an end.
+            return f"No request is at offset={start} or after." if self.searched is None else None
+        if start >= self.total:
+            return f"No request is at offset={start} or after: Seerr lists {self.total}."
         if self.searched is None:
-            if self.resume_offset(arguments) is not None:
-                return None
-        elif not isinstance(self.total, int) or start < self.total:
-            return None
-        said = f"No request is at offset={start} or after"
-        counted = isinstance(self.total, int) and start >= self.total
-        return f"{said}: Seerr lists {self.total}." if counted else f"{said}."
+            return f"Seerr gave no request from offset={start} on, though it counts {self.total}."
+        return None
 
     def unsure_words(self) -> str:
         return (
@@ -398,7 +400,9 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             searched=None,
             titles_unavailable=unavailable,
             offset=arguments.offset,
-            next_offset=shown_to if more else None,
+            # An empty page leads nowhere, even where Seerr counts more than it gives.
+            next_offset=shown_to if more and found else None,
+            counted=reported is not None,
         )
     else:
         # Searching, only Seerr's own count says whether every request was read, and only a whole
