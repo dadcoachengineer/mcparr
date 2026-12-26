@@ -288,7 +288,7 @@ class Source(ToolItem):
     undated: int = Field(description="Events with no date, not counted in any group")
     after_now: int = Field(description="Events dated after now, not counted in any group")
     not_inspected: int = Field(
-        description="Containers listed as restarted whose own detail was not read, so that a "
+        description="Containers listed as restarted whose restart count was not read, so that a "
         "restart by Docker can't be told from one by hand"
     )
     detail: str | None
@@ -377,8 +377,8 @@ class StackTimeline(ToolOutput):
         blind = sum(s.not_inspected for s in whole.sources.values())
         if blind:
             said.append(
-                f"{counted(blind, 'container')} listed as restarted had no detail read: one that "
-                "Docker keeps restarting can't be told from a restart by hand there."
+                f"{counted(blind, 'container')} listed as restarted had no restart count read: "
+                "one that Docker keeps restarting can't be told from a restart by hand there."
             )
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
@@ -922,6 +922,8 @@ async def _docker(
                 restarts=detail.restart_count if seen.what == "container_restarted" else None,
                 down_seconds=_down(detail) if seen.what == "container_restarted" else None,
             )
+            if what == "container_restarted" and detail.restart_count is None:
+                found.not_inspected += 1
             found.events.append(
                 _Event("docker", instance, what, exact_at, member=member, early=restarted_by_docker)
             )
