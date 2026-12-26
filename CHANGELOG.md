@@ -16,7 +16,8 @@ tools are the same as in 0.6.2, and MCParr is still read-only.
 - Upgrade each computer that runs `mcparr --stdio` by itself.
 - **Going back to 0.6.2:** if you use the new `local_accounts` setting of a Seerr instance, take it
   out first: remove every row in the instance's form and save, or delete the `local_accounts` lines
-  from `config.yaml`. 0.6.2 refuses a file that has the setting, even with an empty list.
+  from `config.yaml`, and the `options:` line above them if nothing else stands under it. 0.6.2
+  refuses a file that has the setting, even with an empty list.
   [The upgrade guide](https://github.com/dadcoachengineer/mcparr/blob/v0.6.3/docs/install.md) has
   the details.
 
