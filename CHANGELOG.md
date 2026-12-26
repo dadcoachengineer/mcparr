@@ -9,8 +9,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
   lines ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). As `contains`, it is a
-  plain text in any letter case, compared with each line as it is shown, and `lines_excluded` says
-  how many lines were left out.
+  plain text in any letter case, compared with each line as it is shown. The call reads further
+  back, up to the last 2,000 lines, until the lines asked for are left, and `lines_excluded` says
+  how many were left out.
 
 **Fixed:**
 

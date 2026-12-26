@@ -39,11 +39,11 @@ import math
 import re
 import struct
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Any, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self, overload
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
@@ -56,6 +56,7 @@ from mcparr.kinds.common import (
     Paged,
     as_app_dict,
     as_dict,
+    check_cancelled,
     choose_instance,
     flag,
     get_json,
@@ -72,7 +73,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import OffsetInput
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
 from mcparr.safety.fence import FENCE_CLOSE, TRUNCATION_MARKER
 from mcparr.safety.masker import Edge
@@ -748,7 +749,8 @@ class LogsInput(InstanceInput):
         default=100,
         ge=1,
         le=MAX_LINES,
-        description="How many of the last lines, not counting blank ones, which are left out. "
+        description="How many of the last lines, not counting blank ones and those exclude "
+        "leaves out. "
         "With since, the last lines Docker holds, of which only those since that time are read",
     )
     offset: int = Field(
@@ -783,8 +785,9 @@ class LogsInput(InstanceInput):
         json_schema_extra={FREE_TEXT: True},
         description="Leaves out the lines of those read whose text, as it is shown here, holds "
         "this text, in any letter case, such as a progress line's words. A plain text, no "
-        "pattern, compared as contains is. lines_excluded says how many were left out. It does "
-        "not read further back for more: raise lines, or read on with next_offset",
+        "pattern, compared as contains is. The call reads further back until `lines` other lines "
+        f"are left, or Docker's last {TAIL_LIMIT} lines are read; contains then searches those. "
+        "lines_excluded says how many were left out",
     )
 
 
@@ -841,22 +844,31 @@ class Logs(ToolOutput):
         default=None,
         exclude_if=lambda value: value is None,
         description="With exclude, how many lines this call left out because they hold that "
-        "text, of the lines read (with contains, of those that hold its text). After a page cut "
-        "to fit, the next page reads the older of them again. Absent without exclude",
+        "text, among those from the newest after `offset` back to the oldest one it looked at. "
+        "After a page cut to fit, the next page reads the older of them again. Absent without "
+        "exclude",
+    )
+    read_back_too_large: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description=f"With exclude: Docker's last {TAIL_LIMIT} lines are more than MCParr reads "
+        "at once, so this call read only as many as it does without exclude. next_offset leads "
+        "on",
     )
     older_lines_cut: int = Field(
         description="Lines that were read, not blank, and older than the newest `lines`: with "
-        "since, Docker is asked for up to "
+        "since or exclude, Docker is asked for up to "
         f"{TAIL_LIMIT} lines at once, and they are cut to `lines` afterwards. Not returned, "
-        "not searched"
+        "not searched. With exclude they are not looked at, so blank ones are counted too"
     )
     looked_back_to: str | None = Field(
         description="The time of the oldest line returned, or looked at by contains or exclude"
     )
     reach_limited: bool = Field(
-        description="True if since, contains or exclude was asked for, and older lines were not "
-        "read or were cut: the answer does not reach back to the time asked for, or does not "
-        "look at them"
+        description="True if since or contains was asked for, and older lines were not read or "
+        "were cut: the answer does not reach back to the time asked for, or does not search "
+        "them. With exclude alone, true if fewer lines than asked for were left and Docker may "
+        "hold older ones"
     )
 
     lines_held: int | None = Field(
@@ -962,10 +974,20 @@ class Logs(ToolOutput):
         notes = []
         if self.blank_lines_left_out:
             notes.append(f"{self.blank_lines_left_out} blank lines left out")
+        if self.read_back_too_large:
+            notes.append(
+                f"the last {TAIL_LIMIT} lines are more than MCParr reads at once, so it read "
+                "only as many as without `exclude`"
+            )
         if self.lines_excluded is not None:
             held = "line that holds" if self.lines_excluded == 1 else "lines that hold"
-            notes.append(f"{self.lines_excluded} {held} the `exclude` text left out")
-        if not self.count_reached and (self.blank_lines_left_out or self.since):
+            notes.append(
+                f"{self.lines_excluded} {held} the `exclude` text left out, of {self.lines_read} "
+                "lines read"
+            )
+        if not self.count_reached and (
+            self.blank_lines_left_out or self.since or self.lines_excluded is not None
+        ):
             notes.append(
                 "fewer lines than asked for: "
                 + ("older ones were not read" if self.older_lines_unread else "the log has no more")
@@ -1193,30 +1215,124 @@ def _messages(content: bytes, tty: bool) -> int:
     return max(lines, -(-len(content) // PARTIAL_BYTES))
 
 
-def _parsed(content: bytes, tty: bool, tail: int) -> tuple[list[LogLine], int]:
-    return parse_logs(content, tty, tail), _messages(content, tty)
+class _MaskedWhenRead(Sequence[LogLine]):
+    """The lines of a log answer, each masked the first time it is read and only then: a call with
+    ``exclude`` asks Docker for far more lines than it may look at, and masking is its cost."""
+
+    def __init__(self, raws: list[tuple[Stream | None, bytes, bool]]) -> None:
+        self._raws = raws
+        self._masked: dict[int, LogLine] = {}
+
+    def __len__(self) -> int:
+        return len(self._raws)
+
+    @overload
+    def __getitem__(self, at: int) -> LogLine: ...
+    @overload
+    def __getitem__(self, at: slice) -> list[LogLine]: ...
+    def __getitem__(self, at: int | slice) -> LogLine | list[LogLine]:
+        if isinstance(at, slice):
+            return [self[i] for i in range(*at.indices(len(self)))]
+        line = self._masked.get(at)
+        if line is None:
+            check_cancelled()  # a cancelled call frees its thread at the next line
+            stream, raw, first = self._raws[at]
+            line = self._masked[at] = _line(stream, raw, first=first)
+        return line
+
+
+def _parsed(content: bytes, tty: bool, tail: int, lazy: bool) -> tuple[Sequence[LogLine], int]:
+    lines: Sequence[LogLine] = (
+        _MaskedWhenRead(raw_lines(content, tty, tail)) if lazy else parse_logs(content, tty, tail)
+    )
+    return lines, _messages(content, tty)
 
 
 async def _read_lines(
-    client: ServiceClient, name: str, tty: bool, tail: int, since: int | None
-) -> tuple[list[LogLine], int]:
+    client: ServiceClient, name: str, tty: bool, tail: int, since: int | None, lazy: bool
+) -> tuple[Sequence[LogLine], int]:
     """The last ``tail`` lines of the log (those since ``since``, if given) and how many messages
     Docker gave for them."""
     query: dict[str, int] = {"tail": tail}
     if since is not None:
         query["since"] = since
     response = await client.send("logs", path={"name": name}, query=query)
-    return await anyio.to_thread.run_sync(_parsed, response.content, tty, tail)
+    return await anyio.to_thread.run_sync(_parsed, response.content, tty, tail, lazy)
+
+
+@dataclass
+class _Window:
+    """What a call looks at of the lines Docker gave."""
+
+    lines: list[LogLine]  # oldest first
+    # Each line's place among the lines looked at that are not blank, from the newest (0): where
+    # a cut reads on from.
+    ranks: list[int]
+    skipped: int  # not blank, newer than the window: the offset
+    looked: int  # not blank, from there back to the oldest one looked at
+    excluded: int
+    blanks: int
+    # Older than the window, where it is full: the lines not blank, or with ``exclude`` every line,
+    # since they are not read; 0 if none of them is not blank.
+    older_cut: int
+    looked_back: str | None
+    blank_read: int  # all blank lines, where none was left to look at after an offset
+
+
+def _window(parsed: Sequence[LogLine], offset: int, wanted: int, unwanted: str | None) -> _Window:
+    """The newest ``offset`` lines that are not blank are skipped, then the newest ``wanted`` that
+    are not blank, and do not hold ``unwanted``, are the window; the blank ones and the excluded
+    ones among them, and between them and the oldest, are counted and left out. Runs in a worker
+    thread: with ``unwanted`` the lines are masked as they are read."""
+    end, skipped = len(parsed), 0
+    while skipped < offset and end > 0:
+        end -= 1
+        skipped += not _blank(parsed[end])
+    lines: list[LogLine] = []
+    ranks: list[int] = []
+    start, looked, excluded, blanks = end, 0, 0, 0
+    looked_back: str | None = None
+    for at in range(end - 1, -1, -1):
+        if len(lines) == wanted:
+            break
+        start = at
+        line = parsed[at]
+        if _blank(line):
+            blanks += 1
+            continue
+        looked += 1
+        looked_back = line.time
+        if unwanted is not None and unwanted in _searchable(line):
+            excluded += 1
+            continue
+        lines.append(line)
+        ranks.append(looked - 1)
+    lines.reverse()
+    ranks.reverse()
+    older_cut = 0
+    if len(lines) == wanted:
+        if unwanted is None:
+            older_cut = sum(not _blank(line) for line in parsed[:start])
+        elif any(not _blank(parsed[at]) for at in range(start - 1, -1, -1)):
+            older_cut = start
+    blank_read = sum(_blank(line) for line in parsed) if looked == 0 and offset > 0 else 0
+    return _Window(
+        lines, ranks, skipped, looked, excluded, blanks, older_cut, looked_back, blank_read
+    )
 
 
 async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
     """The last ``lines`` lines of a container's log that are not blank. Docker's ``tail`` counts
     blank lines, so when the answer to ``tail=lines`` holds some and Docker gave every line asked
     for, one more request asks for as many as the share of blank lines says, within
-    :data:`TAIL_LIMIT`: never a third. What is searched for (``contains``) or left out
-    (``exclude``) changes nothing that is asked, and is looked for in the lines as they are shown,
-    masked and cut: which lines come back, and the count of those left out, follow from the shown
-    texts alone, so neither can tell what a hidden value is."""
+    :data:`TAIL_LIMIT`: never a third. What is searched for (``contains``) changes nothing that is
+    asked.
+
+    With ``exclude``, one request asks for :data:`TAIL_LIMIT` lines, and the lines that hold its
+    text are passed over, as blank ones are, until ``lines`` others are left. Both texts are
+    looked for in the lines as they are shown, masked and cut. No request depends on either text,
+    and which lines come back, and the count of those left out, follow from the shown texts alone,
+    so neither can tell what a hidden value is."""
     instance = choose_instance(context, KIND, arguments.instance)
     options = context.options(instance)
     if not isinstance(options, Options) or arguments.container not in options.log_containers:
@@ -1244,63 +1360,55 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
             )
         # With a time, Docker is asked for as many lines as it may be at once, and they are cut to
         # ``lines`` afterwards: its ``tail`` comes before its ``since``, so a short ``tail`` would
-        # stop short of the time, and the cut is counted.
-        asked = min(need, TAIL_LIMIT) if since is None else TAIL_LIMIT
-        parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
-        kept = sum(not _blank(line) for line in parsed)
-        if kept < need and messages >= asked:
+        # stop short of the time, and the cut is counted. With ``exclude`` too: how many lines it
+        # passes over is not known before they are read.
+        excluding = arguments.exclude is not None
+        deep = excluding or since is not None
+        asked = TAIL_LIMIT if deep else min(need, TAIL_LIMIT)
+        too_large = False
+        try:
+            parsed, messages = await _read_lines(
+                client, arguments.container, tty, asked, since, excluding
+            )
+        except ResponseTooLarge:
+            # Long lines: what can be read without ``exclude`` is read with it too.
+            if not excluding or since is not None or need >= TAIL_LIMIT:
+                raise
+            asked, too_large = need, True
+            parsed, messages = await _read_lines(
+                client, arguments.container, tty, asked, since, excluding
+            )
+        # Where the most was asked for, there is no second request, and no line need be read for it.
+        if asked < TAIL_LIMIT and messages >= asked:
+            kept = sum(not _blank(line) for line in parsed)
             again = _wanted(len(parsed), kept, need)
-            if again > asked:
+            if kept < need and again > asked:
                 asked = again
-                parsed, messages = await _read_lines(client, arguments.container, tty, asked, since)
+                parsed, messages = await _read_lines(
+                    client, arguments.container, tty, asked, since, excluding
+                )
     finally:
         await client.aclose()
-    # The newest ``offset`` lines that are not blank are skipped, then the newest ``wanted`` that
-    # are not blank are the window; the blank ones among them, and the ones between them and the
-    # oldest, are counted and left out.
-    end, skipped = len(parsed), 0
-    while skipped < arguments.offset and end > 0:
-        end -= 1
-        skipped += not _blank(parsed[end])
-    shown_lines: list[LogLine] = []
-    start = end
-    for at in range(end - 1, -1, -1):
-        if len(shown_lines) == wanted:
-            break
-        start = at
-        if not _blank(parsed[at]):
-            shown_lines.append(parsed[at])
-    shown_lines.reverse()
-    blanks = sum(_blank(line) for line in parsed[start:end])
-    older_cut = (
-        sum(not _blank(line) for line in parsed[:start]) if len(shown_lines) == wanted else 0
-    )
-    read = len(shown_lines)
-    looked_back = shown_lines[0].time if shown_lines else None
+    unwanted = None if arguments.exclude is None else arguments.exclude.casefold()
+    window = await anyio.to_thread.run_sync(_window, parsed, arguments.offset, wanted, unwanted)
+    shown_lines, ranks = window.lines, window.ranks
+    read, looked, older_cut = len(shown_lines), window.looked, window.older_cut
+    excluded, looked_back = window.excluded, window.looked_back
     searching = arguments.contains is not None
-    filtering = searching or arguments.exclude is not None
-    excluded: int | None = None
-    # Each line's place among the lines read, from the newest (0): where a cut reads on from.
-    ranks = list(range(len(shown_lines) - 1, -1, -1))
+    filtering = searching or excluding
     if arguments.contains is not None:
         needle = arguments.contains.casefold()
         matching = [
             (r, ln) for r, ln in zip(ranks, shown_lines, strict=True) if needle in _searchable(ln)
         ]
         ranks, shown_lines = [r for r, _ in matching], [ln for _, ln in matching]
-    if arguments.exclude is not None:
-        unwanted = arguments.exclude.casefold()
-        others = [
-            (r, ln)
-            for r, ln in zip(ranks, shown_lines, strict=True)
-            if unwanted not in _searchable(ln)
-        ]
-        excluded = len(shown_lines) - len(others)
-        ranks, shown_lines = [r for r, _ in others], [ln for _, ln in others]
     unread = messages >= asked
     # Older lines that Docker can be asked for: some are in the answer before the window, or the
     # answer ran out at what was asked for, which is under what may be.
-    more = read >= wanted and (older_cut > 0 or (unread and asked < TAIL_LIMIT))
+    # With ``exclude`` a window that is not full still leads on from what was looked at.
+    more = (read >= wanted or (excluding and looked > 0)) and (
+        older_cut > 0 or (unread and asked < TAIL_LIMIT)
+    )
     result = Logs(
         instance=instance,
         container=arguments.container,
@@ -1308,13 +1416,11 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         truncated=False,
         offset=arguments.offset,
         lines_wanted=wanted,
-        next_offset=arguments.offset + read if more else None,
+        next_offset=arguments.offset + looked if more else None,
         places=ranks if filtering else None,
-        lines_held=skipped if read == 0 and arguments.offset > 0 else None,
-        blank_lines_read=sum(_blank(line) for line in parsed)
-        if read == 0 and arguments.offset > 0
-        else 0,
-        blank_lines_left_out=blanks,
+        lines_held=window.skipped if looked == 0 and arguments.offset > 0 else None,
+        blank_lines_read=window.blank_read,
+        blank_lines_left_out=window.blanks,
         lines_read=len(parsed),
         count_reached=read >= wanted,
         older_lines_unread=unread,
@@ -1323,10 +1429,12 @@ async def logs(context: ToolContext, arguments: LogsInput) -> Logs:
         if since is None
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         lines_searched=read if searching else None,
-        lines_excluded=excluded,
+        lines_excluded=excluded if excluding else None,
+        read_back_too_large=too_large,
         older_lines_cut=older_cut,
         looked_back_to=looked_back,
-        reach_limited=(since is not None or filtering) and (unread or older_cut > 0),
+        reach_limited=((since is not None or searching) and (unread or older_cut > 0))
+        or (excluding and read < wanted and unread),
     )
     return result
 
@@ -1364,7 +1472,8 @@ TOOLS: Final = (
         "Blank lines are left out and counted, and older lines take their place. since (a "
         "duration or a time) keeps lines from then on; contains searches the lines read, as "
         "they are shown, so a hidden value can't be found, and exclude leaves out the lines that "
-        "hold a text, compared the same way, and counts them. Only for a container its "
+        "hold a text, compared the same way, reads further back in their place and counts them. "
+        "Only for a container its "
         "administrator listed in the instance's log_containers.",
         service=KIND,
         input_model=LogsInput,
