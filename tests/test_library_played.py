@@ -300,6 +300,13 @@ async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: boo
     assert (past.items, past.left_out_unread or 0) == ([], 0)
     assert "Marks were read for 2 of 3 users." in past.own_notes()
     assert "left out, since" not in " ".join(past.own_notes())
+    # A page emptied by the check isn't past the end, and the sentence of the end isn't said there.
+    asked = tool(server.kind, server.tool).input_model
+    emptied = await run(server, played="nobody", sort="title", offset=2)
+    assert (emptied.items, emptied.left_out_unread) == ([], 3)
+    assert emptied.past_end_note(asked.model_validate({"played": "nobody", "offset": 2})) is None
+    said = past.past_end_note(asked.model_validate({"played": "nobody", "offset": 50}))
+    assert said == "No row is at offset=50 or after."
     shown = await run(server, played="show", sort="title", limit=10)
     assert all(i.played_by_anyone in (None, True) for i in shown.items)
     assert all(i.users_read == 2 for i in shown.items)
