@@ -14,8 +14,9 @@ tools are the same as in 0.6.2, and MCParr is still read-only.
   every client. One that keeps 0.6.2's description of the tools can say "Structured content does not
   match the tool's output schema" until it reconnects.
 - Upgrade each computer that runs `mcparr --stdio` by itself.
-- **Going back to 0.6.2:** if you use the new `local_accounts` setting of a Seerr instance, empty its
-  list first. 0.6.2 refuses a `config.yaml` that has it.
+- **Going back to 0.6.2:** if you use the new `local_accounts` setting of a Seerr instance, take it
+  out first: remove every row in the instance's form and save, or delete the `local_accounts` lines
+  from `config.yaml`. 0.6.2 refuses a file that has the setting, even with an empty list.
   [The upgrade guide](https://github.com/dadcoachengineer/mcparr/blob/v0.6.3/docs/install.md) has
   the details.
 
@@ -24,7 +25,8 @@ tools are the same as in 0.6.2, and MCParr is still read-only.
 - **`stack_timeline` says which containers were removed** ([#623](https://github.com/dadcoachengineer/mcparr/issues/623)) between two snapshots of a
   Docker. The database keeps two keyed codes for each container and no name. Names are held in
   memory only, so after a restart the answer gives just the number. A snapshot reads one more
-  container list for this, and nothing is said until two have been taken since the upgrade.
+  container list for this, unless `docker_containers` is switched off, and removals are reported only
+  between two snapshots taken since the upgrade.
 - **`stack_timeline` says how much space was free** ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)) where Sonarr, Radarr and Lidarr keep
   their media, with the time of the snapshot it comes from. It sends no request for this.
 - **Narrow `seerr_requests` by title or by person** ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` compares the titles that
@@ -46,7 +48,7 @@ tools are the same as in 0.6.2, and MCParr is still read-only.
   named no next `offset`, and a reader stopped early.
 - **A search that matches nothing says so** ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` said "0 of 0 proxy hosts",
   as if there were none. It now says how many it searched. `radarr_item`, `sonarr_item`,
-  `lidarr_item` and `calibreweb_find` say it too.
+  `lidarr_item` and `calibreweb_find` also say that nothing matches.
 - **A cut page of `qbittorrent_log` says how many older messages follow in all** ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)), except
   with `contains`, where the number isn't known.
 - **One Save or Test marks the wrong fields of a form together** ([#619](https://github.com/dadcoachengineer/mcparr/issues/619)). In Settings, General, a
