@@ -6,6 +6,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+import anyio
+import httpx
 import pytest
 from test_snapshots import HOUR, T0, row, seeded, wired
 from test_snapshots_looks import (
@@ -25,8 +27,9 @@ from test_snapshots_looks import (
 
 from mcparr import snapshots
 from mcparr.config import Instance, ToolDefault, Tools
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.service import _answer_size
+from mcparr.tools import timeline as tl
 from mcparr.tools.fit import MAX_RESULT_BYTES
 
 __all__ = ["db"]
@@ -206,18 +209,106 @@ async def test_only_the_disks_of_what_was_asked_for(
     space = (place(FILM_PATH, 4 * TB),)
     seeded(db, row("film", kind="radarr", at=T0 - HOUR, address=address, space=space))
     listed = [*instances("tv", "tv4k"), Instance(kind="radarr", name="film", url=film)]
-    output, _ = await look_around(db, listed, BOTH, arguments=arguments)
+    world = {**BOTH, "film": tv_world()}
+    output, _ = await look_around(db, listed, world, arguments=arguments)
+    assert [s.state for s in output.sources.values() if s.state == "not_read"] == []
     assert [app for d in output.free_space for app in d.apps] == expected
     assert len(lines(output.text())) == 1
 
 
-@pytest.mark.parametrize("off", [False, True])
-async def test_a_fall_names_a_storage_tool_only_where_it_is_on(db: Database, off: bool) -> None:
+async def test_a_fall_shows_no_figure_of_an_app_whose_storage_tool_is_off(db: Database) -> None:
     seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB))
-    tools = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED}) if off else Tools()
-    world = {"tv": tv_world(free=TB)}
-    output, _ = await look_around(db, instances("tv"), world, tools=tools)
-    (drop,) = output.space_drops  # the line stays either way
-    assert drop.see == (None if off else "sonarr_storage")
+    off = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED})
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world(free=TB)}, tools=off)
+    assert output.space_drops == []
+    assert "free space down" not in output.text()
+    said = output.text() + output.model_dump_json()
+    for figure in (str(TB), str(4 * TB), str(3 * TB), "1.0 TB", "4.0 TB"):
+        assert figure not in said
+    assert output.looks.space_compared == 0
+
+
+async def test_a_shared_fall_uses_only_the_apps_whose_tool_is_on(db: Database) -> None:
+    film = "http://192.0.2.30:7878"
+    with wired():
+        address = snapshots.code(film)
+
+    def film_row(at: float, free: int) -> Any:
+        space = (place(FILM_PATH, free),)
+        return row("film", kind="radarr", at=at, address=address, space=space)
+
+    seeded(
+        db,
+        film_row(T0 - 25 * HOUR, 4 * TB),
+        with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB),
+        film_row(T0 - HOUR, TB),
+        with_space("tv", T0 - HOUR, TV_PATH, TB),
+    )
+    listed = [*instances("tv"), Instance(kind="radarr", name="film", url=film)]
+    off = Tools(overrides={"radarr_storage": ToolDefault.DISABLED})
+    world = {"tv": tv_world(), "film": tv_world()}
+    output, _ = await look_around(db, listed, world, tools=off)
+    (drop,) = output.space_drops
+    assert (drop.apps, drop.see) == (["sonarr tv"], "sonarr_storage")
     (line,) = [s for s in output.text().split("\n") if s.startswith("  free space down")]
-    assert ("sonarr_storage" in line) is not off
+    assert "radarr" not in line
+
+
+@pytest.mark.parametrize("how", ["error", "timed_out"])
+async def test_an_app_this_call_could_not_read_has_no_line(
+    db: Database, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Its look is young, so no look is due and nothing is stored of the failure."""
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 3 * TB))
+    world = tv_world()
+
+    async def never(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep(5)
+        return httpx.Response(200, json={})
+
+    world["/api/v3/history"] = never if how == "timed_out" else lambda r: httpx.Response(503)
+    monkeypatch.setattr(tl, "SOURCE_SECONDS", 0.1)
+    output, _ = await look_around(db, instances("tv"), {"tv": world})
+    assert output.sources["tv"].state == "not_read"
+    assert output.free_space == []
+    assert "3.0 TB" not in output.text()
+
+
+async def test_an_app_whose_history_tool_is_off_keeps_its_line(db: Database) -> None:
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 3 * TB))
+    off = Tools(overrides={"sonarr_history": ToolDefault.DISABLED})
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()}, tools=off)
+    assert [d.free_bytes for d in output.free_space] == [3 * TB]
+
+
+async def test_where_the_unanswered_apps_cannot_be_read_no_figure_is_shown(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 3 * TB))
+
+    def broken(*args: Any) -> Any:
+        raise DatabaseError("fixture")
+
+    monkeypatch.setattr(Database, "snapshot_unanswered", broken)
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    assert output.looks.state == "compared"
+    assert output.free_space == []
+    assert lines(output.text()) == []
+
+
+async def test_two_folders_of_one_app_with_figures_that_agree_are_probably_one_disk(
+    db: Database,
+) -> None:
+    space = (place(TV_PATH, 4 * TB), place(FILM_PATH, 4 * TB + GB))
+    seeded(db, row("tv", at=T0 - HOUR, address=address_of("tv"), space=space))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    (disk,) = output.free_space
+    assert disk.probably_one_disk
+    assert "probably one disk, sonarr tv (" in lines(output.text())[0]
+
+
+async def test_one_folder_alone_is_not_said_to_be_probably_one_disk(db: Database) -> None:
+    seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 4 * TB))
+    output, _ = await look_around(db, instances("tv"), {"tv": tv_world()})
+    assert [d.probably_one_disk for d in output.free_space] == [False]
+    assert "probably" not in lines(output.text())[0]

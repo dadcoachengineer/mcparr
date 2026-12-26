@@ -219,7 +219,7 @@ class Snapshots:
     async def unanswered(
         self, instances: Collection[tuple[str, str]]
     ) -> set[tuple[str, str]] | None:
-        """The instances that did not answer when last asked for a look; None if the database
+        """The instances marked as not having given a look that was due; None if the database
         cannot be read in time."""
         return await self._within(lambda: self._db.snapshot_unanswered(instances), None, "read")
 
@@ -306,11 +306,13 @@ def compare(
     *,
     since: float,
     now: float,
+    no_space: Collection[tuple[str, str]] = (),
 ) -> Comparison:
     """What differs between the nearest look at or before ``since`` and the latest look of each
     instance. An instance with no earlier look, one more than twice the window older than
     ``since``, no later look than the earlier one, or another address then, is not compared and
-    says so."""
+    says so. The free space of the instances in ``no_space`` is not compared: what is switched off
+    for them is said nowhere."""
     changes: list[Change] = []
     drops: list[SpaceChange] = []
     space_compared: list[tuple[str, str]] = []
@@ -337,7 +339,7 @@ def compare(
         earlier_at[key] = earlier.taken
         later_at[key] = latest.taken
         changes.extend(_differences(key, earlier, latest))
-        found, seen = _space(key, earlier, latest)
+        found, seen = ([], False) if key in no_space else _space(key, earlier, latest)
         drops.extend(found)
         if seen:
             space_compared.append(key)
@@ -441,18 +443,20 @@ def _one_line_a_disk(drops: list[SpaceChange]) -> list[SpaceChange]:
 
 @dataclass(frozen=True)
 class SpaceFree:
-    """The room left at one place at a look: ``apps`` are the (kind, instance) that report it, and
-    ``taken`` is the time of the look that ``free`` is from."""
+    """The room left at one place at a look: ``apps`` are the (kind, instance) that report it,
+    ``places`` how many root folders gave the figure, and ``taken`` is the time of the look that
+    ``free`` is from."""
 
     apps: tuple[tuple[str, str], ...]
     free: int
     taken: float
+    places: int = 1
 
 
 def free_space(latest: Mapping[tuple[str, str], SnapshotRow]) -> list[SpaceFree]:
-    """The free space at each place of the latest look of each instance, the least first. Places
-    whose figures agree are one disk (:data:`SAME_DISK`): one line, with the newest look's figure
-    and time."""
+    """The free space at each place of the latest look of each instance, the least free first.
+    Places whose figures agree (:data:`SAME_DISK`), of one app or of several, are probably one
+    disk: one line, with the newest look's figure and time."""
     found = [
         (row.taken, free, key) for key, row in latest.items() for free in _places(row).values()
     ]
@@ -460,7 +464,9 @@ def free_space(latest: Mapping[tuple[str, str], SnapshotRow]) -> list[SpaceFree]
     for taken, free, key in sorted(found, key=lambda f: (-f[0], f[1], f[2])):
         for index, line in enumerate(lines):
             if abs(line.free - free) <= SAME_DISK * max(line.free, free):
-                lines[index] = replace(line, apps=tuple(sorted({*line.apps, key})))
+                lines[index] = replace(
+                    line, apps=tuple(sorted({*line.apps, key})), places=line.places + 1
+                )
                 break
         else:
             lines.append(SpaceFree((key,), free, taken))
