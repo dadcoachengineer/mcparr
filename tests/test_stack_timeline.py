@@ -4,6 +4,7 @@ hand-made data, through the real guarded client."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -235,6 +236,31 @@ def sources(instances: list[Instance] | None = None, tools: Tools | None = None)
     )
 
 
+def full_id(name: str) -> str:
+    """A container id as Docker makes them, one for each name."""
+    return hashlib.sha256(f"fixture {name}".encode()).hexdigest()
+
+
+def by_id(world: dict[str, Any]) -> dict[str, Any]:
+    """The world as Docker answers it: each listed container has its own id, and its detail is
+    asked by that id. The fixtures above name the details by container, to be read."""
+    found = {}
+    for instance, (kind, answers) in world.items():
+        if kind is DOCKER and isinstance(answers.get("/containers/json"), list):
+            names = [row["Names"][0].removeprefix("/") for row in answers["/containers/json"]]
+            keys = {
+                f"/containers/{name}/json": f"/containers/{full_id(name)}/json" for name in names
+            }
+            listing = [
+                {**row, "Id": full_id(name)}
+                for row, name in zip(answers["/containers/json"], names, strict=True)
+            ]
+            answers = {keys.get(path, path): value for path, value in answers.items()}
+            answers["/containers/json"] = listing
+        found[instance] = (kind, answers)
+    return found
+
+
 async def run(
     arguments: dict[str, Any] | None = None,
     *,
@@ -243,7 +269,9 @@ async def run(
     tools: Tools | None = None,
 ) -> tuple[StackTimeline, FakeContext]:
     spec = stack_timeline_tool(sources(instances, tools), clock=lambda: NOW)
-    context = FakeContext(KUMA, spec, {}, instances=(), others=others() if world is None else world)
+    context = FakeContext(
+        KUMA, spec, {}, instances=(), others=by_id(others() if world is None else world)
+    )
     given = {"since": "6h", **(arguments or {})}
     model = spec.input_model.model_validate_json(json.dumps(given))
     with download_code.deriving(TEST_SECRET), person_code.deriving(TEST_SECRET):
@@ -423,18 +451,19 @@ async def test_it_reads_only_named_rules_and_each_request_is_a_stored_read() -> 
     assert allowed_for(spec, KINDS) == {k: frozenset(n) for k, n in spec.reads}
     _, context = await run()
     sent = sorted((i, r.method, r.url.path) for i, r in context.read_from)
-    assert sent == [
+    expected = [
         ("film", "GET", "/api/v3/history"),
-        ("host", "GET", "/containers/backup/json"),
-        ("host", "GET", "/containers/crasher/json"),
-        ("host", "GET", "/containers/downloader/json"),
+        ("host", "GET", f"/containers/{full_id('backup')}/json"),
+        ("host", "GET", f"/containers/{full_id('crasher')}/json"),
+        ("host", "GET", f"/containers/{full_id('downloader')}/json"),
         ("host", "GET", "/containers/json"),
-        ("host", "GET", "/containers/new-tool/json"),
-        ("host", "GET", "/containers/vpn/json"),
+        ("host", "GET", f"/containers/{full_id('new-tool')}/json"),
+        ("host", "GET", f"/containers/{full_id('vpn')}/json"),
         ("music", "GET", "/api/v1/history"),
         ("tv", "GET", "/api/v3/history"),
         ("usenet", "POST", "/api"),
     ]
+    assert sent == sorted(expected)
 
 
 async def test_the_requests_each_source_reports_are_the_requests_sent() -> None:
@@ -1104,8 +1133,9 @@ async def test_inspection_goes_first_to_what_ended_badly_then_to_restarts(
         name = c["Names"][0].lstrip("/")
         answers[f"/containers/{name}/json"] = inspection(name)
     _, context = await run(world=others(host=(DOCKER, answers)))
+    names = {full_id(c["Names"][0].lstrip("/")): c["Names"][0].lstrip("/") for c in listing}
     asked = [
-        r.url.path.split("/")[2]
+        names[r.url.path.split("/")[2]]
         for i, r in context.read_from
         if "/json" in r.url.path and i == "host" and r.url.path != "/containers/json"
     ]

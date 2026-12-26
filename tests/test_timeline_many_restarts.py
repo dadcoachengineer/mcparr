@@ -11,7 +11,7 @@ import anyio
 import pytest
 from kind_harness import FakeContext
 from test_kind_docker import summary
-from test_stack_timeline import at, by, inspection, others, run
+from test_stack_timeline import at, by, full_id, inspection, others, run
 
 from mcparr.kinds import docker
 from mcparr.kinds.docker import DOCKER
@@ -130,7 +130,7 @@ async def test_a_container_that_was_only_made_is_only_made() -> None:
     output, context = await run(world=made_and_restarted(0))
     kinds = {what for service, _, what in by(output) if service == "docker"}
     assert kinds == {"container_created"}
-    assert any(r.url.path == "/containers/fresh/json" for _, r in context.read_from)
+    assert any(r.url.path == f"/containers/{full_id('fresh')}/json" for _, r in context.read_from)
 
 
 async def test_a_made_container_that_was_not_read_is_said(

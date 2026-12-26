@@ -316,7 +316,7 @@ over NFS, mount it `soft`, with a `timeo` and `retrans` you can wait out (#72, #
 
 After a reboot or a round of updates most containers have just restarted, and a container that
 Docker keeps restarting looks the same in the list. Only the container's own detail
-(`GET /containers/{name}/json`, the same read-only request `docker_container` makes) tells a loop
+(`GET /containers/{id}/json`, the same read-only request `docker_container` makes) tells a loop
 from a restart, so `stack_timeline` reads the detail of every container that the list says started
 or ended inside the window, up to 100, eight at a time over one connection pool, in 3 seconds in
 all. Those only created in the window are read too, after the rest, since one restarted within
@@ -325,7 +325,16 @@ minutes of its creation looks the same in the list. Measured on fakes with
 0.47 s and 0.75 s (four at once was 0.83 s and 1.38 s). A Docker socket proxy therefore sees one
 list request and up to 100 small detail requests in a call, all `GET`. No limit of MCParr's counts
 them: the rule for the requests names the route, not how many. What is not read when the time is
-up, or past the 100, is the first note of the answer, since a loop may be among it.
+up, or past the 100, is the first note of the answer, since a loop may be among it. The note
+says to ask again only for what another call can read.
+
+The details are asked by the container's id, as the list gives it, not by its name: a name that is
+also a value MCParr holds is masked, and could not be asked for (#618). The Engine API takes an id
+or a name in that path ([`ContainerInspect`](https://docs.docker.com/reference/api/engine/version/v1.47/#tag/Container/operation/ContainerInspect)),
+and also the start of an id that only one container has
+([`GetContainer`](https://github.com/moby/moby/blob/v28.0.0/daemon/container.go), moby). Where the
+answer shows a name other than the one Docker has, the pointer to `docker_container` gives the
+first 12 digits of the id, which say nothing of the name.
 
 ## A user name for a service account
 
