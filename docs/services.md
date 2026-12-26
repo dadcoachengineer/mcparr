@@ -330,7 +330,7 @@ says to ask again only for what another call can read.
 
 The details are asked by the container's id, as the list gives it, not by its name: a name that is
 also a value MCParr holds is masked, and could not be asked for (#618). The Engine API takes an id
-or a name in that path ([`ContainerInspect`](https://docs.docker.com/reference/api/engine/version/v1.47/#tag/Container/operation/ContainerInspect)),
+or a name in that path ([`ContainerInspect`, "ID or name of the container"](https://github.com/moby/moby/blob/v28.0.0/api/swagger.yaml)),
 and also the start of an id that only one container has
 ([`GetContainer`](https://github.com/moby/moby/blob/v28.0.0/daemon/container.go), moby). Where the
 answer shows a name other than the one Docker has, the pointer to `docker_container` gives the
