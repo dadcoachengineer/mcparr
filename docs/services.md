@@ -207,7 +207,30 @@ the code shows), and no tool takes an id to compare with a code: the `person` fi
 | Jellyfin, Emby | `UserId`: the user's `Id`, a GUID | a session; the activity log (Emby's log names a user by number, so `GET /Users/{n}` is read for its `Id`) | Seerr's `jellyfinUserId` is `account.User.Id` as the server returned it (`server/routes/auth.ts`) |
 | Tracearr | `external_user_id` of the account, in `GET /users` (`accounts[]`) | a play and a violation by `user.server_user_id` | `routes/publicV2/users.ts`, `shared.ts` (v3.4.0, AGPL: facts only) |
 
-Not the same id, and not used: Seerr's own user id, Tracearr's `user.id` and `server_user_id`
+**A local Seerr account** has no media server account, so no code. An optional setting of a Seerr
+instance says who one is (#611), by the number at the end of the user's page address in Seerr and
+the code `tautulli_history` shows for the person:
+
+```yaml
+- kind: seerr
+  name: requests
+  options:
+    local_accounts:
+      - seerr_user_id: 12
+        person: pn-k3m9x2pq7
+```
+
+It holds at most 100 rows, each user once; several may name one person. It is applied only to a
+user Seerr marks as local, so it never replaces the code of a media server account. A request it
+applies to says `person_from: setting`. The `person` filter of `seerr_requests` finds these accounts
+too: where one Seerr user is the whole person, Seerr filters by it (`requestedBy`); where more are
+(an own account and a linked one, or two linked), MCParr picks the requests itself, among at most
+2,000 a call, and says how many it read. MCParr does not warn about a code that nobody has: telling
+would take a request to another app. Such a row simply matches no plays. Codes come from this
+installation's secret, so after a move to a new data directory without it they have to be copied
+again.
+
+Not used to make a code: Seerr's own user id (it only names the account in that setting), Tracearr's `user.id` and `server_user_id`
 (Tracearr's own identifiers: two users of one name on two servers have different ones, and stay two
 people), and Tautulli's and Plex's names. **Plex's sessions give the owner no code:** Plex gives its own owner the
 local id 1 there, a different value from the owner's plex.tv id in Seerr, Tautulli and Tracearr, so

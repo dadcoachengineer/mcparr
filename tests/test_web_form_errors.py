@@ -8,7 +8,8 @@ from typing import Any, cast
 import pytest
 from test_web_instances import SECRET, Site, arr, create, site
 
-from mcparr.config import ConfigError
+from mcparr.config import ConfigError, EnvReference, Instance, instance_problems
+from mcparr.kinds.seerr import SEERR
 from mcparr.safety import redact
 from mcparr.web.instances import form_error, form_problems
 
@@ -357,3 +358,29 @@ async def test_a_name_that_is_far_too_long_hides_no_other_fault(
 ) -> None:
     body = await _refused(site, arr(url="nope", **{field: value}))
     assert [p["field"] for p in cast(list[dict[str, Any]], body["problems"])] == [field, "url"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "said"),
+    [
+        (
+            [{"seerr_user_id": 12, "person": "Ann"}],
+            "Local accounts, entry 1: person: not a person code. Give pn- and 9 letters or "
+            "digits, as tautulli_history shows it",
+        ),
+        (
+            [{"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}] * 2,
+            "Local accounts: the same seerr_user_id is there twice",
+        ),
+    ],
+)
+def test_a_bad_local_account_names_its_field(rows: list[dict[str, object]], said: str) -> None:
+    instance = Instance(
+        kind="seerr",
+        name="requests",
+        url="http://192.0.2.10:5055",
+        credential={"api_key": EnvReference(env="SEERR_KEY")},
+        options={"local_accounts": rows},
+    )
+    [message] = instance_problems(instance, SEERR.schema, "instances[0] (requests)")
+    assert form_error(ConfigError(message)) == (said, "options")

@@ -28,6 +28,11 @@ id. So a ``person`` is filtered by Seerr, and a title text by MCParr:
   ``userType``, ``plexId`` and ``jellyfinUserId``. It is read only to find the user that a
   ``person`` code stands for. It holds emails too, which are never projected.
 
+A local Seerr account has no media server account, so no ``person`` code. The option
+``local_accounts`` of an instance can say who one is, by Seerr's user id. It is applied only to a
+user Seerr marks as local, and the answer says that it comes from MCParr's setting. A code that no
+account of any app has cannot be told apart without asking another app, which no tool does.
+
 No search, discovery, movie, TV or media endpoint is used: those can look titles up at TMDB. A
 request's title comes from stored data only: the title Sonarr or Radarr holds for its TVDB or TMDB
 id, read from each enabled instance's library (PRD section 5).
@@ -36,14 +41,16 @@ id, read from each enabled instance's library (PRD section 5).
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final, Self
 
 import anyio
-from pydantic import Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mcparr import person_code
+from mcparr.config import KindSchema
 from mcparr.kinds.base import Probe, ServiceKind
 from mcparr.kinds.common import (
     InstanceInput,
@@ -64,7 +71,7 @@ from mcparr.kinds.common import (
     when,
     whole,
 )
-from mcparr.kinds.servarr import OffsetInput, headers, schema, shown_range
+from mcparr.kinds.servarr import OffsetInput, headers, shown_range
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -81,7 +88,72 @@ from mcparr.tools.registry import (
 
 KIND: Final = "seerr"
 
-SCHEMA: Final = schema(KIND)
+# The most rows of ``local_accounts``.
+MAX_LOCAL_ACCOUNTS: Final = 100
+
+
+class LocalAccount(BaseModel):
+    """One row of ``local_accounts``: which person a local Seerr account is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seerr_user_id: int = Field(
+        title="Seerr user id",
+        description="The number at the end of the user's page address in Seerr (/users/12)",
+    )
+    person: str = Field(
+        title="Person code",
+        description="The person value tautulli_history shows for them",
+    )
+
+    # Each message names its field and never repeats what was given.
+    @field_validator("seerr_user_id", mode="before")
+    @classmethod
+    def _user_id(cls, value: object) -> object:
+        if _id(value) is None or isinstance(value, float):
+            raise ValueError(
+                "seerr_user_id: give the whole number at the end of the user's page address in "
+                "Seerr"
+            )
+        return value
+
+    @field_validator("person", mode="before")
+    @classmethod
+    def _code(cls, value: object) -> object:
+        if not person_code.is_code(value):
+            raise ValueError(
+                f"person: not a person code. Give {person_code.PREFIX} and "
+                f"{person_code.LENGTH} letters or digits, as tautulli_history shows it"
+            )
+        return value
+
+
+class Options(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    local_accounts: list[LocalAccount] = Field(
+        default_factory=list,
+        max_length=MAX_LOCAL_ACCOUNTS,
+        title="Local accounts",
+        description="Who a local Seerr account is: the user's Seerr id and the person code to "
+        "give their requests",
+    )
+
+    @field_validator("local_accounts")
+    @classmethod
+    def _once_each(cls, rows: list[LocalAccount]) -> list[LocalAccount]:
+        ids = [row.seerr_user_id for row in rows]
+        if len(set(ids)) != len(ids):
+            raise ValueError("the same seerr_user_id is there twice")
+        return rows
+
+
+SCHEMA: Final = KindSchema(
+    name=KIND,
+    credential_parts=frozenset({"api_key"}),
+    required_parts=frozenset({"api_key"}),
+    options=Options,
+)
 
 REQUESTS: Final = RequestList(
     kind=KIND,
@@ -217,7 +289,8 @@ class RequestsInput(OffsetInput):
         default=None,
         description="Only this person's requests, by the `person` code of an earlier answer of "
         "any app (never an id or a name). A code no user in Seerr's list has is an error, not an "
-        "empty answer",
+        "empty answer. Where more than one Seerr account is this person, MCParr picks their "
+        "requests itself, among as many as `search` reads",
     )
     filter: Filter | None = Field(
         default=None,
@@ -284,23 +357,35 @@ class Request(ToolOutput):
         + " Here the requester: the same code in tracearr_history, tautulli_history and the "
         "media server's own tools is the same person, who asked and who watched. Null for a "
         "request by a local Seerr account, which has no media server account to make the code "
-        "from: linking it to its media server account in Seerr gives it one, except for a managed "
-        "Plex Home profile, which has no Plex login to link"
+        "from: linking it to its media server account in Seerr gives it one, and MCParr's "
+        "local_accounts setting can say who one is that Seerr cannot link, such as a managed "
+        "Plex Home profile"
+    )
+    person_from: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="setting: the person code is what MCParr's local_accounts setting says of "
+        "this local account, not from Seerr",
     )
     created: str | None
     updated: str | None
     local_account: bool = Field(
         default=False,
         exclude_if=lambda value: not value,
-        description="True if the requester is a local Seerr account, whose person is null",
+        description="True if the requester is a local Seerr account whose person is null",
     )
 
 
 LOCAL_ACCOUNT: Final = (
     "A request here is by a local Seerr account, which has no media server account, so its "
-    "person is null. Linking it to its media server account in Seerr gives it a code. A managed "
-    "Plex Home profile has no Plex login to link, so for its requests only the requester's name "
-    "can be compared, and a name isn't proof."
+    "person is null. Linking it to its media server account in Seerr gives it a code. For one "
+    "that cannot be linked, such as a managed Plex Home profile, MCParr's local_accounts "
+    "setting of this instance can say who it is. Without that only the requester's name can be "
+    "compared, and a name isn't proof."
+)
+LINKED: Final = (
+    "Where person_from is setting, the code is what MCParr's local_accounts setting says of that "
+    "local account: Seerr does not say who it is."
 )
 
 
@@ -358,6 +443,8 @@ class Requests(Paged):
     counted: bool = Field(default=True, exclude=True)
     # What the call asked and met, for the notes: not part of the answer.
     person_asked: str | None = Field(default=None, exclude=True)
+    person_linked: bool = Field(default=False, exclude=True)
+    person_scanned: bool = Field(default=False, exclude=True)
     text_asked: bool = Field(default=False, exclude=True)
     time_up: bool = Field(default=False, exclude=True)
 
@@ -386,9 +473,29 @@ class Requests(Paged):
 
     def own_notes(self) -> list[str]:
         said = [LOCAL_ACCOUNT] if any(r.local_account for r in self.requests) else []
+        if any(r.person_from for r in self.requests):
+            said.append(LINKED)
         if self.text_asked:
             said.extend(self._title_notes())
         if self.person_asked is not None and not self.returned:
+            said.extend(self._person_notes())
+        return said
+
+    def _person_notes(self) -> list[str]:
+        """What an empty answer for a person leaves out, so that it is not read as no request."""
+        said: list[str] = []
+        if self.person_scanned and self.truncated and not self.text_asked:
+            said.append(
+                "No request read is by this person, and not all were read: this does not mean "
+                "that they never requested anything."
+            )
+        if self.person_linked:
+            said.append(
+                "Only requests under this person's own account and the local accounts that "
+                "MCParr's setting links to them are counted: not those under any other account "
+                "(an unlinked local Seerr account, or another media server's)."
+            )
+        else:
             said.append(
                 "Seerr lists only what was requested under this account: a request made under "
                 "another one (a local Seerr account, or another media server's) is not counted."
@@ -441,8 +548,12 @@ class Requests(Paged):
     def text(self) -> str:
         shown = "?" if self.total is None else self.total
         by = "" if self.person_asked is None else f" by {self.person_asked}"
+        counted = f"{self.returned} of {shown} requests{by}"
+        if self.person_scanned:
+            # Seerr's count is then of its whole list, not of the person's requests.
+            counted = f"{self.returned} requests{by}, of {shown} in Seerr's list"
         lines = [
-            f"{KIND} {self.instance}: {self.returned} of {shown} requests{by}"
+            f"{KIND} {self.instance}: {counted}"
             f"{'' if self.searched is not None else shown_range(self.returned, self.offset)}"
         ]
         if self.searched is not None:
@@ -454,10 +565,32 @@ class Requests(Paged):
         return "\n".join(lines)
 
 
-async def _person_user(context: ToolContext, instance: str, person: str) -> int:
-    """The Seerr user id whose person code is ``person``, from Seerr's own list of users: what
-    ``requestedBy`` takes. A code that no user listed has is an error: an empty list would read
-    as "never requested"."""
+def _linked(context: ToolContext, instance: str) -> dict[int, str]:
+    """``local_accounts`` of the instance: the person code by Seerr user id."""
+    options = context.options(instance)
+    if not isinstance(options, Options):
+        return {}
+    return {row.seerr_user_id: row.person for row in options.local_accounts}
+
+
+def _person_of(user: object, linked: Mapping[int, str]) -> tuple[str | None, bool]:
+    """The requester's person code, and whether it comes from the setting. The setting is applied
+    only to a user Seerr marks as local: an account of a media server has its own code."""
+    if isinstance(user, dict) and _is_local(user):
+        found = linked.get(_id(user.get("id")) or 0)
+        return found, found is not None
+    return _person(user), False
+
+
+async def _person_user(
+    context: ToolContext, instance: str, person: str, linked: Mapping[int, str]
+) -> int | None:
+    """The Seerr user id that ``requestedBy`` takes for ``person``, from Seerr's own list of
+    users, or None where one id cannot stand for them (more than one account is theirs, or the
+    setting links one and not every user was read), so that the requests are picked by their
+    person code. A code that no user has is an error: an empty list would read as "never
+    requested"."""
+    rows = {key for key, code in linked.items() if code == person}
     found: set[int] = set()
     read_users = 0
     counted: int | None = None
@@ -478,25 +611,30 @@ async def _person_user(context: ToolContext, instance: str, person: str) -> int:
         found.update(
             key
             for user in users
-            if _person(user) == person and (key := _id(user.get("id"))) is not None
+            if _person_of(user, linked)[0] == person and (key := _id(user.get("id"))) is not None
         )
         ended = len(users) < USERS_TAKE or (counted is not None and read_users >= counted)
         if ended:
             break
+    every = ended and (counted is None or read_users >= counted)
+    # A linked row beyond the users read may be theirs: the requests themselves will tell.
+    if rows and not every:
+        return None
     if len(found) > 1:
-        raise BadArguments("person: more than one Seerr user has that code")
+        return None
     if found:
         return found.pop()
-    if not ended or (counted is not None and read_users < counted):
+    if not every:
         raise BadArguments(
             f"person: not among the {read_users} Seerr users read, and not all were read: this "
             "is not an answer that they never requested. Narrow by title with search, and read "
             "the requesters"
         )
     raise BadArguments(
-        "person: no user Seerr lists has that code. It may be a removed user, or a person of "
-        "another media server: this is not an answer that they never requested. A local Seerr "
-        "account has no code. Narrow by title with search, and read the requesters"
+        "person: no user Seerr lists has that code, and local_accounts links none to it. It may "
+        "be a removed user, or a person of another media server: this is not an answer that they "
+        "never requested. A local Seerr account has no code unless the setting gives it one. "
+        "Narrow by title with search, and read the requesters"
     )
 
 
@@ -522,13 +660,18 @@ def _declare_requesters(results: list[dict[str, Any]]) -> None:
 
 
 def _placed(
-    results: list[dict[str, Any]], arguments: RequestsInput
+    results: list[dict[str, Any]],
+    arguments: RequestsInput,
+    linked: Mapping[int, str],
+    person: str | None = None,
 ) -> list[tuple[int, dict[str, Any]]]:
-    """Each request that fits ``tmdb_id``, with its place among the requests Seerr lists."""
+    """Each request that fits ``tmdb_id`` and ``person``, with its place among the requests
+    Seerr lists."""
     return [
         (arguments.offset + at, r)
         for at, r in enumerate(results)
-        if arguments.tmdb_id is None or _tmdb_of(r) == arguments.tmdb_id
+        if (arguments.tmdb_id is None or _tmdb_of(r) == arguments.tmdb_id)
+        and (person is None or _person_of(r.get("requestedBy"), linked)[0] == person)
     ]
 
 
@@ -544,23 +687,29 @@ class _Scan:
 
 
 def _matching(
-    candidates: list[tuple[int, dict[str, Any]]], libraries: _Libraries, wanted: str
+    candidates: list[tuple[int, dict[str, Any]]],
+    libraries: _Libraries,
+    wanted: str | None,
+    linked: Mapping[int, str],
 ) -> tuple[list[tuple[int, Request]], int]:
-    """The candidates whose title, as the answer shows it, holds ``wanted``, and how many have no
-    title to compare. A request listed twice, as one is when another is made while the pages are
-    read, is matched once. Run in a worker thread: it masks every title."""
+    """The candidates whose title, as the answer shows it, holds ``wanted`` (all of them without
+    it), and how many have no title to compare. A request listed twice, as one is when another is
+    made while the pages are read, is matched once. Run in a worker thread: it masks every
+    title."""
     matches: list[tuple[int, Request]] = []
     seen: set[int] = set()
     untitled = 0
     for at, raw in candidates:
         check_cancelled()  # a cancelled call frees its thread at the next request
-        request = _request(raw)
+        request = _request(raw, linked)
         if request.request_id is not None:
             if request.request_id in seen:
                 continue
             seen.add(request.request_id)
         request = libraries.titled(request)
-        if request.title is None:
+        if wanted is None:
+            matches.append((at, request))
+        elif request.title is None:
             untitled += 1
         elif wanted in searchable(request.title):
             matches.append((at, request))
@@ -573,10 +722,12 @@ async def _scan(
     arguments: RequestsInput,
     query: dict[str, str | int],
     libraries: _Libraries,
-    wanted: str,
+    wanted: str | None,
+    linked: Mapping[int, str],
+    person: str | None,
 ) -> _Scan:
-    """Seerr's list from ``offset`` on, read until ``limit`` titles match, the list ends, or the
-    bound on requests or time is reached."""
+    """Seerr's list from ``offset`` on, read until ``limit`` requests match the title text and
+    ``person``, the list ends, or the bound on requests or time is reached."""
     results: list[dict[str, Any]] = []
     stop = time.monotonic() + SCAN_SECONDS
     time_up = False
@@ -588,7 +739,7 @@ async def _scan(
         )
         rows = rows[:SCAN_TAKE]
         # After the read, so that an answer that is not Seerr's is said to be that.
-        if not any(context.instances(kind) for kind, _, _ in _LIBRARIES):
+        if wanted is not None and not any(context.instances(kind) for kind, _, _ in _LIBRARIES):
             raise BadArguments(
                 "search: a request's title comes from Sonarr or Radarr, and neither is set up, so "
                 "no title can be searched. This says nothing of what was requested"
@@ -597,9 +748,9 @@ async def _scan(
         # Every name read is declared before any title is compared, so that no title is matched
         # on a name that the answer hides.
         _declare_requesters(results)
-        candidates = _placed(results, arguments)
+        candidates = _placed(results, arguments, linked, person)
         await libraries.load({r.get("type") for _, r in candidates})
-        matches, untitled = await masking(POOL, _matching, candidates, libraries, wanted)
+        matches, untitled = await masking(POOL, _matching, candidates, libraries, wanted, linked)
         read_to = arguments.offset + len(results)
         if (
             len(matches) >= arguments.limit
@@ -617,32 +768,39 @@ async def _scan(
 async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
     instance = choose_instance(context, KIND, arguments.instance)
     wanted = None if arguments.search is None else arguments.search.casefold()
-    searching = wanted is not None or arguments.tmdb_id is not None
+    linked = _linked(context, instance)
     query: dict[str, str | int] = {}
     if arguments.filter is not None:
         query["filter"] = arguments.filter.value
     if arguments.media_type is not None:
         query["mediaType"] = arguments.media_type.value
+    # The person whose requests MCParr picks itself, where Seerr's filter cannot.
+    picked: str | None = None
     if arguments.person is not None:
-        query["requestedBy"] = await _person_user(context, instance, arguments.person)
+        user_id = await _person_user(context, instance, arguments.person, linked)
+        if user_id is None:
+            picked = arguments.person
+        else:
+            query["requestedBy"] = user_id
+    searching = wanted is not None or arguments.tmdb_id is not None or picked is not None
     libraries = _Libraries(context)
     untitled = None
     time_up = False
-    if wanted is None:
+    if wanted is None and picked is None:
         take = SEARCH_TAKE if searching else arguments.limit
         read_results, reported = await _read_requests(
             context, instance, {**query, "take": take, "skip": arguments.offset}
         )
-        candidates = _placed(read_results, arguments)
+        candidates = _placed(read_results, arguments, linked)
         shown_results = candidates[: arguments.limit]
         matched = len(candidates)
         _declare_requesters([r for _, r in shown_results])
-        found = [_request(r) for _, r in shown_results]
+        found = [_request(r, linked) for _, r in shown_results]
         await libraries.load({r.type for r in found})
         found = [libraries.titled(r) for r in found]
         places = [at for at, _ in shown_results]
     else:
-        scan = await _scan(context, instance, arguments, query, libraries, wanted)
+        scan = await _scan(context, instance, arguments, query, libraries, wanted, linked, picked)
         read_results, reported, time_up = scan.results, scan.reported, scan.time_up
         matched = len(scan.matches)
         untitled = scan.untitled
@@ -667,6 +825,7 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             next_offset=shown_to if more and found else None,
             counted=reported is not None,
             person_asked=arguments.person,
+            person_linked=arguments.person in linked.values(),
         )
     else:
         # Searching, only Seerr's own count says whether every request was read, and only a whole
@@ -692,6 +851,8 @@ async def requests(context: ToolContext, arguments: RequestsInput) -> Requests:
             next_offset=(places[-1] + 1) if cut else (read_to if unread else None),
             places=places,
             person_asked=arguments.person,
+            person_linked=arguments.person in linked.values(),
+            person_scanned=picked is not None,
             text_asked=wanted is not None,
             time_up=time_up,
         )
@@ -709,7 +870,7 @@ def _tmdb_of(item: dict[str, Any]) -> int | None:
     return _id(media.get("tmdbId")) if isinstance(media, dict) else None
 
 
-def _request(item: dict[str, Any]) -> Request:
+def _request(item: dict[str, Any], linked: Mapping[int, str]) -> Request:
     media = item.get("media")
     media = media if isinstance(media, dict) else {}
     is_4k = item.get("is4k") is True
@@ -718,6 +879,7 @@ def _request(item: dict[str, Any]) -> Request:
     media_status = whole(media.get("status4k" if is_4k else "status"))
     requester = item.get("requestedBy")
     seasons = item.get("seasons")
+    person, from_setting = _person_of(requester, linked)
     numbers = [
         n
         for s in (seasons if isinstance(seasons, list) else [])[:MAX_SEASONS]
@@ -746,10 +908,11 @@ def _request(item: dict[str, Any]) -> Request:
             requester.get("displayName") if isinstance(requester, dict) else None,
             max_length=100,
         ),
-        person=_person(requester),
+        person=person,
+        person_from="setting" if from_setting else None,
         created=when(item.get("createdAt")),
         updated=when(item.get("updatedAt")),
-        local_account=_is_local(requester),
+        local_account=_is_local(requester) and not from_setting,
     )
 
 

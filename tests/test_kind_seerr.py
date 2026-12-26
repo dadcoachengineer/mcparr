@@ -12,6 +12,7 @@ from kind_harness import FAKE_KEY, TEST_SECRET, FakeContext, call, dumped, tool
 from pydantic import ValidationError
 
 from mcparr import person_code
+from mcparr.config import EnvReference, Instance, instance_problems
 from mcparr.kinds import KINDS
 from mcparr.kinds import seerr as se
 from mcparr.kinds.common import read_each as read_each_of_common
@@ -1203,11 +1204,14 @@ async def test_a_person_beyond_the_users_read_is_said_to_be_unread() -> None:
     assert asked == []
 
 
-async def test_two_seerr_users_with_one_code_are_an_error() -> None:
+async def test_two_seerr_users_with_one_code_are_both_that_person() -> None:
     twins = [user(id=1, plexId=501), user(id=2, plexId=501)]
-    served, others, _ = _world(6, users={"pageInfo": {"results": 2}, "results": twins})
-    with pytest.raises(ToolError, match="more than one Seerr user"):
-        await asked_of(SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others)
+    served, others, asked = _world(6, users={"pageInfo": {"results": 2}, "results": twins})
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, {"person": _person_of(501)}, others=others
+    )
+    assert "requestedBy" not in asked[0]
+    assert _ids(output) == [2, 4, 6]
 
 
 @pytest.mark.parametrize(
@@ -1248,3 +1252,166 @@ async def test_a_name_the_operator_hides_is_matched_as_hidden_even_if_read_later
     assert _ids(hidden) == []
     assert _ids(found) == [1]
     assert "Zelda" not in dumped(found)
+
+
+# --- local accounts that a setting links to a person (#611) ---------------------------------------
+
+
+def _local_world(
+    linked: dict[int, str], *, users_total: int | None = None, count: int = 6
+) -> tuple[dict[str, object], list[httpx.QueryParams], dict[str, Any]]:
+    """Requests in turn by Ann (user 1, Plex 501), by a local account (user 12) and by another
+    local account (user 15)."""
+    asked: list[httpx.QueryParams] = []
+    people = [
+        user(id=1, displayName="Ann", plexId=501, userType=1),
+        user(id=12, displayName="Kid", plexId=None, userType=2),
+        user(id=15, displayName="Gran", plexId=None, userType=2),
+    ]
+    rows = [request(id=n, media=media(tmdbId=n), requestedBy=people[n % 3]) for n in range(count)]
+    rows = rows[1:]
+
+    def listing(sent: httpx.Request) -> httpx.Response:
+        params = sent.url.params
+        asked.append(params)
+        mine = [
+            r
+            for r in rows
+            if "requestedBy" not in params or r["requestedBy"]["id"] == int(params["requestedBy"])
+        ]
+        take, skip = int(params["take"]), int(params["skip"])
+        body = {"pageInfo": {"results": len(mine)}, "results": mine[skip : skip + take]}
+        return httpx.Response(200, json=body)
+
+    listed = {"pageInfo": {"results": users_total or len(people)}, "results": people}
+    served = answers(**{LIST: listing, USERS: listed})
+    options = {
+        "local_accounts": [{"seerr_user_id": key, "person": code} for key, code in linked.items()]
+    }
+    return served, asked, options
+
+
+async def _linked_call(
+    linked: dict[int, str], arguments: dict[str, Any], **world: Any
+) -> tuple[Any, list[httpx.QueryParams]]:
+    served, asked, options = _local_world(linked, **world)
+    output, _ = await asked_of(
+        SEERR, "seerr_requests", served, arguments, others=libraries(), options=options
+    )
+    return output, asked
+
+
+async def test_a_linked_local_account_carries_the_code_and_says_where_it_is_from() -> None:
+    code = _person_of(501)
+    output, _ = await _linked_call({12: code}, {})
+    by_id = {r.request_id: r for r in output.requests}
+    linked, unlinked, own = by_id[1], by_id[2], by_id[3]
+    assert (linked.person, linked.person_from, linked.local_account) == (code, "setting", False)
+    assert (unlinked.person, unlinked.person_from, unlinked.local_account) == (None, None, True)
+    assert (own.person, own.person_from) == (code, None)
+    assert se.LINKED in output.own_notes()
+    assert se.LINKED in output.text()
+
+
+async def test_the_setting_is_not_applied_to_an_account_that_is_not_local() -> None:
+    other = _person_of(999)
+    output, _ = await _linked_call({1: other}, {})
+    own = [r for r in output.requests if r.request_id == 3]
+    assert (own[0].person, own[0].person_from) == (_person_of(501), None)
+    assert se.LINKED not in output.own_notes()
+    with pytest.raises(ToolError, match="local_accounts links none to it"):
+        await _linked_call({1: other}, {"person": other})
+
+
+async def test_person_finds_a_linked_local_account_by_seerrs_own_filter() -> None:
+    code = _person_of(999)
+    output, asked = await _linked_call({12: code}, {"person": code})
+    assert [p["requestedBy"] for p in asked] == ["12"]
+    assert _ids(output) == [1, 4]
+
+
+async def test_person_with_an_own_and_a_linked_account_gets_both() -> None:
+    code = _person_of(501)
+    output, asked = await _linked_call({12: code}, {"person": code})
+    assert "requestedBy" not in asked[0]
+    assert asked[0]["take"] == "500"
+    assert _ids(output) == [1, 3, 4]
+    assert (output.searched, output.total, output.next_offset) == (5, 5, None)
+    said = output.text()
+    assert f"3 requests by {code}, of 5 in Seerr's list (searched all 5 requests)" in said
+
+
+async def test_person_with_two_accounts_reads_on_and_never_says_never_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(se, "SCAN_TAKE", 2)
+    monkeypatch.setattr(se, "SCAN_REQUESTS", 2)
+    code = _person_of(501)
+    first, _ = await _linked_call({12: code}, {"person": code})
+    assert (_ids(first), first.next_offset) == ([1], 2)
+    nothing, _ = await _linked_call({12: code}, {"person": code, "offset": 4, "tmdb_id": 999})
+    assert nothing.searched == 1
+    monkeypatch.setattr(se, "SCAN_TAKE", 1)
+    monkeypatch.setattr(se, "SCAN_REQUESTS", 1)
+    empty, _ = await _linked_call({12: code}, {"person": code, "offset": 1})
+    assert _ids(empty) == []
+    said = " ".join(empty.own_notes())
+    assert "does not mean that they never requested anything" in said
+    assert "local accounts that MCParr's setting links" in said
+
+
+async def test_a_linked_row_beyond_the_users_read_is_still_found_in_the_requests() -> None:
+    code = _person_of(999)
+    output, asked = await _linked_call({12: code}, {"person": code}, users_total=900)
+    assert "requestedBy" not in asked[0]
+    assert _ids(output) == [1, 4]
+
+
+async def test_a_title_search_can_be_narrowed_to_a_person_with_a_linked_account() -> None:
+    code = _person_of(501)
+    served, _, options = _local_world({12: code})
+    movies = [{"id": n, "title": f"Film {n}", "tmdbId": n} for n in range(1, 6)]
+    output, _ = await asked_of(
+        SEERR,
+        "seerr_requests",
+        served,
+        {"person": code, "search": "film"},
+        others=libraries(movies=movies),
+        options=options,
+    )
+    assert _ids(output) == [1, 3, 4]
+    assert not output.untitled
+
+
+@pytest.mark.parametrize(
+    ("rows", "field"),
+    [
+        ([{"seerr_user_id": 12, "person": "Ann"}], "person: not a person code"),
+        ([{"seerr_user_id": 12, "person": 5}], "person: not a person code"),
+        ([{"seerr_user_id": "12", "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
+        ([{"seerr_user_id": 0, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
+        ([{"seerr_user_id": True, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
+        ([{"seerr_user_id": 1.5, "person": "pn-k3m9x2pq7"}], "seerr_user_id: give the whole"),
+        ([{"person": "pn-k3m9x2pq7"}], "seerr_user_id"),
+        ([{"seerr_user_id": 1, "person": "pn-k3m9x2pq7", "name": "x"}], "Extra inputs"),
+        (
+            [{"seerr_user_id": 1, "person": "pn-k3m9x2pq7"}] * 2,
+            "the same seerr_user_id is there twice",
+        ),
+        (
+            [{"seerr_user_id": n, "person": "pn-k3m9x2pq7"} for n in range(1, 102)],
+            "at most 100",
+        ),
+    ],
+)
+def test_the_setting_is_checked(rows: list[dict[str, Any]], field: str) -> None:
+    instance = Instance(
+        kind="seerr",
+        name="requests",
+        url=BASE,
+        credential={"api_key": EnvReference(env="SEERR_KEY")},
+        options={"local_accounts": rows},
+    )
+    found = " ".join(instance_problems(instance, SEERR.schema, "here"))
+    assert field in found
+    assert "Ann" not in found  # what was given is not repeated

@@ -13,6 +13,12 @@ heading to the next, as the notes of that version's GitHub Release.
   code an earlier answer gave, and Seerr filters by that user. For `person`, MCParr now reads Seerr's
   user list (`GET /api/v1/user`).
 
+- **Say which person a local Seerr account is**
+  ([#611](https://github.com/dadcoachengineer/mcparr/issues/611)). The optional `local_accounts`
+  setting of a Seerr instance gives that account's requests a `person` code, and the answer says the
+  code comes from the setting. 0.6.2 refuses a `config.yaml` that has it: remove it before going
+  back.
+
 **Fixed:**
 
 - **`seerr_requests` names the next `offset` on a last page that is cut for size**

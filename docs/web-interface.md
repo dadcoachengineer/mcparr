@@ -268,7 +268,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   is rejected, sends its own if that login ends with a ban, an error or no answer, and logs in too
   if it succeeds. A new credential needs no retry.
 - Some apps have options below their credentials, such as a folder to read or the time zone of
-  Tdarr's server clock. [Services](services.md) says what each one is for.
+  Tdarr's server clock, or which person a local Seerr account is. [Services](services.md) says what
+  each one is for.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.
