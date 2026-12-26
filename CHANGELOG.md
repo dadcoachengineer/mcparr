@@ -56,10 +56,9 @@ library. MCParr is still read-only, with the same 32 apps and seven new tools.
 - **A log check for a Docker instance** ([#480](https://github.com/dadcoachengineer/mcparr/issues/480)):
   it reads the last 500 lines of a container's log and shows how many values MCParr would hide in
   it. Only counts leave the server.
-- **Forms mark every wrong field at once,** each with its own sentence
+- **Forms mark wrong fields together,** each with its own sentence
   ([#558](https://github.com/dadcoachengineer/mcparr/issues/558), [#613](https://github.com/dadcoachengineer/mcparr/issues/613)).
-  One exception: in Settings, General a number that isn't written in digits is marked first, and
-  the other wrong fields at the next Save.
+  Some checks run only after others pass, so another field can be marked at the next Save.
 
 **Fixed:**
 
