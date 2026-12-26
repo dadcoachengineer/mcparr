@@ -277,7 +277,7 @@ async def test_an_item_a_user_may_not_see_is_left_out_of_nobody_and_counted(emby
     output = await run(server, played="nobody", sort="title")
     assert mid(server, 2) not in {i.item_id for i in output.items}
     assert output.left_out_unread == 1
-    assert "1 items left out: the mark of not every user could be read" in " ".join(
+    assert "1 item left out, since not every user's mark could be read" in " ".join(
         output.own_notes()
     )
     assert output.items
@@ -293,7 +293,13 @@ async def test_a_user_who_could_not_be_read_means_nobody_is_never_said(emby: boo
     nobody = await run(server, played="nobody", sort="title", limit=10)
     assert nobody.items == []  # every item is unread for one user: none is called nobody's
     assert nobody.left_out_unread == 5
-    assert "Marks were read for 2 of 3 users" in " ".join(nobody.own_notes())
+    assert "Marks were read for 2 of 3 users." in nobody.own_notes()
+    assert "5 items left out" in " ".join(nobody.own_notes())
+    # Past the end nothing was left out, so no item is said to be missing for its marks.
+    past = await run(server, played="nobody", sort="title", offset=50)
+    assert (past.items, past.left_out_unread or 0) == ([], 0)
+    assert "Marks were read for 2 of 3 users." in past.own_notes()
+    assert "left out, since" not in " ".join(past.own_notes())
     shown = await run(server, played="show", sort="title", limit=10)
     assert all(i.played_by_anyone in (None, True) for i in shown.items)
     assert all(i.users_read == 2 for i in shown.items)
