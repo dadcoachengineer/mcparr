@@ -66,6 +66,10 @@ def _qbit_row(d: Any) -> dict[str, Any]:
     }
 
 
+# qBittorrent's numbers for the severities of its log (``Log::MsgType``).
+LOG_TYPES = {"normal": 1, "info": 2, "warning": 4, "critical": 8}
+
+
 def qbittorrent(world: World, request: httpx.Request) -> httpx.Response:
     """Every answer carries the ``Date`` of the world's NOW, as qBittorrent's do."""
     answer = _qbittorrent(world, request)
@@ -91,9 +95,20 @@ def _qbittorrent(world: World, request: httpx.Request) -> httpx.Response:
     def count() -> httpx.Response:
         return httpx.Response(200, text=str(len(mine)))
 
+    def log() -> httpx.Response:
+        wanted = {name for name in LOG_TYPES if params.get(name) == "true"}
+        return ok(
+            [
+                {"id": n, "timestamp": epoch(when), "type": LOG_TYPES[name], "message": text}
+                for n, (name, when, text) in enumerate(world.qbit_log)
+                if name in wanted
+            ]
+        )
+
     return route(
         request,
         {
+            "/api/v2/log/main": log,
             "/api/v2/app/version": lambda: httpx.Response(200, text="v5.0.2"),
             "/api/v2/transfer/info": lambda: ok(
                 {

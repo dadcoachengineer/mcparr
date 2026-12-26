@@ -1594,13 +1594,24 @@ async def warnings(context: ToolContext, arguments: WarningsInput) -> Warnings:
 class Categories(ToolOutput):
     """SABnzbd's category names; ``*`` is the default category."""
 
+    cut_field = "categories"
+
     instance: str
     categories: list[str]
+    left_unread: int = Field(
+        default=0,
+        exclude_if=lambda value: value == 0,
+        description="How many names past the first 500 were not read",
+    )
+
+    def own_notes(self) -> list[str]:
+        if not self.left_unread:
+            return []
+        return [f"Only the first 500 names are read: {self.left_unread} more are not shown."]
 
     def text(self) -> str:
-        return f"{KIND} {self.instance}: {len(self.categories)} categories\n" + "\n".join(
-            self.categories
-        )
+        head = f"{KIND} {self.instance}: {len(self.categories)} categories"
+        return "\n".join([head, *self.categories, *self.own_notes()])
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -1613,7 +1624,11 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     names = as_list(data.get("categories"), KIND, instance)
     nothing = masker.Declared()
     found = (text(KIND, "category.name", n, declared=nothing) for n in names[:500])
-    return Categories(instance=instance, categories=[c for c in found if c is not None])
+    return Categories(
+        instance=instance,
+        categories=[c for c in found if c is not None],
+        left_unread=max(len(names) - 500, 0),
+    )
 
 
 # --- the status check ---------------------------------------------------------------------------
