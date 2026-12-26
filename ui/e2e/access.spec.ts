@@ -379,7 +379,7 @@ test("Activity names the token of each call, and filters by it", async ({ page }
   await expect(cell(2)).toHaveText("none (stdio)");
   // A call recorded before tokens were kept says nothing, which is not "none".
   await expect(cell(3)).toHaveText("");
-  const filter = page.getByLabel("Token", { exact: true });
+  const filter = page.locator('select[name="token"]');
   await expect(filter.locator("option")).toHaveText(["all", "laptop-renamed", "laptop-2 (revoked)"]);
   await filter.selectOption({ label: "laptop-renamed" });
   await expect.poll(() => queries.some((q) => q.get("token") === "k3m9q2xa")).toBe(true);

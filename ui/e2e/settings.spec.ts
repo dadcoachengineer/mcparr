@@ -201,7 +201,7 @@ test("making a token adds one beside the others: nothing is replaced, and a canc
   await open.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("note")).toHaveCount(0);
-  await expect(dialog.getByText(/stops working|Replace|replac/)).toHaveCount(0);
+  await expect(dialog.getByText(/Replace|replac|old one|every client/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   // Focus comes back to the button that opened it, and nothing was sent.
