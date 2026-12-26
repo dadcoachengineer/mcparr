@@ -102,13 +102,32 @@ async def test_apps_whose_figures_agree_are_one_line_and_other_disks_their_own(
     assert len(lines(output.text())) == 2
 
 
-async def test_a_tool_that_is_switched_off_is_not_pointed_to(db: Database) -> None:
+async def test_an_app_whose_storage_tool_is_off_shows_no_figure(db: Database) -> None:
     seeded(db, with_space("tv", T0 - HOUR, TV_PATH, 3 * TB))
     off = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED})
     output, _ = await look_around(db, instances("tv"), {"tv": tv_world()}, tools=off)
-    assert [d.see for d in output.free_space] == [None]
-    (line,) = lines(output.text())
-    assert "_storage" not in line
+    assert output.free_space == []
+    assert lines(output.text()) == []
+    assert "3.0 TB" not in output.text()
+    assert str(3 * TB) not in output.model_dump_json()
+
+
+async def test_a_shared_disk_names_only_the_apps_whose_tool_is_on(db: Database) -> None:
+    film = "http://192.0.2.30:7878"
+    with wired():
+        address = snapshots.code(film)
+    space = (place(FILM_PATH, 4 * TB + GB),)
+    seeded(
+        db,
+        row("film", kind="radarr", at=T0 - HOUR, address=address, space=space),
+        with_space("tv", T0 - 2 * HOUR, TV_PATH, 4 * TB),
+    )
+    listed = [*instances("tv"), Instance(kind="radarr", name="film", url=film)]
+    off = Tools(overrides={"radarr_storage": ToolDefault.DISABLED})
+    output, _ = await look_around(db, listed, {"tv": tv_world()}, tools=off)
+    (disk,) = output.free_space
+    assert (disk.apps, disk.see, disk.free_bytes) == (["sonarr tv"], "sonarr_storage", 4 * TB)
+    assert "radarr film" not in "".join(lines(output.text()))
 
 
 def answered_no(name: str, at: float) -> Any:
@@ -190,3 +209,15 @@ async def test_only_the_disks_of_what_was_asked_for(
     output, _ = await look_around(db, listed, BOTH, arguments=arguments)
     assert [app for d in output.free_space for app in d.apps] == expected
     assert len(lines(output.text())) == 1
+
+
+@pytest.mark.parametrize("off", [False, True])
+async def test_a_fall_names_a_storage_tool_only_where_it_is_on(db: Database, off: bool) -> None:
+    seeded(db, with_space("tv", T0 - 25 * HOUR, TV_PATH, 4 * TB))
+    tools = Tools(overrides={"sonarr_storage": ToolDefault.DISABLED}) if off else Tools()
+    world = {"tv": tv_world(free=TB)}
+    output, _ = await look_around(db, instances("tv"), world, tools=tools)
+    (drop,) = output.space_drops  # the line stays either way
+    assert drop.see == (None if off else "sonarr_storage")
+    (line,) = [s for s in output.text().split("\n") if s.startswith("  free space down")]
+    assert ("sonarr_storage" in line) is not off

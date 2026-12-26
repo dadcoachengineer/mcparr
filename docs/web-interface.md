@@ -568,8 +568,9 @@ it has just read. With the setting off it asks the apps for nothing for this. Wh
   nothing is asked of an app. One line a disk (figures within half a percent are one disk, and the
   line has the newest snapshot's figure and time), the fullest first, at most ten. An app has no
   line if its latest snapshot holds no free space, if it did not answer when last asked, or if its
-  address has changed since. The storage tool named for the current figure is one that is switched
-  on;
+  address has changed since, or if its storage tool is switched off (on a shared disk, the line
+  names only the apps whose tool is on). The line about a fall names a storage tool only if one of
+  its apps' tools is on;
 - a keyed code of the instance's address, so a look at another address is never compared with an
   older one: the older ones are deleted when one at the new address is kept;
 - the instance's kind and name, as you set them;

@@ -388,7 +388,9 @@ class SpaceDrop(ToolItem):
     down_bytes: int
     earlier: str
     later: str
-    see: str
+    see: str | None = Field(
+        description="The storage tool that shows where; null where those apps' are switched off"
+    )
 
 
 class DiskFree(ToolItem):
@@ -399,9 +401,7 @@ class DiskFree(ToolItem):
     apps: list[str]
     free_bytes: int
     at: str = Field(description="When the look that read the figure was taken, UTC")
-    see: str | None = Field(
-        description="The tool that gives the current figure; null where it is switched off"
-    )
+    see: str = Field(description="The tool that gives the current figure")
 
 
 class NotCompared(ToolItem):
@@ -775,9 +775,10 @@ def _size(number: int) -> str:
 
 def _space_line(drop: SpaceDrop) -> str:
     shared = "probably one disk, " if len(drop.apps) > 1 else ""
+    see = f" ({drop.see} shows where)" if drop.see else ""
     return (
         f"  free space down by {_size(drop.down_bytes)} (to {_size(drop.after_bytes)}): "
-        f"{shared}{', '.join(drop.apps)} ({drop.see} shows where)"
+        f"{shared}{', '.join(drop.apps)}{see}"
     )
 
 
@@ -788,10 +789,9 @@ def _free_lines(disks: Sequence[DiskFree], not_shown: int) -> list[str]:
     lines = ["Free space at the latest look:"]
     for disk in disks:
         shared = "probably one disk, " if len(disk.apps) > 1 else ""
-        see = f" ({disk.see} shows the current figure)" if disk.see else ""
         lines.append(
             f"  {_size(disk.free_bytes)} free at {_short(disk.at)}: "
-            f"{shared}{', '.join(disk.apps)}{see}"
+            f"{shared}{', '.join(disk.apps)} ({disk.see} shows the current figure)"
         )
     if not_shown:
         lines.append(f"  {counted(not_shown, 'more disk')} with more free space not shown.")
@@ -1584,20 +1584,23 @@ async def _disks(
     if unanswered is None or not snapshots.has_key():
         return [], 0
     addresses = {(i.kind, i.name): snapshots.code(i.url or "") for i in instances}
+    # An app whose storage tool is switched off shows no figure here either.
     latest = {
         key: row
         for key, (_, row) in found.items()
-        if row is not None and key not in unanswered and row.address == addresses[key]
+        if row is not None
+        and key not in unanswered
+        and row.address == addresses[key]
+        and allowed.is_enabled(f"{key[0]}_storage")
     }
     disks = []
     for disk in snapshots.free_space(latest):
-        tools = [f"{kind}_storage" for kind, _ in disk.apps]
         disks.append(
             DiskFree(
                 apps=[f"{kind} {name}" for kind, name in disk.apps],
                 free_bytes=disk.free,
                 at=_iso(datetime.fromtimestamp(disk.taken, tz=UTC)),
-                see=next((tool for tool in tools if allowed.is_enabled(tool)), None),
+                see=f"{disk.apps[0][0]}_storage",
             )
         )
     return disks[:MAX_FREE], max(len(disks) - MAX_FREE, 0)
@@ -1669,7 +1672,10 @@ async def _compare(
             down_bytes=d.before - d.after,
             earlier=_iso(datetime.fromtimestamp(d.earlier, tz=UTC)),
             later=_iso(datetime.fromtimestamp(d.later, tz=UTC)),
-            see=f"{d.apps[0][0]}_storage",
+            see=next(
+                (f"{kind}_storage" for kind, _ in d.apps if allowed.is_enabled(f"{kind}_storage")),
+                None,
+            ),
         )
         for d in result.space
     ]
