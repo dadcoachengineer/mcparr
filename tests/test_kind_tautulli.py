@@ -664,6 +664,19 @@ async def test_a_page_past_the_end_does_not_say_the_whole_history_is_empty() -> 
     assert said == "No play is at offset=5 or after: Tautulli lists 2."
 
 
+async def test_an_empty_page_below_tautullis_count_is_not_called_the_end() -> None:
+    """Tautulli can count more plays than it gives: an empty page before that count isn't past it."""
+    answers = history_answers([film(n) for n in range(1, 11)], total=15)
+    for offset, expected in (
+        (10, "Tautulli gave no play from offset=10 on, though it counts 15."),
+        (12, "Tautulli gave no play from offset=12 on, though it counts 15."),
+        (15, "No play is at offset=15 or after: Tautulli lists 15."),
+    ):
+        output, _ = await call(TAUTULLI, "tautulli_history", answers, {"offset": offset})
+        assert isinstance(output, tt.History)
+        assert output.own_notes() == [expected]
+
+
 async def test_a_full_answer_does_not_claim_an_empty_history() -> None:
     output, _ = await call(TAUTULLI, "tautulli_history", history_answers([film(1)]))
     assert isinstance(output, tt.History)

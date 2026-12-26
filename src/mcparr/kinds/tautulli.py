@@ -500,11 +500,18 @@ class History(Paged):
                     "played before Tautulli ran or while it kept no history for a user."
                 )
             elif self.searched.endswith(NO_FILTER):
-                # Nothing was matched: the offset is simply past the plays Tautulli lists.
-                said.append(
-                    f"No play is at offset={self.offset_read} or after: Tautulli lists "
-                    f"{self.total}."
-                )
+                # Nothing was matched: the offset is simply past the plays Tautulli lists, or
+                # Tautulli counts more plays than it gives.
+                if self.offset_read >= (self.total or 0):
+                    said.append(
+                        f"No play is at offset={self.offset_read} or after: Tautulli lists "
+                        f"{self.total}."
+                    )
+                else:
+                    said.append(
+                        f"Tautulli gave no play from offset={self.offset_read} on, though it "
+                        f"counts {self.total}."
+                    )
             else:
                 said.append(
                     f"No play matched ({self.searched}) from offset {self.offset_read} on. "
