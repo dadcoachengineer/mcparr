@@ -38,6 +38,7 @@ emby_libraries.refresh_percent
 emby_library.episode
 emby_library.left_out_part_way
 emby_library.library_id
+emby_library.list_seconds_ago
 emby_library.next_offset
 emby_library.note
 emby_library.other_copies
@@ -75,6 +76,7 @@ jellyfin_libraries.refresh_percent
 jellyfin_library.episode
 jellyfin_library.left_out_part_way
 jellyfin_library.library_id
+jellyfin_library.list_seconds_ago
 jellyfin_library.next_offset
 jellyfin_library.note
 jellyfin_library.other_copies
