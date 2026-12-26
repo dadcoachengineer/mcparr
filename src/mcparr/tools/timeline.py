@@ -38,7 +38,7 @@ from typing import Annotated, Any, Final, Literal, Self
 import anyio
 from pydantic import Field, PrivateAttr
 
-from mcparr import snapshots
+from mcparr import seen_names, snapshots
 from mcparr.config import Instance, Tools
 from mcparr.db import SnapshotRow
 from mcparr.kinds import docker, lidarr, radarr, sabnzbd, sonarr
@@ -85,8 +85,9 @@ MAX_LIMIT: Final = 100
 
 NOT_COMPARED: Final = (
     "Versions, warnings and whether an app answered are compared with the snapshots a call of "
-    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, and free space for "
-    "Sonarr, Radarr and Lidarr. Not compared: anything else an app reports."
+    "stack_health or stack_timeline keeps, at most one in 6 hours for each app, free space for "
+    "Sonarr, Radarr and Lidarr, and which containers Docker has. Not compared: anything else an "
+    "app reports."
 )
 NOT_COMPARED_OFF: Final = (
     "Versions, warnings, free space and whether an app answered are not compared: snapshots are "
@@ -118,10 +119,21 @@ _CHANGE_WORDS: Final[Mapping[str, str]] = {
     "version_changed": "version changed",
 }
 _CHANGE_ORDER: Final = tuple(_CHANGE_WORDS)
-REMOVED_NOTE: Final = (
-    "A container that was removed is not shown: Docker lists only the containers that exist, so "
-    "its removal can't be seen here."
+REMOVED_UNSEEN: Final = (
+    "A removed container can't be seen without snapshots: Docker lists only those that exist."
 )
+REMOVED_LIMITS: Final = (
+    "Removals are found by comparing two looks at Docker: one after the later look, or of a "
+    "container made after the earlier one, isn't seen."
+)
+REMOVED_RENAMED: Final = (
+    "A container renamed and also made anew between the two looks can't be told from a removed one."
+)
+_UNLISTED_WORDS: Final[Mapping[str, str]] = {
+    "no_list": "one of the two looks has no whole list of the containers",
+    "none_in_common": "no container of the earlier look is there at the later one, so this may be "
+    "another Docker, or all were made anew",
+}
 APPROXIMATE_NOTE: Final = (
     "A time marked about comes from Docker's rounded text ('Up 3 hours'), not from the container's "
     "own start or stop time."
@@ -404,6 +416,22 @@ class DiskFree(ToolItem):
     see: str = Field(description="The tool that gives the current figure")
 
 
+class RemovedContainers(ToolItem):
+    """Containers that a look at Docker had and a later one has not, neither by name nor by id."""
+
+    instance: str
+    count: int
+    names: list[str] = Field(
+        description="Of those MCParr has listed since it started (it keeps names in memory only), "
+        "fenced, at most ten"
+    )
+    names_unknown: int = Field(description="Removed containers whose names MCParr doesn't hold")
+    names_not_shown: int
+    earlier: str = Field(description="The look that still had them, UTC")
+    later: str = Field(description="The look that had them no more, UTC")
+    see: str
+
+
 class NotCompared(ToolItem):
     why: Literal["no_earlier_look", "earlier_too_old", "no_later_look", "address_changed"]
     instances: list[str]
@@ -496,6 +524,11 @@ class StackTimeline(ToolOutput):
         "had at the earlier look, Sonarr, Radarr and Lidarr only; an app that shares a disk is "
         "named in the same line",
     )
+    removed_containers: list[RemovedContainers] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+        description="Containers removed between two looks at Docker; when between them isn't known",
+    )
     free_space: list[DiskFree] = Field(
         default_factory=list,
         exclude_if=lambda value: not value,
@@ -508,6 +541,8 @@ class StackTimeline(ToolOutput):
     # Of the containers not inspected, over all instances: see ``_Read``.
     _ask_again: int = PrivateAttr(default=0)
     _past_limit: int = PrivateAttr(default=0)
+    # What the looks say of removals, by Docker instance, for the notes.
+    _removals: tuple[_Compared, ...] = PrivateAttr(default=())
 
     def first(self, count: int) -> Self:
         shorter = super().first(count)
@@ -526,7 +561,7 @@ class StackTimeline(ToolOutput):
         if blind:
             said.append(_blind_note(blind, whole._ask_again, whole._past_limit))
         skipped = [s for s in whole.sources.values() if s.undated or s.after_now]
-        if not whole.groups and not skipped:
+        if not whole.groups and not skipped and not whole.removed_containers:
             quiet = [f"{s.kind} {s.instance}" for s in whole.sources.values() if s.state == "read"]
             if quiet:
                 said.append(f"Nothing new in what was read: {_names(quiet)}.")
@@ -556,8 +591,7 @@ class StackTimeline(ToolOutput):
                 for why, n in whole.not_asked.items()
             )
             said.append(f"Not asked: {asked}.")
-        if any(s.kind == "docker" and s.state != "not_read" for s in whole.sources.values()):
-            said.append(REMOVED_NOTE)
+        said.extend(_removal_notes(whole))
         if any(g.what == "container_restarted_by_docker" for g in whole.groups):
             said.append(
                 "A container Docker restarted keeps only its last exit, which may not be the one "
@@ -658,6 +692,7 @@ class StackTimeline(ToolOutput):
         lines = [head]
         lines.extend(_group_lines(g, whole.since) for g in self.groups)
         lines.extend(_between_lines(whole.app_changes, whole.space_drops))
+        lines.extend(_removed_line(r) for r in whole.removed_containers)
         lines.extend(_free_lines(whole.free_space, whole.free_space_not_shown))
         if whole.now:
             shown = "; ".join(f"{where}: {', '.join(names)}" for where, names in whole.now.items())
@@ -782,6 +817,45 @@ def _space_line(drop: SpaceDrop) -> str:
     )
 
 
+def _removed_line(removed: RemovedContainers) -> str:
+    named = list(removed.names)
+    if removed.names_not_shown:
+        named.append(f"and {removed.names_not_shown} more")
+    if named and removed.names_unknown:
+        named.append(f"and {removed.names_unknown} whose names aren't known")
+    what = counted(removed.count, "container")
+    between = f"between {_short(removed.earlier)} and {_short(removed.later)}"
+    said = f"docker {removed.instance}: {what} removed {between}"
+    if not named:
+        return (
+            f"{said}; names aren't known, as MCParr keeps them in memory only and has not listed "
+            "them since it started."
+        )
+    return f"{said}: {', '.join(named)}"
+
+
+def _removal_notes(whole: StackTimeline) -> list[str]:
+    """What the answer can and can't say of removed containers."""
+    docker_read = any(s.kind == "docker" and s.state != "not_read" for s in whole.sources.values())
+    if whole.looks.state != "compared":
+        return [REMOVED_UNSEEN] if docker_read else []
+    said = []
+    for found in whole._removals:
+        if found.why is not None:
+            words = _UNLISTED_WORDS.get(found.why) or _SKIP_WORDS[found.why]
+            said.append(f"Removed containers of docker {found.instance} can't be told: {words}.")
+        elif not found.count:
+            said.append(
+                f"No removal of a container of docker {found.instance} between the looks at "
+                f"{_short(found.earlier)} and {_short(found.later)}."
+            )
+    if whole.removed_containers:
+        said.append(REMOVED_RENAMED)
+    if any(found.why is None for found in whole._removals):
+        said.append(REMOVED_LIMITS)
+    return said
+
+
 def _free_lines(disks: Sequence[DiskFree], not_shown: int) -> list[str]:
     """One line a disk, each with the time of its look: the figure is not a current one."""
     if not disks:
@@ -874,6 +948,78 @@ def _group_lines(group: Group, since: str) -> str:
         more = f", and {group.members_not_shown} more" if group.members_not_shown else ""
         lines.append(f"  {', '.join(parts)}{more}")
     return "\n".join(lines)
+
+
+# --- removed containers ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Compared:
+    """What two looks at one Docker say of removals, for the notes."""
+
+    instance: str
+    why: str | None
+    count: int = 0
+    earlier: str = ""
+    later: str = ""
+
+
+def _removals(
+    instances: Sequence[Instance],
+    found: Mapping[tuple[str, str], tuple[SnapshotRow | None, SnapshotRow | None]],
+    since: datetime,
+    now: datetime,
+    allowed: Tools,
+) -> tuple[list[RemovedContainers], tuple[_Compared, ...]]:
+    """The containers each Docker's earlier look had and its latest has not. Nothing where the
+    tool that lists them is switched off. A name is shown where this process has listed it, masked
+    by the rules of this call."""
+    listed: list[RemovedContainers] = []
+    compared: list[_Compared] = []
+    if not allowed.is_enabled("docker_containers") or not snapshots.has_key():
+        return listed, ()
+    for i in instances:
+        if i.kind != "docker":
+            continue
+        earlier, latest = found[(i.kind, i.name)]
+        result = snapshots.removals(
+            (i.kind, i.name), earlier, latest, since=since.timestamp(), now=now.timestamp()
+        )
+        why: str | None = result.why
+        # A latest look at another address than the app has now says nothing of this Docker.
+        if latest is not None and latest.address != snapshots.code(i.url or ""):
+            why = "address_changed"
+        if why is not None:
+            compared.append(_Compared(i.name, why))
+            continue
+        then = _iso(datetime.fromtimestamp(result.earlier, tz=UTC))
+        later = _iso(datetime.fromtimestamp(result.later, tz=UTC))
+        compared.append(_Compared(i.name, None, len(result.gone), then, later))
+        if not result.gone:
+            continue
+        held = {snapshots.name_code(name): name for name in seen_names.names(i.name)}
+        with reading_as("docker"):
+            shown = sorted(
+                (
+                    name
+                    for gone in result.gone
+                    if gone in held and (name := docker.shown_name(held[gone])) is not None
+                ),
+                key=unfenced,
+            )
+        listed.append(
+            RemovedContainers(
+                instance=i.name,
+                count=len(result.gone),
+                names=shown[:MAX_MEMBERS],
+                names_unknown=len(result.gone) - len(shown),
+                names_not_shown=max(len(shown) - MAX_MEMBERS, 0),
+                earlier=then,
+                later=later,
+                see=f"docker_containers with instance={i.name}",
+            )
+        )
+    return listed, tuple(compared)
 
 
 # --- what was read, before it is grouped ----------------------------------------------------------
@@ -1563,7 +1709,12 @@ def _reads(kinds: Mapping[str, Any]) -> tuple[tuple[str, tuple[str, ...]], ...]:
     probe, the warnings list and the places that ``stack_health`` sends (and no other request)."""
     merged: dict[str, list[str]] = {kind: list(names) for kind, names in READS}
     for name, kind in kinds.items():
-        extra = (*kind.probe_requests, *kind.warning_requests, *kind.place_requests)
+        extra = (
+            *kind.probe_requests,
+            *kind.warning_requests,
+            *kind.place_requests,
+            *kind.roster_requests,
+        )
         if extra:
             own = merged.setdefault(name, [])
             own.extend(rule for rule in extra if rule not in own)
@@ -1614,17 +1765,23 @@ async def _compare(
     taken: tuple[int, list[str]],
     allowed: Tools,
 ) -> tuple[
-    list[AppChange], tuple[int, int], list[SpaceDrop], Looks, str, tuple[list[DiskFree], int]
+    list[AppChange],
+    tuple[int, int],
+    list[SpaceDrop],
+    Looks,
+    str,
+    tuple[list[DiskFree], int],
+    tuple[list[RemovedContainers], tuple[_Compared, ...]],
 ]:
     """What differs in the apps' versions, warnings and answering, from the snapshots; never
     raises: a database that cannot be read is said, not hidden."""
     store = sources.snapshots()
     if store is None:
-        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF, ([], 0)
+        return [], (0, 0), [], Looks(state="off", compared=0), NOT_COMPARED_OFF, ([], 0), ([], ())
     found = await store.looks([(i.kind, i.name) for i in instances], since.timestamp())
     if found is None:
         unavailable = Looks(state="unavailable", compared=0)
-        return [], (0, 0), [], unavailable, NOT_COMPARED_UNREAD, ([], 0)
+        return [], (0, 0), [], unavailable, NOT_COMPARED_UNREAD, ([], 0), ([], ())
     result = snapshots.compare(found, since=since.timestamp(), now=now.timestamp())
     changes = [
         AppChange(
@@ -1686,6 +1843,7 @@ async def _compare(
         looks,
         NOT_COMPARED,
         await _disks(store, instances, found, allowed),
+        _removals(instances, found, since, now, allowed),
     )
 
 
@@ -1786,7 +1944,9 @@ def stack_timeline_tool(
             if store is None or not enabled:
                 return
             try:
-                taken = await probe_for_looks(context, enabled, sources.kinds, store, LOOK_SECONDS)
+                taken = await probe_for_looks(
+                    context, enabled, sources.kinds, store, LOOK_SECONDS, allowed
+                )
             except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
                 _log.exception("looks at the apps were not taken")
 
@@ -1824,7 +1984,7 @@ def stack_timeline_tool(
             why: NotAsked(kinds=list(kinds), instances=sum(kinds.values()))
             for why, kinds in by_reason.items()
         }
-        shown, hidden, drops, looks, not_compared, (disks, more_disks) = await _compare(
+        shown, hidden, drops, looks, not_compared, (disks, more_disks), removed = await _compare(
             sources, enabled, since, now, taken, allowed
         )
         answer = StackTimeline(
@@ -1851,7 +2011,9 @@ def stack_timeline_tool(
             not_compared=not_compared,
             free_space=disks,
             free_space_not_shown=more_disks,
+            removed_containers=removed[0],
         )
+        answer._removals = removed[1]
         answer._ask_again = sum(read.ask_again for _, read in results if read is not None)
         answer._past_limit = sum(read.past_limit for _, read in results if read is not None)
         return answer
@@ -1861,7 +2023,7 @@ def stack_timeline_tool(
         title="What happened since",
         description=(
             "What happened since a time (default 24 hours): failed downloads and imports, "
-            "stopped or restarted containers (not removed ones), successes as counts. Trouble "
+            "stopped, restarted or removed containers, successes as counts. Trouble "
             "comes first, oldest first, since the first failure is the likelier cause; one group "
             "per app and reason. Reads Docker and the history of Sonarr, Radarr, Lidarr and "
             "SABnzbd. A changed or older version, new or gone warnings and an app that stopped "

@@ -618,7 +618,8 @@ async def test_an_address_that_changed_is_not_compared(db: Database) -> None:
 
     with sqlite3.connect(db.path) as conn:
         conn.execute(
-            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2','',0)", (LATE,)
+            "INSERT INTO app_snapshot VALUES ('sonarr','tv',?,1,'4.0.9',0,0,'','a2','',0,NULL)",
+            (LATE,),
         )
     output = await timeline(db)
     assert output.app_changes == []

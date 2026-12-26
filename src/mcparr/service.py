@@ -393,6 +393,7 @@ def allowed_for(spec: ToolSpec, kinds: Mapping[str, ServiceKind]) -> dict[str, f
             name: frozenset(kind.probe_requests)
             | frozenset(kind.warning_requests)
             | frozenset(kind.place_requests)
+            | frozenset(kind.roster_requests)
             for name, kind in kinds.items()
         }
     if spec.service == "stack":

@@ -176,6 +176,7 @@ def test_it_reads_only_named_rules_of_these_kinds() -> None:
     health = registry.tools["stack_health"]
     assert allowed_for(health, KINDS) == {
         name: frozenset(kind.probe_requests)
+        | frozenset(kind.roster_requests)
         | frozenset(kind.warning_requests)
         | frozenset(kind.place_requests)
         for name, kind in KINDS.items()
