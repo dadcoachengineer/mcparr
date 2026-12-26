@@ -137,7 +137,7 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
   const wrong = new Map<string, string>();
   for (const [key, label] of NUMBERS) {
     if (changed(key) && !wholeNumber(draft[key])) {
-      wrong.set(key, `${label} must be a whole number`);
+      wrong.set(key, `${label} must be a whole number, 0 or more`);
     }
   }
   if (wrong.size > 0) {

@@ -139,7 +139,7 @@ test("a bad number is refused in the form, and nothing is sent", async ({ page }
   await form.getByLabel("Keep activity (days)").fill("thirty");
   await saveServer(form);
   await expect(form.getByRole("alert")).toHaveText(
-    "Keep activity (days) must be a whole number",
+    "Keep activity (days) must be a whole number, 0 or more",
   );
   expect(puts).toEqual([]);
 });
@@ -162,8 +162,8 @@ test("every wrong number is named as the page labels it, marked, and the focus g
   await expect(activity).toHaveAttribute("aria-invalid", "true");
   await expect(log).toHaveAttribute("aria-invalid", "true");
   await expect(activity).toBeFocused();
-  await expect(form.getByText("Keep activity (days) must be a whole number")).toBeVisible();
-  await expect(form.getByText("Keep log records (days) must be a whole number")).toBeVisible();
+  await expect(form.getByText("Keep activity (days) must be a whole number, 0 or more")).toBeVisible();
+  await expect(form.getByText("Keep log records (days) must be a whole number, 0 or more")).toBeVisible();
   await expect(form.getByRole("alert")).toHaveText("2 fields need a change.");
   // A mark goes when its field is changed; the other stays.
   await activity.fill("30");
