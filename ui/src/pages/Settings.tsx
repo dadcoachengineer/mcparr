@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 
@@ -77,11 +78,49 @@ function lines(text: string): string[] {
     .filter((line) => line !== "");
 }
 
-function wholeNumber(text: string, label: string): number {
-  if (!/^\s*\d+\s*$/.test(text)) {
-    throw new Error(`${label} must be a whole number`);
+// Every field of this form that the server can refuse, in the page's order, with the label the
+// sentences use. The server gives a field's key and words that name no field (#613): this is the
+// one place a name is put before them.
+const LABELS = {
+  bind: "Bind address",
+  port: "Port",
+  url_base: "URL base",
+  allowed_hosts: "Allowed hosts",
+  allowed_origins: "Allowed origins",
+  trusted_proxies: "Trusted proxies",
+  http_transport: "Serve MCP over HTTP",
+  log_level: "Log level",
+  activity_retention_days: "Keep activity (days)",
+  log_retention_days: "Keep log records (days)",
+  changed_credentials_held_days: "Hide changed credentials (days)",
+  keep_snapshots: "Snapshots of the apps",
+} as const;
+type FieldKey = keyof typeof LABELS;
+const ORDER = Object.keys(LABELS) as FieldKey[];
+// The fields of them that are numbers, checked here before anything is sent.
+const NUMBERS = [
+  "port",
+  "activity_retention_days",
+  "log_retention_days",
+  "changed_credentials_held_days",
+] as const;
+
+function isField(key: string): key is FieldKey {
+  return Object.hasOwn(LABELS, key);
+}
+
+// Every wrong field at once: the key of the field, and a sentence that names it as the page does.
+class WrongFields extends Error {
+  readonly marks: Map<string, string>;
+
+  constructor(marks: Map<string, string>) {
+    super([...marks.values()].join(" "));
+    this.marks = marks;
   }
-  return Number(text);
+}
+
+function wholeNumber(text: string): boolean {
+  return /^\s*\d+\s*$/.test(text);
 }
 
 const LIST_FIELDS: ReadonlySet<keyof Draft> = new Set([
@@ -108,6 +147,15 @@ function fieldChanged(field: keyof Draft, initial: Draft, draft: Draft): boolean
 // the form. An empty allowlist means the default (null), never an empty list.
 function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerSettings {
   const changed = (field: keyof Draft): boolean => fieldChanged(field, initial, draft);
+  const wrong = new Map<string, string>();
+  for (const key of NUMBERS) {
+    if (changed(key) && !wholeNumber(draft[key])) {
+      wrong.set(key, `${LABELS[key]} must be a whole number, in digits only`);
+    }
+  }
+  if (wrong.size > 0) {
+    throw new WrongFields(wrong);
+  }
   const list = (text: string): string[] | null => {
     const values = lines(text);
     return values.length === 0 ? null : values;
@@ -115,7 +163,7 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
   return {
     ...loaded,
     bind: changed("bind") ? draft.bind.trim() : loaded.bind,
-    port: changed("port") ? wholeNumber(draft.port, "The port") : loaded.port,
+    port: changed("port") ? Number(draft.port) : loaded.port,
     url_base: changed("url_base") ? draft.url_base.trim() : loaded.url_base,
     allowed_hosts: changed("allowed_hosts") ? list(draft.allowed_hosts) : loaded.allowed_hosts,
     allowed_origins: changed("allowed_origins")
@@ -129,13 +177,13 @@ function serverOf(loaded: ServerSettings, initial: Draft, draft: Draft): ServerS
       : loaded.http_transport,
     log_level: draft.log_level,
     activity_retention_days: changed("activity_retention_days")
-      ? wholeNumber(draft.activity_retention_days, "Activity retention")
+      ? Number(draft.activity_retention_days)
       : loaded.activity_retention_days,
     log_retention_days: changed("log_retention_days")
-      ? wholeNumber(draft.log_retention_days, "Log retention")
+      ? Number(draft.log_retention_days)
       : loaded.log_retention_days,
     changed_credentials_held_days: changed("changed_credentials_held_days")
-      ? wholeNumber(draft.changed_credentials_held_days, "Hiding changed credentials")
+      ? Number(draft.changed_credentials_held_days)
       : loaded.changed_credentials_held_days,
     keep_snapshots: draft.keep_snapshots,
   };
@@ -279,6 +327,17 @@ function ServerForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useId();
+  // The fields that are wrong, by key, each with its sentence; the line that counts them; and the
+  // field the focus is to go to (#613).
+  const [marks, setMarks] = useState<ReadonlyMap<string, string>>(new Map());
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const markId = useId();
+  const inputs = useRef(new Map<string, HTMLElement | null>());
+  useEffect(() => {
+    if (focusKey !== null) {
+      inputs.current.get(focusKey)?.focus();
+    }
+  }, [focusKey, marks]);
 
   const effective =
     settings.effective !== undefined && "allowed_hosts" in settings.effective
@@ -298,6 +357,14 @@ function ServerForm({
   useLeaveGuard(dirty, (route) => route === "/settings/general");
 
   const set = <K extends keyof Draft>(field: K, value: Draft[K]): void => {
+    setMarks((current) => {
+      if (!current.has(field)) {
+        return current;
+      }
+      const next = new Map(current);
+      next.delete(field);
+      return next;
+    });
     setDraft((current) => ({ ...current, [field]: value }));
   };
 
@@ -307,7 +374,11 @@ function ServerForm({
     try {
       next = serverOf(server, initial, draft);
     } catch (invalid) {
-      setError(invalid instanceof Error ? invalid.message : String(invalid));
+      if (invalid instanceof WrongFields) {
+        showMarks(invalid.marks);
+      } else {
+        setError(invalid instanceof Error ? invalid.message : String(invalid));
+      }
       return;
     }
     // A restart is needed when a value sent differs from the one loaded, not when its text does
@@ -319,15 +390,61 @@ function ServerForm({
     );
     setBusy(true);
     setError(null);
+    setMarks(new Map());
     try {
       const saved = await saveGeneralSettings(settings.revision as string, next);
       onSaved(saved, needsRestart);
     } catch (caught) {
-      setError(refusal(caught));
+      // A refusal names fields this form has, each marked with its own sentence. One that names a
+      // field it has not is said whole at the foot, so that no sentence is lost.
+      const named = new Map<string, string>();
+      let unplaced = false;
+      if (caught instanceof ApiError) {
+        for (const problem of caught.problems) {
+          if (problem.field !== "server") {
+            continue;
+          }
+          if (problem.key !== null && isField(problem.key)) {
+            named.set(problem.key, `${LABELS[problem.key]} ${problem.message}`);
+          } else {
+            unplaced = true;
+          }
+        }
+      }
+      if (named.size > 0) {
+        showMarks(named);
+      }
+      if (named.size === 0 || unplaced) {
+        setError(refusal(caught));
+      }
     } finally {
       setBusy(false);
     }
   }
+
+  // Marks every wrong field, and puts the focus on the first one in the page's order.
+  function showMarks(wrong: Map<string, string>): void {
+    setError(null);
+    setMarks(wrong);
+    setFocusKey(ORDER.find((key) => wrong.has(key)) ?? null);
+  }
+  // Counted only where there are several marks to see; where one field is wrong its own sentence is
+  // the alert.
+  const summary = marks.size > 1 ? `${marks.size} fields need a change.` : null;
+  // Outside the field's label, so that the sentence is no part of the field's name.
+  const note = (key: FieldKey): ReactNode => {
+    const message = marks.get(key);
+    return message === undefined ? null : (
+      <p className="field-error" id={`${markId}${key}`} role={marks.size === 1 ? "alert" : undefined}>
+        {message}
+      </p>
+    );
+  };
+  const markOf = (key: FieldKey) => ({
+    ref: (element: HTMLElement | null) => void inputs.current.set(key, element),
+    "aria-invalid": marks.has(key),
+    "aria-describedby": marks.has(key) ? `${markId}${key}` : undefined,
+  });
 
   return (
     <form
@@ -342,16 +459,19 @@ function ServerForm({
         <label>
           Bind address
           <input
+            {...markOf("bind")}
             disabled={bindFromEnv}
             value={bindFromEnv ? (effective?.bind?.value ?? "") : draft.bind}
             onChange={(event) => set("bind", event.target.value)}
           />
           {bindFromEnv && <span className="hint">Set by MCPARR_BIND; change it there.</span>}
         </label>
+        {note("bind")}
         <label>
           Port
           <input
             inputMode="numeric"
+            {...markOf("port")}
             value={draft.port}
             onChange={(event) => set("port", event.target.value)}
           />
@@ -362,14 +482,17 @@ function ServerForm({
             </span>
           )}
         </label>
+        {note("port")}
         <label>
           URL base
           <input
+            {...markOf("url_base")}
             placeholder="none"
             value={draft.url_base}
             onChange={(event) => set("url_base", event.target.value)}
           />
         </label>
+        {note("url_base")}
       </fieldset>
       <fieldset disabled={busy}>
         <legend>Who may connect</legend>
@@ -377,6 +500,7 @@ function ServerForm({
         <label>
           Allowed hosts, one per line
           <textarea
+            {...markOf("allowed_hosts")}
             rows={3}
             placeholder="default: localhost"
             disabled={hostsFromEnv}
@@ -392,9 +516,11 @@ function ServerForm({
           )}
           <Effective list={effective?.allowed_hosts} />
         </label>
+        {note("allowed_hosts")}
         <label>
           Allowed origins, one per line
           <textarea
+            {...markOf("allowed_origins")}
             rows={3}
             placeholder="default: this server at localhost"
             disabled={originsFromEnv}
@@ -410,29 +536,35 @@ function ServerForm({
           )}
           <Effective list={effective?.allowed_origins} />
         </label>
+        {note("allowed_origins")}
         <label>
           Trusted proxies, one address or network per line
           <textarea
+            {...markOf("trusted_proxies")}
             rows={2}
             placeholder="none"
             value={draft.trusted_proxies}
             onChange={(event) => set("trusted_proxies", event.target.value)}
           />
         </label>
+        {note("trusted_proxies")}
         <label className="checkbox">
           <input
+            {...markOf("http_transport")}
             type="checkbox"
             checked={draft.http_transport}
             onChange={(event) => set("http_transport", event.target.checked)}
           />
           Serve MCP over HTTP at /mcp
         </label>
+        {note("http_transport")}
       </fieldset>
       <fieldset disabled={busy}>
         <legend>Logging and retention</legend>
         <label>
           Log level
           <select
+            {...markOf("log_level")}
             value={draft.log_level}
             onChange={(event) => set("log_level", event.target.value as LogLevel)}
           >
@@ -443,26 +575,32 @@ function ServerForm({
             ))}
           </select>
         </label>
+        {note("log_level")}
         <label>
           Keep activity (days)
           <input
             inputMode="numeric"
+            {...markOf("activity_retention_days")}
             value={draft.activity_retention_days}
             onChange={(event) => set("activity_retention_days", event.target.value)}
           />
         </label>
+        {note("activity_retention_days")}
         <label>
           Keep log records (days)
           <input
             inputMode="numeric"
+            {...markOf("log_retention_days")}
             value={draft.log_retention_days}
             onChange={(event) => set("log_retention_days", event.target.value)}
           />
         </label>
+        {note("log_retention_days")}
         <label>
           Hide changed credentials (days)
           <input
             inputMode="numeric"
+            {...markOf("changed_credentials_held_days")}
             value={draft.changed_credentials_held_days}
             onChange={(event) => set("changed_credentials_held_days", event.target.value)}
           />
@@ -475,10 +613,12 @@ function ServerForm({
             values kept so far.
           </span>
         </label>
+        {note("changed_credentials_held_days")}
         <label>
           Snapshots of the apps
           <label className="checkbox">
             <input
+              {...markOf("keep_snapshots")}
               type="checkbox"
               checked={draft.keep_snapshots}
               onChange={(event) => set("keep_snapshots", event.target.checked)}
@@ -498,8 +638,9 @@ function ServerForm({
             </p>
           )}
         </label>
+        {note("keep_snapshots")}
       </fieldset>
-      <ErrorNote message={error} />
+      <ErrorNote message={error ?? summary} />
       <div className="form-actions">
         <button type="submit" className="primary" disabled={!dirty || busy}>
           <Save size={16} aria-hidden />

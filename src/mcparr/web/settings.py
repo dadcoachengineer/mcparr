@@ -11,19 +11,32 @@ could not undo it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, Final
+
+from pydantic import ValidationError
 
 from mcparr.config import (
     Config,
     ConfigError,
+    Server,
     effective_allowlists,
     effective_bind,
     host_without_port,
+    in_words,
     normalized_origin,
     parse_config,
 )
-from mcparr.web.instances import InstanceError, Workspace, config_document, kind_schemas, plain
+from mcparr.web.instances import (
+    _BOUNDS,
+    InstanceError,
+    Problem,
+    Workspace,
+    config_document,
+    kind_schemas,
+    plain,
+)
 
 # These are read once, when the server starts listening.
 RESTART_FIELDS: Final = ("bind", "port", "url_base")
@@ -51,10 +64,77 @@ def general_view(ws: Workspace, env: Mapping[str, str], username: str | None) ->
     }
 
 
+# What the General page calls each field. The page writes its own labels before the sentence of a
+# problem, which names no field; these are for ``error``, the one sentence a page loaded before an
+# upgrade shows.
+_LABELS: Final = {
+    "bind": "Bind address",
+    "port": "Port",
+    "url_base": "URL base",
+    "allowed_hosts": "Allowed hosts",
+    "allowed_origins": "Allowed origins",
+    "trusted_proxies": "Trusted proxies",
+    "http_transport": "Serve MCP over HTTP",
+    "log_level": "Log level",
+    "activity_retention_days": "Keep activity (days)",
+    "log_retention_days": "Keep log records (days)",
+    "changed_credentials_held_days": "Hide changed credentials (days)",
+    "keep_snapshots": "Snapshots of the apps",
+}
+# The sentences of the section's own validators, as words that can follow a field's name.
+_FOLLOWING: Final = (
+    (re.compile(r"^holds IP addresses or networks$"), "must hold only IP addresses or networks"),
+    (
+        re.compile(r"^not a host name or address \(no port, no scheme\): (.*)$", re.DOTALL),
+        r"must hold only host names or addresses, with no port and no scheme: \1 is not one",
+    ),
+    (
+        re.compile(r"^not an origin \(scheme://host\[:port\]\): (.*)$", re.DOTALL),
+        r"must hold only origins such as https://host:8443: \1 is not one",
+    ),
+    (re.compile(r"^port out of range in origin: (.*)$", re.DOTALL), r"has a port out of range: \1"),
+    (re.compile(r"^every entry must be a string$"), "must hold only text"),
+)
+
+
+def _refusal(*problems: Problem) -> InstanceError:
+    """A refusal of the section's fields: each problem's message goes after the field's name."""
+    first = problems[0]
+    key = first.key or ""
+    return InstanceError(400, f"{_LABELS.get(key, 'Server')} {first.message}", problems=problems)
+
+
+def _server_problems(data: Mapping[str, Any]) -> tuple[Problem, ...]:
+    """Every field of the ``server`` section that is wrong, in the order of the section, each
+    with what is wrong in words that go after the field's name (#613). The page names the field
+    as it is labelled there. A key is given only for a field the section has."""
+    try:
+        Server.model_validate(data)
+    except ValidationError as error:
+        seen: set[str] = set()
+        found: list[Problem] = []
+        for item in error.errors():
+            place = str(item["loc"][0]) if item["loc"] else ""
+            if place in seen or place not in Server.model_fields:
+                continue
+            seen.add(place)
+            # A validator of the section starts with the field's name, which the label replaces.
+            words = in_words(item).removeprefix("Value error, ").removeprefix(f"{place} ")
+            for pattern, replacement in (*_BOUNDS, *_FOLLOWING):
+                words = pattern.sub(replacement, words)
+            found.append(Problem("server", place, words))
+        order = list(Server.model_fields)
+        return tuple(sorted(found, key=lambda p: order.index(p.key or "")))
+    return ()
+
+
 def plan_general(ws: Workspace, data: object) -> Config:
     """The config with ``data`` as its whole ``server`` section, validated as a start would."""
     if not isinstance(data, dict):
         raise InstanceError(400, "server must be an object")
+    problems = _server_problems(data)
+    if problems:
+        raise _refusal(*problems)
     document = config_document(ws.config)
     document["server"] = data
     try:
@@ -71,14 +151,15 @@ def check_reachable(
         hosts, origins = effective_allowlists(config, env)
     except ConfigError as error:
         raise InstanceError(400, plain(error)) from None
+    wrong: list[Problem] = []
     bare = host_without_port(host) if host is not None else None
     if bare is None or bare not in hosts.values:
-        raise InstanceError(
-            400, f"the allowed hosts must include {bare or 'the host'} you are using now"
-        )
+        words = f"must include {bare or 'the host'}, which you are using now"
+        wrong.append(Problem("server", "allowed_hosts", words))
     if origin is not None:
         normalized = normalized_origin(origin)
         if normalized is None or normalized not in origins.values:
-            raise InstanceError(
-                400, f"the allowed origins must include {normalized or origin}, this page's origin"
-            )
+            words = f"must include {normalized or origin}, this page's origin"
+            wrong.append(Problem("server", "allowed_origins", words))
+    if wrong:
+        raise _refusal(*wrong)
