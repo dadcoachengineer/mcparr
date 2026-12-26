@@ -1,0 +1,127 @@
+"""A page asked for past the end of its list says so (#599): one sentence for every tool that
+pages by offset, and docker_logs says how many lines the log has."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from test_answers_that_fit import specs
+from test_kind_docker_logs_and_ports import logs
+from test_read_on_every_tool import CASES, PAGE, Case
+from test_service import Setup, client, setup, swap  # noqa: F401
+
+from mcparr.tools.registry import ToolInput, ToolItem, ToolOutput
+
+pytestmark = pytest.mark.anyio
+
+
+def far(case: Case) -> dict[str, Any]:
+    return {case.size: PAGE, "offset": case.reach(case.count) + 40, **dict(case.fixed)}
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in CASES if not c.cursor and c.tool != "docker_logs"], ids=lambda c: c.tool
+)
+async def test_every_tool_that_pages_by_offset_says_what_a_page_past_the_end_is(case: Case) -> None:
+    arguments = far(case)
+    output = await case.run(case.count, dict(arguments))
+    model = specs()[case.tool].input_model.model_validate_json(json.dumps(arguments))
+    said = output.past_end_note(model)
+    if getattr(output, "returned", None) != 0:
+        # A tool whose page is not a list of rows (a count of monitors) is not asked for one.
+        assert said is None
+        return
+    assert said is not None, f"{case.tool}: an empty page past the end says nothing"
+    assert f"offset={arguments['offset']}" in said
+    if type(output).counts_offset_rows and isinstance(getattr(output, "total", None), int):
+        assert said.endswith(f": the list has {output.total}."), said  # type: ignore[attr-defined]
+
+
+async def test_the_first_page_and_a_page_with_rows_say_nothing_of_the_end() -> None:
+    for case in CASES:
+        if case.cursor or case.tool == "docker_logs":
+            continue
+        output = await case.run(case.count, {case.size: PAGE})
+        model = specs()[case.tool].input_model.model_validate_json(json.dumps({case.size: PAGE}))
+        assert output.past_end_note(model) is None, case.tool
+
+
+# --- docker_logs ----------------------------------------------------------------------------
+
+
+def lines(count: int) -> list[str]:
+    return [f"line {n:02d}" for n in range(count)]
+
+
+async def test_a_log_asked_for_past_its_end_says_how_many_lines_it_has() -> None:
+    output, _ = await logs(lines(13), {"offset": 50})
+    arguments = specs()["docker_logs"].input_model.model_validate_json(
+        json.dumps({"container": "web", "offset": 50})
+    )
+    assert output.past_end_note(arguments) == (
+        "No line is that far back: the log has 13 lines, and offset=50 skips them all."
+    )
+
+
+async def test_the_same_is_said_with_a_search_a_time_and_blank_lines() -> None:
+    model = specs()["docker_logs"].input_model
+    searched, _ = await logs(lines(13), {"offset": 50, "contains": "line"})
+    asked = model.model_validate_json(json.dumps({"container": "web", "offset": 50}))
+    assert "the log has 13 lines," in (searched.past_end_note(asked) or "")
+    timed, _ = await logs(lines(13), {"offset": 50, "since": "2026-12-24T06:00:00Z"})
+    said = timed.past_end_note(asked) or ""
+    assert "the log has 13 lines since that time," in said
+    mixed, _ = await logs(["", *lines(6), "  ", "", *lines(5)], {"offset": 50})
+    assert mixed.past_end_note(asked) == (
+        "No line is that far back: the log has 11 lines, not counting 3 blank, "
+        "and offset=50 skips them all."
+    )
+
+
+async def test_a_log_page_with_lines_says_nothing_of_the_end() -> None:
+    output, _ = await logs(lines(13), {"offset": 5})
+    asked = specs()["docker_logs"].input_model.model_validate_json(
+        json.dumps({"container": "web", "offset": 5})
+    )
+    assert output.past_end_note(asked) is None
+    assert output.lines_held is None
+
+
+# --- the answer a client gets ---------------------------------------------------------------
+
+
+class Row(ToolItem):
+    name: str
+
+
+class Page(ToolInput):
+    pages_by = "offset"  # type: ignore[assignment]
+    instance: str | None = None
+    offset: int = 0
+
+
+class Rows(ToolOutput):
+    items_field = "items"
+    total: int
+    returned: int
+    truncated: bool
+    items: list[Row]
+
+    def text(self) -> str:
+        return f"{self.returned} of {self.total} rows"
+
+
+async def test_the_sentence_is_in_the_text_and_in_the_notes(setup: Setup) -> None:  # noqa: F811
+    async def answer(context: Any, arguments: Any) -> Rows:
+        return Rows(total=0, returned=0, truncated=False, items=[])
+
+    swap(setup, "fakearr_status", run=answer, output_model=Rows, input_model=Page)
+    async with client(setup) as c:
+        result = await c.call_tool("fakearr_status", {"instance": "main", "offset": 9})
+    assert not result.is_error
+    assert result.structured_content is not None
+    said = "No row is at offset=9 or after."
+    assert result.structured_content["notes"] == [said]
+    assert said in result.content[0].text  # type: ignore[union-attr]

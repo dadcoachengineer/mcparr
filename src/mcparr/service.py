@@ -1752,7 +1752,7 @@ class McpService:
             output = output.model_copy(update={"left_out": left.rows})
         # How to read on, for a page that the caller's own limit ended (#580): first among the notes
         # and after the text, where a cut gives its own sentence instead.
-        note: str | None = read_on_note(output, parsed)
+        note: str | None = read_on_note(output, parsed) or output.past_end_note(parsed)
         if own := [*([note] if note else []), *output.own_notes()]:
             output = output.model_copy(update={"notes": own})
         structured = output.model_dump(mode="json")

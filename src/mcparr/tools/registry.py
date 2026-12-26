@@ -179,6 +179,24 @@ class ToolOutput(BaseModel):
             return True
         return getattr(self, "returned", None) == 0 and "next_offset" in type(self).model_fields
 
+    def past_end_note(self, arguments: ToolInput) -> str | None:
+        """What a page asked for past the end of its list says, one sentence for every tool that
+        pages by offset (#599): an empty page with an ``offset`` that no row reaches, where no
+        row follows. How many there are is said only where the tool says its ``total`` counts the
+        rows ``offset`` counts (:attr:`counts_offset_rows`). None for any other page."""
+        if type(arguments).pages_by != "offset":
+            return None
+        start = getattr(arguments, "offset", 0)
+        if not isinstance(start, int) or start <= 0 or getattr(self, "returned", None) != 0:
+            return None
+        if self.resume_offset(arguments) is not None:
+            return None
+        said = f"No row is at offset={start} or after"
+        total = getattr(self, "total", None)
+        if type(self).counts_offset_rows and isinstance(total, int) and not isinstance(total, bool):
+            return f"{said}: the list has {total}."
+        return f"{said}."
+
     def unsure_words(self) -> str:
         """What the sentence that says how to read on adds where :meth:`read_on_unsure`."""
         return "the next page may be empty"

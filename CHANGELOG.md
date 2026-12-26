@@ -5,6 +5,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+- A page asked for past the end of a list now says so, and `docker_logs` says how many lines the
+  log has.
 - New tool `qbittorrent_log`: qBittorrent's own log (why it cannot listen, a torrent in error, a
   failed login), warnings and critical messages by default. It is qBittorrent's memory of its log
   and starts anew when qBittorrent restarts. It never shows the name tried at a failed login.
