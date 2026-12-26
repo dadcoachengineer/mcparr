@@ -78,8 +78,10 @@ writes its rows with no token, and Activity shows none for them.
 How fast a revoke or a replaced token takes effect: the tokens are read apart from `config.yaml`, so
 a configuration that fails to reload cannot keep a revoked token alive. The server compares the
 size, modification time and inode of the two files at each request, and reads their contents every
-2 seconds, so a change made with `mcparr token` or by hand is in force at the next request. A change
-made in this server's web interface is in force before the page is answered. A response already
+2 seconds, so a change made with `mcparr token` or by hand is in force at the next request. A file
+rewritten in place with the same size and modification time (so the same inode, too) differs in
+none of the three values, and is found by the 2 second read. A change made in this server's web
+interface is in force before the page is answered. A response already
 open ends at its next message, and the server sends a ping every 15 seconds (the MCP library's
 default), so a quiet connection ends within about 15 seconds (from the library's default, not
 timed). If `tokens.json` cannot be read later, every named token is refused, `default` goes on, and

@@ -19,6 +19,7 @@ from mcparr.runtime import is_new_data_dir
 from mcparr.tokens import (
     DEFAULT_NAME,
     Token,
+    TokenConflict,
     TokenError,
     current_tokens,
     make_token,
@@ -42,23 +43,31 @@ def _when(moment: float | None) -> str:
     return datetime.fromtimestamp(moment, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _last_used(data_dir: Path) -> dict[str, float]:
-    """When each token was last used. The database is opened only where it exists, so listing
-    never makes one."""
+def _last_used(data_dir: Path) -> dict[str, float] | None:
+    """When each token was last used, or None where that is not known: the database is opened
+    only where it exists, so listing never makes one, and one that cannot be read says nothing."""
     if not (data_dir / DATABASE_FILE).exists():
-        return {}
+        return None
     try:
         return Database(data_dir / DATABASE_FILE).token_last_used()
     except DatabaseError:
-        return {}
+        return None
 
 
-def _row(token: Token, used: dict[str, float], now: float) -> list[str]:
+def _used(used: dict[str, float] | None, token: Token) -> str:
+    # "never" is said only where the use is known: not known is not never.
+    if used is None:
+        return "not known"
+    last = used.get(token.id)
+    return "never" if last is None else _when(last)
+
+
+def _row(token: Token, used: dict[str, float] | None, now: float) -> list[str]:
     return [
         token.name,
         _when(token.made),
         _when(token.expires),
-        _when(used.get(token.id)),
+        _used(used, token),
         token.state(now),
     ]
 
@@ -68,7 +77,8 @@ def _list(data_dir: Path, out: TextIO, tty: bool, now: float) -> None:
     rows = [_row(t, used, now) for t in current_tokens(data_dir).tokens]
     header = ["name", "made", "expires", "last used", "state"]
     if not tty:
-        # For a pipe: one tab-separated line for each token, times in UTC, "-" for none.
+        # For a pipe: one tab-separated line for each token, times in UTC, "-" for none, and
+        # "never" or "not known" for the last use.
         for row in rows:
             out.write("\t".join(row) + "\n")
         return
@@ -99,7 +109,17 @@ def run(
     wrong (the caller prints the usage)."""
     when = time.time() if now is None else now
     try:
-        open_credential_file(data_dir, create=is_new_data_dir(data_dir))
+        if action in ("list", "revoke", "rename") and is_new_data_dir(data_dir):
+            # Nothing has been made here, and these write nothing to start an install.
+            if action == "list":
+                if tty:
+                    out.write("no tokens\n")
+                return EXIT_OK
+            raise TokenConflict("there is no such token")
+        if action in (None, "make"):
+            # Only a command that makes a token may start a new install's credential file: a list,
+            # a revoke and a rename write nothing where there is none.
+            open_credential_file(data_dir, create=is_new_data_dir(data_dir))
         if action is None:
             value = replace_default(data_dir, now=when)
             others = len([t for t in current_tokens(data_dir).tokens if t.name != DEFAULT_NAME])
@@ -130,6 +150,11 @@ def run(
                 f"mcparr: token {names[0]} revoked. A running server stops accepting it within "
                 "a few seconds, and ends its open sessions.\n"
             )
+            if names[0] == DEFAULT_NAME:
+                err.write(
+                    "mcparr: default is the one token that release 0.6.1 knows. Going back to "
+                    "0.6.1 now leaves it with no token until you run mcparr token.\n"
+                )
         else:
             rename_token(data_dir, names[0], names[1])
             err.write(f"mcparr: token {names[0]} is now named {names[1]}.\n")

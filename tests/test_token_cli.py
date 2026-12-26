@@ -185,10 +185,10 @@ def test_list_for_a_pipe_is_one_tab_separated_line_for_each_token_with_no_header
     assert lines[0].split("\t")[1:] == [
         "2027-01-15T08:00:00Z",
         "2027-02-14T08:00:00Z",
-        "-",
-        "expiring" if False else "active",
+        "not known",
+        "active",
     ]
-    assert lines[1].split("\t")[2:] == ["-", "-", "active"]
+    assert lines[1].split("\t")[2:] == ["-", "not known", "active"]
 
 
 def test_list_for_a_terminal_is_a_table_and_says_when_there_is_none(tmp_path: Path) -> None:
@@ -200,6 +200,7 @@ def test_list_for_a_terminal_is_a_table_and_says_when_there_is_none(tmp_path: Pa
     assert header.split() == ["name", "made", "expires", "last", "used", "state"]
     assert row.startswith("work-desktop")
     assert header.index("made") == row.index("20")
+    assert "not known" in row
 
 
 def test_list_shows_the_last_use_and_the_state_and_never_a_hash_or_a_value(
@@ -216,7 +217,8 @@ def test_list_shows_the_last_use_and_the_state_and_never_a_hash_or_a_value(
     assert rows["laptop"][3] == "2027-01-15T08:00:05Z" or rows["laptop"][3].endswith("Z")
     assert rows["laptop"][4] == "expiring"
     assert rows["old"][4] == "expired"
-    assert rows["old"][3] == "-"
+    # The database is there and holds no use of it: never used, which is not "not known".
+    assert rows["old"][3] == "never"
     assert value not in out.getvalue()
     assert not HEX64.search(out.getvalue())
     assert ids["laptop"] not in out.getvalue()
@@ -228,6 +230,26 @@ def test_list_makes_no_database(tmp_path: Path, capsys: pytest.CaptureFixture[st
     assert not (tmp_path / "mcparr.db").exists()
     assert cli(tmp_path, "token", "list") == 0
     assert not (tmp_path / "mcparr.db").exists()
+
+
+def test_a_list_writes_nothing_where_there_is_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Listing a new folder made credentials.json: a list is a read.
+    assert cli(tmp_path, "token", "list") == 0
+    assert list(tmp_path.iterdir()) == []
+    assert cli(tmp_path, "token", "revoke", "laptop") == EXIT_REFUSED
+    assert cli(tmp_path, "token", "rename", "laptop", "phone") == EXIT_REFUSED
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_last_use_that_cannot_be_read_is_not_known_and_never_never(tmp_path: Path) -> None:
+    open_credential_file(tmp_path, create=True)
+    make_token(tmp_path, "laptop", None, now=NOW)
+    (tmp_path / "mcparr.db").write_bytes(b"this is not a database" * 50)
+    out = io.StringIO()
+    run(tmp_path, "list", [], "never", out=out, err=io.StringIO(), now=NOW + 20)
+    assert out.getvalue().split("\t")[3] == "not known"
 
 
 # --- revoke and rename ---------------------------------------------------------------------------
@@ -251,6 +273,17 @@ def test_revoke_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     values(capsys)
     assert cli(tmp_path, "token", "revoke", "default") == 0
     assert names(tmp_path) == []
+    # It is the one token 0.6.1 knows: going back leaves it with none, and the owner is told.
+    assert "0.6.1" in values(capsys)[1]
+
+
+def test_revoking_another_token_does_not_talk_of_0_6_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli(tmp_path, "token", "make", "laptop")
+    values(capsys)
+    assert cli(tmp_path, "token", "revoke", "laptop") == 0
+    assert "0.6.1" not in values(capsys)[1]
 
 
 def test_an_unknown_name_is_refused_for_revoke_and_rename(
@@ -320,3 +353,23 @@ def test_a_broken_token_file_is_refused_with_a_message_and_no_secret(
         assert seen_out == ""
         assert "token file" in err
         assert out not in err
+
+
+@pytest.mark.parametrize(
+    "text", ["9999-12-31", "9999-12-30", "9999-01-01", "2100-01-01", "2037-01-01"]
+)
+def test_an_expiry_date_far_away_or_at_the_edge_is_refused_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    assert cli(tmp_path, "token", "make", "laptop", "--expires", text) == EXIT_REFUSED
+    assert "ten years" in values(capsys)[1]
+    assert not (tmp_path / "tokens.json").exists()
+
+
+def test_the_words_for_a_bad_expiry_suit_where_it_is_asked() -> None:
+    with pytest.raises(TokenError, match="--expires is never"):
+        parse_expires("tomorrow", NOW)
+    with pytest.raises(TokenError) as page:
+        parse_expires("tomorrow", NOW, for_page=True)
+    assert "--" not in str(page.value)
+    assert "30d" not in str(page.value)

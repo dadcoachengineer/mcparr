@@ -4,6 +4,7 @@ check's comparisons, and what going back to 0.6.1 sees."""
 from __future__ import annotations
 
 import base64
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -670,3 +671,82 @@ def test_a_save_of_the_credential_file_and_a_revoke_of_default_wait_for_each_oth
     thread.join(5)
     assert done == ["x"]
     assert open_credential_file(tmp_path, create=False).mcp_token_sha256 is None
+
+
+def test_a_new_default_waits_for_the_lock_and_keeps_a_credential_change_made_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #25: the credential file is read again inside the lock, so a change another writer makes
+    # at the same time is kept, and neither writer's change is lost.
+    start(tmp_path)
+    other_ran: list[str] = []
+
+    def other() -> None:
+        with credential_lock(tmp_path):
+            current = open_credential_file(tmp_path, create=False)
+            save_credential_file(
+                tmp_path,
+                dataclasses.replace(current, stored={"other": {"api_key": "fake-api-key-0000"}}),
+            )
+            other_ran.append("done")
+
+    thread = threading.Thread(target=other)
+    real = tokens_module._read_entries
+    blocked: list[bool] = []
+
+    def read_entries_meanwhile(data_dir: Path) -> Any:
+        thread.start()
+        thread.join(0.3)
+        # The other writer is held outside while the token is being replaced.
+        blocked.append(thread.is_alive() and other_ran == [])
+        return real(data_dir)
+
+    monkeypatch.setattr(tokens_module, "_read_entries", read_entries_meanwhile)
+    value = replace_default(tmp_path)
+    monkeypatch.undo()
+    thread.join(5)
+    assert blocked == [True]
+    credentials = open_credential_file(tmp_path, create=False)
+    assert credentials.stored == {"other": {"api_key": "fake-api-key-0000"}}
+    assert credentials.mcp_token_matches(value)
+
+
+def test_revoking_default_writes_the_credential_file_before_the_token_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The order is what makes a crash between the two safe: a revoked token never still works.
+    start(tmp_path)
+    replace_default(tmp_path)
+    order: list[str] = []
+    save, write = save_credential_file, tokens_module._write_entries
+
+    def saving(*args: Any, **kwargs: Any) -> Any:
+        order.append("credentials")
+        return save(*args, **kwargs)
+
+    def writing(*args: Any, **kwargs: Any) -> Any:
+        order.append("tokens")
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(tokens_module, "save_credential_file", saving)
+    monkeypatch.setattr(tokens_module, "_write_entries", writing)
+    revoke_token(tmp_path, "default")
+    assert order == ["credentials", "tokens"]
+
+
+def test_a_made_token_does_not_start_an_install_when_the_credential_file_is_gone_or_broken(
+    tmp_path: Path,
+) -> None:
+    # A new file would hold a new install secret, which resets every stored login rejection (R1).
+    start(tmp_path)
+    (tmp_path / "mcparr.db").write_bytes(b"")
+    (tmp_path / CREDENTIAL_FILE).unlink()
+    with pytest.raises(CredentialError):
+        make_token(tmp_path, "laptop")
+    assert not (tmp_path / CREDENTIAL_FILE).exists()
+    assert not (tmp_path / TOKENS_FILE).exists()
+    (tmp_path / CREDENTIAL_FILE).write_text("{not json")
+    with pytest.raises(CredentialError):
+        make_token(tmp_path, "laptop")
+    assert (tmp_path / CREDENTIAL_FILE).read_text() == "{not json"
+    assert not (tmp_path / TOKENS_FILE).exists()
