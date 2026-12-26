@@ -80,7 +80,7 @@ from mcparr.kinds.common import (
     word,
 )
 from mcparr.kinds.plex import RatingKey
-from mcparr.kinds.servarr import OffsetInput, schema
+from mcparr.kinds.servarr import MAX_OFFSET, OffsetInput, schema
 from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestList, RequestRule
@@ -342,6 +342,14 @@ class HistoryInput(OffsetInput):
         "search",
         "person",
         "media_type",
+    )
+    # A history can hold many thousand plays: its offset goes as far as the history does.
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_OFFSET,
+        description="Plays to skip before the first one read, newest first (with a title text: "
+        "plays of that history, not matches). To read on, pass the next_offset of the answer",
     )
     media_type: Media | None = Field(default=None, description="Only plays of this media type")
     rating_key: RatingKey | None = Field(

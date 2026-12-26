@@ -21,6 +21,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - `jellyfin_library` and `emby_library` leave an item out of `nobody` or `somebody` when not every
   user could be read for it, and count those. The arr lists count entries that sent no statistics.
 - The recent lists say that items added at the same moment have no fixed order.
+- Lists and histories, `tautulli_history` among them, can be read to the end however long they
+  are: `offset` goes up to 1,000,000 (it was 10,000 for the Sonarr, Radarr, Lidarr and Prowlarr
+  tools). No answer names a next page that its tool then refuses: where a limit of `offset`
+  stays (Docker's 2,000 lines, qBittorrent's 20,000 log messages), the answer says it is the limit.
 
 New tool `stack_timeline`: what has happened since a time (24 hours unless you ask for more, up to
 14 days). It reads Docker's containers, the history of Sonarr, Radarr and Lidarr, and SABnzbd's
@@ -47,9 +51,12 @@ With few or no books, the answer says so. Searches ignore Æ, Ø, Ł and Đ as p
   complete; the command line is also hidden where it stands between backticks, as a second guard.
   With its web port taken qBittorrent has no web interface, so this tool cannot reach it: the reason
   (`WebUI: Unable to bind ... port`) stands in `docker_logs`, which the description and the error
-  say. `contains` searches the newest 10,000 messages at that severity (every message read, not only
-  the `limit` newest), pages the matches by `limit` and `offset`, and says how many it searched and
-  if older ones were not searched (#598).
+  say. `contains` searches every message read, not only the `limit` newest: up to 10,000 a call, to
+  the `limit`-th match, and `next_offset` is the place in the log where it stopped, so a page never
+  searches a message twice. The answer says how many it searched and why it stopped (the page was
+  full, or the 10,000 limit). The search gives way to other calls between messages: with a small
+  call beside a search of 10,000 messages, the event loop lagged 1.3 ms on average (24 ms at most
+  before, 3 ms after) and the search took 2.0 s in place of 1.4 s (#598).
 
 **Fixed:**
 - **A password before a host with no dot is hidden too.** `user:Zq9xK3mV@nas` and a text cut at

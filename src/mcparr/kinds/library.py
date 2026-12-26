@@ -90,7 +90,7 @@ class LibraryInput(PagedInput):
     min_size_gb: int | None = Field(
         default=None,
         ge=0,
-        le=100_000,
+        le=1_000_000,
         description="Only entries that take at least this many whole GiB on disk",
     )
     added_since: str | None = Field(
