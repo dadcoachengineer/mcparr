@@ -614,6 +614,26 @@ class Config(_Strict):
     # unreadable, here as anywhere else in it. Then a start fails with a message, and a reload
     # keeps the policy that is running.
     masking: Any = None
+    # What the owner switches on for changes. Absent by default, and then nothing is on. Kept as
+    # loaded, like ``masking``, and read by :func:`mcparr.writes.settings.resolve`, which fails to
+    # the strict side.
+    writes: Any = None
+
+
+def proxy_hosts(url: str | None) -> frozenset[str]:
+    """The names a container of an instance's own proxy goes by: the host of its address, and
+    that host's first label."""
+    if url is None:
+        return frozenset()
+    try:
+        host = httpx.URL(url).host.casefold()
+    except (ValueError, httpx.InvalidURL):
+        return frozenset()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return frozenset({host, host.split(".")[0]}) - {""}
+    return frozenset({host})
 
 
 @dataclass(frozen=True)

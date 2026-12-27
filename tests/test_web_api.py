@@ -440,6 +440,12 @@ def test_the_route_list_covers_the_changes_this_interface_makes() -> None:
         "POST /api/v1/settings/logging/test",
         "PUT /api/v1/tools",
         "DELETE /api/v1/instances/main",
+        "PUT /api/v1/settings/writes",
+        "PUT /api/v1/settings/tokens/main/tier",
+        "POST /api/v1/journal/verify",
+        "POST /api/v1/journal/review",
+        "POST /api/v1/journal/restored",
+        "POST /api/v1/journal/remove-old",
     } <= changes
 
 

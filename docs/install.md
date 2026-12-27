@@ -7,16 +7,17 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.6.3`), its minor version (`0.6`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.7.0`), its minor version (`0.7`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.6.3 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.7.0 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
-change the tag. Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
+change the tag. For 0.7.0, read
+[Upgrading to 0.7.0, and going back](#upgrading-to-070-and-going-back). Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
 one. It refuses a `config.yaml` in which a Tdarr instance sets `time_zone`, new in 0.4.1, so remove
@@ -171,7 +172,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.6
+  ghcr.io/dadcoachengineer/mcparr:0.7
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -200,6 +201,49 @@ on an empty volume, and serves only an allowed Host. CI runs it on every pull re
 `hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
 volume at `/config`.
 
+## Upgrading to 0.7.0, and going back
+
+**Upgrading** from 0.6.3 is a change of the tag from `0.6` to `0.7`, or an upgrade of the PyPI
+install. 0.7.0 opens the data folder of 0.6.3, and of 0.5.0, as it is. It adds tables to the
+database and does not rewrite `config.yaml`. Both upgrades were tested with made-up data. Nothing
+is switched on, and every token only reads until you give it a level
+([Changes](changes.md#switching-it-on)). Upgrade every MCParr process that shares a data folder
+together.
+
+**Going back** takes one step first, if anything was ever saved on the Changes page, even if all of
+it is off now. `config.yaml` then has a `writes` section, and 0.6.3 and older refuse to start with
+it. **While 0.7.0 is still installed**, before you change the version, remove the section:
+
+```sh
+docker exec mcparr mcparr config strip-writes
+```
+
+Where MCParr is installed from PyPI, run `mcparr config strip-writes`, with `--data-dir` if you use
+one. It cuts only that section, keeps the file as it was in a copy beside it, and prints the
+copy's name. The first copy is `config.yaml.before-strip-writes`. A later one gets a number, such
+as `config.yaml.before-strip-writes.1`, and the file without a number is then the older one.
+Where it cannot cut the section without changing other settings, it changes nothing and says why.
+Then change the version.
+
+**Token levels.** An older release gives no token more than read access. 0.6.3 drops the levels
+when it next writes the token list, such as when a token is made, renamed or revoked. Otherwise,
+and on 0.5.0, which does not write that list, **a token has its level again after you upgrade
+again.** So revoke any token you do not trust, and look at the levels after upgrading again.
+
+**Coming forward again** after `strip-writes`, changes are off. Switch them on again on the Changes
+page. Putting the last-named copy back over `config.yaml` also restores the switches, but it undoes
+whatever you saved in that file in between. The journal is as you left it: the older releases
+tested, 0.6.3 and 0.5.0, do not touch it.
+
+**Restoring a copy of the data folder.** Stop MCParr. Put the copy **in place of the whole folder**,
+not over it. Copying files over it can mix older and newer files. **MCParr does not notice that a
+whole older folder was put back.** That brings back the old switches, token levels, who confirms and
+any token you revoked. So switch **Allow changes** off right away, and follow
+[these steps](changes.md#restoring-a-backup).
+
+Where only some files were put back and the database does not match `journal.head`, 0.7.0 refuses
+changes until you confirm the restore on the Journal page.
+
 ## Reaching MCParr from another machine
 
 By default MCParr answers only to the name `localhost`. That's why the container's log warns, on
@@ -213,7 +257,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.6
+    image: ghcr.io/dadcoachengineer/mcparr:0.7
     restart: unless-stopped
     ports:
       - "9797:9797"
@@ -310,7 +354,10 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 - `mcparr.db`, the database: the activity log (with each MCP over HTTP call's client address),
   MCParr's own log, and what a tool keeps between
   calls (`tdarr_missing_video`'s judged files). A tool's kept data is dropped with its instance at
-  the hourly prune, or under `mcparr --stdio` alone, at the next start.
+  the hourly prune, or under `mcparr --stdio` alone, at the next start. It also holds the
+  [journal](changes.md#the-journal) of changes.
+- `journal.key` and `journal.head`, which check the journal. They appear with its first entry.
+  Keep them with the database when you copy the folder.
 
 ## Commands
 
@@ -321,8 +368,10 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
 | `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash. |
 | `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
-| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. |
+| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. Where a token has a level above read-only, it lists the levels too. |
 | `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |
+| `mcparr journal verify` | Checks the [journal](changes.md#the-journal) of changes. It changes nothing. |
+| `mcparr config strip-writes` | Removes the `writes` section from `config.yaml`, before [going back](#upgrading-to-070-and-going-back) to 0.6.3 or older. |
 | `mcparr admin create` | Creates the web interface's administrator. It prompts for the password and never takes it as an argument. |
 
 ## MCP over HTTP

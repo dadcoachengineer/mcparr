@@ -569,3 +569,11 @@ async def test_a_check_that_fails_leaves_the_loop_running(
     [record] = caplog.records
     assert record.getMessage() == "the installed MCParr version was not checked"
     assert record.exc_info is not None
+
+
+async def test_information_is_left_to_the_web_interface() -> None:
+    held = HealthMessage("writes:lease", Severity.INFO, "another server makes the changes")
+    warned = HealthMessage("tool:x", Severity.WARNING, "a warning")
+    result = await health(lambda: RUNNING, lambda: [held, warned])
+    assert [m.message for m in result.messages] == ["a warning"]
+    assert "another server" not in result.text()

@@ -35,7 +35,8 @@ interface HomeProps {
 // app gives of itself (#450).
 interface Concern {
   key: string;
-  severity: "warning" | "error";
+  // "info" is listed after the warnings and counted as none.
+  severity: "info" | "warning" | "error";
   app: string;
   check: string;
   message: string;
@@ -50,6 +51,9 @@ const INSTANCES = { href: "#/instances", label: "Instances" };
 
 // The page where each of MCParr's own messages is fixed, from the start of its key.
 function fixFor(key: string): { href: string; label: string } {
+  if (key === "writes:restored") {
+    return { href: "#/settings/changes", label: "Changes" };
+  }
   const start = key.split(":")[0] ?? key;
   switch (start) {
     case "binding":
@@ -133,22 +137,24 @@ function appWarnings(warnings: AppWarning[]): Concern[] {
   return found;
 }
 
-// An app's rows stay together: apps with an error first, then those with warnings, by name. Inside
-// an app errors come first and the line for the rest last.
+const RANK = { error: 0, warning: 1, info: 2 };
+
+// An app's rows stay together: apps with an error first, then those with warnings, then those with
+// information alone, by name. Inside an app errors come first and the line for the rest last.
 function arranged(found: Concern[]): Concern[] {
   const worst = new Map<string, number>();
   for (const c of found) {
     if (c.more !== true) {
-      worst.set(c.app, Math.min(worst.get(c.app) ?? 1, c.severity === "error" ? 0 : 1));
+      worst.set(c.app, Math.min(worst.get(c.app) ?? RANK.info, RANK[c.severity]));
     }
   }
-  const rank = (c: Concern): number => worst.get(c.app) ?? 1;
+  const rank = (c: Concern): number => worst.get(c.app) ?? RANK.info;
   return found.sort(
     (a, b) =>
       rank(a) - rank(b) ||
       a.app.localeCompare(b.app, undefined, { numeric: true, sensitivity: "base" }) ||
       Number(a.more === true) - Number(b.more === true) ||
-      Number(b.severity === "error") - Number(a.severity === "error"),
+      RANK[a.severity] - RANK[b.severity],
   );
 }
 
@@ -183,7 +189,10 @@ function concerns(
       severity: message.severity,
       app: appOf(message.key),
       check: message.key.split(":")[0] ?? message.key,
-      message: message.message,
+      message:
+        message.key !== "writes:restored" || message.until === undefined
+          ? message.message
+          : `${message.message}. The pause ends ${formatTime(message.until)}`,
       fix: fixFor(message.key),
     });
   }
@@ -380,7 +389,7 @@ function Figures({
     if (c.key.startsWith("health:")) {
       if (c.severity === "error") {
         errors += 1;
-      } else {
+      } else if (c.severity === "warning") {
         warnings += 1;
       }
     }
@@ -476,6 +485,14 @@ function Figures({
 
 // --- needs attention -------------------------------------------------------------------------
 
+function headingFor(list: Concern[]): string {
+  const notes = list.filter((c) => c.setup !== true);
+  if (notes.length === 0) {
+    return "What is missing";
+  }
+  return notes.some((c) => c.severity !== "info") ? "Needs attention" : "Good to know";
+}
+
 function Attention({
   list,
   labels,
@@ -488,19 +505,23 @@ function Attention({
   ref: Ref<HTMLElement>;
 }): ReactNode {
   const heading = useId();
+  const title = headingFor(list);
+  // Where all of it is information, nothing is said to be wrong or in need of a fix.
+  const calm = title === "Good to know";
+  const column = calm ? "What to know" : "What is wrong";
   return (
     <section className="card attention" aria-labelledby={heading} ref={ref} tabIndex={-1}>
-      <h2 id={heading}>{list.some((c) => c.setup !== true) ? "Needs attention" : "What is missing"}</h2>
-      <div className="attention-scroll" tabIndex={0} role="group" aria-label="The list of what needs attention">
+      <h2 id={heading}>{title}</h2>
+      <div className="attention-scroll" tabIndex={0} role="group" aria-label={calm ? "The list of what is good to know" : "The list of what needs attention"}>
       <table className="table concerns">
         <thead>
           <tr>
             <th scope="col">Severity</th>
             <th scope="col">App</th>
             <th scope="col">Check</th>
-            <th scope="col">What is wrong</th>
+            <th scope="col">{column}</th>
             <th scope="col">
-              <span className="visually-hidden">Where to fix it</span>
+              <span className="visually-hidden">{calm ? "Where to see more" : "Where to fix it"}</span>
             </th>
           </tr>
         </thead>
@@ -524,14 +545,17 @@ function Attention({
               <td data-label="Check">
                 <code>{c.check}</code>
               </td>
-              <td className="message" data-label="What is wrong">
+              <td className="message" data-label={column}>
                 {c.message}
               </td>
               <td className="nowrap">
                 <a href={c.fix.href}>
                   {c.fix.label}
                   <ArrowRight size={13} aria-hidden />
-                  <span className="visually-hidden"> to fix {labels.get(c.app) ?? c.app}</span>
+                  <span className="visually-hidden">
+                    {c.severity === "info" ? " about " : " to fix "}
+                    {labels.get(c.app) ?? c.app}
+                  </span>
                 </a>
               </td>
             </tr>

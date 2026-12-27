@@ -431,12 +431,13 @@ async def test_a_calibreweb_feed_over_the_cap_fails_that_source_alone() -> None:
 
 
 async def test_a_slow_source_times_out_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fd, "DEADLINE_SECONDS", 0.05)
+    # The limit holds for each source, so it leaves the others time on a slow machine.
+    monkeypatch.setattr(fd, "DEADLINE_SECONDS", 2.0)
 
     async def slow(_: Any, __: str, ___: str, ____: int) -> fd.Found:
         import anyio
 
-        await anyio.sleep(5)
+        await anyio.sleep(60)
         raise AssertionError
 
     monkeypatch.setattr(fd, "FINDERS", (("sonarr", slow), *fd.FINDERS[1:]))

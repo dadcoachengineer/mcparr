@@ -21,10 +21,11 @@ from typing import Any, Self
 
 import pytest
 
+from mcparr.kinds import lidarr, mediabrowser
 from scenarios.apps import ALL_APPS
 from scenarios.conftest import Survey
 from scenarios.discover import merged, survey_worlds
-from scenarios.harness import Stack
+from scenarios.harness import Stack, world_clock
 from scenarios.world import NOW, build_world, iso
 
 KINDS = Path(__file__).resolve().parents[2] / "src" / "mcparr" / "kinds"
@@ -38,6 +39,19 @@ def without_versions(node: Any) -> Any:
     if isinstance(node, list):
         return [without_versions(v) for v in node]
     return node
+
+
+def first_difference(before: Any, after: Any, where: str = "answers") -> str:
+    """Where two answers part first, to say it in a failure."""
+    if isinstance(before, dict) and isinstance(after, dict) and before.keys() == after.keys():
+        key = next(k for k in before if before[k] != after[k])
+        return first_difference(before[key], after[key], f"{where}.{key}")
+    if isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        index = next(
+            i for i, pair in enumerate(zip(before, after, strict=True)) if pair[0] != pair[1]
+        )
+        return first_difference(before[index], after[index], f"{where}[{index}]")
+    return f"{where}: {before!r:.300} then {after!r:.300}"
 
 
 def answers() -> dict[str, Any]:
@@ -91,7 +105,8 @@ def test_no_answer_depends_on_the_zone_or_the_real_clock(
     again = answers()
     changed = sorted(tool for tool in baseline if baseline[tool] != again.get(tool))
     assert not changed, (
-        f"an answer depends on the zone of the machine or on the real clock, in: {changed}"
+        f"an answer depends on the zone of the machine or on the real clock, in: {changed}\n"
+        f"{first_difference(baseline[changed[0]], again.get(changed[0]))}"
     )
 
 
@@ -112,6 +127,17 @@ async def test_a_session_is_kept_by_the_worlds_clock_too(tmp_path: Path) -> None
 
     assert logins("deluge", '"auth.login"') == 1
     assert logins("npm", "/api/tokens") == 1
+
+
+@pytest.mark.parametrize("kind", [lidarr, mediabrowser])
+def test_a_kept_lists_age_does_not_grow_with_the_machines_clock(
+    kind: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = time.monotonic
+    with world_clock():
+        read_at = kind._clock()
+        monkeypatch.setattr(time, "monotonic", lambda: real() + 30)
+        assert kind._clock() == read_at
 
 
 def test_no_kind_reads_the_clock_in_a_way_the_world_cannot_set() -> None:

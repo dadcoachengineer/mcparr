@@ -16,7 +16,9 @@ import { LoginPage, SetupPage } from "./pages/Auth";
 import { ActivityPage } from "./pages/Activity";
 import { AccessPage } from "./pages/Access";
 import { AppsPage } from "./pages/Apps";
+import { ChangesPage } from "./pages/Changes";
 import { InstancesPage } from "./pages/Instances";
+import { JournalPage } from "./pages/Journal";
 import { LoggingSettingsPage } from "./pages/Logging";
 import { LookupPage } from "./pages/Lookup";
 import { GeneralSettingsPage, UiSettingsPage } from "./pages/Settings";
@@ -148,7 +150,7 @@ export function App(): ReactNode {
         <Layout
           route={route}
           username={gate.session.username}
-          healthCount={status?.health.length ?? 0}
+          healthCount={status?.health.filter((m) => m.severity !== "info").length ?? 0}
           updatedTo={
             status !== null && loadedVersion !== null && status.version !== loadedVersion
               ? status.version
@@ -166,6 +168,10 @@ export function App(): ReactNode {
             <GeneralSettingsPage onLoginChanged={onSession} />
           ) : route === "/settings/access" ? (
             <AccessPage />
+          ) : route === "/settings/changes" ? (
+            <ChangesPage />
+          ) : route === "/journal" ? (
+            <JournalPage />
           ) : route === "/settings/logging" ? (
             <LoggingSettingsPage />
           ) : route === "/settings/masking" ? (

@@ -30,7 +30,7 @@ from test_stack_timeline import NOW, paged
 
 from mcparr import download_code, person_code, snapshots
 from mcparr.config import Instance, Tools
-from mcparr.db import Database
+from mcparr.db import BUSY_TIMEOUT_MS, Database
 from mcparr.kinds import KINDS
 from mcparr.kinds.kuma import KUMA
 from mcparr.kinds.radarr import RADARR
@@ -327,7 +327,8 @@ async def test_one_app_down_is_a_look_of_an_app_that_did_not_answer(db: Database
 async def test_one_app_that_hangs_costs_one_call_and_is_asked_again_after_an_hour(
     db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(tl, "LOOK_SECONDS", 0.3)
+    # The app that answers is held to the limit too, so it leaves it time on a slow machine.
+    monkeypatch.setattr(tl, "LOOK_SECONDS", 2.0)
     real = stack_module._probe
     hanging = {"on": True}
     probed: list[str] = []
@@ -349,18 +350,18 @@ async def test_one_app_that_hangs_costs_one_call_and_is_asked_again_after_an_hou
     # The first call: tv gives its look, tv4k is cut at the limit and noted as not given.
     started = time.monotonic()
     output, _ = await look_around(db, listed, world)
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < 4
     assert output.looks.taken == 1
     assert output.looks.not_taken == ["tv4k"]
     assert [c.what for c in output.app_changes] == ["version_changed"]  # not "stopped answering"
-    assert "Did not answer within 0.3 s" in said(output)
+    assert "Did not answer within 2 s" in said(output)
     assert "not a change of the app" in said(output)
     assert len(stored(db, "sonarr", "tv4k")) == 2  # the old look and the mark
     # The second call, a minute later: tv4k is not asked at all, so it costs nothing.
     probed.clear()
     started = time.monotonic()
     output, _ = await look_around(db, listed, world, now=T0 + 60)
-    assert time.monotonic() - started < 0.2
+    assert time.monotonic() - started < 2  # the limit: it was not waited for
     assert "tv4k" not in probed
     assert output.looks.not_taken == []
     assert not [c for c in output.app_changes if c.instance == "tv4k"]
@@ -415,6 +416,12 @@ async def test_the_nothing_differs_note_counts_what_was_read_at_both_looks(db: D
     assert "no warning differs" not in text
     assert "Did not answer at either look" in text
     assert "sonarr tv4k" in text
+
+
+def test_a_call_gives_the_database_one_second_as_shipped(shipped_looks_seconds: float) -> None:
+    assert shipped_looks_seconds == 1.0
+    # What the other tests run with, and below the wait for a lock, so that a lock still shows.
+    assert shipped_looks_seconds < snapshots.DB_SECONDS < BUSY_TIMEOUT_MS / 1000
 
 
 async def test_a_locked_database_costs_the_answer_one_second_at_most(

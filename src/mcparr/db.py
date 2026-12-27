@@ -25,7 +25,11 @@ processes can write to it at once. It holds:
   warnings, root folders' paths and containers' names and ids, with the free bytes of each root
   folder), at most one in six hours for each, kept 30 days, for ``stack_timeline`` (#537, #623);
 - ``masking_changes`` and ``masking_snapshot``: the append-only log of changes to what each
-  service shows, and the policy last logged (#333).
+  service shows, and the policy last logged (#333);
+- ``journal`` and ``journal_anchor``: the append-only, chained record of changes, written before
+  a change is sent, and where the chain starts after old rows are removed
+  (:mod:`mcparr.writes.journal`); ``writes_lease``: which server process may send changes, until
+  when (:mod:`mcparr.writes.lease`); ``writes_snapshot``: the change settings last recorded.
 
 Every connection is short-lived: open, one transaction, close.
 """
@@ -40,13 +44,16 @@ import sqlite3
 import stat
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 DB_FILE: Final = "mcparr.db"
 BUSY_TIMEOUT_MS: Final = 5000
+# How long the change to WAL mode is tried while another process holds the new file.
+WAL_RETRY_SECONDS: Final = 5.0
+_WAL_PAUSE_SECONDS: Final = 0.05
 _log = logging.getLogger("mcparr.db")
 SCHEMA_VERSION: Final = 2
 MAX_LOG_LABEL: Final = 100
@@ -180,6 +187,61 @@ CREATE TABLE IF NOT EXISTS masking_changes (
     note TEXT
 );
 CREATE TABLE IF NOT EXISTS masking_snapshot (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    policy TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+-- The tables of changes. Made at every open, so a database from an earlier release gains them
+-- with no new version, and an older MCParr never reads them. Nothing puts a row in them until a
+-- change is switched on.
+CREATE TABLE IF NOT EXISTS journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time REAL NOT NULL,
+    attempt TEXT NOT NULL,
+    process TEXT,
+    epoch INTEGER,
+    event TEXT NOT NULL CHECK (event IN
+        ('sending', 'settled', 'reconciled', 'asked', 'declined', 'cancelled', 'timed_out',
+         'refused', 'config', 'start', 'prune', 'clock', 'head_repaired', 'restore_ack',
+         'lease')),
+    outcome TEXT,
+    token_id TEXT,
+    tier TEXT,
+    client TEXT,
+    address TEXT,
+    tool TEXT,
+    instance TEXT,
+    class TEXT,
+    target TEXT,
+    target_ref TEXT CHECK (target_ref IS NULL
+        OR (length(target_ref) = 32 AND target_ref NOT GLOB '*[^0-9a-f]*')),
+    plan TEXT,
+    fingerprint TEXT,
+    confirmed_by TEXT,
+    latency_ms INTEGER,
+    status INTEGER,
+    detail TEXT,
+    prev TEXT NOT NULL,
+    mac TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS journal_time ON journal (time);
+CREATE INDEX IF NOT EXISTS journal_attempt ON journal (attempt);
+CREATE TABLE IF NOT EXISTS journal_anchor (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    through_id INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    through_time REAL NOT NULL,
+    mac TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writes_lease (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    holder TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    expires REAL NOT NULL,
+    beat REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS writes_snapshot (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     policy TEXT NOT NULL,
     revision INTEGER NOT NULL
@@ -333,6 +395,21 @@ def _create_regular(path: Path) -> None:
         os.close(fd)
 
 
+def _set_wal(conn: sqlite3.Connection) -> object:
+    """Ask for WAL mode, again while another process is at it: two that start on an empty data
+    directory at once can get SQLITE_BUSY here, which the busy timeout does not wait out."""
+    deadline = time.monotonic() + WAL_RETRY_SECONDS
+    while True:
+        try:
+            (mode,) = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+            return mode
+        except sqlite3.OperationalError as error:
+            busy = str(getattr(error, "sqlite_errorname", "")).startswith("SQLITE_BUSY")
+            if not busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(_WAL_PAUSE_SECONDS)
+
+
 @dataclass(frozen=True)
 class Admin:
     username: str
@@ -392,7 +469,7 @@ class Database:
             conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
             try:
                 conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-                (mode,) = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+                mode = _set_wal(conn)
                 if str(mode).lower() != "wal":
                     raise DatabaseError(
                         f"the database cannot use WAL mode on this filesystem ({mode}); put the "
@@ -422,22 +499,32 @@ class Database:
             elif row[0] != str(SCHEMA_VERSION):
                 raise DatabaseError("the database's schema version is not supported")
             _add_masking_log_guard(conn)
+            _add_journal_guard(conn)
             _add_rejection_seq(conn)
             _add_activity_transport(conn)
             _add_snapshot_cut(conn)
             _add_snapshot_containers(conn)
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(
+        self,
+        *,
+        begin: str = "BEGIN IMMEDIATE",
+        synchronous: str | None = None,
+        busy: float | None = None,
+    ) -> Iterator[sqlite3.Connection]:
         """One transaction. Every SQLite failure in it (a lock held too long, a corrupt or foreign
         file) is raised as DatabaseError."""
+        wait = BUSY_TIMEOUT_MS if busy is None else round(busy * 1000)
         try:
-            conn = sqlite3.connect(self.path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+            conn = sqlite3.connect(self.path, timeout=wait / 1000, isolation_level=None)
         except sqlite3.Error as error:
             raise DatabaseError(f"database cannot be opened: {type(error).__name__}") from None
         try:
-            conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(f"PRAGMA busy_timeout={wait}")
+            if synchronous is not None:
+                conn.execute(f"PRAGMA synchronous={synchronous}")
+            conn.execute(begin)
             try:
                 yield conn
             except BaseException:
@@ -452,6 +539,20 @@ class Database:
             raise DatabaseError(f"database error: {type(error).__name__} {code}".strip()) from None
         finally:
             conn.close()
+
+    def transaction(
+        self, *, busy: float | None = None
+    ) -> AbstractContextManager[sqlite3.Connection]:
+        """One write transaction, for the tables another module keeps (the journal and the
+        writer lease). It holds the database's write lock from its first statement, and its
+        commit is on the disk before it returns. ``busy`` is how many seconds it waits for another
+        writer, in place of :data:`BUSY_TIMEOUT_MS`."""
+        return self._connect(synchronous="FULL", busy=busy)
+
+    def reading(self, *, busy: float | None = None) -> AbstractContextManager[sqlite3.Connection]:
+        """One read transaction: it sees the database as of its first read, and holds no writer
+        up. ``busy`` is as for :meth:`transaction`."""
+        return self._connect(begin="BEGIN", busy=busy)
 
     # --- activity -------------------------------------------------------------------------------
 
@@ -629,9 +730,19 @@ class Database:
 
     # --- application log ------------------------------------------------------------------------
 
-    def add_log(self, *, time: float, level: str, logger: str, process: str, message: str) -> None:
+    def add_log(
+        self,
+        *,
+        time: float,
+        level: str,
+        logger: str,
+        process: str,
+        message: str,
+        busy: float | None = None,
+    ) -> None:
+        """``busy`` is as for :meth:`transaction`."""
         logger, process = logger[:MAX_LOG_LABEL], process[:MAX_LOG_LABEL]
-        with self._connect() as conn:
+        with self._connect(busy=busy) as conn:
             conn.execute(
                 "INSERT INTO app_log (time, level, logger, process, message)"
                 " VALUES (?, ?, ?, ?, ?)",
@@ -907,22 +1018,29 @@ class Database:
             for token_id, last in rows
         }
 
-    def prune_token_use(self, keep: Collection[str]) -> int:
-        """Forget the use of tokens that are no longer on the list; returns how many rows went."""
-        with self._connect() as conn:
+    def prune_token_use(self, keep: Collection[str] | Callable[[], Collection[str] | None]) -> int:
+        """Forget the use of tokens that are no longer on the list; returns how many rows went.
+
+        ``keep`` is the ids on the list, or a function that gives them, or None where they are
+        not known, and then nothing goes. A function is asked after the rows are read, and only
+        those rows are looked at, so a token made and used meanwhile keeps its row."""
+        with self._connect(begin="BEGIN") as conn:
             known = [row[0] for row in conn.execute("SELECT token_id FROM token_use")]
-            gone = [token_id for token_id in known if token_id not in set(keep)]
+            named = [row[0] for row in conn.execute("SELECT token_id FROM token_name")]
+        # Outside a transaction: reading the list may take long, and holds no lock here.
+        listed = keep() if callable(keep) else keep
+        if listed is None:
+            return 0
+        kept = set(listed)
+        with self._connect() as conn:
+            gone = [token_id for token_id in known if token_id not in kept]
             for token_id in gone:
                 conn.execute("DELETE FROM token_use WHERE token_id = ?", (token_id,))
             # A name is kept for as long as Activity holds a call of the token, and no longer.
             conn.executemany(
                 "DELETE FROM token_name WHERE token_id = ? AND token_id NOT IN"
                 " (SELECT token_id FROM activity WHERE token_id IS NOT NULL)",
-                [
-                    (row[0],)
-                    for row in conn.execute("SELECT token_id FROM token_name").fetchall()
-                    if row[0] not in set(keep)
-                ],
+                [(token_id,) for token_id in named if token_id not in kept],
             )
         return len(gone)
 
@@ -1272,6 +1390,14 @@ class Database:
             count = conn.execute("SELECT COUNT(*) FROM masking_changes").fetchone()[0]
         return int(count)
 
+    # --- the settings of changes ----------------------------------------------------------------
+
+    def writes_snapshot(self, *, busy: float | None = None) -> str | None:
+        """The change settings last recorded in the journal, as stored, or None."""
+        with self.reading(busy=busy) as conn:
+            row = conn.execute("SELECT policy FROM writes_snapshot WHERE id = 1").fetchone()
+        return None if row is None else str(row[0])
+
     # --- retention ------------------------------------------------------------------------------
 
     def prune(self, *, activity_days: int, log_days: int, now: float | None = None) -> None:
@@ -1363,6 +1489,32 @@ def _add_masking_log_guard(conn: sqlite3.Connection) -> None:
     if row is None or _TRIM_KEY not in row[0]:
         conn.execute("DROP TRIGGER IF EXISTS masking_changes_no_delete")
         conn.execute(_NO_DELETE_SQL)
+
+
+# Set in ``meta`` inside the one transaction that removes old journal rows, to the newest id the
+# delete trigger lets go.
+JOURNAL_PRUNE_KEY: Final = "journal_prune_to"
+
+
+def _add_journal_guard(conn: sqlite3.Connection) -> None:
+    """Make ``journal`` refuse UPDATE, REPLACE and DELETE, but for the removal of the oldest rows.
+    That guards against a bug, not against someone who can write the database file: the chain of
+    :mod:`mcparr.writes.journal` shows what such a change did."""
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal"
+        " BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END"
+    )
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS journal_no_replace BEFORE INSERT ON journal"
+        " WHEN EXISTS (SELECT 1 FROM journal WHERE id = NEW.id)"
+        " BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END"
+    )
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal"
+        " WHEN OLD.id > COALESCE((SELECT CAST(value AS INTEGER) FROM meta"
+        " WHERE key = 'journal_prune_to'), 0)"
+        " BEGIN SELECT RAISE(ABORT, 'journal is append-only'); END"
+    )
 
 
 def _trim_masking_log(conn: sqlite3.Connection, count: int) -> None:

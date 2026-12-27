@@ -5,7 +5,9 @@ taken once, and a wrong login never sent again."""
 from __future__ import annotations
 
 import base64
+import gc
 import json
+import math
 import re
 import time
 from collections.abc import Mapping
@@ -1079,27 +1081,37 @@ def library(count: int, trackers: int = 3) -> list[dict[str, Any]]:
 
 
 async def _timed_page(count: int) -> tuple[dict[str, Any], FakeTransmission, float]:
+    """A page of ``count`` torrents, and the CPU time of this process it took, in all its threads:
+    a busy machine makes a call wait, which this does not count."""
     net = FakeTransmission(library(count))
-    started = time.perf_counter()
+    gc.collect()
+    started = time.process_time()
     page = await listed(net, {"limit": 500})
-    return page, net, time.perf_counter() - started
+    return page, net, time.process_time() - started
 
 
 @pytest.mark.timing
-async def test_five_thousand_torrents_are_one_request_and_the_time_grows_with_their_number() -> (
-    None
-):
-    _, _, small = await _timed_page(1000)
-    page, net, large = await _timed_page(5000)
+async def test_five_thousand_torrents_are_one_request_and_the_time_grows_with_their_number(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A call hides every name once it has worked DEADLINE seconds, which a slow or busy machine
+    # reaches with a library this size: what is tested here is the work, not the machine.
+    monkeypatch.setattr(tq, "DEADLINE", math.inf)
+    ratios: list[float] = []
+    for _ in range(2):
+        # Five calls of 1000 torrents hold as many as one of 5000, and are measured beside it.
+        small = 0.0
+        for _ in range(5):
+            small += (await _timed_page(1000))[2]
+        page, net, large = await _timed_page(5000)
+        ratios.append(large / small)
     assert (page["total"], page["returned"], page["truncated"]) == (5000, 500, True)
     assert page["note"] is None
     assert net.methods == ["torrent-get"]
     assert net.sizes[-1] < TRANSMISSION.max_response_bytes
     assert secrets_out(json.dumps(page)) == []
-    # Five times the torrents may take about five times as long, with room for a machine under
-    # load and for the work that grows faster than the count; not seconds, which a loaded machine
-    # changes.
-    assert large < 15 * max(small, 0.05)
+    # About 1 where the work grows with the number, 5 where it grows with its square.
+    assert min(ratios) < 1.8, ratios
 
 
 # --- the kind is registered -----------------------------------------------------------------------

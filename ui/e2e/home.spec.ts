@@ -893,3 +893,75 @@ test("an app that accepts and never answers says it didn't answer in time, not t
   await expect(attention.getByRole("row").filter({ hasText: "slow" })).not.toContainText("timed out");
   await expect(attention.getByRole("row").filter({ hasText: "gone" })).toContainText("could not reach it");
 });
+
+test("information alone is good to know and counted as nothing", async ({ page }) => {
+  const message = "another server makes the changes";
+  await page.route(/\/api\/v1\/system\/status$/, async (route) => {
+    const response = await route.fetch();
+    const found = (await response.json()) as Row;
+    await route.fulfill({
+      response,
+      json: { ...found, health: [{ key: "writes:lease", severity: "info", message }] },
+    });
+  });
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  await logIn(page);
+  const listed = page.getByRole("region", { name: "Good to know" });
+  await expect(listed.getByRole("row").nth(1)).toContainText(message);
+  await expect(listed.getByRole("row").nth(1)).toContainText("info");
+  // Nothing is said to be wrong or in need of a fix.
+  await expect(listed.getByRole("columnheader", { name: "What to know" })).toBeVisible();
+  await expect(listed.getByRole("group", { name: "The list of what is good to know" })).toBeVisible();
+  await expect(listed.getByRole("link")).toHaveAccessibleName(/ about MCParr$/);
+  await expect(listed).not.toContainText(/wrong|to fix|attention/);
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("Nothing to look at")).toBeVisible();
+  await expect(page.getByTitle(/health messages/)).toHaveCount(0);
+});
+
+test("the pause after a restored backup says when it ends and leads to Changes", async ({ page }) => {
+  const message = "changes are paused after a restored backup";
+  // Another message that has an end says no pause.
+  const other = "a value of a short credential is held until a date";
+  const health = [
+    { key: "writes:restored", severity: "warning", message, until: 1_780_003_600 },
+    { key: "short-unsaved-credential:tv", severity: "warning", message: other, until: 1_780_003_600 },
+  ];
+  await page.route(/\/api\/v1\/system\/status$/, async (route) => {
+    const response = await route.fetch();
+    const found = (await response.json()) as Row;
+    await route.fulfill({ response, json: { ...found, health } });
+  });
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  await logIn(page);
+  const rows = page.getByRole("region", { name: "Needs attention" }).getByRole("row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: other })).not.toContainText("pause");
+  const listed = rows.filter({ hasText: message });
+  await expect(listed).toContainText(`${message}. The pause ends `);
+  await expect(listed).toContainText("2026");
+  await expect(listed.getByRole("link", { name: "Changes" })).toHaveAttribute(
+    "href",
+    "#/settings/changes",
+  );
+});
+
+test("information is listed after the warnings", async ({ page }) => {
+  // The information comes first from the server: the page puts it last.
+  const health = [
+    { key: "writes:lease", severity: "info", message: "another server makes the changes" },
+    { key: "writes:disk", severity: "warning", message: "the disk is nearly full" },
+  ];
+  await page.route(/\/api\/v1\/system\/status$/, async (route) => {
+    const response = await route.fetch();
+    const found = (await response.json()) as Row;
+    await route.fulfill({ response, json: { ...found, health } });
+  });
+  await fakeHome(page, [SETTLED([row("tv", "sonarr")])]);
+  await logIn(page);
+  const rows = page.getByRole("region", { name: "Needs attention" }).getByRole("row");
+  await expect(rows.nth(1)).toContainText("the disk is nearly full");
+  await expect(rows.nth(2)).toContainText("another server makes the changes");
+  const figures = page.getByRole("list", { name: "Summary" });
+  await expect(figures.getByText("1 warning", { exact: true })).toBeVisible();
+});

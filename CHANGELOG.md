@@ -3,6 +3,46 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## 0.7.0
+
+MCParr can now make one change: turn monitoring of a Sonarr series on or off. It is off by default.
+Everything else still only reads, with the same 32 apps.
+
+**Upgrading from 0.6.3:**
+
+- Pull the image again with the tag `0.7` and recreate the container, then reconnect every client.
+  Upgrade each computer that runs `mcparr --stdio` by itself. 0.5.0's data folder can be upgraded
+  too.
+- Nothing is switched on. `config.yaml` is not rewritten, the database gains tables, and every token
+  only reads until you give it a level.
+- **Going back to 0.6.3 or older:** if anything was ever saved on the Changes page, run
+  `mcparr config strip-writes` **before** you change the version, while 0.7.0 is still installed.
+  Older releases refuse to start with the `writes` section. A token may have its level again when
+  you upgrade again, so revoke what you don't trust.
+  [The upgrade guide](https://github.com/dadcoachengineer/mcparr/blob/v0.7.0/docs/install.md) has
+  the details, also for restoring a copy of the data folder.
+
+**New:**
+
+- **Monitor or unmonitor a series in Sonarr** (`sonarr_set_monitored`). Sonarr may download episodes
+  of a series you monitor. Unmonitoring does not stop downloads already started.
+- **MCParr asks you before each change,** unless you let the assistant confirm. If you confirm, a
+  program that can't show the question can't make the change. A yes shows that the program answered,
+  not that a person did. If the assistant confirms, it can make the change without showing it to you.
+- **Each change is sent at most once and recorded** in a journal, with limits on how many.
+- **A level for each token.** Every token only reads until you raise it.
+- **`mcparr config strip-writes`,** for going back.
+
+[Changes](https://github.com/dadcoachengineer/mcparr/blob/v0.7.0/docs/changes.md) says how to switch
+it on.
+
+**Fixed:**
+
+- **A token just made or revoked could briefly be judged by the old list.** While MCParr was reading
+  the token files again, as its hourly cleanup could, a request arriving during the read was
+  checked against the list from before: a new token was refused, and a revoked one was still
+  accepted until the read ended.
+
 ## 0.6.3
 
 Corrections from the first days with 0.6.2, and a few things its testers asked for. The apps and

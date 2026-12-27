@@ -14,7 +14,7 @@ import logging
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Final, TextIO
 
 from mcparr.db import Database
@@ -182,7 +182,8 @@ class _MaskedHandler(logging.Handler):
             write(record)
             while state.waiting:
                 handler, waiting, state.round = state.waiting.pop(0)
-                handler.acquire()
+                if not handler._take():
+                    continue
                 try:
                     handler._emit(waiting)
                 finally:
@@ -190,6 +191,11 @@ class _MaskedHandler(logging.Handler):
         finally:
             state.busy, state.round = False, 0
             state.waiting.clear()
+
+    def _take(self) -> bool:
+        """Take the handler's lock; False to leave this record out."""
+        self.acquire()
+        return True
 
     def _emit(self, record: logging.LogRecord) -> None:
         try:
@@ -221,6 +227,29 @@ class _RedactingStreamHandler(_MaskedHandler):
         _report_failure()
 
 
+# How long the database's log row is waited for inside brief_writes().
+BRIEF_WRITE_SECONDS: Final = 0.5
+
+
+class _Brief(threading.local):
+    on = False
+
+
+_BRIEF: Final = _Brief()
+
+
+@contextlib.contextmanager
+def brief_writes() -> Iterator[None]:
+    """While inside, this thread writes each log row to the database for work a stop waits for:
+    it waits :data:`BRIEF_WRITE_SECONDS` for a thread that is writing a row, and as long for a
+    busy database. A row it cannot write is on the console only."""
+    was, _BRIEF.on = _BRIEF.on, True
+    try:
+        yield
+    finally:
+        _BRIEF.on = was
+
+
 class DatabaseLogHandler(_MaskedHandler):
     """Writes each masked record to the shared database's application log."""
 
@@ -230,6 +259,24 @@ class DatabaseLogHandler(_MaskedHandler):
         self._process = process
         self.setFormatter(RedactingFormatter("%(message)s"))
 
+    def _take(self) -> bool:
+        if not _BRIEF.on:
+            return super()._take()
+        assert self.lock is not None  # noqa: S101 - logging.Handler makes it
+        return self.lock.acquire(timeout=BRIEF_WRITE_SECONDS)
+
+    def handle(self, record: logging.LogRecord) -> bool:
+        """As :meth:`logging.Handler.handle`, which waits for the lock without end."""
+        kept = self.filter(record)
+        if isinstance(kept, logging.LogRecord):
+            record = kept
+        if kept and self._take():
+            try:
+                self.emit(record)
+            finally:
+                self.release()
+        return bool(kept)
+
     def _write(self, line: str, record: logging.LogRecord) -> None:
         self._db.add_log(
             time=record.created,
@@ -237,6 +284,7 @@ class DatabaseLogHandler(_MaskedHandler):
             logger=record.name,
             process=self._process,
             message=line,
+            busy=BRIEF_WRITE_SECONDS if _BRIEF.on else None,
         )
 
     def handleError(self, record: logging.LogRecord) -> None:

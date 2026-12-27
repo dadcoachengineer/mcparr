@@ -844,7 +844,9 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
                 await store.take([k for k in looks if (k.kind, k.instance) in due])
             except Exception:  # noqa: BLE001 - a look that fails must not cost the answer
                 _log.exception("a look at the apps was not kept")
-        held = sources.messages()
+        # Information is for the web interface alone: there is nothing in it to act on, and the
+        # schema of this answer is the one every earlier token was given.
+        held = [m for m in sources.messages() if m.severity is not Severity.INFO]
         installed = await _installed(sources.installed_version)
         # This call's own read says whether the install is stale; while another read runs, it
         # makes none, and the health message the last check set stands (#319).

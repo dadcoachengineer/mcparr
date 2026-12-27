@@ -1,0 +1,170 @@
+"""The spec of an action, and the plan it makes."""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import logging
+import pickle
+from typing import Any
+
+import pytest
+
+from mcparr.outbound.rules import RequestRule
+from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
+from mcparr.writes.spec import ActionSpecError, Change, Plan, Raw, Target
+from writes.action_fixtures import WriteRuleStub, action
+
+NOTIFY = frozenset({Effect.NOTIFY})
+
+
+class Effects(frozenset[Effect]):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"cls": ActionClass.DESTRUCTIVE, "confirmer": Confirmer.MODEL}, "destructive"),
+        ({"effects": frozenset({Effect.DATA_LOSS})}, "lose data"),
+        ({"effects": NOTIFY}, "other people"),
+        ({"effects": NOTIFY, "confirmer": Confirmer.MODEL}, "other people"),
+        ({"effects": NOTIFY, "audience": Audience.REQUESTER}, "other people"),
+        ({"effects": NOTIFY, "audience": Audience.ADMINS}, "other people"),
+        ({"effects": NOTIFY, "audience": Audience.OTHERS}, "other people"),
+        ({"audience": Audience.APP_CHANNELS}, "only with the NOTIFY"),
+    ],
+)
+def test_a_spec_weaker_than_allowed_is_refused(changed: dict[str, Any], why: str) -> None:
+    with pytest.raises(ActionSpecError, match=why):
+        action(**changed)
+
+
+def test_a_spec_cannot_be_weakened_by_a_copy() -> None:
+    spec = action(cls=ActionClass.DESTRUCTIVE)
+    with pytest.raises(ActionSpecError):
+        dataclasses.replace(spec, confirmer=Confirmer.MODEL)
+
+
+@pytest.mark.parametrize(
+    ("changed", "confirmed_by"),
+    [
+        ({}, Confirmer.MODEL),
+        ({"cls": ActionClass.INDEXER}, Confirmer.MODEL),
+        ({"cls": ActionClass.DESTRUCTIVE}, Confirmer.PERSON),
+        ({"confirmer": Confirmer.PERSON}, Confirmer.PERSON),
+        ({"effects": NOTIFY, "confirmer": Confirmer.PERSON}, Confirmer.PERSON),
+        ({"effects": NOTIFY, "audience": Audience.APP_CHANNELS}, Confirmer.MODEL),
+        (
+            {"effects": frozenset({Effect.DATA_LOSS}), "confirmer": Confirmer.PERSON},
+            Confirmer.PERSON,
+        ),
+    ],
+)
+def test_who_confirms(changed: dict[str, Any], confirmed_by: Confirmer) -> None:
+    assert action(**changed).confirmed_by is confirmed_by
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"cls": "local"},
+        {"cls": None},
+        {"effects": {Effect.SEARCH}},
+        {"effects": Effects()},
+        {"effects": frozenset({"notify"})},
+        {"confirmer": "model"},
+        {"audience": "app_channels", "effects": NOTIFY, "confirmer": Confirmer.PERSON},
+        {"targets_torrent": None},
+    ],
+)
+def test_an_unknown_value_is_refused(changed: dict[str, Any]) -> None:
+    with pytest.raises(ActionSpecError):
+        action(**changed)
+
+
+@pytest.mark.parametrize(
+    ("rules", "why"),
+    [
+        ((WriteRuleStub(method="GET"),), "POST, PUT, PATCH or DELETE"),
+        ((WriteRuleStub(method="put"),), "POST, PUT, PATCH or DELETE"),
+        ((RequestRule("search", "POST", "/api/v3/thing"),), "rule for reading"),
+        ((WriteRuleStub(), WriteRuleStub(method="DELETE")), "one name"),
+    ],
+)
+def test_a_write_rule_writes(rules: tuple[Any, ...], why: str) -> None:
+    with pytest.raises(ActionSpecError, match=why):
+        action(write_rules=rules)
+
+
+class Name(str):
+    pass
+
+
+class Rules(tuple[Any, ...]):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"plan_reads": ["item"]}, "plan_reads is a tuple"),
+        ({"plan_reads": (name for name in ("item",))}, "plan_reads is a tuple"),
+        ({"plan_reads": Rules(("item",))}, "plan_reads is a tuple"),
+        ({"plan_reads": "item"}, "plan_reads is a tuple"),
+        ({"plan_reads": (Name("item"),)}, "plan_reads is a tuple"),
+        ({"plan_reads": (1,)}, "plan_reads is a tuple"),
+        ({"write_rules": [WriteRuleStub()]}, "write_rules is a tuple"),
+        (
+            {"write_rules": (rule for rule in (WriteRuleStub(), WriteRuleStub(method="GET")))},
+            "write_rules is a tuple",
+        ),
+        ({"write_rules": Rules((WriteRuleStub(),))}, "write_rules is a tuple"),
+    ],
+)
+def test_the_rules_are_in_a_plain_tuple(changed: dict[str, Any], why: str) -> None:
+    with pytest.raises(ActionSpecError, match=why):
+        action(**changed)
+
+
+SECRET = "value-only-in-the-raw-object"
+
+
+def plan(**changed: Any) -> Plan:
+    values: dict[str, Any] = {
+        "target": Target("tvdb:1", "A title"),
+        "changes": (Change("monitored", True, False),),
+        "facts": {"monitored": True},
+        "raw": Raw({"hidden": SECRET}),
+    }
+    return Plan(**{**values, **changed})
+
+
+def test_the_raw_object_is_not_in_repr_logs_or_a_dump(caplog: pytest.LogCaptureFixture) -> None:
+    made = plan()
+    assert made.raw is not None
+    assert made.raw.get() == {"hidden": SECRET}
+    dumped = dataclasses.asdict(made)
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("mcparr").info("%s %r %s %r", made, made, made.raw, dumped)
+    shown = [repr(made), str(made), repr(made.raw), str(made.raw), f"{made.raw}", repr(dumped)]
+    shown += [repr(dataclasses.astuple(made)), repr(copy.deepcopy(made)), caplog.text]
+    assert copy.copy(made.raw) is made.raw
+    assert not any(SECRET in text for text in shown)
+    assert "raw=" not in repr(made)
+    with pytest.raises(TypeError):
+        json.dumps(dumped, default=vars)
+    with pytest.raises(TypeError):
+        pickle.dumps(made)
+
+
+def test_a_raw_object_must_be_wrapped() -> None:
+    with pytest.raises(TypeError, match="wrapped"):
+        plan(raw={"hidden": SECRET})
+
+
+def test_a_plan_with_no_change_lists_none() -> None:
+    assert plan(changes=(), no_change=True).no_change
+    with pytest.raises(ValueError, match="no change"):
+        plan(no_change=True)

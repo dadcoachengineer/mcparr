@@ -229,7 +229,7 @@ def test_a_batch_piped_into_a_stdio_process_is_answered_whole(tmp_path: Path) ->
         check=False,
     )
     assert done.returncode == 0
-    answered = [
-        json.loads(line)["id"] for line in done.stdout.decode().splitlines() if line.strip()
-    ]
-    assert sorted(i for i in answered if i >= 10) == list(range(10, 30))
+    replies = [json.loads(line) for line in done.stdout.decode().splitlines() if line.strip()]
+    # A call cut off at the end of input gets an error with its id: that is not an answer.
+    answered = [r["id"] for r in replies if "result" in r and r["id"] >= 10]
+    assert sorted(answered) == list(range(10, 30))

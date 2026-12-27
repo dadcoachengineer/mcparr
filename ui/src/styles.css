@@ -1704,3 +1704,224 @@ button.danger {
   /* The old result may wrap, so a narrow screen never scrolls sideways for it. */
   white-space: normal;
 }
+
+/* --- Settings, Changes: a list of switches, a change's under the switch of its kind ------------- */
+
+.opt-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.opt-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.opt-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.opt-row.nested {
+  padding-left: 32px;
+}
+/* A row with a choice in its text and no switch beside it. */
+.opt-row.choice {
+  grid-template-columns: minmax(0, 1fr);
+}
+.opt-row.choice select {
+  display: block;
+  margin: 6px 0;
+}
+.opt-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.opt-title {
+  margin-right: 8px;
+  color: var(--text-strong);
+  font-weight: 500;
+}
+.opt-title code {
+  margin-left: 4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.opt-sentence,
+.opt-state {
+  display: block;
+  max-width: 80ch;
+  color: var(--muted);
+  font-size: 13px;
+}
+.opt-state {
+  color: var(--text);
+}
+.opt-main .warn {
+  max-width: 80ch;
+}
+.card h2.opt-heading {
+  overflow-wrap: anywhere;
+}
+.advanced {
+  margin: 0 0 24px;
+}
+.advanced > summary {
+  margin-bottom: 14px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.form.settings .limit {
+  display: block;
+}
+.advanced .form {
+  --label-width: 260px;
+}
+.form label:not(.checkbox, .inline) > .limit-name {
+  grid-column: 1;
+  font-weight: 500;
+  text-align: right;
+}
+.with-unit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.with-unit input {
+  width: 9em;
+}
+.unit {
+  color: var(--muted);
+}
+.form.settings .limit p.warn {
+  margin: 8px 0 0 calc(var(--label-width) + var(--label-gap));
+}
+/* The button that lets Enter save, never drawn. */
+.advanced button[hidden] {
+  display: none;
+}
+
+/* --- Journal: one drawer for each change -------------------------------------------------------- */
+
+.notice {
+  max-width: 80ch;
+  margin: 0 0 20px;
+  padding: 10px 14px;
+  border-left: 4px solid var(--warning);
+  background: var(--surface);
+}
+.notice h2 {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 16px;
+  font-weight: 500;
+}
+.notice p {
+  margin: 0 0 8px;
+}
+.notice button {
+  margin-bottom: 2px;
+}
+.journal-said:not(:empty) {
+  margin-bottom: 16px;
+}
+.entry-look {
+  margin: 12px 0 0;
+}
+.drawer-summary.entry-summary {
+  grid-template-columns: 16px 110px minmax(0, 200px) minmax(0, 1fr) minmax(0, 120px) max-content;
+}
+.entry-summary > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-time,
+.entry-who {
+  color: var(--muted);
+  font-size: 13px;
+}
+.entry-what {
+  color: var(--text-strong);
+}
+.entry-summary > .entry-end {
+  justify-self: end;
+}
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps h3 {
+  margin: 12px 0 6px;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 500;
+}
+.steps h3 .hint {
+  font-weight: 400;
+}
+.steps .facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.steps .facts > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (width <= 900px) {
+  .drawer-summary.entry-summary {
+    grid-template-columns: 16px minmax(0, 1fr) max-content;
+    gap: 2px 10px;
+  }
+  .entry-summary .entry-what {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .entry-summary .entry-end {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .entry-summary .entry-subject {
+    grid-column: 2 / -1;
+    white-space: normal;
+  }
+  .entry-summary .entry-time {
+    grid-column: 2;
+  }
+  .entry-summary .entry-who {
+    grid-column: 3;
+    justify-self: end;
+    max-width: 16ch;
+  }
+  .form.settings .limit p.warn {
+    margin-left: 0;
+  }
+}
+
+@media (width <= 768px) {
+  .form label:not(.checkbox, .inline) > .limit-name {
+    text-align: left;
+  }
+}
+
+@media (width <= 720px) {
+  .opt-row.nested {
+    padding-left: 16px;
+  }
+}
+
+/* --- Access: what to do about a token's level --------------------------------------------------- */
+
+.level-notes {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}

@@ -167,15 +167,15 @@ test("a rename keeps the token, and a name in use is refused", async ({ page }) 
   const two = tokenName("ren");
   await makeOnAccess(page, one);
   await makeOnAccess(page, two);
-  await page.getByRole("button", { name: `Rename ${one}` }).click();
+  await page.getByRole("button", { name: `Edit ${one}` }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("New name")).toBeFocused();
-  await dialog.getByLabel("New name").fill(two);
-  await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(dialog.getByLabel("Name")).toBeFocused();
+  await dialog.getByLabel("Name").fill(two);
+  await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   const fresh = tokenName("ren");
-  await dialog.getByLabel("New name").fill(fresh);
-  await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+  await dialog.getByLabel("Name").fill(fresh);
+  await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   await expect(ROW(page, fresh)).toHaveCount(1);
   await expect(ROW(page, one)).toHaveCount(0);
@@ -385,7 +385,7 @@ test("Activity names the token of each call, and filters by it", async ({ page }
   await expect.poll(() => queries.some((q) => q.get("token") === "k3m9q2xa")).toBe(true);
 });
 
-test("Rename is off for default, with the reason for the mouse and a screen reader", async ({ page }) => {
+test("default keeps its name and stays read-only, each with its reason", async ({ page }) => {
   await logIn(page);
   await makeToken(page);
   await page.getByRole("dialog").getByLabel("I have saved the token").check();
@@ -396,14 +396,23 @@ test("Rename is off for default, with the reason for the mouse and a screen read
     body.tokens.push({
       id: "default", name: "default", made: null, expires: null, last_used: null,
       last_used_known: true, state: "active", last_client: null, last_address: null, open_sessions: null,
+      tier: "read",
     });
     await route.fulfill({ response: real, json: body });
   });
   await SIDEBAR(page).getByRole("link", { name: "Access" }).click();
-  const rename = page.getByRole("button", { name: "Rename default" });
-  await expect(rename).toBeDisabled();
-  await expect(rename).toHaveAttribute("title", "default keeps its name, so that going back works");
-  await expect(rename).toHaveAccessibleDescription("default keeps its name, so that going back works");
+  await page.getByRole("button", { name: "Edit default" }).click();
+  const dialog = page.getByRole("dialog");
+  const name = dialog.getByRole("textbox", { name: /^Name/ });
+  await expect(name).toBeDisabled();
+  await expect(name).toHaveAccessibleDescription("default keeps its name, so that going back works");
+  const level = dialog.getByRole("combobox", { name: /^Level/ });
+  await expect(level).toBeDisabled();
+  await expect(level).toHaveAccessibleDescription(
+    "Can look at your stack, and changes nothing. default stays read-only: it is from before " +
+      "tokens had names, and is likely in more than one client. For changes, make a new token.",
+  );
+  await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
 // --- review of the page (#464): focus, a press while the list loads, back, the limit -------------
@@ -467,16 +476,16 @@ test("after a revoke focus is on Make a token and the page says it was revoked",
   await expect(live).toContainText(`Revoked ${name}.`);
 });
 
-test("after a rename focus is on the renamed token's Rename button", async ({ page }) => {
+test("after a rename focus is on the renamed token's Edit button", async ({ page }) => {
   await openAccess(page);
   const one = tokenName("fr");
   await makeOnAccess(page, one);
   const fresh = tokenName("fr");
-  await page.getByRole("button", { name: `Rename ${one}` }).click();
-  await page.getByRole("dialog").getByLabel("New name").fill(fresh);
-  await page.getByRole("dialog").getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByRole("button", { name: `Edit ${one}` }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill(fresh);
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
-  await expect(page.getByRole("button", { name: `Rename ${fresh}` })).toBeFocused();
+  await expect(page.getByRole("button", { name: `Edit ${fresh}` })).toBeFocused();
 });
 
 test("a dialog whose token went away elsewhere leaves focus on Make a token", async ({ page }) => {

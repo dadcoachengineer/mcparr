@@ -71,7 +71,10 @@ def test_an_old_database_migrates_twice_and_keeps_what_it_held(tmp_path: Path) -
         assert [r.message for r in db.recent_logs()] == ["kept"]
     with sqlite3.connect(path) as conn:
         (version,) = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        triggers = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger'")
+        triggers = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN"
+            " ('masking_changes_no_update', 'masking_changes_no_delete')"
+        )
         assert (version, triggers.fetchone()[0]) == ("2", 2)
 
 

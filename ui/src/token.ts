@@ -1,3 +1,5 @@
+import type { Tier } from "./api";
+
 // Whether a bearer token is set, as a page may say it (#569). The server leaves the answer out while
 // config.yaml cannot be read, so "not there" is not "no": the three states come from here, and no
 // page tests the field for itself.
@@ -84,3 +86,20 @@ export function tokenCountLine(count: number, expiring: number, expired: number)
   }
   return `${parts.join(", ")}.`;
 }
+
+// --- how far a token may go --------------------------------------------------------------------
+
+export const TIER_NAMES: Record<Tier, string> = {
+  read: "Read only",
+  local: "Local changes",
+  external: "External changes",
+  indexer: "Indexer changes",
+  destructive: "Destructive changes",
+};
+
+export const TIERS = Object.keys(TIER_NAMES) as Tier[];
+
+// Why the first token cannot be raised.
+export const DEFAULT_STAYS =
+  "default stays read-only: it is from before tokens had names, and is likely in more than one " +
+  "client. For changes, make a new token.";

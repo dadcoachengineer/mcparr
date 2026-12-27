@@ -13,7 +13,8 @@ import re
 import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
@@ -26,9 +27,9 @@ import yaml
 from mcp import Client
 
 from mcparr.cli import tool_names
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.health import Health
-from mcparr.kinds import KINDS
+from mcparr.kinds import KINDS, lidarr, mediabrowser
 from mcparr.kinds import qbittorrent as qbittorrent_kind
 from mcparr.masking_policy import capabilities
 from mcparr.runtime import load_runtime
@@ -55,6 +56,47 @@ class Reply:
     def dump(self) -> str:
         """Everything the client reads, as one text."""
         return self.text + "\n" + json.dumps(self.data, ensure_ascii=False)
+
+
+# How often one call is made where the database was busy each time: then there is nothing to answer.
+BUSY_READS = 3
+# The call being served, in the service's task and in the worker threads it starts.
+_SERVING: ContextVar[str | None] = ContextVar("scenario_call", default=None)
+
+
+def _call_key(tool: str, arguments: Mapping[str, Any]) -> str:
+    return tool + json.dumps(arguments, sort_keys=True)
+
+
+def _note_busy_reads(service: McpService, db: Database, busy: dict[str, int]) -> None:
+    """Count into ``busy``, for each call, the times a database transaction made to answer it
+    failed because the database was busy. The answer then says so, or says less than it would, and
+    is not one to compare with another: ``Stack.call`` reads again."""
+    connect, run = db._connect, service._run
+
+    @contextmanager
+    def noted(**how: Any) -> Iterator[Any]:
+        try:
+            with connect(**how) as conn:
+                yield conn
+        except DatabaseError as error:
+            key = _SERVING.get()
+            if key is not None and "SQLITE_BUSY" in str(error):
+                busy[key] = busy.get(key, 0) + 1
+            raise
+
+    async def served(spec: Any, arguments: dict[str, Any], *rest: Any) -> Any:
+        token = _SERVING.set(_call_key(spec.name, arguments))
+        try:
+            return await run(spec, arguments, *rest)
+        finally:
+            _SERVING.reset(token)
+
+    def connect_noted(**how: Any) -> AbstractContextManager[Any]:
+        return noted(**how)
+
+    db._connect = connect_noted  # type: ignore[method-assign, assignment]
+    service._run = served  # type: ignore[method-assign, assignment]
 
 
 _REAL_NOW = qbittorrent_kind._now
@@ -90,6 +132,10 @@ def _kind_modules() -> Iterator[Any]:
             yield module
 
 
+def _kept_list_clock() -> float:
+    return NOW.timestamp()
+
+
 def _freeze() -> None:
     """Every kind reads one clock, the world's. A name a kind binds to the real clock is swapped
     for one that says NOW, found by looking at each kind, so a new kind needs no line here."""
@@ -105,6 +151,12 @@ def _freeze() -> None:
         if getattr(module, "_now", None) is time.time:  # ``_now = time.time``, as Deluge's
             _SAVED.append((module, "_now", time.time))
             module._now = _FrozenTime().time
+    # The clock a kept list's age is read by stands still: on a slow machine a call that finds the
+    # list another call read would else say how many seconds ago that was.
+    listing: tuple[Any, ...] = (lidarr, mediabrowser)
+    for module in listing:
+        _SAVED.append((module, "_clock", module._clock))
+        module._clock = _kept_list_clock
     _SAVED.append((qbittorrent_kind, "_now", _REAL_NOW))
     qbittorrent_kind._now = lambda: NOW.timestamp()
 
@@ -139,6 +191,7 @@ class Stack:
     apps: dict[str, App]
     servers: dict[str, Callable[[httpx.Request], httpx.Response]] = field(default_factory=dict)
     sent: list[httpx.Request] = field(default_factory=list)
+    busy: dict[str, int] = field(default_factory=dict)
     # By host: what to do instead of answering from the world.
     broken: dict[str, Misbehavior] = field(default_factory=dict)
     # Rewrites every JSON answer of every app before MCParr reads it (see ``numbers_for_ids``).
@@ -215,6 +268,7 @@ class Stack:
         # that clock too, as both read one in real use. By the machine's clock every session would
         # have ended an hour after NOW, and each call would log in again.
         stack.service.login_locks.sessions._clock = NOW.timestamp
+        _note_busy_reads(stack.service, db, stack.busy)
         return stack
 
     async def _route(self, request: httpx.Request) -> httpx.Response:
@@ -263,12 +317,18 @@ class Stack:
     async def call(self, tool: str, **arguments: Any) -> Reply:
         # Lidarr's album list is kept a minute in the process: a made-up world is read afresh by
         # each call, and an answer must not hold the age of a list.
-        from mcparr.kinds import lidarr, mediabrowser
-
-        lidarr.forget_albums()
-        mediabrowser.forget_scans()
-        with world_clock():
-            return await self._call(tool, **arguments)
+        key = _call_key(tool, arguments)
+        for _ in range(BUSY_READS):
+            lidarr.forget_albums()
+            mediabrowser.forget_scans()
+            before = self.busy.get(key, 0)
+            with world_clock():
+                reply = await self._call(tool, **arguments)
+            if self.busy.get(key, 0) == before:
+                return reply
+        raise AssertionError(
+            f"the database was busy in each of {BUSY_READS} reads of {tool}: there is no answer"
+        )
 
     async def _call(self, tool: str, **arguments: Any) -> Reply:
         if self._open is not None:

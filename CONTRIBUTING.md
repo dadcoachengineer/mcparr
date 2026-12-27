@@ -15,8 +15,8 @@ product contract is [`docs/PRD.md`](docs/PRD.md). This file is the short version
 - **A bug** starts with an issue, using the bug form. A pull request that fixes it names the issue.
 - **A new service, or a new tool** for one, starts with the new-service form, so the requests it
   would send can be agreed before any code: each must be one the app's documentation or source
-  confirms, read only, and never a search, a test or anything that makes the app contact an indexer
-  or a tracker (PRD rule R1).
+  confirms, and never a search, a test or anything that makes the app contact an indexer or a
+  tracker (PRD rule R1). A new tool only reads. A new change (PRD rule R2) starts with an issue.
 - **Testing a release?** See the [beta tester guide](docs/beta-testing.md).
 
 ## The rules that matter most

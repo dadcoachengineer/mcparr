@@ -6,6 +6,24 @@ from fake_kinds import FAKE_KINDS, FAKE_TOOLS
 
 from mcparr.config import KindSchema
 
+# What one tool call gives MCParr's database for its looks, in every test of this process that
+# sets no limit of its own. The real second also counts the wait for the database's turn, and a
+# busy machine or a disk that pauses uses it up with the database idle. This stays below the
+# database's own wait for a lock (``db.BUSY_TIMEOUT_MS``), so a call held up by a lock for that
+# long still loses its look. ``test_snapshots_looks.py`` checks the real value.
+LOOKS_SECONDS = 3.0
+
+
+@pytest.fixture(scope="session", autouse=True)
+def shipped_looks_seconds() -> Iterator[float]:
+    """The real limit, as MCParr ships it."""
+    from mcparr import snapshots
+
+    shipped = snapshots.DB_SECONDS
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(snapshots, "DB_SECONDS", LOOKS_SECONDS)
+        yield shipped
+
 
 @pytest.fixture
 def anyio_backend() -> str:

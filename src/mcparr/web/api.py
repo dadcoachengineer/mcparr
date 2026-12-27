@@ -25,6 +25,7 @@ import ipaddress
 import json
 import logging
 import platform
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -73,12 +74,20 @@ from mcparr.web import apps as apps_page
 from mcparr.web import auth, media_containers
 from mcparr.web import home as home_page
 from mcparr.web import instances as inst
+from mcparr.web import journal as journal_page
 from mcparr.web import logging_settings as logging_page
 from mcparr.web import lookup as lookup_page
 from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
+from mcparr.web import writes as writes_page
 from mcparr.web.states import StateBoard
+from mcparr.writes import settings as write_settings
+from mcparr.writes.changes import ChangeLog
+from mcparr.writes.classes import Tier
+from mcparr.writes.classes import allows as tier_allows
+from mcparr.writes.journal import Entry, Journal, Refused
+from mcparr.writes.spec import ActionSpec
 
 API_PREFIX: Final = "/api/v1"
 SESSION_COOKIE: Final = "mcparr_session"
@@ -174,6 +183,14 @@ class WebState:
     # Applies what a save wrote to config.yaml in this process, now and not at the next poll
     # (#408): the server's reloader. None where the process has none.
     apply: Callable[[float], Awaitable[bool]] | None = field(default=None, repr=False)
+    # The server's record of the settings of changes, and the actions it judges them by.
+    changes: ChangeLog | None = field(default=None, repr=False)
+    actions: Mapping[str, ActionSpec] = field(default_factory=dict)
+    # What the running server offers of them, read from the disk: the Changes page says this
+    # beside what config.yaml holds. None where the process has no MCP service.
+    running: Callable[[], writes_page.Running] | None = field(default=None, repr=False)
+    # The server's journal of changes, the same one the service writes.
+    journal: Journal | None = field(default=None, repr=False)
     # The bearer tokens in force in this process, read again by a route that changes them before
     # it answers (#464). None where this process has none (a test, a process with no server).
     tokens: TokenWatch | None = field(default=None, repr=False)
@@ -230,6 +247,14 @@ NOT_SAVES: Final = frozenset(
         ("POST", "/settings/tokens"),
         ("PUT", "/settings/tokens/{name}"),
         ("DELETE", "/settings/tokens/{name}"),
+        ("PUT", "/settings/tokens/{name}/tier"),
+        # This one waits itself, so that its answer says what the server offers then.
+        ("PUT", "/settings/writes"),
+        # These change the journal, which nothing has to load again.
+        ("POST", "/journal/verify"),
+        ("POST", "/journal/review"),
+        ("POST", "/journal/restored"),
+        ("POST", "/journal/remove-old"),
     }
 )
 
@@ -492,6 +517,7 @@ async def _status(request: Request, state: WebState) -> Response:
             "started_at": state.started_at,
             "health": [
                 {"key": m.key, "severity": m.severity.value, "message": m.message}
+                | ({} if m.until is None else {"until": m.until})
                 for m in state.health.messages()
             ],
         }
@@ -502,7 +528,12 @@ def _int_param(request: Request, name: str, *, low: int, high: int) -> int | Non
     value = request.query_params.get(name)
     if value is None:
         return None
-    if not (value.isascii() and value.isdigit()) or not low <= int(value) <= high:
+    # The length first: int() itself refuses a number of thousands of digits.
+    if (
+        not (value.isascii() and value.isdigit())
+        or len(value) > len(str(high))
+        or not low <= int(value) <= high
+    ):
         raise _Refused(400, f"{name} must be a whole number from {low} to {high}")
     return int(value)
 
@@ -671,6 +702,45 @@ def _revision(body: Mapping[str, Any], ws: inst.Workspace) -> None:
         raise inst.InstanceError(409, inst.CHANGED_SINCE_LOADED)
 
 
+def _record_writes(
+    state: WebState,
+    config: Config,
+    *,
+    current: Callable[[], bool] | None = None,
+    write: Callable[[], None] | None = None,
+) -> None:
+    """Record in the journal the settings of changes ``config`` gives: as the file's, where
+    ``current`` still says that the file holds what they were read from, or with ``write``, the
+    save made here, as this interface's. ``write`` runs with the record, so that
+    no reload records the change as a hand edit first. Where it cannot be recorded, the save is
+    made all the same and no action is offered."""
+    if state.changes is None:
+        if write is not None:
+            write()
+        return
+    settings = write_settings.resolve(config.writes, config.instances, state.actions)
+    if write is None:
+        state.changes.record(settings, current=current)
+        return
+    actor = None
+    try:
+        admin = state.db.admin()
+        actor = None if admin is None else admin.username
+    except (DatabaseError, sqlite3.Error) as error:
+        # The save, and what it undoes if it fails, must not be lost to the name of who saved.
+        _log.warning("who saved was not read: %s", type(error).__name__)
+    state.changes.record(settings, source="web", actor=actor, write=write)
+
+
+def _record_file_writes(state: WebState, ws: inst.Workspace) -> None:
+    """Record what ``ws`` read from the file as the file's. Not where the file has moved on, as
+    under a save of the change settings: the reading would be written down as a hand edit that
+    nobody made."""
+    _record_writes(
+        state, ws.config, current=lambda: inst.read_config_bytes(state.data_dir) == ws.raw
+    )
+
+
 def _apply(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     """Write a validated change so that a failure at any step leaves files a reload accepts:
     first every stored value either config needs, then config.yaml, then the bindings, and last
@@ -698,10 +768,15 @@ def _carrying_token(state: WebState, credentials: CredentialFile) -> CredentialF
 def _apply_locked(state: WebState, ws: inst.Workspace, change: inst.Change) -> str:
     # write_config refuses to replace a config.yaml edited since ws read it (#23).
     interim = change.interim.stored != ws.credentials.stored
+    written: list[bytes] = []
+
+    def write() -> None:
+        written.append(inst.write_config(state.data_dir, change.config, ws.raw))
+
     try:
         if interim:
             save_credential_file(state.data_dir, _carrying_token(state, change.interim))
-        raw = inst.write_config(state.data_dir, change.config, ws.raw)
+        _record_writes(state, change.config, write=write)
     except (OSError, CredentialError, inst.InstanceError) as error:
         if interim:
             _restore_credentials(state, ws)
@@ -725,7 +800,7 @@ def _apply_locked(state: WebState, ws: inst.Workspace, change: inst.Change) -> s
         raise inst.InstanceError(
             500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
         ) from None
-    return inst.revision_of(raw)
+    return inst.revision_of(written[0])
 
 
 def _bind(state: WebState, unbound: Iterable[tuple[str, str]]) -> None:
@@ -923,6 +998,9 @@ def _token_view(
         "last_used": last,
         "last_used_known": used is not None,
         "state": token.state(now),
+        "tier": token.tier.value,
+        # The file holds a level for it that is not taken.
+        "tier_fault": token.tier_fault,
         # From Activity: the latest recorded tool call of the token. None is not known, not none: a
         # token that connected and listed tools only, or was used before 0.6.2, has no call.
         "last_client": client,
@@ -930,6 +1008,24 @@ def _token_view(
         # The MCP library keeps the sessions, and MCParr has no count of them.
         "open_sessions": _NOT_KNOWN,
     }
+
+
+def _highest_tier(state: WebState) -> Tier:
+    """The least level that allows every action of this build: no token is raised above what
+    they need."""
+    return next(t for t in Tier if all(tier_allows(t, a.cls) for a in state.actions.values()))
+
+
+def _levels(state: WebState) -> list[dict[str, Any]]:
+    """Each level a token can be given here, with the actions it allows."""
+    highest = _highest_tier(state)
+    found = []
+    for tier in Tier:
+        allowed = [a.title for a in state.actions.values() if tier_allows(tier, a.cls)]
+        found.append({"tier": tier.value, "actions": allowed})
+        if tier is highest:
+            break
+    return found
 
 
 def _token_list(state: WebState, now: float | None = None) -> dict[str, Any]:
@@ -948,6 +1044,7 @@ def _token_list(state: WebState, now: float | None = None) -> dict[str, Any]:
     return {
         "revision": current.revision,
         "max": tokens_mod.MAX_TOKENS,
+        "levels": _levels(state),
         "tokens": [_token_view(t, used, calls, moment) for t in current.tokens],
     }
 
@@ -986,10 +1083,12 @@ def _in_force(state: WebState, listed: dict[str, Any]) -> dict[str, Any]:
     return {**listed, "applied": True} if state.tokens is not None else listed
 
 
-def _token_write(state: WebState, action: Callable[[], str | None]) -> str | None:
+def _token_write(
+    state: WebState, action: Callable[[], str | None], *, refresh: bool = True
+) -> str | None:
     try:
         result = action()
-        if state.tokens is not None:
+        if refresh and state.tokens is not None:
             # In force in this process before the answer is given.
             state.tokens.refresh()
         return result
@@ -1078,21 +1177,125 @@ async def _rename_token(request: Request, state: WebState) -> Response:
             abandon_on_cancel=True,
         )
     _log.info("a bearer token was renamed")
+    if renamed and renamed[0].had is not Tier.READ and old != new:
+        lost = tokens_mod.Lost(renamed[0].token_id, renamed[0].had)
+        await _record_lower(request, state, old, lost, f"renamed to {new}")
     return JSONResponse(_in_force(state, listed))
 
 
 async def _revoke_token(request: Request, state: WebState) -> Response:
     body = await _json_object(request, frozenset({"revision"}))
     name = request.path_params["name"]
+    revoked: list[tokens_mod.Lost] = []
     try:
         _token_write(
             state,
-            lambda: tokens_mod.revoke_token(state.data_dir, name, expected=_revision_of(body)),
+            lambda: revoked.append(
+                tokens_mod.revoke_token(state.data_dir, name, expected=_revision_of(body))
+            ),
         )
         listed = _token_list(state)
     except inst.InstanceError as error:
         return _token_error(error)
     _log.info("a bearer token was revoked")
+    if revoked and revoked[0].tier is not Tier.READ:
+        await _record_lower(request, state, name, revoked[0], "revoked")
+    return JSONResponse(_in_force(state, listed))
+
+
+def _record_tier(
+    state: WebState, token_id: str, name: str, tier: Tier, words: str, address: str
+) -> bool:
+    """A change of a token's level, in the journal. False where it could not be recorded."""
+    if state.journal is None:
+        return False
+    try:
+        admin = state.db.admin()
+    except DatabaseError:
+        _log.error("a change of a token's level was not recorded in the journal")
+        return False
+    entry = Entry(
+        token_id=token_id,
+        tier=tier.value,
+        client=admin.username if admin else None,
+        address=address,
+        # The name last: a name such as "password" followed by a colon would be masked with what
+        # follows it.
+        plan=f"{words} (token {name})",
+        detail="source: web",
+    )
+    try:
+        state.journal.record("config", entry)
+    except (Refused, DatabaseError, OSError):
+        _log.error("a change of a token's level was not recorded in the journal")
+        return False
+    return True
+
+
+async def _record_lower(
+    request: Request, state: WebState, name: str, lost: tokens_mod.Lost, what: str
+) -> None:
+    """A token that lost its level. It is done whether or not it can be recorded."""
+    words = f"{what}, level {lost.tier.value} -> read"
+    address = _client(request, state.trusted_proxies())
+    await anyio.to_thread.run_sync(
+        _record_tier, state, lost.token_id, name, Tier.READ, words, address
+    )
+
+
+async def _set_tier(request: Request, state: WebState) -> Response:
+    """Give a token a level. A raise is recorded before it is made, and not made where it cannot
+    be recorded; a level is lowered whatever the journal says."""
+    body = await _json_object(request, frozenset({"tier", "revision"}))
+    name = request.path_params["name"]
+    tier = next((t for t in Tier if t.value == body["tier"]), None)
+    if tier is None:
+        raise _Refused(400, "that is not a level")
+    address = _client(request, state.trusted_proxies())
+
+    def change() -> None:
+        revision = _revision_of(body)
+        current = tokens_mod.current_tokens(state.data_dir)
+        token = next((t for t in current.tokens if t.name == name), None)
+        if token is None or current.revision != revision:
+            raise tokens_mod.StaleTokens("the tokens changed")
+        # A level that could not be read is written again even where the choice is the same.
+        if tier is token.tier and not token.tier_fault:
+            return
+        # A level is higher than another if it allows what the other does not.
+        raising = list(Tier).index(tier) > list(Tier).index(token.tier)
+        had = "not readable" if token.tier_fault else token.tier.value
+        words = f"level {had} -> {tier.value}"
+        if raising:
+            if name == tokens_mod.DEFAULT_NAME:
+                raise tokens_mod.TokenInvalid(
+                    "default is the token from before tokens had names, and it stays read-only: "
+                    "make a new token and give that one the level"
+                )
+            if list(Tier).index(tier) > list(Tier).index(_highest_tier(state)):
+                raise tokens_mod.TokenInvalid("no change in this version needs that level")
+            if not _record_tier(state, token.id, name, tier, words, address):
+                raise tokens_mod.TokenConflict(
+                    "the level was not raised: the journal cannot record it, see Journal"
+                )
+        try:
+            tokens_mod.set_token_tier(state.data_dir, name, tier, expected=revision)
+        except (tokens_mod.TokenError, OSError, CredentialError):
+            if raising:
+                _record_tier(state, token.id, name, token.tier, f"{words} was not made", address)
+            raise
+        if not raising:
+            _record_tier(state, token.id, name, tier, words, address)
+
+    try:
+        await anyio.to_thread.run_sync(
+            functools.partial(_token_write, state, change, refresh=False)
+        )
+        if state.tokens is not None:
+            state.tokens.refresh()
+        listed = await anyio.to_thread.run_sync(_token_list, state)
+    except inst.InstanceError as error:
+        return _token_error(error)
     return JSONResponse(_in_force(state, listed))
 
 
@@ -1264,6 +1467,185 @@ async def _masking_changes(request: Request, state: WebState) -> Response:
     )
 
 
+# --- changes: their settings and the journal -----------------------------------------------------
+
+
+def _tokens_allowed(state: WebState) -> int | None:
+    """How many tokens in use have a level above read; None where that cannot be told."""
+    try:
+        tokens = tokens_mod.current_tokens(state.data_dir).tokens
+    except CredentialError:
+        return None
+    now = time.time()
+    return sum(1 for t in tokens if t.tier is not Tier.READ and not t.expired(now))
+
+
+def _writes_answer(state: WebState, ws: inst.Workspace) -> dict[str, Any]:
+    if state.changes is None:
+        raise inst.InstanceError(503, "this process records no change settings")
+    return writes_page.page_view(
+        ws,
+        state.actions,
+        state.changes,
+        journal=state.journal,
+        running=None if state.running is None else state.running(),
+        tokens_allowed=_tokens_allowed(state),
+    )
+
+
+async def _writes(request: Request, state: WebState) -> Response:
+    def read() -> dict[str, Any]:
+        try:
+            ws = _workspace(state)
+        except inst.InstanceError as error:
+            if state.changes is None:
+                raise
+            # A file that cannot be used does not stop what the server offers from being said.
+            running = None if state.running is None else state.running()
+            now = writes_page.running_view(
+                None, state.actions, state.changes, state.journal, running
+            )
+            said = {"revision": None, "error": error.message}
+            return {**said, "has_actions": bool(state.actions), **now}
+        return _writes_answer(state, ws)
+
+    try:
+        return JSONResponse(await anyio.to_thread.run_sync(read))
+    except inst.InstanceError as error:
+        return _instance_error(error)
+
+
+async def _save_writes(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"revision", "changes"}))
+    address = _client(request, state.trusted_proxies())
+
+    def save() -> None:
+        ws = _workspace(state)
+        _revision(body, ws)
+        if state.changes is None:
+            raise inst.InstanceError(503, "this process records no change settings")
+        data = writes_page.plan_patch(ws, body["changes"], state.actions)
+        config = writes_page.plan_writes(ws, data, state.actions)
+        admin = state.db.admin()
+        writes_page.save_writes(
+            ws,
+            config,
+            state.actions,
+            state.changes,
+            actor=admin.username if admin else None,
+            address=address,
+        )
+
+    try:
+        await anyio.to_thread.run_sync(save)
+        # The server takes the file before the answer says what it offers (NOT_SAVES).
+        applied = await _applied(state)
+        answer = await anyio.to_thread.run_sync(lambda: _writes_answer(state, _workspace(state)))
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse(answer if applied is None else {**answer, "applied": applied})
+
+
+def _journal_of(state: WebState) -> Journal:
+    if state.journal is None:
+        raise inst.InstanceError(503, "this process has no journal")
+    return state.journal
+
+
+async def _journal(request: Request, state: WebState) -> Response:
+    event = request.query_params.get("event")
+    if event is not None and event not in journal_page.EVENTS:
+        raise _Refused(400, "event is not one the journal records")
+    attention = request.query_params.get("attention")
+    if attention not in (None, "1"):
+        raise _Refused(400, "attention must be 1")
+    before = _int_param(request, "before", low=1, high=2**63 - 1)
+    limit = _int_param(request, "limit", low=1, high=journal_page.MAX_PAGE)
+
+    def read() -> dict[str, Any]:
+        journal = _journal_of(state)
+        page = journal_page.entries(
+            state.db,
+            event=event,
+            attention=attention is not None,
+            before=before,
+            limit=limit or journal_page.PAGE,
+            token_names=_token_labels(state),
+            titles={name: action.title for name, action in state.actions.items()},
+        )
+        return {
+            **page,
+            "labels": _labels(state),
+            "state": journal_page.state(journal),
+            "prune_held": journal_page.prune_held(state.health),
+        }
+
+    try:
+        return JSONResponse(await anyio.to_thread.run_sync(read))
+    except inst.InstanceError as error:
+        return _instance_error(error)
+
+
+async def _journal_verify(request: Request, state: WebState) -> Response:
+    await _json_object(request, frozenset())
+
+    def check() -> dict[str, Any]:
+        return journal_page.run_check(_journal_of(state))
+
+    try:
+        return JSONResponse(await anyio.to_thread.run_sync(check))
+    except inst.InstanceError as error:
+        return _instance_error(error)
+
+
+async def _journal_review(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"attempt"}))
+    attempt = body["attempt"]
+    if not isinstance(attempt, str) or len(attempt) > MAX_FILTER_LENGTH:
+        raise _Refused(400, "attempt must be text")
+
+    def review() -> None:
+        journal_page.review(_journal_of(state), attempt)
+
+    try:
+        await anyio.to_thread.run_sync(review)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse({})
+
+
+async def _journal_restored(request: Request, state: WebState) -> Response:
+    body = await _json_object(request, frozenset({"revision"}))
+    revision = _revision_of(body)
+
+    def acknowledge() -> None:
+        admin = state.db.admin()
+        by = admin.username if admin else ""
+        journal_page.acknowledge_restore(_journal_of(state), revision, by)
+
+    try:
+        await anyio.to_thread.run_sync(acknowledge)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    _log.info("a restored backup was acknowledged in the interface")
+    return JSONResponse({})
+
+
+async def _journal_remove_old(request: Request, state: WebState) -> Response:
+    await _json_object(request, frozenset())
+
+    def remove() -> int:
+        config = _workspace(state).config
+        days = write_settings.resolve(config.writes).journal_retention_days
+        return journal_page.remove_old(_journal_of(state), state.health, days)
+
+    try:
+        removed = await anyio.to_thread.run_sync(remove)
+    except inst.InstanceError as error:
+        return _instance_error(error)
+    return JSONResponse({"removed": removed})
+
+
 # --- Tools and Masking, one page (#461) ----------------------------------------------------------
 
 
@@ -1391,6 +1773,8 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         draft = inst.read_draft(ws, body["instance"], previous, saving=True)
         change = inst.plan_save(ws, draft, previous)
         inst.check_references(ws, change)
+        # What the file holds now is recorded as the file's, then the save as this page's.
+        _record_file_writes(state, ws)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:
         return _instance_error(error)
@@ -1436,6 +1820,7 @@ async def _delete_instance(request: Request, state: WebState) -> Response:
         ws = _workspace(state)
         _revision(body, ws)
         change = inst.plan_delete(ws, name)
+        _record_file_writes(state, ws)
         revision = _apply(state, ws, change)
     except inst.InstanceError as error:
         return _instance_error(error)
@@ -1671,6 +2056,14 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/settings/tokens", _make_token, ["POST"]),
             route("/settings/tokens/{name}", _rename_token, ["PUT"]),
             route("/settings/tokens/{name}", _revoke_token, ["DELETE"]),
+            route("/settings/tokens/{name}/tier", _set_tier, ["PUT"]),
+            route("/settings/writes", _writes, ["GET"]),
+            route("/settings/writes", _save_writes, ["PUT"]),
+            route("/journal", _journal, ["GET"]),
+            route("/journal/verify", _journal_verify, ["POST"]),
+            route("/journal/review", _journal_review, ["POST"]),
+            route("/journal/restored", _journal_restored, ["POST"]),
+            route("/journal/remove-old", _journal_remove_old, ["POST"]),
             route("/settings/login", _change_login, ["PUT"]),
             route("/settings/logging", _logging, ["GET"]),
             route("/settings/logging", _save_logging, ["PUT"]),

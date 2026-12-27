@@ -1159,17 +1159,23 @@ def test_the_closing_brackets_and_quotes_of_a_cut_link_stay(link: str, left: str
 
 @pytest.mark.timing
 def test_the_time_to_cut_links_grows_with_the_text_not_with_its_square() -> None:
-    def cost(lines: int, unit: str) -> float:
-        texts = [unit * 1000 for _ in range(lines)]
-        start = time.perf_counter()
+    def cost(texts: list[str]) -> float:
+        start = time.process_time()
         for text in texts:
             nz._scrub(text)
-        return time.perf_counter() - start
+        return time.process_time() - start
 
     for unit in (",", ":", "a@", "@", "a:", "-", ".", "/", "a/", "?", "%2F"):
-        small, large = cost(100, unit), cost(400, unit)
-        assert large < max(small * 8, 0.5), (unit, small, large)
-    assert cost(1000, ",") < 2.0
+        # Sixteen texts hold as many characters as one sixteen times as long, and are measured
+        # beside it, so a busy or slow machine changes both alike.
+        short, long = [unit * 2000] * 16, [unit * 32_000]
+        rounds = [(cost(short), cost(long)) for _ in range(5)]
+        small, large = (min(times) for times in zip(*rounds, strict=True))
+        # About 1 where the work grows with the text, 16 where it grows with its square. The
+        # millisecond keeps a clock's grain from deciding where both are next to nothing.
+        assert large < 4 * small + 0.001, (unit, small, large)
+    # And the work itself stays small: a thousand lines of a thousand commas, some 0.07 s here.
+    assert cost(["," * 1000] * 1000) < 2.0
 
 
 async def test_a_header_on_a_cut_line_is_hidden_to_the_end() -> None:

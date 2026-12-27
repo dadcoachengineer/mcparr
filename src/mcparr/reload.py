@@ -45,6 +45,16 @@ _RETRY: Final[Fingerprint] = (-1, -1, "retry")
 _log = logging.getLogger("mcparr.reload")
 
 
+async def tell_in_time(notify: Callable[[], Awaitable[None]]) -> None:
+    """Tell MCP clients with ``notify``. A client that does not answer is given up on after
+    :data:`NOTIFY_SECONDS`, so that the caller's loop goes on."""
+    try:
+        with anyio.fail_after(NOTIFY_SECONDS):
+            await notify()
+    except Exception:  # noqa: BLE001 - a lost notification must not end the caller's loop
+        _log.exception("clients not told about the new tool list")
+
+
 def fingerprint(path: Path) -> Fingerprint:
     """Size, modification time and content hash of ``path``; None if it cannot be read.
 
@@ -321,11 +331,7 @@ class Reloader:
         if not self._to_tell or self._notify is None:
             return
         self._to_tell = False
-        try:
-            with anyio.fail_after(NOTIFY_SECONDS):
-                await self._notify()
-        except Exception:  # noqa: BLE001 - a lost notification must not end reloading
-            _log.exception("clients not told about the new tool list")
+        await tell_in_time(self._notify)
 
     async def run(self, interval: float = DEFAULT_INTERVAL_SECONDS) -> None:
         """Check forever, every ``interval`` seconds, as :meth:`reload` does, and tell MCP clients

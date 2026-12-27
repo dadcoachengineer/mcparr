@@ -216,6 +216,14 @@ def test_every_app_has_an_icon_the_interface_can_draw() -> None:
     assert all(label.icon == label.icon.lower() for label in KIND_LABELS.values())
 
 
+def test_the_recommended_instructions_are_true_for_a_token_that_may_change_something() -> None:
+    """The page cannot tell which token the text is for, so it holds for each."""
+    from mcparr.web.assistant import RECOMMENDED_INSTRUCTIONS
+
+    assert "read-only" not in RECOMMENDED_INSTRUCTIONS
+    assert "use one only when I ask for that change" in RECOMMENDED_INSTRUCTIONS
+
+
 def test_the_recommended_instructions_name_only_tools_that_exist() -> None:
     from mcparr.web.assistant import RECOMMENDED_INSTRUCTIONS
     from mcparr.web.tools import all_specs

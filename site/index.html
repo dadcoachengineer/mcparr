@@ -156,7 +156,7 @@
             Stop clicking from Sonarr to qBittorrent to Plex to find out why a download stalled. Ask
             once. Your assistant checks each app and tells you where it stopped.
           </p>
-          <p class="intro-sub">Read-only, for now. Safe for private trackers.</p>
+          <p class="intro-sub">Read-only by default. Reading never makes an app search or contact a tracker.</p>
           <p class="actions">
             <a class="button primary" href="#quickstart">Get started</a>
             <a class="button" href="https://github.com/dadcoachengineer/mcparr">View on GitHub</a>
@@ -239,15 +239,17 @@
 
       <section class="band band-grey" id="new" aria-labelledby="new-title">
         <div class="wrap">
-          <h2 id="new-title">New in 0.6.2</h2>
+          <h2 id="new-title">New in 0.7.0</h2>
           <ul class="new-list">
-            <li>What happened last night? One answer across your stack, trouble first.</li>
-            <li>What has changed? New versions, new warnings, less free space.</li>
-            <li>What has nobody watched? For Jellyfin and Emby, over all users.</li>
-            <li>Lists of your whole library: what is in 4K, what takes the most space.</li>
-            <li>A token for each assistant, so you can cut off one without the others.</li>
-            <li>qBittorrent's own log, and forms that mark every wrong field.</li>
+            <li>MCParr can now turn monitoring of a Sonarr series on or off.</li>
+            <li>It&rsquo;s off until you switch it on.</li>
+            <li>It asks you in the conversation before each change, unless you let the assistant confirm.</li>
+            <li>Sonarr may download episodes of a series you monitor.</li>
+            <li>Everything else only reads.</li>
           </ul>
+          <p class="note">
+            <a href="https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md">How to switch it on</a>.
+          </p>
         </div>
       </section>
 
@@ -257,7 +259,8 @@
           <p class="section-lede">
             Each app gets its own read-only tools. Three more work across all of them:
             <code>stack_health</code> checks everything at once, <code>stack_timeline</code> says what
-            has happened, and <code>stack_find</code> looks up a title everywhere. Running a second Radarr for 4K? Add it too. Open a group for its tools.
+            has happened, and <code>stack_find</code> looks up a title everywhere. Sonarr also has one
+            tool that makes a change, off until you switch it on. Running a second Radarr for 4K? Add it too. Open a group for its tools.
           </p>
           <div class="groups">
             <section class="group" aria-labelledby="g-library">
@@ -406,11 +409,13 @@
 
       <section class="band band-grey" id="safety" aria-labelledby="safety-title">
         <div class="wrap">
-          <h2 id="safety-title">Read-only, for now</h2>
+          <h2 id="safety-title">Read-only by default</h2>
           <p class="section-lede">
-            Today MCParr only reads what your apps have already stored. It never makes an app search
+            MCParr reads what your apps have already stored. No tool that reads makes an app search
             an indexer, contact a tracker, rescan a library or touch a download. If you're on a
-            private tracker, that matters. Seven rules enforce it, and each one has a test.
+            private tracker, that matters. The one change is off until you switch it on. Sonarr may
+            download episodes of a series you monitor. Seven rules set the limits, and each one has
+            a test.
           </p>
           <ol class="rules">
             <li>
@@ -418,8 +423,8 @@
               <p>Every request MCParr can send is listed in code, by method and exact path, and a test fails on any other. None makes an app search, grab, refresh, rescan or reannounce. One documented exception: Tautulli may refresh its user list from plex.tv while it answers for current activity.</p>
             </li>
             <li>
-              <h3><span class="rule-id">R2</span> Never changes anything</h3>
-              <p>There's no write tool. Nothing touches a torrent, queue, library, request, setting or container, and MCParr runs no commands.</p>
+              <h3><span class="rule-id">R2</span> No changes unless you allow them</h3>
+              <p>MCParr can make one change: turn monitoring of a Sonarr series on or off. It never changes a torrent, queue, file, request or container, and it runs no commands.</p>
             </li>
             <li>
               <h3><span class="rule-id">R3</span> No raw URLs or queries</h3>
@@ -435,7 +440,7 @@
             </li>
             <li>
               <h3><span class="rule-id">R6</span> Bad config stops startup</h3>
-              <p>An unknown setting or tool name, or an unreadable credential file, stops MCParr with a clear message. It never guesses.</p>
+              <p>An unknown setting or tool name, or an unreadable credential file, stops MCParr with a clear message. A wrong value in the settings for changes doesn't stop it, and switches no change on.</p>
             </li>
             <li>
               <h3><span class="rule-id">R7</span> Your assistant can't change MCParr</h3>
@@ -453,13 +458,12 @@
         <div class="wrap">
           <h2 id="action-title">Next: fixes you approve <span class="badge">Planned</span></h2>
           <p class="section-lede">
-            When your assistant finds the problem, it will propose one specific fix: rescan one item,
-            requeue one file, or restart a container from a list you allow. You confirm it, and it's
-            logged.
+            Later, MCParr may get more changes like this one, such as requeuing a file or restarting
+            a container. None of them will make an app search a tracker.
           </p>
           <p class="section-lede">
-            No general write access, no arbitrary API calls, and no indexer searches. Each action
-            will be pinned in code like today's requests. No date yet.
+            No general write access and no raw API calls. Each change will be pinned in code, like
+            today's requests. No date yet.
           </p>
         </div>
       </section>
@@ -478,7 +482,7 @@
               <p>Then this <code>compose.yaml</code>, and <code>docker compose up -d</code>:</p>
 <pre><code>services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.6
+    image: ghcr.io/dadcoachengineer/mcparr:0.7
     container_name: mcparr
     restart: unless-stopped
     ports:

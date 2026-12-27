@@ -3,10 +3,12 @@
 import io
 import logging
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
+from mcparr import applog
 from mcparr.applog import configure_logging
 from mcparr.db import Database
 from mcparr.health import Health, Severity
@@ -181,3 +183,36 @@ def test_a_logger_named_for_a_credential_keeps_its_first_word(db: Database) -> N
     logger = configure_logging(db, process="server", level="info", stdio=False, stream=stream)
     logger.getChild("web.auth").warning("the setup token file is gone")
     assert "mcparr.web.auth: the setup token file is gone" in stream.getvalue()
+
+
+def test_the_handlers_lock_is_free_after_a_record_and_one_logged_while_it_was_written() -> None:
+    log = logging.getLogger("mcparr.test.handler_lock")
+    log.propagate = False
+    written: list[str] = []
+
+    class Stream:
+        def write(self, text: str) -> None:
+            written.append(text)
+            if len(written) == 1:
+                log.warning("while the first is written")
+
+    handler = applog._RedactingStreamHandler(Stream())  # type: ignore[arg-type]
+    log.addHandler(handler)
+    try:
+        log.warning("first")
+    finally:
+        log.removeHandler(handler)
+    assert len(written) == 2
+    lock = handler.lock
+    assert lock is not None
+    free: list[bool] = []
+
+    def take() -> None:
+        free.append(lock.acquire(timeout=1))
+        if free[0]:
+            lock.release()
+
+    other = threading.Thread(target=take)
+    other.start()
+    other.join(10)
+    assert free == [True]

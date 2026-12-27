@@ -31,7 +31,8 @@ this change. Your job is to break it.
    - R1, stored state only: every request the code can send is on its service's list, pinned by method
      and exact path template (and by Tautulli's `cmd` or Tdarr's `collection` and `mode`); no prefix
      match; no redirects; a timeout on every request; a rejected login is never retried.
-   - R2, no writes: the tool registry holds no write tool; nothing starts a process or runs `exec`; no
+   - R2, no changes unless allowed: the only tools that change an app are the actions in
+     `src/mcparr/writes/shipped.py`, off by default; nothing starts a process or runs `exec`; no
      WAL-mode SQLite file is read as a mount.
    - R3, no passthrough: no tool argument is a URL, path, query string or SQL; every argument sent to an
      app is one path segment, one query value or one JSON scalar set by a serializer.

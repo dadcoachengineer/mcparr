@@ -92,10 +92,12 @@ def serve(
 async def health(
     service: McpService, *, http: bool, arguments: dict[str, Any] | None = None
 ) -> types.CallToolResult:
-    return await service._call_tool(
+    result = await service._call_tool(
         ms.context(http=http),
         types.CallToolRequestParams(name="stack_health", arguments=arguments or {}),
     )
+    assert isinstance(result, types.CallToolResult)
+    return result
 
 
 def structured(result: types.CallToolResult) -> dict[str, Any]:

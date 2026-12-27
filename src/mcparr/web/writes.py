@@ -1,0 +1,600 @@
+"""The settings of changes, for the web interface: what is in force, and a save.
+
+The page is given what it shows and sends back only what was changed on it (:func:`page_view`,
+:func:`plan_patch`), so what the section holds beside that, a key this version does not know
+included, is written back as it was. A save goes through the same checked, atomic writer as the
+other pages, with their revision check. What is written is read by
+the one resolver (:mod:`mcparr.writes.settings`), so a value that cannot be read switches nothing
+on here either, and the view names it. The record in the journal is made with the write.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import time
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
+
+import yaml
+
+from mcparr import yamlstrict
+from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config
+from mcparr.web.instances import (
+    InstanceError,
+    Workspace,
+    config_document,
+    dump_config,
+    ensure_unchanged,
+    instance_labels,
+    kind_schemas,
+    read_config_bytes,
+    write_config,
+)
+from mcparr.web.masking import title_of as app_title
+from mcparr.writes.changes import ChangeLog
+from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.journal import (
+    MAX_RETENTION_DAYS,
+    MIN_RETENTION_DAYS,
+    RETENTION_DAYS,
+    Journal,
+)
+from mcparr.writes.limits import (
+    BOUNDS,
+    DEFAULT_CAPS,
+    MAX_PER_DAY,
+    MAX_PER_HOUR,
+    LimitSettings,
+)
+from mcparr.writes.settings import (
+    MAX_PREVIEW_MINUTES,
+    MIN_PREVIEW_MINUTES,
+    PREVIEW_MINUTES,
+    TARGET_KEY,
+    WriteSettings,
+    resolve,
+    weakened,
+)
+from mcparr.writes.spec import ActionSpec
+
+if TYPE_CHECKING:
+    from mcparr.service import McpService
+
+_log = logging.getLogger("mcparr.web")
+
+# One plain sentence for the owner on what an action can do. An action without one here shows the
+# first sentence of its description.
+OWNER_SENTENCES: Final[Mapping[str, str]] = {
+    "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
+    "then download episodes of a series that is monitored.",
+}
+
+
+class Limit(NamedTuple):
+    """A number the page offers: the default and bounds of the code that counts it."""
+
+    default: int
+    low: int
+    high: int
+    may_be_off: bool
+
+
+RETENTION_KEY: Final = "journal_retention_days"
+
+
+def _simple(key: str) -> Limit:
+    low, high, may_be_off = BOUNDS[key]
+    default: int = getattr(LimitSettings(), key)
+    return Limit(default, low, high, may_be_off)
+
+
+# The numbers the page offers that are not a class's caps, with the defaults and bounds of the
+# code that counts them.
+SIMPLE_LIMITS: Final[Mapping[str, Limit]] = {
+    "preview_per_hour": _simple("preview_per_hour"),
+    "cooldown_minutes": _simple("cooldown_minutes"),
+    "pause_minutes": _simple("pause_minutes"),
+    "preview_minutes": Limit(PREVIEW_MINUTES, MIN_PREVIEW_MINUTES, MAX_PREVIEW_MINUTES, False),
+    RETENTION_KEY: Limit(RETENTION_DAYS, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, False),
+}
+_CANNOT_EDIT: Final = (
+    "the limits in config.yaml cannot be read, so they are not changed here: correct that file"
+)
+_CANNOT_REPLACE: Final = (
+    "config.yaml holds something in the writes section that cannot be read where this change "
+    "would be written, so nothing is changed here: correct that file"
+)
+
+
+def _settings(config: Config, actions: Mapping[str, ActionSpec]) -> WriteSettings:
+    return resolve(config.writes, config.instances, actions)
+
+
+def _plain(section: object) -> object:
+    """The section as JSON can hold it, or None where it cannot (a hand edit's bytes, say)."""
+    try:
+        return json.loads(json.dumps(section, allow_nan=False))
+    except (TypeError, ValueError):
+        return None
+
+
+def writes_view(
+    ws: Workspace, actions: Mapping[str, ActionSpec], changes: ChangeLog
+) -> dict[str, Any]:
+    """What the page shows: the section as written, what is in force and what cannot be used."""
+    settings = _settings(ws.config, actions)
+    return {
+        "revision": ws.revision,
+        "section": _plain(ws.config.writes),
+        "in_force": {
+            key: value for key, value in settings.policy().items() if not key.startswith(TARGET_KEY)
+        },
+        "problems": list(settings.problems),
+        # False: no action is offered until the journal holds these settings.
+        "recorded": changes.holds(settings),
+        "actions": [
+            {
+                "name": action.name,
+                "title": action.title,
+                "service": action.service,
+                "class": action.cls.value,
+                "effects": sorted(effect.value for effect in action.effects),
+                "confirmer": settings.confirmer(action).value,
+                "instances": settings.instances_on(action, ws.config.instances),
+            }
+            for action in actions.values()
+        ],
+        "instances": [
+            {"name": i.name, "kind": i.kind, "enabled": i.enabled} for i in ws.config.instances
+        ],
+    }
+
+
+def plan_writes(ws: Workspace, data: object, actions: Mapping[str, ActionSpec]) -> Config:
+    """The config with ``data`` as its ``writes`` section, checked; an empty one removes it."""
+    if not isinstance(data, dict):
+        raise InstanceError(400, "writes is an object")
+    document = config_document(ws.config)
+    document.pop("writes", None)
+    if data:
+        document["writes"] = data
+    # One already in the file does not hold up a save, which may be the one that switches off.
+    if added := sorted(weakened(data, actions) - weakened(ws.config.writes, actions)):
+        raise InstanceError(
+            400,
+            f"config.yaml: writes.confirmers.{added[0]}: a destructive action is confirmed by a "
+            "person",
+        )
+    try:
+        config = parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
+    except ConfigError as error:
+        raise InstanceError(400, str(error)) from None
+    # Refused here, not at the next start: a file that would be too large or too deep to read.
+    try:
+        written = dump_config(config)
+        yamlstrict.load(written.decode("utf-8"))
+    except (yamlstrict.StrictYamlError, yaml.YAMLError, ValueError, RecursionError):
+        raise InstanceError(400, "writes cannot be written to config.yaml") from None
+    if len(written) > MAX_CONFIG_BYTES:
+        raise InstanceError(400, "config.yaml would be too large")
+    return config
+
+
+def save_writes(
+    ws: Workspace,
+    config: Config,
+    actions: Mapping[str, ActionSpec],
+    changes: ChangeLog,
+    *,
+    actor: str | None,
+    address: str | None = None,
+) -> bool:
+    """Write ``config``, which :func:`plan_writes` gave, and record the change. False where it
+    is saved but not yet recorded: then no action is offered until it is."""
+    ensure_unchanged(ws.data_dir, ws.raw)
+    # What the file held before, a hand edit no reload has seen yet included, is recorded as
+    # the file's, so that the record of this save names only what was changed here.
+    # Not where the file has moved on meanwhile, as under another save: what was read here is then
+    # no longer anybody's, and writing it down would record a change that never happened.
+    changes.record(
+        _settings(ws.config, actions),
+        current=lambda: read_config_bytes(ws.data_dir) == ws.raw,
+    )
+
+    def write() -> None:
+        write_config(ws.data_dir, config, ws.raw)
+
+    try:
+        return changes.record(
+            _settings(config, actions), source="web", actor=actor, address=address, write=write
+        )
+    except OSError as error:
+        _log.error("the change settings could not be written: %s", type(error).__name__)
+        raise InstanceError(
+            500, f"the change could not be written: {type(error).__name__}; see MCParr's log"
+        ) from None
+
+
+# --- what the page shows and sends back ---------------------------------------------------------
+
+
+def _mapping(value: object) -> Mapping[Any, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _sentence(action: ActionSpec) -> str:
+    if (own := OWNER_SENTENCES.get(action.name)) is not None:
+        return own
+    first, stop, _ = action.description.partition(". ")
+    return f"{first}." if stop else first
+
+
+def limits_offered(actions: Mapping[str, ActionSpec]) -> dict[str, Limit]:
+    """The numbers this build's actions are held to, and no other."""
+    found: dict[str, Limit] = {}
+    if not actions:
+        return found
+    for cls in ActionClass:
+        if any(action.cls is cls for action in actions.values()):
+            caps = DEFAULT_CAPS[cls]
+            hourly, daily = caps.per_hour or 0, caps.per_day or 0
+            found[f"{cls.value}.per_hour"] = Limit(hourly, 0, MAX_PER_HOUR, True)
+            found[f"{cls.value}.per_day"] = Limit(daily, 0, MAX_PER_DAY, True)
+    return {**found, **SIMPLE_LIMITS}
+
+
+class Running(NamedTuple):
+    """What the running server holds, beside what ``config.yaml`` says."""
+
+    # The configuration it serves from: the last it took.
+    config: Config
+    # For each action, the instances it is offered for to a token whose level allows it.
+    offered: Mapping[str, Sequence[str]]
+    # Whether it holds the right to make changes, which one server of a data directory has.
+    lease: bool
+    # The Unix time the pause after a restored backup ends, or None where there is none.
+    paused_until: float | None = None
+
+
+def running_state(service: McpService) -> Running:
+    """What ``service`` offers now. Reads the disk: call it from a worker thread."""
+    config = service.runtime.config
+    lease = service.harness is not None and service.harness.lease.held
+    offered = {
+        action.name: names
+        for action in service.actions.actions.values()
+        if (names := service.offered_instances(action))
+    }
+    left = None
+    if service.harness is not None:
+        left = service.harness.restore_left()
+    return Running(config, offered, lease, None if left is None else time.time() + left)
+
+
+def _form(value: object) -> str:
+    """``value`` as text that two readings share only where they say the same, whatever types its
+    keys have."""
+    if isinstance(value, Mapping):
+        entries = sorted(f"{_form(key)}:{_form(one)}" for key, one in value.items())
+        return "{" + ",".join(entries) + "}"
+    if isinstance(value, list | tuple):
+        return "[" + ",".join(map(_form, value)) + "]"
+    return f"{type(value).__name__} {value!r}"
+
+
+def _unchanged(file: object, running: object) -> bool:
+    """Whether two readings of a section say the same: a 1 for a true does not."""
+    try:
+        return _form(file) == _form(running)
+    except RecursionError:
+        return False
+
+
+def running_view(
+    ws: Workspace | None,
+    actions: Mapping[str, ActionSpec],
+    changes: ChangeLog,
+    journal: Journal | None,
+    running: Running | None,
+) -> dict[str, Any]:
+    """What the server does now, told apart from what the file says: what it offers, whether
+    ``ws``, the file as read, is what it runs, and what keeps changes off."""
+    if running is None:
+        return {
+            "offered": None,
+            "file_in_force": False,
+            "journal_locked": False,
+            "record_waiting": changes.pending,
+            "no_lease": False,
+            "paused_until": None,
+        }
+    labels = instance_labels(running.config)
+    wanted = _settings(running.config, actions).wants_changes
+    return {
+        "offered": [
+            {
+                "title": actions[name].title,
+                "instances": [labels.get(one, one) for one in names],
+            }
+            for name, names in running.offered.items()
+        ],
+        "file_in_force": ws is not None
+        and _unchanged(ws.config.writes, running.config.writes)
+        and ws.config.instances == running.config.instances,
+        # Looked at only where there is a journal: a fresh install gets no file by being asked.
+        "journal_locked": journal is not None and journal.exists() and journal.locked() is not None,
+        "record_waiting": changes.pending,
+        "no_lease": wanted and not running.lease,
+        "paused_until": running.paused_until,
+    }
+
+
+def _in_force(settings: WriteSettings, limits: LimitSettings, key: str) -> int | None:
+    """The number the code that counts it takes from the file: the strictest where the file's
+    cannot be read. None is no limit."""
+    if key == RETENTION_KEY:
+        return settings.journal_retention_days
+    if key == "preview_minutes":
+        return settings.preview_minutes
+    found: object
+    if "." in key:
+        cls, name = key.split(".")
+        found = getattr(limits.caps[ActionClass(cls)], name)
+    else:
+        found = getattr(limits, key)
+    return found if isinstance(found, int) else None
+
+
+def _limit_view(
+    section: Mapping[Any, Any], settings: WriteSettings, key: str, limit: Limit
+) -> dict[str, Any]:
+    """What the file holds for one number: ``default``, ``set``, ``off`` or ``unreadable``, and
+    what is taken from it."""
+    limits = section.get("limits")
+    holder: object = section if key == RETENTION_KEY else ({} if limits is None else limits)
+    name = key
+    if "." in key and isinstance(holder, Mapping):
+        cls, name = key.split(".")
+        entry = holder.get(cls, {})
+        holder = entry if isinstance(entry, Mapping) else None
+        if holder is not None and set(holder) - {"per_hour", "per_day"}:
+            holder = None
+    value: int | None = None
+    if not isinstance(holder, Mapping):
+        state = "unreadable"
+    elif name not in holder:
+        state, value = "default", limit.default
+    elif limit.may_be_off and (holder[name] is False or holder[name] == "off"):
+        state = "off"
+    elif type(holder[name]) is int and limit.low <= holder[name] <= limit.high:
+        state, value = "set", holder[name]
+    else:
+        state = "unreadable"
+    return {
+        "key": key,
+        "value": value,
+        "state": state,
+        "in_force": _in_force(settings, LimitSettings.read(limits), key),
+        "default": limit.default,
+        "min": limit.low,
+        "max": limit.high,
+    }
+
+
+def _confirmers_view(
+    ws: Workspace, actions: Mapping[str, ActionSpec], settings: WriteSettings
+) -> list[dict[str, str]]:
+    """Who confirms each action that the owner may delegate, one entry for all instances."""
+    kinds = {instance.kind for instance in ws.config.instances}
+    return [
+        {
+            "name": action.name,
+            "title": action.title,
+            "app": app_title(action.service),
+            "confirmer": settings.confirmer(action).value,
+        }
+        for action in actions.values()
+        if action.owner_may_delegate and action.service in kinds
+    ]
+
+
+def _unmarked_limits(limits: object, shown: Sequence[Mapping[str, Any]]) -> list[str]:
+    """What the limits could not be read from that no field of the page is marked for, worded as
+    the other problems are. The section as a whole and an unknown key are among those already."""
+    marked = {view["key"] for view in shown if view["state"] == "unreadable"}
+    found = []
+    for problem in LimitSettings.read(limits).problems:
+        key = problem.partition(":")[0].removeprefix("limits.")
+        if key != "limits" and not {key, f"{key}.per_hour"} & marked:
+            found.append(f"writes.{problem}")
+    return found
+
+
+def page_view(
+    ws: Workspace,
+    actions: Mapping[str, ActionSpec],
+    changes: ChangeLog,
+    *,
+    journal: Journal | None,
+    running: Running | None,
+    tokens_allowed: int | None,
+) -> dict[str, Any]:
+    """:func:`writes_view` as the page is given it: the switches as the file has them, what the
+    running server offers, and the numbers this build counts. The section itself is not in it."""
+    view = writes_view(ws, actions, changes)
+    settings = _settings(ws.config, actions)
+    section = _mapping(ws.config.writes)
+    entries = _mapping(section.get("instances"))
+    labels = instance_labels(ws.config)
+    offered = {} if running is None else running.offered
+    listed = []
+    for instance in ws.config.instances:
+        mine = [action for action in actions.values() if action.service == instance.kind]
+        if not mine:
+            continue
+        entry = _mapping(entries.get(instance.name))
+        switched = _mapping(entry.get("actions"))
+        listed.append(
+            {
+                "name": instance.name,
+                "label": labels.get(instance.name, instance.name),
+                "app": app_title(instance.kind),
+                "enabled": instance.enabled,
+                "classes": {
+                    action.cls.value: entry.get(action.cls.value) is True for action in mine
+                },
+                "actions": [
+                    {
+                        "name": action.name,
+                        "title": action.title,
+                        "sentence": _sentence(action),
+                        "class": action.cls.value,
+                        "asks_a_person": settings.confirmer(action) is Confirmer.PERSON,
+                        "on": switched.get(action.name) is True,
+                        "in_force": instance.name in offered.get(action.name, ()),
+                    }
+                    for action in mine
+                ],
+            }
+        )
+    limits = [_limit_view(section, settings, k, v) for k, v in limits_offered(actions).items()]
+    return {
+        "revision": view["revision"],
+        "has_actions": bool(actions),
+        "enabled": section.get("enabled") is True,
+        "instances": listed,
+        "confirmers": _confirmers_view(ws, actions, settings),
+        # True where writes.confirmers cannot be read: then no choice of the assistant counts.
+        "all_person": settings.all_person,
+        "limits": limits,
+        "problems": view["problems"] + _unmarked_limits(section.get("limits"), limits),
+        "tokens_allowed": tokens_allowed,
+        **running_view(ws, actions, changes, journal, running),
+    }
+
+
+def _refuse(why: str) -> InstanceError:
+    return InstanceError(400, why)
+
+
+def _asked(value: object, keys: set[str], what: str) -> dict[str, Any]:
+    """``value`` as a set of named changes, each of a name this build offers."""
+    if not isinstance(value, dict) or set(value) - keys:
+        raise _refuse(f"{what} holds a change this page does not offer")
+    return value
+
+
+def _switch(holder: dict[Any, Any], key: str, value: object) -> None:
+    """On is written out. Off is written only over a switch that is there: nothing is off too."""
+    if type(value) is not bool:
+        raise _refuse(f"{key} is on or off")
+    if value or key in holder:
+        holder[key] = value
+
+
+def _child(holder: dict[Any, Any], key: str) -> dict[Any, Any]:
+    """A copy of the set of values under ``key``, put there once it holds something. What is
+    there and is no set of values is not written over."""
+    found = holder.get(key)
+    if found is None:
+        return {}
+    if not isinstance(found, Mapping):
+        raise _refuse(_CANNOT_REPLACE)
+    return dict(found)
+
+
+def _keep(holder: dict[Any, Any], key: str, child: dict[Any, Any]) -> None:
+    if child:
+        holder[key] = child
+
+
+def _set_confirmers(
+    ws: Workspace,
+    section: dict[Any, Any],
+    value: object,
+    actions: Mapping[str, ActionSpec],
+) -> None:
+    delegable = {name for name, action in actions.items() if action.owner_may_delegate}
+    asked = _asked(value, delegable, "confirmers")
+    if not asked:
+        return
+    confirmers = _child(section, "confirmers")
+    for name, who in asked.items():
+        if who not in (Confirmer.PERSON.value, Confirmer.MODEL.value):
+            raise _refuse(f"{name} is confirmed by a person or by the model")
+        if who == Confirmer.MODEL.value:
+            if _settings(ws.config, actions).all_person:
+                raise _refuse(
+                    "writes.confirmers in config.yaml cannot be read, so a person confirms "
+                    "every action: correct that file"
+                )
+            confirmers[name] = who
+        elif name in confirmers:
+            # A person is what the action has without an entry: written only over one.
+            confirmers[name] = who
+    _keep(section, "confirmers", confirmers)
+
+
+def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) -> dict[Any, Any]:
+    """The ``writes`` section as it would be with ``patch``, the changes made on the page: the
+    main switch, the switches of instances and actions of this build, who confirms the actions
+    that can be delegated, and its numbers. Raises InstanceError (400) for anything else."""
+    top = _asked(patch, {"enabled", "instances", "limits", "confirmers"}, "the change")
+    if not actions:
+        raise _refuse("this version has no change to switch on")
+    if not top:
+        raise _refuse("nothing was changed")
+    before = ws.config.writes
+    if before is not None and not isinstance(before, Mapping):
+        raise _refuse(_CANNOT_REPLACE)
+    section: dict[Any, Any] = copy.deepcopy(dict(before or {}))
+    if "enabled" in top:
+        _switch(section, "enabled", top["enabled"])
+    kinds = {instance.name: instance.kind for instance in ws.config.instances}
+    wanted = _asked(top.get("instances", {}), set(kinds), "instances")
+    instances = _child(section, "instances") if wanted else {}
+    for name, change in wanted.items():
+        mine = {a.name: a for a in actions.values() if a.service == kinds[name]}
+        parts = _asked(change, {"classes", "actions"}, name)
+        entry = _child(instances, name)
+        classes = {a.cls.value for a in mine.values()}
+        for cls, value in _asked(parts.get("classes", {}), classes, name).items():
+            _switch(entry, cls, value)
+        if asked := _asked(parts.get("actions", {}), set(mine), name):
+            switched = _child(entry, "actions")
+            for action, value in asked.items():
+                _switch(switched, action, value)
+            _keep(entry, "actions", switched)
+        _keep(instances, name, entry)
+    _keep(section, "instances", instances)
+    _set_confirmers(ws, section, top.get("confirmers", {}), actions)
+    offered = limits_offered(actions)
+    numbers = _asked(top.get("limits", {}), set(offered), "limits")
+    for key, value in numbers.items():
+        limit = offered[key]
+        if type(value) is not int or not limit.low <= value <= limit.high:
+            raise _refuse(f"{key} is a whole number from {limit.low} to {limit.high}")
+        _set_limit(section, key, value)
+    return section
+
+
+def _set_limit(section: dict[Any, Any], key: str, value: int) -> None:
+    if key == RETENTION_KEY:
+        section[key] = value
+        return
+    # What cannot be read counts as the strictest: a number written into it here would bring
+    # the defaults back for the rest.
+    if section.get("limits") is not None and not isinstance(section["limits"], Mapping):
+        raise _refuse(_CANNOT_EDIT)
+    limits = _child(section, "limits")
+    if "." in key:
+        cls, name = key.split(".")
+        entry = limits.get(cls, {})
+        if not isinstance(entry, Mapping) or set(entry) - {"per_hour", "per_day"}:
+            raise _refuse(_CANNOT_EDIT)
+        limits[cls] = {**entry, name: value}
+    else:
+        limits[key] = value
+    section["limits"] = limits

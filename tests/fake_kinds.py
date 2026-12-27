@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
+from shipped_kinds import SHIPPED_KINDS
 
 from mcparr.config import KindSchema
 from mcparr.kinds.base import Folder, Probe, ServiceKind
@@ -160,5 +161,9 @@ FAKEFILE = ServiceKind(
     schema=FAKE_KINDS["fakefile"], request_list=None, probe=None, paths=fakefile_paths
 )
 
-FAKE_SERVICE_KINDS: Mapping[str, ServiceKind] = {"fakearr": FAKEARR, "fakefile": FAKEFILE}
+FAKE_SERVICE_KINDS: Mapping[str, ServiceKind] = {
+    "fakearr": FAKEARR,
+    "fakefile": FAKEFILE,
+    **SHIPPED_KINDS,
+}
 FAKE_SCHEMAS: Mapping[str, KindSchema] = {k: v.schema for k, v in FAKE_SERVICE_KINDS.items()}

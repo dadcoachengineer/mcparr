@@ -1,6 +1,6 @@
 # Testing real questions
 
-MCParr's tools are read-only, and its main value is correlation: an answer from one app that
+The tools these questions use only read. MCParr's main value is correlation: an answer from one app that
 leads to the right call to another. `tests/scenarios/` tests that with a made-up stack, so a
 change that breaks a join, or a question an assistant used to answer well, fails a test before a
 person notices (issue #490). It makes no network call and needs no running app.

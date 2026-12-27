@@ -2,9 +2,9 @@
 Lidarr's and Prowlarr's v1.
 
 Each app takes its API key in the ``X-Api-Key`` header; none has a read-only key, so the key MCParr
-holds could write, and only the request list keeps it to reads (PRD R1, R2). ``/system/status``
-reports build information and ``/health`` the results of the app's last health checks
-(``HealthCheckService.Results()``, which runs no check).
+holds could write: the request list keeps the read tools to reads, and what an action may send is a
+list of its own (PRD R1, R2). ``/system/status`` reports build information and ``/health`` the
+results of the app's last health checks (``HealthCheckService.Results()``, which runs no check).
 """
 
 from __future__ import annotations

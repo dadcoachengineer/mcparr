@@ -6,9 +6,9 @@ Read all of it, then section 13.
 ## 1. What it is
 
 An MCP server that lets an AI assistant read the state of a self-hosted media stack: the arr apps, the
-download client and its helpers, request and media servers, transcoding, and the book apps. It reads; it
-never acts. A web interface in the style of the Servarr apps (Sonarr, Radarr, Prowlarr) configures it and
-shows what it has done, and it can send its own logs to any syslog collector.
+download client and its helpers, request and media servers, transcoding, and the book apps. It reads, and it
+can make a few changes if you switch them on. A web interface in the style of the Servarr apps (Sonarr, Radarr,
+Prowlarr) configures it and shows what it has done, and it can send its own logs to any syslog collector.
 
 Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** No tool makes
 an app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
@@ -178,8 +178,12 @@ Each must be proven by a test.
   own login if that one ends with a ban, an error or no answer, which store nothing newer
   (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
-- R2. **No writes to the services.** No change to a torrent, a queue, a blocklist, a library, a request, a setting or a
-  container. The MVP has no write tool, and a test proves the tool registry has none. MCParr starts no
+- R2. **No changes unless you allow them.** Version 0.7.0 can make one change: turn monitoring of a Sonarr
+  series on or off. It is off by default. MCParr asks you in the conversation before each change, unless you
+  let the assistant confirm. Each change is sent at most once and recorded. Each change sends one fixed
+  request of its own; the request lists in R1 are for reading. MCParr never changes a torrent, a queue, a
+  file, a request or a container. Sonarr may download episodes of a series you monitor.
+  MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that
   needs a write to be read (SQLite in WAL mode writes its `-shm` file) is read through the app's API,
@@ -352,9 +356,10 @@ Each must be proven by a test.
   it, and lengths are checked on the result. What the fence cannot give back stays as it is: a cut
   text keeps its truncation marker, removed characters and line breaks are not restored, and a
   masked word such as `[REDACTED-HOST-1]` is never unmasked. Someone who types `&amp;` meaning those
-  five characters searches for `&` (type `&amp;amp;` for them); the tools only read.
+  five characters searches for `&` (type `&amp;amp;` for them); a search only reads.
 - R6. **Fail closed.** An unknown tool name in the allowlist, an unknown config key or an unreadable
-  credential file stops startup with a clear message.
+  credential file stops startup with a clear message. A wrong value in the settings for changes does not
+  stop MCParr; no change is switched on because of it, and the Changes page shows the mistake.
 - R7. **The assistant cannot reconfigure MCParr.** No MCP tool reads or changes the configuration, a
   credential, the tool allowlist, the log level or a log export destination. Only the web interface,
   behind its own login, and the config file on disk change them; a test proves no tool reaches the
@@ -378,9 +383,12 @@ Pages:
 |---|---|
 | Home | The page after signing in. A row of figures (apps that answer, warnings, calls in 24 hours with the failed ones, tools that are on), what needs attention, the apps in a table with their version, answer time and state, how to connect an assistant (the address of `/mcp`, the bearer token, the commands to copy), the latest calls and failures, what the assistant may see, and the system's version and log export. On an install with no app it shows the first steps. The states come from one kept answer shared with Instances (`GET /api/v1/states`: the probes of `stack_health`, kept for 60 seconds, sent only when someone asks). |
 | Activity | Every tool call: time, client, tool, instance, arguments (redacted), outcome, duration, result size, and the transport (stdio or HTTP) with, over HTTP, the client address after `server.trusted_proxies` (#324). Filters by tool, instance and outcome. Results themselves are not kept. |
+| Journal | The record of changes: every change sent, refused or asked about, and every change of what may be changed, newest first, one entry per change opening to its steps. Filters by event and by what needs a look, a full check, marking an unknown outcome as looked at, and accepting a restored backup. |
 | Instances | One card per configured instance, sorted by name, with its icon, its state in words and its version. Add and edit in a modal: kind, an optional friendly name (#468: shown first, with the app and the id small and gray beside it, on every page; the id stays what a tool takes), id (`name` in `config.yaml`), URL, credential, enabled. A Test button sends that kind's status request from the R1 list (never the app's own connection-test endpoint), with R1's no-redirect rule and timeout; for a kind read from files (Kometa, Recyclarr, qbit_manage, OpenAudible, an ingest folder), it checks that the mount is readable and the expected file is there. |
 | Tools and Masking | One page, with a drawer for each app (#461). Closed, a drawer is one row: the app's name, how many of its tools are on, and what it shows beyond the defaults. Open, it has the app's tools (description, the requests it may send as a read-only view of the R1 list, or "reads a file", and a switch each, which is the allowlist, with a switch for all of the app's tools that changes switches only) and the kinds of value it may show the assistant, as Masked or Shown, one setting per kind (a credential has none: it is said once for every app), with a warning where a setting shows more than its default. The tools that belong to no app (`stack_find`, `stack_health`) have their own place, and show of an app nothing that the defaults or that app's setting hide. A search, filters, Open all and Close all, a count of unsaved changes and a question before leaving. One Save writes the `tools` and `masking` sections together, in one request, or neither (`PUT /api/v1/apps`; the older `PUT`s to `/api/v1/tools` and `/api/v1/settings/masking` still work); a change applies at Save with no password, and the log of masking changes is on the page. The old addresses of the two pages lead here. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off; its bearer token is made on Home), log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
+| Settings, Access | Bearer tokens: make, edit (name or level) and revoke, with when each was made, expires and was last used. A new token is read-only, and a rename sets the level back to read-only. |
+| Settings, Changes | The switches for changes, all off by default, what the running server offers, and limits under Advanced. This version has one change to switch on. |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
 | System, Status | Folded into Home (its address still opens Home): version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
@@ -451,9 +459,9 @@ is generated from it, so adding a service needs no interface code.
   `qbt.pass`). A credential with several parts (a login's user and password) has one reference per part.
   A file reference may not name one of MCParr's own files in its data directory
   (`credentials.json`, `mcparr.db` with its `-wal`, `-shm` and `-journal`, `config.yaml` and
-  `config.yaml.bak`, `setup-token`, and the temporary files made when writing them), however the
-  path is spelled (a link, `..`, a hard link), and also where one of them is itself a link to a
-  file elsewhere. It is refused at Save and at Test, and stops startup like a missing file; any
+  `config.yaml.bak`, `setup-token`, `journal.key`, `journal.head`, and the temporary files made
+  when writing them), however the path is spelled (a link, `..`, a hard link), and also where one
+  of them is itself a link to a file elsewhere. It is refused at Save and at Test, and stops startup like a missing file; any
   other file there, such as a key file you keep in the data directory, is read as before.
   A referenced value that is not a plain string (a YAML tag such as `!ENV`, a list) is refused at startup
   (R6).
@@ -572,8 +580,8 @@ One pull request each, each small enough for one review to converge:
 9. ReadMeABook, Shelfmark, Calibre-Web, OpenAudible.
 10. The Docker and Kuma modules, `stack_find`, the README and a first release.
 
-Later, not in the MVP: named actions, each confirmed by a person and journaled, none of which breaks R1
-(a rescan of one item, a requeue of one file, a container restart from an allowlist). A separate design.
+Later, not in the MVP: more changes like this one, such as requeuing a file or restarting a container. None of
+them breaks R1. A separate design.
 
 ## 12. Decided
 

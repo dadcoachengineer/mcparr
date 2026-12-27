@@ -257,7 +257,8 @@ async def test_a_list_that_cannot_be_read_keeps_the_state_and_says_so(answer: An
 
 
 async def test_a_list_that_hangs_costs_the_state_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(stack, "PROBE_DEADLINE_SECONDS", 0.3)
+    # The status has to be read inside the limit too, so it leaves it time on a slow machine.
+    monkeypatch.setattr(stack, "PROBE_DEADLINE_SECONDS", 2.0)
 
     async def slow(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/health"):

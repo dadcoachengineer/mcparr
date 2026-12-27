@@ -7,6 +7,9 @@ import {
   home,
   renameToken,
   revokeToken,
+  setTokenTier,
+  type Tier,
+  type TierLevel,
   type TokenInfo,
   type TokenList,
   tokenList,
@@ -17,8 +20,11 @@ import { Modal } from "../components/Modal";
 import { TokenDialog } from "../components/Token";
 import {
   daysLeft,
+  DEFAULT_STAYS,
   NAME_HINT,
   shortDate,
+  TIER_NAMES,
+  TIERS,
   TOKEN_STALE,
   tokenCountLine,
   WARN_DAYS,
@@ -27,10 +33,11 @@ import {
 // Settings, Access (#464): every bearer token, with when it was made, when it expires and when it
 // was last used. A token is never shown again; only its name is. No password is asked: the person
 // is signed in, and a change names the list it was drawn from, so a list that changed since is
-// refused and loaded again (a 409 with the code "stale").
+// refused and loaded again (a 409 with the code "stale"). Each token has a level, how far it may
+// go: read-only unless it was raised here.
 
 const DEFAULT = "default";
-// Why Rename is off for the first token: said for the mouse (title) and for a screen reader.
+// Why the first token's name cannot be changed.
 const KEEPS_NAME = "default keeps its name, so that going back works";
 
 function Expiry({ token }: { token: TokenInfo }): ReactNode {
@@ -64,13 +71,14 @@ export function AccessPage(): ReactNode {
   const [list, setList] = useState<TokenList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
-  const [renaming, setRenaming] = useState<TokenInfo | null>(null);
+  // By id, so that the dialog shows the token as the latest list has it.
+  const [editingId, setEditing] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<TokenInfo | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // Where focus goes when a dialog closes and what had it is gone (a revoked row, a list that
-  // changed): the button that makes a token, or the renamed token's own Rename button.
+  // changed): the button that makes a token, or the edited token's own Edit button.
   const makeButton = useRef<HTMLButtonElement>(null);
-  const [landed, setLanded] = useState<{ rename: string | null } | null>(null);
+  const [landed, setLanded] = useState<{ edit: string | null } | null>(null);
   const [instructions, setInstructions] = useState<string | undefined>(undefined);
   // Only the latest read may set the list.
   const latest = useRef(0);
@@ -94,6 +102,16 @@ export function AccessPage(): ReactNode {
     void load();
   }, [load]);
 
+  const editing = list?.tokens.find((token) => token.id === editingId) ?? null;
+  const gone = editingId !== null && list !== null && editing === null;
+  useEffect(() => {
+    if (gone) {
+      setEditing(null);
+      setSaid("That token is no longer in the list.");
+      setLanded({ edit: null });
+    }
+  }, [gone]);
+
   // The prompt text for the dialog's last step. Without it the step is left out.
   useEffect(() => {
     home()
@@ -101,22 +119,21 @@ export function AccessPage(): ReactNode {
       .catch(() => undefined);
   }, []);
 
-  const keepsName = useId();
   useEffect(() => {
     if (landed === null) {
       return;
     }
     // The dialog has been taken away, and its cleanup has given focus to its opener if that is
     // still there. Anything else is on the body: put it somewhere a keyboard can go on from.
-    const rename =
-      landed.rename === null
+    const edit =
+      landed.edit === null
         ? null
-        : document.querySelector<HTMLElement>(`button[aria-label="Rename ${landed.rename}"]`);
-    if (rename !== null) {
-      rename.focus();
+        : document.querySelector<HTMLElement>(`button[aria-label="Edit ${landed.edit}"]`);
+    if (edit !== null) {
+      edit.focus();
     } else if (document.activeElement === null || document.activeElement === document.body) {
       makeButton.current?.focus();
-    } else if (landed.rename === null && !document.activeElement.isConnected) {
+    } else if (landed.edit === null && !document.activeElement.isConnected) {
       makeButton.current?.focus();
     }
     setLanded(null);
@@ -166,11 +183,14 @@ export function AccessPage(): ReactNode {
           <p>No token yet. Make one to connect an assistant over HTTP.</p>
         )}
         {list !== null && list.tokens.length > 0 && (
+          <>
+          <LevelNotes tokens={list.tokens} />
           <table className="table activity tokens">
             <caption className="visually-hidden">Bearer tokens</caption>
             <thead>
               <tr>
                 <th scope="col">Name</th>
+                <th scope="col">Level</th>
                 <th scope="col">Made</th>
                 <th scope="col">Expires</th>
                 <th scope="col">Last used</th>
@@ -184,6 +204,14 @@ export function AccessPage(): ReactNode {
                 <tr key={token.id}>
                   <td data-label="Name">
                     <code>{token.name}</code>
+                  </td>
+                  <td data-label="Level">
+                    {token.tier === "read" ? (
+                      TIER_NAMES.read
+                    ) : (
+                      <span className="pill pill-warning">{TIER_NAMES[token.tier]}</span>
+                    )}
+                    {token.tier_fault === true && <span className="reason hint">not readable</span>}
                   </td>
                   <td className="nowrap" data-label="Made">
                     {token.made === null ? (
@@ -205,20 +233,12 @@ export function AccessPage(): ReactNode {
                     )}
                   </td>
                   <td className="nowrap row-end">
-                    {token.name === DEFAULT && (
-                      <span id={keepsName} className="visually-hidden">
-                        {KEEPS_NAME}
-                      </span>
-                    )}
                     <button
                       type="button"
-                      aria-label={`Rename ${token.name}`}
-                      disabled={token.name === DEFAULT}
-                      title={token.name === DEFAULT ? KEEPS_NAME : undefined}
-                      aria-describedby={token.name === DEFAULT ? keepsName : undefined}
-                      onClick={() => setRenaming(token)}
+                      aria-label={`Edit ${token.name}`}
+                      onClick={() => setEditing(token.id)}
                     >
-                      <Pencil size={14} aria-hidden /> Rename
+                      <Pencil size={14} aria-hidden /> Edit
                     </button>{" "}
                     <button
                       type="button"
@@ -233,6 +253,7 @@ export function AccessPage(): ReactNode {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </section>
       {making && (
@@ -242,24 +263,25 @@ export function AccessPage(): ReactNode {
           onMade={() => void load()}
           onClose={() => {
             setMaking(false);
-            setLanded({ rename: null });
+            setLanded({ edit: null });
             void load();
           }}
         />
       )}
-      {renaming !== null && (
-        <RenameDialog
-          token={renaming}
+      {editing !== null && (
+        <EditDialog
+          token={editing}
+          levels={list?.levels ?? []}
           revision={list?.revision ?? null}
           onClose={() => {
-            setRenaming(null);
-            setLanded({ rename: null });
+            setEditing(null);
+            setLanded({ edit: null });
           }}
-          onDone={(next, to) => {
+          onDone={(next, name, words) => {
             setList(next);
-            setSaid(`Renamed ${renaming.name} to ${to}.`);
-            setRenaming(null);
-            setLanded({ rename: to });
+            setSaid(words);
+            setEditing(null);
+            setLanded({ edit: name });
           }}
           onStale={load}
         />
@@ -270,13 +292,13 @@ export function AccessPage(): ReactNode {
           revision={list?.revision ?? null}
           onClose={() => {
             setRevoking(null);
-            setLanded({ rename: null });
+            setLanded({ edit: null });
           }}
           onDone={(next) => {
             setList(next);
             setSaid(`Revoked ${revoking.name}. Other tokens keep working.`);
             setRevoking(null);
-            setLanded({ rename: null });
+            setLanded({ edit: null });
           }}
           onStale={load}
         />
@@ -294,23 +316,78 @@ async function refused(caught: unknown, reload: () => Promise<void>): Promise<st
   return describeError(caught);
 }
 
-function RenameDialog({
+// Each token that is above read-only, or whose level cannot be read, by name, with what to do.
+function LevelNotes({ tokens }: { tokens: TokenInfo[] }): ReactNode {
+  const noted = tokens.filter((token) => token.tier !== "read" || token.tier_fault === true);
+  if (noted.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="level-notes measure">
+      {noted.map((token) => (
+        <li key={token.id}>
+          <code>{token.name}</code>
+          {token.tier_fault === true
+            ? ": its level in tokens.json cannot be read, so it is read-only. Choose Edit, pick a " +
+              "level and Save to replace it."
+            : `: ${TIER_NAMES[token.tier]}. To make it read-only again, choose Edit and set ` +
+              "Read only."}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The name and the level of one token. One Save makes one change: a rename sets the level back
+// to read-only, so the two are not sent together.
+function EditDialog({
   token,
+  levels,
   revision,
   onClose,
   onDone,
   onStale,
 }: {
   token: TokenInfo;
+  levels: TierLevel[];
   revision: string | null;
   onClose: () => void;
-  onDone: (list: TokenList, to: string) => void;
+  onDone: (list: TokenList, name: string, words: string) => void;
   onStale: () => Promise<void>;
 }): ReactNode {
   const [to, setTo] = useState(token.name);
+  const [tier, setTier] = useState<Tier>(token.tier);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const hint = useId();
+  // A name or a level changed elsewhere, which a stale save reads, replaces what was chosen.
+  const [was, setWas] = useState({ name: token.name, tier: token.tier });
+  if (was.name !== token.name || was.tier !== token.tier) {
+    setWas({ name: token.name, tier: token.tier });
+    // Only what changed: a name being typed is kept where the level alone moved.
+    if (was.name !== token.name) {
+      setTo(token.name);
+    }
+    setTier(token.tier);
+  }
+  const nameHint = useId();
+  const tierHint = useId();
+  const first = token.name === DEFAULT;
+  const renamed = to !== token.name;
+  // A rename sets the level back to read-only, which is what is shown while one is typed.
+  const chosen: Tier = renamed ? "read" : tier;
+  const raising = TIERS.indexOf(chosen) > TIERS.indexOf(token.tier);
+  // Read-only, the token's own level and, but for default, the levels this version can use.
+  const offered = TIERS.filter(
+    (level) =>
+      level === "read" ||
+      level === token.tier ||
+      (!first && levels.some((known) => known.tier === level)),
+  );
+  const actions = levels.find((level) => level.tier === chosen)?.actions ?? [];
+  const usable = levels.some((level) => level.actions.length > 0);
+  // A level that could not be read can be saved as it is shown, which writes it again.
+  const unchanged = tier === token.tier && token.tier_fault !== true;
+
   async function save(): Promise<void> {
     if (revision === null) {
       return;
@@ -318,16 +395,43 @@ function RenameDialog({
     setBusy(true);
     setError(null);
     try {
-      onDone(await renameToken(token.name, to, revision), to);
+      if (renamed) {
+        const reset = token.tier === "read" ? "" : " It is read-only now.";
+        onDone(
+          await renameToken(token.name, to, revision),
+          to,
+          `Renamed ${token.name} to ${to}.${reset}`,
+        );
+      } else {
+        onDone(
+          await setTokenTier(token.name, tier, revision),
+          token.name,
+          `${token.name} is now: ${TIER_NAMES[tier]}.`,
+        );
+      }
     } catch (caught) {
       setError(await refused(caught, onStale));
     } finally {
       setBusy(false);
     }
   }
+
+  let about = "Can look at your stack, and changes nothing.";
+  if (chosen !== "read") {
+    about =
+      actions.length > 0
+        ? `Can look, and can also ask for: ${actions.join(", ")}. Only where that is switched ` +
+          "on under Changes."
+        : "No change needs this level.";
+  }
+  if (!usable) {
+    const none = "This version of MCParr has no change an assistant can make.";
+    about = chosen === "read" ? `${about} ${none}` : none;
+  }
+
   return (
     <Modal
-      title={`Rename ${token.name}`}
+      title={`Edit ${token.name}`}
       onClose={onClose}
       footer={
         <>
@@ -336,17 +440,17 @@ function RenameDialog({
           </button>
           <button
             type="submit"
-            form="token-rename"
+            form="token-edit"
             className="primary"
-            disabled={busy || to === token.name || revision === null}
+            disabled={busy || (!renamed && unchanged) || revision === null}
           >
-            Rename
+            Save
           </button>
         </>
       }
     >
       <form
-        id="token-rename"
+        id="token-edit"
         className="form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -354,25 +458,62 @@ function RenameDialog({
         }}
       >
         <p>
-          The token itself does not change, so nothing that uses it needs the new name. Activity
-          shows the new name for its past calls too.
+          The token itself does not change, so nothing that uses it needs to be told. Activity shows
+          a new name for its past calls too.
         </p>
         <label>
-          New name
+          Name
           <input
             value={to}
             onChange={(event) => setTo(event.target.value)}
             maxLength={24}
             required
-            autoFocus
+            autoFocus={!first}
+            disabled={first}
             autoComplete="off"
             spellCheck={false}
-            aria-describedby={hint}
+            aria-describedby={nameHint}
           />
-          <span className="hint" id={hint}>
-            {NAME_HINT}
+          <span className="hint" id={nameHint}>
+            {first ? KEEPS_NAME : NAME_HINT}
           </span>
         </label>
+        <label>
+          Level
+          <select
+            value={chosen}
+            disabled={busy || renamed || offered.length < 2}
+            onChange={(event) => setTier(event.target.value as Tier)}
+            aria-describedby={tierHint}
+          >
+            {offered.map((level) => (
+              <option key={level} value={level}>
+                {TIER_NAMES[level]}
+              </option>
+            ))}
+          </select>
+          <span className="hint" id={tierHint}>
+            {about}
+            {usable && first && ` ${DEFAULT_STAYS}`}
+          </span>
+        </label>
+        {renamed && token.tier !== "read" && (
+          <p className="warn" role="status">
+            A rename sets the level back to Read only. Raise it again after saving the new name.
+          </p>
+        )}
+        {renamed && token.tier === "read" && usable && !first && (
+          <p className="hint" role="status">
+            Save the new name first, then set the level.
+          </p>
+        )}
+        {raising && (
+          <p className="warn" role="status">
+            Once saved, every client that uses <strong>{token.name}</strong> can ask for these
+            changes. Give it to one assistant, and keep that assistant asking you before it runs a
+            tool: don&apos;t set it to always allow.
+          </p>
+        )}
         <ErrorNote message={error} />
       </form>
     </Modal>

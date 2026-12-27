@@ -12,6 +12,7 @@ from pathlib import Path
 
 import anyio
 import markers_service as ms
+from shipped_kinds import SHIPPED_KINDS
 
 from mcparr.cli import serve_http
 from mcparr.kinds.base import ServiceKind
@@ -33,7 +34,7 @@ def kinds(data_dir: Path) -> dict[str, ServiceKind]:
         return await ms.read(context, arguments)
 
     tool = dataclasses.replace(spec, run=read)
-    return {ms.KIND: dataclasses.replace(ms.FAKENUM, tools=(tool,))}
+    return {ms.KIND: dataclasses.replace(ms.FAKENUM, tools=(tool,)), **SHIPPED_KINDS}
 
 
 if __name__ == "__main__":

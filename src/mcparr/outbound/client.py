@@ -15,7 +15,7 @@ import math
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import anyio
 import httpx
@@ -78,13 +78,23 @@ def origin_of(url: httpx.URL) -> tuple[str, str, int]:
     return scheme, host, port
 
 
+class Matcher(Protocol):
+    """What a guarded transport asks of a list of requests: its service kind, and a
+    :class:`~mcparr.outbound.rules.RequestNotAllowed` for a request that is not on it."""
+
+    @property
+    def kind(self) -> str: ...
+
+    def match(self, request: httpx.Request, base_path: str = "") -> object: ...
+
+
 class GuardedTransport(httpx.AsyncBaseTransport):
     """Refuses, before it reaches the network, any request that rule R1 does not allow."""
 
     def __init__(
         self,
         inner: httpx.AsyncBaseTransport,
-        request_list: RequestList,
+        request_list: Matcher,
         base_url: httpx.URL,
     ) -> None:
         self._inner = inner
@@ -112,6 +122,23 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+# The fixed words for an address that cannot be read.
+BAD_ADDRESS: Final = "an instance URL is not a valid URL"
+
+
+def check_base_url(base_url: str) -> httpx.URL:
+    """``base_url`` as a URL an instance may have. A refusal is a ValueError in fixed words, so
+    that no piece of the address, a password in it included, is quoted."""
+    # A UnicodeError (a bad punycode host, a lone surrogate) quotes what it could not read. It is
+    # a ValueError itself: origin_of's own plain ones pass with their words.
+    try:
+        url = httpx.URL(base_url)
+        origin_of(url)
+    except (httpx.InvalidURL, UnicodeError):
+        raise ValueError(BAD_ADDRESS) from None
+    return url
+
+
 def make_client(
     base_url: str,
     request_list: RequestList,
@@ -122,11 +149,7 @@ def make_client(
     """An ``httpx.AsyncClient`` whose every request passes :class:`GuardedTransport`."""
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be a finite positive number")
-    try:
-        url = httpx.URL(base_url)
-    except httpx.InvalidURL:
-        raise ValueError("an instance URL is not a valid URL") from None
-    origin_of(url)
+    url = check_base_url(base_url)
     return httpx.AsyncClient(
         transport=GuardedTransport(
             transport or httpx.AsyncHTTPTransport(trust_env=False), request_list, url
@@ -336,6 +359,21 @@ class ServiceClient:
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    async def sign_in(self) -> dict[str, str]:
+        """Log in as before a read, and give the headers a later request of this instance
+        carries: its credential, and what the login gave."""
+        if self._login is None:
+            return dict(self._headers)
+        with anyio.move_on_after(self._deadline):
+            await self._log_in(self._login)
+            return dict(self._headers)
+        raise self._deadline_error()
+
+    def forget_session(self) -> None:
+        """Drop the session this client's login gave, so that the next call logs in."""
+        if self._login is not None:
+            self._forget(self._login)
 
     async def send(
         self,

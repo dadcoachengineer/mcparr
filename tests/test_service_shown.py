@@ -131,12 +131,14 @@ async def test_a_validation_error_and_an_unknown_tool_are_masked_as_before(tmp_p
     unknown = await service._call_tool(
         ms.context(http=False), types.CallToolRequestParams(name=f"x{ADDRESS}", arguments={})
     )
+    assert isinstance(unknown, types.CallToolResult)
     assert "Kinds shown" not in ms.text_of(unknown)
     assert ADDRESS not in ms.text_of(unknown)
     invalid = await service._call_tool(
         ms.context(http=False),
         types.CallToolRequestParams(name="fakenum_read", arguments={"limit": ADDRESS}),
     )
+    assert isinstance(invalid, types.CallToolResult)
     assert invalid.is_error
     assert ms.text_of(invalid).startswith("Kinds shown: address, email, user_name\n")
 
