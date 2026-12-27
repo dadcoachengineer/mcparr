@@ -376,6 +376,11 @@ export interface JsonSchema {
   allOf?: JsonSchema[];
   $ref?: string;
   $defs?: Record<string, JsonSchema>;
+  items?: JsonSchema;
+  // A field the form shows only with the advanced setting on.
+  "x-advanced"?: boolean;
+  // For a list of records: what the button that adds a row says.
+  "x-add"?: string;
   minimum?: number;
   maximum?: number;
 }

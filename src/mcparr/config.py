@@ -705,11 +705,18 @@ def _credential_problems(instance: Instance, schema: KindSchema) -> list[str]:
 
 
 def _option_problems(error: ValidationError) -> list[str]:
-    """The first fault of each option that is wrong, in the order pydantic found them."""
+    """The first fault of each option that is wrong, in the order pydantic found them; in a list
+    of records, of each field of each row, so that a form can mark them all."""
     seen: set[str] = set()
     found: list[str] = []
     for item in error.errors():
+        # A fault that a list finds between its rows says which box it belongs to.
+        context = item.get("ctx", {})
+        if "row" in context and "column" in context:
+            item["loc"] = (*item["loc"], context["row"], context["column"])
         place = str(item["loc"][0]) if item["loc"] else ""
+        if len(item["loc"]) == 3 and isinstance(item["loc"][1], int):
+            place = ".".join(str(part) for part in item["loc"])
         if place not in seen:
             seen.add(place)
             found.append(_error_text(item))
@@ -785,7 +792,7 @@ _LEFT_AS_WORDED: Final = frozenset(
 )
 
 
-_OWN_TYPES: Final = frozenset({"credential_source"})
+_OWN_TYPES: Final = frozenset({"credential_source", "listed_twice"})
 
 
 def _characters(count: object) -> str:

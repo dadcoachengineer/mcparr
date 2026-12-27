@@ -213,6 +213,19 @@ def _option_label(path: str) -> str:
     return label
 
 
+def _columns(schema: KindSchema | None, option: str) -> dict[str, str]:
+    """The fields of an option that is a list of records, each with its title; empty for any
+    other option, or where the app is not known."""
+    if schema is None:
+        return {}
+    root = schema.options.model_json_schema()
+    items = root.get("properties", {}).get(option, {}).get("items", {})
+    record = root.get("$defs", {}).get(str(items.get("$ref", "")).removeprefix("#/$defs/"), {})
+    return {
+        name: str(value.get("title", name)) for name, value in record.get("properties", {}).items()
+    }
+
+
 def _read_message(
     text: str, typed: Iterable[str] = (), schema: KindSchema | None = None
 ) -> tuple[str, str | None, tuple[Problem, ...]]:
@@ -254,6 +267,12 @@ def _read_message(
             if about is None:
                 return words, None, ()
             return words, about, (Problem(about, None, words),)
+        inside = re.fullmatch(r"([a-z][a-z_]*)\.(\d+)\..+", match.group(1), re.DOTALL)
+        if inside is not None and (option := known(inside.group(1), options)) is not None:
+            # A key of a row that is not one of its boxes: the row is named, never the key.
+            number = int(inside.group(2)) + 1
+            sentence = f"{_option_label(option)}, row {number}: has a field this app does not know."
+            return sentence, about, (Problem("options", option, sentence),)
         named = _typed_key(match.group(1), typed)
         sentence = (
             "This app has no such option."
@@ -270,6 +289,14 @@ def _read_message(
             message = pattern.sub(words, message)
         sentence = f"{label}: {message}"
         key = known(path.split(".")[0], options)
+        record = re.fullmatch(r"(\w+)\.(\d+)\.(\w+)", path)
+        if record is not None:
+            option, row, column = record.groups()
+            title = _columns(schema, option).get(column)
+            if title is not None:
+                # The key names the box.
+                sentence = f"{_option_label(option)}, row {int(row) + 1}, {title}: {message}"
+                key = path
         if not _safe(sentence, typed) or _typed_key(path.split(".")[0], typed) is None:
             # A name from the typed text, or one that looks like a secret: not repeated.
             sentence = "An option is not valid."

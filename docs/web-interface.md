@@ -273,7 +273,12 @@ The Instances page edits `config.yaml` and the credential file for you.
   is rejected, sends its own if that login ends with a ban, an error or no answer, and logs in too
   if it succeeds. A new credential needs no retry.
 - Some apps have options below their credentials, such as a folder to read or the time zone of
-  Tdarr's server clock. [Services](services.md) says what each one is for.
+  Tdarr's server clock, or which person a local Seerr account is. [Services](services.md) says what
+  each one is for.
+  The local accounts of a Seerr instance (#611) show only with **Show advanced**: two boxes per
+  account, its Seerr user ID and the person code, with **Add account** and a button to remove each
+  row. A row with both boxes empty is dropped; a refused box is marked like any other field. The
+  basic view saves the rows as they are.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.

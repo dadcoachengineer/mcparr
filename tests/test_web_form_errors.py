@@ -8,7 +8,8 @@ from typing import Any, cast
 import pytest
 from test_web_instances import SECRET, Site, arr, create, site
 
-from mcparr.config import ConfigError
+from mcparr.config import ConfigError, EnvReference, Instance, instance_problems
+from mcparr.kinds.seerr import SEERR
 from mcparr.safety import redact
 from mcparr.web.instances import form_error, form_problems
 
@@ -357,3 +358,55 @@ async def test_a_name_that_is_far_too_long_hides_no_other_fault(
 ) -> None:
     body = await _refused(site, arr(url="nope", **{field: value}))
     assert [p["field"] for p in cast(list[dict[str, Any]], body["problems"])] == [field, "url"]
+
+
+def _seerr_refusal(rows: list[dict[str, object]]) -> ConfigError:
+    instance = Instance(
+        kind="seerr",
+        name="requests",
+        url="http://192.0.2.10:5055",
+        credential={"api_key": EnvReference(env="SEERR_KEY")},
+        options={"local_accounts": rows},
+    )
+    first, *more = instance_problems(instance, SEERR.schema, "instances[0] (requests)")
+    return ConfigError(first, tuple(more))
+
+
+def test_every_wrong_box_of_the_local_accounts_is_named_by_its_row_and_column() -> None:
+    refused = _seerr_refusal(
+        [{"seerr_user_id": 12, "person": "Ann"}, {"person": "pn-k3m9x2pq7"}, {"seerr_user_id": "x"}]
+    )
+    found = [(p.key, p.message) for p in form_problems(refused, (), SEERR.schema)]
+    assert found == [
+        (
+            "local_accounts.0.person",
+            "Local accounts, row 1, Person code: not a person code. Give pn- and 9 letters or "
+            "digits, as tautulli_history shows it",
+        ),
+        ("local_accounts.1.seerr_user_id", "Local accounts, row 2, Seerr user ID: is required"),
+        (
+            "local_accounts.2.seerr_user_id",
+            "Local accounts, row 3, Seerr user ID: give the whole number at the end of the "
+            "user's page in Seerr",
+        ),
+        ("local_accounts.2.person", "Local accounts, row 3, Person code: is required"),
+    ]
+
+
+def test_a_local_account_listed_twice_is_said_at_the_second_rows_id() -> None:
+    row = {"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}
+    refused = _seerr_refusal([row, {**row, "seerr_user_id": 15}, row])
+    [problem] = form_problems(refused, (), SEERR.schema)
+    assert (problem.field, problem.key) == ("options", "local_accounts.2.seerr_user_id")
+    assert problem.message == (
+        "Local accounts, row 3, Seerr user ID: the same Seerr user ID is there twice"
+    )
+
+
+def test_an_unknown_key_of_a_row_names_the_row_and_not_the_key() -> None:
+    row = {"seerr_user_id": 12, "person": "pn-k3m9x2pq7"}
+    refused = _seerr_refusal([row, {**row, "seerr_user_id": 15, "nickname": "x", "colour": "y"}])
+    [problem] = form_problems(refused, (), SEERR.schema)
+    assert (problem.field, problem.key) == ("options", "local_accounts")
+    assert problem.message == "Local accounts, row 2: has a field this app does not know."
+    assert form_error(refused)[0] == problem.message

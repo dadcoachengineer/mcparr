@@ -11,6 +11,9 @@ interface ModalProps {
   footer?: ReactNode | ((leave: () => void) => ReactNode);
   // Ask before Escape discards what was typed or changed in it: for an edit form.
   guardEdits?: boolean;
+  // Something was changed by a means that fires no change event, such as a row removed by its
+  // button: guarded as a typed change is.
+  changed?: boolean;
   // Ask this before Escape or the close button leaves, while something would be lost: the parent
   // decides when (null: nothing to lose).
   confirmClose?: { question: string; leave: string; stay: string } | null;
@@ -55,6 +58,7 @@ export function Modal({
   children,
   footer,
   guardEdits = false,
+  changed = false,
   confirmClose = null,
 }: ModalProps): ReactNode {
   const titleId = useId();
@@ -70,7 +74,7 @@ export function Modal({
   const mustAsk = useRef(false);
   mustAsk.current = confirmClose !== null;
   const ask = (): void => {
-    if (edited.current || mustAsk.current) {
+    if (edited.current || changed || mustAsk.current) {
       setDiscarding(true);
     } else {
       close.current();
@@ -129,7 +133,7 @@ export function Modal({
 
   return (
     <div className="modal-backdrop">
-      {typed && <UnsavedGuard />}
+      {(typed || changed) && <UnsavedGuard />}
       <div
         ref={dialog}
         className="modal"

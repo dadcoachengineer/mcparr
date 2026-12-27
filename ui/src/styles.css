@@ -830,6 +830,61 @@ textarea {
   border-radius: var(--radius);
   padding: 6px 12px;
 }
+/* An option that is a list of small records (#611): its name in the labels' column, then a row
+   of boxes each, with a button to remove it. */
+.records {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  gap: 4px var(--label-gap);
+}
+.records-label {
+  color: var(--text-strong);
+  font-weight: 500;
+  text-align: right;
+}
+.records-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.records-entry,
+.records-row {
+  width: 100%;
+}
+.records-row {
+  display: grid;
+  grid-template-columns: var(--columns) 36px;
+  gap: 10px;
+  align-items: center;
+}
+.records-row input {
+  width: 100%;
+  min-width: 0;
+}
+.records-row .icon-button {
+  color: var(--muted);
+}
+.records-head {
+  color: var(--muted);
+  font-size: 13px;
+}
+.form .records-body p.field-error {
+  margin: 4px 0 0;
+}
+@media (width <= 768px) {
+  .records {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .records-label {
+    text-align: left;
+  }
+  .records-row {
+    grid-template-columns: minmax(0, 84px) minmax(0, 1fr) 32px;
+    gap: 8px;
+  }
+}
+
 button.danger {
   border-color: var(--error);
   color: var(--error);

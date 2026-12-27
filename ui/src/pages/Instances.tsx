@@ -39,10 +39,12 @@ import { Modal } from "../components/Modal";
 import { AppIcon } from "../components/AppIcon";
 import { LogCheck } from "../components/LogCheck";
 import { NameChoices } from "../components/NameChoices";
+import { RecordRows } from "../components/RecordRows";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
 import {
   defaultText,
+  emptyRow,
   type Field,
   FieldErrors,
   type FieldValue,
@@ -51,6 +53,7 @@ import {
   NONE,
   offersNone,
   optionValues,
+  rowsOf,
   UNSET,
 } from "../schema";
 
@@ -239,7 +242,7 @@ export function InstancesPage(): ReactNode {
         <button
           type="button"
           aria-pressed={advanced}
-          title="Environment variables and files as credential sources"
+          title="Credential sources and options that few people need"
           onClick={() => setAdvanced(!advanced)}
         >
           <SlidersHorizontal size={16} aria-hidden />
@@ -511,7 +514,7 @@ const CHANGED_SINCE = "The form has changed since: save again.";
 
 // A field of the form that the server refused, as the page marks it (#558): the sentence under the
 // field, the mark on the field, and what a screen reader is told.
-interface Mark {
+export interface Mark {
   ref: (element: HTMLElement | null) => void;
   invalid: boolean;
   describedBy: string | undefined;
@@ -613,8 +616,32 @@ function InstanceEditor({
     "credential:",
     ...kind.credential_parts.map((part) => `credential:${part.name}`),
     "option:",
-    ...fields.map((field) => `option:${field.name}`),
+    ...fields.flatMap((field) => [
+      `option:${field.name}`,
+      ...(field.type === "records" ? rowsOf(values[field.name] ?? "") : []).flatMap((_, row) =>
+        field.columns.map((column) => `option:${field.name}.${row}.${column.name}`),
+      ),
+    ]),
   ];
+  // What is shown: an advanced field only with the advanced setting on. Its refusal is still said.
+  const shownFields = fields.filter((field) => advanced || !field.advanced);
+  const hiddenProblems = problems.filter((problem) =>
+    fields.some(
+      (field) =>
+        !shownFields.includes(field) &&
+        (problem.place === `option:${field.name}` || problem.place.startsWith(`option:${field.name}.`)),
+    ),
+  );
+  // A row removed by its button is an edit too, though no value was typed. A row with every box
+  // empty is not sent, so adding one is none.
+  const filled = (value: string): string =>
+    JSON.stringify(rowsOf(value).filter((row) => !emptyRow(row)));
+  const rowsChanged = fields.some(
+    (field) =>
+      field.type === "records" &&
+      touched.has(field.name) &&
+      filled(values[field.name] ?? "") !== filled(initialValue(field, instance?.options ?? {})),
+  );
   // Focus goes to the first wrong field once it is on the page: after the render that marks it,
   // and again after the advanced setting turns on a field that was not there.
   useEffect(() => {
@@ -715,7 +742,14 @@ function InstanceEditor({
     if (place === "credential:") return JSON.stringify(sources);
     if (place.startsWith("credential:")) return JSON.stringify(sources[place.slice(11)] ?? null);
     if (place === "option:") return JSON.stringify(values);
-    if (place.startsWith("option:")) return JSON.stringify(values[place.slice(7)] ?? null);
+    if (place.startsWith("option:")) {
+      const option = place.slice(7).split(".")[0] ?? "";
+      const value = values[option] ?? null;
+      // An empty row is dropped as the form is sent, which is not a change to it.
+      return fields.some((field) => field.name === option && field.type === "records")
+        ? JSON.stringify(rowsOf(value ?? "").filter((row) => !emptyRow(row)))
+        : JSON.stringify(value);
+    }
     return "";
   };
   const latest = useRef(stampOf);
@@ -725,6 +759,18 @@ function InstanceEditor({
     const places = ["name", "friendly_name", "url", ...order];
     const sent = new Map(places.map((place) => [place, stampOf(place)]));
     const unchanged = (place: string): boolean => latest.current(place) === sent.get(place);
+    // Rows with every box empty are not sent, so they leave the form: a row's number is then the
+    // one the server names.
+    setValues((current) => {
+      const next = { ...current };
+      for (const field of fields) {
+        const value = current[field.name] ?? "";
+        if (field.type === "records" && value !== "") {
+          next[field.name] = JSON.stringify(rowsOf(value).filter((row) => !emptyRow(row)));
+        }
+      }
+      return next;
+    });
     setBusy(true);
     setError(null);
     setSummary(null);
@@ -954,6 +1000,7 @@ function InstanceEditor({
       onClose={onClose}
       footer={footer}
       guardEdits
+      changed={rowsChanged}
     >
       <ErrorNote message={error} />
       <form id="instance-form" className="form" noValidate onSubmit={save}>
@@ -1197,11 +1244,52 @@ function InstanceEditor({
             </fieldset>
           );
         })}
-        {fields.length > 0 && (
+        {hiddenProblems.map((problem) => {
+          const here = mark(problem.place);
+          return (
+            <p key={problem.place} className="field-error" id={here.id} role={here.alert ? "alert" : undefined}>
+              {here.message}{" "}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  onShowAdvanced();
+                  setFocusAt({ place: problem.place, round: Date.now() });
+                }}
+              >
+                Show advanced
+              </button>
+            </p>
+          );
+        })}
+        {(shownFields.length > 0 || mark("option:").message !== null) && (
           <fieldset>
             <legend>Options</legend>
             <FieldNote mark={mark("option:")} />
-            {fields.map((field) => (
+            {shownFields.map((field) =>
+              field.type === "records" ? (
+                <RecordRows
+                  key={field.name}
+                  field={field}
+                  value={values[field.name] ?? ""}
+                  mark={mark}
+                  onChange={(value, place) => {
+                    const option = `option:${field.name}`;
+                    setProblems((current) =>
+                      current.filter(
+                        (problem) =>
+                          problem.place !== option &&
+                          problem.place !== "option:" &&
+                          (place === null
+                            ? !problem.place.startsWith(`${option}.`)
+                            : problem.place !== place),
+                      ),
+                    );
+                    setTouched((current) => new Set(current).add(field.name));
+                    setValues((current) => ({ ...current, [field.name]: value }));
+                  }}
+                />
+              ) : (
               <OptionField
                 key={field.name}
                 field={field}
@@ -1224,7 +1312,8 @@ function InstanceEditor({
                   setValues((current) => ({ ...current, [field.name]: value }));
                 }}
               />
-            ))}
+              ),
+            )}
             {kind.name === "docker" && original !== null && (
               <LogCheck
                 names={containerNames}
