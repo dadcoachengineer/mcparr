@@ -3,62 +3,62 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.6.3
 
-- **One Save or Test marks every wrong field** of a form (#619). In Settings, General, a number not
-  written in digits no longer hides a wrong bind address or URL base, and a port out of range no
-  longer hides allowed hosts or origins that leave you out. In the instance form, a wrong address,
-  id, credential or value the page cannot read no longer hides another, and a taken id is marked at
-  the id field.
+Corrections from the first days with 0.6.2, and a few things its testers asked for. The apps and
+tools are the same as in 0.6.2, and MCParr is still read-only.
+
+**Upgrading from 0.6.2:**
+
+- Pull the image again and recreate the container: the tag `0.6` now means 0.6.3. Then reconnect
+  every client. One that keeps 0.6.2's description of the tools can say "Structured content does not
+  match the tool's output schema" until it reconnects.
+- Upgrade each computer that runs `mcparr --stdio` by itself.
+- **Going back to 0.6.2:** if you use the new `local_accounts` setting of a Seerr instance, take it
+  out first: remove every row in the instance's form and save, or delete the `local_accounts` lines
+  from `config.yaml`, and the `options:` line above them if nothing else stands under it. 0.6.2
+  refuses a file that has the setting, even with an empty list.
+  [The upgrade guide](https://github.com/dadcoachengineer/mcparr/blob/v0.6.3/docs/install.md) has
+  the details.
 
 **New:**
 
-- `docker_logs` takes `exclude`, a text whose lines are left out, such as an unpacker's progress
-  lines ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). As `contains`, it is a
-  plain text in any letter case, compared with each line as it is shown. The call reads further
-  back, up to the last 2,000 lines, until the lines asked for are left, and `lines_excluded` says
-  how many were left out.
+- **`stack_timeline` says which containers were removed** ([#623](https://github.com/dadcoachengineer/mcparr/issues/623)) between two snapshots of a
+  Docker. The database keeps two keyed codes for each container and no name. Names are held in
+  memory only, so after a restart the answer gives just the number. A snapshot reads one more
+  container list for this, unless `docker_containers` is switched off, and removals are reported only
+  between two snapshots taken since the upgrade.
+- **`stack_timeline` says how much space was free** ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)) where Sonarr, Radarr and Lidarr keep
+  their media, with the time of the snapshot it comes from. It sends no request for this.
+- **Narrow `seerr_requests` by title or by person** ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` compares the titles that
+  Sonarr and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says
+  how many it read. `person` takes the code an earlier answer gave. For it, MCParr now reads Seerr's
+  user list (`GET /api/v1/user`).
+- **Say which person a local Seerr account is** ([#611](https://github.com/dadcoachengineer/mcparr/issues/611)). The `local_accounts` setting of a Seerr
+  instance gives that account's requests a `person` code, and the answer says that the code comes
+  from the setting. In the instance's form it shows with **Show advanced** on.
+- **Leave lines out of a log** ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `docker_logs` takes `exclude`, such as a text that all of
+  an unpacker's progress lines hold. The call reads back through the last 2,000 lines until the lines
+  asked for are left, and says how many it left out.
 
 **Fixed:**
 
-- A search that matches nothing says so, and no longer reads like an empty app
-  ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` says that no
-  proxy host matches and how many were searched (`hosts_searched`), where it said "0 of 0 proxy
-  hosts". `radarr_item`, `sonarr_item`, `lidarr_item` and `calibreweb_find` say so too.
-- A page of `qbittorrent_log` that is cut to fit says how many older messages follow in all, not
-  only how many of the page are left out
-  ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)). With `contains` the number of
-  matches is not known, so none is claimed.
-
-**New:**
-- **Narrow `seerr_requests` by title or by person**
-  ([#627](https://github.com/dadcoachengineer/mcparr/issues/627)). `search` matches the titles Sonarr
-  and Radarr hold, passing over accents and case, among up to 2,000 requests a call, and says how
-  many it read. `person` takes the code an earlier answer gave, and Seerr filters by that user. For
-  `person`, MCParr now reads Seerr's user list (`GET /api/v1/user`).
-
-- **Say which person a local Seerr account is**
-  ([#611](https://github.com/dadcoachengineer/mcparr/issues/611)). The optional `local_accounts`
-  setting of a Seerr instance gives that account's requests a `person` code, and the answer says the
-  code comes from the setting. The Instances form lists them, two boxes per account, with
-  **Show advanced** on. 0.6.2 refuses a `config.yaml` that has it: remove it before going
-  back.
-
-**Fixed:**
-- **`seerr_requests` names the next `offset` on a last page that is cut for size**
-  ([#624](https://github.com/dadcoachengineer/mcparr/issues/624)). Before, a reader that followed
-  `offset` stopped early: at 252 of 655 requests with `limit=500`.
-
-- `stack_timeline` reads the restart count of a container whose name is masked, so one that Docker
-  keeps restarting is listed as trouble. Its pointer to `docker_container` gives the short id, and
-  the note about unread containers says that asking again may help only where it can; past the 100
-  containers whose details a call reads for each Docker, it points to `docker_container` (#618).
-- `stack_timeline` says which containers were removed between two snapshots of a Docker. A snapshot
-  keeps two keyed codes for each container and no name; names are held in memory only, so after a
-  restart only the number is given. It takes one more container list when a snapshot is due, and
-  nothing is said until two snapshots have been taken since the upgrade (#623).
-- `stack_timeline` says how much space was free where Sonarr, Radarr and Lidarr keep their media at
-  the latest snapshot, with the time of that snapshot, and no request of its own (#627).
+- **A container that keeps crashing is listed as trouble also when its name is hidden**
+  ([#618](https://github.com/dadcoachengineer/mcparr/issues/618)). `stack_timeline` couldn't read its restart count before.
+- **`seerr_requests` leads to the last request** ([#624](https://github.com/dadcoachengineer/mcparr/issues/624)). When its last page was cut for size, it
+  named no next `offset`, and a reader stopped early.
+- **A search that matches nothing says so** ([#625](https://github.com/dadcoachengineer/mcparr/issues/625)). `npm_proxy_hosts` said "0 of 0 proxy hosts",
+  as if there were none. It now says how many it searched. `radarr_item`, `sonarr_item`,
+  `lidarr_item` and `calibreweb_find` also say that nothing matches.
+- **A cut page of `qbittorrent_log` says how many older messages follow in all** ([#626](https://github.com/dadcoachengineer/mcparr/issues/626)), except
+  with `contains`, where the number isn't known.
+- **One Save or Test marks the wrong fields of a form together** ([#619](https://github.com/dadcoachengineer/mcparr/issues/619)). In Settings, General, a
+  number not written in digits no longer hides a wrong bind address or URL base, and a port out of
+  range no longer hides an allowed hosts or origins list that leaves you out. In the instance form,
+  a wrong address, id, credential or value the page cannot read no longer hides another, and a taken
+  id or friendly name is marked at its field. Two checks can still come later: with no list of
+  allowed origins, this page's origin is judged once the port is right, and an environment variable
+  or a file that a credential names is read once the rest of the form is right.
 
 ## 0.6.2
 

@@ -1089,6 +1089,11 @@ async def test_the_lines_left_out_are_counted_among_the_lines_looked_at() -> Non
     assert "lines_looked_at" not in plain.model_dump()
 
 
+async def test_one_line_looked_at_is_said_in_the_singular() -> None:
+    output, _ = await logs(["progress 1"], {"exclude": "progress"})
+    assert "1 line that holds the `exclude` text left out, of the 1 line looked at" in output.text()
+
+
 # --- where the masking runs -----------------------------------------------------------------------
 
 LONG = [f"kept {i:04d} " + "x " * 5_000 for i in range(1_800)]
