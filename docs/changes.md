@@ -49,8 +49,9 @@ confirm it:** no setting gives it to the assistant.
 - **Only a pending request is declined.** Overseerr and Jellyseerr would decline any request, so
   MCParr looks at the status at the preview and again before it sends.
 
-If Seerr's CSRF protection is on, Seerr refuses the change (HTTP 403): that protection takes no API
-key. Hiding display names for Seerr under masking also leaves the requester's name out.
+Seerr refuses the change with HTTP 403 if its CSRF protection is on, which takes no API key, or if
+the key may not manage requests. It refuses with HTTP 409 if the request stopped being pending just
+then. Hiding display names for Seerr under masking also leaves the requester's name out.
 
 ## Who confirms
 
@@ -96,9 +97,6 @@ ask you.
 | `The target changed since the preview` | Sonarr or the series changed. Ask again. |
 | `This change needs a person to confirm it` | Your program can't be asked. See [which programs can](#which-programs-can-show-the-question). |
 | `Sonarr refused the change` | Sonarr said no. Look in Sonarr. |
-| `Seerr refused the change (HTTP 403)` | Seerr's CSRF protection is on, or the key may not manage requests. |
-| `Seerr refused the change (HTTP 409)` | The request was not pending any more. |
-| `This request is not pending` | Someone else approved or declined it. Nothing was sent. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
 ## When something goes wrong
