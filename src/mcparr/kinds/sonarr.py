@@ -19,6 +19,14 @@ Confirmed in Sonarr's source (``src/Sonarr.Api.V3``, branch ``develop``, read 20
   stored rows as well (``EpisodeFileController.GetEpisodeFiles``), but is not used: the episode
   answer already holds each file, and ``episodefile`` by series would read every season.
 
+What ``sonarr_series`` filters by, confirmed at tag ``v4.0.20.3014`` (GPL-3.0, read for facts
+only; ``docs/services.md`` links the files): a series' ``status`` is one of four values
+(``SeriesStatusType``), and its ``statistics`` are sums over all its seasons, specials included
+(``SeriesStatisticsRepository``): ``totalEpisodeCount`` all episodes, ``episodeFileCount`` those
+with a file, ``episodeCount`` those with a file or that are monitored and have aired. The list
+(``SeriesController.AllSeries``) sends no ``statistics`` for a series with no episodes, while the
+read of one series sends zeros.
+
 ``/api/v3/series/{id:int}`` takes a whole number only, so ``/api/v3/series/lookup`` (a TVDB search)
 can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route is on the list.
 """
@@ -29,7 +37,7 @@ import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, Any, Final, Self
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -834,7 +842,9 @@ class Items(ToolOutput):
             head = "no series matches the title"
         lines = [f"{KIND} {self.instance}: {head}"]
         for s in self.items:
-            have = f", {s.episodes_with_files}/{s.episodes} episodes" if s.episodes else ""
+            have = ""
+            if s.episodes is not None and s.episodes_with_files is not None:
+                have = f", {s.episodes_with_files}/{s.episodes} episodes"
             state = _series_state(s.status, s.monitored)
             lines.append(f"{s.id}: {s.title} ({s.year}){state}{have}")
         if self.note:
@@ -862,6 +872,23 @@ def _season_episode_line(e: SeasonEpisode) -> str:
     )
     have = f" {e.file_name}" if e.file_name else " (no file)"
     return f"{e.id}: {number_text} {e.title or ''}{have}"
+
+
+# What Sonarr's read of one series answers for a series with no episodes.
+_NO_EPISODES: Final = {
+    "episodeCount": 0,
+    "episodeFileCount": 0,
+    "totalEpisodeCount": 0,
+    "sizeOnDisk": 0,
+}
+
+
+def _listed(entry: dict[str, Any]) -> dict[str, Any]:
+    """An entry of the series list, with its zeros where it has no episodes: the list leaves
+    ``statistics`` out for such a series (see above). Not for the read of one series."""
+    if "statistics" in entry:
+        return entry
+    return {**entry, "statistics": _NO_EPISODES}
 
 
 def _series(item: Mapping[str, Any]) -> Series:
@@ -917,6 +944,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                     found.append(entry)
 
         await read_each(context, instance, "library", take, rows=("id", "title"))
+        found = [_listed(entry) for entry in found]
     page: SeasonEpisodes | None = None
     note: str | None = None
     if arguments.episodes:
@@ -1163,7 +1191,24 @@ async def _season_page(
 # --- sonarr_series --------------------------------------------------------------------------------
 
 
+# Sonarr's ``SeriesStatusType``, as its API writes it.
+SeriesStatus = Literal["continuing", "ended", "upcoming", "deleted"]
+
+
 class SeriesInput(lib.LibraryInput):
+    narrows = (*lib.LibraryInput.narrows, "status", "monitored", "complete")
+
+    status: SeriesStatus | None = Field(default=None, description="Only series of this status")
+    monitored: bool | None = Field(
+        default=None,
+        description="true: only series Sonarr monitors; false: only those it does not",
+    )
+    complete: bool | None = Field(
+        default=None,
+        description="true: only complete series, as the tool's description says; false: only "
+        "those that are not",
+    )
+
     @model_validator(mode="before")
     @classmethod
     def _no_quality(cls, data: Any) -> Any:
@@ -1184,9 +1229,28 @@ class SeriesRow(ToolItem):
     seasons: int | None
     episodes: int | None
     episodes_with_files: int | None
+    episodes_not_counted: int | None = Field(
+        description="Episodes not in `episodes`: no file, and not monitored, not aired yet or "
+        "with no air date"
+    )
     size_on_disk_bytes: float | None
     added: str | None = Field(description="When Sonarr got the series (UTC)")
     tvdb_id: int | None
+
+
+NOT_COUNTED: Final = (
+    "Episodes not counted have no file, and are not monitored, have not aired yet or have no "
+    "air date."
+)
+
+
+def _episode_counts(row: SeriesRow) -> str:
+    if row.episodes is None or row.episodes_with_files is None:
+        return "episode counts not stated"
+    said = f"{row.episodes_with_files}/{row.episodes} episodes"
+    if row.episodes_not_counted:
+        said += f" ({row.episodes_not_counted} more not counted)"
+    return said
 
 
 class SeriesList(lib.LibraryPage):
@@ -1200,14 +1264,20 @@ class SeriesList(lib.LibraryPage):
             )
             lines.append(
                 f"{r.id}: {r.title} ({r.year}){_series_state(r.status, r.monitored)}, "
-                f"{r.episodes_with_files}/{r.episodes} episodes, "
-                f"{gib}, added {(r.added or '?')[:10]}"
+                f"{_episode_counts(r)}, {gib}, added {(r.added or '?')[:10]}"
             )
         lines.extend(self.own_notes())
         return "\n".join(lines)
 
+    def own_notes(self) -> list[str]:
+        said = super().own_notes()
+        if any(r.episodes_not_counted for r in self.items):
+            said.append(NOT_COUNTED)
+        return said
 
-def _series_row(entry: Mapping[str, Any]) -> lib.Row:
+
+def _series_row(listed: dict[str, Any]) -> lib.Row:
+    entry = _listed(listed)
     nested = entry.get("statistics")
     stats: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
     with_files = whole(stats.get("episodeFileCount"))
@@ -1227,12 +1297,62 @@ def _series_row(entry: Mapping[str, Any]) -> lib.Row:
             stats.get("seasonCount"),
             stats.get("episodeCount"),
             stats.get("episodeFileCount"),
+            stats.get("totalEpisodeCount"),
         ),
     )
 
 
+def _not_counted(counted: object, every: object) -> int | None:
+    """The episodes Sonarr did not count, or None where its numbers do not say."""
+    counted, every = whole(counted), whole(every)
+    if counted is None or every is None or not 0 <= counted <= every:
+        return None
+    return every - counted
+
+
+def _complete(row: lib.Row) -> bool | None:
+    """Sonarr counts at least one episode of the series and each one it counts has a file; None
+    where one of its three numbers is missing or they contradict each other."""
+    *_, counted, with_files, every = row.entry
+    counted, with_files = whole(counted), whole(with_files)
+    if counted is None or with_files is None or _not_counted(counted, every) is None:
+        return None
+    if not 0 <= with_files <= counted:
+        return None
+    return counted > 0 and with_files == counted
+
+
+def _series_filters(arguments: SeriesInput) -> list[lib.Also]:
+    """The filters of Sonarr's own that were asked for."""
+    asked: list[lib.Also] = []
+    if arguments.status is not None:
+
+        def status(row: lib.Row) -> bool | None:
+            said = row.entry[3]
+            return said == arguments.status if isinstance(said, str) and said else None
+
+        asked.append(("status", status))
+    if arguments.monitored is not None:
+
+        def monitored(row: lib.Row) -> bool | None:
+            said = flag(row.entry[4])
+            return None if said is None else said == arguments.monitored
+
+        asked.append(("monitored", monitored))
+    if arguments.complete is not None:
+
+        def complete(row: lib.Row) -> bool | None:
+            said = _complete(row)
+            return None if said is None else said == arguments.complete
+
+        asked.append(("complete", complete))
+    return asked
+
+
 def _series_page_row(row: lib.Row) -> SeriesRow:
-    series_id, title, year, status, monitored, tvdb_id, seasons, episodes, with_files = row.entry
+    series_id, title, year, status, monitored, tvdb_id, seasons, episodes, with_files, every = (
+        row.entry
+    )
     return SeriesRow(
         id=whole(series_id),
         title=text(KIND, "series.title", title),
@@ -1242,6 +1362,7 @@ def _series_page_row(row: lib.Row) -> SeriesRow:
         seasons=whole(seasons),
         episodes=whole(episodes),
         episodes_with_files=whole(with_files),
+        episodes_not_counted=_not_counted(episodes, every),
         size_on_disk_bytes=row.size,
         added=row.added,
         tvdb_id=whole(tvdb_id),
@@ -1251,7 +1372,7 @@ def _series_page_row(row: lib.Row) -> SeriesRow:
 async def series_list(context: ToolContext, arguments: SeriesInput) -> SeriesList:
     instance = choose_instance(context, KIND, arguments.instance)
     rows = await lib.read_library(context, instance, _series_row, ("id", "title"))
-    chosen = lib.select(rows, arguments)
+    chosen = lib.select(rows, arguments, also=_series_filters(arguments))
     shown = [_series_page_row(r) for r in chosen.page]
     return SeriesList(
         instance=instance,
@@ -1391,11 +1512,14 @@ TOOLS: Final = (
             "Sonarr's whole series library as a list, filtered and sorted, with the totals of "
             "the whole filter: how many series match and how much space they take. Ask it for "
             "what takes the most space (`sort`=size), what was added in a period (`added_since`, "
-            "`added_before`) or series with no episode files (`has_file`=false). Each row: "
-            "Sonarr's id, title, year, status, seasons, episodes and those with files, size on "
-            "disk, when Sonarr got it. It has no quality or resolution: Sonarr's series list "
-            "does not carry the quality of its files. Read from Sonarr's own library, never a "
-            "search. " + lib.NOT_PLAYED
+            "`added_before`) or series with no episode files (`has_file`=false). `status`, "
+            "`monitored` and `complete` filter too. Complete: Sonarr counts at least one "
+            "episode, and each one it counts has a file. It counts an episode that has a file, "
+            "or is monitored and has aired, specials too. Each row: Sonarr's id, title, year, "
+            "status, monitored, seasons, episodes counted, those with files and those not "
+            "counted, size on disk, when Sonarr got it. It has no quality or resolution: "
+            "Sonarr's series list does not carry the quality of its files. Read from Sonarr's "
+            "own library, never a search. " + lib.NOT_PLAYED
         ),
         service=KIND,
         input_model=SeriesInput,

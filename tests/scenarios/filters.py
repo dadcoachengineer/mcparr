@@ -117,6 +117,11 @@ def _request_state(world: World, row: dict[str, Any], value: Any) -> bool:
     return bool(row["status"] == value)
 
 
+def _complete_series(world: World, row: dict[str, Any], value: Any) -> bool:
+    done = row["episodes"] > 0 and row["episodes_with_files"] == row["episodes"]
+    return done is value
+
+
 def mixed_categories(world: World) -> World:
     """The stalled downloads, with one Transmission torrent in another category."""
     world = stalled_downloads(world)
@@ -266,6 +271,9 @@ FILTERS: tuple[Filter, ...] = (
     Filter("kuma_status", "status", world=media_disk_full),
     Filter("plex_recent", "section_id", fits=_plex_section, values=(1, 2)),
     Filter("tracearr_watched", "media_type", holds="media_type", values=("movie", "episode")),
+    Filter("sonarr_series", "status", values=("continuing", "ended")),
+    Filter("sonarr_series", "monitored", values=(True, False)),
+    Filter("sonarr_series", "complete", fits=_complete_series, values=(True, False)),
 )
 
 _PICKS_ONE = "one of id or a name is required: the answer is the match itself, not a list to cut"

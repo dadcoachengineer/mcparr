@@ -237,7 +237,8 @@ async def test_a_title_is_found_across_the_stack() -> None:
             "2",
             fenced("sonarr", "series.title", "Other Show"),
             None,
-            "status unknown",
+            # Sonarr's list sends no statistics for a series with no episodes.
+            "status unknown, 0 of 0 episodes with files",
         ),
         (
             "radarr",

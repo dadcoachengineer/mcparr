@@ -196,6 +196,8 @@ def _series(world: World) -> list[dict[str, Any]]:
                     "seasonCount": 2,
                     "episodeCount": 16,
                     "episodeFileCount": 10 + len(files),
+                    # Two more that have not aired yet.
+                    "totalEpisodeCount": 18,
                     "sizeOnDisk": int((10 * 2.4 + 2.4 * len(files)) * GB),
                 },
             }
