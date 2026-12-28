@@ -892,9 +892,8 @@ def _list_option(
     found: dict[type, Any] = {type(one): one for one in constraints}
     if marked or len(found) != len(constraints) or set(found) != {_MIN_LENGTH, _MAX_LENGTH}:
         raise RegistryError(f"{where}: a list has a min_length and a max_length, and no more")
+    # The bounds themselves are judged in the published schema, by check_input_schema.
     least, most = found[_MIN_LENGTH].min_length, found[_MAX_LENGTH].max_length
-    if not 1 <= least <= most <= MAX_ITEMS:
-        raise RegistryError(f"{where}: a list takes from 1 to at most {MAX_ITEMS} items")
     return {"type": "array", "items": option, "minItems": least, "maxItems": most}
 
 
