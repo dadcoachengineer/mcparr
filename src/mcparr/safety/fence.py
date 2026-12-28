@@ -25,6 +25,9 @@ FENCE_CLOSE = "<</>>"
 TRUNCATION_MARKER = "…[truncated]"
 DEFAULT_MAX_LENGTH = 500
 
+# A fence's opening or closing mark, as :func:`fence` writes it. Text inside a fence has no ``<``.
+MARKS: Final = re.compile(rf"<<untrusted:[^<>]*>>|{re.escape(FENCE_CLOSE)}")
+
 _LABEL = re.compile(r"[a-z][a-z0-9_]*")
 _FIELD = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 # Whitespace that would break a line or a record: replaced by a space, not removed, so words stay
@@ -164,3 +167,19 @@ def _cut(text: str, limit: int, whole: Collection[str]) -> int:
             if start != -1:
                 cut, moved = start, True
     return cut
+
+
+def marks_of(text: str) -> list[str] | None:
+    """The fence marks of ``text`` in order, or None where an opening has no end of its own."""
+    marks = MARKS.findall(text)
+    paired = len(marks) % 2 == 0 and all(
+        opening != FENCE_CLOSE and closing == FENCE_CLOSE
+        for opening, closing in zip(marks[::2], marks[1::2], strict=True)
+    )
+    return marks if paired else None
+
+
+def same_marks(before: str, after: str) -> bool:
+    """Whether ``after`` has the fences of ``before``, each whole."""
+    marks = marks_of(before)
+    return marks is not None and marks_of(after) == marks

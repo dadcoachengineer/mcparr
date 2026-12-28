@@ -20,6 +20,12 @@ heading to the next, as the notes of that version's GitHub Release.
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
 
+**Fixed:**
+
+- An error that quotes an app's text, after a failed change or a request that Transmission refused,
+  no longer loses the end mark of that text. Where the text cannot be shown safely with its marks,
+  the error says that the details are left out (#651).
+
 ## 0.7.1
 
 Clearer answers, mostly from the first production test of 0.7.0. The apps and tools are the same,
