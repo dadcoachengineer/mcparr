@@ -69,6 +69,8 @@ _log = logging.getLogger("mcparr.web")
 OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
     "then download episodes of a series that is monitored.",
+    "seerr_decline_request": "Declines one pending request; the person who asked can get a "
+    "message, and MCParr can't undo it.",
 }
 
 

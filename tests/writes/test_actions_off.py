@@ -51,10 +51,11 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
+    "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
     "from mcparr.writes.actions.sonarr import SET_MONITORED",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED"]
+SHIPPED_ACTIONS = ["SET_MONITORED", "DECLINE_REQUEST"]
 
 
 def package() -> dict[str, str]:
@@ -147,15 +148,15 @@ def test_the_shipped_list_is_a_literal() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("= (SET_MONITORED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,) if os.environ.get('X') else ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, *found())"),
-        ("= (SET_MONITORED,)", "= (build(),)"),
-        ("= (SET_MONITORED,)", "= (unlisted,)"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, unlisted)"),
-        ("= (SET_MONITORED,)", "= ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS += found()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS = found()"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= tuple(load(os.environ.get('ACTIONS')))"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (SET_MONITORED,) if os.environ.get('X') else ()"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (SET_MONITORED, *found())"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (build(),)"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (unlisted,)"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (SET_MONITORED, unlisted)"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= ()"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (SET_MONITORED,)\nACTIONS += found()"),
+        ("= (SET_MONITORED, DECLINE_REQUEST)", "= (SET_MONITORED,)\nACTIONS = found()"),
         ("from typing import Final", "from typing import Final\nimport os"),
     ],
 )

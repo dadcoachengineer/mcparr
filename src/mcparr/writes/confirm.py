@@ -938,7 +938,7 @@ class Confirms:
             if why is None:
                 why = "the change ended before its request was sent"
             return _Ended("failed", f"not sent: {why}", sender.status)
-        if state is SendState.REFUSED:
+        if state is SendState.REFUSED and sender.status not in change.call.action.unknown_statuses:
             return _Ended("failed", "the app refused the change", sender.status)
         if state is not SendState.ANSWERED:
             return _Ended("unknown", sender.why or "cut off while it was sent", sender.status)
@@ -1030,6 +1030,8 @@ class Confirms:
             reason = sender.code
         elif ended.detail == "the app refused the change":
             first = f"{app} refused the change{status}. It was sent once and will not be again."
+            if sender.status is not None and (note := action.refusal_notes.get(sender.status)):
+                first = f"{first} {note}"
             reason = sender.code
         else:
             why = (ended.detail or "").removeprefix("not sent: ")
@@ -1037,6 +1039,17 @@ class Confirms:
             reason = sender.code if sender.why is not None else reasons.REFUSED
             if self._service.stopping:
                 reason = reasons.STOPPED
+        if ended.outcome == "unknown" and result is not None and result.observed:
+            shown = self._previews.describe(
+                change.call,
+                change.gate.instance,
+                Plan(target=change.plan.target, changes=result.observed, facts={}),
+                meaning=False,
+            )
+            extra = [
+                f"Read back from {app}: {one['field']} is {_shown(one['new'])}."
+                for one in shown.changes
+            ]
         lines = [first, said.heading, said.target, *said.lines]
         # What the change means holds only where it was read back.
         if said.meaning is not None and ended.outcome == "applied":

@@ -20,6 +20,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.reload import Reloader
 from mcparr.service import McpService
+from mcparr.writes.actions.seerr import DECLINE_REQUEST
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.journal import HEAD_FILE, KEY_FILE, Entry, Journal
 from mcparr.writes.settings import resolve
@@ -219,7 +220,10 @@ async def test_the_interface_of_a_server_is_given_the_record_and_the_actions(
     await serve(tmp_path, monkeypatch, first_poll)
     ((given, own, actions),) = seen
     assert given is own is not None
-    assert actions == {"sonarr_set_monitored": SET_MONITORED}
+    assert actions == {
+        "sonarr_set_monitored": SET_MONITORED,
+        "seerr_decline_request": DECLINE_REQUEST,
+    }
 
 
 async def test_the_server_tries_a_record_again_and_tells_the_clients(

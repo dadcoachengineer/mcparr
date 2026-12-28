@@ -168,3 +168,19 @@ def test_a_plan_with_no_change_lists_none() -> None:
     assert plan(changes=(), no_change=True).no_change
     with pytest.raises(ValueError, match="no change"):
         plan(no_change=True)
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"items_word": "Two words"}, "items_word"),
+        ({"items_word": ""}, "items_word"),
+        ({"refusal_notes": {500: "A note."}}, "refusal_notes"),
+        ({"refusal_notes": {403: ""}}, "refusal_notes"),
+        ({"unknown_statuses": frozenset({200})}, "unknown_statuses"),
+        ({"unknown_statuses": {404}}, "unknown_statuses"),
+    ],
+)
+def test_what_an_answer_is_worded_by_is_held_to_its_form(changed: dict[str, Any], why: str) -> None:
+    with pytest.raises(ActionSpecError, match=why):
+        action(**changed)

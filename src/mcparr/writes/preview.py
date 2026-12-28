@@ -1038,7 +1038,7 @@ class Previews:
                     f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
                     for one in changes
                 ),
-                *([f"Items ({len(items)}):"] if items else []),
+                *([f"{action.items_word.capitalize()} ({len(items)}):"] if items else []),
                 *(f"- {item}" for item in items),
                 *needs,
             ],

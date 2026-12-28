@@ -10,9 +10,10 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
 It sends no request that makes an app search an indexer, contact a tracker, rescan a library or
-touch a download. It can make one change: turn monitoring of a Sonarr series on or off. That is off
-by default, and MCParr asks you in the conversation before each change, unless you let the assistant
-confirm. Sonarr may download episodes of a series you monitor. Read
+touch a download. It can make two changes: turn monitoring of a Sonarr series on or off, and decline
+a pending request in Seerr. Each is off by default. MCParr asks you in the conversation before each
+change, unless you let the assistant confirm; declining a request you always confirm. Sonarr may
+download episodes of a series you monitor. Read
 [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
@@ -178,8 +179,9 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 `stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tool
-that makes a change, `sonarr_set_monitored`, is not in that count. It is offered only once you
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tools
+that make changes, `sonarr_set_monitored` and `seerr_decline_request`, are not in that count. Each
+is offered only once you
 [switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next
@@ -196,7 +198,7 @@ no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/mai
 - [The web interface](https://github.com/dadcoachengineer/mcparr/blob/main/docs/web-interface.md): signing in, instances, tools, activity and
   settings
 - [Services](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md): what every tool reads, and the credential it needs
-- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching the one change on, and what its answers mean
+- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching a change on, and what its answers mean
 - [Log export](https://github.com/dadcoachengineer/mcparr/blob/main/docs/log-export.md): sending logs to a syslog collector
 - [The hard rules](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules) (R1 to R7), each proved by a test
 - [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md): what changed in each release

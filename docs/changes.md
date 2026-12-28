@@ -1,8 +1,9 @@
 # Changes
 
-Version 0.7.0 can make one change: turn monitoring of a Sonarr series on or off. It is off until
-you switch it on. MCParr never changes a torrent, a queue, a file, a request or a container. Each
-change is sent at most once and recorded.
+MCParr can turn monitoring of a Sonarr series on or off, and
+[decline a pending request in Seerr](#declining-a-request). Each change is off until you switch it
+on. MCParr never changes a torrent, a queue, a file or a container. Each change is sent at most once
+and recorded.
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -30,6 +31,26 @@ offered, and your assistant has the tool `sonarr_set_monitored`. If not, check t
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
+
+## Declining a request
+
+`seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr. Switch
+it on as above, with **Local changes** for your Seerr, then **Decline a request**. **You always
+confirm it:** no setting gives it to the assistant.
+
+- **Other people are told, with no reason.** The person who asked, and any notification channel
+  Seerr is set up to tell, can get a message. To write it Seerr asks TMDB for the title.
+- **MCParr can't undo it,** and Seerr 3 has no way to. The title can usually be requested again,
+  and a watchlist that Seerr syncs can ask for it again by itself.
+- **The question names no title,** since Seerr stores none with a request. It shows the type, 4K,
+  the TMDB number, the seasons, who asked and when. Look the request up first.
+- **A movie's media status is reset,** also from available, and the question says where the media
+  is already there.
+- **Only a pending request is declined.** Overseerr and Jellyseerr would decline any request, so
+  MCParr looks at the status at the preview and again before it sends.
+
+If Seerr's CSRF protection is on, Seerr refuses the change (HTTP 403): that protection takes no API
+key. Hiding display names for Seerr under masking also leaves the requester's name out.
 
 ## Who confirms
 
@@ -75,6 +96,9 @@ ask you.
 | `The target changed since the preview` | Sonarr or the series changed. Ask again. |
 | `This change needs a person to confirm it` | Your program can't be asked. See [which programs can](#which-programs-can-show-the-question). |
 | `Sonarr refused the change` | Sonarr said no. Look in Sonarr. |
+| `Seerr refused the change (HTTP 403)` | Seerr's CSRF protection is on, or the key may not manage requests. |
+| `Seerr refused the change (HTTP 409)` | The request was not pending any more. |
+| `This request is not pending` | Someone else approved or declined it. Nothing was sent. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
 ## When something goes wrong

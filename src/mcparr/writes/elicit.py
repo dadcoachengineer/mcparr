@@ -229,7 +229,7 @@ def form_schema() -> types.ElicitRequestedSchema:
 # The question a person reads, in the order it is said. MCParr's words are all here but two, which
 # are the action's own: its phrase for what a yes does, and what the change means.
 _ASKS: Final = "{phrase} {title} in {app}{instance}?"
-_ITEMS: Final = "The items, {count} in all: {items}."
+_ITEMS: Final = "The {word}, {count} in all: {items}."
 _GOES: Final = "{field} goes from {old} to {new}."
 _LASTING: Final = "This cannot be undone."
 _UNSAID: Final = "MCParr asks {app} to make this change."
@@ -266,7 +266,7 @@ _EFFECT_WORDS: Final[Mapping[Effect, str]] = {
     Effect.DATA_LOSS: "data can be lost for good",
 }
 _AUDIENCE_WORDS: Final[Mapping[Audience, str]] = {
-    Audience.REQUESTER: "the person who asked",
+    Audience.REQUESTER: "the person who asked, and whoever else the app is set up to tell",
     Audience.ADMINS: "whoever the app's administrators set it to tell",
     Audience.APP_CHANNELS: "the app's own notification connections",
     Audience.OTHERS: "other people",
@@ -400,7 +400,7 @@ def build_prompt(
     if plan.items:
         # Each one whole: a title is never cut here.
         items = ", ".join(shown("item", item) for item in plan.items)
-        parts.append(_ITEMS.format(count=len(plan.items), items=items))
+        parts.append(_ITEMS.format(word=action.items_word, count=len(plan.items), items=items))
     for change in plan.changes:
         old, new = shown("old", change.old), shown("new", change.new)
         # By type too: 5 and "5" are a change, and would read as none.

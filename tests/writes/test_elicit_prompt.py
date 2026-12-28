@@ -263,8 +263,8 @@ def test_what_cannot_be_undone_and_who_is_told_are_said_in_fixed_words() -> None
     assert "cannot be undone" in lossy
     assert "data can be lost for good" in lossy
     told = frozenset({Effect.NOTIFY})
-    assert "Who is told: the person who asked." in prompt(
-        plan(), effects=told, audience=Audience.REQUESTER
+    assert "Who is told: the person who asked, and whoever else the app is set up to tell." in (
+        prompt(plan(), effects=told, audience=Audience.REQUESTER)
     )
     assert "MCParr cannot tell who." in prompt(plan(), effects=told)
     assert "Who is told" not in prompt(plan())
