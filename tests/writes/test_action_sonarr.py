@@ -26,6 +26,7 @@ from mcparr.writes.actions import sonarr as action
 from mcparr.writes.actions.sonarr import SET_MONITORED, SetMonitoredInput
 from mcparr.writes.classes import ActionClass, Confirmer
 from mcparr.writes.guard import check_arguments, check_request
+from mcparr.writes.settings import Restarts, Tags
 from mcparr.writes.spec import (
     ActionSpec,
     Change,
@@ -211,6 +212,12 @@ class Context:
 
     def options(self, instance: str) -> BaseModel:
         return KINDS["sonarr"].schema.options()
+
+    def tags(self, instance: str) -> Tags:
+        return Tags()
+
+    def restarts(self, instance: str) -> Restarts:
+        return Restarts()
 
     def writer(self, instance: str) -> WriteSender:
         assert instance == INSTANCE

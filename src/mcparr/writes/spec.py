@@ -30,6 +30,7 @@ from mcparr.writes.classes import (
 
 if TYPE_CHECKING:
     from mcparr.tools.registry import ToolInput
+    from mcparr.writes.settings import Restarts, Tags
 
 WRITE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -206,6 +207,15 @@ class PlanContext(Protocol):
         ...
 
     def options(self, instance: str) -> BaseModel: ...
+
+    def tags(self, instance: str) -> Tags:
+        """The owner's tag settings, the same for every instance. Where ``protected`` is None,
+        it cannot be read and every tag is protected."""
+        ...
+
+    def restarts(self, instance: str) -> Restarts:
+        """Which containers of ``instance`` the owner lets an action restart."""
+        ...
 
 
 class ApplyContext(PlanContext, Protocol):

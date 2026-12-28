@@ -55,6 +55,7 @@ from mcparr.writes.guard import GuardRefused, check_arguments, check_request
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
+from mcparr.writes.settings import Restarts, Tags, WriteSettings
 from mcparr.writes.spec import (
     FIELD_NAME,
     ActionSpec,
@@ -282,13 +283,17 @@ def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
 
 
 class PlanContext:
-    """What ``plan`` can reach: the reads of its action on the one instance of the preview. It
-    has no sender, and it keeps every client it gave out, to close them."""
+    """What ``plan`` can reach: the reads of its action on the one instance of the preview, and
+    of the owner's settings the tags and that instance's restarts alone (PRD rule R7), from the
+    runtime the gate found. It has no sender, and it keeps every client it gave out, to close
+    them."""
 
-    def __init__(self, inner: ToolContext, kind: str, instance: str) -> None:
+    def __init__(self, inner: ToolContext, kind: str, instance: str, writes: WriteSettings) -> None:
         self._inner = inner
         self._kind = kind
         self._instance = instance
+        self._tags = writes.tags
+        self._restarts = writes.docker.get(instance, Restarts())
         self.clients: list[ServiceClient] = []
 
     def instances(self, kind: str) -> list[str]:
@@ -311,6 +316,14 @@ class PlanContext:
     def options(self, instance: str) -> BaseModel:
         self._only(instance)
         return self._inner.options(instance)
+
+    def tags(self, instance: str) -> Tags:
+        self._only(instance)
+        return self._tags
+
+    def restarts(self, instance: str) -> Restarts:
+        self._only(instance)
+        return self._restarts
 
     async def close(self) -> None:
         """Close every client that was given out. A cancel does not cut this short."""
@@ -830,6 +843,7 @@ class Previews:
             self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
             action.service,
             gate.instance,
+            gate.runtime.writes,
         )
         try:
             plan = None

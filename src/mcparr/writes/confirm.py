@@ -73,6 +73,7 @@ from mcparr.writes.preview import (
     may_delegate,
     plan_words,
 )
+from mcparr.writes.settings import WriteSettings
 from mcparr.writes.spec import ApplyResult, Outcome, Plan, person_reasons
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
@@ -211,8 +212,15 @@ class _Sender:
 class _ApplyContext(PlanContext):
     """The reads of the plan's context and one sender, for the previewed instance."""
 
-    def __init__(self, inner: ToolContext, kind: str, instance: str, sender: _Sender) -> None:
-        super().__init__(inner, kind, instance)
+    def __init__(
+        self,
+        inner: ToolContext,
+        kind: str,
+        instance: str,
+        writes: WriteSettings,
+        sender: _Sender,
+    ) -> None:
+        super().__init__(inner, kind, instance, writes)
         self._sender = sender
 
     def writer(self, instance: str) -> _Sender:
@@ -845,6 +853,7 @@ class Confirms:
             self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
             action.service,
             gate.instance,
+            gate.runtime.writes,
             sender,
         )
         result = None
