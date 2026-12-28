@@ -157,8 +157,19 @@ def pies_by_library(by_id: dict[str, object]) -> Any:
     return answer
 
 
+def libraries_and_settings(libraries: object) -> Any:
+    """A cruddb that lists ``libraries``, with Pause all nodes off."""
+
+    def crud(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content)["data"]["collection"] == "SettingsGlobalJSONDB":
+            return httpx.Response(200, json={"_id": "globalsettings", "pauseAllNodes": False})
+        return httpx.Response(200, json=libraries)
+
+    return crud
+
+
 def answers(**overrides: object) -> dict[str, object]:
-    return {
+    given = {
         STATUS: {"status": "good", "version": "2.87.01", "os": "linux", "uptime": 45},
         NODES: NODE_ANSWER,
         CRUD: LIBRARIES,
@@ -167,6 +178,9 @@ def answers(**overrides: object) -> dict[str, object]:
         ),
         **overrides,
     }
+    if isinstance(given[CRUD], list):
+        given[CRUD] = libraries_and_settings(given[CRUD])
+    return given
 
 
 def fenced(field: str, value: str) -> str:
@@ -207,6 +221,20 @@ def test_the_request_list_is_exactly_these_reads() -> None:
     } == {
         ("GET", "/api/v2/status", "none", (), (), (), (), ()),
         ("GET", "/api/v2/get-nodes", "none", (), (), (), (), ()),
+        (
+            "POST",
+            "/api/v2/cruddb",
+            "json",
+            (
+                ("data.collection", "SettingsGlobalJSONDB"),
+                ("data.docID", "globalsettings"),
+                ("data.mode", "getById"),
+            ),
+            (),
+            (),
+            (),
+            (),
+        ),
         (
             "POST",
             "/api/v2/cruddb",
@@ -438,9 +466,11 @@ def test_the_kind_is_registered_with_an_optional_key() -> None:
 
 
 def test_each_tool_holds_only_its_own_requests() -> None:
-    assert allowed_for(tool(TDARR, "tdarr_nodes"), KINDS) == {"tdarr": frozenset({"nodes"})}
+    assert allowed_for(tool(TDARR, "tdarr_nodes"), KINDS) == {
+        "tdarr": frozenset({"nodes", "pause_all"})
+    }
     assert allowed_for(tool(TDARR, "tdarr_queue"), KINDS) == {
-        "tdarr": frozenset({"libraries", "pies", "nodes"})
+        "tdarr": frozenset({"libraries", "pies", "nodes", "pause_all"})
     }
     assert allowed_for(tool(TDARR, "tdarr_stats"), KINDS) == {
         "tdarr": frozenset({"libraries", "pies"})
@@ -586,7 +616,7 @@ async def test_an_answer_that_is_not_an_object_fails_the_probe(path: str) -> Non
 async def test_nodes_are_projected_without_addresses_config_or_folders() -> None:
     output, context = await call(TDARR, "tdarr_nodes", answers())
     assert isinstance(output, td.Nodes)
-    assert [(r.method, r.url.path) for r in context.sent] == [("GET", NODES)]
+    assert [(r.method, r.url.path) for r in context.sent] == [("GET", NODES), ("POST", CRUD)]
     assert output.total == 2
     assert not output.truncated
     busy, idle = output.nodes
@@ -819,9 +849,17 @@ async def test_the_queue_of_every_library() -> None:
         ("POST", PIES),
         ("POST", PIES),
         ("GET", NODES),
+        ("POST", CRUD),
     ]
     assert bodies(context.sent, CRUD) == [
-        {"data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}}
+        {"data": {"collection": "LibrarySettingsJSONDB", "mode": "getAll"}},
+        {
+            "data": {
+                "collection": "SettingsGlobalJSONDB",
+                "mode": "getById",
+                "docID": "globalsettings",
+            }
+        },
     ]
     assert bodies(context.sent, PIES) == [
         {"data": {"libraryId": "lib-video-01"}},
