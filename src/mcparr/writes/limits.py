@@ -1,0 +1,870 @@
+"""How many changes may be made, how often a person is asked, and what pauses a tool.
+
+**Where the counts come from.** The journal. Every limit but the preview budget is read from its
+rows with SQL, and the check of a change about to be sent runs inside the transaction that records
+it (:meth:`Limits.check`), so two tasks or two processes cannot both take the last place. What
+this process has read or allowed is also kept in memory on the monotonic clock: a row is as young
+as the younger of its two ages, so a wall clock set forward reopens nothing while the server runs,
+and one set back makes rows count for longer, never shorter.
+
+**What counts.** A change recorded as about to be sent counts against its class, however it ended:
+an unknown outcome counts as made, and an outcome that arrives later is not a second change. A
+question to a person counts from its ``asked`` row, answered or not. A failure counts once for
+its attempt, from the first row that shows it, also one learned late. A refusal by a limit, or
+before any preview token, counts for nothing (:class:`Reason`).
+
+**What a row must carry.** ``token_id``, ``tool``, the class, ``target_ref`` as
+:func:`target_reference` makes it, and on a ``refused`` row its :class:`Reason` as the detail. A
+value that is missing or cannot be read matches everything, and counts.
+
+**A journal that went back.** A restored database reuses row ids. When a restore is first seen
+acknowledged, what was kept in memory from before it is dropped. Where the newest row is older
+than one this process has read, or a row it knows is now another, and no new acknowledgement is
+there, nothing can be told: every call is refused until the server is started again.
+
+**Held in memory only.** The preview budget.
+
+After a backup was restored on purpose, what happened before is unknown, so every limit starts
+full: the caps and the prompt budget for an hour, a pause for as long as it is set to. After its
+hour a cap counts only the changes recorded since the restore was acknowledged.
+
+Every method reads the disk: call it from a worker thread.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import shutil
+import sqlite3
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from enum import Enum
+from pathlib import Path
+from types import MappingProxyType
+from typing import Final, NamedTuple
+
+from mcparr.db import Database, DatabaseError
+from mcparr.health import Health, Severity
+from mcparr.writes.classes import ActionClass
+from mcparr.writes.journal import (
+    _DISK_FULL,
+    HEALTH_DISK,
+    LOW_FREE_BYTES,
+    MIN_FREE_BYTES,
+)
+
+_log = logging.getLogger("mcparr.writes.limits")
+
+HOUR: Final = 3600.0
+DAY: Final = 86400.0
+# No limit looks further back: the longest pause and the window of failures before it.
+_HORIZON: Final = DAY + HOUR
+
+# Of one tool within an hour, this many close it.
+FAILURES: Final = 3
+DECLINES: Final = 3
+UNANSWERED: Final = 3
+
+MAX_PER_HOUR: Final = 10_000
+MAX_PER_DAY: Final = 100_000
+MAX_PROMPTS: Final = 1_000
+MAX_MINUTES: Final = 1_440
+MAX_BULK: Final = 25
+
+
+class Reason(Enum):
+    """The detail of a ``refused`` row."""
+
+    LIMIT = "limit"
+    """A limit refused it. It counts for nothing."""
+    GATE = "gate"
+    """Refused before any preview token or prompt. It counts for nothing."""
+    AFTER_TOKEN = "after_token"  # noqa: S105 - a reason, not a secret
+    """Refused after a valid preview token: a failure of the tool."""
+    TOO_FAST = "too_fast"
+    BAD_ANSWER = "bad_answer"
+    ELICIT_ERROR = "elicit_error"
+    NO_FORM = "no_form"
+    PROMPT_FATIGUE = "prompt_fatigue"
+    VOIDED = "voided"
+    """A question that no answer could send any longer: the settings were reloaded, or the
+    token's level changed. Nothing failed, so it counts neither as a failure of the tool nor
+    toward a target's cooldown. The question itself still counts against the prompt limit."""
+
+
+_QUIET: Final = frozenset({Reason.LIMIT.value, Reason.GATE.value})
+# A reason that is not one of these, or cannot be read, counts in all three.
+_NOT_A_FAILURE: Final = frozenset(
+    {
+        Reason.ELICIT_ERROR.value,
+        Reason.NO_FORM.value,
+        Reason.PROMPT_FATIGUE.value,
+        Reason.VOIDED.value,
+    }
+)
+_NO_COOLDOWN: Final = frozenset({Reason.AFTER_TOKEN.value, Reason.VOIDED.value})
+# The detail of the end of a question that a stopping server ended: nobody did anything, so it
+# counts neither toward the pause for unanswered questions nor toward a target's cooldown.
+SERVER_STOPPED: Final = "the server stopped"
+
+
+class Limit(Enum):
+    """Which limit refused."""
+
+    HOURLY = "changes per hour for this class"
+    DAILY = "changes per day for this class"
+    PREVIEWS = "previews per hour"
+    PROMPTS = "questions to a person per hour"
+    COOLDOWN = "a pause for this target"
+    BREAKER = "a pause for this tool"
+    BULK = "items in one call"
+    RESTORED = "the pause after a restored backup"
+    DISK = "free space for MCParr's data"
+    UNREADABLE = "MCParr's journal could not be read"
+    REWOUND = "MCParr's journal went back to an earlier state"
+    CLOCK = "the clock could not be read"
+    CALL = "the call could not be counted"
+
+
+# Refusals that are no limit reached: the owner has something to look at.
+_FAULTS: Final = frozenset({Limit.UNREADABLE, Limit.REWOUND, Limit.CLOCK, Limit.CALL})
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """Why nothing may be sent. ``ends_in`` is in seconds, None where it is not known or would
+    tell of another caller. It never holds a count or a cap."""
+
+    limit: Limit
+    ends_in: float | None = None
+    settings_unread: bool = False
+    """Some of the limit settings could not be read, and the strictest was used."""
+
+    @property
+    def tell_owner(self) -> bool:
+        """Whether the caller of the limits should raise a health message."""
+        return self.settings_unread or self.limit in _FAULTS
+
+    @property
+    def message(self) -> str:
+        text = f"Refused by a limit: {self.limit.value}. Nothing was sent."
+        if self.settings_unread:
+            text = f"{text} Some limit settings cannot be read."
+        if self.ends_in is None:
+            return text
+        minutes = max(1, math.ceil(self.ends_in / 60))
+        return f"{text} It ends in about {minutes} minute{'' if minutes == 1 else 's'}."
+
+
+@dataclass(frozen=True)
+class Caps:
+    """One class's caps. None is switched off."""
+
+    per_hour: int | None
+    per_day: int | None
+
+
+_CLASSES: Final = frozenset(one.value for one in ActionClass)
+_NONE_ALLOWED: Final = Caps(0, 0)
+DEFAULT_CAPS: Final[Mapping[ActionClass, Caps]] = MappingProxyType(
+    {
+        ActionClass.LOCAL: Caps(60, 300),
+        ActionClass.EXTERNAL: Caps(20, 100),
+        ActionClass.INDEXER: Caps(20, 100),
+        ActionClass.DESTRUCTIVE: Caps(3, 10),
+    }
+)
+
+
+def _fits(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _cap(value: object, high: int) -> int | None:
+    """A cap as given, off, or none allowed where it cannot be read."""
+    if value is None or (type(value) is int and 0 <= value <= high):
+        return value
+    return 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class LimitSettings:
+    """The limits. None is switched off. A value out of bounds or of another type is replaced by
+    the strictest one. ``problems`` names what :meth:`read` could not use."""
+
+    caps: Mapping[ActionClass, Caps] = field(default_factory=lambda: DEFAULT_CAPS)
+    preview_per_hour: int | None = 300
+    prompt_per_hour: int | None = 6
+    cooldown_minutes: int | None = 10
+    pause_minutes: int | None = 60
+    bulk_max: int = MAX_BULK
+    problems: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        caps = {}
+        for cls in ActionClass:
+            found = self.caps.get(cls) if isinstance(self.caps, Mapping) else None
+            if isinstance(found, Caps):
+                caps[cls] = Caps(
+                    _cap(found.per_hour, MAX_PER_HOUR), _cap(found.per_day, MAX_PER_DAY)
+                )
+            else:
+                caps[cls] = _NONE_ALLOWED
+        checked: dict[str, object] = {
+            "caps": MappingProxyType(caps),
+            "preview_per_hour": _cap(self.preview_per_hour, MAX_PER_HOUR),
+            "prompt_per_hour": _cap(self.prompt_per_hour, MAX_PROMPTS),
+        }
+        for name in ("cooldown_minutes", "pause_minutes"):
+            value = getattr(self, name)
+            usable = value is None or _fits(value, 1, MAX_MINUTES)
+            checked[name] = value if usable else MAX_MINUTES
+        checked["bulk_max"] = self.bulk_max if _fits(self.bulk_max, 1, MAX_BULK) else 0
+        for name, value in checked.items():
+            object.__setattr__(self, name, value)
+
+    @classmethod
+    def strictest(cls, problem: str) -> LimitSettings:
+        return cls(
+            caps={},
+            preview_per_hour=0,
+            prompt_per_hour=0,
+            cooldown_minutes=MAX_MINUTES,
+            pause_minutes=MAX_MINUTES,
+            bulk_max=0,
+            problems=(problem,),
+        )
+
+    @classmethod
+    def read(cls, raw: object) -> LimitSettings:
+        """The limits of a parsed ``limits`` section, as written by a person. A key that is
+        absent keeps its default; ``off`` (or false) switches a limit off."""
+        if raw is None:
+            return cls()
+        if not isinstance(raw, Mapping):
+            return cls.strictest("limits: not a mapping")
+        problems: list[str] = []
+        values: dict[str, object] = {}
+        caps = dict(DEFAULT_CAPS)
+        classes = {one.value: one for one in ActionClass}
+        for key, value in raw.items():
+            if key in classes:
+                caps[classes[key]] = _read_caps(key, value, caps[classes[key]], problems)
+            elif key in _SIMPLE:
+                low, high, may_be_off = _SIMPLE[key]
+                off = may_be_off and (value is False or value == "off")
+                if not off and not _fits(value, low, high):
+                    means = _UNREAD.get(key, "the strictest is used")
+                    problems.append(f"limits.{key}: cannot be read, so {means}")
+                    value = -1
+                values[key] = None if off else value
+            elif key not in _OTHER_KEYS:
+                problems.append("limits: an unknown key is ignored")
+        # A value that could not be read is -1 here, which is out of every bound.
+        return cls(caps=caps, problems=tuple(problems), **values)  # type: ignore[arg-type]
+
+
+# Each key's bounds, and whether it may be switched off.
+_SIMPLE: Final[Mapping[str, tuple[int, int, bool]]] = MappingProxyType(
+    {
+        "preview_per_hour": (0, MAX_PER_HOUR, True),
+        "prompt_per_hour": (0, MAX_PROMPTS, True),
+        "cooldown_minutes": (1, MAX_MINUTES, True),
+        "pause_minutes": (1, MAX_MINUTES, True),
+        "bulk_max": (1, MAX_BULK, False),
+    }
+)
+# What the strictest comes to, for a number that no field of the interface shows.
+_UNREAD: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "prompt_per_hour": "no question is asked and a change a person confirms is refused",
+        "bulk_max": "no change of several items at once is allowed",
+    }
+)
+# The same bounds, for the interface that sets these numbers.
+BOUNDS: Final = _SIMPLE
+# Keys of the same section that other parts of MCParr read.
+_OTHER_KEYS: Final = frozenset({"preview_minutes", "elicit_seconds", "min_person_ms"})
+
+
+def _read_caps(name: str, raw: object, default: Caps, problems: list[str]) -> Caps:
+    if not isinstance(raw, Mapping) or set(raw) - {"per_hour", "per_day"}:
+        problems.append(f"limits.{name}: cannot be read, so nothing of this class is allowed")
+        return _NONE_ALLOWED
+    found: dict[str, int | None] = {}
+    for key, high in (("per_hour", MAX_PER_HOUR), ("per_day", MAX_PER_DAY)):
+        value = raw.get(key, getattr(default, key))
+        if value is False or value == "off":
+            found[key] = None
+        elif _fits(value, 0, high):
+            found[key] = value
+        else:
+            problems.append(
+                f"limits.{name}.{key}: cannot be read, so nothing of this class is allowed"
+            )
+            found[key] = 0
+    return Caps(**found)
+
+
+def target_reference(instance: str, identity: str) -> str:
+    """What a row's ``target_ref`` column holds: a name for one target of one instance that no
+    masking changes, which the cooldown is counted by."""
+    text = f"{len(instance)}:{instance}{identity}"
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Subject:
+    """One call, as the limits count it. ``attempt`` is the journal's id for it."""
+
+    token_id: str
+    tool: str
+    instance: str
+    action_class: ActionClass
+    attempt: str = ""
+    identity: str = ""
+    """The target's stable identity, once a plan has it."""
+
+
+class _Row(NamedTuple):
+    id: int | None
+    time: object
+    attempt: str
+    event: str
+    outcome: object
+    token_id: object
+    tool: object
+    cls: object
+    target_ref: object
+    detail: object
+
+    @property
+    def reason(self) -> str:
+        return str(self.detail).split(";", 1)[0].strip()
+
+
+class _Seen(NamedTuple):
+    row: _Row
+    # The monotonic time the row counts from.
+    since: float
+
+
+class _Aged(NamedTuple):
+    age: float
+    row: _Row
+    # Recorded before the restore that was last acknowledged: it counts for no cap.
+    before_restore: bool = False
+
+
+_SELECT: Final = (
+    "SELECT id, time, attempt, event, outcome, token_id, tool, class, target_ref, detail"
+    " FROM journal WHERE time > ? AND ("
+    "event IN ('sending', 'asked', 'declined', 'cancelled', 'timed_out', 'restore_ack')"
+    # A later outcome is added only to an unknown one, so a failure is always the latest.
+    " OR (event IN ('settled', 'reconciled') AND outcome IN ('failed', 'drift'))"
+    " OR (event = 'refused' AND NOT (IFNULL(detail, '') IN ('limit', 'gate')"
+    " OR IFNULL(detail, '') GLOB 'limit;*' OR IFNULL(detail, '') GLOB 'gate;*')))"
+)
+
+
+def _same(stored: object, wanted: str) -> bool:
+    """Whether a row may be of ``wanted``: it is, or what it is of cannot be told. A value with
+    a ``[`` holds a mask's marker in place of what was there."""
+    return not isinstance(stored, str) or "[" in stored or stored == wanted
+
+
+def _same_class(stored: object, wanted: ActionClass) -> bool:
+    """As :func:`_same`: a class this version does not know cannot be told either."""
+    return stored not in _CLASSES or stored == wanted.value
+
+
+def _free_in(ages: list[float], cap: int, window: float) -> float | None:
+    """Seconds until fewer than ``cap`` of ``ages`` (all inside ``window``) are left."""
+    if cap < 1:
+        return None
+    return window - sorted(ages)[cap - 1]
+
+
+class _Unknown(Exception):
+    """The rows that count cannot be told."""
+
+    def __init__(self, limit: Limit) -> None:
+        super().__init__(limit.value)
+        self.limit = limit
+
+
+def _marked(refusal: Refusal | None, settings: LimitSettings) -> Refusal | None:
+    """``refusal``, saying so where settings could not be read."""
+    if refusal is None or not settings.problems:
+        return refusal
+    return replace(refusal, settings_unread=True)
+
+
+class SendCheck:
+    """The check the journal runs inside the transaction that records a change. ``refusal`` is
+    why it refused."""
+
+    def __init__(self, limits: Limits, subject: Subject) -> None:
+        self._limits = limits
+        self._subject = subject
+        self.refusal: Refusal | None = None
+
+    def __call__(self, conn: sqlite3.Connection) -> str | None:
+        self.refusal = self._limits._allow_send(conn, self._subject)
+        return None if self.refusal is None else self.refusal.message
+
+    def release(self) -> None:
+        """Called when the journal refused to record the change: give back the place that was
+        taken, if the journal holds nothing of it as sent."""
+        self._limits._release(self._subject.attempt)
+
+
+# For how long after a restored backup each limit refuses, or None where it is off. The refusals
+# and the note of the pause both read these.
+
+
+def _caps_hold(caps: Caps) -> float | None:
+    return None if caps.per_hour is None and caps.per_day is None else HOUR
+
+
+def _cooldown_hold(settings: LimitSettings) -> float | None:
+    return None if settings.cooldown_minutes is None else settings.cooldown_minutes * 60.0
+
+
+def _pause_hold(settings: LimitSettings) -> float | None:
+    return None if settings.pause_minutes is None else settings.pause_minutes * 60.0
+
+
+def _prompt_hold(settings: LimitSettings) -> float | None:
+    return None if settings.prompt_per_hour is None else HOUR
+
+
+class Limits:
+    """The limits of one data directory, as the server that sends applies them. ``settings`` is
+    asked at every check; if it fails, nothing is allowed."""
+
+    def __init__(
+        self,
+        db: Database,
+        *,
+        settings: Callable[[], LimitSettings] = LimitSettings,
+        health: Health | None = None,
+        wall: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
+        disk_free: Callable[[Path], int] | None = None,
+    ) -> None:
+        self._db = db
+        self._settings = settings
+        self._health = health if health is not None else Health()
+        self._wall = wall
+        self._monotonic = monotonic
+        self._disk_free = disk_free or (lambda path: shutil.disk_usage(path).free)
+        # Taken only inside a database transaction, never around one.
+        self._lock = threading.Lock()
+        self._seen: dict[int, _Seen] = {}
+        # Allowed here, and not yet read back from the journal: sends and prompts by attempt.
+        self._sent: dict[str, _Seen] = {}
+        self._asked: dict[str, _Seen] = {}
+        self._previews: dict[str, deque[float]] = {}
+        # The newest row read, by id and mac, and the restores seen acknowledged.
+        self._top: tuple[int, str] | None = None
+        self._restores: set[str] = set()
+
+    # --- what a call asks ----------------------------------------------------------------------
+
+    def preview(self, subject: Subject) -> Refusal | None:
+        """Before anything is read from an app for a preview. A preview that is allowed is
+        counted; a refused one is not."""
+
+        def judge(rows: list[_Aged], settings: LimitSettings) -> Refusal | None:
+            refusal = self._disk() or self._judge(rows, settings, subject)
+            if refusal is not None or settings.preview_per_hour is None:
+                return refusal
+            now = self._monotonic()
+            times = self._previews.setdefault(subject.token_id, deque())
+            while times and now - times[0] >= HOUR:
+                times.popleft()
+            if len(times) >= settings.preview_per_hour:
+                ages = [now - at for at in times]
+                return Refusal(Limit.PREVIEWS, _free_in(ages, settings.preview_per_hour, HOUR))
+            times.append(now)
+            return None
+
+        return self._ask(judge)
+
+    def confirm(self, subject: Subject) -> Refusal | None:
+        """On the call that confirms, before anything else is done for it, and after a plan has
+        given the target. It counts nothing."""
+
+        def judge(rows: list[_Aged], settings: LimitSettings) -> Refusal | None:
+            return self._disk() or self._judge(rows, settings, subject)
+
+        return self._ask(judge)
+
+    def prompt(self, subject: Subject) -> Refusal | None:
+        """Before a person is asked. A prompt that is allowed is counted at once, whatever the
+        answer, and once for each attempt. Its ``asked`` row is recorded, under the same
+        attempt, before the question is shown."""
+        if not subject.attempt:
+            return Refusal(Limit.CALL)
+
+        def judge(rows: list[_Aged], settings: LimitSettings) -> Refusal | None:
+            refusal = self._judge(rows, settings, subject)
+            if refusal is not None:
+                return refusal
+            cap = settings.prompt_per_hour
+            if cap is not None:
+                asked = self._prompts(rows, subject.token_id)
+                if subject.attempt not in asked:
+                    hold = _prompt_hold(settings)
+                    restored = None if hold is None else self._restored(rows, hold)
+                    if restored is not None:
+                        return Refusal(Limit.RESTORED, restored)
+                    ages = [age for age in asked.values() if age < HOUR]
+                    if len(ages) >= cap:
+                        return Refusal(Limit.PROMPTS, _free_in(ages, cap, HOUR))
+            self._asked.setdefault(subject.attempt, self._provisional(subject, "asked"))
+            return None
+
+        return self._ask(judge)
+
+    def check(self, subject: Subject) -> SendCheck:
+        """What ``Journal.append_sending`` takes as its ``check``."""
+        return SendCheck(self, subject)
+
+    def bulk(self, items: int) -> Refusal | None:
+        """Whether one call may name this many items. None of them is as refused as too many."""
+        settings = self._read_settings()
+        if 0 < items <= settings.bulk_max:
+            return None
+        return _marked(Refusal(Limit.BULK), settings)
+
+    def restore_left(self, classes: Collection[ActionClass], *, person: bool) -> float | None:
+        """Seconds until the last refusal for an acknowledged restore ends for actions of
+        ``classes``, or None. ``person`` says a person confirms one of them, so that the
+        questions to a person count too."""
+        found: float | None = None
+
+        def judge(rows: list[_Aged], settings: LimitSettings) -> Refusal | None:
+            nonlocal found
+            holds = [_caps_hold(settings.caps[cls]) for cls in classes]
+            if classes:
+                holds += [_cooldown_hold(settings), _pause_hold(settings)]
+            if person:
+                holds.append(_prompt_hold(settings))
+            longest = max((hold for hold in holds if hold is not None), default=None)
+            if longest is not None:
+                found = self._restored(rows, longest)
+            return None
+
+        self._ask(judge)
+        return found
+
+    def observe(self) -> None:
+        """Read what the journal holds now into memory. Called after an outcome is recorded, so
+        that a clock set forward before the next call does not lose it."""
+        self._ask(lambda rows, settings: None)
+
+    # --- inside --------------------------------------------------------------------------------
+
+    def _ask(self, judge: Callable[[list[_Aged], LimitSettings], Refusal | None]) -> Refusal | None:
+        settings = self._read_settings()
+        try:
+            # The lock first: a snapshot taken before it could be older than what was read.
+            with self._lock, self._db.reading() as conn:
+                return _marked(judge(self._rows(conn), settings), settings)
+        except _Unknown as unknown:
+            return _marked(Refusal(unknown.limit), settings)
+        except DatabaseError:
+            _log.exception("the limits were not read")
+            return _marked(Refusal(Limit.UNREADABLE), settings)
+
+    def _allow_send(self, conn: sqlite3.Connection, subject: Subject) -> Refusal | None:
+        settings = self._read_settings()
+        with self._lock:
+            try:
+                rows = self._rows(conn)
+            except _Unknown as unknown:
+                return _marked(Refusal(unknown.limit), settings)
+            except sqlite3.Error:
+                _log.exception("the limits were not read")
+                return _marked(Refusal(Limit.UNREADABLE), settings)
+            if not subject.attempt or not subject.identity:
+                return _marked(Refusal(Limit.CALL), settings)
+            refusal = self._judge(rows, settings, subject)
+            if refusal is None:
+                self._sent[subject.attempt] = self._provisional(subject, "sending")
+            return _marked(refusal, settings)
+
+    def _release(self, attempt: str) -> None:
+        try:
+            # The write lock: a commit still under way ends before the journal is asked.
+            with self._db.transaction() as conn:
+                found = conn.execute(
+                    "SELECT 1 FROM journal WHERE attempt = ? AND event = 'sending'", (attempt,)
+                ).fetchone()
+                if found is None:
+                    with self._lock:
+                        self._sent.pop(attempt, None)
+        except DatabaseError:
+            _log.exception("a place under the limits was not given back")
+
+    def _read_settings(self) -> LimitSettings:
+        try:
+            settings = self._settings()
+        except Exception:  # noqa: BLE001 - settings that cannot be read allow nothing
+            _log.exception("the limits' settings were not read")
+            return LimitSettings.strictest("limits: cannot be read")
+        if not isinstance(settings, LimitSettings):
+            return LimitSettings.strictest("limits: cannot be read")
+        return settings
+
+    def _provisional(self, subject: Subject, event: str) -> _Seen:
+        target = None
+        if subject.identity:
+            target = target_reference(subject.instance, subject.identity)
+        row = _Row(
+            None,
+            self._wall(),
+            subject.attempt,
+            event,
+            None,
+            subject.token_id,
+            subject.tool,
+            subject.action_class.value,
+            target,
+            None,
+        )
+        return _Seen(row, self._monotonic())
+
+    def _continues(self, conn: sqlite3.Connection, seen: tuple[int, str]) -> bool:
+        """Whether the journal still holds the row once read as its newest, or removed it with
+        age."""
+        number, mac = seen
+        found = conn.execute("SELECT mac FROM journal WHERE id = ?", (number,)).fetchone()
+        if found is not None:
+            return bool(found[0] == mac)
+        anchor = conn.execute("SELECT through_id, hash FROM journal_anchor WHERE id = 1").fetchone()
+        if anchor is None:
+            return False
+        return bool(number < anchor[0] or (number == anchor[0] and mac == anchor[1]))
+
+    def _current(self, conn: sqlite3.Connection, rows: list[_Row]) -> None:
+        """Hold the memory against what was just read. Raises _Unknown for a journal that went
+        back with no acknowledged restore."""
+        restores = {row.attempt for row in rows if row.event == "restore_ack"}
+        if restores - self._restores:
+            # What is in memory is of the journal before the restore, whose ids are used again.
+            self._restores |= restores
+            self._seen.clear()
+            self._sent.clear()
+            self._top = None
+        elif self._top is not None and not self._continues(conn, self._top):
+            raise _Unknown(Limit.REWOUND)
+        for row in rows:
+            known = self._seen.get(int(str(row.id)))
+            if known is not None and known.row.attempt != row.attempt:
+                raise _Unknown(Limit.REWOUND)
+        top = conn.execute("SELECT id, mac FROM journal ORDER BY id DESC LIMIT 1").fetchone()
+        self._top = None if top is None else (int(top[0]), str(top[1]))
+
+    def _rows(self, conn: sqlite3.Connection) -> list[_Aged]:
+        """The rows that may count, each with its age: the smaller of the wall clock's and the
+        monotonic clock's. Raises _Unknown where they cannot be told."""
+        wall, mono = self._wall(), self._monotonic()
+        if not (math.isfinite(wall) and math.isfinite(mono)):
+            raise _Unknown(Limit.CLOCK)
+        walled: dict[int, float] = {}
+        rows = [_Row(*found) for found in conn.execute(_SELECT, (wall - _HORIZON,))]
+        self._current(conn, rows)
+        # The newest acknowledged restore of the rows just read, never one only remembered.
+        restored = max((int(str(row.id)) for row in rows if row.event == "restore_ack"), default=0)
+        for row in rows:
+            number = int(str(row.id))
+            when = row.time
+            walled[number] = max(0.0, wall - when) if isinstance(when, float) else 0.0
+            known = self._seen.get(number)
+            if known is None:
+                since = mono - walled[number]
+                if row.event == "sending" and row.attempt in self._sent:
+                    since = self._sent.pop(row.attempt).since
+                self._seen[number] = _Seen(row, since)
+        aged: list[_Aged] = []
+        for number, seen in list(self._seen.items()):
+            age = mono - seen.since
+            if age >= _HORIZON:
+                del self._seen[number]
+                continue
+            aged.append(_Aged(min(age, walled.get(number, age)), seen.row, number < restored))
+        for attempt, seen in list(self._sent.items()):
+            age = mono - seen.since
+            if age >= _HORIZON:
+                del self._sent[attempt]
+                continue
+            when = seen.row.time
+            if isinstance(when, float):
+                age = min(age, max(0.0, wall - when))
+            aged.append(_Aged(age, seen.row))
+        for attempt, seen in list(self._asked.items()):
+            if mono - seen.since >= HOUR:
+                del self._asked[attempt]
+        return aged
+
+    def _disk(self) -> Refusal | None:
+        """Every change is written to the journal first, so none starts on a full disk."""
+        try:
+            free = self._disk_free(self._db.path.parent)
+        except OSError:
+            free = 0
+        if free >= LOW_FREE_BYTES:
+            self._health.clear(HEALTH_DISK)
+        if free >= MIN_FREE_BYTES:
+            return None
+        self._health.set(HEALTH_DISK, Severity.ERROR, _DISK_FULL)
+        return Refusal(Limit.DISK)
+
+    @staticmethod
+    def _restored(rows: Iterable[_Aged], window: float) -> float | None:
+        """Seconds left of ``window`` since a restored backup was acknowledged, or None."""
+        ages = [one.age for one in rows if one.row.event == "restore_ack" and one.age < window]
+        return window - min(ages) if ages else None
+
+    def _judge(
+        self, rows: list[_Aged], settings: LimitSettings, subject: Subject
+    ) -> Refusal | None:
+        """The caps of the class, the tool's pause and the target's."""
+        caps = settings.caps[subject.action_class]
+        hold = _caps_hold(caps)
+        restored = None if hold is None else self._restored(rows, hold)
+        sent = [
+            one.age
+            for one in rows
+            if one.row.event == "sending"
+            and not one.before_restore
+            and _same(one.row.token_id, subject.token_id)
+            and _same_class(one.row.cls, subject.action_class)
+        ]
+        # The longer window first: its refusal is the one that lasts.
+        for limit, cap, window in (
+            (Limit.DAILY, caps.per_day, DAY),
+            (Limit.HOURLY, caps.per_hour, HOUR),
+        ):
+            if cap is None:
+                continue
+            if restored is not None:
+                return Refusal(Limit.RESTORED, restored)
+            ages = [age for age in sent if age < window]
+            if len(ages) >= cap:
+                return Refusal(limit, _free_in(ages, cap, window))
+        return self._breaker(rows, settings, subject) or self._cooldown(rows, settings, subject)
+
+    def _cooldown(
+        self, rows: list[_Aged], settings: LimitSettings, subject: Subject
+    ) -> Refusal | None:
+        window = _cooldown_hold(settings)
+        if window is None or not subject.identity:
+            return None
+        restored = self._restored(rows, window)
+        if restored is not None:
+            return Refusal(Limit.RESTORED, restored)
+        target = target_reference(subject.instance, subject.identity)
+        recent = [
+            one
+            for one in rows
+            if one.age < window
+            and _starts_cooldown(one.row)
+            and _same_class(one.row.cls, subject.action_class)
+            and _may_be_target(one.row.target_ref, target)
+        ]
+        if not recent:
+            return None
+        youngest = min(recent, key=lambda one: one.age)
+        own = youngest.row.token_id == subject.token_id
+        return Refusal(Limit.COOLDOWN, window - youngest.age if own else None)
+
+    def _breaker(
+        self, rows: list[_Aged], settings: LimitSettings, subject: Subject
+    ) -> Refusal | None:
+        pause = _pause_hold(settings)
+        if pause is None:
+            return None
+        restored = self._restored(rows, pause)
+        if restored is not None:
+            return Refusal(Limit.RESTORED, restored)
+        of_tool = [one for one in rows if _same(one.row.tool, subject.tool)]
+        ends: list[float] = []
+        own = True
+        for counts, threshold in (
+            (_is_failure, FAILURES),
+            (_is_decline, DECLINES),
+            (_is_unanswered, UNANSWERED),
+        ):
+            # Once for each attempt, by the row recorded first, so that a row added later
+            # never moves it in time. By id, not by age: a clock set back can mislead ages.
+            once: dict[str, _Aged] = {}
+            counted = [one for one in of_tool if counts(one.row)]
+            for one in sorted(counted, key=lambda one: one.row.id or 0, reverse=True):
+                once[one.row.attempt] = one
+            group = sorted(once.values(), key=lambda one: one.age)
+            for newest in range(len(group) - threshold + 1):
+                together = group[newest : newest + threshold]
+                first, last = together[0], together[-1]
+                if first.age < pause and last.age - first.age <= HOUR:
+                    ends.append(pause - first.age)
+                    own = own and all(one.row.token_id == subject.token_id for one in together)
+                    break
+        if not ends:
+            return None
+        return Refusal(Limit.BREAKER, max(ends) if own else None)
+
+    def _prompts(self, rows: list[_Aged], token_id: str) -> dict[str, float]:
+        """The attempts for which this token had a person asked, each with its youngest age."""
+        now = self._monotonic()
+        asked: dict[str, float] = {}
+        for attempt, seen in self._asked.items():
+            if seen.row.token_id == token_id:
+                asked[attempt] = now - seen.since
+        for one in rows:
+            if one.row.event == "asked" and _same(one.row.token_id, token_id):
+                attempt = one.row.attempt
+                asked[attempt] = min(one.age, asked.get(attempt, one.age))
+        return asked
+
+
+def _is_failure(row: _Row) -> bool:
+    if row.event in ("settled", "reconciled"):
+        return row.outcome in ("failed", "drift")
+    return row.event == "refused" and row.reason not in _NOT_A_FAILURE | _QUIET
+
+
+def _is_decline(row: _Row) -> bool:
+    return row.event == "declined"
+
+
+def _ended_by_the_server(row: _Row) -> bool:
+    return row.event == "cancelled" and row.reason == SERVER_STOPPED
+
+
+def _is_unanswered(row: _Row) -> bool:
+    if _ended_by_the_server(row):
+        return False
+    if row.event in ("cancelled", "timed_out"):
+        return True
+    return row.event == "refused" and row.reason == Reason.PROMPT_FATIGUE.value
+
+
+def _starts_cooldown(row: _Row) -> bool:
+    if _ended_by_the_server(row):
+        return False
+    if row.event in ("sending", "declined", "cancelled", "timed_out"):
+        return True
+    return row.event == "refused" and row.reason not in _NO_COOLDOWN | _QUIET
+
+
+def _may_be_target(stored: object, target: str) -> bool:
+    return not isinstance(stored, str) or "[" in stored or stored == target

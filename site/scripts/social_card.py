@@ -84,7 +84,7 @@ def card() -> str:
         text(
             72,
             600,
-            f"Open source {DOT} Read-only today {DOT} MCP server for 32 self-hosted apps",
+            f"Open source {DOT} Read-only by default {DOT} MCP server for 32 self-hosted apps",
             22,
             "#9a9c9e",
             500,

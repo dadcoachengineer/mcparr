@@ -34,11 +34,12 @@ MCParr connected to a stand-in stack that serves made-up example data. Only the 
 up. The answers are as Claude wrote them. The captions are set in Inter (SIL Open Font License),
 and the music was synthesized for the video. `docs/media/demo.webp` is the same video, silent, for
 the project README.
-The end card (the last 3.7 seconds) says "32 self-hosted apps". It was changed in place: the
-text was repainted in Inter over the card, and only that part of the video was encoded again
-(`libx264`, CRF 20, as before), so every earlier frame is bit for bit the one first recorded, and
-the audio is unchanged. In `demo.webp` only the last five frames were encoded again. Do the same for
-a later count: the number sits at x 1042, y 676 of the 1920 by 1080 card.
+The end card (the last 3.7 seconds, and the fade into it) says "Read-only by default" and "32
+self-hosted apps". That line was changed in place: it was repainted in Inter Medium over the card,
+and only the video from the keyframe at 32.07 seconds on was encoded again (`libx264`, CRF 20, as
+before), so every earlier frame is bit for bit the one first recorded, and the audio is unchanged.
+In `demo.webp` only the last five frames were encoded again. Do the same for a later change: the
+line is centered, with its baseline at y 700 of the 1920 by 1080 card.
 
 `assets/social-card.png` is the link preview, the image a shared link to the site shows on Reddit,
 Facebook and the like. `scripts/social_card.py` draws it as an SVG and renders it with

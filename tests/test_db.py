@@ -481,3 +481,34 @@ def test_log_logger_and_process_are_length_capped(db: Database) -> None:
     (record,) = db.recent_logs()
     assert len(record.logger) == MAX_LOG_LABEL
     assert len(record.process) == MAX_LOG_LABEL
+
+
+@pytest.mark.parametrize("released", [True, False])
+def test_the_change_to_wal_is_tried_again_while_the_file_is_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, released: bool
+) -> None:
+    """Two processes that start on an empty data directory at once."""
+    path = tmp_path / "mcparr.db"
+    other = sqlite3.connect(path, isolation_level=None)
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        if released:
+            other.execute("COMMIT")
+
+    other.execute("CREATE TABLE x (y)")
+    other.execute("BEGIN EXCLUSIVE")
+    monkeypatch.setattr("mcparr.db.BUSY_TIMEOUT_MS", 0)
+    monkeypatch.setattr("mcparr.db.time.sleep", pause)
+    if not released:
+        monkeypatch.setattr("mcparr.db.WAL_RETRY_SECONDS", 0.0)
+    try:
+        if released:
+            Database(path)
+            assert len(pauses) == 1
+        else:
+            with pytest.raises(DatabaseError, match="SQLITE_BUSY"):
+                Database(path)
+    finally:
+        other.close()

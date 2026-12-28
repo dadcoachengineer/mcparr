@@ -173,8 +173,12 @@ async def _stop_during_a_call(
 
 @pytest.mark.parametrize("stage", STAGES)
 async def test_the_server_is_held_for_an_answer_that_is_slow_in_any_stage(
-    tmp_path: Path, stage: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
+    # What is left of the limit after the jump is all the real time there is to write the answer,
+    # disk and all: a long limit, so that a loaded machine is not what is tested. The limit's
+    # own length is what the next test says.
+    monkeypatch.setattr(cli, "ANSWERS_SECONDS", 60.0)
     held_at_the_old_time: list[bool] = []
 
     async def check(

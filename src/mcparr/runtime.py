@@ -11,6 +11,7 @@ credential is handed out only if every part's source is bound to that instance's
 from __future__ import annotations
 
 import dataclasses
+import logging
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -48,7 +49,11 @@ from mcparr.db import Database
 from mcparr.files import read_regular
 from mcparr.masking_policy import KindMasking, MaskPolicy, Report, log_reports, resolve
 from mcparr.outbound.client import origin_of
+from mcparr.writes import settings as write_settings
+from mcparr.writes.settings import WriteSettings
+from mcparr.writes.spec import ActionSpec
 
+_log = logging.getLogger("mcparr.runtime")
 # The credential parts that hold a user name, not a secret (#300, #333).
 USER_NAME_PARTS: Final = frozenset({"username"})
 
@@ -89,6 +94,8 @@ class Runtime:
     policy: MaskPolicy = field(default_factory=MaskPolicy)
     # What in the masking section could not be read, by kind of problem (the change log notes it).
     masking_reports: tuple[Report, ...] = ()
+    # What is switched on for changes: nothing, without a ``writes`` section.
+    writes: WriteSettings = field(default_factory=WriteSettings)
 
     def credentials_for(self, instance: str, db: Database) -> dict[str, str] | None:
         """The instance's credential parts if every one is bound to its origin; otherwise None.
@@ -315,15 +322,20 @@ def load_runtime(
     env: Mapping[str, str],
     create_credentials: bool = False,
     masking: Mapping[str, KindMasking] | None = None,
+    actions: Mapping[str, ActionSpec] | None = None,
 ) -> Runtime:
     """Load and validate everything. Raises :class:`ConfigError` or :class:`CredentialError`.
 
     ``create_credentials`` is set only for the first start of a data directory (see
     :func:`is_new_data_dir`); a reload never creates the credential file.
+    ``actions`` are the actions MCParr has, which the settings of changes are checked against.
     """
     config = load_config(data_dir / CONFIG_FILE, kinds=kinds, tools=tools)
     resolved_policy = resolve(config.masking, masking if masking is not None else {})
     log_reports(resolved_policy.reports, config.masking)
+    writes = write_settings.resolve(config.writes, config.instances, actions)
+    for problem in writes.problems:
+        _log.warning("config.yaml: %s", problem)
     hosts, origins = effective_allowlists(config, env)
     bind = effective_bind(config, env)
     credentials = open_credential_file(data_dir, create=create_credentials)
@@ -386,6 +398,7 @@ def load_runtime(
     return Runtime(
         config=config,
         policy=resolved_policy.policy,
+        writes=writes,
         masking_reports=resolved_policy.reports,
         credentials=credentials,
         resolved=resolved,

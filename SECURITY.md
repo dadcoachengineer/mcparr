@@ -21,9 +21,18 @@ the web interface's rules in section 7. A way to break any of them is a vulnerab
 
 - making MCParr send a request that is not on a service's request list (R1), above all one that searches
   an indexer or contacts a tracker;
-- a write to a service, or a process started (R2);
+- a write to a service other than a [listed change](docs/services.md#the-one-change-whether-sonarr-monitors-a-series)
+  that the owner switched on, asked for with a token whose level allows it (R2), or a process
+  started;
+- a change that a person is to confirm sent without a yes from the program that was asked;
+- a change sent without a preview, sent twice for one question or code, sent without a journal
+  entry, or other than its preview showed;
 - a tool argument that reaches an arbitrary URL, path, parameter or query (R3);
 - a credential, token, cookie, email or address in a tool result, an error, a log or an export (R4);
 - text from a service that escapes its untrusted-text fence (R5);
 - an MCP client changing MCParr's configuration or reaching the interface's routes (R7);
 - bypassing the interface's login, setup token, CSRF protection or credential origin binding.
+
+Two things are not vulnerabilities: a program that answers MCParr's question by itself, since
+MCParr cannot tell who answered, and an assistant that confirms a change after you let it
+([what an assistant can and cannot do](docs/changes.md#what-an-assistant-can-and-cannot-do)).

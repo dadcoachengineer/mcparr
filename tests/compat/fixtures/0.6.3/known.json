@@ -1,0 +1,10 @@
+{
+  "made_at": 1798368990.4834628,
+  "password": "fake-password-0000",
+  "cookie": "mcparr_session=fake-value-0007-00000000000000000000000000",
+  "tokens": {
+    "default": "fake-value-0004-00000000000000000000000000",
+    "laptop": "mcp_jklmnopq_fake-value-0017-00000000000000000000000000",
+    "kiosk": "mcp_stuvwxyz_fake-value-0026-00000000000000000000000000"
+  }
+}

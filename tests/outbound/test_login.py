@@ -14,7 +14,6 @@ from pathlib import Path
 
 import anyio
 import anyio.lowlevel
-import anyio.to_thread
 import httpx
 import pytest
 from loop_clock import LoopClock, loop_clock
@@ -339,7 +338,7 @@ async def test_a_rejection_that_arrives_as_the_deadline_fires_is_stored() -> Non
     # #286: the 401 has arrived, but the deadline fires while its connection closes. The login
     # gets one more timeout past the call's deadline to finish its answer, so it is stored.
     store = Store()
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         late = LateClose(clock, DEFAULT_DEADLINE_SECONDS + 1)
         c = ServiceClient(
             "main",
@@ -381,7 +380,7 @@ async def test_a_cancelled_login_with_no_answer_stores_nothing_and_ends_in_time(
             except ServiceError as error:
                 raised.append(error)
 
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(call)
             await sent.wait()
@@ -658,7 +657,7 @@ async def test_two_processes_send_one_login_at_a_time_with_one_credential(
         tg.start_soon(call, "first", first)
         await arrived.wait()
         tg.start_soon(call, "second", second)
-        await anyio.sleep(0.3)
+        await until(lambda: waits_for_a_lease(second), "the second waits for the lease")
         assert sent == ["/login"]
         release.set()
     await first.aclose()
@@ -675,6 +674,10 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(
     # A login runs up to one timeout past its call's deadline (#286), so its lease must last
     # that long too: else a second process sends the credential the first is about to find
     # rejected.
+    from mcparr.outbound import client as outbound
+
+    # No timer of the loop fires while its clock stands still: the lease is asked again at once.
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0)
     sent: list[str] = []
     first_sent = anyio.Event()
     refused = anyio.Event()  # the second asked for the lease, and the first still had it
@@ -704,7 +707,7 @@ async def test_the_lease_outlasts_a_login_answered_in_its_grace(
         with contextlib.suppress(ServiceError):
             await c.send("status")
 
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         # The lease's end is a time of day, which moves on with the loop's clock.
         now = types.SimpleNamespace(time=lambda: time.time() + clock.ahead)
         monkeypatch.setattr(logins, "time", now)
@@ -779,13 +782,13 @@ async def test_a_call_waits_for_another_process_login_no_longer_than_its_deadlin
         except ServiceError as error:
             errors.append(error)
 
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(call)
-            await idle()
+            await until(lambda: waits_for_a_lease(c), "c waits for the lease")
             assert not errors  # it is waiting for the other process's lease
             await clock.forward(31.0)  # its time is over
-            await idle()
+            await until(lambda: errors, "the call ends")
     await c.aclose()
     (raised,) = errors
     # Not "timed out": the app was never asked, and the text says what the call waited for (#515).
@@ -926,56 +929,45 @@ class Fleet:
     def logins(self, host: str | None = None) -> int:
         return sum(1 for h, p in self.sent if p == "/login" and host in (None, h))
 
+    def reads(self, host: str) -> int:
+        return self.sent.count((host, "/status"))
+
+    def queued(self) -> int:
+        """How many calls stand in line for this credential's turn."""
+        lock = self.locks(credential_hmac(self.file, CREDENTIALS))
+        return lock.statistics().tasks_waiting
+
+    async def login_sent(self, host: str) -> None:
+        await until(lambda: self.logins(host), f"{host} is sent its login")
+
+    async def in_line(self, count: int) -> None:
+        await until(lambda: self.queued() == count, f"{count} calls in line for the turn")
+
+    async def reading(self, host: str, count: int = 1) -> None:
+        await until(lambda: self.reads(host) == count, f"{count} reads of {host}")
+
 
 APPS = {name: f"http://192.0.2.{n}:8080" for n, name in enumerate("abcde", start=11)}
 
 
-_THREADS_BUSY = [0]  # database reads in worker threads that a call is waiting on right now
-
-GIVE_UP = 60.0  # real seconds: a test not settled by then has a real fault, not a slow machine
-
-
-@pytest.fixture(autouse=True)
-def _count_worker_threads(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Count the calls into worker threads (a login's database reads) that have not come back, so
-    ``settle`` can wait for them, however long a busy machine takes, rather than for a time."""
-    real = anyio.to_thread.run_sync
-    _THREADS_BUSY[0] = 0
-
-    async def counted(func: Callable[..., object], *args: object, **kwargs: object) -> object:
-        _THREADS_BUSY[0] += 1
-        try:
-            return await real(func, *args, **kwargs)  # type: ignore[arg-type]
-        finally:
-            _THREADS_BUSY[0] -= 1
-
-    monkeypatch.setattr(anyio.to_thread, "run_sync", counted)
+GIVE_UP = 60.0  # real seconds: a state not reached by then is a real fault, not a slow machine
+LONG = 3600.0  # a deadline for calls that wait in line, where no deadline is what is tested
 
 
-async def settle(fleet: Fleet, host: str | None = None) -> None:
-    """Let every task run until it waits: until ``host`` was sent its login, if one is named, and
-    until no task is waiting for a worker thread. It waits for those events, not for a time: a
-    machine under load that takes seconds for a thread changes nothing but how long this takes
-    (``GIVE_UP`` only ends a hang caused by a real fault)."""
+async def until(state: Callable[[], object], what: str) -> None:
+    """Let every task run until ``state`` is true, however long its worker threads take (a login's
+    database calls). It waits for that state, never for the loop to be quiet, and sets no timer of
+    the loop, whose clock may stand still."""
     give_up = time.monotonic() + GIVE_UP
-    while host is not None and (host, "/login") not in fleet.sent:
-        assert time.monotonic() < give_up, f"{host} was never sent its login"
-        await anyio.sleep(0.001)
-    await idle(give_up)
-
-
-async def idle(give_up: float | None = None) -> None:
-    """Return when no task is waiting for a worker thread, for ten turns of the loop in a row."""
-    give_up = give_up or time.monotonic() + GIVE_UP
-    quiet = 0
-    while quiet < 10:
-        assert time.monotonic() < give_up, "a worker thread never came back"
+    while not state():
+        assert time.monotonic() < give_up, f"never happened: {what}"
+        time.sleep(0.001)  # lets the worker threads run
         await anyio.lowlevel.checkpoint()
-        if _THREADS_BUSY[0]:
-            quiet = 0
-            await anyio.sleep(0.001)
-        else:
-            quiet += 1
+
+
+def waits_for_a_lease(c: ServiceClient) -> bool:
+    """Whether a call of ``c`` waits for a lease another process holds."""
+    return c._waiting is not None and c._waiting.holder == "another MCParr process"
 
 
 async def one_call(c: ServiceClient, results: dict[str, str], key: str) -> None:
@@ -995,10 +987,10 @@ async def test_an_accepted_login_does_not_wait_for_another_app_that_hangs(tmp_pa
     await first.aclose()
     fleet.hung.add("192.0.2.12")  # app b: its login does not answer
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             # A new call to app a, while b's login is unanswered: it is answered at once.
             await one_call(fleet.client("a", APPS["a"]), results, "a")
             assert results == {"a": "ok"}
@@ -1017,14 +1009,13 @@ async def test_an_acceptance_is_for_one_app_not_for_every_app_with_the_login(
     await first.aclose()
     fleet.hung.add("192.0.2.12")
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             # App c has not accepted it: its login waits for b's, and none is sent to it yet.
             tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "c")
-            await anyio.lowlevel.checkpoint()
-            await settle(fleet)
+            await fleet.in_line(1)
             assert fleet.logins("192.0.2.13") == 0
             await clock.forward(Fleet.HANG)
     assert results["c"] == "ok"
@@ -1037,15 +1028,15 @@ async def test_a_call_that_waited_is_not_called_timed_out_and_names_who_it_waite
     fleet = Fleet(tmp_path)
     fleet.hung.add("192.0.2.12")
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"], deadline=30.0), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             # c's own deadline is shorter than the hanging login: it ends while it waits.
             tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=5.0), results, "c")
-            await settle(fleet)
+            await fleet.in_line(1)
             await clock.forward(5.5)
-            await settle(fleet)
+            await until(lambda: "c" in results, "c is answered")
             assert results["c"].startswith("waited: waited for another instance")
             assert "(b)" in results["c"]
             assert "timed out" not in results["c"]
@@ -1060,13 +1051,13 @@ async def test_five_apps_with_one_login_and_one_hanging_wait_together_and_none_i
     fleet = Fleet(tmp_path)
     fleet.hung.add("192.0.2.11")
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
-            await settle(fleet, "192.0.2.11")
+            await fleet.login_sent("192.0.2.11")
             for name in "bcde":
                 tg.start_soon(one_call, fleet.client(name, APPS[name]), results, name)
-            await settle(fleet)
+            await fleet.in_line(4)
             # One wait of one login's timeout for all four together, not one each.
             await clock.forward(Fleet.HANG)
             ahead = clock.ahead
@@ -1085,7 +1076,9 @@ async def test_twenty_calls_at_once_with_a_new_wrong_login_send_exactly_one(
     async with anyio.create_task_group() as tg:
         for n in range(20):
             name = "ab"[n % 2]
-            tg.start_soon(one_call, fleet.client(name, APPS[name]), results, f"{name}{n}")
+            tg.start_soon(
+                one_call, fleet.client(name, APPS[name], deadline=LONG), results, f"{name}{n}"
+            )
     assert fleet.logins() == 1
     assert sum(1 for r in results.values() if r.endswith("login rejected")) == 1
     assert sum(1 for r in results.values() if "change the credential" in r) == 19
@@ -1176,7 +1169,7 @@ async def test_twenty_calls_after_a_password_changed_send_one_login(tmp_path: Pa
     results: dict[str, str] = {}
     async with anyio.create_task_group() as tg:
         for n in range(20):
-            tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, f"a{n}")
+            tg.start_soon(one_call, fleet.client("a", APPS["a"], deadline=LONG), results, f"a{n}")
     assert fleet.logins("192.0.2.11") == 2  # the accepted one, and one that was rejected
 
 
@@ -1226,12 +1219,12 @@ async def test_a_retry_does_not_take_the_accepted_way(tmp_path: Path) -> None:
         login=gate,
     )
     before = fleet.logins("192.0.2.11")
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             tg.start_soon(one_call, retry, results, "retry")
-            await settle(fleet)
+            await fleet.in_line(1)
             # b's login holds the credential's turn: a retry of app a waits for it.
             assert fleet.logins("192.0.2.11") == before
             await clock.forward(Fleet.HANG)
@@ -1245,16 +1238,16 @@ async def test_a_call_that_got_its_turn_and_then_ran_out_of_time_reading_is_time
     fleet.hung.add("192.0.2.12")
     fleet.slow_reads.add("192.0.2.13")
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=12.0), results, "c")
-            await settle(fleet)
+            await fleet.in_line(1)
             await clock.forward(Fleet.HANG)  # b gives up, c has its turn, logs in, reads slowly
-            await settle(fleet)
+            await fleet.reading("192.0.2.13")
             await clock.forward(3.0)  # c's own time (12 s) is over
-            await settle(fleet)
+            await until(lambda: "c" in results, "c is answered")
     assert results["c"].startswith("timed out: timed out")
 
 
@@ -1281,18 +1274,18 @@ async def test_the_wait_names_whoever_holds_the_turn_at_the_end(tmp_path: Path) 
     fleet = Fleet(tmp_path)
     fleet.hung.update({"192.0.2.12", "192.0.2.13"})
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "c")
-            await settle(fleet)
+            await fleet.in_line(1)
             tg.start_soon(one_call, fleet.client("d", APPS["d"], deadline=12.0), results, "d")
-            await settle(fleet)  # d waits for b, who holds the turn
+            await fleet.in_line(2)  # d waits for b, who holds the turn
             await clock.forward(Fleet.HANG)  # b gives up, and c takes the turn
-            await settle(fleet)
+            await fleet.login_sent("192.0.2.13")
             await clock.forward(2.5)  # d's time (12 s) is over, while c holds the turn
-            await settle(fleet)
+            await until(lambda: "d" in results, "d is answered")
             assert "(c)" in results["d"]
             assert "(b)" not in results["d"]
             await clock.forward(Fleet.HANG)
@@ -1309,18 +1302,18 @@ async def test_stack_health_says_waited_when_its_own_end_comes_first(tmp_path: P
     async def probe_c() -> None:
         out.append(await run_probe(kind(), fleet.client("c", APPS["c"]), "c"))
 
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
-            await settle(fleet, "192.0.2.11")
+            await fleet.login_sent("192.0.2.11")
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet)
+            await fleet.in_line(1)
             tg.start_soon(probe_c)
-            await settle(fleet)
+            await fleet.in_line(2)
             await clock.forward(PROBE_DEADLINE_SECONDS + 0.5)
-            await settle(fleet)
+            await until(lambda: out, "the probe of c ends")
             await clock.forward(Fleet.HANG)
-            await settle(fleet)
+            await fleet.login_sent("192.0.2.12")
             await clock.forward(Fleet.HANG)
     [result] = out
     assert getattr(result, "reason", None) == "waited"
@@ -1338,7 +1331,12 @@ async def test_twenty_calls_in_one_process_after_a_password_changed_need_no_leas
     results: dict[str, str] = {}
     async with anyio.create_task_group() as tg:
         for n in range(20):
-            tg.start_soon(one_call, fleet.client("a", APPS["a"], leases=False), results, f"a{n}")
+            tg.start_soon(
+                one_call,
+                fleet.client("a", APPS["a"], deadline=LONG, leases=False),
+                results,
+                f"a{n}",
+            )
     assert fleet.logins("192.0.2.11") == 2
 
 
@@ -1352,18 +1350,18 @@ async def test_a_call_that_found_the_session_after_waiting_is_timed_out_if_its_r
     fleet.hung.add("192.0.2.12")
     fleet.slow_reads.add("192.0.2.13")
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, fleet.client("b", APPS["b"]), results, "b")
-            await settle(fleet, "192.0.2.12")
+            await fleet.login_sent("192.0.2.12")
             tg.start_soon(one_call, fleet.client("c", APPS["c"]), results, "first")
-            await settle(fleet)
+            await fleet.in_line(1)
             tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=12.0), results, "second")
-            await settle(fleet)
+            await fleet.in_line(2)
             await clock.forward(Fleet.HANG)  # b gives up; the first logs in, the second finds it
-            await settle(fleet)
+            await fleet.reading("192.0.2.13", 2)
             await clock.forward(3.0)  # the second's time (12 s) is over, in its slow read
-            await settle(fleet)
+            await until(lambda: "second" in results, "second is answered")
             assert results["second"].startswith("timed out: timed out")
             await clock.forward(Fleet.HANG)
 
@@ -1408,10 +1406,10 @@ async def test_every_lease_is_given_back_after_a_login_whichever_way_it_ends(
     other = Fleet(tmp_path, like=fleet)
     fleet.hung.add("192.0.2.13")
     got: dict[str, str] = {}
-    with loop_clock() as clock:
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
             tg.start_soon(one_call, other.client("c", APPS["c"]), got, "c")
-            await settle(fleet, "192.0.2.13")
+            await fleet.login_sent("192.0.2.13")
             assert lease_rows(tmp_path) > 0
             await clock.forward(Fleet.HANG)  # no answer
     assert got["c"].startswith("timed out")
@@ -1467,21 +1465,22 @@ async def test_a_call_that_waited_for_a_lease_is_timed_out_if_its_read_is_slow(
 ) -> None:
     from mcparr.outbound import client as outbound
 
-    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0.001)
+    monkeypatch.setattr(outbound, "LOGIN_LEASE_POLL_SECONDS", 0)  # no timer of the loop
     fleet = Fleet(tmp_path)
     fleet.slow_reads.add("192.0.2.13")
     digest = credential_hmac(fleet.file, CREDENTIALS)
     assert fleet.db.take_login_lease(digest, "other", now=time.time(), seconds=600)
     results: dict[str, str] = {}
-    with loop_clock() as clock:
+    c = fleet.client("c", APPS["c"], deadline=6.0)
+    with loop_clock(still=True) as clock:
         async with anyio.create_task_group() as tg:
-            tg.start_soon(one_call, fleet.client("c", APPS["c"], deadline=6.0), results, "c")
-            await settle(fleet)
+            tg.start_soon(one_call, c, results, "c")
+            await until(lambda: waits_for_a_lease(c), "c waits for the lease")
             assert fleet.logins() == 0  # it waits for the other process's lease
             fleet.db.release_login_lease(digest, "other")
-            await settle(fleet, "192.0.2.13")
+            await fleet.reading("192.0.2.13")
             await clock.forward(6.5)  # its time (6 s) is over, in the slow read after its login
-            await settle(fleet)
+            await until(lambda: "c" in results, "c is answered")
             assert results["c"].startswith("timed out: timed out")
             await clock.forward(Fleet.HANG)
 
@@ -1505,12 +1504,12 @@ async def test_a_lease_wait_ends_withheld_when_another_process_stored_a_rejectio
     assert fleet.db.take_login_lease(app_key, "other", now=time.time(), seconds=600)
     results: dict[str, str] = {}
     before = fleet.logins()
+    a = fleet.client("a", APPS["a"])
     async with anyio.create_task_group() as tg:
-        tg.start_soon(one_call, fleet.client("a", APPS["a"]), results, "a")
-        await settle(fleet)
+        tg.start_soon(one_call, a, results, "a")
+        await until(lambda: waits_for_a_lease(a), "a waits for the lease")
         assert fleet.locks.standing.is_accepted(address_a)
         fleet.db.record_login_rejection("elsewhere", digest)  # another process's rejection
-        await settle(fleet)
     assert "change the credential" in results["a"]
     assert fleet.logins() == before
     assert not fleet.locks.standing.is_accepted(address_a)

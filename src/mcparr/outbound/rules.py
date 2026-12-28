@@ -320,6 +320,8 @@ class RequestList:
     auth_body: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        if any(not isinstance(rule, RequestRule) for rule in self.rules):
+            raise ValueError(f"{self.kind}: a request list holds rules for reading only")
         names = [rule.name for rule in self.rules]
         if len(names) != len(set(names)):
             raise ValueError(f"{self.kind}: duplicate rule names")

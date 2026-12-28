@@ -231,6 +231,7 @@ async def test_activity_stores_the_plain_markers_and_the_size_the_client_got(
         ms.context(http=True),
         types.CallToolRequestParams(name="fakenum_read", arguments={"instance": "192.0.2.9"}),
     )
+    assert isinstance(bad, types.CallToolResult)
     assert bad.is_error
     latest = service._db.recent_activity()[0]
     assert "192.0.2.9" not in latest.arguments

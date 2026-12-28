@@ -21,8 +21,8 @@ Lucide icons (lucide-react), in the web interface's bundle
   circle-play, clapperboard, circle-question-mark, circle-x, container, copy,
   external-link, file-text, film, headphones, heart-pulse, hourglass, house,
   key-round, laptop, layout-grid, library, list-checks, lock, log-out, moon, monitor-play, music,
-  network, newspaper, plug, plus, power-off, radar, radio-tower, recycle, refresh-cw, repeat,
-  rss, save, scroll-text, search, server, shield-alert, shield-check, sun,
+  network, newspaper, notebook-text, pencil, pencil-line, plug, plus, power-off, radar,
+  radio-tower, recycle, refresh-cw, repeat, rss, save, scroll-text, search, server, shield-alert, shield-check, sun,
   ticket, triangle-exclamation-point, tv, waypoints, x, zap.
   The website (site/index.html) also inlines these, as SVG symbols: chevron-left,
   chevron-right, code, house, life-buoy, map, server, shield-check, star,

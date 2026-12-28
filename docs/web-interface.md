@@ -49,6 +49,9 @@ since and data directory, so Status is gone from the sidebar.
   and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
   does not count it, the app stays *Working*, and when it is all there is, the page reads as fine
   and the section is called *What is missing*.
+  A message that is information, as that another server makes the changes, has the severity *info*:
+  it is listed after the warnings, the Warnings figure and the sidebar do not count it, and where
+  there is nothing else the section is called *Good to know*.
 - **Nothing is called fine that is not known.** An app that has not answered this run is never
   counted as answering: its row says *Checking*, with its old result beside it as old and how long
   ago, and after the last try (20 asks, 1.5 seconds apart) *Didn't answer in time*, which counts
@@ -480,6 +483,19 @@ change although they hold no login. **What to do:** leave a container that works
 such as an M3U proxy, out of the list of containers `docker_logs` may read, since a form not listed
 here is not hidden.
 
+## Journal
+
+**Journal** is the record of changes: what MCParr asked, sent and refused, changes to the settings
+for changes, and token levels changed in this interface. A fresh install's journal is empty.
+[Changes](changes.md#the-journal) says more.
+
+The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
+look**. An entry opens to its steps, with the values as they were stored, masked. **Check the
+journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
+change whose outcome is not known. It changes nothing in the app. After a backup was restored on
+purpose, the page has a button to say so. An altered or damaged journal has no repair here: restore
+a backup of the data folder from before it happened.
+
 ## What your assistant sees
 
 The **Tools and Masking** page has one setting for each app and each kind of value that its answers
@@ -642,16 +658,23 @@ says which apps it could not compare.
 
 ### Access
 
-**Access** lists every bearer token of the HTTP transport with its name, when it was made, when it
-expires and when it was last used, and has the buttons to make, rename and revoke one. No password
-is asked for any of it: you are signed in, and an assistant can never list, make or change a token.
+**Access** lists every bearer token of the HTTP transport with its name, its level, when it was
+made, when it expires and when it was last used, and has the buttons to make, edit and revoke one.
+No password is asked for any of it: you are signed in, and an assistant can never list, make or
+change a token.
 
 - **Make a token** asks for a name (1 to 24 lower-case letters, digits, dots, dashes and
   underscores) and an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
   day in UTC), then shows the token once. There can be 32 tokens. A name in use is refused in the
   dialog before anything is sent.
-- **Rename** changes only the name. The token itself and its id stay, so nothing that uses it needs
-  to change, and Activity shows the new name for its past calls.
+- **Edit** holds the name and the level. One Save makes one of the two changes. A rename changes
+  the name and keeps the token itself and its id, so nothing that uses it needs to change, and
+  Activity shows the new name for its past calls. It also sets the level back to **Read only**,
+  which the dialog says before you save.
+- A token's **level** says how far it may go. A new token is read-only. **Local changes** lets it
+  ask for the changes of that kind that are switched on under Changes. The token named `default`
+  always stays read-only. A level in `tokens.json` that cannot be read counts as read-only, and
+  saving the token's level writes it again.
 - **Revoke** says what it cuts off before it does: when the token was last used, and by which
   client and from which address where Activity knows (otherwise that it is not known), and how many
   sessions are open with it, or that this is not known. A revoked token is refused at the next
@@ -671,3 +694,12 @@ test record to the destination.
 
 **UI** holds the theme and the date and time formats. They're kept in the browser, not on the
 server.
+
+### Changes
+
+**Changes**, under Settings, is where you switch changes on ([how](changes.md#switching-it-on)).
+There is one: whether Sonarr monitors a series. Above the switches, the page says what the running
+server offers. Limits and times are under **Advanced**. Under **Who confirms**, a person is the
+default ([what that means](changes.md#who-confirms)). These settings apply when you save, with no
+password. After you confirm a restored backup, changes pause for a while, and this page and Home say
+until when.

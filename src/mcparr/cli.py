@@ -14,6 +14,10 @@
   only as a hash; a running server picks it up at its next reload.
 - ``mcparr admin create [--username NAME]``: create the web interface's administrator. The
   password is prompted for, twice, and never taken as an argument.
+- ``mcparr journal verify``: walk the journal of changes and compare its head file, naming the
+  first bad row. It changes and creates nothing.
+- ``mcparr config strip-writes``: remove the ``writes`` section from ``config.yaml``, which an
+  earlier release refuses to start with, keeping a copy of the file.
 
 The data directory is ``--data-dir``, else ``$MCPARR_DATA_DIR``, else ``mcparr`` in the user's
 config directory. It is created with mode ``0700`` if missing.
@@ -27,6 +31,7 @@ import functools
 import getpass
 import ipaddress
 import logging
+import math
 import os
 import socket
 import sqlite3
@@ -54,7 +59,14 @@ from mcparr.kinds import KINDS, ServiceKind
 from mcparr.logexport.exporter import Exporter
 from mcparr.masking_audit import MaskingLog, strictest
 from mcparr.masking_policy import capabilities
-from mcparr.reload import HEALTH_KEY, Audit, Fingerprint, Reloader, fingerprint
+from mcparr.reload import (
+    HEALTH_KEY,
+    Audit,
+    Fingerprint,
+    Reloader,
+    fingerprint,
+    tell_in_time,
+)
 from mcparr.runtime import (
     Runtime,
     is_new_data_dir,
@@ -62,7 +74,7 @@ from mcparr.runtime import (
     watch_candidates,
 )
 from mcparr.safety.redact import HeldSecrets, hold_for_process
-from mcparr.service import McpService, build_registry
+from mcparr.service import McpService, build_action_registry, build_registry
 from mcparr.stdio_drain import serve_until_answered
 from mcparr.stop import (
     ANSWERS_SECONDS,
@@ -79,17 +91,30 @@ from mcparr.tools.stack import StackSources, check_install
 from mcparr.web import auth
 from mcparr.web.api import WebState, build_api
 from mcparr.web.states import StateBoard
+from mcparr.web.writes import running_state
+from mcparr.writes import journal as changes_journal
+from mcparr.writes.changes import ChangeLog
+from mcparr.writes.journal import Journal, Refused
+from mcparr.writes.strip import StripError, strip_writes
 
 ENV_DATA_DIR: Final = "MCPARR_DATA_DIR"
 HTTP_HEALTH_KEY: Final = "http:token"
 HTTP_EXPIRING_KEY: Final = "http:token-expiring"
 HTTP_EXPIRED_KEY: Final = "http:token-expired"
 HTTP_FILES_KEY: Final = "http:token-files"
+HTTP_TIER_KEY: Final = "http:token-tier"
 TOKEN_HEALTH_SECONDS: Final = 600.0
 WARN_DAYS: Final = WARN_SECONDS // 86_400
 ADMIN_HEALTH_KEY: Final = "admin"
 PRUNE_INTERVAL_SECONDS: Final = 3600.0
 INSTALL_CHECK_SECONDS: Final = 600.0
+# How often a change of settings that could not be recorded is tried again.
+CHANGE_RETRY_SECONDS: Final = 10.0
+# How often the journal is asked whether it takes changes, while something is switched on.
+JOURNAL_LOOK_SECONDS: Final = 5.0
+# After the first look at the journal, one more once a change cut off by the last stop is old
+# enough to be ended; then hourly.
+JOURNAL_SECOND_LOOK_SECONDS: Final = changes_journal.RECOVER_AFTER_SECONDS + 5.0
 ADMIN_POLL_SECONDS: Final = 5.0
 EXIT_FAILED: Final = 1
 DATABASE_FILE: Final = "mcparr.db"
@@ -198,7 +223,8 @@ def tool_names(kinds: Mapping[str, ServiceKind]) -> frozenset[str]:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="mcparr", description="A read-only MCP server for a self-hosted media stack."
+        prog="mcparr",
+        description="An MCP server for a self-hosted media stack. Changes are off by default.",
     )
     parser.add_argument("--version", action="version", version=f"mcparr {__version__}")
     parser.add_argument("--data-dir", type=Path, help=f"data directory (default: ${ENV_DATA_DIR})")
@@ -206,10 +232,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["check", "token", "admin"],
+        choices=["check", "token", "admin", "journal", "config"],
         help="check: validate and exit; token: make a new bearer token for the HTTP transport "
         "named default (token make NAME, token list, token revoke NAME and token rename OLD NEW "
-        "work on the named ones); admin create: create the web interface's administrator",
+        "work on the named ones); admin create: create the web interface's administrator; "
+        "journal verify: check the journal of changes; config strip-writes: remove the writes "
+        "section before going back to an earlier release",
     )
     parser.add_argument("action", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
@@ -238,14 +266,17 @@ def _load(
     of it: a fault in ``config.yaml`` must not keep a revoked token alive
     (:mod:`mcparr.token_watch`)."""
     schemas = {name: kind.schema for name, kind in kinds.items()}
+    names = tool_names(kinds)
+    actions = build_action_registry(kinds, names, writes_enabled=True).actions
     create = first_start and is_new_data_dir(data_dir)
     return load_runtime(
         data_dir,
         kinds=schemas,
-        tools=tool_names(kinds),
+        tools=names,
         env=env,
         create_credentials=create,
         masking=capabilities(kinds),
+        actions=actions,
     )
 
 
@@ -258,11 +289,18 @@ def masking_log(db: Database, kinds: Mapping[str, ServiceKind]) -> MaskingLog:
     return MaskingLog(db, capabilities(kinds))
 
 
-def logged_reload(log: MaskingLog) -> Audit:
-    """What the reloader runs before it serves a reloaded runtime: log its masking policy."""
+def logged_reload(log: MaskingLog, changes: ChangeLog | None = None) -> Audit:
+    """What the reloader runs before it serves a reloaded runtime: log its masking policy and,
+    in the server, record its settings of changes."""
 
     def audit(runtime: Runtime, current: Callable[[], bool]) -> bool:
-        return log.record(runtime.policy, reports=runtime.masking_reports, current=current)
+        if not log.record(runtime.policy, reports=runtime.masking_reports, current=current):
+            return False
+        # A record that fails does not hold the reload back: no action is offered until it is
+        # made, and a change that switches something off counts at once.
+        if changes is not None:
+            changes.record(runtime.writes, current=current)
+        return True
 
     return audit
 
@@ -379,7 +417,14 @@ async def serve_stdio(
         drop_unconfigured_memory(db, runtime.config)
     except (DatabaseError, sqlite3.Error):
         log.exception("tool memory not pruned")
-    service = McpService(runtime=runtime, kinds=kinds, db=db, health=health, keep_numbers=False)
+    service = McpService(
+        runtime=runtime,
+        kinds=kinds,
+        db=db,
+        health=health,
+        keep_numbers=False,
+        writes_enabled=False,  # a stdio process has no action
+    )
     reloader = process_reloader(service, data_dir, kinds, env, health, audit=logged_reload(changes))
     if not logged or reloader.missed(before):
         reloader.retry()
@@ -406,16 +451,35 @@ def transport_health(
     ``stack_health`` hands these to the assistant, so they carry counts only, never a name (R7)."""
     server = runtime.config.server
     when = time.time() if now is None else now
-    tokens = watch.current
+    tokens, problem = watch.snapshot()
     if not server.http_transport.enabled:
-        for key in (HTTP_HEALTH_KEY, HTTP_EXPIRING_KEY, HTTP_EXPIRED_KEY, HTTP_FILES_KEY):
+        for key in (
+            HTTP_HEALTH_KEY,
+            HTTP_EXPIRING_KEY,
+            HTTP_EXPIRED_KEY,
+            HTTP_FILES_KEY,
+            HTTP_TIER_KEY,
+        ):
             health.clear(key)
         return
-    if watch.problem is not None:
+    if problem is not None:
         # The text names a file and the way out, never a value or a name of a token (R7).
-        health.set(HTTP_FILES_KEY, Severity.ERROR, watch.problem)
+        health.set(HTTP_FILES_KEY, Severity.ERROR, problem)
     else:
         health.clear(HTTP_FILES_KEY)
+    faults = tokens.tier_faults()
+    if faults:
+        word = "bearer token has" if faults == 1 else "bearer tokens have"
+        them = "it is" if faults == 1 else "they are"
+        health.set(
+            HTTP_TIER_KEY,
+            Severity.ERROR,
+            f"{faults} {word} a tier in {TOKENS_FILE} that is not taken, so {them} read-only: "
+            "remove the tier or correct it in that file. The Access page and `mcparr token list` "
+            "show which",
+        )
+    else:
+        health.clear(HTTP_TIER_KEY)
     if tokens.usable(when) == 0:
         reason = (
             "has no bearer token"
@@ -475,9 +539,12 @@ def prune_old_credentials(data_dir: Path, days: int) -> None:
 def prune_token_use(db: Database, watch: TokenWatch) -> int:
     """Forget the last use of tokens no longer on the list. Not while the token file cannot be
     used: the list is then ``default`` alone, and the last use of every named token would go."""
-    if watch.problem is not None:
-        return 0
-    return db.prune_token_use([t.id for t in watch.current.tokens])
+
+    def listed() -> list[str] | None:
+        tokens, problem = watch.snapshot()
+        return None if problem is not None else [t.id for t in tokens.tokens]
+
+    return db.prune_token_use(listed)
 
 
 async def _prune_forever(
@@ -504,6 +571,86 @@ async def _prune_forever(
             _log.exception("database not pruned")
         prune_old_credentials(data_dir, server.changed_credentials_held_days)
         await anyio.sleep(PRUNE_INTERVAL_SECONDS)
+
+
+def tend_journal(
+    journal: Journal, days: int = changes_journal.RETENTION_DAYS, *, changes_on: bool = False
+) -> None:
+    """Check the journal and its head file, end as unknown the changes a stopped server left
+    open, and remove the old rows. A data directory with no journal is left alone, unless changes
+    are switched on or a message about them shows: the look then sees a disk that is low on
+    space, and takes down a message that is over. It makes no journal."""
+    try:
+        told = any(m.key.startswith("writes:") for m in journal.health.messages())
+        if not (changes_on or told or journal.exists()):
+            return
+        journal.check()
+        journal.recover()
+        journal.prune(days=days)
+    except (Refused, DatabaseError, sqlite3.Error, OSError) as error:
+        # The journal has told the owner; the next look tries again.
+        _log.warning("the journal of changes was not tended: %s", error)
+    except Exception:  # noqa: BLE001 - an edited database must not stop the server
+        _log.exception("the journal of changes was not tended")
+
+
+async def _retry_changes_forever(service: McpService) -> None:
+    """Record a change of settings that could not be recorded, and then tell the clients."""
+    changes = service.change_log
+    assert changes is not None  # noqa: S101 - only the server, which records, runs this
+    said = -math.inf
+    while True:
+        await anyio.sleep(CHANGE_RETRY_SECONDS)
+        try:
+            if changes.pending and await anyio.to_thread.run_sync(changes.retry):
+                await tell_in_time(service.notify_tools_changed)
+        except Exception:  # noqa: BLE001 - the server goes on, and tries again
+            if anyio.current_time() - said >= PRUNE_INTERVAL_SECONDS:
+                _log.exception("the change settings were not tried again")
+                said = anyio.current_time()
+
+
+async def _watch_journal_forever(service: McpService) -> None:
+    """While something is switched on, ask whether the journal takes changes, and tell the
+    clients when the answer changes: the tool list follows it."""
+    changes = service.change_log
+    assert changes is not None  # noqa: S101 - only the server, which records, runs this
+    told, said = changes.open, -math.inf
+    while True:
+        try:
+            if service.runtime.writes.wants_changes:
+                await changes.look()
+            else:
+                changes.unwatched()
+            if service.harness is not None:
+                service.harness.tell_journal(changes.shut_for())
+            if changes.open != told:
+                told = changes.open
+                await tell_in_time(service.notify_tools_changed)
+        except Exception:  # noqa: BLE001 - the server goes on, and looks again
+            if anyio.current_time() - said >= PRUNE_INTERVAL_SECONDS:
+                _log.exception("the journal of changes was not watched")
+                said = anyio.current_time()
+        await anyio.sleep(JOURNAL_LOOK_SECONDS)
+
+
+async def _tend_journal_forever(
+    journal: Journal, runtime: Callable[[], Runtime] | None = None
+) -> None:
+    pause = JOURNAL_SECOND_LOOK_SECONDS
+    while True:
+        look = functools.partial(tend_journal, journal)
+        if runtime is not None:
+            writes = runtime().writes
+            look = functools.partial(
+                tend_journal,
+                journal,
+                writes.journal_retention_days,
+                changes_on=writes.enabled,
+            )
+        await anyio.to_thread.run_sync(look)
+        await anyio.sleep(pause)
+        pause = PRUNE_INTERVAL_SECONDS
 
 
 async def _check_install_forever(health: Health) -> None:
@@ -572,6 +719,10 @@ def web_state(
         hold_tested=service.hold_tested,
         markers=lambda: service.markers,
         credentials=service.held_credentials,
+        changes=service.change_log,
+        actions=service.actions.actions,
+        journal=service.journal,
+        running=lambda: running_state(service),
         kinds=kinds,
         tools=tool_names(kinds),
         env=env,
@@ -622,7 +773,15 @@ async def serve_http(
             data_dir / CONFIG_FILE,
             health,
         )
-        service = McpService(runtime=runtime, kinds=kinds, db=db, health=health)
+        service = McpService(
+            runtime=runtime, kinds=kinds, db=db, health=health, writes_enabled=True
+        )
+        if service.change_log is not None:
+            # Another server on the same data directory may have saved since the file was read.
+            # What is skipped here is recorded by the reload that ``missed`` asks for below.
+            service.change_log.record(
+                runtime.writes, current=lambda: fingerprint(data_dir / CONFIG_FILE) == before
+            )
         state = web_state(service, db, data_dir, health, kinds, env)
         web = build_api(state)
         watch = TokenWatch(data_dir)
@@ -641,7 +800,7 @@ async def serve_http(
             env,
             health,
             also=lambda new: transport_health(new, health, watch),
-            audit=logged_reload(changes),
+            audit=logged_reload(changes, service.change_log),
         )
         # A save on the Tools and Masking page applies when it returns, through this reloader
         # (#408).
@@ -703,10 +862,14 @@ async def serve_http(
             group.start_soon(reloader.run)
             group.start_soon(end_calls_in_time)
             group.start_soon(_prune_forever, db, data_dir, lambda: service.runtime, watch)
+            group.start_soon(_tend_journal_forever, service.journal, lambda: service.runtime)
+            group.start_soon(_retry_changes_forever, service)
+            group.start_soon(_watch_journal_forever, service)
             group.start_soon(_check_install_forever, health)
             group.start_soon(_token_health_forever, health, lambda: service.runtime, watch)
             group.start_soon(watch.run)
             group.start_soon(Exporter(db, lambda: service.runtime.config.log_export, health).run)
+            service.run_action_tasks(group)
             if not has_admin:
                 group.start_soon(_wait_for_admin, db, data_dir, health)
             if stop is not None:
@@ -716,6 +879,7 @@ async def serve_http(
                 await server.serve(sockets=[sock])
             finally:
                 unwatch()
+            await service.close_actions()
             group.cancel_scope.cancel()
         guard.finish()
 
@@ -752,6 +916,51 @@ def create_admin_command(
     return 0
 
 
+def strip_writes_command(data_dir: Path) -> int:
+    """``mcparr config strip-writes``."""
+    try:
+        stripped = strip_writes(data_dir)
+    except StripError as error:
+        sys.stderr.write(f"mcparr: {error}; nothing was changed\n")
+        return EXIT_FAILED
+    if stripped is None:
+        sys.stdout.write("config.yaml has no writes section; nothing was changed\n")
+        return 0
+    sys.stdout.write(
+        f"removed from config.yaml:\n{stripped.removed}\nthe file as it was is kept in "
+        f"{stripped.copy.name}\nToken levels stay in the token file: 0.6.3 ignores them, and drops "
+        "them when it rewrites that file.\n"
+    )
+    return 0
+
+
+def journal_verify_command(data_dir: Path) -> int:
+    """``mcparr journal verify``. It reads, and creates nothing, the data directory included."""
+    if not data_dir.is_dir():
+        sys.stderr.write(f"mcparr: there is no data directory at {data_dir}\n")
+        return EXIT_CONFIG
+    try:
+        report = changes_journal.verify(data_dir)
+    except Refused:
+        sys.stderr.write("mcparr: the journal is being written; try again\n")
+        return EXIT_FAILED
+    if report.problem is not None:
+        row = "" if report.bad_row is None else f"row {report.bad_row}: "
+        sys.stderr.write(f"mcparr: {row}{report.problem.value}\n")
+        sys.stderr.write(f"mcparr: {report.advice()}\n")
+        return EXIT_FAILED
+    if report.empty:
+        sys.stdout.write("there is no journal: no change has been recorded\n")
+        return 0
+    rows = f"{report.rows} row{'' if report.rows == 1 else 's'}"
+    older = f"{report.removed} older row{'' if report.removed == 1 else 's'}"
+    removed = f", {older} removed with age" if report.removed else ""
+    sys.stdout.write(f"the journal checks out: {rows}{removed}\n")
+    if report.behind:
+        sys.stdout.write("journal.head is one row behind; the server repairs it when it starts\n")
+    return 0
+
+
 def _token_use_is_right(args: argparse.Namespace) -> bool:
     """Whether ``token`` has an action it knows and the names that action takes."""
     if args.action is None:
@@ -781,7 +990,15 @@ def main(
             "or `token rename OLD NEW`; a name that begins with a dash follows `--`\n"
         )
         return EXIT_CONFIG
-    if args.command not in ("admin", "token") and (args.action or args.names):
+    if args.command == "journal" and (args.action != "verify" or args.names):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write("mcparr: use `mcparr journal verify`\n")
+        return EXIT_CONFIG
+    if args.command == "config" and (args.action != "strip-writes" or args.names):
+        _parser().print_usage(sys.stderr)
+        sys.stderr.write("mcparr: use `mcparr config strip-writes`\n")
+        return EXIT_CONFIG
+    if args.command not in ("admin", "token", "journal", "config") and (args.action or args.names):
         _parser().print_usage(sys.stderr)
         sys.stderr.write(f"mcparr: {args.command} takes no argument\n")
         return EXIT_CONFIG
@@ -792,6 +1009,11 @@ def main(
         sys.stderr.write(f"mcparr: --stdio does not combine with {args.command}\n")
         return EXIT_CONFIG
     try:
+        if args.command == "journal":
+            return journal_verify_command(data_dir)
+        if args.command == "config":
+            # Before anything loads: it must work on a file that does not load.
+            return strip_writes_command(data_dir)
         _prepare(data_dir)
         if args.command == "check":
             runtime = _load(data_dir, kinds, environment, first_start=True)

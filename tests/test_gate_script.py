@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from compat.releases import OLDER
 
 ROOT = Path(__file__).resolve().parent.parent
 GATE = ROOT / "scripts" / "gate.sh"
@@ -59,6 +60,8 @@ def repo(tmp_path: Path) -> Path:
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-q", "-m", "one")
+    for version in OLDER:
+        _git(tmp_path, "tag", f"v{version}")
     bin_dir = tmp_path.parent / (tmp_path.name + "-bin")
     bin_dir.mkdir()
     for tool in ("uv", "npm"):
@@ -109,6 +112,21 @@ def test_every_step_runs_in_order_and_the_last_line_names_the_commit(repo: Path)
     assert done.returncode == 0
     assert calls == PLAIN_STEPS
     assert done.stdout.splitlines()[-1] == f"GATE OK {_head(repo)}"
+
+
+@pytest.mark.parametrize("missing", OLDER)
+def test_without_a_release_tag_the_gate_fails_and_says_how_to_fetch_it(
+    repo: Path, missing: str
+) -> None:
+    _git(repo, "tag", "-d", f"v{missing}")
+    done, calls = _run(repo)
+    assert done.returncode == 1
+    assert calls == []
+    assert f"the git tag v{missing} is missing" in done.stdout
+    fetch = "git fetch origin " + " ".join(f"tag v{version}" for version in OLDER)
+    assert fetch in done.stdout
+    assert done.stdout.splitlines()[-1].startswith("GATE FAILED")
+    assert "GATE OK" not in done.stdout
 
 
 def test_uncommitted_changes_are_marked(repo: Path) -> None:
@@ -247,7 +265,13 @@ def test_the_repository_ignores_the_gate_logs() -> None:
 # What CI runs, and whether the gate runs it too.
 
 # CI steps that set up a machine, and the jobs that need Docker: the gate does neither.
-SETUP_PREFIXES = ("uv sync", "npm ci", "npx playwright install")
+SETUP_PREFIXES = (
+    "uv sync",
+    "npm ci",
+    "npx playwright install",
+    # The release tags of tests/compat, which a developer's clone has and a shallow checkout lacks.
+    "git fetch --no-tags --depth=1 origin tag ",
+)
 NEEDS_DOCKER = {"container"}
 
 

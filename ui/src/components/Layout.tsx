@@ -6,7 +6,9 @@ import {
   Laptop,
   LogOut,
   Moon,
+  NotebookText,
   Palette,
+  PencilLine,
   Search,
   ScrollText,
   Send,
@@ -32,6 +34,7 @@ interface NavItem {
 const TOP: readonly NavItem[] = [
   { route: "/home", label: "Home", icon: <House size={16} aria-hidden /> },
   { route: "/activity", label: "Activity", icon: <History size={16} aria-hidden /> },
+  { route: "/journal", label: "Journal", icon: <NotebookText size={16} aria-hidden /> },
   { route: "/instances", label: "Instances", icon: <Boxes size={16} aria-hidden /> },
   { route: "/tools", label: "Tools and Masking", icon: <Wrench size={16} aria-hidden /> },
   { route: "/lookup", label: "Lookup", icon: <Search size={16} aria-hidden /> },
@@ -44,6 +47,7 @@ const SETTINGS: readonly NavItem[] = [
     icon: <SlidersHorizontal size={16} aria-hidden />,
   },
   { route: "/settings/access", label: "Access", icon: <KeyRound size={16} aria-hidden /> },
+  { route: "/settings/changes", label: "Changes", icon: <PencilLine size={16} aria-hidden /> },
   { route: "/settings/logging", label: "Logging", icon: <Send size={16} aria-hidden /> },
   { route: "/settings/ui", label: "UI", icon: <Palette size={16} aria-hidden /> },
 ];

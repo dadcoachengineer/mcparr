@@ -567,7 +567,8 @@ OWN_DATA_REFUSAL: Final = (
     "config.yaml and the others it writes in its data directory)"
 )
 # What MCParr itself writes in its data directory: the credential file, the database with its
-# SQLite side files, config.yaml with its backup, and the setup token; and the temporary files
+# SQLite side files, config.yaml with its backup, the setup token, the token list, and the key and
+# head file of the journal of changes (mcparr.writes.journal); and the temporary files
 # the writers make (``tempfile.mkstemp``: the prefix and eight characters) before they move
 # one into place. Any other file there, a key file kept by the operator, is read as anywhere.
 _OWN_NAMES: Final = frozenset(
@@ -582,10 +583,13 @@ _OWN_NAMES: Final = frozenset(
         "setup-token",
         "tokens.json",
         "tokens.lock",
+        "journal.key",
+        "journal.head",
     }
 )
 _OWN_TEMP: Final = re.compile(
-    r"\.(?:credentials|config\.yaml|config\.yaml\.bak|setup-token)\.[A-Za-z0-9_]{8}"
+    r"\.(?:credentials|config\.yaml|config\.yaml\.bak|setup-token|journal\.key|journal\.head)"
+    r"\.[A-Za-z0-9_]{8}"
 )
 
 

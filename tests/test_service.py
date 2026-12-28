@@ -434,7 +434,7 @@ async def test_a_closed_legacy_session_is_forgotten(setup: Setup) -> None:
 
 
 def test_health_and_severity_types_line_up() -> None:
-    assert {s.value for s in Severity} == {"warning", "error"}
+    assert {s.value for s in Severity} == {"info", "warning", "error"}
 
 
 async def test_the_server_announces_tool_list_changes(setup: Setup) -> None:

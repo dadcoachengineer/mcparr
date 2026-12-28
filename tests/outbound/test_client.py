@@ -1,7 +1,7 @@
 """The guarded client: R1 at the transport, no redirects, timeouts, and errors without URLs (R4)."""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -318,6 +318,29 @@ def test_timeout_must_be_finite_and_positive(timeout: float) -> None:
 def test_invalid_instance_urls_are_refused_at_construction(url: str) -> None:
     with pytest.raises(ValueError, match="URL"):
         make_client(url, SONARR)
+
+
+@pytest.mark.parametrize(
+    ("url", "text"),
+    [
+        ("http://user:pw@192.0.2.10", "an instance URL must not carry user information"),
+        ("http://192.0.2.10:port", "an instance URL is not a valid URL"),
+        ("http://xn--a", "an instance URL is not a valid URL"),
+    ],
+    ids=["userinfo", "port", "punycode"],
+)
+@pytest.mark.parametrize(
+    "build",
+    [make_client, lambda url, rules: ServiceClient("main", url, rules)],
+    ids=["make_client", "ServiceClient"],
+)
+def test_the_reading_client_refuses_a_bad_address_in_fixed_words(
+    build: Callable[[str, RequestList], object], url: str, text: str
+) -> None:
+    with pytest.raises(ValueError, match=r"^an instance URL") as caught:
+        build(url, SONARR)
+    assert type(caught.value) is ValueError
+    assert str(caught.value) == text
 
 
 @pytest.mark.parametrize(

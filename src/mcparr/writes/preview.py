@@ -1,0 +1,1010 @@
+"""The preview of a change: what an offered action answers when it is called without
+``confirm_token``. What a call with the code does is in :mod:`mcparr.writes.confirm`, which
+uses the steps here.
+
+The call goes through these steps, and the first that says no ends it: the arguments are typed,
+the instance is taken and the gate is asked, the preview limit counts the call, the guard looks at
+the arguments, a change a person has to confirm ends here where the client cannot be asked, the
+action plans, the one request the plan stands for is built and checked without sending, the limits
+look at the target, and the preview is kept under a one-time code. The answer says in plain words
+what would change. A change a person has to confirm gets no code: it goes on to
+:mod:`mcparr.writes.person`, which asks in this same call.
+
+Nothing here can change an app. The plan gets a context that reads with the action's
+``plan_reads`` and nothing else, and this module has no write client: it does not import one.
+
+Everything that reads or writes the disk, or waits for a lock, runs in a worker thread, in a pool
+of its own, so that a held lock on the data directory does not hold up the calls that only read.
+"""
+
+from __future__ import annotations
+
+import functools
+import hmac
+import json
+import logging
+import secrets
+import time
+from collections import deque
+from collections.abc import Callable, Collection
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Final
+
+import anyio
+import anyio.to_thread
+import mcp_types as types
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.context import ServerRequestContext
+from pydantic import BaseModel, ValidationError
+from starlette.requests import HTTPConnection
+
+from mcparr import reasons
+from mcparr.db import Database
+from mcparr.health import Health, Severity
+from mcparr.kinds.common import text as app_text
+from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.rules import RequestNotAllowed
+from mcparr.runtime import Runtime
+from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.tools.registry import ToolContext, ToolError, ToolInput
+from mcparr.writes.classes import Confirmer, Tier, allows
+from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
+from mcparr.writes.guard import GuardRefused, check_arguments, check_request
+from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
+from mcparr.writes.lease import Lease
+from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
+from mcparr.writes.spec import FIELD_NAME, ActionSpec, ExpectedRequest, Plan, PlanRefused
+from mcparr.writes.tiers import caller_tier
+from mcparr.writes.token import (
+    Binding,
+    Issued,
+    PreviewError,
+    PreviewInvalid,
+    PreviewStore,
+    canonical,
+    fingerprint,
+)
+from mcparr.writes.where import where
+from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule, build_write_request
+
+if TYPE_CHECKING:
+    from mcparr.service import McpService
+
+_log = logging.getLogger("mcparr.writes.preview")
+
+PLAN_SECONDS: Final = 30.0
+# Rows that count for nothing (a refusal by the gate or a limit) that one token may add in an
+# hour: a client that calls in a loop must not grow the journal. The rest are Activity only.
+QUIET_ROWS_PER_HOUR: Final = 60
+# Threads for the disk work of all previews together. A held lock keeps them, and no others.
+THREADS: Final = 4
+# How long a client of the plan may take to close.
+CLOSE_SECONDS: Final = 5.0
+# How long the gate waits for each of the journal's locks: a preview that another process's lock
+# holds up is told no soon, and the calls queued behind it with it.
+GATE_LOCK_SECONDS: Final = 2.0
+
+HEALTH_LIMITS: Final = "writes:limits"
+# stack_health gives every health message to every assistant: a fixed text.
+LIMITS_MESSAGE: Final = (
+    "MCParr's limits on changes could not be read or counted, so changes are refused; MCParr's "
+    "log says why"
+)
+
+# What a refusal of a call with a code says. It cannot know what an earlier call with it did.
+MAY_HAVE_SENT_BEFORE: Final = (
+    "This call sent nothing. If you sent this code before, that call may have changed the app: "
+    "look in the journal or the app before doing anything else."
+)
+NOTHING: Final = "Nothing was sent."
+INTERNAL: Final = "internal error; nothing was sent"
+NOT_HERE: Final = f"changes are not available on this server now. {NOTHING}"
+NOT_FOR_CALLER: Final = f"this action is not available to this caller. {NOTHING}"
+NOT_ON: Final = f"this action is not switched on for this instance. {NOTHING}"
+NO_SUCH_INSTANCE: Final = f"there is no enabled instance of that name for this action. {NOTHING}"
+UNCONFIRMED: Final = (
+    "the instance's credential is not yet confirmed for its URL; confirm it in MCParr's "
+    f"interface. {NOTHING}"
+)
+LOCKED: Final = (
+    "changes are not available: MCParr's journal takes no change now; MCParr's log and Home "
+    f"page say why. {NOTHING}"
+)
+CHANGED: Final = f"MCParr's settings changed during this call; preview again. {NOTHING}"
+LEVEL_CHANGED: Final = f"this caller's level changed during this call; preview again. {NOTHING}"
+STOPPING: Final = "interrupted: MCParr is stopping"
+UNSENDABLE: Final = (
+    f"the change this preview shows cannot be sent safely, so there is no preview. {NOTHING}"
+)
+UNPREVIEWABLE: Final = f"This change cannot be previewed safely. {NOTHING}"
+NOT_LISTED: Final = (
+    "This change needs a person to confirm it. This program says it can show the question, but "
+    "MCParr takes that from an older one only if its name is in writes.person_clients, a setting "
+    f"of MCParr's owner. {NOTHING} The owner can add its name there, or use Claude Code, or the "
+    "Code tab of Claude Desktop with MCParr added over HTTP."
+)
+
+# Why nobody can be asked through the client of a call, where no refusal says it.
+NO_FORM_HERE: Final = (
+    "A person can only be asked through a program that can show the question and gives its name. "
+    "This one does not, so the change cannot be made through it. Use Claude Code, or the Code tab "
+    "of Claude Desktop with MCParr added over HTTP."
+)
+NOT_LISTED_HERE: Final = (
+    "This program says it can show the question, but MCParr takes that from an older one only if "
+    "its name is in writes.person_clients, a setting of MCParr's owner, so the change cannot be "
+    "made through it until the owner adds its name there. Claude Code, and the Code tab of Claude "
+    "Desktop with MCParr added over HTTP, can also be used."
+)
+
+# What the assistant does next, as ``next_step`` in the structured answer: a client may read that
+# part alone. MCParr's words only.
+NEXT_PREVIEW: Final = (
+    "Show this preview to the user and stop. Send the code only after the user has said yes to "
+    "this preview: asking for the change was not yet that yes."
+)
+NEXT_DRY_RUN: Final = (
+    "This was a dry run, so there is no code. Show it to the user. To make the change, send the "
+    "call without dry_run to get a code, and send that code only after the user has said yes to "
+    "that preview."
+)
+NEXT_DRY_RUN_UNASKED: Final = "This was a dry run, so there is no code. Show it to the user."
+NEXT_DRY_RUN_PERSON: Final = (
+    "This was a dry run, so there is no code. Show it to the user. To make the change, send the "
+    "call without dry_run: MCParr then asks the user itself, and there is nothing for you to send "
+    "after it."
+)
+NEXT_NO_CHANGE: Final = "It is already as asked: there is no code and nothing to send."
+NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send."
+
+
+@dataclass
+class Call:
+    """One call of an offered action, as the service hands it over, and what of it may be
+    recorded: ``instance`` once it is a configured one, and ``guard_passed`` once the arguments
+    hold neither a value MCParr holds nor the caller's token."""
+
+    ctx: ServerRequestContext[Any]
+    action: ActionSpec
+    arguments: dict[str, Any] = field(repr=False)
+    began: HeldSecrets = field(repr=False)
+    client: str
+    address: str | None
+    token_id: str | None
+    """The stable id of the caller's token, never its name."""
+    instance: str | None = None
+    guard_passed: bool = False
+    in_turn: bool = False
+    """A call with a code holds the preview's turn, so no earlier call with it sent anything."""
+    approved: bool = False
+    """Whether a person's yes was taken in this call."""
+    journaled: bool = False
+    """The journal has the row for this call's use of its code."""
+    journal_busy: bool = False
+    """The gate could not get the journal's lock, so no row about the refusal is waited for."""
+    may_have_sent: Callable[[], bool] = lambda: False
+    """Whether a request of this call may have left."""
+    person: bool = False
+    """A person is being asked about this call's change, or was."""
+    deadline: anyio.CancelScope | None = None
+    """The scope that ends this call when its time is over."""
+    state: str | None = field(default=None, repr=False)
+    """On 2026-07-28, the preview whose question this call answers, from the unsealed state."""
+    responses: types.InputResponses | None = field(default=None, repr=False)
+
+    @property
+    def confirms(self) -> bool:
+        return self.arguments.get("confirm_token") is not None
+
+    @property
+    def answers(self) -> bool:
+        """Whether this call repeats one that was answered with a question to a person."""
+        return self.state is not None
+
+
+@dataclass(frozen=True)
+class Reply:
+    """The answer to a call. A refusal or an error has only ``text``; an answer has
+    ``structured`` too."""
+
+    outcome: str
+    reason: str | None
+    text: str
+    structured: dict[str, Any] | None = None
+    pending: types.InputRequiredResult | None = field(default=None, repr=False)
+    """The question for the client, which then stands in place of the rest."""
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What a confirmation of a preview needs and the store does not give back."""
+
+    issued: float
+    fingerprint: str
+    token_id: str
+    tier: Tier
+    client: str
+    address: str | None
+    tool: str
+    instance: str
+    action: ActionSpec = field(repr=False)
+    identity: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Gate:
+    """What one call works with from its gate to its end: one runtime, and what was true of it."""
+
+    runtime: Runtime = field(repr=False)
+    tier: Tier
+    token_id: str
+    principal: str = field(repr=False)
+    instance: str
+    url: str = field(repr=False)
+    credentials: dict[str, str] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ToAsk:
+    """A previewed change that a person has to confirm."""
+
+    gate: Gate
+    arguments: ToolInput = field(repr=False)
+    plan: Plan = field(repr=False)
+
+
+class Stop(Exception):
+    """The call ends with ``reply``."""
+
+    def __init__(self, reply: Reply) -> None:
+        super().__init__(reply.outcome)
+        self.reply = reply
+
+
+def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
+    return Stop(Reply("refused", reason, text))
+
+
+class PlanContext:
+    """What ``plan`` can reach: the reads of its action on the one instance of the preview. It
+    has no sender, and it keeps every client it gave out, to close them."""
+
+    def __init__(self, inner: ToolContext, kind: str, instance: str) -> None:
+        self._inner = inner
+        self._kind = kind
+        self._instance = instance
+        self.clients: list[ServiceClient] = []
+
+    def instances(self, kind: str) -> list[str]:
+        return [self._instance] if kind == self._kind else []
+
+    def friendly_names(self, kind: str) -> dict[str, str]:
+        names = self._inner.friendly_names(kind)
+        return {name: value for name, value in names.items() if name in self.instances(kind)}
+
+    def _only(self, instance: str) -> None:
+        if instance != self._instance:
+            raise ToolError("this preview reads one instance only")
+
+    def client(self, instance: str) -> ServiceClient:
+        self._only(instance)
+        client = self._inner.client(instance)
+        self.clients.append(client)
+        return client
+
+    def options(self, instance: str) -> BaseModel:
+        self._only(instance)
+        return self._inner.options(instance)
+
+    async def close(self) -> None:
+        """Close every client that was given out. A cancel does not cut this short."""
+        with anyio.CancelScope(shield=True):
+            for client in self.clients:
+                with anyio.move_on_after(CLOSE_SECONDS):
+                    try:
+                        await client.aclose()
+                    except Exception as error:  # noqa: BLE001 - the others are closed too
+                        _log.warning("a client was not closed (%s)", type(error).__name__)
+
+
+def authorization_of(request: HTTPConnection) -> str | None:
+    found = request.headers.getlist("authorization")
+    return found[0] if len(found) == 1 else None
+
+
+class Previews:
+    """The previews of one server process."""
+
+    def __init__(
+        self,
+        service: McpService,
+        *,
+        db: Database,
+        health: Health,
+        journal: Journal,
+        lease: Lease,
+        limits: Limits,
+        store: PreviewStore,
+    ) -> None:
+        """It touches no disk."""
+        self._service = service
+        self.db = db
+        self._health = health
+        self._journal = journal
+        self._lease = lease
+        self._limits = limits
+        self.store = store
+        self.kept: dict[str, Kept] = {}
+        self.plan_seconds = PLAN_SECONDS
+        self.monotonic: Callable[[], float] = time.monotonic
+        self.pool = anyio.CapacityLimiter(THREADS)
+        self._quiet: dict[str, deque[float]] = {}
+        # Keys the digest of an instance's address and credential that a preview is bound to.
+        self._origin_key = secrets.token_bytes(32)
+
+    async def _thread[T](self, function: Callable[..., T], *args: object) -> T:
+        """``function`` in a worker thread. A cancel does not wait for it."""
+        return await anyio.to_thread.run_sync(
+            function, *args, abandon_on_cancel=True, limiter=self.pool
+        )
+
+    # --- the call --------------------------------------------------------------------------------
+
+    async def answer(self, call: Call) -> Reply | ToAsk:
+        """The preview of ``call``, which has no code, or what to ask a person about. It raises
+        only where the call is cancelled."""
+        try:
+            return await self._answer(call)
+        except Stop as stop:
+            return stop.reply
+        except Exception as error:  # noqa: BLE001 - no exception text reaches a client or the log
+            _log.error(
+                "%s: a preview failed (%s at %s)",
+                call.action.name,
+                type(error).__name__,
+                where(error),
+            )
+            return Reply("error", reasons.INTERNAL, INTERNAL)
+
+    async def _answer(self, call: Call) -> Reply | ToAsk:
+        arguments = self.typed(call)
+        gate = await self.gate(call, arguments)
+        subject = Subject(
+            token_id=gate.token_id,
+            tool=call.action.name,
+            instance=gate.instance,
+            action_class=call.action.cls,
+        )
+        # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
+        # uses up this budget like any preview.
+        await self.limit(call, gate, self._limits.preview, subject)
+        await self._guard_arguments(call, gate, arguments)
+        confirmer = self.confirmer_of(call.action, gate.runtime)
+        dry_run = arguments.model_dump()["dry_run"]
+        if confirmer is Confirmer.PERSON:
+            self._askable(call, gate, dry_run=dry_run)
+        plan = await self.plan(call, gate, arguments)
+        try:
+            state = fingerprint(plan)
+        except PreviewError:
+            raise refused(UNPREVIEWABLE) from None
+        if plan.no_change:
+            self.still(call, gate)
+            person = confirmer is Confirmer.PERSON
+            return self._shown(call, gate, plan, status="no_change", person=person)
+        identity = plan.target.identity
+        await self._guard_request(call, gate, plan, state)
+        await self.limit(
+            call,
+            gate,
+            self._limits.confirm,
+            Subject(
+                token_id=gate.token_id,
+                tool=call.action.name,
+                instance=gate.instance,
+                action_class=call.action.cls,
+                identity=identity,
+            ),
+            plan=plan,
+            state=state,
+        )
+        # The last look: from here to the answer nothing is waited for, so no code is given for a
+        # runtime that is gone.
+        self.still(call, gate)
+        if dry_run:
+            person = confirmer is Confirmer.PERSON
+            why = self.why_not_asked(call, gate) if person else None
+            if why is not None:
+                why = with_way_out(why, call.action.owner_may_delegate)
+            return self._shown(call, gate, plan, status="dry_run", person=person, unasked=why)
+        if confirmer is Confirmer.PERSON:
+            return ToAsk(gate, arguments, plan)
+        return self._issue(call, gate, arguments, plan, confirmer)
+
+    def _askable(self, call: Call, gate: Gate, *, dry_run: bool) -> None:
+        """Refuse, before anything is read, a change a person has to confirm where nobody can
+        be asked. A dry run asks nobody."""
+        why = None if dry_run else self.why_not_asked(call, gate)
+        if why is not None:
+            said = NOT_LISTED if why == NOT_LISTED_HERE else NEEDS_PERSON
+            raise refused(with_way_out(said, call.action.owner_may_delegate))
+
+    def why_not_asked(self, call: Call, gate: Gate) -> str | None:
+        """Why nobody can be asked through this call's client; None where somebody can."""
+        ctx = call.ctx
+        if can_ask(ctx, gate.runtime.writes.person_clients):
+            return None
+        # Whether only the owner's list is in the way: asked as if this client were on it.
+        client = ctx.session.client_params
+        listed = client is not None and can_ask(ctx, (client.client_info.name,))
+        return NOT_LISTED_HERE if listed else NO_FORM_HERE
+
+    # --- the arguments ---------------------------------------------------------------------------
+
+    def typed(self, call: Call) -> ToolInput:
+        """The arguments as the action's type, each as it was sent: no value is converted."""
+        try:
+            parsed = call.action.input_model.model_validate_json(json.dumps(call.arguments))
+        except ValidationError as error:
+            raise Stop(self._invalid(call, self._service.validation_message(error))) from None
+        dumped = parsed.model_dump(mode="json")
+        for name, sent in call.arguments.items():
+            # As JSON text, so that 5 and 5.0 and true and 1 differ.
+            if name not in dumped or json.dumps(dumped[name], sort_keys=True) != json.dumps(
+                sent, sort_keys=True
+            ):
+                what = f"invalid arguments: {name}: send the value in its own type"
+                raise Stop(self._invalid(call, what))
+        if call.confirms and dumped["dry_run"]:
+            raise Stop(self._invalid(call, "invalid arguments: dry_run takes no confirm_token"))
+        return parsed
+
+    def _invalid(self, call: Call, text: str) -> Reply:
+        if call.confirms:
+            text = f"{text}. {MAY_HAVE_SENT_BEFORE}"
+        return Reply("invalid", reasons.BAD_ARGUMENTS, text)
+
+    # --- the gate --------------------------------------------------------------------------------
+
+    def tier(self, call: Call) -> Tier:
+        try:
+            tier = caller_tier(call.ctx.request)
+        except Exception as error:  # noqa: BLE001 - what cannot be told is a no
+            _log.error("a caller's level was not read (%s)", type(error).__name__)
+            return Tier.READ
+        return tier
+
+    def _running(self) -> None:
+        if self._service.stopping:
+            raise Stop(Reply("error", reasons.STOPPED, STOPPING))
+
+    async def gate(self, call: Call, arguments: ToolInput, *, record: bool = True) -> Gate:
+        """Whether anything may be done now, and with what. It reads the runtime once.
+        ``record`` writes a refusal to the journal as the gate's."""
+        runtime = self._service.runtime
+        request = call.ctx.request
+        action = call.action
+        self._running()
+        if not isinstance(request, HTTPConnection) or not (
+            runtime.config.server.http_transport.enabled
+        ):
+            raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
+        tier = self.tier(call)
+        user = request.scope.get("user")
+        if (
+            not allows(tier, action.cls)
+            or call.token_id is None
+            or not isinstance(user, AuthenticatedUser)
+        ):
+            raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
+        token_id, principal = call.token_id, user.access_token.client_id
+
+        async def deny(text: str, reason: str) -> Stop:
+            if record:
+                await self.record(call, Reason.GATE, token_id, tier)
+            return refused(text, reason)
+
+        if not self._lease.held:
+            raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
+        enabled = [i for i in runtime.config.instances if i.kind == action.service and i.enabled]
+        wanted = arguments.model_dump()["instance"]
+        if wanted is None:
+            # Never the only one that is switched on, of several.
+            if len(enabled) != 1:
+                raise await deny(
+                    f"name an instance: there is not exactly one enabled {action.service} "
+                    f"instance. {NOTHING}",
+                    reasons.UNKNOWN_INSTANCE,
+                )
+            config = enabled[0]
+        else:
+            named = [i for i in enabled if i.name == wanted]
+            if not named:
+                raise await deny(NO_SUCH_INSTANCE, reasons.UNKNOWN_INSTANCE)
+            config = named[0]
+        call.instance = config.name
+        if config.name not in runtime.writes.instances_on(action, runtime.config.instances):
+            raise await deny(NOT_ON, reasons.SWITCHED_OFF)
+        credentials = await self._thread(runtime.credentials_for, config.name, self.db)
+        if credentials is None or config.url is None:
+            raise await deny(UNCONFIRMED, reasons.NOT_CONFIRMED)
+        refusal = await self._thread(
+            functools.partial(self._journal.locked, wait=GATE_LOCK_SECONDS)
+        )
+        if refusal is not None:
+            call.journal_busy = refusal.code is Code.UNWRITABLE
+            raise await deny(LOCKED, reasons.SWITCHED_OFF)
+        # What the list of tools asks too. Switched on is not offered while the settings that are
+        # running are not in the journal, nor for an action on a torrent.
+        if config.name not in self._service.offered_instances(action):
+            raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
+        gate = Gate(runtime, tier, token_id, principal, config.name, config.url, credentials)
+        self.still(call, gate)
+        return gate
+
+    def still(self, call: Call, gate: Gate) -> None:
+        """Whether what the gate found still holds. It waits for nothing."""
+        self._running()
+        if self._service.runtime is not gate.runtime:
+            raise refused(CHANGED)
+        if not self._lease.held:
+            raise refused(NOT_HERE, reasons.SWITCHED_OFF)
+        tier = self.tier(call)
+        if tier is not gate.tier:
+            if allows(tier, call.action.cls):
+                raise refused(LEVEL_CHANGED)
+            raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
+
+    def confirmer_of(self, action: ActionSpec, runtime: Runtime) -> Confirmer:
+        return runtime.writes.confirmer(action)
+
+    # --- limits and the journal ------------------------------------------------------------------
+
+    async def limit(
+        self,
+        call: Call,
+        gate: Gate,
+        ask: Callable[[Subject], Refusal | None],
+        subject: Subject,
+        *,
+        plan: Plan | None = None,
+        state: str | None = None,
+    ) -> None:
+        refusal = await self._thread(ask, subject)
+        if refusal is None:
+            self._health.clear(HEALTH_LIMITS)
+            return
+        if refusal.tell_owner:
+            _log.error(
+                "changes are refused by the limits (%s%s)",
+                refusal.limit.value,
+                "; some limit settings cannot be read" if refusal.settings_unread else "",
+            )
+            self._health.set(HEALTH_LIMITS, Severity.ERROR, LIMITS_MESSAGE)
+        await self.record(call, Reason.LIMIT, gate.token_id, gate.tier, plan=plan, state=state)
+        raise refused(refusal.message)
+
+    def _room(self, token_id: str) -> bool:
+        """Whether this token may add one more row that counts for nothing."""
+        now = self.monotonic()
+        times = self._quiet.setdefault(token_id, deque())
+        while times and now - times[0] >= 3600.0:
+            times.popleft()
+        if len(times) >= QUIET_ROWS_PER_HOUR:
+            return False
+        times.append(now)
+        return True
+
+    def without_replaced(self, call: Call, entry: Entry) -> Entry:
+        """``entry`` with each text column withheld that holds a value replaced since the call
+        began: the journal looks for the values held now."""
+
+        def replaced(value: str | None) -> bool:
+            return value is not None and self._service.replaced_value_in(value, call.began)
+
+        client, tool, instance = (
+            replaced(entry.client),
+            replaced(entry.tool),
+            replaced(entry.instance),
+        )
+        target, plan, detail = replaced(entry.target), replaced(entry.plan), replaced(entry.detail)
+        if not (client or tool or instance or target or plan or detail):
+            return entry
+        said = WITHHELD if detail else entry.detail
+        return replace(
+            entry,
+            client=WITHHELD if client else entry.client,
+            tool=WITHHELD if tool else entry.tool,
+            instance=WITHHELD if instance else entry.instance,
+            target=WITHHELD if target else entry.target,
+            plan=WITHHELD if plan else entry.plan,
+            detail=HELD_REMOVED if said is None else f"{said}; {HELD_REMOVED}",
+        )
+
+    async def record(
+        self,
+        call: Call,
+        reason: Reason,
+        token_id: str,
+        tier: Tier,
+        *,
+        plan: Plan | None = None,
+        state: str | None = None,
+        said: str | None = None,
+        attempt: str | None = None,
+        confirmed_by: str | None = None,
+    ) -> None:
+        """A ``refused`` row of the journal. One that counts for nothing is written only within
+        the token's share. Where a row cannot be written the call is refused all the same, and
+        none is waited for where the gate has just found the journal's lock taken."""
+        if call.journal_busy:
+            return
+        if reason in (Reason.GATE, Reason.LIMIT) and not self._room(token_id):
+            return
+        instance, target, reference = call.instance, None, None
+        if plan is not None and instance is not None:
+            reference = target_reference(instance, plan.target.identity)
+            # The journal masks it and withholds a value MCParr holds.
+            target = plan.target.title
+        entry = self.without_replaced(
+            call,
+            Entry(
+                token_id=token_id,
+                tier=tier.value,
+                client=call.client,
+                address=call.address,
+                tool=call.action.name,
+                instance=instance,
+                action_class=call.action.cls.value,
+                target=target,
+                target_ref=reference,
+                plan=said,
+                fingerprint=state,
+                detail=reason.value,
+                confirmed_by=confirmed_by,
+            ),
+        )
+
+        def write() -> None:
+            self._journal.record("refused", entry, attempt=attempt)
+            self._limits.observe()
+
+        try:
+            await self._thread(write)
+        except Exception as error:  # noqa: BLE001 - the call is refused whether or not it is told
+            _log.warning("a refusal was not written to the journal (%s)", type(error).__name__)
+
+    # --- the guard -------------------------------------------------------------------------------
+
+    async def _guarded(
+        self,
+        call: Call,
+        gate: Gate,
+        found: GuardRefused,
+        *,
+        plan: Plan | None = None,
+        state: str | None = None,
+    ) -> Stop:
+        if found.where == "the check, which failed":
+            _log.error("%s: the guard's own check failed, so it refused", call.action.name)
+        await self.record(
+            call,
+            Reason.GATE,
+            gate.token_id,
+            gate.tier,
+            plan=plan,
+            state=state,
+            said=f"guard: {found.where}",
+        )
+        return refused(f"Not allowed in {found.where}. {NOTHING}")
+
+    async def _guard_arguments(self, call: Call, gate: Gate, arguments: ToolInput) -> None:
+        request = call.ctx.request
+        assert isinstance(request, HTTPConnection)  # noqa: S101 - the gate passed
+        try:
+            await check_arguments(
+                arguments,
+                held=self._service.held_now(),
+                authorization=authorization_of(request),
+            )
+        except GuardRefused as found:
+            raise await self._guarded(call, gate, found) from None
+        call.guard_passed = True
+
+    async def _guard_request(self, call: Call, gate: Gate, plan: Plan, state: str) -> None:
+        """Build the one request ``plan`` stands for, as it would be sent, and look at it. It is
+        not sent: nothing here can send it."""
+        try:
+            await self.request_of(call, gate, plan)
+        except GuardRefused as found:
+            raise await self._guarded(call, gate, found, plan=plan, state=state) from None
+
+    async def request_of(
+        self, call: Call, gate: Gate, plan: Plan
+    ) -> tuple[ExpectedRequest, WriteList, bytes | None]:
+        """The one request ``plan`` stands for, its rules and, for a round trip, the object that
+        was read. Raises GuardRefused where the guard refuses it, and :class:`Stop` where it
+        cannot be built."""
+        action = call.action
+        request = call.ctx.request
+        assert isinstance(request, HTTPConnection)  # noqa: S101 - the gate passed
+        try:
+            if action.expected is None:
+                raise ValueError("the action does not say what it would send")
+            expected = action.expected(plan)
+            rules = tuple(r for r in action.write_rules if isinstance(r, WriteRule | RoundTripRule))
+            writes = WriteList(action.service, rules)
+            round_trip = isinstance(writes.rule(expected.rule), RoundTripRule)
+            read = None
+            if round_trip:
+                if plan.raw is None:
+                    raise ValueError("a round trip needs the object that was read")
+                read = json.dumps(plan.raw.get(), allow_nan=False).encode()
+            built = build_write_request(
+                writes,
+                expected.rule,
+                gate.url,
+                path=expected.path,
+                query=expected.query,
+                body=expected.body,
+                read=read,
+            )
+            body = expected.body
+            if round_trip and body is not None:
+                # The rest is what the app itself returned, which the rule holds it to.
+                body = {change.field: body[change.field] for change in plan.changes}
+            await check_request(
+                path=built.url.path,
+                query=dict(built.url.params),
+                body=body,
+                held=self._service.held_since(call.began),
+                authorization=authorization_of(request),
+            )
+        except (ValueError, RequestNotAllowed) as error:
+            _log.error(
+                "%s: the request of a plan cannot be built (%s at %s)",
+                action.name,
+                type(error).__name__,
+                where(error),
+            )
+            raise Stop(Reply("error", reasons.INTERNAL, UNSENDABLE)) from None
+        return expected, writes, read
+
+    # --- the plan --------------------------------------------------------------------------------
+
+    async def plan(self, call: Call, gate: Gate, arguments: ToolInput) -> Plan:
+        action = call.action
+        context = PlanContext(
+            self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
+            action.service,
+            gate.instance,
+        )
+        try:
+            plan = None
+            with anyio.move_on_after(self.plan_seconds):
+                plan = await action.plan(context, arguments)
+            if plan is None:
+                raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
+            return plan
+        except PlanRefused as found:
+            raise refused(f"{found.message} {NOTHING}") from None
+        except (ToolError, ServiceError) as error:
+            raise Stop(Reply("error", reasons.of(error), str(error))) from None
+        except RequestNotAllowed as error:
+            _log.error(
+                "%s: its plan sent a request that is not one of its reads (%s)",
+                action.name,
+                where(error),
+            )
+            text = f"a request was refused by MCParr's request list. {NOTHING}"
+            raise Stop(Reply("error", reasons.INTERNAL, text)) from None
+        finally:
+            await context.close()
+
+    # --- the preview -----------------------------------------------------------------------------
+
+    def origin(self, gate: Gate) -> str:
+        return self.origin_of(gate.url, gate.credentials)
+
+    def origin_of(self, url: str, credentials: dict[str, str]) -> str:
+        """The address and credential of an instance, as a digest: a preview is for them."""
+        return hmac.digest(self._origin_key, canonical([url, credentials]), "sha256").hex()
+
+    def issue(
+        self,
+        call: Call,
+        gate: Gate,
+        arguments: ToolInput,
+        plan: Plan,
+        confirmer: Confirmer,
+    ) -> tuple[Issued, Binding, Kept]:
+        """Keep the preview of ``plan`` in the store: its code, what a confirmation of it must
+        repeat, and what the store does not give back."""
+        try:
+            binding = Binding(
+                tool=call.action.name,
+                instance=gate.instance,
+                origin=self.origin(gate),
+                action_class=call.action.cls,
+                token_id=gate.principal,
+                tier=gate.tier,
+                arguments=arguments.model_dump(mode="json"),
+                session=session_of(call.ctx),
+            )
+            issued = self.store.issue(binding, plan, confirmer=confirmer)
+        except PreviewInvalid:
+            raise refused(UNPREVIEWABLE) from None
+        except PreviewError as error:
+            raise refused(str(error)) from None
+        kept = Kept(
+            issued=time.time(),
+            fingerprint=issued.fingerprint,
+            token_id=gate.token_id,
+            tier=gate.tier,
+            client=call.client,
+            address=call.address,
+            tool=call.action.name,
+            instance=gate.instance,
+            action=call.action,
+            identity=plan.target.identity,
+        )
+        return issued, binding, kept
+
+    def _issue(
+        self,
+        call: Call,
+        gate: Gate,
+        arguments: ToolInput,
+        plan: Plan,
+        confirmer: Confirmer,
+    ) -> Reply:
+        issued, _, kept = self.issue(call, gate, arguments, plan, confirmer)
+        # An entry lives exactly as long as the store's own preview, which bounds their number.
+        self.kept = {
+            preview_id: found for preview_id, found in self.kept.items() if preview_id in self.store
+        }
+        self.kept[issued.preview_id] = kept
+        # A time shortened since the store was made counts at once.
+        allowed = gate.runtime.writes.preview_minutes * 60
+        return self._shown(
+            call,
+            gate,
+            plan,
+            status="preview",
+            token=issued.token,
+            seconds=int(min(issued.seconds, allowed)),
+        )
+
+    def describe(self, call: Call, instance: str, plan: Plan, *, meaning: bool = True) -> Described:
+        """What ``plan`` says of its change, as it may be shown now: MCParr's words, and the
+        app's text masked and fenced. ``meaning`` leaves the action's sentence out for changes
+        that are not a plan's."""
+        action = call.action
+        held = self._service.held_since(call.began)
+        with holding(held):
+            shown_instance = held.credentials.scrub(instance)
+            title = app_text(action.service, "title", plan.target.title) or "(no title)"
+            tail = app_text(action.service, "path", plan.target.path_tail)
+            changes = [
+                {
+                    "field": _field(action.service, change.field),
+                    "old": _value(action.service, change.old),
+                    "new": _value(action.service, change.new),
+                }
+                for change in plan.changes
+            ]
+            # An action's own words, masked like the rest.
+            means = (
+                self._service.mask(action.meaning(plan))
+                if meaning and action.meaning is not None and changes
+                else None
+            )
+        target = title if tail is None else f"{title}, path ending {tail}"
+        return Described(
+            instance=shown_instance,
+            title=title,
+            tail=tail,
+            changes=changes,
+            meaning=means,
+            heading=f"{action.title} ({action.name}) on instance {shown_instance}.",
+            target=f"Target: {target}.",
+            lines=[
+                f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                for one in changes
+            ],
+        )
+
+    def _shown(
+        self,
+        call: Call,
+        gate: Gate,
+        plan: Plan,
+        *,
+        status: str,
+        token: str | None = None,
+        seconds: int = 0,
+        person: bool = False,
+        unasked: str | None = None,
+    ) -> Reply:
+        """The answer: MCParr's words, the app's text masked and fenced, and the code last, added
+        after all masking, which might take it for a secret."""
+        said = self.describe(call, gate.instance, plan)
+        first = (
+            "No change: it is already as asked." + ("" if person else " There is no code.")
+            if status == "no_change"
+            else "Preview: nothing has been changed."
+        )
+        lines = [first, said.heading, said.target, *said.lines]
+        if said.meaning is not None:
+            lines.append(said.meaning)
+        structured: dict[str, Any] = {
+            "status": status,
+            "tool": call.action.name,
+            "instance": said.instance,
+            "target": {"title": said.title, "path_ending": said.tail},
+            "changes": said.changes,
+            "meaning": said.meaning,
+        }
+        if status == "no_change":
+            structured["next_step"] = NEXT_NO_CHANGE_PERSON if person else NEXT_NO_CHANGE
+        else:
+            then = NEXT_PREVIEW
+            if status == "dry_run":
+                then = NEXT_DRY_RUN_PERSON if person else NEXT_DRY_RUN
+                if unasked is not None:
+                    then = f"{NEXT_DRY_RUN_UNASKED} {unasked}"
+            lines.append(then)
+            structured["next_step"] = then
+        if token is not None:
+            minutes = max(1, seconds // 60)
+            lines.append(
+                "After that yes, send the same call again, with the same arguments, within "
+                f"{minutes} minute{'' if minutes == 1 else 's'}, with confirm_token set to "
+                f'"{token}"'
+            )
+            structured["confirm_token"] = token
+            structured["expires_in_seconds"] = seconds
+        return Reply("ok", None, "\n".join(lines), structured)
+
+
+@dataclass(frozen=True)
+class Described:
+    instance: str
+    title: str
+    tail: str | None
+    changes: list[dict[str, Any]]
+    meaning: str | None
+    heading: str
+    target: str
+    lines: list[str]
+
+
+def _field(service: str, name: str) -> str:
+    """A field's name: MCParr's own. One that does not look like a name is shown as outside
+    text."""
+    if FIELD_NAME.fullmatch(name):
+        return name
+    return app_text(service, "field", name) or "(no name)"
+
+
+type _Said = str | bool | list[_Said] | None
+
+
+def _value(service: str, value: object) -> _Said:
+    """An old or new value: true, false and nothing as they are, anything else as outside
+    text."""
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, Collection) and not isinstance(value, str):
+        return [_value(service, item) for item in value]
+    return app_text(service, "value", str(value)) or "(empty)"
+
+
+def _word(value: _Said) -> str:
+    if value is None:
+        return "(nothing)"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(_word(item) for item in value) or "(nothing)"
+    return value

@@ -57,8 +57,11 @@ export interface Session {
 
 export interface HealthMessage {
   key: string;
-  severity: "warning" | "error";
+  // "info" is nothing to act on: what works as intended and is worth knowing.
+  severity: "info" | "warning" | "error";
   message: string;
+  // The time the condition ends, in seconds, where that is known.
+  until?: number;
 }
 
 export interface SystemStatus {
@@ -132,6 +135,7 @@ async function request<T>(
   path: string,
   body?: object,
   notice = true,
+  signal?: AbortSignal,
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) {
@@ -143,6 +147,9 @@ async function request<T>(
   const init: RequestInit = { method, headers, credentials: "same-origin", cache: "no-store" };
   if (body !== undefined) {
     init.body = JSON.stringify(body);
+  }
+  if (signal !== undefined) {
+    init.signal = signal;
   }
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
@@ -771,9 +778,23 @@ export interface TokenInfo {
   last_client: string | null;
   last_address: string | null;
   open_sessions: number | null;
+  // How far the token may go: ``read`` allows no change.
+  tier: Tier;
+  // True where tokens.json holds a level for it that is not taken.
+  tier_fault?: boolean;
+}
+
+export type Tier = "read" | "local" | "external" | "indexer" | "destructive";
+
+// A level a token can be given here, and the changes it allows.
+export interface TierLevel {
+  tier: Tier;
+  actions: string[];
 }
 
 export interface TokenList {
+  // The levels the changes of this version need; only ``read`` where it has none.
+  levels?: TierLevel[];
   revision: string;
   max: number;
   tokens: TokenInfo[];
@@ -805,6 +826,13 @@ export function renameToken(name: string, to: string, revision: string): Promise
     { name: to, revision },
     false,
   );
+}
+
+export function setTokenTier(name: string, tier: Tier, revision: string): Promise<TokenList> {
+  return request<TokenList>("PUT", `settings/tokens/${encodeURIComponent(name)}/tier`, {
+    tier,
+    revision,
+  });
 }
 
 export function revokeToken(name: string, revision: string): Promise<TokenList> {
@@ -1034,4 +1062,187 @@ export function lookupPage(): Promise<LookupPage> {
 // A POST, so that what is pasted is in no URL and no access log. It changes nothing.
 export function lookupMarkers(text: string): Promise<LookupAnswer> {
   return request<LookupAnswer>("POST", "lookup", { text });
+}
+
+// --- settings, changes: what an assistant may change. Off until switched on. The page is given
+// the switches and numbers, and sends back only what was changed on it.
+
+export interface ChangeAction {
+  name: string;
+  title: string;
+  sentence: string;
+  class: string;
+  asks_a_person: boolean;
+  // The action's own switch as config.yaml has it, and whether the running server offers it.
+  on: boolean;
+  in_force: boolean;
+}
+
+export interface ChangeInstance {
+  name: string;
+  label: string;
+  app: string;
+  enabled: boolean;
+  // The switch of each kind of change, as config.yaml has it.
+  classes: Record<string, boolean>;
+  actions: ChangeAction[];
+}
+
+export type ChangeConfirmer = "person" | "model";
+
+// Who confirms one change, for every instance. Listed only for a change that may be delegated.
+export interface ChangeChoice {
+  name: string;
+  title: string;
+  app: string;
+  confirmer: ChangeConfirmer;
+}
+
+export interface ChangeLimit {
+  key: string;
+  value: number | null;
+  state: "default" | "set" | "off" | "unreadable";
+  // What is taken from the file: the strictest where it cannot be read, null for no limit.
+  in_force: number | null;
+  default: number;
+  min: number;
+  max: number;
+}
+
+// What the running server does, which is not always what config.yaml says.
+export interface ChangeRunning {
+  // The actions it offers to a token whose level allows them; null where this process runs no
+  // server.
+  offered: { title: string; instances: string[] }[] | null;
+  // False where the writes section or the instances in config.yaml are not what it runs.
+  file_in_force: boolean;
+  journal_locked: boolean;
+  // A change of these settings waits to be recorded, which MCParr tries again by itself.
+  record_waiting: boolean;
+  // It does not hold the right to make changes, which one server of a data folder has.
+  no_lease: boolean;
+  // The time the pause after a restored backup ends, in seconds, or null where there is none.
+  paused_until: number | null;
+}
+
+export interface ChangeSettings extends ChangeRunning {
+  revision: string | null;
+  error?: string;
+  has_actions: boolean;
+  enabled: boolean;
+  instances: ChangeInstance[];
+  confirmers: ChangeChoice[];
+  // True where config.yaml holds a confirmer that cannot be read: a person confirms everything.
+  all_person: boolean;
+  limits: ChangeLimit[];
+  problems: string[];
+  // Tokens with a level above read; null where the tokens cannot be read.
+  tokens_allowed: number | null;
+  applied?: boolean;
+}
+
+export interface ChangePatch {
+  enabled?: boolean;
+  instances?: Record<
+    string,
+    { classes?: Record<string, boolean>; actions?: Record<string, boolean> }
+  >;
+  limits?: Record<string, number>;
+  confirmers?: Record<string, ChangeConfirmer>;
+}
+
+export function changeSettings(signal?: AbortSignal): Promise<ChangeSettings> {
+  return request<ChangeSettings>("GET", "settings/writes", undefined, true, signal);
+}
+
+export function saveChangeSettings(
+  revision: string,
+  changes: ChangePatch,
+): Promise<ChangeSettings> {
+  return request<ChangeSettings>("PUT", "settings/writes", { revision, changes });
+}
+
+// --- the journal: each change and each change of what may be changed, with its steps.
+
+export interface JournalStep {
+  time: number | null;
+  event: string;
+  outcome: string | null;
+  token_id: string | null;
+  token: string | null;
+  tier: string | null;
+  client: string | null;
+  address: string | null;
+  tool: string | null;
+  // The action's title, where this build has the tool.
+  title: string | null;
+  instance: string | null;
+  class: string | null;
+  target: string | null;
+  plan: string | null;
+  confirmed_by: string | null;
+  latency_ms: number | null;
+  status: number | null;
+  detail: string | null;
+}
+
+export interface JournalEntry {
+  id: number;
+  attempt: string | null;
+  needs_look: boolean;
+  steps: JournalStep[];
+}
+
+export type JournalProblem = "restored" | "broken" | "no_key" | "clock" | "unreadable";
+
+export interface JournalPage {
+  entries: JournalEntry[];
+  next_before: number | null;
+  events: string[];
+  to_look_at: boolean;
+  labels: Record<string, string>;
+  state: { kind: JournalProblem; revision?: string } | null;
+  prune_held: string | null;
+}
+
+export interface JournalCheck {
+  rows: number;
+  removed: number;
+  problem: JournalProblem | null;
+  bad_row: number | null;
+}
+
+export function journal(
+  event: string,
+  attention: boolean,
+  before: number | null,
+): Promise<JournalPage> {
+  const query = new URLSearchParams();
+  if (event !== "") {
+    query.set("event", event);
+  }
+  if (attention) {
+    query.set("attention", "1");
+  }
+  if (before !== null) {
+    query.set("before", String(before));
+  }
+  const text = query.toString();
+  return request<JournalPage>("GET", text === "" ? "journal" : `journal?${text}`);
+}
+
+export function checkJournal(): Promise<JournalCheck> {
+  return request<JournalCheck>("POST", "journal/verify", {});
+}
+
+export function reviewChange(attempt: string): Promise<unknown> {
+  return request("POST", "journal/review", { attempt });
+}
+
+export function acknowledgeRestore(revision: string): Promise<unknown> {
+  return request("POST", "journal/restored", { revision });
+}
+
+export function removeOldEntries(): Promise<{ removed: number }> {
+  return request("POST", "journal/remove-old", {});
 }

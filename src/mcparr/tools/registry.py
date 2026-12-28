@@ -4,8 +4,8 @@ A tool is a :class:`ToolSpec`: a name, a typed input model, an output model, the
 request rules it may send, and an async function. The registry checks every tool when it is built,
 so a tool that breaks a rule stops startup (R6) instead of reaching a client:
 
-- R2: every tool is read-only. Its MCP annotations are fixed here and cannot be set per tool, and a
-  name made of a write verb (``add``, ``delete``, ``pause``, ...) is refused.
+- R2: every tool a :class:`Registry` holds is read-only. A read tool's MCP annotations cannot be
+  set per tool, and a name made of a write verb (``add``, ``delete``, ``pause``, ...) is refused.
 - R3: arguments are typed. The input schema is a flat object with no extra properties; each
   property is a bounded integer, a boolean, a closed enumeration, or a bounded string with a
   pattern, and no word of a property's name (split at ``_``, ``-``, digits and case, a plural read
@@ -17,6 +17,15 @@ so a tool that breaks a rule stops startup (R6) instead of reaching a client:
   tool's function receives only a :class:`ToolContext`, which offers instance names, guarded
   service clients, the paths of a file-read instance (set by its administrator), and a memory of
   what the tool read from an instance (#118), and nothing that changes MCParr's configuration.
+
+An action (:class:`~mcparr.writes.spec.ActionSpec`: a thing that would change an app) is not a
+tool of that registry, and neither registry takes the other's spec. :class:`ActionRegistry` checks
+actions by the rules above but for R2: an action may be named by a write verb. None ships, no
+client is offered one, and a call by an action's name is answered as a call of an unknown name.
+
+A string argument of an action has a kind (:func:`~mcparr.writes.argument_kinds.kind_of`), and
+may be two things a read tool's may not: ``ArgKind.TEXT``, which carries the free-text mark, and
+``ArgKind.ACTED``, a text the app acts on, with a length limit and neither pattern nor mark.
 """
 
 from __future__ import annotations
@@ -26,19 +35,39 @@ import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, ClassVar, Final, Literal, Protocol, Self, cast, get_origin
+from types import NoneType, UnionType
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Final,
+    Literal,
+    Protocol,
+    Self,
+    Union,
+    cast,
+    get_args,
+    get_origin,
+)
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, ValidationError
+from pydantic.fields import FieldInfo
 
 from mcparr import reasons
 from mcparr.config import Tools
 from mcparr.outbound.client import ServiceClient
+from mcparr.writes.argument_kinds import DECLARED_KINDS, kind_of
+from mcparr.writes.classes import ActionClass, ArgKind
+from mcparr.writes.spec import ActionSpec
+from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule
 
 STRUCTURED_HEADING: Final = "The structured result, as JSON:"
 """The line in a result's text block between the short text form and the serialized result."""
 
 FREE_TEXT: Final = "x-mcparr-free-text"
-"""JSON-schema marker for a string argument matched only against stored data (R3)."""
+"""JSON-schema marker for a free-text string argument. A read tool matches such a string only
+against stored data (R3). An action's text that people see carries the marker too, and an action
+sends its text to the app."""
 
 MAX_STRING_LENGTH: Final = 200
 MAX_INTEGER_BOUND: Final = 2**31 - 1
@@ -72,6 +101,28 @@ _PASSTHROUGH_ARGUMENTS: Final = frozenset(
 # Arguments allowed a word from the list above, each on purpose (#164). tdarr_file's file_path is
 # a file's path sent only as Tdarr's pinned data.docID: a value, not an API path (PRD R3, #162).
 _PASSTHROUGH_ALLOWED: Final = frozenset({("tdarr_file", "file_path")})
+# The two arguments of an action that may hold a word of MCParr's settings: the token that confirms
+# a preview, and the switch that asks for a preview alone.
+_ACTION_ARGUMENTS: Final = frozenset({"confirm_token", "dry_run"})
+# Arguments of an app's API that start a search, move files or name a folder, which no action
+# takes. Compared in lower case with everything but letters and digits left out.
+_ACTION_REFUSED: Final = frozenset({"search", "addoptions", "movefiles", "rootfolderpath"})
+_ACTION_REFUSED_START: Final = "searchfor"
+_ACTION_ARGUMENT_NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
+# What pydantic reads as true or false.
+_BOOLEAN_WORDS: Final = frozenset(
+    {"0", "1", "f", "false", "n", "no", "off", "on", "t", "true", "y", "yes"}
+)
+# The constraints an action's argument may have, by what pydantic keeps each as.
+_BOUNDS: Final = {
+    type(Field(ge=0).metadata[0]): ("ge", "minimum"),
+    type(Field(gt=0).metadata[0]): ("gt", "exclusiveMinimum"),
+    type(Field(le=0).metadata[0]): ("le", "maximum"),
+    type(Field(lt=0).metadata[0]): ("lt", "exclusiveMaximum"),
+}
+_MIN_LENGTH: Final = type(Field(min_length=1).metadata[0])
+_MAX_LENGTH: Final = type(Field(max_length=1).metadata[0])
+_PATTERN: Final = type(Field(pattern="a").metadata[0])
 # A name's words: runs of capitals with a plural s (URL in URLPath, URLs) and capitalised or
 # lower-case words. Anything else (_, -, digits) separates them, so path2 is path.
 _NAME_WORDS: Final = re.compile(r"[A-Z]+s?(?![a-z])|[A-Z]?[a-z]+")
@@ -503,9 +554,19 @@ def check_reads(
             )
 
 
-def check_name(name: str) -> None:
+def _check_name_form(name: str) -> None:
     if not _NAME.fullmatch(name):
         raise RegistryError(f"{name}: a tool name is <service>_<thing> in lower case")
+
+
+def _check_name_settings(name: str) -> None:
+    if set(name.split("_")) & _SETTINGS_WORDS:
+        raise RegistryError(f"{name}: no tool reads or changes MCParr's settings (R7)")
+
+
+def check_name(name: str) -> None:
+    """The name of a read tool."""
+    _check_name_form(name)
     parts = name.split("_")
     # "last_run" (qbit_manage's last run, PRD section 4) names a past run: there, and only there,
     # "run" is a noun. Any other "run", "runs" or "run_last" is still a verb.
@@ -520,15 +581,23 @@ def check_name(name: str) -> None:
     )
     if stems & _WRITE_WORDS:
         raise RegistryError(f"{name}: tool names cannot be write verbs (R2)")
-    if set(parts) & _SETTINGS_WORDS:
-        raise RegistryError(f"{name}: no tool reads or changes MCParr's settings (R7)")
+    _check_name_settings(name)
 
 
-def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
-    where = f"{tool}.{name}"
+def _words(name: str) -> set[str]:
     lowered = [word.lower() for word in _NAME_WORDS.findall(name)]
-    words = {*lowered, *map(_singular, lowered)}
-    if words & _PASSTHROUGH_ARGUMENTS and (tool, name) not in _PASSTHROUGH_ALLOWED:
+    return {*lowered, *map(_singular, lowered)}
+
+
+def _check_property(
+    tool: str,
+    name: str,
+    schema: Mapping[str, Any],
+    allowed: frozenset[tuple[str, str]],
+    acted: bool = False,
+) -> None:
+    where = f"{tool}.{name}"
+    if _words(name) & _PASSTHROUGH_ARGUMENTS and (tool, name) not in allowed:
         raise RegistryError(f"{where}: an argument cannot carry a URL, path, query or command (R3)")
     if "enum" in schema or "const" in schema:
         return
@@ -559,7 +628,7 @@ def _check_property(tool: str, name: str, schema: Mapping[str, Any]) -> None:
             raise RegistryError(
                 f"{where}: a string argument needs maxLength <= {MAX_STRING_LENGTH}"
             )
-        if "pattern" not in schema and schema.get(FREE_TEXT) is not True:
+        if "pattern" not in schema and schema.get(FREE_TEXT) is not True and not acted:
             raise RegistryError(f"{where}: a string argument needs a pattern or the free-text mark")
         return
     raise RegistryError(f"{where}: arguments are integers, booleans, enumerations or strings")
@@ -575,8 +644,15 @@ def _resolve(schema: Mapping[str, Any], root: Mapping[str, Any]) -> Mapping[str,
     return schema
 
 
-def check_input_schema(tool: str, schema: Mapping[str, Any]) -> None:
-    """Refuse an input schema that could carry passthrough (R3)."""
+def check_input_schema(
+    tool: str,
+    schema: Mapping[str, Any],
+    allowed: frozenset[tuple[str, str]] = _PASSTHROUGH_ALLOWED,
+    acted: frozenset[str] = frozenset(),
+) -> None:
+    """Refuse an input schema that could carry passthrough (R3). ``allowed`` holds the named
+    exceptions, as pairs of a tool and an argument; ``acted`` an action's arguments of
+    ``ArgKind.ACTED``, which need no pattern."""
     if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
         raise RegistryError(f"{tool}: input is an object with no additional properties")
     properties = schema.get("properties", {})
@@ -589,12 +665,12 @@ def check_input_schema(tool: str, schema: Mapping[str, Any]) -> None:
                 # A whole number that one app writes as text and another as a number (a Plex
                 # rating key): each form must pass the rules of its own type.
                 for option in non_null:
-                    _check_property(tool, name, option)
+                    _check_property(tool, name, option, allowed, name in acted)
                 continue
             if len(non_null) != 1:
                 raise RegistryError(f"{tool}.{name}: an argument has one type")
             resolved = {**non_null[0], **{k: v for k, v in resolved.items() if k != "anyOf"}}
-        _check_property(tool, name, resolved)
+        _check_property(tool, name, resolved, allowed, name in acted)
 
 
 def check_output_model(tool: str, model: type[ToolOutput]) -> None:
@@ -629,6 +705,9 @@ class Registry:
         ``file_kinds`` names the services that are also read from files."""
         tools: dict[str, ToolSpec] = {}
         for spec in specs:
+            # Exactly this class: one that is an ActionSpec too is not a read tool.
+            if type(spec) is not ToolSpec:
+                raise RegistryError(f"{spec.name}: only a read tool is registered as a tool (R2)")
             if spec.name in tools:
                 raise RegistryError(f"{spec.name}: defined twice")
             check_name(spec.name)
@@ -660,3 +739,262 @@ class Registry:
             if allowlist.is_enabled(spec.name)
             and (spec.service == "stack" or has_instance(spec.service))
         ]
+
+
+@dataclass(frozen=True)
+class ActionRegistry:
+    """Every action, checked. The service may list one, preview its change and send it once.
+
+    The checks are about mistakes in MCParr's own code. They do not hold against an input model
+    written to get round them (one that overrides how it is built or validated)."""
+
+    actions: Mapping[str, ActionSpec]
+
+    @classmethod
+    def build(
+        cls,
+        specs: Iterable[ActionSpec],
+        request_rules: Mapping[str, frozenset[str]],
+        read_tools: Collection[str],
+    ) -> ActionRegistry:
+        """Check and index ``specs``. ``request_rules`` maps a service to its R1 rule names, the
+        rules for reading; ``read_tools`` holds the names of the read tools."""
+        actions: dict[str, ActionSpec] = {}
+        for spec in specs:
+            # Exactly this class: a subclass could leave out the checks a spec makes of itself.
+            if type(spec) is not ActionSpec:
+                raise RegistryError(f"{spec.name}: only an ActionSpec is registered as an action")
+            if spec.name in actions:
+                raise RegistryError(f"{spec.name}: defined twice")
+            if spec.name in read_tools:
+                raise RegistryError(f"{spec.name}: a read tool has this name")
+            _check_action(spec, request_rules)
+            actions[spec.name] = spec
+        return cls(actions)
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset(self.actions)
+
+
+def _check_action_model(tool: str, model: type[ToolInput]) -> None:
+    """An action's input is a plain :class:`ToolInput`: its configuration, no alias, no computed
+    field and no validator. What an action wants to check, it checks in its plan."""
+    # Equal as a whole: a lax or rewriting setting changes what is taken, a parent's too.
+    if model.model_config != ToolInput.model_config:
+        raise RegistryError(f"{tool}: an action's input has the configuration of ToolInput")
+    for name, info in model.model_fields.items():
+        if (info.alias, info.validation_alias, info.serialization_alias) != (None, None, None):
+            raise RegistryError(f"{tool}.{name}: an argument of an action has no alias")
+    if model.model_computed_fields:
+        raise RegistryError(f"{tool}: an action's input has no computed field")
+    found = model.__pydantic_decorators__
+    if (
+        found.validators
+        or found.field_validators
+        or found.root_validators
+        or found.model_validators
+    ):
+        raise RegistryError(f"{tool}: an action's input has no validator")
+
+
+def _option(
+    where: str, annotation: Any, constraints: Iterable[object], marked: bool
+) -> dict[str, Any]:
+    """The schema of one type an argument takes, built from the type and its constraints, since a
+    model can say anything in the schema it publishes."""
+    constraints = tuple(constraints)
+    said = [item for item in constraints if type(item) is ArgKind]
+    if said and (annotation is not str or len(said) > 1 or said[0] not in DECLARED_KINDS):
+        raise RegistryError(f"{where}: only one of TEXT or ACTED is said, and only of a text")
+    if (said == [ArgKind.TEXT]) != marked:
+        raise RegistryError(f"{where}: ArgKind.TEXT and the free-text mark go together")
+    option: dict[str, Any]
+    if annotation is bool:
+        option = {"type": "boolean"}
+    elif annotation is int:
+        option = {"type": "integer"}
+    elif annotation is str:
+        option = {"type": "string", FREE_TEXT: marked}
+    elif get_origin(annotation) is Literal and all(type(v) is str for v in get_args(annotation)):
+        option = {"enum": list(get_args(annotation))}
+    else:
+        raise RegistryError(f"{where}: an argument is an integer, a boolean, a text or a Literal")
+    for item in constraints:
+        kind = type(item)
+        if kind is ArgKind:
+            continue
+        if annotation is int and kind in _BOUNDS:
+            attribute, key = _BOUNDS[kind]
+            value = getattr(item, attribute)
+        elif annotation is str and kind is _MIN_LENGTH:
+            continue
+        elif annotation is str and kind is _MAX_LENGTH:
+            key, value = "maxLength", getattr(item, "max_length", None)
+        elif (
+            annotation is str
+            and kind is _PATTERN
+            and set(vars(item)) == {"pattern"}
+            and type(vars(item)["pattern"]) is str
+        ):
+            key, value = "pattern", vars(item)["pattern"]
+        else:
+            raise RegistryError(f"{where}: a constraint an action's argument cannot have")
+        if key in option:
+            raise RegistryError(f"{where}: a constraint is given twice")
+        option[key] = value
+    return option
+
+
+def _argument_options(where: str, info: FieldInfo) -> list[dict[str, Any]]:
+    """What an argument takes, but for nothing, one schema for each type. Its constraints are in
+    one place: on the field, or inside its ``Annotated`` member of a union. An ``ArgKind`` is no
+    constraint and may stand in the other place."""
+    if info.json_schema_extra not in (None, {FREE_TEXT: True}):
+        raise RegistryError(f"{where}: only the free-text mark is added to an argument's schema")
+    annotation = info.annotation
+    union = get_origin(annotation) in (Union, UnionType)
+    options = []
+    for member in get_args(annotation) if union else (annotation,):
+        if member is NoneType:
+            continue
+        constraints: list[object] = info.metadata
+        if get_origin(member) is Annotated:
+            member, *inner = get_args(member)
+            if any(type(item) is not ArgKind for item in constraints) and any(
+                type(item) is not ArgKind for item in inner
+            ):
+                raise RegistryError(f"{where}: constraints are in one place")
+            for item in inner:
+                if not isinstance(item, FieldInfo):
+                    constraints = [*constraints, item]
+                elif item.json_schema_extra is None:
+                    constraints = [*constraints, *item.metadata]
+                else:
+                    raise RegistryError(f"{where}: nothing is added to a schema inside a type")
+        options.append(_option(where, member, constraints, info.json_schema_extra is not None))
+    return options
+
+
+def _is_text_choice(options: list[dict[str, Any]]) -> bool:
+    """Whether an argument is a choice between two or more texts, none a word for true or
+    false."""
+    values = options[0].get("enum", []) if len(options) == 1 else []
+    return len(values) >= 2 and not any(v.strip().lower() in _BOOLEAN_WORDS for v in values)
+
+
+def _check_default(where: str, info: FieldInfo) -> None:
+    """A default is a value the argument would take: pydantic does not check one."""
+    if info.default_factory is not None:
+        raise RegistryError(f"{where}: an argument of an action has no default factory")
+    if info.is_required():
+        return
+    typed: Any = info.annotation
+    if info.metadata:
+        typed = Annotated[(typed, *info.metadata)]
+    try:
+        TypeAdapter(typed).validate_python(info.default, strict=True)
+    except ValidationError:
+        raise RegistryError(f"{where}: the default is not a value the argument takes") from None
+
+
+def _check_action_argument(spec: ActionSpec, name: str, info: FieldInfo) -> None:
+    where = f"{spec.name}.{name}"
+    options = _argument_options(where, info)
+    plain = "".join(c for c in name.lower() if c.isalnum())
+    if plain in _ACTION_REFUSED or plain.startswith(_ACTION_REFUSED_START):
+        raise RegistryError(f"{where}: no action takes this argument")
+    # Deleting files is a named choice of an action that destroys, never a switch, and it is
+    # never chosen for the caller.
+    if plain in ("deletefile", "deletefiles"):
+        if not (spec.cls is ActionClass.DESTRUCTIVE and _is_text_choice(options)):
+            raise RegistryError(f"{where}: only an enumeration, on a destructive action")
+        if not info.is_required() and info.default is not None:
+            raise RegistryError(f"{where}: deleting files has no default but None")
+    if not _ACTION_ARGUMENT_NAME.fullmatch(name):
+        raise RegistryError(f"{where}: an argument of an action is named in lower case a-z")
+    types = sorted(str(option.get("type")) for option in options)
+    if len(options) != 1 and types != ["integer", "string"]:
+        raise RegistryError(f"{where}: an argument has one type")
+    said = kind_of(spec.input_model, name)
+    for option in options:
+        _check_property(spec.name, name, option, frozenset(), said is ArgKind.ACTED)
+    # What the guard cannot judge when it is called is not registered.
+    if said is None and any(o.get("type") == "string" or "enum" in o for o in options):
+        raise RegistryError(f"{where}: the kind of this text cannot be told")
+    _check_default(where, info)
+    if name not in _ACTION_ARGUMENTS and _words(name) & _SETTINGS_WORDS:
+        raise RegistryError(f"{where}: no argument names MCParr's settings (R7)")
+
+
+def _check_common_arguments(spec: ActionSpec) -> None:
+    """Every action takes ``instance``, ``dry_run`` and ``confirm_token``, each of one type and
+    with one default, so that one path can preview and confirm any of them."""
+    fields = spec.input_model.model_fields
+    where = spec.name
+    for name in ("instance", "confirm_token"):
+        info = fields.get(name)
+        if info is None or not _is_optional_text(info) or info.default is not None:
+            raise RegistryError(f"{where}: {name} is a text or None, and None by default")
+    dry_run = fields.get("dry_run")
+    if dry_run is None or dry_run.annotation is not bool or dry_run.default is not False:
+        raise RegistryError(f"{where}: dry_run is a boolean, and False by default")
+    token = _argument_options(f"{where}.confirm_token", fields["confirm_token"])[0]
+    if not {"pattern", "maxLength"} <= set(token):
+        raise RegistryError(f"{where}: confirm_token has a pattern and a maxLength")
+
+
+def _is_optional_text(info: FieldInfo) -> bool:
+    if get_origin(info.annotation) not in (Union, UnionType):
+        return False
+    members = [
+        get_args(m)[0] if get_origin(m) is Annotated else m for m in get_args(info.annotation)
+    ]
+    return set(members) == {str, NoneType}
+
+
+def _check_write_list(spec: ActionSpec) -> None:
+    """An action has write rules, and what it sends by them can be held to what was previewed: a
+    round trip sends back the object that was read, and a :class:`WriteRule` sends only the
+    request ``expected`` names from the plan, so an action that has one has ``expected``."""
+    rules = tuple(
+        rule for rule in spec.write_rules if type(rule) is RoundTripRule or type(rule) is WriteRule
+    )
+    if not rules or len(rules) != len(spec.write_rules):
+        raise RegistryError(f"{spec.name}: write_rules holds one or more write rules, only")
+    if any(type(rule) is WriteRule for rule in rules) and not callable(spec.expected):
+        raise RegistryError(f"{spec.name}: an action with a WriteRule has expected")
+    if not callable(spec.meaning):
+        raise RegistryError(f"{spec.name}: an action says what its change means")
+    try:
+        WriteList(spec.service, rules)
+    except ValueError as error:
+        raise RegistryError(f"{spec.name}: {error}") from None
+
+
+def _check_action(spec: ActionSpec, request_rules: Mapping[str, frozenset[str]]) -> None:
+    _check_name_form(spec.name)
+    _check_name_settings(spec.name)
+    if not spec.name.startswith(f"{spec.service}_"):
+        raise RegistryError(f"{spec.name}: a tool name starts with its service")
+    if not (isinstance(spec.input_model, type) and issubclass(spec.input_model, ToolInput)):
+        raise RegistryError(f"{spec.name}: the input model is a ToolInput")
+    _check_action_model(spec.name, spec.input_model)
+    for name, info in spec.input_model.model_fields.items():
+        _check_action_argument(spec, name, info)
+    # What a client is shown passes the same rules as a read tool's.
+    fields = spec.input_model.model_fields
+    acted = frozenset(n for n in fields if kind_of(spec.input_model, n) is ArgKind.ACTED)
+    check_input_schema(spec.name, spec.input_schema, allowed=frozenset(), acted=acted)
+    rules = request_rules.get(spec.service, frozenset())
+    if not rules:
+        raise RegistryError(f"{spec.name}: {spec.service} has no R1 request list")
+    unknown = set(spec.plan_reads) - rules
+    if unknown:
+        raise RegistryError(f"{spec.name}: reads not on the R1 list: {sorted(unknown)}")
+    every_read = frozenset().union(*request_rules.values())
+    shared = {rule.name for rule in spec.write_rules} & every_read
+    if shared:
+        raise RegistryError(f"{spec.name}: write rules named as read rules: {sorted(shared)}")
+    _check_common_arguments(spec)
+    _check_write_list(spec)

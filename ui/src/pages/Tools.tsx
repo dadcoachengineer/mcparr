@@ -53,11 +53,13 @@ interface PartProps {
   allOn: boolean | "mixed";
 }
 
-function ToolSwitch(props: {
+export function ToolSwitch(props: {
   label: string;
   checked: boolean | "mixed";
   disabled: boolean;
   onClick: () => void;
+  // What else is said of this switch.
+  describedBy?: string | undefined;
 }): ReactNode {
   return (
     <button
@@ -66,6 +68,7 @@ function ToolSwitch(props: {
       className="switch"
       aria-checked={props.checked}
       aria-label={props.label}
+      aria-describedby={props.describedBy}
       disabled={props.disabled}
       onClick={props.onClick}
     >

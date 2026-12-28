@@ -1,0 +1,1218 @@
+"""What a call with a preview's code does: the change that was previewed is sent once, and what
+came of it is recorded and answered.
+
+In order: the arguments are typed and the preview of this very call is looked up. A code that was
+used gets the answer its first call got, and nothing else runs: the gate is not asked, so that
+answer is given while the action is switched off or MCParr is stopping. Otherwise this call holds
+the preview's turn. It passes the gate again, the guard and the limits, takes the target's lock,
+reads the plan again and compares it with the previewed one, builds the one request and its
+client, records the change as ``sending`` in the journal, and only then runs the action. The
+client looks once more right before the first byte. What is recorded as the outcome is what the
+client did, never what the action says.
+
+At most one request follows from a code: the store gives one call at a time the turn, and no turn
+after one that reached the send. A preview lives in the memory of the process that made it, so a
+restart or another process knows no code.
+
+A refusal before the store answered cannot know what an earlier call with the code did, and says
+so. A refusal of the call that holds the turn may say that nothing was sent.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import math
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, asynccontextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final, NoReturn
+
+import anyio
+import anyio.from_thread
+import anyio.lowlevel
+import anyio.to_thread
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from starlette.requests import HTTPConnection
+
+from mcparr import reasons
+from mcparr.db import DatabaseError
+from mcparr.health import Health, Severity
+from mcparr.logins import login_gate
+from mcparr.outbound.client import Response, ServiceError
+from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
+from mcparr.safety.marker_guard import plain_markers
+from mcparr.tools.registry import ToolContext, ToolInput
+from mcparr.writes.classes import Confirmer, Tier, allows
+from mcparr.writes.elicit import session_of, with_way_out
+from mcparr.writes.guard import GuardRefused, check_arguments
+from mcparr.writes.journal import Entry, Journal, Refused, Settler
+from mcparr.writes.lease import Lease
+from mcparr.writes.limits import Limits, Reason, Refusal, SendCheck, Subject, target_reference
+from mcparr.writes.preview import (
+    CHANGED,
+    HEALTH_LIMITS,
+    LIMITS_MESSAGE,
+    MAY_HAVE_SENT_BEFORE,
+    NOTHING,
+    STOPPING,
+    UNSENDABLE,
+    Call,
+    Described,
+    Gate,
+    Kept,
+    PlanContext,
+    Previews,
+    Reply,
+    Stop,
+    authorization_of,
+)
+from mcparr.writes.spec import ApplyResult, Outcome, Plan
+from mcparr.writes.token import (
+    MAX_ANSWER_BYTES,
+    MIN_PERSON_SECONDS,
+    Binding,
+    PreviewError,
+    PreviewInvalid,
+    PreviewStore,
+    Replay,
+    Turn,
+    canonical,
+    fingerprint,
+)
+from mcparr.writes.wclient import SendState, WriteClient
+from mcparr.writes.where import where
+from mcparr.writes.wrules import WriteList
+
+if TYPE_CHECKING:
+    from mcparr.service import McpService
+
+_log = logging.getLogger("mcparr.writes.confirm")
+
+# How long the action may take once its change is recorded: the send and the read back.
+APPLY_SECONDS: Final = 60.0
+CONFIRMED_BY: Final = "model-token"
+# How long the look before the send waits for the journal's lock. It is on the event loop, and a
+# call that another process's lock holds up has waited for it already. Rows get the full wait.
+LOCK_LOOK_SECONDS: Final = 0.5
+# How long a confirmation may take before its change is recorded as about to be sent: a call that
+# is still queued then is refused, well before the call's own deadline.
+PREPARE_SECONDS: Final = 60.0
+# How long a call that is over waits for the row that says so.
+ROW_SECONDS: Final = 10.0
+BUSY: Final = "MCParr is busy, so preview again."
+# The threads that confirmations wait for locks in: their own, so that a held lock takes none of
+# those the tools read in.
+THREADS: Final = 4
+# The same for the look's read of the lease, which another writer of the database holds up. A
+# thread waits for the database just before, so that a short pause of the disk refuses nothing.
+LEASE_LOOK_SECONDS: Final = 0.5
+
+NOT_VALID: Final = "This preview is no longer valid."
+ENDED: Final = f"This preview ended; preview again. {NOTHING}"
+# Where a person confirms, what was shown is a question.
+QUESTION_ENDED: Final = f"This question has ended; call again. {NOTHING}"
+TARGET_CHANGED: Final = f"The target changed since the preview; preview again. {NOTHING}"
+_CODE_IS_OVER: Final = (
+    "MCParr's settings now ask a person to confirm this change, so this code can no longer be used."
+)
+NOW_A_PERSON: Final = (
+    f"{_CODE_IS_OVER} To have a person asked, call again without confirm_token. {NOTHING}"
+)
+# What answers a question that no answer can send any longer.
+VOIDED: Final = f"MCParr's settings changed after this question was asked; call again. {NOTHING}"
+LEVEL_CHANGED: Final = (
+    f"The level of this token changed after this question was asked; call again. {NOTHING}"
+)
+# What a call that asked a person says instead of UNCERTAIN: the assistant holds no code.
+PERSON_UNCERTAIN: Final = (
+    "The change may have been made. Look in {app} and in the journal before doing anything else."
+)
+# For a call that answers a person's question: an earlier answer may have sent the change.
+LOOK_IF_ANSWERED: Final = (
+    "If this question was answered before, look in the journal before doing anything else."
+)
+PERSON_SENT_BEFORE: Final = f"This call sent nothing. {LOOK_IF_ANSWERED}"
+ANSWER_ENDED: Final = f"This question has ended; call again. {PERSON_SENT_BEFORE}"
+UNCERTAIN: Final = (
+    "The change may have been made. Ask again with the same code, or look in the journal."
+)
+INTERNAL: Final = f"internal error. {NOTHING}"
+FIRST_ANSWER: Final = "This is the answer kept from the first call with this code."
+FIRST_ANSWERED: Final = "This is the answer kept from the first answer to this question."
+
+
+def own_line(text: str) -> tuple[str, str, str]:
+    """``text`` of a reply as the heading of a kept answer (or nothing), the first line under it,
+    and the rest. The first line is MCParr's own words. The lines after it can hold names from the
+    app, so no word there is read or changed as one of MCParr's."""
+    heading = next(
+        (f"{h}\n" for h in (FIRST_ANSWER, FIRST_ANSWERED) if text.startswith(f"{h}\n")), ""
+    )
+    first, newline, rest = text.removeprefix(heading).partition("\n")
+    return heading, first, f"{newline}{rest}"
+
+
+PENDING: Final = "The journal does not hold the end of this change yet."
+LOOK: Final = "It will not be sent again. Look in {app} before doing anything else."
+_NOT_HERE_FOR_CALLER: Final = "this action is not available to this caller."
+_NO_INSTANCE: Final = "there is no one enabled instance of that name for this action."
+_UNCONFIRMED: Final = "the instance's credential is not confirmed for its URL."
+
+
+class _Sender:
+    """The one client of a change, as ``apply`` is given it. It keeps what the send said."""
+
+    def __init__(
+        self,
+        client: WriteClient,
+        ready: Callable[[], Awaitable[None]],
+        answered: Callable[[], None],
+    ) -> None:
+        self._client = client
+        self._ready = ready
+        self._answered = answered
+        self.status: int | None = None
+        self.why: str | None = None
+        self.code = reasons.INTERNAL
+
+    async def send(
+        self,
+        rule_name: str,
+        *,
+        path: Mapping[str, ArgValue] | None = None,
+        query: Mapping[str, Scalar] | None = None,
+        body: Mapping[str, object] | None = None,
+    ) -> Response:
+        await self._ready()
+        try:
+            response = await self._client.send(rule_name, path=path, query=query, body=body)
+        except ServiceError as error:
+            self.status, self.why, self.code = error.status, error.reason, error.code
+            raise
+        except RequestNotAllowed:
+            self.why, self.code = "the request was not the previewed one", reasons.REFUSED
+            raise
+        self.status = response.status
+        self._answered()
+        return response
+
+
+class _ApplyContext(PlanContext):
+    """The reads of the plan's context and one sender, for the previewed instance."""
+
+    def __init__(self, inner: ToolContext, kind: str, instance: str, sender: _Sender) -> None:
+        super().__init__(inner, kind, instance)
+        self._sender = sender
+
+    def writer(self, instance: str) -> _Sender:
+        self._only(instance)
+        return self._sender
+
+
+class _Look:
+    """The look right before the request leaves, as :class:`~mcparr.writes.wclient.WriteClient`
+    runs it: before the send, and again as the first bytes are about to be written. It does not
+    wait for anything on the loop; it reads the token files, the lease and, at this moment alone,
+    the database. Once it allows, a cancel no longer cuts the action off."""
+
+    def __init__(self, why: Callable[[], str | None]) -> None:
+        self._why = why
+        self.why: str | None = None
+        self.scope = anyio.CancelScope()
+
+    def __call__(self) -> str | None:
+        self.why = self._why()
+        if self.why is None:
+            self.scope.shield = True
+        return self.why
+
+
+@dataclass
+class _Change:
+    """One change from its turn to its end."""
+
+    call: Call
+    gate: Gate
+    turn: Turn
+    plan: Plan
+    kept: Kept
+    started: float
+    confirmed_by: str
+    latency_ms: int | None
+    """How long the confirmation took, or None for the time from the turn to the row."""
+    epoch: int = 0
+
+
+@dataclass(frozen=True)
+class _Ended:
+    outcome: str
+    detail: str | None = None
+    status: int | None = None
+
+
+class Confirms:
+    """The confirmations of one server process."""
+
+    def __init__(
+        self,
+        service: McpService,
+        previews: Previews,
+        *,
+        health: Health,
+        journal: Journal,
+        lease: Lease,
+        limits: Limits,
+        store: PreviewStore,
+        settler: Settler,
+        ending: anyio.CapacityLimiter,
+        applying: Callable[[], AbstractContextManager[None]],
+        tell_pending: Callable[[], None],
+    ) -> None:
+        """It touches no disk."""
+        self._service = service
+        self._previews = previews
+        self._health = health
+        self._journal = journal
+        self._lease = lease
+        self._limits = limits
+        self._store = store
+        self._settler = settler
+        self._applying = applying
+        self._tell_pending = tell_pending
+        self.apply_seconds = APPLY_SECONDS
+        self.prepare_seconds = PREPARE_SECONDS
+        self.pool = anyio.CapacityLimiter(THREADS)
+        self._ending = ending
+        self._locks: dict[tuple[str, str], tuple[anyio.Lock, int]] = {}
+        # The changes the app has answered that are still being read back.
+        self._reading: set[anyio.CancelScope] = set()
+
+    async def _thread[T](self, function: Callable[..., T], *args: object) -> T:
+        """``function`` in a worker thread, waited for: a cancel does not leave it unknown
+        whether it ran."""
+        return await anyio.to_thread.run_sync(function, *args, limiter=self.pool)
+
+    async def _after[T](self, function: Callable[..., T], *args: object) -> T:
+        """As :meth:`_thread`, for what follows the end of a change or a refusal to record it."""
+        return await anyio.to_thread.run_sync(function, *args, limiter=self._ending)
+
+    def stopping(self) -> None:
+        """A stop began: end the read backs under way, so that each change is recorded as not
+        verified and answered in the time a stop has. A send is never cut off."""
+        for scope in self._reading:
+            scope.cancel()
+
+    def _read_back(self, look: _Look) -> None:
+        self._reading.add(look.scope)
+        if self._service.stopping:
+            look.scope.cancel()
+
+    # --- the call --------------------------------------------------------------------------------
+
+    async def answer(self, call: Call) -> Reply:
+        """The answer to a call with a code. It raises only where the call is cancelled."""
+        try:
+            with anyio.move_on_after(self.prepare_seconds) as patience:
+                return await self._confirm(call, patience)
+            # Only the wait before the send ends this way: from the row on it has no end.
+            said = f"{BUSY} {NOTHING}" if call.in_turn else f"{BUSY} {MAY_HAVE_SENT_BEFORE}"
+            return Reply("error", reasons.TIMED_OUT, said)
+        except Stop as stop:
+            return stop.reply
+        except Exception as error:  # noqa: BLE001 - no exception text reaches a client or the log
+            _log.error(
+                "%s: a confirmation failed (%s at %s)",
+                call.action.name,
+                type(error).__name__,
+                where(error),
+            )
+            if call.may_have_sent():
+                text = UNCERTAIN
+            elif call.in_turn:
+                text = INTERNAL
+            else:
+                text = f"internal error. {MAY_HAVE_SENT_BEFORE}"
+            return Reply("error", reasons.INTERNAL, text)
+
+    def cut_off(self, call: Call, *, stopping: bool) -> Reply:
+        """The answer to a call whose deadline or a stop cancelled it."""
+        cause = STOPPING if stopping else "timed out"
+        if call.may_have_sent():
+            said = UNCERTAIN
+            if call.person:
+                said = PERSON_UNCERTAIN.format(app=call.action.service.capitalize())
+        elif call.in_turn or (call.person and not call.answers):
+            said = NOTHING
+        elif call.answers:
+            said = PERSON_SENT_BEFORE
+        else:
+            said = MAY_HAVE_SENT_BEFORE
+        reason = reasons.STOPPED if stopping else reasons.TIMED_OUT
+        return Reply("error", reason, f"{cause}. {said}")
+
+    async def _confirm(self, call: Call, patience: anyio.CancelScope) -> Reply:
+        arguments = self._previews.typed(call)
+        token = arguments.model_dump()["confirm_token"]
+        binding = await self._binding(call, arguments)
+        try:
+            async with self._store.confirming(token, binding) as found:
+                if isinstance(found, Replay):
+                    return self.replay(found)
+                call.in_turn = True
+                return await self._turn(call, arguments, binding, found, patience)
+        except PreviewInvalid:
+            if call.in_turn:
+                raise
+        await self._record_gate(call, binding.tier)
+        raise _early(NOT_VALID)
+
+    def may_see(self, call: Call) -> bool:
+        """Whether the caller may be told of a code of this action at all."""
+        request = call.ctx.request
+        return (
+            isinstance(request, HTTPConnection)
+            and self._service.runtime.config.server.http_transport.enabled
+            and isinstance(request.scope.get("user"), AuthenticatedUser)
+            and call.token_id is not None
+            and allows(self._previews.tier(call), call.action.cls)
+        )
+
+    async def kept_answer(self, call: Call) -> Reply | None:
+        """For an action the caller is not offered now: the answer the first call with this code
+        got, or None. Nothing is run and nothing is sent."""
+        try:
+            arguments = self._previews.typed(call)
+            binding = await self._binding(call, arguments, record=False)
+            token = arguments.model_dump()["confirm_token"]
+            async with self._store.confirming(token, binding) as found:
+                if isinstance(found, Replay):
+                    return self.replay(found)
+                # Left as it was: the code is not used by asking.
+                found.give_back()
+        except (Stop, PreviewError):
+            pass
+        except Exception as error:  # noqa: BLE001 - no exception text reaches a client or the log
+            _log.error(
+                "%s: a repeat failed (%s at %s)",
+                call.action.name,
+                type(error).__name__,
+                where(error),
+            )
+            return Reply("error", reasons.INTERNAL, f"internal error. {MAY_HAVE_SENT_BEFORE}")
+        return None
+
+    async def _binding(self, call: Call, arguments: ToolInput, *, record: bool = True) -> Binding:
+        """What this call says it confirms. A refusal here says nothing of an earlier call.
+        ``record`` writes it to the journal as the gate's."""
+        if not self.may_see(call):
+            raise _early(_NOT_HERE_FOR_CALLER, reasons.SWITCHED_OFF)
+        request = call.ctx.request
+        assert isinstance(request, HTTPConnection)  # noqa: S101 - may_see
+        runtime = self._service.runtime
+        tier = self._previews.tier(call)
+        action = call.action
+        enabled = [i for i in runtime.config.instances if i.kind == action.service and i.enabled]
+        wanted = arguments.model_dump()["instance"]
+        named = enabled if wanted is None else [i for i in enabled if i.name == wanted]
+        if len(named) != 1 or named[0].url is None:
+            if record:
+                await self._record_gate(call, tier)
+            raise _early(_NO_INSTANCE, reasons.UNKNOWN_INSTANCE)
+        instance = named[0]
+        credentials = await self._thread(runtime.credentials_for, instance.name, self._previews.db)
+        if credentials is None:
+            if record:
+                await self._record_gate(call, tier)
+            raise _early(_UNCONFIRMED, reasons.NOT_CONFIRMED)
+        call.instance = instance.name
+        assert instance.url is not None  # noqa: S101 - seen above
+        return Binding(
+            tool=action.name,
+            instance=instance.name,
+            origin=self._previews.origin_of(instance.url, credentials),
+            action_class=action.cls,
+            token_id=request.scope["user"].access_token.client_id,
+            tier=tier,
+            arguments=arguments.model_dump(mode="json"),
+            session=session_of(call.ctx),
+        )
+
+    async def _record_gate(self, call: Call, tier: Tier) -> None:
+        assert call.token_id is not None  # noqa: S101 - may_see
+        await self._previews.record(call, Reason.GATE, call.token_id, tier)
+
+    # --- the turn --------------------------------------------------------------------------------
+
+    async def _turn(
+        self,
+        call: Call,
+        arguments: ToolInput,
+        binding: Binding,
+        turn: Turn,
+        patience: anyio.CancelScope,
+    ) -> Reply:
+        """The call that holds the preview. It sent nothing yet, and no earlier one did."""
+        started = time.monotonic()
+        gate = await self._first_gate(call, arguments, binding, turn)
+        # From here a refusal uses the code up.
+        async with self.recording_cut_off(call, gate, turn):
+            return await self._used_up(call, arguments, binding, gate, turn, started, patience)
+
+    @asynccontextmanager
+    async def recording_cut_off(self, call: Call, gate: Gate, turn: Turn) -> AsyncIterator[None]:
+        """Around what uses a preview up: where it is left early and nothing recorded the use,
+        this does."""
+        plan = turn.plan
+        try:
+            yield
+        except BaseException:
+            # Cut off, by a deadline or a stop: the code is gone, and the journal says so.
+            if not call.journaled:
+                with anyio.move_on_after(ROW_SECONDS, shield=True):
+                    await self._previews.record(
+                        call,
+                        Reason.AFTER_TOKEN,
+                        gate.token_id,
+                        gate.tier,
+                        plan=plan,
+                        state=fingerprint(plan),
+                        attempt=turn.preview_id,
+                    )
+            raise
+
+    async def _used_up(
+        self,
+        call: Call,
+        arguments: ToolInput,
+        binding: Binding,
+        gate: Gate,
+        turn: Turn,
+        started: float,
+        patience: anyio.CancelScope,
+    ) -> Reply:
+        kept = self._previews.kept.get(turn.preview_id)
+        kept = await self.checked(call, arguments, gate, turn, kept, person=False)
+        return await self.send_previewed(
+            call,
+            arguments,
+            binding,
+            gate,
+            turn,
+            kept,
+            started,
+            patience,
+            confirmed_by=CONFIRMED_BY,
+            latency_ms=None,
+        )
+
+    async def checked(
+        self,
+        call: Call,
+        arguments: ToolInput,
+        gate: Gate,
+        turn: Turn,
+        kept: Kept | None,
+        *,
+        person: bool,
+    ) -> Kept:
+        """What is looked at before the target's lock: the guard, the preview's age, who confirms
+        and the limits. ``person`` says a person's yes is what confirms; a code confirms nothing
+        a person has to. A refusal uses the preview up."""
+        await self._guard(call, gate, arguments, turn)
+        if kept is None or _expired(gate, kept, person=person):
+            await self._end(call, gate, turn, QUESTION_ENDED if person else ENDED)
+        confirmer = self._previews.confirmer_of(call.action, gate.runtime)
+        if not person and (turn.needs_person or confirmer is Confirmer.PERSON):
+            why = self._previews.why_not_asked(call, gate)
+            said = NOW_A_PERSON
+            if why is not None:
+                why = with_way_out(why, call.action.owner_may_delegate)
+                said = f"{_CODE_IS_OVER} {why} {NOTHING}"
+            await self._end(call, gate, turn, said)
+        identity = turn.plan.target.identity
+        subject = self._subject(call, gate, turn, identity)
+        refusal = await self._thread(self._limits.confirm, subject)
+        if refusal is not None:
+            self.tell_owner(refusal)
+            await self._end(call, gate, turn, refusal.message, detail=Reason.LIMIT, plan=turn.plan)
+        self._health.clear(HEALTH_LIMITS)
+        return kept
+
+    async def send_previewed(
+        self,
+        call: Call,
+        arguments: ToolInput,
+        binding: Binding,
+        gate: Gate,
+        turn: Turn,
+        kept: Kept,
+        started: float,
+        patience: anyio.CancelScope,
+        *,
+        confirmed_by: str,
+        latency_ms: int | None,
+    ) -> Reply:
+        """Send the confirmed change of ``turn``, under its target's lock. This is the one way a
+        change is sent, whoever confirmed it. ``patience`` bounds the wait before the row that
+        says it is being sent."""
+        async with self._target(gate.instance, turn.plan.target.identity):
+            return await self._locked(
+                call,
+                arguments,
+                binding,
+                gate,
+                turn,
+                kept,
+                started,
+                confirmed_by,
+                latency_ms,
+                patience,
+            )
+
+    async def _first_gate(
+        self, call: Call, arguments: ToolInput, binding: Binding, turn: Turn
+    ) -> Gate:
+        """The gate, before anything is used up: where it says no, the preview is left as it
+        was."""
+        try:
+            gate = await self._gate(call, arguments, binding)
+        except Stop as stop:
+            turn.give_back()
+            await self._record_gate(call, binding.tier)
+            raise Stop(_proved(stop.reply)) from None
+        except BaseException:
+            turn.give_back()
+            raise
+        return gate
+
+    async def _gate(self, call: Call, arguments: ToolInput, binding: Binding) -> Gate:
+        """The gate, for what ``binding`` says."""
+        gate = await self._previews.gate(call, arguments, record=False)
+        found = (self._previews.origin(gate), gate.principal, gate.tier)
+        if found != (binding.origin, binding.token_id, binding.tier):
+            raise Stop(Reply("refused", reasons.REFUSED, CHANGED))
+        return gate
+
+    async def _guard(self, call: Call, gate: Gate, arguments: ToolInput, turn: Turn) -> None:
+        request = call.ctx.request
+        assert isinstance(request, HTTPConnection)  # noqa: S101 - the gate passed
+        try:
+            await check_arguments(
+                arguments,
+                held=self._service.held_now(),
+                authorization=authorization_of(request),
+            )
+        except GuardRefused as found:
+            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+        call.guard_passed = True
+
+    async def _locked(
+        self,
+        call: Call,
+        arguments: ToolInput,
+        binding: Binding,
+        gate: Gate,
+        turn: Turn,
+        kept: Kept,
+        started: float,
+        confirmed_by: str,
+        latency_ms: int | None,
+        patience: anyio.CancelScope,
+    ) -> Reply:
+        """Under the target's lock: what may have changed while it was waited for is looked at
+        again, the plan is read again, and the change is sent."""
+        try:
+            again = await self._gate(call, arguments, binding)
+            if again.runtime is not gate.runtime:
+                raise Stop(Reply("refused", reasons.REFUSED, CHANGED))
+            fresh = await self._previews.plan(call, gate, arguments)
+        except Stop as stop:
+            reply = _proved(stop.reply)
+            detail = Reason.AFTER_TOKEN
+            # A yes to a question that a reload or another level has overtaken: nothing failed,
+            # and it is answered as any other voided question.
+            if turn.needs_person:
+                why = None
+                if self._service.runtime is not gate.runtime:
+                    why = VOIDED
+                elif self._previews.tier(call) is not gate.tier:
+                    why = LEVEL_CHANGED
+                if why is not None:
+                    reply, detail = Reply("refused", reasons.REFUSED, why), Reason.VOIDED
+            await self._end(
+                call,
+                gate,
+                turn,
+                reply.text,
+                outcome=reply.outcome,
+                reason=reply.reason,
+                detail=detail,
+            )
+        try:
+            same = turn.check_state(fresh)
+        except PreviewError:
+            same = False
+        if not same:
+            await self._end(
+                call, gate, turn, TARGET_CHANGED, plan=turn.plan, confirmed_by=confirmed_by
+            )
+        change = _Change(call, gate, turn, fresh, kept, started, confirmed_by, latency_ms)
+        try:
+            expected, writes, read = await self._previews.request_of(call, gate, fresh)
+        except GuardRefused as found:
+            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+        except Stop as stop:
+            await self._end(call, gate, turn, stop.reply.text, outcome="error")
+        look = _Look(lambda: self._why_not(change))
+        try:
+            client = self._client(gate, writes, expected, read, look)
+        except (ValueError, TypeError, RequestNotAllowed) as error:
+            _log.error(
+                "%s: the client of a change cannot be built (%s)",
+                call.action.name,
+                type(error).__name__,
+            )
+            await self._end(call, gate, turn, UNSENDABLE, outcome="error")
+        call.may_have_sent = lambda: client.state not in (SendState.UNUSED, SendState.NOT_SENT)
+        try:
+            return await self._send(change, client, look, patience)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await client.aclose()
+
+    def _client(
+        self,
+        gate: Gate,
+        writes: WriteList,
+        expected: Any,
+        read: bytes | None,
+        look: _Look,
+    ) -> WriteClient:
+        """The client that can send the one expected request, built before ``apply`` sees the
+        plan."""
+        service = self._service
+        kind = service.kind(writes.kind)
+        return WriteClient(
+            gate.instance,
+            gate.url,
+            writes,
+            check=look,
+            read=None if read is None else json.loads(read),
+            expected=expected,
+            headers=kind.headers(gate.credentials),
+            request_list=kind.request_list,
+            login=login_gate(
+                kind,
+                gate.instance,
+                gate.credentials,
+                self._previews.db,
+                gate.runtime.credentials,
+                service.login_locks,
+            ),
+            sessions=service.login_locks.sessions,
+            max_response_bytes=kind.max_response_bytes,
+            transport=service.transport,
+        )
+
+    async def _database_free(self, change: _Change) -> None:
+        """Wait in a thread, with the usual wait, until the lease can be read: the look right
+        after waits only briefly. It decides nothing."""
+        with contextlib.suppress(DatabaseError):
+            await self._thread(lambda: self._lease.still_held(change.epoch))
+
+    def _why_not(self, change: _Change) -> str | None:
+        """Why the request may not leave now, or None. It runs on the loop, right before the
+        send, and reads the disk: the settings' record, the tokens, the lease."""
+        call, gate = change.call, change.gate
+        service = self._service
+        if service.stopping:
+            return "MCParr is stopping"
+        if (
+            service.runtime is not gate.runtime
+            or service.change_log is None
+            or not service.change_log.holds(gate.runtime.writes)
+        ):
+            return "MCParr's settings changed"
+        tier = self._previews.tier(call)
+        if (
+            not allows(tier, call.action.cls)
+            or not gate.runtime.config.server.http_transport.enabled
+        ):
+            return "this caller may no longer make this change"
+        if tier is not gate.tier:
+            return "this caller's level changed, so preview again"
+        # It may have run out while the call waited for its turn.
+        person = change.confirmed_by != CONFIRMED_BY
+        if _expired(gate, change.kept, person=person):
+            if person:
+                return "this question has ended, so call again"
+            return "this preview ended, so preview again"
+        if not self._lease.held:
+            return "this server no longer holds the write lease"
+        # The settings' look reads the journal's lock only where it reads the disk at all.
+        if self._journal.locked(wait=LOCK_LOOK_SECONDS) is not None:
+            return "the journal takes no change, so preview again"
+        try:
+            held = self._journal.fence(
+                change.turn.preview_id,
+                self._lease,
+                change.epoch,
+                wait=LEASE_LOOK_SECONDS,
+                record=False,
+            )
+        except Refused:
+            return "the journal was busy, so preview again"
+        if not held:
+            return "this server no longer holds the write lease"
+        return None
+
+    # --- the send --------------------------------------------------------------------------------
+
+    async def _send(
+        self, change: _Change, client: WriteClient, look: _Look, patience: anyio.CancelScope
+    ) -> Reply:
+        """Record the change as ``sending``, run the action, and record how it ended."""
+        call, gate, turn = change.call, change.gate, change.turn
+        said = self._previews.describe(call, gate.instance, change.plan)
+        identity = change.plan.target.identity
+        check = self._limits.check(self._subject(call, gate, turn, identity))
+        latency_ms = change.latency_ms
+        if latency_ms is None:
+            latency_ms = round((time.monotonic() - change.started) * 1000)
+        entry = self.entry(
+            call,
+            gate,
+            plan=change.plan,
+            state=change.kept.fingerprint,
+            confirmed_by=change.confirmed_by,
+            latency_ms=latency_ms,
+        )
+        sender = _Sender(client, lambda: self._database_free(change), lambda: self._read_back(look))
+        # Counted from before the row to after its end, so that no stop gives the lease up
+        # meanwhile.
+        with self._applying():
+            try:
+                # The thread is waited for, a cancel or not: whether the row is there is known.
+
+                def append() -> int:
+                    # A thread was free in time. From here the row may be stored.
+                    anyio.from_thread.run_sync(setattr, patience, "deadline", math.inf)
+                    return self._journal.append_sending(
+                        turn.preview_id, entry, self._lease, check=check
+                    )
+
+                change.epoch = await self._thread(append)
+                call.journaled = True
+            except Exception as error:  # noqa: BLE001 - nothing was sent, whatever failed
+                with anyio.CancelScope(shield=True):
+                    return await self._not_recorded(change, check, error)
+            result: ApplyResult | None = None
+            try:
+                turn.sending()
+                await anyio.lowlevel.checkpoint_if_cancelled()
+                result = await self._apply(change, sender, look)
+            finally:
+                # The end is recorded whatever happened, a cancel included.
+                with anyio.CancelScope(shield=True):
+                    ended = self._judge(change, client.state, sender, look, result)
+                    written = await self._record_end(change, ended)
+                    reply = self._said(change, said, ended, sender, result, written)
+                    turn.settle(_encoded(reply, ended.outcome))
+        return reply
+
+    async def _apply(self, change: _Change, sender: _Sender, look: _Look) -> ApplyResult | None:
+        action, gate = change.call.action, change.gate
+        context = _ApplyContext(
+            self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
+            action.service,
+            gate.instance,
+            sender,
+        )
+        result = None
+        look.scope.deadline = anyio.current_time() + self.apply_seconds
+        try:
+            with look.scope:
+                try:
+                    result = await action.apply(context, change.plan)
+                except Exception as error:  # noqa: BLE001 - the client says what was sent
+                    _log.warning(
+                        "%s: its apply ended with an error (%s at %s)",
+                        action.name,
+                        type(error).__name__,
+                        where(error),
+                    )
+        finally:
+            self._reading.discard(look.scope)
+            # A stop has cancelled the call by now, and the answer is still to be given.
+            with anyio.CancelScope(shield=True):
+                await context.close()
+        return result
+
+    async def _not_recorded(self, change: _Change, check: SendCheck, error: Exception) -> Reply:
+        """The row ``sending`` was not stored, so nothing is sent."""
+        call, gate, turn = change.call, change.gate, change.turn
+        if isinstance(error, Refused):
+            why = str(error)
+        else:
+            _log.error(
+                "%s: a change was not recorded (%s at %s)",
+                call.action.name,
+                type(error).__name__,
+                where(error),
+            )
+            why = "not sent: MCParr's journal could not be written"
+        refusal = check.refusal
+        if refusal is not None:
+            self.tell_owner(refusal)
+            text = refusal.message
+        else:
+            text = f"{why[:1].upper()}{why[1:].rstrip('.')}. {NOTHING}"
+        reply = Reply("refused", reasons.REFUSED, text)
+        turn.settle(_encoded(reply, "failed"))
+        try:
+            await self._after(check.release)
+        except Exception as failed:  # noqa: BLE001 - nothing was sent either way
+            _log.warning("a refused change was not tidied up (%s)", type(failed).__name__)
+        # A failure after the row was stored would leave it open for this process's life.
+        stored: bool | None = None
+        try:
+            rows = await self._after(self._journal.rows, turn.preview_id)
+            stored = any(row["event"] == "sending" for row in rows)
+        except Exception as failed:  # noqa: BLE001 - nothing was sent either way
+            _log.warning("the journal was not read after a refusal (%s)", type(failed).__name__)
+        if stored is not False:
+            ended = _Ended("failed", "not sent: the row was not read")
+            await self._record_end(change, ended, row_known=stored is True)
+        if refusal is not None:
+            call.journaled = True
+            await self._previews.record(
+                call,
+                Reason.LIMIT,
+                gate.token_id,
+                gate.tier,
+                plan=change.plan,
+                state=change.kept.fingerprint,
+                attempt=turn.preview_id if turn.needs_person else None,
+            )
+        return reply
+
+    def _judge(
+        self,
+        change: _Change,
+        state: SendState,
+        sender: _Sender,
+        look: _Look,
+        result: ApplyResult | None,
+    ) -> _Ended:
+        """The outcome, from what the client did."""
+        if state in (SendState.UNUSED, SendState.NOT_SENT):
+            why = look.why or sender.why
+            if why is None and self._service.stopping:
+                why = "MCParr is stopping"
+            if why is None:
+                why = "the change ended before its request was sent"
+            return _Ended("failed", f"not sent: {why}", sender.status)
+        if state is SendState.REFUSED:
+            return _Ended("failed", "the app refused the change", sender.status)
+        if state is not SendState.ANSWERED:
+            return _Ended("unknown", sender.why or "cut off while it was sent", sender.status)
+        outcome = result.outcome if isinstance(result, ApplyResult) else None
+        if outcome is Outcome.APPLIED:
+            return _Ended("applied", None, sender.status)
+        if outcome in (Outcome.DRIFT, Outcome.FAILED):
+            return _Ended("drift", "the read back differs", sender.status)
+        if outcome is Outcome.UNKNOWN:
+            return _Ended("unknown", "the read back could not tell", sender.status)
+        return _Ended("applied_unverified", "the read back failed", sender.status)
+
+    async def _record_end(self, change: _Change, ended: _Ended, *, row_known: bool = True) -> bool:
+        """Write the outcome, with the journal's full waits; False where it still waits."""
+        detail = self._previews.without_replaced(change.call, Entry(detail=ended.detail)).detail
+        try:
+            written = await self._settler.settle(
+                change.turn.preview_id,
+                ended.outcome,
+                status=ended.status,
+                latency_ms=round((time.monotonic() - change.started) * 1000),
+                detail=detail,
+                row_known=row_known,
+            )
+        except Exception as error:  # noqa: BLE001 - what was sent is still answered
+            _log.error("the end of a change was not recorded (%s)", type(error).__name__)
+            written = False
+        if not written:
+            self._tell_pending()
+        try:
+            if ended.outcome == "unknown":
+                await self._after(self._journal.tell_unknown)
+            await self._after(self._limits.observe)
+        except Exception as error:  # noqa: BLE001 - the outcome is recorded all the same
+            _log.warning("the journal was not looked at after a change (%s)", type(error).__name__)
+        return written
+
+    def _said(
+        self,
+        change: _Change,
+        said: Described,
+        ended: _Ended,
+        sender: _Sender,
+        result: ApplyResult | None,
+        written: bool,
+    ) -> Reply:
+        """The answer of the call that sent, or did not."""
+        action = change.call.action
+        app = action.service.capitalize()
+        status = "" if ended.status is None else f" (HTTP {ended.status})"
+        look = LOOK.format(app=app)
+        outcome = "error"
+        reason: str | None = reasons.APP_ERROR
+        extra: list[str] = []
+        if ended.outcome == "applied":
+            first, outcome, reason = "The change was made.", "ok", None
+            extra = [
+                f"Read back from {app} after the change: {one['field']} is {_shown(one['new'])}."
+                for one in said.changes
+            ]
+        elif ended.outcome == "applied_unverified":
+            first = (
+                f"The change was sent and {app} accepted it, but MCParr could not read it back, "
+                f"so it is not verified. {look}"
+            )
+            outcome, reason = "ok", None
+        elif ended.outcome == "drift":
+            first = (
+                f"The change was sent and {app} accepted it, but reading it back shows something "
+                f"else. {look}"
+            )
+            observed = result.observed if result is not None else ()
+            shown = self._previews.describe(
+                change.call,
+                change.gate.instance,
+                Plan(target=change.plan.target, changes=observed, facts={}),
+                meaning=False,
+            )
+            extra = [
+                f"Read back from {app}: {one['field']} is {_shown(one['new'])}, not "
+                f"{_shown(one['old'])}."
+                for one in shown.changes
+            ]
+        elif ended.outcome == "unknown":
+            first = (
+                f"MCParr cannot tell whether {app} made the change: the request may have reached "
+                f"it{status}. {look}"
+            )
+            reason = sender.code
+        elif ended.detail == "the app refused the change":
+            first = f"{app} refused the change{status}. It was sent once and will not be again."
+            reason = sender.code
+        else:
+            why = (ended.detail or "").removeprefix("not sent: ")
+            first = f"Nothing was sent: {why}{status}."
+            reason = sender.code if sender.why is not None else reasons.REFUSED
+            if self._service.stopping:
+                reason = reasons.STOPPED
+        lines = [first, said.heading, said.target, *said.lines]
+        # What the change means holds only where it was read back.
+        if said.meaning is not None and ended.outcome == "applied":
+            lines.append(said.meaning)
+        lines += extra
+        if not written:
+            lines.append(PENDING)
+        structured = None
+        if outcome == "ok":
+            structured = {
+                "status": ended.outcome,
+                "tool": action.name,
+                "instance": said.instance,
+                "replayed": False,
+                "already_applied": False,
+            }
+        return Reply(outcome, reason, "\n".join(lines), structured)
+
+    # --- a repeat --------------------------------------------------------------------------------
+
+    def keep(self, turn: Turn, reply: Reply) -> None:
+        """End the turn with ``reply``, a refusal, as the answer a repeat of the call gets."""
+        turn.settle(_encoded(reply, "failed"))
+
+    def replay(self, replay: Replay, first: str = FIRST_ANSWER) -> Reply:
+        """The first call's answer, masked by what is held and set now."""
+        found = _decoded(replay.answer)
+        if found is None:
+            # The store's own words, for a call that ended without an answer of its own.
+            outcome, word = "error" if replay.sent else "refused", ""
+            reason: str | None = reasons.REFUSED
+            text = self._service.mask(replay.answer, lines=True)
+        else:
+            outcome, reason, word, kept = found
+            text = f"{first}\n{self._service.mask(kept, lines=True)}"
+        structured = None
+        if outcome == "ok":
+            structured = {
+                "status": word,
+                "replayed": True,
+                # Accepted is not applied: only a change that was read back counts.
+                "already_applied": word == "applied",
+            }
+        return Reply(outcome, reason, text, structured)
+
+    # --- what they share -------------------------------------------------------------------------
+
+    @asynccontextmanager
+    async def _target(self, instance: str, identity: str) -> AsyncIterator[None]:
+        """One change of a target at a time."""
+        key = (instance, identity)
+        lock, users = self._locks.get(key, (anyio.Lock(), 0))
+        self._locks[key] = (lock, users + 1)
+        try:
+            async with lock:
+                yield
+        finally:
+            lock, users = self._locks[key]
+            if users == 1:
+                del self._locks[key]
+            else:
+                self._locks[key] = (lock, users - 1)
+
+    def _subject(self, call: Call, gate: Gate, turn: Turn, identity: str) -> Subject:
+        return Subject(
+            token_id=gate.token_id,
+            tool=call.action.name,
+            instance=gate.instance,
+            action_class=call.action.cls,
+            attempt=turn.preview_id,
+            identity=identity,
+        )
+
+    def tell_owner(self, refusal: Refusal) -> None:
+        if not refusal.tell_owner:
+            return
+        _log.error("changes are refused by the limits (%s)", refusal.limit.value)
+        self._health.set(HEALTH_LIMITS, Severity.ERROR, LIMITS_MESSAGE)
+
+    def entry(
+        self,
+        call: Call,
+        gate: Gate,
+        *,
+        plan: Plan,
+        state: str,
+        confirmed_by: str | None,
+        latency_ms: int | None,
+    ) -> Entry:
+        """A row of the journal about the change of ``plan``."""
+        return self._previews.without_replaced(
+            call,
+            Entry(
+                token_id=gate.token_id,
+                tier=gate.tier.value,
+                client=call.client,
+                address=call.address,
+                tool=call.action.name,
+                instance=gate.instance,
+                action_class=call.action.cls.value,
+                target=plan.target.title,
+                target_ref=target_reference(gate.instance, plan.target.identity),
+                plan="; ".join(
+                    f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes
+                ),
+                fingerprint=state,
+                confirmed_by=confirmed_by,
+                latency_ms=latency_ms,
+            ),
+        )
+
+    async def _end(
+        self,
+        call: Call,
+        gate: Gate,
+        turn: Turn,
+        text: str,
+        *,
+        outcome: str = "refused",
+        reason: str | None = reasons.REFUSED,
+        detail: Reason = Reason.AFTER_TOKEN,
+        plan: Plan | None = None,
+        confirmed_by: str | None = None,
+    ) -> NoReturn:
+        """Refuse the call that holds the turn: the code is used up, nothing was sent."""
+        reply = Reply(outcome, reason, text)
+        # First, and at once: a cancel while the row is written must not lose the answer.
+        turn.settle(_encoded(reply, "failed"))
+        call.journaled = True
+        with anyio.move_on_after(ROW_SECONDS, shield=True):
+            await self._previews.record(
+                call,
+                detail,
+                gate.token_id,
+                gate.tier,
+                plan=plan,
+                state=None if plan is None else fingerprint(plan),
+                # A question to a person has its end under its own attempt, a limit's too.
+                attempt=turn.preview_id
+                if detail is Reason.AFTER_TOKEN or turn.needs_person
+                else None,
+                confirmed_by=confirmed_by,
+            )
+        raise Stop(reply)
+
+
+def _expired(gate: Gate, kept: Kept, *, person: bool) -> bool:
+    """Whether the preview ran out. A person has at least :data:`MIN_PERSON_SECONDS`."""
+    lifetime = gate.runtime.writes.preview_minutes * 60
+    if person:
+        lifetime = max(lifetime, MIN_PERSON_SECONDS)
+    return time.time() - kept.issued > lifetime
+
+
+def _early(why: str, reason: str = reasons.REFUSED) -> Stop:
+    """A refusal before the store answered: it cannot know what an earlier call did."""
+    return Stop(Reply("refused", reason, f"{why} {MAY_HAVE_SENT_BEFORE}"))
+
+
+def _proved(reply: Reply) -> Reply:
+    """``reply``, of the call that holds the turn, saying that nothing was sent."""
+    if reply.text.endswith(NOTHING):
+        return reply
+    return Reply(reply.outcome, reply.reason, f"{reply.text.rstrip('.')}. {NOTHING}")
+
+
+def _plain(value: object) -> str:
+    """A value as the journal's text of a change holds it, masked by the journal."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
+
+
+def _shown(value: object) -> str:
+    """A described value in a sentence."""
+    if value is None:
+        return "(nothing)"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, list):
+        return ", ".join(_shown(item) for item in value) or "(nothing)"
+    return str(value)
+
+
+def _encoded(reply: Reply, word: str) -> str:
+    """``reply`` as the store keeps it, within its size: the text is cut where it is too long."""
+    text = plain_markers(reply.text)
+    while True:
+        written = canonical(
+            {"outcome": reply.outcome, "reason": reply.reason, "word": word, "text": text}
+        )
+        if len(written) <= MAX_ANSWER_BYTES:
+            return written.decode("utf-8")
+        text = f"{text[: len(text) * MAX_ANSWER_BYTES // len(written) - 100]}\n(cut)"
+
+
+def _decoded(answer: str) -> tuple[str, str | None, str, str] | None:
+    try:
+        found = json.loads(answer)
+        return found["outcome"], found["reason"], str(found["word"]), str(found["text"])
+    except (ValueError, KeyError, TypeError):
+        return None

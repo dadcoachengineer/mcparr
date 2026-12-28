@@ -1,4 +1,4 @@
-"""MCParr: a read-only MCP server for a self-hosted media stack."""
+"""MCParr: an MCP server for a self-hosted media stack, with changes to its apps off by default."""
 
 from importlib.metadata import version
 

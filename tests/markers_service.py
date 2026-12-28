@@ -220,9 +220,11 @@ async def call(
 ) -> types.CallToolResult:
     global CASE
     CASE = case
-    return await service._call_tool(
+    result = await service._call_tool(
         context(http=http), types.CallToolRequestParams(name=name, arguments=arguments or {})
     )
+    assert isinstance(result, types.CallToolResult)
+    return result
 
 
 def text_of(result: types.CallToolResult) -> str:

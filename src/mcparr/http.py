@@ -14,12 +14,16 @@ Every request passes, in this order:
 Paths outside the URL base are not found. The allowlists and the token are read from the running
 configuration on every request, so a reload applies at once. An MCP response still open (a client's
 event stream) ends at the next message it would carry if by then the token it was let in with
-has been replaced or the transport is switched off (#12). A POST to ``/mcp`` whose body is not
-complete :data:`MCP_BODY_SECONDS` after it began is answered with 408 and given up (#449).
+has been replaced, or the transport is switched off (#12). A change of the token's tier ends only
+the streams a client listens on, and tells a client that listens for changes of the tool list of
+one first; a call in progress is finished and answered.
+A POST to ``/mcp`` whose body is not complete :data:`MCP_BODY_SECONDS` after it began is answered
+with 408 and given up (#449).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable, MutableMapping
@@ -42,6 +46,7 @@ from mcparr.stop import ANSWERED_KEY
 from mcparr.token_watch import TokenWatch
 from mcparr.tokens import Token, TokenSet, UseClock
 from mcparr.web.api import SECURITY_HEADERS
+from mcparr.writes.tiers import LIVE_TOKENS_KEY, LiveTokens
 
 MCP_PATH: Final = "/mcp"
 # A POST to /mcp must be complete this long after it began, counted for the whole body, not from
@@ -87,6 +92,40 @@ _EXPIRED_CHALLENGE: Final = [
     )
 ]
 _CLOSE: Final = [(b"connection", b"close")]
+_LIST_CHANGED: Final = "notifications/tools/list_changed"
+_ACKNOWLEDGED: Final = b"notifications/subscriptions/acknowledged"
+_SUBSCRIPTION_ID: Final = "io.modelcontextprotocol/subscriptionId"
+
+
+def _event(params: dict[str, Any] | None = None) -> bytes:
+    """The server-sent event that says the tool list changed."""
+    message: dict[str, Any] = {"jsonrpc": "2.0", "method": _LIST_CHANGED}
+    if params is not None:
+        message["params"] = params
+    data = json.dumps(message, separators=(",", ":"))
+    return f"event: message\r\ndata: {data}\r\n\r\n".encode()
+
+
+def _subscription(body: bytes) -> tuple[bool, bytes | None]:
+    """Whether ``body`` acknowledges a subscription, and the event that tells it the tool list
+    changed, or None where it did not ask to hear of that."""
+    if _ACKNOWLEDGED not in body:
+        return False, None
+    for line in body.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        try:
+            message = json.loads(line[5:])
+            if message["method"].encode() != _ACKNOWLEDGED:
+                continue
+            params = message["params"]
+            if params["notifications"].get("toolsListChanged") is not True:
+                return True, None
+            meta = {_SUBSCRIPTION_ID: params["_meta"][_SUBSCRIPTION_ID]}
+            return True, _event({"_meta": meta})
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False, None
+    return False, None
 
 
 class _RefusalLog(CoalescedLog):
@@ -206,10 +245,10 @@ class HttpApp:
                     # a client begins a new one. The principal is the token and its hash, so a
                     # replaced ``default`` is another. The value itself is never put in the scope.
                     scope["user"] = AuthenticatedUser(
-                        AccessToken(
-                            token="", client_id=f"{token.id}:{token.sha256[:16]}", scopes=[]
-                        )
+                        AccessToken(token="", client_id=token.principal, scopes=[])
                     )
+                    # Where a call reads the token's tier from: the tokens in force then.
+                    scope[LIVE_TOKENS_KEY] = LiveTokens(self._tokens, self._clock)
                     # What Activity records for the call: the id, and the name it has now.
                     scope["mcparr.token"] = (token.id, token.name)
                     self._note_use(token)
@@ -251,12 +290,23 @@ class HttpApp:
             self._writing_use = False
 
     async def _serve_mcp(self, scope: Scope, receive: Receive, send: Send, admitted: Token) -> None:
-        """The MCP request, ended at its next message if by then the token it was let in with is no
-        longer the token (or the transport is off; one switched off and on again between two
+        """The MCP request, ended at its next message if by then the token it was let in with no
+        longer holds (or the transport is off; one switched off and on again between two
         messages is not noticed): a stream opened before a rotation
         does not go on serving the old token (#12). The MCP SDK's event streams carry a ping every
-        15 seconds (sse-starlette's default), so even a quiet one ends within that."""
-        started = closed = False
+        15 seconds (sse-starlette's default), so even a quiet one ends within that.
+
+        A change of the token's tier ends only a stream the client listens on: the event stream
+        of a GET, or of a subscription. It ends with the event that says the tool list changed
+        (for a subscription, if it asked for that), as that stream could not carry it afterwards.
+        Every other response is sent in full: an answer that says what a call did must not be
+        lost.
+
+        A client is not always told. One that has no such stream open at the moment of the change
+        (between two streams, say), and one whose tier is changed and changed back between two
+        messages, hears nothing; the list it asks for next is built for the tier it has then."""
+        started = closed = events = listening = False
+        notice: bytes | None = None
         # Only a POST has a body that MCP waits for: a GET opens a stream, a DELETE ends a session.
         waiting = scope.get("method") == "POST"
         request = anyio.CancelScope()
@@ -282,14 +332,23 @@ class HttpApp:
                 request.cancel()
 
         async def guarded(message: MutableMapping[str, Any]) -> None:
-            nonlocal started, closed
+            nonlocal started, closed, events, listening, notice
             if closed:
                 return
             current = self._runtime()
             enabled = current.config.server.http_transport.enabled
             why = self._tokens().current(admitted, self._clock()) if enabled else None
-            if enabled and why is None:
-                started = started or message["type"] == "http.response.start"
+            if enabled and (why is None or (why == "tier changed" and not listening)):
+                if message["type"] == "http.response.start":
+                    started = True
+                    events = message.get("status") == 200 and any(
+                        name.lower() == b"content-type" and value.startswith(b"text/event-stream")
+                        for name, value in message.get("headers", [])
+                    )
+                    if events and scope.get("method") == "GET":
+                        listening, notice = True, _event()
+                elif events and not listening:
+                    listening, notice = _subscription(message.get("body", b""))
                 await send(message)
                 return
             closed = True
@@ -301,6 +360,10 @@ class HttpApp:
                 else:
                     self._refused(f"bearer token {why} while a response was open ({admitted.name})")
                 if started:
+                    if why == "tier changed" and notice is not None:
+                        await send(
+                            {"type": "http.response.body", "body": notice, "more_body": True}
+                        )
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
                 elif not enabled:
                     await _respond(send, 404, "Not found\n", [])

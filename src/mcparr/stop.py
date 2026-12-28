@@ -8,8 +8,10 @@ before that, whatever a client does, in two parts:
 - :class:`StopGuard` limits the whole stop, not only uvicorn's part: a worker thread that asyncio or
   anyio waits for (masking, a file read), a name lookup in the loop's default executor, a task that
   does not end. After :data:`BUDGET_SECONDS` from the signal it ends the process, and tries to say
-  in one line what was still running. What MCParr records is committed when it is recorded, so
-  nothing is waiting to be written at that moment.
+  in one line what was still running. What MCParr records is committed when it is recorded, but
+  for the end of a change whose write failed and is still being tried (mcparr.writes.harness):
+  the process may end before it is written, and its row then says it was sent until a later start
+  ends it as unknown.
 
 A stdio process does not use any of this: it ends when its client closes the pipe, as before.
 """

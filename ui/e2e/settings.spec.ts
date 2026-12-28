@@ -15,8 +15,21 @@ function configText(): string {
 function everyFile(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    return statSync(path).isDirectory() ? everyFile(path) : [path];
+    const found = statSync(path, { throwIfNoEntry: false });
+    if (found === undefined) return [];
+    return found.isDirectory() ? everyFile(path) : [path];
   });
+}
+
+// What a file holds, or null where it has gone since it was listed: SQLite removes its -shm and
+// -wal files when it likes. Any other error fails the test.
+function contents(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 async function general(page: Page): Promise<Locator> {
@@ -212,9 +225,16 @@ test("a new bearer token is shown once and only its hash is kept", async ({ page
   await expect(dialog.getByText("It is not shown again")).toBeVisible();
   // The setup text carries the token, the address the browser uses, and a placeholder nowhere.
   await expect(dialog.getByLabel("Setup for Claude Code")).toContainText(`Bearer ${token}`);
+  const searched: string[] = [];
   for (const file of everyFile(dataDir)) {
-    expect(readFileSync(file).includes(token), file).toBe(false);
+    const held = contents(file);
+    if (held === null) continue;
+    searched.push(file);
+    expect(held.includes(token), file).toBe(false);
   }
+  // The files a token could end up in were among those searched.
+  const needed = ["tokens.json", "config.yaml", "mcparr.db"].map((name) => join(dataDir, name));
+  expect(searched).toEqual(expect.arrayContaining(needed));
   // Never in the address or the browser's storage.
   expect(page.url()).not.toContain(token);
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));

@@ -15,6 +15,8 @@ from enum import StrEnum
 
 
 class Severity(StrEnum):
+    INFO = "info"
+    """Nothing to act on: something worth knowing that works as intended."""
     WARNING = "warning"
     ERROR = "error"
 
@@ -24,6 +26,8 @@ class HealthMessage:
     key: str
     severity: Severity
     message: str
+    until: float | None = None
+    """The Unix time the condition ends, where that is known."""
 
 
 class Health:
@@ -40,7 +44,7 @@ class Health:
         """Set a message; one with ``until`` (a Unix time) is no longer reported from then on, for
         a condition known to end then (#281)."""
         with self._lock:
-            self._messages[key] = HealthMessage(key, severity, message)
+            self._messages[key] = HealthMessage(key, severity, message, until)
             if until is None:
                 self._ends.pop(key, None)
             else:

@@ -20,7 +20,7 @@ What the fence did that cannot be undone, and so is left as it came:
   it is: unmasking is never done.
 
 A person who really types ``&amp;``, ``&lt;`` or ``&gt;`` gets ``&``, ``<`` or ``>``: a search for
-that text in a log is broadened, not changed in kind, and the tools only read. To search for the
+that text in a log is broadened, not changed in kind, and a search only reads. To search for the
 text ``&amp;`` as it stands in an app, type what MCParr shows for it, ``&amp;amp;``.
 """
 

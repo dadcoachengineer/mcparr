@@ -289,6 +289,12 @@ export function TokenDialog({
               </label>
             )}
           </fieldset>
+          {(list?.levels?.length ?? 0) > 1 && (
+            <p className="hint">
+              A new token is read-only. To let it change something, raise its level afterwards,
+              under Access.
+            </p>
+          )}
           {list === null && error === null && (
             <p className="hint" role="status">
               Reading the list of tokens. Pressing Make the token waits for it.

@@ -15,6 +15,13 @@ between them never leaves a revoked token that works, and a token is shown to it
 every write succeeded. Only the server's interface and the command line write; a ``--stdio``
 process loads the file, if at all, and never writes it.
 
+A token may have a **tier** (:class:`~mcparr.writes.classes.Tier`), how far it may go. It is an
+optional field of the token's entry in ``tokens.json``; ``default``'s entry counts only while its
+tag is that of the hash in force. Whatever cannot be read as one of the tiers is ``read``. A new
+token, a replaced ``default`` and a renamed token are ``read``. Release 0.6.3 ignores the field and
+drops it when it writes the file. Release 0.5.0 never writes the file. So after a way back and
+forward again a token has its level again, unless an older release wrote the file in between.
+
 A token's value is ``mcp_<id>_<random>`` for a named one, and the legacy random string for
 ``default``. The id is not secret. It lets the log say that a presented value names a token that is
 no longer on the list, which a hash that was deleted cannot tell.
@@ -48,6 +55,7 @@ from mcparr.credentials import (
 )
 from mcparr.db import Database, DatabaseError
 from mcparr.files import FileTooLargeError, read_regular
+from mcparr.writes.classes import Tier
 
 _log = logging.getLogger(__name__)
 DATABASE_FILE: Final = "mcparr.db"
@@ -67,6 +75,9 @@ _TAG: Final = re.compile(r"[0-9a-f]{8}")
 _SHA256_HEX: Final = re.compile(r"[0-9a-f]{64}")
 _VALUE_ID: Final = re.compile(r"mcp_([a-z0-9]{8})_")
 _ID_ALPHABET: Final = "abcdefghijklmnopqrstuvwxyz0123456789"
+_TIERS: Final = {tier.value: tier for tier in Tier}
+# The longest value of a tier that is not taken that is written back as it was.
+_MAX_KEPT: Final = 32
 
 
 class TokenError(CredentialError):
@@ -134,6 +145,14 @@ class Token:
     sha256: str = dataclasses.field(repr=False)
     made: float | None = None
     expires: float | None = None
+    tier: Tier = Tier.READ
+    # The file holds a tier for this token that is not taken, so it is ``read``.
+    tier_fault: bool = False
+
+    @property
+    def principal(self) -> str:
+        """The name of this token and its secret for a session: a replaced secret is another."""
+        return f"{self.id}:{self.sha256[:16]}"
 
     def expired(self, now: float) -> bool:
         return self.expires is not None and now >= self.expires
@@ -181,11 +200,16 @@ class TokenSet:
 
     @property
     def revision(self) -> str:
-        """Names the list as it stands: the same for the same ids, names, hashes and expiries, and
-        another after any change to them, a replaced ``default`` included. A page sends the one it
-        read, and a change drawn from an older list is refused. It holds no secret: a hash is
-        cut to its first characters, as a token's tag was."""
-        parts = [[t.id, t.name, t.sha256[:16], t.expires] for t in self.tokens]
+        """Names the list as it stands: the same for the same ids, names, hashes, expiries and
+        tiers, and another after any change to them, a replaced ``default`` included. A page
+        sends the one it read, and a change drawn from an older list is refused. It holds no
+        secret: a hash is cut to its first characters, as a token's tag was."""
+        # A ``read`` token adds nothing, so a list without tiers has the revision it had.
+        parts = [
+            [t.id, t.name, t.sha256[:16], t.expires]
+            + ([] if t.tier is Tier.READ else [t.tier.value])
+            for t in self.tokens
+        ]
         raw = json.dumps(parts, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()[:16]
 
@@ -203,15 +227,22 @@ class TokenSet:
     def expired_count(self, now: float) -> int:
         return sum(1 for t in self.tokens if t.expired(now))
 
+    def tier_faults(self) -> int:
+        """Tokens whose tier in the file is not taken."""
+        return sum(1 for t in self.tokens if t.tier_fault)
+
     def current(self, admitted: Token, now: float) -> str | None:
         """Why ``admitted``, a token a request was let in with, no longer holds: ``revoked``,
-        ``replaced`` (its id is there with another hash) or ``expired``; None while it does."""
+        ``replaced`` (its id is there with another hash), ``expired`` or ``tier changed``; None
+        while it does."""
         same = next((t for t in self.tokens if t.id == admitted.id), None)
         if same is None:
             return "revoked"
         if same.sha256 != admitted.sha256:
             return "replaced"
-        return "expired" if same.expired(now) else None
+        if same.expired(now):
+            return "expired"
+        return "tier changed" if same.tier is not admitted.tier else None
 
 
 # --- names -------------------------------------------------------------------------------------
@@ -249,6 +280,37 @@ class _Entry:
     made: float | None
     expires: float | None
     tag: str | None
+    tier: Tier = Tier.READ
+    tier_fault: bool = False
+    # What the file holds where the tier is not taken, to be written back: see :func:`_kept`.
+    tier_raw: str | float | None = None
+
+
+def _kept(value: object) -> str | float | None:
+    """``value``, a tier that is not taken, as a write puts it back, so that the fault is still
+    there to be seen: a short text or a number as it was, and ``null``, which is no tier either,
+    for anything else. A large or nested value must not make the file too large to write."""
+    if isinstance(value, str | int | float) and len(repr(value)) <= _MAX_KEPT:
+        return value
+    return None
+
+
+def _tier(raw: dict[str, object]) -> tuple[Tier, bool]:
+    """The entry's tier, and whether it holds one that is not taken. Anything but the exact word
+    of a tier is ``read``: it never widens what a token may do."""
+    if "tier" not in raw:
+        return Tier.READ, False
+    value = raw["tier"]
+    found = _TIERS.get(value) if isinstance(value, str) else None
+    return (found, False) if found is not None else (Tier.READ, True)
+
+
+def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object of the token file. One that names ``tier`` twice says no one tier."""
+    found = dict(pairs)
+    if sum(1 for key, _ in pairs if key == "tier") > 1:
+        found["tier"] = None
+    return found
 
 
 def _number(value: object, what: str) -> float | None:
@@ -274,6 +336,8 @@ def _entry(raw: object) -> _Entry:
         raise TokenError("the token file has an invalid entry")
     sha, tag = raw.get("sha256"), raw.get("tag")
     made, expires = _number(raw.get("made"), "time"), _number(raw.get("expires"), "time")
+    tier, fault = _tier(raw)
+    held = _kept(raw.get("tier")) if fault else None
     if token_id == DEFAULT_NAME:
         if (
             name != DEFAULT_NAME
@@ -282,7 +346,7 @@ def _entry(raw: object) -> _Entry:
             or not (tag is None or (isinstance(tag, str) and _TAG.fullmatch(tag)))
         ):
             raise TokenError("the token file has an invalid entry for the default token")
-        return _Entry(token_id, name, None, made, None, tag)
+        return _Entry(token_id, name, None, made, None, tag, tier, fault, held)
     if _ID.fullmatch(token_id) is None or not (isinstance(sha, str) and _SHA256_HEX.fullmatch(sha)):
         raise TokenError("the token file has an invalid entry")
     try:
@@ -291,12 +355,12 @@ def _entry(raw: object) -> _Entry:
         raise TokenError("the token file has an invalid name") from None
     if name == DEFAULT_NAME:
         raise TokenError("the token file has an invalid name")
-    return _Entry(token_id, name, sha, made, expires, None)
+    return _Entry(token_id, name, sha, made, expires, None, tier, fault, held)
 
 
 def _parse(raw: bytes) -> list[_Entry]:
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=_object)
     except (ValueError, RecursionError):
         raise TokenError("the token file is not valid JSON") from None
     version = data.get("version") if isinstance(data, dict) else None
@@ -345,12 +409,21 @@ def _build(default_hash: str | None, entries: Sequence[_Entry]) -> TokenSet:
         # Metadata whose tag is not this hash's was written for another token (0.6.1 replaced it
         # meanwhile, or a write between the two files did not finish): its made time is dropped.
         known = mine is not None and mine.tag == default_hash[:8]
+        # A tier written for another hash is not this token's.
+        stale = mine is not None and not known and (mine.tier is not Tier.READ or mine.tier_fault)
         tokens.append(
-            Token(DEFAULT_NAME, DEFAULT_NAME, default_hash, mine.made if known and mine else None)
+            Token(
+                DEFAULT_NAME,
+                DEFAULT_NAME,
+                default_hash,
+                mine.made if known and mine else None,
+                tier=mine.tier if known and mine else Tier.READ,
+                tier_fault=stale or bool(known and mine and mine.tier_fault),
+            )
         )
     for e in entries:
         if e.sha256 is not None:
-            tokens.append(Token(e.id, e.name, e.sha256, e.made, e.expires))
+            tokens.append(Token(e.id, e.name, e.sha256, e.made, e.expires, e.tier, e.tier_fault))
     return TokenSet(tuple(tokens))
 
 
@@ -403,6 +476,11 @@ def _serialize(entries: Sequence[_Entry]) -> bytes:
             item["made"] = e.made
         if e.expires is not None:
             item["expires"] = e.expires
+        # ``read`` is what no field means. A tier that is not taken is written back as it was.
+        if e.tier_fault:
+            item["tier"] = e.tier_raw
+        elif e.tier is not Tier.READ:
+            item["tier"] = e.tier.value
         listed.append(item)
     return json.dumps(
         {"version": _FORMAT_VERSION, "tokens": listed}, indent=2, sort_keys=True
@@ -481,9 +559,16 @@ def _named(credentials_hash: str | None, entries: Sequence[_Entry], ref: str, by
     raise TokenConflict("there is no such token")
 
 
+class Lost(NamedTuple):
+    """The token a change took a tier from: its id and the tier it had, read under the lock."""
+
+    token_id: str
+    tier: Tier
+
+
 def revoke_token(
     data_dir: Path, ref: str, *, expected: str | None = None, by_id: bool = False
-) -> None:
+) -> Lost:
     """Take a token off the list. A named token is in one file. ``default`` is in two: the
     credential file's hash goes first, so a crash between the two leaves ``default`` revoked and
     only its metadata behind, which is ignored; the other order would leave a revoked token that
@@ -493,11 +578,13 @@ def revoke_token(
         entries = _read_entries(data_dir)
         _check_expected(credentials.mcp_token_sha256, entries, expected)
         name = _named(credentials.mcp_token_sha256, entries, ref, by_id)
+        lost = next((Lost(e.id, e.tier) for e in entries if e.name == name), Lost(name, Tier.READ))
         if name == DEFAULT_NAME:
             save_credential_file(data_dir, dataclasses.replace(credentials, mcp_token_sha256=None))
             _write_entries(data_dir, [e for e in entries if e.id != DEFAULT_NAME])
-            return
+            return lost
         _write_entries(data_dir, [e for e in entries if e.name != name])
+    return lost
 
 
 class Renamed(NamedTuple):
@@ -506,6 +593,8 @@ class Renamed(NamedTuple):
     token_id: str
     name: str
     at: float
+    # The tier the token had before the rename, which sets it back to ``read``.
+    had: Tier = Tier.READ
 
 
 def keep_renamed_name(data_dir: Path, renamed: Renamed) -> None:
@@ -527,7 +616,8 @@ def keep_renamed_name(data_dir: Path, renamed: Renamed) -> None:
 def rename_token(
     data_dir: Path, ref: str, new: str, *, expected: str | None = None, by_id: bool = False
 ) -> Renamed:
-    """Give a token a new name; returns it for :func:`keep_renamed_name`, which the caller runs
+    """Give a token a new name, and the tier ``read``: a tier is given to a token under the name
+    its owner saw. Returns the new name for :func:`keep_renamed_name`, which the caller runs
     once this has returned and the lock is gone. The time is taken here, under the lock, so that of
     two renames whose names are kept late the last one wins."""
     check_name(new)
@@ -543,9 +633,16 @@ def rename_token(
         if any(e.name == new for e in entries):
             raise TokenConflict("a token has that name already")
         _write_entries(
-            data_dir, [dataclasses.replace(e, name=new) if e.name == old else e for e in entries]
+            data_dir,
+            [
+                dataclasses.replace(e, name=new, tier=Tier.READ, tier_fault=False)
+                if e.name == old
+                else e
+                for e in entries
+            ],
         )
-        return Renamed(next(e.id for e in entries if e.name == old), new, time.time())
+        entry = next(e for e in entries if e.name == old)
+        return Renamed(entry.id, new, time.time(), entry.tier)
 
 
 def replace_default(data_dir: Path, *, now: float | None = None) -> str:
@@ -564,6 +661,38 @@ def replace_default(data_dir: Path, *, now: float | None = None) -> str:
         mine = _Entry(DEFAULT_NAME, DEFAULT_NAME, None, when, None, digest[:8])
         _write_entries(data_dir, [mine, *(e for e in entries if e.id != DEFAULT_NAME)])
     return value
+
+
+def set_token_tier(
+    data_dir: Path, ref: str, tier: Tier, *, expected: str | None = None, by_id: bool = False
+) -> Tier:
+    """Give a token a tier; returns the one it had. Only the signed-in web interface may come to
+    call this (R7): no bearer token, tool or command reaches it."""
+    if not isinstance(tier, Tier):
+        raise TokenInvalid("that is not a tier")
+    with _locked(data_dir):
+        credentials = open_credential_file(data_dir, create=False)
+        default_hash = credentials.mcp_token_sha256
+        entries = _read_entries(data_dir)
+        _check_expected(default_hash, entries, expected)
+        name = _named(default_hash, entries, ref, by_id)
+        had = next(t.tier for t in _build(default_hash, entries).tokens if t.name == name)
+        if name == DEFAULT_NAME and default_hash is not None:
+            mine = next((e for e in entries if e.id == DEFAULT_NAME), None)
+            made = mine.made if mine is not None and mine.tag == default_hash[:8] else None
+            entry = _Entry(
+                DEFAULT_NAME, DEFAULT_NAME, None, made, None, default_hash[:8], tier=tier
+            )
+            _write_entries(data_dir, [entry, *(e for e in entries if e.id != DEFAULT_NAME)])
+        else:
+            _write_entries(
+                data_dir,
+                [
+                    dataclasses.replace(e, tier=tier, tier_fault=False) if e.name == name else e
+                    for e in entries
+                ],
+            )
+    return had
 
 
 # --- last use ----------------------------------------------------------------------------------

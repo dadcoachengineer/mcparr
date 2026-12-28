@@ -18,7 +18,7 @@ version="${1:?usage: release_image.sh VERSION [IMAGE]}"
 image="${2:-}"
 platforms="linux/amd64,linux/arm64"
 source_url="https://github.com/dadcoachengineer/mcparr"
-description="A read-only MCP server for a self-hosted media stack"
+description="An MCP server for a self-hosted media stack, with changes off by default"
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "'$version' is not MAJOR.MINOR.PATCH" >&2; exit 1; }
 declared="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)"

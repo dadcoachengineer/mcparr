@@ -8,9 +8,12 @@ MCParr connects your AI assistant to your self-hosted media stack. Ask why a sho
 Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, and tells you where
 things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tdarr and Calibre-Web.
 
-**Read-only, for now.** MCParr only reads what your apps have already stored. It never makes an app
-search an indexer, contact a tracker, rescan a library or touch a download, so it's safe if you're
-on a private tracker. Fixes you approve one at a time are [next](#whats-next).
+**It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
+It sends no request that makes an app search an indexer, contact a tracker, rescan a library or
+touch a download. It can make one change: turn monitoring of a Sonarr series on or off. That is off
+by default, and MCParr asks you in the conversation before each change, unless you let the assistant
+confirm. Sonarr may download episodes of a series you monitor. Read
+[Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
 > fixtures, never a live service, and releases have also been run against one self-hosted stack.
@@ -23,8 +26,8 @@ on a private tracker. Fixes you approve one at a time are [next](#whats-next).
 
 ## What you can ask
 
-Questions that take more than one app. The tools read what each app has stored, and your assistant
-puts the answers together.
+Questions that take more than one app. The tools that answer them read what each app has stored,
+and your assistant puts the answers together.
 
 | Ask | The apps it goes through, and what each tells it |
 |---|---|
@@ -37,9 +40,9 @@ puts the answers together.
 Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
 indexer down?
 
-**New in 0.6.2:** a token for each assistant, `stack_timeline` for what happened last night and what
-has changed since, lists of a whole library ("what has nobody watched?", "what takes the most
-space?"), qBittorrent's own log, and forms that mark every wrong field.
+**New in 0.7.0:** the first change, monitoring of a Sonarr series. Not every program can show the
+question MCParr asks
+([which can](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#which-programs-can-show-the-question)).
 
 ## Quickstart
 
@@ -55,7 +58,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.6
+    image: ghcr.io/dadcoachengineer/mcparr:0.7
     container_name: mcparr
     restart: unless-stopped
     ports:
@@ -116,7 +119,8 @@ page, you choose what each app may show.
   }
   ```
 
-  The stdio process runs in the container beside the server and shares its data directory. Without
+  The stdio process runs in the container beside the server and shares its data directory. It never
+  makes changes. Without
   Docker, use `"command": "uvx"` and `"args": ["mcparr", "--data-dir", "/path/to/mcparr", "--stdio"]`.
   If Claude Desktop cannot find `docker` or `uvx`, give the command's full path (`which docker`).
   ([Connecting local servers to Claude Desktop](https://modelcontextprotocol.io/quickstart/user))
@@ -132,8 +136,8 @@ Reaching MCParr from another machine, reverse proxies, PyPI, upgrades and every 
 ## The web interface
 
 MCParr's web interface is where you connect your apps, see how each one is doing, choose what each
-tool may request and what it shows, and check every call your assistant made. These show example
-data.
+tool may request and what it shows, switch changes on, and check every call your assistant made.
+These show example data.
 
 <img src="https://raw.githubusercontent.com/dadcoachengineer/mcparr/main/site/assets/screenshots/home-dark.png" alt="Home in the dark theme: four figures (19 of 20 apps answer, 1 warning, 38 calls in 24 hours, 112 of 114 tools on), a Needs attention table with an error for qBittorrent, which can't be reached, and a warning for Radarr HD, then the apps by group with their state, and the steps to connect an assistant." width="720">
 
@@ -174,14 +178,16 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 `stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md).
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tool
+that makes a change, `sonarr_set_monitored`, is not in that count. It is offered only once you
+[switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next
 
-Fixes you approve. When your assistant finds the problem, it will propose one specific fix, like
-rescanning one item, requeueing one file or restarting a container from a list you allow. You
-confirm it, and it's logged. No general write access, no arbitrary API calls, and no indexer
-searches. Planned, with no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
+More fixes, each a named change that is off until you switch it on, like rescanning one item,
+requeueing one file or restarting a container from a list you allow. Each previews first, is
+confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
+no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation
 
@@ -190,6 +196,7 @@ searches. Planned, with no date yet ([`docs/PRD.md`](https://github.com/dadcoach
 - [The web interface](https://github.com/dadcoachengineer/mcparr/blob/main/docs/web-interface.md): signing in, instances, tools, activity and
   settings
 - [Services](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md): what every tool reads, and the credential it needs
+- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching the one change on, and what its answers mean
 - [Log export](https://github.com/dadcoachengineer/mcparr/blob/main/docs/log-export.md): sending logs to a syslog collector
 - [The hard rules](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules) (R1 to R7), each proved by a test
 - [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md): what changed in each release

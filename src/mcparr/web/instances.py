@@ -28,6 +28,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -88,6 +89,7 @@ from mcparr.safety.masker import mask_for_log, mask_text, mask_text_found
 from mcparr.safety.redact import HeldSecrets, holding, process_held
 from mcparr.tools.registry import ToolContext
 from mcparr.tools.stack import ProbeResult, run_probe
+from mcparr.writes.settings import drop_instance
 
 BACKUP_FILE: Final = "config.yaml.bak"
 MAX_VALUE_LENGTH: Final = 4096
@@ -366,7 +368,7 @@ def kind_schemas(kinds: Mapping[str, ServiceKind]) -> dict[str, Any]:
 
 def config_document(config: Config) -> dict[str, Any]:
     """``config`` as the plain data ``config.yaml`` holds, defaults left out."""
-    data = config.model_dump(mode="json", exclude_defaults=True, exclude={"masking"})
+    data = config.model_dump(mode="json", exclude_defaults=True, exclude={"masking", "writes"})
     # A JSON round trip gives every value its own object, so YAML writes no anchors, which the
     # strict loader refuses.
     document: dict[str, Any] = json.loads(json.dumps(data))
@@ -376,6 +378,9 @@ def config_document(config: Config) -> dict[str, Any]:
         # `show`, a float that is not a number becomes null, a set becomes a list. A copy has no
         # shared objects, so YAML writes no anchors here either.
         document["masking"] = copy.deepcopy(config.masking)
+    # As loaded too: a value that switches nothing on must not become one that does.
+    if config.writes is not None:
+        document["writes"] = copy.deepcopy(config.writes)
     return document
 
 
@@ -385,6 +390,10 @@ def _dump(config: Config) -> bytes:
     )
     header = "# Written by MCParr's interface. Comments are not kept.\n"
     return (header + text).encode("utf-8")
+
+
+# For a page that checks what a save would write before it writes it.
+dump_config = _dump
 
 
 CHANGED_SINCE_LOADED: Final = "config.yaml changed since this page loaded; reload it"
@@ -397,24 +406,30 @@ def ensure_unchanged(data_dir: Path, previous: bytes) -> None:
         raise InstanceError(409, CHANGED_SINCE_LOADED)
 
 
+_CONFIG_WRITE = threading.Lock()
+
+
 def write_config(data_dir: Path, config: Config, previous: bytes) -> bytes:
     """Write ``config`` atomically, keeping ``previous`` as the backup. Returns the new bytes.
 
     The file is read again just before it is replaced, and the write refused if it no longer
     holds ``previous`` (#23), so the backup is the file as it was on disk."""
     raw = _dump(config)
-    ensure_unchanged(data_dir, previous)
-    path = data_dir / CONFIG_FILE
-    if path.is_symlink():
-        # Write the file the link names, so the link (a mounted config, say) stays in place.
-        path = path.resolve(strict=True)
-    try:
-        mode = stat.S_IMODE(path.stat().st_mode)
-    except FileNotFoundError:
-        mode = 0o600
-    if previous:
-        _write_atomic(data_dir / BACKUP_FILE, previous, mode)
-    _write_atomic(path, raw, mode)
+    # One writer at a time in this process: the save of the change settings runs in a worker
+    # thread, so the check and the replacement must not be split by another save.
+    with _CONFIG_WRITE:
+        ensure_unchanged(data_dir, previous)
+        path = data_dir / CONFIG_FILE
+        if path.is_symlink():
+            # Write the file the link names, so the link (a mounted config, say) stays in place.
+            path = path.resolve(strict=True)
+        try:
+            mode = stat.S_IMODE(path.stat().st_mode)
+        except FileNotFoundError:
+            mode = 0o600
+        if previous:
+            write_atomic(data_dir / BACKUP_FILE, previous, mode)
+        write_atomic(path, raw, mode)
     return raw
 
 
@@ -431,12 +446,12 @@ def restore_config(data_dir: Path, previous: bytes, written: bytes) -> None:
         if path.is_symlink():
             path = path.resolve(strict=True)
         mode = stat.S_IMODE(path.stat().st_mode)
-        _write_atomic(path, previous, mode)
+        write_atomic(path, previous, mode)
     except (OSError, InstanceError) as error:
         _log.error("config.yaml could not be put back: %s", type(error).__name__)
 
 
-def _write_atomic(path: Path, content: bytes, mode: int) -> None:
+def write_atomic(path: Path, content: bytes, mode: int) -> None:
     fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -992,9 +1007,22 @@ def read_draft(ws: Workspace, data: object, previous: str | None, *, saving: boo
 
 
 def _with_instances(
-    ws: Workspace, entries: list[dict[str, Any]], typed: Iterable[str] = ()
+    ws: Workspace,
+    entries: list[dict[str, Any]],
+    typed: Iterable[str] = (),
+    *,
+    dropped: Iterable[str] = (),
 ) -> Config:
+    """The config with ``entries`` as its instances. ``dropped`` names lose what the settings of
+    changes hold for them."""
     document = config_document(ws.config)
+    for name in dropped:
+        if "writes" in document:
+            left = drop_instance(document["writes"], name)
+            if left is None:
+                del document["writes"]
+            else:
+                document["writes"] = left
     document["instances"] = entries
     try:
         return parse_config(document, kinds=kind_schemas(ws.kinds), tools=ws.tools)
@@ -1197,7 +1225,10 @@ def plan_save(
         index = _find(ws.config, previous)
         before = ws.config.instances[index]
         entries[index] = draft.entry
-    config = _with_instances(ws, entries, draft.new_values.values())
+    # A name that is left, or taken by a new or renamed instance, carries no opt-in.
+    name = str(draft.entry["name"])
+    dropped = () if previous == name else tuple(n for n in (previous, name) if n is not None)
+    config = _with_instances(ws, entries, draft.new_values.values(), dropped=dropped)
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
     moment = time.time() if now is None else now
@@ -1259,7 +1290,7 @@ def plan_delete(ws: Workspace, name: str) -> Change:
     old = ws.config.instances[index]
     entries = _documents(ws.config)
     del entries[index]
-    config = _with_instances(ws, entries)
+    config = _with_instances(ws, entries, dropped=(name,))
     credentials = without_retired(with_stored(ws.credentials, name, {}), name)
     removed = tuple(sorted(_all_stored_identities(ws, old)))
     return Change(config, ws.credentials, credentials, None, (), removed)

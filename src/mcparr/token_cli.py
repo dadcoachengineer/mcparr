@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO
 
-from mcparr.credentials import open_credential_file
+from mcparr.credentials import CredentialError, open_credential_file
 from mcparr.db import Database, DatabaseError
 from mcparr.runtime import is_new_data_dir
 from mcparr.tokens import (
@@ -29,6 +29,7 @@ from mcparr.tokens import (
     replace_default,
     revoke_token,
 )
+from mcparr.writes.classes import Tier
 
 DATABASE_FILE: Final = "mcparr.db"
 EXIT_OK: Final = 0
@@ -73,10 +74,20 @@ def _row(token: Token, used: dict[str, float] | None, now: float) -> list[str]:
     ]
 
 
+def _level(token: Token) -> str:
+    return f"{token.tier.value} (level not readable)" if token.tier_fault else token.tier.value
+
+
 def _list(data_dir: Path, out: TextIO, tty: bool, now: float) -> None:
     used = _last_used(data_dir)
-    rows = [_row(t, used, now) for t in current_tokens(data_dir).tokens]
+    tokens = current_tokens(data_dir).tokens
+    rows = [_row(t, used, now) for t in tokens]
     header = ["name", "made", "expires", "last used", "state"]
+    # The tier has a column only where some token is above read, or has a level that is not
+    # taken: until then the list is as it was.
+    if any(t.tier is not Tier.READ or t.tier_fault for t in tokens):
+        header.append("tier")
+        rows = [[*row, _level(t)] for row, t in zip(rows, tokens, strict=True)]
     if not tty:
         # For a pipe: one tab-separated line for each token, times in UTC, "-" for none, and
         # "never" or "not known" for the last use.
@@ -92,6 +103,17 @@ def _list(data_dir: Path, out: TextIO, tty: bool, now: float) -> None:
             "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
             + "\n"
         )
+
+
+def _had_tier(data_dir: Path, name: str) -> bool:
+    """Whether the token ``name`` has a tier above ``read``, which the change about to be made
+    takes from it. It only words a message, so a file that cannot be listed says no: whether the
+    change itself can be made is for the change to say."""
+    try:
+        tokens = current_tokens(data_dir).tokens
+    except CredentialError:
+        return False
+    return any(t.name == name and t.tier is not Tier.READ for t in tokens)
 
 
 def run(
@@ -122,6 +144,7 @@ def run(
             # a revoke and a rename write nothing where there is none.
             open_credential_file(data_dir, create=is_new_data_dir(data_dir))
         if action is None:
+            raised = _had_tier(data_dir, DEFAULT_NAME)
             value = replace_default(data_dir, now=when)
             others = len([t for t in current_tokens(data_dir).tokens if t.name != DEFAULT_NAME])
             out.write(f"{value}\n")
@@ -137,6 +160,8 @@ def run(
                 )
                 + "\n"
             )
+            if raised:
+                err.write("mcparr: the new token is at tier read.\n")
         elif action == "make":
             value = make_token(data_dir, names[0], parse_expires(expires, when), now=when)
             out.write(f"{value}\n")
@@ -157,8 +182,11 @@ def run(
                     "0.6.1 now leaves it with no token until you run mcparr token.\n"
                 )
         else:
+            raised = _had_tier(data_dir, names[0])
             keep_renamed_name(data_dir, rename_token(data_dir, names[0], names[1]))
             err.write(f"mcparr: token {names[0]} is now named {names[1]}.\n")
+            if raised:
+                err.write(f"mcparr: token {names[1]} is at tier read.\n")
     except TokenError as error:
         err.write(f"mcparr: {error}\n")
         return EXIT_REFUSED

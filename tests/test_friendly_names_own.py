@@ -68,9 +68,11 @@ def serve(tmp_path: Path, friendly: str, user: str, password: str = PASSWORD) ->
 async def ask(
     service: McpService, tool: str, arguments: dict[str, Any], *, http: bool
 ) -> types.CallToolResult:
-    return await service._call_tool(
+    result = await service._call_tool(
         ms.context(http=http), types.CallToolRequestParams(name=tool, arguments=arguments)
     )
+    assert isinstance(result, types.CallToolResult)
+    return result
 
 
 def friendly_of(health: types.CallToolResult) -> str | None:

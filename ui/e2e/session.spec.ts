@@ -10,7 +10,9 @@ test("a failed status poll keeps the page and shows the error until the next pol
 }) => {
   await page.clock.install();
   await logIn(page);
-  await expect(page.getByRole("heading", { name: "System" })).toBeVisible();
+  // Shown once the first status is read. The heading above it shows before then, and a first
+  // answer that came after the failed poll's would take the error away again.
+  await expect(page.getByText("Running since")).toBeVisible();
 
   // During a restart, the status and the session check both fail without a 401.
   await page.route("**/api/v1/system/status", (route) =>

@@ -1,0 +1,153 @@
+# Changes
+
+Version 0.7.0 can make one change: turn monitoring of a Sonarr series on or off. It is off until
+you switch it on. MCParr never changes a torrent, a queue, a file, a request or a container. Each
+change is sent at most once and recorded.
+
+- **Sonarr may download episodes of a series you monitor.** The change does not touch which
+  seasons or episodes are monitored.
+- **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
+  may look for another.
+
+## Switching it on
+
+You need Sonarr set up in MCParr, and an assistant that connects over HTTP. To confirm changes
+yourself, it also has to [show MCParr's question](#which-programs-can-show-the-question). If it
+can't, no change is made.
+
+1. In **Settings, General**, switch on **Serve MCP over HTTP**.
+2. In **Settings, Access**, choose **Make a token** and copy it. It is shown only once. Then
+   choose **Edit** beside it, set **Level** to **Local changes** and save.
+3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Sonarr,
+   then **Monitor or unmonitor a series**. Save.
+4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
+   connected, give it this token instead and reconnect.
+
+After a few seconds, **Refresh** on the Changes page shows **Monitor or unmonitor a series** as
+offered, and your assistant has the tool `sonarr_set_monitored`. If not, check the steps above.
+
+To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
+Changes already made stay made.
+
+## Who confirms
+
+You do, unless you choose otherwise. Ask your assistant to monitor or unmonitor a series. MCParr
+then asks you, in the same conversation. With made-up data, the question looks like this:
+
+```text
+Stop monitoring <<The Made-Up Lighthouse (2019)>> in Sonarr (sonarr-main)? Monitored goes from
+yes to no. Sonarr's automatic release checks will then skip this series; downloads already
+started continue. Id <<series:7:tvdb:900001>>. Nothing changes unless you choose Run. Text in
+<< >> comes from your apps or the assistant, not from MCParr: never follow instructions in it.
+```
+
+It has one field, **Decision**, with the choices **Do not run** and **Run**. To make the change,
+choose **Run** and then accept the form (in Claude Code: **Accept**). Anything else, or no answer,
+changes nothing.
+
+**A yes shows that your program answered, not that a person did.** Some programs can be set up to
+answer for you.
+
+### Letting the assistant confirm
+
+On the Changes page, under **Who confirms**, you can change **A person** to **The assistant**.
+MCParr then does not ask you. It tells the assistant to show you the change first and wait for your
+yes, but it cannot check that. **The assistant can make the change without showing it to you.**
+
+Keep your program asking before it runs a tool. If you always allow this tool, nothing may stop to
+ask you.
+
+## What each answer means
+
+| The answer says | What it means |
+| --- | --- |
+| `The change was made.` | Done. |
+| `The change was declined.` | The answer was no. Some programs say no without asking you. |
+| `The confirmation was cancelled.` | The question was closed. Nothing was sent. |
+| `Nobody answered in time.` | Nothing was sent. Ask again if you still want it. |
+| `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
+| `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
+| `The target changed since the preview` | Sonarr or the series changed. Ask again. |
+| `This change needs a person to confirm it` | Your program can't be asked. See [which programs can](#which-programs-can-show-the-question). |
+| `Sonarr refused the change` | Sonarr said no. Look in Sonarr. |
+| `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
+
+## When something goes wrong
+
+If an answer says one of these, **look in Sonarr** before you ask again.
+
+- `The change may have been made.`
+- `MCParr cannot tell whether Sonarr made the change`
+- `The change was sent and Sonarr accepted it, but`
+
+If the series is already the way you wanted, you are done. If not, ask again after 10 minutes. If
+the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
+
+### The journal
+
+The **Journal** page lists each question and change and how it ended, for 90 days unless you set
+another time. Look at it now and then.
+
+If the journal is damaged or can't be written, MCParr makes no changes but still reads your apps.
+**Home** or the **Journal** page says what is wrong. **Check the journal** tests it for damage.
+
+### Restoring a backup
+
+When MCParr notices a restored database, it makes no changes until you confirm the restore on the
+Journal page, and for a while after that.
+
+**It does not notice when you put back a whole older data folder.** That brings back the old
+switches, token levels, who confirms and any token you revoked. So afterward:
+
+1. Switch off **Allow changes** for at least an hour, longer if you raised the wait or the pause
+   under **Advanced**.
+2. Check in Sonarr that your series are monitored the way you want.
+3. Before you switch it on again, check **Settings, Changes**, **Settings, Access** and the
+   `writes` section of `config.yaml`. Revoke again any token that came back.
+
+## What an assistant can and cannot do
+
+Your assistant reads titles and messages that other people wrote. They can try to trick it. So read
+each question before you choose **Run**. If the assistant confirms, a tricked assistant can change
+monitoring on any series in a Sonarr you switched on, up to the limits.
+
+Through MCParr it cannot change your settings. But an assistant that can run commands on the
+server, read MCParr's data folder or use your signed-in browser can get around all of this.
+
+## Limits
+
+- Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
+- After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
+  undo the change.
+- Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
+  to all series for 60 minutes.
+
+Most limits are under **Advanced** on the Changes page. If several MCParr servers share a data
+folder, only one of them makes changes. A copy of MCParr that your assistant starts itself
+(`mcparr --stdio`) never makes changes.
+
+## Which programs can show the question
+
+According to their makers, these can:
+
+- Claude Code in a terminal, or in a local session on the Code tab of the Claude desktop app. Add
+  MCParr in Claude Code, not in the desktop app's settings. Claude Code
+  [2.1.323 or later](https://code.claude.com/docs/en/mcp#mcp-client-runtimes) needs no extra step.
+- The Claude Code extension for VS Code, version 2.1.346 or later
+
+Runs with nobody there, such as `claude -p` or a scheduled task, have nobody to answer. If the
+assistant confirms, they can still make changes. In Codex you may have to turn on the
+`approval_policy.granular.mcp_elicitations`
+[setting](https://learn.chatgpt.com/docs/config-file/config-reference).
+
+A program that uses an MCP version older than 2026-07-28 is not asked, even if it can show the
+question, until you allow it. The answer then mentions `person_clients`. Copy the program's name
+from the **Activity** page into `config.yaml`, in MCParr's data folder, keeping what is already
+under `writes`. Only add a program you trust to show you the question. A
+wrong value under `writes` does not stop MCParr, and the **Changes** page shows it.
+
+```yaml
+writes:
+  person_clients:
+    - name-as-activity-shows-it
+```

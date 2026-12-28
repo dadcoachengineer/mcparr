@@ -19,6 +19,7 @@ import mcp_types as types
 import pytest
 import yaml
 from mcp import Client
+from shipped_kinds import SHIPPED_KINDS
 
 from mcparr import cli
 from mcparr.applog import configure_logging
@@ -40,7 +41,7 @@ pytestmark = pytest.mark.anyio
 
 URL = "http://192.0.2.20:8080"
 ENV = {"QBT_USER": "fake-user", "QBT_PASS": "fake-password-0000"}
-KINDS = {"qbittorrent": QBITTORRENT}
+KINDS = {"qbittorrent": QBITTORRENT, **SHIPPED_KINDS}
 LOGIN = "/api/v2/auth/login"
 INSTANCE = {
     "kind": "qbittorrent",
