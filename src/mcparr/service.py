@@ -59,7 +59,8 @@ from mcparr.reload import fingerprint
 from mcparr.runtime import USER_NAME_PARTS, Runtime, UnsavedValues
 from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.encoded import held_in
-from mcparr.safety.fence import clean_text
+from mcparr.safety.fence import MARKS as FENCE_MARKS
+from mcparr.safety.fence import clean_text, marks_of, same_marks
 from mcparr.safety.masker import MARKERS, mask_for_log, masked_whole
 from mcparr.safety.own import own_split, scrub_keeping_own, without_own_user_names
 from mcparr.safety.redact import (
@@ -102,6 +103,7 @@ from mcparr.writes import shipped
 from mcparr.writes.changes import ChangeLog
 from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier, allows, may_ask_words
 from mcparr.writes.confirm import (
+    LEFT_OUT,
     LOOK_IF_ANSWERED,
     PERSON_SENT_BEFORE,
     PERSON_UNCERTAIN,
@@ -903,6 +905,79 @@ def _own_words(
     return {"own": [found.span(1)]}
 
 
+def _masked_error(
+    message: str,
+    kept: Sequence[tuple[int, int]],
+    held: HeldSecrets | None,
+    tool: str | None,
+    cause: str | None,
+) -> str:
+    """``message`` masked as one text, the runs ``kept`` as they are (see :func:`_error_result`)."""
+    answer = _assistant_around(message, kept, lines=True) if kept else None
+    # The rest is masked with its separator, so a held value that begins at the colon is
+    # found: ": boom" held, "boom" in the error.
+    if (
+        answer is not None
+        and tool is not None
+        and kept[0] == (0, len(tool))
+        and REDACTED
+        in (
+            _for_assistant(message[len(tool) :], lines=True),
+            _for_assistant(message[len(tool) + 2 :], lines=True),
+        )
+    ):
+        answer = f"{tool}: {REDACTED if cause is None else cause}"
+    if answer is None:
+        answer = _for_assistant(message, lines=True)
+        if answer == REDACTED and tool is not None:
+            name = (
+                _held_label(held, tool, _for_assistant)
+                if held is not None
+                else _label(tool, _for_assistant)
+            )
+            if name:
+                answer = f"{name}: {REDACTED if cause is None else cause}"
+    return answer
+
+
+def _error_from_parts(message: str, kept: Sequence[tuple[int, int]], as_one: str) -> str | None:
+    """``message``, an error that holds fenced text, with its marks as they are and each part
+    between them masked on its own, the runs ``kept`` too. None where that could show more than
+    masking the text as one does:
+
+    - a held value stands across a mark or in one;
+    - an app's text shows something that ``as_one``, the message masked as it stands, hides;
+    - the parts show something that the message without its marks, masked whole, hides (a value
+      split by a mark, a secret whose name stands outside the marks)."""
+    marks = [found.span() for found in FENCE_MARKS.finditer(message)]
+    held = current_held()
+    if held is not None:
+        secrets = held.credentials
+        if any(secrets.scrub(message[a:b], note=False) != message[a:b] for a, b in marks):
+            return None
+    answer = _assistant_around(message, sorted([*kept, *marks]), lines=True)
+    # A tool's name stands before every mark, so its place is the same without them.
+    whole = _assistant_around(FENCE_MARKS.sub("", message), kept, lines=True)
+    if answer is None or whole is None or shows_other(FENCE_MARKS.sub("", answer), whole):
+        return None
+    # The pieces between an opening mark and its end: every other one of the second half.
+    app_text = " ".join(FENCE_MARKS.split(answer)[1::2])
+    if shows_other(app_text, FENCE_MARKS.sub(" ", as_one)):
+        return None
+    return answer
+
+
+def _without_app_text(message: str) -> str:
+    """MCParr's own part of an error whose fenced text cannot be shown: each line with no mark
+    (a fence is on one line), what the first line says before its mark, and that the rest is left
+    out."""
+    lines = message.split("\n")
+    own = [line for line in lines if not FENCE_MARKS.search(line)]
+    if found := FENCE_MARKS.search(lines[0]):
+        own.insert(0, lines[0][: found.start()].rstrip())
+    return "\n".join([*own, LEFT_OUT])
+
+
 def _error_result(
     message: str,
     held: HeldSecrets | None = None,
@@ -933,30 +1008,16 @@ def _error_result(
         # the same text and no held password, key or cookie does (#517).
         kept.extend(own)
         kept.sort()
-        answer = _assistant_around(message, kept, lines=True) if kept else None
-        # The rest is masked with its separator, so a held value that begins at the colon is
-        # found: ": boom" held, "boom" in the error.
-        if (
-            answer is not None
-            and tool is not None
-            and kept[0] == (0, len(tool))
-            and REDACTED
-            in (
-                _for_assistant(message[len(tool) :], lines=True),
-                _for_assistant(message[len(tool) + 2 :], lines=True),
-            )
-        ):
-            answer = f"{tool}: {REDACTED if cause is None else cause}"
-        if answer is None:
-            answer = _for_assistant(message, lines=True)
-            if answer == REDACTED and tool is not None:
-                name = (
-                    _held_label(held, tool, _for_assistant)
-                    if held is not None
-                    else _label(tool, _for_assistant)
-                )
-                if name:
-                    answer = f"{name}: {REDACTED if cause is None else cause}"
+        answer = _masked_error(message, kept, held, tool, cause)
+        # An app's text in the error stands between marks already, and masking over them can
+        # take an end mark for part of a secret (R5, #651).
+        if marks_of(message) and not same_marks(message, answer):
+            parted = _error_from_parts(message, kept, answer)
+            if parted is None:
+                message = _without_app_text(message)
+                answer = _masked_error(message, kept, held, tool, cause)
+            else:
+                answer = parted
     masked: str = answer
     answer = marker_guard.attempt(
         "numbering an error",

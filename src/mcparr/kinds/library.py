@@ -15,7 +15,7 @@ app does not say is, for example, without a file is never counted as one without
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Final, Literal, Self
@@ -159,7 +159,18 @@ class Selection:
     next_offset: int | None
 
 
-def select(rows: list[Row], arguments: LibraryInput, *, resolution: int | None = None) -> Selection:
+# A filter of one app's own, by its argument's name: whether a row fits, or None where the app
+# does not say, which leaves the row out and counts it in ``unclear``.
+Also = tuple[str, Callable[[Row], bool | None]]
+
+
+def select(
+    rows: list[Row],
+    arguments: LibraryInput,
+    *,
+    resolution: int | None = None,
+    also: Sequence[Also] = (),
+) -> Selection:
     """Filter ``rows`` as ``arguments`` ask, sort them, and cut the page from ``offset``.
 
     An entry that does not say what a filter asks about (no size, no date, no flag) is kept out of
@@ -186,7 +197,15 @@ def select(rows: list[Row], arguments: LibraryInput, *, resolution: int | None =
         if resolution is not None and row.resolution is None and row.has_file is not False:
             unclear["resolution"] = unclear.get("resolution", 0) + 1
             clear = False
-        if not clear:
+        fits = True
+        for name, answer in also:
+            said = answer(row)
+            if said is None:
+                unclear[name] = unclear.get(name, 0) + 1
+                clear = False
+            elif not said:
+                fits = False
+        if not clear or not fits:
             continue
         if arguments.has_file is not None and row.has_file != arguments.has_file:
             continue

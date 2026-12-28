@@ -24,7 +24,6 @@ import contextlib
 import json
 import logging
 import math
-import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -44,7 +43,7 @@ from mcparr.health import Health, Severity
 from mcparr.logins import login_gate
 from mcparr.outbound.client import Response, ServiceError
 from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
-from mcparr.safety.fence import FENCE_CLOSE
+from mcparr.safety.fence import FENCE_CLOSE, MARKS, same_marks
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
@@ -150,7 +149,6 @@ FIRST_ANSWER: Final = "This is the answer kept from the first call with this cod
 FIRST_ANSWERED: Final = "This is the answer kept from the first answer to this question."
 # In place of a kept answer's details, where masking them again broke a fence.
 LEFT_OUT: Final = "The details are left out here: they could not be shown safely."
-_FENCE_MARKS: Final = re.compile(rf"<<untrusted:[^<>]*>>|{re.escape(FENCE_CLOSE)}")
 
 
 def own_line(text: str) -> tuple[str, str, str]:
@@ -1085,11 +1083,11 @@ class Confirms:
             # Masking fenced text again can take a fence's end for part of a secret, which
             # would leave MCParr's own words inside the fence (R5). Then only the first line,
             # MCParr's own, is shown.
-            broken = not _same_fences(kept, masked)
+            broken = not same_marks(kept, masked)
             if broken:
                 line = kept.partition("\n")[0]
                 sentence = self._service.mask(line, lines=True)
-                if not _same_fences(line, sentence):
+                if not same_marks(line, sentence):
                     sentence = ""
                 sentence = f"{sentence}\n{LEFT_OUT}".lstrip("\n")
                 # MCParr's own sentence too, and it holds for the kept answer whatever it was.
@@ -1126,7 +1124,7 @@ class Confirms:
             if not isinstance(value, str):
                 return value
             masked = self._service.mask(value, lines=True)
-            if masked not in text or not _same_fences(value, masked):
+            if masked not in text or not same_marks(value, masked):
                 raise LookupError
             return masked
 
@@ -1254,22 +1252,6 @@ def _proved(reply: Reply) -> Reply:
     return Reply(reply.outcome, reply.reason, f"{reply.text.rstrip('.')}. {NOTHING}")
 
 
-def _fences(text: str) -> list[str] | None:
-    """The fence marks of ``text`` in order, or None where an opening has no end of its own."""
-    marks = _FENCE_MARKS.findall(text)
-    paired = len(marks) % 2 == 0 and all(
-        opening != FENCE_CLOSE and closing == FENCE_CLOSE
-        for opening, closing in zip(marks[::2], marks[1::2], strict=True)
-    )
-    return marks if paired else None
-
-
-def _same_fences(before: str, after: str) -> bool:
-    """Whether ``after`` has the fences of ``before``, each whole."""
-    marks = _fences(before)
-    return marks is not None and _fences(after) == marks
-
-
 def _says_pending(text: str) -> bool:
     """Whether :data:`PENDING` is a whole line of ``text`` outside every fence: MCParr's own, not
     a name from the app that reads like it."""
@@ -1277,7 +1259,7 @@ def _says_pending(text: str) -> bool:
     for line in text.split("\n"):
         if not fenced and line == PENDING:
             return True
-        for mark in _FENCE_MARKS.findall(line):
+        for mark in MARKS.findall(line):
             fenced = mark != FENCE_CLOSE
     return False
 
