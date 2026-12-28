@@ -127,6 +127,8 @@ def tdarr(world: World, request: httpx.Request) -> httpx.Response:
 
     def cruddb() -> httpx.Response:
         data = json.loads(request.content)["data"]
+        if data["collection"] == "SettingsGlobalJSONDB":
+            return ok({"_id": "globalsettings", "pauseAllNodes": False})
         if data["collection"] == "LibrarySettingsJSONDB":
             return ok(
                 [

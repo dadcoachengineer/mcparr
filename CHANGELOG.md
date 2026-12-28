@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- **Tdarr:** `tdarr_nodes` and `tdarr_queue` say when Tdarr's **Pause all nodes** is on, so a paused
+  Tdarr no longer looks like a stuck one. `tdarr_queue` also says when every node with workers is
+  paused by its own switch. When MCParr can't tell, it says unknown. To read the setting, both tools
+  now send one more request. MCParr takes only the pause from it (#643).
+
 ## 0.7.0
 
 MCParr can now make one change: turn monitoring of a Sonarr series on or off. It is off by default.

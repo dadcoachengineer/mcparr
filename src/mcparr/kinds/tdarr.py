@@ -27,6 +27,11 @@ can call every endpoint, so only the request list keeps MCParr to reads (R1, R2)
   ``data.docID`` free: one file's record, by its path (``tdarr_file``, and the check that a
   suspect's file is still there). No other collection or mode can be sent: ``cruddb`` also
   inserts, updates and removes, and other collections hold users, API keys and settings.
+- ``POST /api/v2/cruddb`` with ``data.collection`` pinned to ``SettingsGlobalJSONDB``,
+  ``data.mode`` to ``getById`` and ``data.docID`` to ``globalsettings``: the server's settings,
+  of which only ``pauseAllNodes`` (Pause all nodes) is read (#643). Tdarr's developer gives the
+  request and the field in https://github.com/HaveAGitGat/Tdarr/issues/1247. It is not copied to
+  the nodes: their ``nodePaused`` stays false while all are paused.
 - ``POST /api/v2/search-db`` with ``data.string`` free and ``data.greaterThanGB`` and
   ``data.lessThanGB`` pinned (0 and 10000, the bounds Tdarr's own clients send): a search of the
   file database by the text of a path, in the ``3.12.00`` document ("For searching the file
@@ -198,6 +203,18 @@ REQUESTS: Final = RequestList(
             body=BodyKind.JSON,
             fixed_body={"data.collection": "FileJSONDB", "data.mode": "getById"},
             free_body=frozenset({"data.docID"}),
+        ),
+        # One record, pinned whole; only its pauseAllNodes is read (#643).
+        RequestRule(
+            "pause_all",
+            "POST",
+            "/api/v2/cruddb",
+            body=BodyKind.JSON,
+            fixed_body={
+                "data.collection": "SettingsGlobalJSONDB",
+                "data.mode": "getById",
+                "data.docID": "globalsettings",
+            },
         ),
         RequestRule(
             "search",
@@ -851,7 +868,10 @@ class Node(ToolItem):
     engine: str | None = Field(
         description="The node's engine as Tdarr 3.11 reports it, such as rust; null when absent"
     )
-    paused: bool | None
+    paused: bool | None = Field(
+        description="The node's own pause switch. False does not mean the node takes work: see "
+        "all_nodes_paused"
+    )
     workers: list[WorkerCount]
     jobs: list[Job]
     jobs_truncated: bool
@@ -869,10 +889,27 @@ class Node(ToolItem):
     )
 
 
+ALL_PAUSED: Final = "All nodes are paused: Tdarr's Pause all nodes is on"
+ALL_PAUSED_UNKNOWN: Final = "Whether Tdarr's Pause all nodes is on: unknown"
+WORKER_NODES_PAUSED: Final = "Every node with workers is paused by its own switch"
+WORKER_NODES_UNKNOWN: Final = "Whether every node with workers is paused by its own switch: unknown"
+_ALL_PAUSED_FIELD: Final = (
+    "Tdarr's Pause all nodes setting, which each node's paused does not show: true when it is on; "
+    "null when unknown, which does not mean off"
+)
+
+
+def _all_paused_notes(all_paused: bool | None) -> list[str]:
+    if all_paused is None:
+        return [ALL_PAUSED_UNKNOWN]
+    return [ALL_PAUSED] if all_paused else []
+
+
 class Nodes(ToolOutput):
     """Tdarr lists only connected nodes, so every node here is online."""
 
     instance: str
+    all_nodes_paused: bool | None = Field(description=_ALL_PAUSED_FIELD)
     nodes: list[Node]
     total: int
     truncated: bool
@@ -883,7 +920,11 @@ class Nodes(ToolOutput):
             busy = ", ".join(
                 f"{w.type} {w.active}/{'?' if w.limit is None else w.limit}" for w in node.workers
             )
-            state = " (paused)" if node.paused else ""
+            if self.all_nodes_paused:
+                own = " and by its own switch" if node.paused else ""
+                state = f" (paused by Pause all nodes{own})"
+            else:
+                state = " (paused)" if node.paused else ""
             about = (f", engine {node.engine}" if node.engine else "") + (
                 f", version {node.version}" if node.version else ", version unknown"
             )
@@ -898,14 +939,16 @@ class Nodes(ToolOutput):
         return "\n".join(lines)
 
     def own_notes(self) -> list[str]:
+        notes = _all_paused_notes(self.all_nodes_paused)
         timed = [node.schedule for node in self.nodes if node.schedule is not None]
         if not timed:
-            return []
+            return notes
         zone = timed[0].time_zone
         return [
+            *notes,
             f"Schedule times are Tdarr's server clock ({zone})"
             if zone
-            else f"Schedule times are Tdarr's server clock: {NODE_ZONE_UNKNOWN}"
+            else f"Schedule times are Tdarr's server clock: {NODE_ZONE_UNKNOWN}",
         ]
 
 
@@ -978,16 +1021,37 @@ async def _read_nodes(client: ServiceClient) -> list[dict[str, Any]]:
     return read_members(await get_json(client, "nodes"), KIND, client.instance, *_NODE_KEYS)
 
 
+def _pause_all(value: object) -> bool | None:
+    """``pauseAllNodes``: false is not paused; true, ``"manual"`` and ``"cache"`` are paused;
+    anything else, a missing value too, is unknown. As read from a Tdarr 3.11.00 install, except
+    ``"cache"``, which is from its page's code."""
+    if value is False:
+        return False
+    return True if value is True or value in ("manual", "cache") else None
+
+
+async def _read_pause_all(client: ServiceClient) -> bool | None:
+    """Whether Pause all nodes is on; None when it cannot be read. The record holds other
+    settings: nothing else of it leaves this function."""
+    try:
+        answer = await get_json(client, "pause_all")
+    except (ServiceError, UnexpectedAnswer):
+        return None
+    return _pause_all(_obj(answer).get("pauseAllNodes"))
+
+
 async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
     instance = choose_instance(context, KIND, arguments.instance)
     client = context.client(instance)
     try:
         found = await _read_nodes(client)
+        all_paused = await _read_pause_all(client)
     finally:
         await client.aclose()
     clock = _clock(context, instance)
     return Nodes(
         instance=instance,
+        all_nodes_paused=all_paused,
         nodes=[_node(node, clock) for node in found[:MAX_NODES]],
         total=len(found),
         truncated=len(found) > MAX_NODES,
@@ -1109,6 +1173,7 @@ class Read:
         self.chosen = 0
         self.stats: list[tuple[Library, dict[str, Any]]] = []
         self.nodes: list[dict[str, Any]] = []
+        self.all_paused: bool | None = None
 
 
 async def _read(context: ToolContext, arguments: LibraryInput, *, with_nodes: bool) -> Read:
@@ -1121,6 +1186,7 @@ async def _read(context: ToolContext, arguments: LibraryInput, *, with_nodes: bo
             found.stats.append((library, await _pies(client, library)))
         if with_nodes:
             found.nodes = await _read_nodes(client)
+            found.all_paused = await _read_pause_all(client)
     finally:
         await client.aclose()
     return found
@@ -1167,6 +1233,12 @@ class Queue(ToolOutput):
         description="Files being worked on now, on all connected nodes: Tdarr does not say "
         "which library a worker's file is in"
     )
+    all_nodes_paused: bool | None = Field(description=_ALL_PAUSED_FIELD)
+    worker_nodes_paused: bool | None = Field(
+        description="True when every connected node with a worker limit above zero is paused by "
+        "its own switch; false when one of them is not, or no node has such a limit; null when "
+        "Tdarr does not say"
+    )
     total: int
     truncated: bool
 
@@ -1189,14 +1261,20 @@ class Queue(ToolOutput):
         return "\n".join(lines)
 
     def own_notes(self) -> list[str]:
+        notes = _all_paused_notes(self.all_nodes_paused)
+        if self.worker_nodes_paused:
+            notes.append(WORKER_NODES_PAUSED)
+        elif self.worker_nodes_paused is None and not self.all_nodes_paused:
+            notes.append(WORKER_NODES_UNKNOWN)
         timed = [q.schedule for q in self.libraries if q.schedule and q.schedule.off_slots > 0]
         if not timed:
-            return []
+            return notes
         zone = timed[0].time_zone
         return [
+            *notes,
             f"Schedule times are Tdarr's server clock ({zone})"
             if zone
-            else f"Schedule times are Tdarr's server clock: {ZONE_UNKNOWN}"
+            else f"Schedule times are Tdarr's server clock: {ZONE_UNKNOWN}",
         ]
 
 
@@ -1235,6 +1313,27 @@ def _processing(found: list[dict[str, Any]]) -> Processing:
     )
 
 
+def _worker_nodes_paused(found: list[dict[str, Any]]) -> bool | None:
+    """Whether every node that has workers (a worker limit above zero) is paused by its own
+    switch. None when a node that may have workers does not say, unless another one with workers
+    is not paused."""
+    paused_with_workers = False
+    unknown = False
+    for node in found:
+        limits = [_count(_obj(node.get("workerLimits")).get(kind)) for kind in WORKER_TYPES]
+        paused = flag(node.get("nodePaused"))
+        if any(limits):
+            if paused is False:
+                return False
+            if paused:
+                paused_with_workers = True
+            else:
+                unknown = True
+        elif all(limit is None for limit in limits) and not paused:
+            unknown = True
+    return None if unknown else paused_with_workers
+
+
 async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
     found = await _read(context, arguments, with_nodes=True)
     clock = _clock(context, found.instance)
@@ -1257,6 +1356,8 @@ async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
             for library, pies in found.stats
         ],
         processing=_processing(found.nodes),
+        all_nodes_paused=found.all_paused,
+        worker_nodes_paused=_worker_nodes_paused(found.nodes),
         total=found.chosen,
         truncated=found.chosen > len(found.stats),
     )
@@ -3381,12 +3482,13 @@ TOOLS: Final = (
         "paused, its workers by type (limit and active), and the jobs "
         "running now, with the file's name, progress and time left; and whether its schedule "
         "(worker limits by hour) is on, with the schedule's limits now and when they next "
-        "change, by Tdarr's server clock and in UTC, when the instance's time_zone is set.",
+        "change, by Tdarr's server clock and in UTC, when the instance's time_zone is set; and "
+        "whether Pause all nodes is on.",
         service=KIND,
         input_model=InstanceInput,
         output_model=Nodes,
         run=nodes,
-        requests=("nodes",),
+        requests=("nodes", "pause_all"),
     ),
     ToolSpec(
         name="tdarr_queue",
@@ -3395,12 +3497,13 @@ TOOLS: Final = (
         "transcode and for health check, whether Process Library is on, and its schedule's off "
         "hours (when it is on now and when that next changes, by Tdarr's server clock and in "
         "UTC, when the instance's time_zone is set); and how many files the connected nodes are "
-        "working on now.",
+        "working on now, whether Pause all nodes is on, and whether every node with workers is "
+        "paused by its own switch.",
         service=KIND,
         input_model=LibraryInput,
         output_model=Queue,
         run=queue,
-        requests=("libraries", "pies", "nodes"),
+        requests=("libraries", "pies", "nodes", "pause_all"),
     ),
     ToolSpec(
         name="tdarr_stats",
