@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import sqlite3
@@ -115,10 +116,79 @@ def record_a_change(data: Path) -> None:
         rig.lease.release()
 
 
+def _or_null(kind: str, description: str, title: str, **more: object) -> str:
+    """An optional argument's schema, as the tool list writes it."""
+    return json.dumps(
+        {
+            "anyOf": [{**more, "type": kind}, {"type": "null"}],
+            "default": None,
+            "description": description,
+            "title": title,
+        },
+        separators=(",", ":"),
+    )
+
+
+_STATUS = _or_null(
+    "string",
+    "Only series of this status",
+    "Status",
+    enum=["continuing", "ended", "upcoming", "deleted"],
+)
+_MONITORED = _or_null(
+    "boolean", "true: only series Sonarr monitors; false: only those it does not", "Monitored"
+)
+_COMPLETE = _or_null(
+    "boolean",
+    "true: only complete series, as the tool's description says; false: only those that are not",
+    "Complete",
+)
+_FILTERS = f'"status":{_STATUS},"monitored":{_MONITORED},"complete":{_COMPLETE}'
+_SIZE = '"size_on_disk_bytes":{"anyOf":[{"type":"number"},{"type":"null"}],"title":"Size On Disk '
+_ADDED = (
+    'Bytes"},"added":{"anyOf":[{"type":"string"},{"type":"null"}],'
+    '"description":"When Sonarr got the series (UTC)"'
+)
+_NOT_COUNTED = (
+    '"episodes_not_counted":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":'
+    '"Episodes not in `episodes`: no file, and not monitored, not aired yet or with no air '
+    'date","title":"Episodes Not Counted"},'
+)
+
+SERIES_CHANGES = (
+    (
+        "series with no episode files (`has_file`=false). Each row: Sonarr's id, title, year, "
+        "status, seasons, episodes and those with files, size on disk, when Sonarr got it.",
+        "series with no episode files (`has_file`=false). `status`, `monitored` and `complete` "
+        "filter too. Complete: Sonarr counts at least one episode, and each one it counts has a "
+        "file. It counts an episode that has a file, or is monitored and has aired, specials too. "
+        "Each row: Sonarr's id, title, year, status, monitored, seasons, episodes counted, those "
+        "with files and those not counted, size on disk, when Sonarr got it.",
+    ),
+    # The arguments end in one of two ways, by the protocol's order of a schema's keys.
+    *(
+        (f'"title":"Order"}}}},{end}', f'"title":"Order"}},{_FILTERS}}},{end}')
+        for end in (
+            '"type":"object","additionalProperties":false,"title":"SeriesInput"}',
+            '"title":"SeriesInput"}',
+        )
+    ),
+    (_SIZE + _ADDED, _NOT_COUNTED + _SIZE + _ADDED),
+    (
+        '"episodes_with_files","size_on_disk_bytes","added","tvdb_id"],"title":"SeriesRow"',
+        '"episodes_with_files","episodes_not_counted","size_on_disk_bytes","added","tvdb_id"],'
+        '"title":"SeriesRow"',
+    ),
+)
+
+
 def as_now(text: str) -> str:
     """``text``, a list of tools as an older release sent it, with what has been changed on
-    purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself.
-    Nothing else of the list may differ."""
+    purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself,
+    and ``sonarr_series`` got three filters and a field (#646). Nothing else of the list may
+    differ."""
+    for old, new in SERIES_CHANGES:
+        text = text.replace(old, new)
     text = text.replace(
         '"title":"Sonarr series"},"description":"One series by',
         '"title":"Sonarr series details"},"description":"One series by',

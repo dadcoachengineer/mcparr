@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from mcparr import reasons
 from mcparr.kinds import KINDS
-from mcparr.kinds.sonarr import REQUESTS, SONARR
+from mcparr.kinds.sonarr import REQUESTS, SONARR, Items
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.tools.registry import BadArguments, ToolError, UnexpectedAnswer
 
@@ -1165,3 +1165,46 @@ async def test_both_series_lines_give_the_status_and_say_only_a_known_not_monito
     assert listed.text().splitlines()[1] == (
         f"7: {title} (2021){said}, 28/30 episodes, 0.1 GiB, added 2024-01-02"
     )
+
+
+@pytest.mark.parametrize(
+    ("answers", "arguments"),
+    [
+        # The read of one series sends zeros; the list sends no statistics at all.
+        (
+            {
+                "/api/v3/series/7": SERIES
+                | {"statistics": {"episodeCount": 0, "episodeFileCount": 0}}
+            },
+            {"id": 7},
+        ),
+        (
+            {"/api/v3/series": [{k: v for k, v in SERIES.items() if k != "statistics"}]},
+            {"title": "example"},
+        ),
+    ],
+)
+async def test_item_says_0_episodes_for_a_series_that_has_none(
+    answers: dict[str, Any], arguments: dict[str, Any]
+) -> None:
+    output, _ = await call(SONARR, "sonarr_item", answers, arguments)
+    assert isinstance(output, Items)
+    assert (output.items[0].episodes, output.items[0].episodes_with_files) == (0, 0)
+    assert "0/0 episodes" in output.text()
+
+
+async def test_item_gives_no_count_where_sonarr_gives_none_for_one_series() -> None:
+    series = {k: v for k, v in SERIES.items() if k != "statistics"}
+    output, _ = await call(SONARR, "sonarr_item", {"/api/v3/series/7": series}, {"id": 7})
+    assert isinstance(output, Items)
+    assert output.items[0].episodes is None
+    assert "episodes" not in output.text()
+
+
+async def test_item_by_title_keeps_the_counts_sonarr_sends() -> None:
+    output, _ = await call(
+        SONARR, "sonarr_item", {"/api/v3/series": [SERIES]}, {"title": "example"}
+    )
+    assert isinstance(output, Items)
+    assert (output.items[0].episodes, output.items[0].episodes_with_files) == (30, 28)
+    assert "28/30 episodes" in output.text()
