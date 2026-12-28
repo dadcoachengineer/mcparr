@@ -136,6 +136,14 @@ async def test_no_unknown_line_for_the_workers_while_all_are_paused() -> None:
     assert td.WORKER_NODES_UNKNOWN not in paused.text()
 
 
+async def test_both_unknown_lines_are_said_when_neither_can_be_told() -> None:
+    nodes = {"n": limited(None, {"transcodecpu": 1})}
+    output, _ = await run("tdarr_queue", b"", overrides={NODES: nodes})
+    assert (output.all_nodes_paused, output.worker_nodes_paused) == (None, None)
+    assert td.ALL_PAUSED_UNKNOWN in output.text()
+    assert td.WORKER_NODES_UNKNOWN in output.text()
+
+
 @pytest.mark.parametrize("name", TOOLS)
 async def test_not_paused(name: str) -> None:
     output, _ = await run(name, record(False))

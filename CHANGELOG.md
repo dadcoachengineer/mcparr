@@ -3,7 +3,19 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.7.1
+
+Clearer answers, mostly from the first production test of 0.7.0. The apps and tools are the same,
+and nothing changes in when MCParr asks you, or in what it sends to change something.
+
+**Upgrading from 0.7.0:**
+
+- Pull the image again and recreate the container: the tag `0.7` now means 0.7.1. Then reconnect
+  every client. One that keeps 0.7.0's description of the tools can say "Structured content does not
+  match the tool's output schema" until it reconnects.
+- Upgrade each computer that runs `mcparr --stdio` by itself.
+- There is no new setting, and `config.yaml` and the database stay as they are. You can go back to
+  0.7.0 by changing the tag.
 
 **Changed:**
 
@@ -26,7 +38,8 @@ heading to the next, as the notes of that version's GitHub Release.
   paused by its own switch. When MCParr can't tell, it says unknown. To read the setting, both tools
   now send one more request. MCParr takes only the pause from it (#643).
 - The kept answer to a repeated change could lose the mark that ends a title from Sonarr, for a
-  title such as "Secret: Example". MCParr now leaves the details out where that would happen.
+  title such as "Secret: Example" on a series with no year. MCParr now leaves the details out where
+  that would happen.
 
 ## 0.7.0
 
