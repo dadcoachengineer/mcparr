@@ -24,6 +24,7 @@ from mcparr.db import DatabaseError
 from mcparr.health import Severity
 from mcparr.outbound.client import ServiceError
 from mcparr.reasons import APP_ERROR, REFUSED, STOPPED
+from mcparr.safety.fence import same_marks
 from mcparr.safety.redact import holding
 from mcparr.tokens import revoke_token, set_token_tier
 from mcparr.writes import confirm as confirm_module
@@ -1088,7 +1089,7 @@ async def test_a_value_held_since_the_first_call_is_in_no_part_of_a_repeat(
     ],
 )
 def test_fences_that_differ_or_have_no_end_are_not_the_same(before: str, after: str) -> None:
-    assert not confirm_module._same_fences(before, after)
+    assert not same_marks(before, after)
 
 
 async def test_a_value_whose_fence_breaks_is_left_out_of_a_repeat(
@@ -2754,3 +2755,28 @@ async def test_an_instance_gone_during_a_confirmation_is_sent_nothing(
     )
     assert rig.sonarr.writes == []
     assert ends(rig) == [("failed", "not sent: MCParr's settings changed")]
+
+
+@pytest.mark.parametrize("title", [*TITLES, "Secret: Example"])
+async def test_no_answer_of_a_failed_change_has_a_broken_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with(title))
+    answering(rig, "refused")
+    first, again = await both_answers(rig)
+    for result in (first, again):
+        assert result["isError"] is True
+        whole(said(result))
+        assert OTHER_KEY not in said(result)
+    marks = FENCE_MARK.findall(said(first))
+    assert marks or said(first).endswith(LEFT_OUT), said(first)
+
+
+async def test_a_failed_change_numbers_an_address_beside_a_kept_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with("192.0.2.44 token=abc"))
+    answering(rig, "refused")
+    first, _ = await both_answers(rig)
+    whole(said(first))
+    assert "[REDACTED-IP-1] token=[REDACTED]<</>>" in said(first)
