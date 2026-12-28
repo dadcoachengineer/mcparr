@@ -38,7 +38,8 @@ and nothing changes in when MCParr asks you, or in what it sends to change somet
   paused by its own switch. When MCParr can't tell, it says unknown. To read the setting, both tools
   now send one more request. MCParr takes only the pause from it (#643).
 - The kept answer to a repeated change could lose the mark that ends a title from Sonarr, for a
-  title such as "Secret: Example". MCParr now leaves the details out where that would happen.
+  title such as "Secret: Example" on a series with no year. MCParr now leaves the details out where
+  that would happen.
 
 ## 0.7.0
 
