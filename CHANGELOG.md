@@ -5,6 +5,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**Added:**
+
+- `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
+  counts at least one episode and each one it counts has a file. Each row also says how many
+  episodes it did not count (#646).
+- `sonarr_item` says 0 episodes for a series that has none, instead of leaving the count out.
+
 **Changed:**
 
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened

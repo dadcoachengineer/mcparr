@@ -358,3 +358,171 @@ async def test_an_entry_with_no_statistics_is_counted_and_said(
     assert filtered.total == 0
     assert filtered.unclear == {"has_file": 1}
     assert "neither matching nor not matching (has_file: 1)" in " ".join(filtered.own_notes())
+
+
+# --- Sonarr's own filters: status, monitored, complete (#646) ------------------------------------
+
+
+def serial(
+    n: int,
+    *,
+    files: object = 10,
+    counted: int | None = 10,
+    every: int | None = 10,
+    **more: Any,
+) -> dict[str, Any]:
+    """A series with the three episode numbers Sonarr's list sends; None leaves one out."""
+    row = show(n, size_gib=n)
+    numbers = {"episodeFileCount": files, "episodeCount": counted, "totalEpisodeCount": every}
+    row["statistics"] = {"sizeOnDisk": n * GIB} | {
+        k: v for k, v in numbers.items() if v is not None
+    }
+    row.update(more)
+    return row
+
+
+def bare_serial(n: int, *without: str) -> dict[str, Any]:
+    row = serial(n)
+    for name in without:
+        del row[name]
+    return row
+
+
+async def series(rows: list[dict[str, Any]], **arguments: Any) -> Any:
+    return await listed(SONARR, "sonarr_series", "/api/v3/series", rows, **arguments)
+
+
+@pytest.mark.parametrize("status", ["continuing", "ended", "upcoming", "deleted"])
+async def test_status_keeps_the_series_of_that_status(status: str) -> None:
+    every = ["continuing", "ended", "upcoming", "deleted"]
+    rows = [serial(n, status=said) for n, said in enumerate(every, start=1)]
+    assert ids(await series(rows, status=status)) == [every.index(status) + 1]
+
+
+async def test_monitored_keeps_one_side_or_the_other() -> None:
+    rows = [serial(1, monitored=True), serial(2, monitored=False)]
+    assert ids(await series(rows, monitored=True)) == [1]
+    assert ids(await series(rows, monitored=False)) == [2]
+
+
+@pytest.mark.parametrize(
+    ("numbers", "complete"),
+    [
+        ((10, 10, 10), True),
+        ((1, 1, 100), True),  # the rest is not counted, and the row says so
+        ((9, 10, 10), False),  # a counted episode (a monitored, aired special too) has no file
+        ((0, 0, 0), False),
+        ((0, 0, 5), False),  # nothing counted: all of them unmonitored or still to air
+    ],
+)
+async def test_complete_is_every_counted_episode_with_a_file_and_at_least_one(
+    numbers: tuple[int, int, int], complete: bool
+) -> None:
+    files, counted, every = numbers
+    rows = [serial(1, files=files, counted=counted, every=every)]
+    matched = await series(rows, complete=complete)
+    assert ids(matched) == [1]
+    assert matched.items[0].episodes_not_counted == every - counted
+    assert matched.unclear is None
+    other = await series(rows, complete=not complete)
+    assert (ids(other), other.unclear) == ([], None)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        serial(1, files=None),
+        serial(1, counted=None),
+        serial(1, every=None),
+        bare_serial(1, "statistics"),
+        serial(1, files=11),  # more files than counted episodes
+        serial(1, every=9),  # more counted episodes than episodes
+        serial(1, files=-1),
+        serial(1, files="10"),
+    ],
+)
+async def test_numbers_that_do_not_say_are_neither_complete_nor_incomplete(
+    row: dict[str, Any],
+) -> None:
+    for wanted in (True, False):
+        output = await series([row, serial(2)], complete=wanted)
+        assert ids(output) == ([2] if wanted else [])
+        assert output.unclear == {"complete": 1}
+        assert "neither matching nor not matching (complete: 1)" in output.text()
+
+
+@pytest.mark.parametrize(
+    ("name", "argument", "value"),
+    [
+        ("status", "status", None),
+        ("status", "status", ""),
+        ("status", "status", 1),
+        ("monitored", "monitored", None),
+        ("monitored", "monitored", "false"),
+    ],
+)
+async def test_a_status_or_flag_sonarr_does_not_give_is_counted_not_matched(
+    name: str, argument: str, value: object
+) -> None:
+    row = serial(1)
+    if value is None:
+        del row[argument]
+    else:
+        row[argument] = value
+    wanted: object = "ended" if argument == "status" else False
+    output = await series([row, serial(2, status="ended", monitored=False)], **{argument: wanted})
+    assert ids(output) == [2]
+    assert output.unclear == {name: 1}
+
+
+async def test_a_status_this_version_does_not_know_is_not_a_match_and_not_unknown() -> None:
+    output = await series([serial(1, status="paused")], status="ended")
+    assert (output.total, output.unclear) == (0, None)
+
+
+async def test_the_filters_combine_and_the_totals_are_those_of_all_of_them() -> None:
+    ended: dict[str, Any] = {"status": "ended"}
+    rows = [
+        serial(1, **ended),
+        serial(2, **ended),
+        serial(3, **ended, monitored=False),
+        serial(4, **ended, files=5),
+        serial(5),  # continuing
+        serial(6, **ended),
+    ]
+    asked: dict[str, Any] = {"status": "ended", "monitored": True, "complete": True}
+    first = await series(rows, **asked, sort="size", limit=2)
+    assert ids(first) == [6, 2]
+    assert (first.total, first.library_total, first.next_offset) == (3, 6, 2)
+    assert first.matching_size_bytes == (1 + 2 + 6) * GIB
+    rest = await series(rows, **asked, sort="size", limit=2, offset=first.next_offset)
+    assert (ids(rest), rest.total, rest.next_offset) == ([1], 3, None)
+    assert ids(await series(rows, **asked, min_size_gb=2, sort="size")) == [6, 2]
+    assert ids(await series(rows, **asked, has_file=False)) == []
+
+
+async def test_each_row_says_how_many_episodes_were_not_counted_and_why() -> None:
+    output = await series([serial(1, files=1, counted=1, every=100)])
+    assert output.items[0].episodes_not_counted == 99
+    said = output.text()
+    assert "1/1 episodes (99 more not counted)" in said
+    assert "not monitored, have not aired yet or have no air date" in said
+    none = (await series([serial(1)])).text()
+    assert "not counted" not in none
+
+
+async def test_a_series_with_no_numbers_says_so_and_not_a_count() -> None:
+    output = await series([bare_serial(1, "statistics")])
+    assert output.items[0].episodes_not_counted is None
+    assert "episode counts not stated" in output.text()
+    assert "None" not in output.text().splitlines()[1]
+
+
+async def test_a_status_outside_sonarrs_list_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        await series([], status="finished")
+
+
+async def test_the_new_filters_are_offered_to_narrow_a_long_answer() -> None:
+    model = tool(SONARR, "sonarr_series").input_model
+    assert {"status", "monitored", "complete"} <= set(model.narrows)
