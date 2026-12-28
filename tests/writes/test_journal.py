@@ -1928,3 +1928,19 @@ def test_a_plan_that_does_not_fit_its_column_says_what_was_left_out(
         kept = plan.count("Title ")
         assert items[0] in plan
         assert plan.endswith(f" [cut: {count - kept} more items]")
+
+
+@pytest.mark.parametrize(
+    "items", [(SECRET[:9], SECRET[9:]), ("a fake pass", "word 0000")], ids=["joined", "spaced"]
+)
+def test_a_held_value_split_over_two_items_is_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, items: tuple[str, str]
+) -> None:
+    """The journal looks for itself, whoever writes the row."""
+    rig = started(tmp_path)
+    held = (SECRET, "a fake pass word 0000")
+    monkeypatch.setattr(rig.journal, "_holds", lambda text: any(one in text for one in held))
+    attempt = rig.send(Entry(tool="fake_set", plan="monitored: yes to no", items=items))
+    row = rig.journal.rows(attempt)[0]
+    assert row["plan"] == "[withheld]"
+    assert row["detail"] == "held_value_removed"

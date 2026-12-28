@@ -156,6 +156,8 @@ async def test_a_title_that_reads_like_a_header_hides_no_other_item(
         ("Cookie: ", "session-fake-0000"),
         ("Authorization: Bearer", "fake0000fake0000"),
         ("password", "= fake-pass-0000"),
+        # No colon: only the masker itself says that a value would follow.
+        ("Send Bearer", "fake0000fake0000"),
     ],
 )
 async def test_a_value_named_in_one_item_and_given_in_the_next_is_not_stored(
