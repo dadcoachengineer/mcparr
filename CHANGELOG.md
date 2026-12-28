@@ -3,7 +3,19 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.7.1
+
+Clearer answers, mostly from the first production test of 0.7.0. The apps and tools are the same,
+and nothing changes in when MCParr asks you, or in what it sends to change something.
+
+**Upgrading from 0.7.0:**
+
+- Pull the image again and recreate the container: the tag `0.7` now means 0.7.1. Then reconnect
+  every client. One that keeps 0.7.0's description of the tools can say "Structured content does not
+  match the tool's output schema" until it reconnects.
+- Upgrade each computer that runs `mcparr --stdio` by itself.
+- There is no new setting, and `config.yaml` and the database stay as they are. You can go back to
+  0.7.0 by changing the tag.
 
 **Changed:**
 

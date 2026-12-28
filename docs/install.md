@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.7.0`), its minor version (`0.7`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.7.1`), its minor version (`0.7`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.7.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.7.1 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
@@ -210,9 +210,12 @@ is switched on, and every token only reads until you give it a level
 ([Changes](changes.md#switching-it-on)). Upgrade every MCParr process that shares a data folder
 together.
 
+0.7.1 uses the data folder of 0.7.0 as it is, and adds no setting. You can go between the two by
+changing the version, with nothing to do first.
+
 **Going back** takes one step first, if anything was ever saved on the Changes page, even if all of
 it is off now. `config.yaml` then has a `writes` section, and 0.6.3 and older refuse to start with
-it. **While 0.7.0 is still installed**, before you change the version, remove the section:
+it. **While 0.7.0 or 0.7.1 is still installed**, before you change the version, remove the section:
 
 ```sh
 docker exec mcparr mcparr config strip-writes
