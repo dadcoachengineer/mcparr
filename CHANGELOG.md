@@ -7,7 +7,7 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
-- The Journal's "Another server took over" is now "MCParr took over making changes". The opened
+- The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
 
 ## 0.7.1

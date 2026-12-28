@@ -40,15 +40,14 @@ const EVENT_NAMES: Record<string, string> = {
   clock: "Clock went back",
   head_repaired: "Record repaired",
   restore_ack: "Restored backup accepted",
-  lease: "MCParr took over making changes",
+  lease: "MCParr took over changes",
 };
 
 // What an event means, where its name and its facts do not say it.
 const EVENT_NOTES: Record<string, string> = {
   lease:
-    "This is normal if MCParr was restarted or upgraded since changes were last on. If it " +
-    "wasn't, a second MCParr may be using the same data folder. Only one of them makes changes " +
-    "at a time.",
+    "This is normal if MCParr was restarted or upgraded before this entry. If it wasn't, a " +
+    "second MCParr may be using the same data folder. Only one of them makes changes at a time.",
 };
 
 const OUTCOMES: Record<string, string> = {

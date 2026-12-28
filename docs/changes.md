@@ -93,9 +93,9 @@ the **Journal** page marks the change **needs a look**, open it and choose **I'v
 The **Journal** page lists each question and change and how it ended, for 90 days unless you set
 another time. Look at it now and then.
 
-**MCParr took over making changes** is normal if MCParr was restarted or upgraded since changes were
-last on. If it wasn't, a second MCParr may be using the same data folder. Only one of them makes
-changes at a time.
+**MCParr took over changes** is normal if MCParr was restarted or upgraded before that entry. If
+it wasn't, a second MCParr may be using the same data folder. Only one of them makes changes at a
+time.
 
 If the journal is damaged or can't be written, MCParr makes no changes but still reads your apps.
 **Home** or the **Journal** page says what is wrong. **Check the journal** tests it for damage.

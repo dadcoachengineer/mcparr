@@ -648,11 +648,15 @@ test("a takeover says that a restart is the usual reason", async ({ page }) => {
   });
   await logIn(page, "/journal");
   const entries = page.locator(".drawer");
-  await expect(entries.first().locator(".entry-what")).toHaveText(
-    "MCParr took over making changes",
-  );
+  const name = entries.first().locator(".entry-what");
+  await expect(name).toHaveText("MCParr took over changes");
+  // The list cuts off a name that is too long, and the text read above would not show it.
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await name.evaluate((cell) => cell.scrollWidth - cell.clientWidth)).toBe(0);
+  }
   await expect(page.getByLabel("Event").locator("option[value=lease]")).toHaveText(
-    "MCParr took over making changes",
+    "MCParr took over changes",
   );
   await entries.first().locator("summary").click();
   const opened = entries.first().locator(".drawer-body");
