@@ -661,6 +661,7 @@ async def test_the_prompt_limit_asks_nobody(
     assert "questions to a person per hour" in said(result)
     assert (who.asked, puts(rig)) == ([], 0)
     assert details(rig) == [("refused", "limit")]
+    assert [r["plan"] for r in rig.rows()] == ["monitored: yes to no"]
 
 
 async def test_a_no_cools_the_target_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

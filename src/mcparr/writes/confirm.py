@@ -24,6 +24,7 @@ import contextlib
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
@@ -43,6 +44,7 @@ from mcparr.health import Health, Severity
 from mcparr.logins import login_gate
 from mcparr.outbound.client import Response, ServiceError
 from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
+from mcparr.safety.fence import FENCE_CLOSE
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows
@@ -143,6 +145,9 @@ UNCERTAIN: Final = (
 INTERNAL: Final = f"internal error. {NOTHING}"
 FIRST_ANSWER: Final = "This is the answer kept from the first call with this code."
 FIRST_ANSWERED: Final = "This is the answer kept from the first answer to this question."
+# In place of a kept answer's details, where masking them again broke a fence.
+LEFT_OUT: Final = "What was changed is left out here: it could not be shown safely."
+_FENCE_MARKS: Final = re.compile(rf"<<untrusted:[^<>]*>>|{re.escape(FENCE_CLOSE)}")
 
 
 def own_line(text: str) -> tuple[str, str, str]:
@@ -1047,7 +1052,7 @@ class Confirms:
     def replay(self, replay: Replay, first: str = FIRST_ANSWER) -> Reply:
         """The first call's answer, masked by what is held and set now."""
         found = _decoded(replay.answer)
-        sentence, stored = "", None
+        sentence, stored, broken = "", None, False
         if found is None:
             # The store's own words, for a call that ended without an answer of its own.
             outcome, word = "error" if replay.sent else "refused", ""
@@ -1057,7 +1062,17 @@ class Confirms:
             outcome, reason, word, kept, stored = found
             masked = self._service.mask(kept, lines=True)
             sentence = masked.partition("\n")[0]
-            text = f"{first}\n{masked}"
+            # Masking fenced text again can take a fence's end for part of a secret, which
+            # would leave MCParr's own words inside the fence (R5). Then only the first line,
+            # MCParr's own, is shown.
+            broken = not _same_fences(kept, masked)
+            if broken:
+                line = kept.partition("\n")[0]
+                sentence = self._service.mask(line, lines=True)
+                if not _same_fences(line, sentence):
+                    sentence = ""
+                sentence = f"{sentence}\n{LEFT_OUT}".lstrip("\n")
+            text = f"{first}\n{sentence if broken else masked}"
         structured = None
         if outcome == "ok":
             structured = {
@@ -1065,9 +1080,9 @@ class Confirms:
                 "replayed": True,
                 # Accepted is not applied: only a change that was read back counts.
                 "already_applied": word == "applied",
-                "message": f"{first} {sentence}",
+                "message": f"{first} {' '.join(sentence.splitlines())}",
             }
-            shown = self._shown_again(stored, text)
+            shown = None if broken else self._shown_again(stored, text)
             if shown is not None:
                 title, changes = shown["target"]["title"], shown["changes"]
                 told = _message(sentence, title, changes, made=word == "applied")
@@ -1078,7 +1093,7 @@ class Confirms:
         """The target and changes kept from the first call, each value masked by what is held and
         set now. ``text`` is the text part of the same answer, masked as a whole: None where a
         value is not in it as masked alone, so that the structured part never shows what the text
-        part hides."""
+        part hides, and where masking a value again broke a fence."""
 
         def again(value: Any) -> Any:
             if isinstance(value, dict):
@@ -1088,7 +1103,7 @@ class Confirms:
             if not isinstance(value, str):
                 return value
             masked = self._service.mask(value, lines=True)
-            if masked not in text:
+            if masked not in text or not _same_fences(value, masked):
                 raise LookupError
             return masked
 
@@ -1216,6 +1231,22 @@ def _proved(reply: Reply) -> Reply:
     return Reply(reply.outcome, reply.reason, f"{reply.text.rstrip('.')}. {NOTHING}")
 
 
+def _fences(text: str) -> list[str] | None:
+    """The fence marks of ``text`` in order, or None where an opening has no end of its own."""
+    marks = _FENCE_MARKS.findall(text)
+    paired = len(marks) % 2 == 0 and all(
+        opening != FENCE_CLOSE and closing == FENCE_CLOSE
+        for opening, closing in zip(marks[::2], marks[1::2], strict=True)
+    )
+    return marks if paired else None
+
+
+def _same_fences(before: str, after: str) -> bool:
+    """Whether ``after`` has the fences of ``before``, each whole."""
+    marks = _fences(before)
+    return marks is not None and _fences(after) == marks
+
+
 def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: bool) -> str:
     """A success for a program that shows the structured answer only. ``sentence`` is the first
     line of the text part. Unless the change was read back (``made``), it says what was asked for,
@@ -1245,22 +1276,23 @@ def _encoded(reply: Reply, word: str) -> str:
     shown = None
     if reply.structured is not None:
         shown = plain_markers({key: reply.structured[key] for key in ("target", "changes")})
-    while True:
-        answer: dict[str, Any] = {
-            "outcome": reply.outcome,
-            "reason": reply.reason,
-            "word": word,
-            "text": text,
-        }
-        if shown is not None:
-            answer["shown"] = shown
-        written = canonical(answer)
-        if len(written) <= MAX_ANSWER_BYTES:
-            return written.decode("utf-8")
-        if shown is not None:  # the text matters more
-            shown = None
-            continue
-        text = f"{text[: len(text) * MAX_ANSWER_BYTES // len(written) - 100]}\n(cut)"
+
+    def written(body: str, more: Any) -> bytes:
+        answer = {"outcome": reply.outcome, "reason": reply.reason, "word": word, "text": body}
+        if more is not None:
+            answer["shown"] = more
+        return canonical(answer)
+
+    for more in (shown, None):  # the text matters more than what a repeat adds
+        found = written(text, more)
+        if len(found) <= MAX_ANSWER_BYTES:
+            return found.decode("utf-8")
+    # ``keep`` only gets smaller, so this ends whatever is passed in.
+    keep = len(text)
+    while keep > 0 and len(found) > MAX_ANSWER_BYTES:
+        keep = max(0, min(keep - 1, keep * MAX_ANSWER_BYTES // len(found) - 100))
+        found = written(f"{text[:keep]}\n(cut)", None)
+    return found.decode("utf-8")
 
 
 def _decoded(answer: str) -> tuple[str, str | None, str, str, Any] | None:

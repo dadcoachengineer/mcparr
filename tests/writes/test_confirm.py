@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -30,6 +31,7 @@ from mcparr.writes import preview as preview_module
 from mcparr.writes.actions import sonarr
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Tier
+from mcparr.writes.confirm import LEFT_OUT
 from mcparr.writes.journal import (
     HEALTH_UNKNOWN,
     HELD_REMOVED,
@@ -945,6 +947,212 @@ def test_a_kept_answer_that_is_too_long_keeps_its_text_first() -> None:
     assert len(written.encode()) <= MAX_ANSWER_BYTES
     assert json.loads(written)["text"] == "The change was made."
     assert "shown" not in json.loads(written)
+
+
+FENCE_MARK = re.compile(r"<<untrusted:[^<>]*>>|<</>>")
+# Titles whose fenced form the masker reads differently the second time: it takes the closing
+# mark for part of the value.
+SWALLOWING = ["Secret: Invasion", "Password: Swordfish", "token=abc", "Cookie: A Love Story"]
+PLAIN = [
+    "The Made-Up Lighthouse (2019)",
+    "Tokyo Secrets",
+    "Password",
+    "Law & Order <UK>",
+    "Cookie Monsters: The Return",
+    "Am\u00e9lie \u2014 2001 [Director's Cut]",
+]
+TITLES = [
+    *PLAIN,
+    *SWALLOWING,
+    "Secret: Invasion (2023)",
+    "Authorization: Bearer fake-bearer-0000",
+    "X-Api-Key: fake-api-key-0000",
+    "Set-Cookie: session=fake-cookie-0000",
+    "Show dXNlcjpmYWtlLXBhc3N3b3JkLTAwMDA=",
+    "Basic ZmFrZTpmYWtlLXBhc3N3b3JkLTAwMDA=",
+    "https://user:fake-password-0000@192.0.2.1/x?apikey=fake-api-key-0000",
+    "Show http://example.com/?token=",
+    "secret=<</>>",
+    "<<untrusted:sonarr.title>>Secret: X<</>>",
+    "password: a<</>>",
+    "api_key=",
+    f"Show {OTHER_KEY}",
+    f"password={OTHER_KEY}",
+]
+
+
+def whole(value: object) -> None:
+    """Every string of ``value`` has each fence opened and ended, with nothing in between."""
+    if isinstance(value, dict):
+        for item in value.values():
+            whole(item)
+    elif isinstance(value, list):
+        for item in value:
+            whole(item)
+    elif isinstance(value, str):
+        marks = FENCE_MARK.findall(value)
+        assert len(marks) % 2 == 0, value
+        assert all(mark != "<</>>" for mark in marks[::2]), value
+        assert all(mark == "<</>>" for mark in marks[1::2]), value
+        # No mark that was cut into, outside the whole ones.
+        rest = FENCE_MARK.sub("", value)
+        assert "<<" not in rest, value
+        assert ">>" not in rest, value
+
+
+def titled_with(title: str) -> Any:
+    async def plan(context: Any, arguments: Any) -> Plan:
+        found = await sonarr.plan(context, arguments)
+        return replace(found, target=replace(found.target, title=title))
+
+    return replace(SET_MONITORED, plan=plan)
+
+
+async def both_answers(rig: Rig) -> tuple[dict[str, Any], dict[str, Any]]:
+    async with running(rig) as c:
+        code = await previewed(c)
+        first = await c.call(confirmed(code))
+        again = await c.call(confirmed(code))
+    return first, again
+
+
+@pytest.mark.parametrize("title", TITLES)
+async def test_no_answer_of_a_success_has_a_broken_fence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with(title))
+    first, again = await both_answers(rig)
+    for result in (first, again):
+        assert result["isError"] is False
+        whole(said(result))
+        whole(result["structuredContent"])
+        for marks in (
+            FENCE_MARK.findall(said(result)),
+            FENCE_MARK.findall(result["structuredContent"]["message"]),
+        ):
+            assert set(marks) <= {
+                "<<untrusted:sonarr.title>>",
+                "<<untrusted:sonarr.path>>",
+                "<</>>",
+            }
+    assert OTHER_KEY not in json.dumps([first, again])
+    kept_whole = again["structuredContent"].get("target") is not None
+    if title in PLAIN:
+        assert kept_whole
+        assert again["structuredContent"]["target"] == first["structuredContent"]["target"]
+        assert said(again).endswith(said(first))
+    if title in SWALLOWING:
+        assert not kept_whole
+        assert "changes" not in again["structuredContent"]
+        assert said(again) == (
+            "This is the answer kept from the first call with this code.\n"
+            f"The change was made.\n{LEFT_OUT}"
+        )
+        assert again["structuredContent"]["message"] == (
+            "This is the answer kept from the first call with this code. "
+            f"The change was made. {LEFT_OUT}"
+        )
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["{}", "Show {}", "Secret: {}", "password={}", "http://192.0.2.1/{}", "Basic {}"],
+)
+async def test_a_value_held_since_the_first_call_is_in_no_part_of_a_repeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    later = "fake-later-key-3333"
+    rig = Rig(tmp_path, monkeypatch, action=titled_with(shape.format(later)))
+    async with running(rig) as c:
+        code = await previewed(c)
+        await c.call(confirmed(code))
+        rig.env["OTHER_KEY"] = later
+        rig.reload(document())
+        again = await c.call(confirmed(code))
+    assert later not in json.dumps(again)
+    whole(said(again))
+    whole(again["structuredContent"])
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # A label altered, a mark gone, a mark added, an end before its opening.
+        ("<<untrusted:a.b>>x<</>>", "<<untrusted:a.[REDACTED]>>x<</>>"),
+        ("<<untrusted:a.b>>x<</>>", "<<untrusted:a.b>>[REDACTED]"),
+        ("x", "<<untrusted:a.b>>x<</>>"),
+        ("<</>>x<<untrusted:a.b>>", "<</>>x<<untrusted:a.b>>"),
+        ("<<untrusted:a.b>>x", "<<untrusted:a.b>>x"),
+        ("<<untrusted:a.b>><<untrusted:a.b>>", "<<untrusted:a.b>><<untrusted:a.b>>"),
+    ],
+)
+def test_fences_that_differ_or_have_no_end_are_not_the_same(before: str, after: str) -> None:
+    assert not confirm_module._same_fences(before, after)
+
+
+async def test_a_value_whose_fence_breaks_is_left_out_of_a_repeat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    harness = rig.service.harness
+    assert harness is not None
+    title = "<<untrusted:sonarr.title>>Secret: [REDACTED]<</>>"
+    shown = {"target": {"title": title, "path_ending": None}, "changes": []}
+    # The text stays whole and holds what the value alone is masked to, which lost its end.
+    longer = "<<untrusted:sonarr.title>>Secret: [REDACTED] (2023)<</>>"
+    text = f"The change was made.\nTarget: {longer}."
+    reply = harness.confirms.replay(kept(text=text, shown=shown))
+    assert reply.text.endswith(text)
+    assert reply.structured is not None
+    assert "target" not in reply.structured
+    whole(reply.structured)
+
+
+async def test_a_broken_text_gives_its_first_line_masked_and_no_details(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    harness = rig.service.harness
+    assert harness is not None
+    # A value of the details that also stands in the first line is not shown from there.
+    shown = {"target": {"title": "change", "path_ending": None}, "changes": []}
+    text = f"The change by {OTHER_KEY} was made.\nTarget: <<untrusted:sonarr.title>>cut off"
+    reply = harness.confirms.replay(kept(text=text, shown=shown))
+    assert OTHER_KEY not in reply.text
+    assert reply.text.endswith(f"was made.\n{LEFT_OUT}")
+    assert reply.structured is not None
+    assert "target" not in reply.structured
+    assert OTHER_KEY not in reply.structured["message"]
+
+
+async def test_an_answer_cut_inside_a_fence_is_not_shown_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    harness = rig.service.harness
+    assert harness is not None
+    long = "x " * MAX_ANSWER_BYTES
+    reply = Reply("ok", None, f"The change was made.\n<<untrusted:sonarr.title>>{long}<</>>")
+    written = confirm_module._encoded(reply, "applied")
+    found = harness.confirms.replay(Replay(written, sent=True))
+    assert found.text.endswith(f"The change was made.\n{LEFT_OUT}")
+    whole(found.text)
+
+
+@pytest.mark.parametrize("field", ["reason", "text", "shown"])
+def test_the_cut_of_a_kept_answer_always_ends(field: str) -> None:
+    long = "x" * (2 * MAX_ANSWER_BYTES)
+    structured = {"target": long if field == "shown" else "t", "changes": []}
+    reply = Reply(
+        "ok",
+        long if field == "reason" else None,
+        long if field == "text" else "",
+        structured,
+    )
+    written = json.loads(confirm_module._encoded(reply, "applied"))
+    assert written["outcome"] == "ok"
+    if field != "reason":
+        assert len(json.dumps(written)) <= MAX_ANSWER_BYTES
 
 
 async def test_a_code_not_yet_used_is_kept_where_the_action_is_switched_off(

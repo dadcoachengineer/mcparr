@@ -12,7 +12,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - A "no" to MCParr's question now says which kind it was: **Do not run**, a decline by your program,
   or a form with no choice. None of them proves that a person answered.
 - A pause for one series says why, when your own token's call started it.
-- A change that a limit refuses is in the Journal with what was asked. Older rows stay as they are.
+- When a limit refuses a change after MCParr has read the series, the Journal row also says what was
+  asked. Older rows stay as they are.
 - The guide to changes (`docs/changes.md`) also names the **Submit** button of the Claude desktop app.
 
 ## 0.7.0
