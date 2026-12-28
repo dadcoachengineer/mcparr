@@ -606,7 +606,7 @@ def test_text_is_masked_and_a_held_value_is_withheld(tmp_path: Path) -> None:
         client="secret-name",
         tool="fake_set",
         target=f"a show {SECRET}",
-        plan="x" * 5000,
+        plan="x" * 9000,
         detail="why",
         address="192.0.2.7",
     )
@@ -616,7 +616,7 @@ def test_text_is_masked_and_a_held_value_is_withheld(tmp_path: Path) -> None:
     assert row["address"] == "192.0.2.7"
     assert row["target"] == WITHHELD
     assert row["detail"] == "why; held_value_removed"
-    assert len(str(row["plan"])) == 4000
+    assert len(str(row["plan"])) == 8000
     assert SECRET not in repr(rig.journal.rows())
 
 
