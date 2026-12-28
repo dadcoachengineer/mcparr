@@ -1141,6 +1141,32 @@ async def test_a_title_that_holds_a_key_replaced_during_the_plan_is_not_journale
     assert shown not in json.dumps(rig.rows())
 
 
+@pytest.mark.parametrize("written", ["in one item", "split over two"])
+async def test_an_item_that_holds_a_key_replaced_during_the_plan_is_not_journaled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: str
+) -> None:
+    old = "fake/other?key1111"
+    halves = (old[:8], old[8:])
+    items = (f"Episode {old}",) if written == "in one item" else halves
+    rig: Rig
+
+    async def plan(context: Any, arguments: Any) -> Plan:
+        found = await sonarr.plan(context, arguments)
+        rig.env["OTHER_KEY"] = "fake-other-key-2222"
+        rig.reload(document())
+        return replace(found, items=items)
+
+    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, plan=plan), other_key=old)
+    await cooled(rig)
+    async with rig.running() as c:
+        result = await c.call()
+    assert "a pause for this target" in said(result)
+    row = rig.rows()[-1]
+    assert (row["plan"], row["detail"]) == (WITHHELD, f"limit; {HELD_REMOVED}")
+    stored = json.dumps(rig.rows())
+    assert not any(value in stored for value in (old, *halves))
+
+
 async def test_an_instance_named_like_a_key_replaced_during_the_plan_is_not_journaled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
