@@ -37,7 +37,7 @@ log_export:
   instance value that holds a space, `"` or `=` is quoted, so it cannot pass for more pairs.
   The record of a call that failed has one more field, `reason` (JSON) or `reason=` (plain text,
   just before the arguments), a word of the fixed list in
-  [Activity](web-interface.md#tools-and-activity). A record of a call that did not fail, or that an
+  [Activity](web-interface.md#activity). A record of a call that did not fail, or that an
   earlier release made, has no such field, and no other field has moved. The record of a call
   that came over HTTP has one more, `token` (or `token=`, just before the arguments): the name its
   bearer token had at the call, so a later rename does not change a line already sent. Neither its

@@ -21,7 +21,9 @@ can't, no change is made.
 3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Sonarr,
    then **Monitor or unmonitor a series**. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
-   connected, give it this token instead and reconnect.
+   connected, give it this token instead and reconnect. If you gave it the
+   **Recommended instructions** of an older version, copy the new ones from **Home**: the old ones say
+   that it can only read.
 
 After a few seconds, **Refresh** on the Changes page shows **Monitor or unmonitor a series** as
 offered, and your assistant has the tool `sonarr_set_monitored`. If not, check the steps above.
@@ -65,6 +67,7 @@ ask you.
 | `The change was declined.` | The answer was no. Some programs say no without asking you. |
 | `The confirmation was cancelled.` | The question was closed. Nothing was sent. |
 | `Nobody answered in time.` | Nothing was sent. Ask again if you still want it. |
+| `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
 | `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
 | `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
 | `The target changed since the preview` | Sonarr or the series changed. Ask again. |
