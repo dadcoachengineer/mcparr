@@ -582,6 +582,16 @@ async def test_a_timeout_says_so_in_the_health_message_once_and_serving_clears_i
     release = threading.Event()
     original = harness.reloader._load
     harness.reloader._load = lambda: (release.wait(10), original())[1]
+    load_and_log = harness.reloader.load_and_log
+    ended = threading.Semaphore(0)
+
+    def counted() -> Runtime | None:
+        try:
+            return load_and_log()
+        finally:
+            ended.release()
+
+    harness.reloader.load_and_log = counted  # type: ignore[method-assign]
     harness.write({"server": {"log_level": "error"}})
     with caplog.at_level(logging.WARNING, logger="mcparr.reload"):
         for _ in range(2):
@@ -591,6 +601,9 @@ async def test_a_timeout_says_so_in_the_health_message_once_and_serving_clears_i
     assert "applied as soon as it can be" in message.message
     assert sum("applied as soon as it can be" in r.getMessage() for r in caplog.records) == 1
     release.set()
+    # Both threads that were given up on are done: one still at work makes the answer no (#652).
+    for _ in range(2):
+        assert await anyio.to_thread.run_sync(ended.acquire, True, 10)
     assert await harness.reloader.reload() is True
     assert harness.health.messages() == []
 
