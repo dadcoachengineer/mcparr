@@ -29,7 +29,7 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
 
 import anyio
@@ -47,6 +47,7 @@ from mcparr.kinds.common import text as app_text
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
+from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
@@ -66,6 +67,7 @@ from mcparr.writes.spec import (
 )
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
+    MAX_ANSWER_BYTES,
     Binding,
     Issued,
     PreviewError,
@@ -107,9 +109,9 @@ MAY_HAVE_SENT_BEFORE: Final = (
     "look in the journal or the app before doing anything else."
 )
 NOTHING: Final = "Nothing was sent."
-# The most the titles of a change's items take together, in UTF-8: every one is shown in the
-# preview, the journal and the kept answer, each of which has a size of its own.
-MAX_ITEM_BYTES: Final = 3000
+# What the answer kept for a repeat needs beside what the preview already says of the change: the
+# outcome, MCParr's first and last lines and the marks of the JSON.
+_KEPT_ROOM: Final = 2048
 TOO_MANY_ITEMS: Final = (
     f"This change names more items than MCParr can show: at most {MAX_ITEMS}, and fewer where "
     f"their titles are long. Send fewer. {NOTHING}"
@@ -440,6 +442,7 @@ class Previews:
             self.still(call, gate)
             person = confirmer is Confirmer.PERSON
             return self._shown(call, gate, plan, status="no_change", person=person)
+        self._repeats_whole(call, gate.instance, plan)
         if confirmer is Confirmer.PERSON:
             self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
@@ -668,6 +671,10 @@ class Previews:
             replaced(entry.instance),
         )
         target, plan, detail = replaced(entry.target), replaced(entry.plan), replaced(entry.detail)
+        # An item by itself, and a value split over two of them.
+        plan = plan or any(
+            replaced(one) for one in (*entry.items, "".join(entry.items), " ".join(entry.items))
+        )
         if not (client or tool or instance or target or plan or detail):
             return entry
         said = WITHHELD if detail else entry.detail
@@ -678,6 +685,7 @@ class Previews:
             instance=WITHHELD if instance else entry.instance,
             target=WITHHELD if target else entry.target,
             plan=WITHHELD if plan else entry.plan,
+            items=() if plan else entry.items,
             detail=HELD_REMOVED if said is None else f"{said}; {HELD_REMOVED}",
         )
 
@@ -721,6 +729,7 @@ class Previews:
                 # A limit's refusal says what was asked. The guard's (``said``) does not: there
                 # the request itself was found unsafe.
                 plan=plan_words(plan) if reason is Reason.LIMIT and plan is not None else said,
+                items=plan.items if reason is Reason.LIMIT and plan is not None else (),
                 fingerprint=state,
                 detail=reason.value,
                 confirmed_by=confirmed_by,
@@ -815,16 +824,19 @@ class Previews:
             if round_trip and body is not None:
                 # The rest is what the app itself returned, which the rule holds it to.
                 body = {change.field: body[change.field] for change in plan.changes}
-            elif built.headers.get("content-type") == "application/x-www-form-urlencoded":
-                # As it goes out: a list of names is one value there, commas and all.
-                body = dict(parse_qsl(built.content.decode(), keep_blank_values=True))
-            await check_request(
-                path=built.url.path,
-                query=dict(built.url.params),
-                body=body,
-                held=self._service.held_since(call.began),
-                authorization=authorization_of(request),
-            )
+            bodies: list[object] = [body]
+            if built.headers.get("content-type") == "application/x-www-form-urlencoded":
+                # As it goes out too: a list of names is one value there, commas and all. The
+                # names before they are joined are still read as a list.
+                bodies.append(dict(parse_qsl(built.content.decode(), keep_blank_values=True)))
+            for one in bodies:
+                await check_request(
+                    path=built.url.path,
+                    query=dict(built.url.params),
+                    body=one,
+                    held=self._service.held_since(call.began),
+                    authorization=authorization_of(request),
+                )
         except (ValueError, RequestNotAllowed) as error:
             _log.error(
                 "%s: the request of a plan cannot be built (%s at %s)",
@@ -873,8 +885,7 @@ class Previews:
         if plan.privacy is not None and not action.targets_torrent:
             _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
             raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
-        size = sum(len(item.encode("utf-8", "surrogatepass")) for item in plan.items)
-        if len(plan.items) > MAX_ITEMS or size > MAX_ITEM_BYTES:
+        if len(plan.items) > MAX_ITEMS:
             raise refused(TOO_MANY_ITEMS)
         return replace(plan, person_reasons=person_reasons(action, plan))
 
@@ -952,10 +963,37 @@ class Previews:
             seconds=int(min(issued.seconds, allowed)),
         )
 
-    def describe(self, call: Call, instance: str, plan: Plan, *, meaning: bool = True) -> Described:
+    def _repeats_whole(self, call: Call, instance: str, plan: Plan) -> None:
+        """Refuse a change whose items would not fit in the answer that is kept for a repeat: it
+        holds them twice, fenced and masked, in its text and beside it, and a repeat shows
+        every one."""
+        if not plan.items:
+            return
+        said = self.describe(call, instance, plan, reasons="past")
+        text = "\n".join([said.heading, said.target, *said.lines, said.meaning or ""])
+        shown = {
+            "target": {"title": said.title, "path_ending": said.tail},
+            "changes": said.changes,
+            **said.more(),
+        }
+        # The changes once more, for the lines that say what was read back.
+        kept = plain_markers({"text": text, "shown": shown, "read_back": said.changes})
+        room = _KEPT_ROOM + 100 * len(said.changes)
+        if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
+            raise refused(TOO_MANY_ITEMS)
+
+    def describe(
+        self,
+        call: Call,
+        instance: str,
+        plan: Plan,
+        *,
+        meaning: bool = True,
+        reasons: Literal["now", "past", "unsaid"] = "now",
+    ) -> Described:
         """What ``plan`` says of its change, as it may be shown now: MCParr's words, and the
         app's text masked and fenced. ``meaning`` leaves the action's sentence out for changes
-        that are not a plan's."""
+        that are not a plan's. ``reasons`` words why a person is asked, or leaves it out."""
         action = call.action
         held = self._service.held_since(call.began)
         with holding(held):
@@ -970,7 +1008,11 @@ class Previews:
                 }
                 for change in plan.changes
             ]
-            items = [app_text(action.service, "item", item) or "(no title)" for item in plan.items]
+            # Whole: an item is never cut. One that would not fit refuses the change.
+            items = [
+                app_text(action.service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
+                for item in plan.items
+            ]
             # An action's own words, masked like the rest.
             means = (
                 self._service.mask(action.meaning(plan))
@@ -978,7 +1020,11 @@ class Previews:
                 else None
             )
         target = title if tail is None else f"{title}, path ending {tail}"
-        needs = reason_sentences(person_reasons(action, plan))
+        needs = (
+            []
+            if reasons == "unsaid"
+            else reason_sentences(person_reasons(action, plan), past=reasons == "past")
+        )
         return Described(
             instance=shown_instance,
             title=title,
@@ -1014,7 +1060,10 @@ class Previews:
     ) -> Reply:
         """The answer: MCParr's words, the app's text masked and fenced, and the code last, added
         after all masking, which might take it for a secret."""
-        said = self.describe(call, gate.instance, plan)
+        # Where nothing is left to confirm, nothing says who would have.
+        said = self.describe(
+            call, gate.instance, plan, reasons="unsaid" if status == "no_change" else "now"
+        )
         first = (
             "No change: it is already as asked." + ("" if person else " There is no code.")
             if status == "no_change"
@@ -1074,12 +1123,9 @@ class Described:
 
 
 def plan_words(plan: Plan) -> str:
-    """The changes of ``plan``, and every item they are to, as the journal's text holds them,
-    for the journal to mask."""
-    words = "; ".join(
-        f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes
-    )
-    return f"{words}; items: {' | '.join(plan.items)}" if plan.items else words
+    """The changes of ``plan`` as the journal's text holds them, for the journal to mask. Its
+    items go beside them, in ``Entry.items``, so that each is masked by itself."""
+    return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
 
 
 def _plain(value: object) -> str:

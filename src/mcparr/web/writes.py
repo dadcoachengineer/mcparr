@@ -34,7 +34,7 @@ from mcparr.web.instances import (
 )
 from mcparr.web.masking import title_of as app_title
 from mcparr.writes.changes import ChangeLog
-from mcparr.writes.classes import ActionClass, Confirmer, may_ask_words
+from mcparr.writes.classes import ActionClass, Confirmer, may_ask_clauses, may_ask_words
 from mcparr.writes.journal import (
     MAX_RETENTION_DAYS,
     MIN_RETENTION_DAYS,
@@ -388,7 +388,7 @@ def _limit_view(
 
 def _confirmers_view(
     ws: Workspace, actions: Mapping[str, ActionSpec], settings: WriteSettings
-) -> list[dict[str, str]]:
+) -> list[dict[str, str | None]]:
     """Who confirms each action that the owner may delegate, one entry for all instances."""
     kinds = {instance.kind for instance in ws.config.instances}
     return [
@@ -397,6 +397,7 @@ def _confirmers_view(
             "title": action.title,
             "app": app_title(action.service),
             "confirmer": settings.confirmer(action).value,
+            "asks_anyway": may_ask_clauses(action.may_ask),
         }
         for action in actions.values()
         if action.owner_may_delegate and action.service in kinds
@@ -455,6 +456,7 @@ def page_view(
                         "sentence": _sentence(action),
                         "class": action.cls.value,
                         "asks_a_person": settings.confirmer(action) is Confirmer.PERSON,
+                        "asks_anyway": may_ask_clauses(action.may_ask),
                         "on": switched.get(action.name) is True,
                         "in_force": instance.name in offered.get(action.name, ()),
                     }

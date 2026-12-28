@@ -798,7 +798,7 @@ class Confirms:
     ) -> Reply:
         """Record the change as ``sending``, run the action, and record how it ended."""
         call, gate, turn = change.call, change.gate, change.turn
-        said = self._previews.describe(call, gate.instance, change.plan)
+        said = self._previews.describe(call, gate.instance, change.plan, reasons="past")
         identity = change.plan.target.identity
         check = self._limits.check(self._subject(call, gate, turn, identity))
         latency_ms = change.latency_ms
@@ -1191,6 +1191,7 @@ class Confirms:
                 target=plan.target.title,
                 target_ref=target_reference(gate.instance, plan.target.identity),
                 plan=plan_words(plan),
+                items=plan.items,
                 fingerprint=state,
                 confirmed_by=confirmed_by,
                 latency_ms=latency_ms,

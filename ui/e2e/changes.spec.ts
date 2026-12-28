@@ -129,6 +129,7 @@ const choiceOf = (confirmer: string) => ({
       title: "Monitor or unmonitor a series",
       app: "Sonarr",
       confirmer,
+      asks_anyway: null as string | null,
     },
   ],
 });
@@ -186,6 +187,57 @@ test("a saved choice of the assistant stays warned of, and can be taken back", a
   expect(saves.map((save) => save.changes)).toEqual([
     { confirmers: { sonarr_set_monitored: "person" } },
   ]);
+});
+
+// The longest there is: an action whose plan can give every reason.
+const WHEN =
+  "when the change makes a new name in the app, such as a tag, or when the torrent is on a " +
+  "private tracker, or when MCParr can't tell whether the torrent's tracker is private, or " +
+  "when the owner has not marked this container as safe to restart";
+
+for (const width of [320, 1280]) {
+  test(`both warnings say when a person is still asked, uncut at ${width}`, async ({ page }) => {
+    const answer = choiceOf("model");
+    await fakeChanges(page, {
+      ...answer,
+      confirmers: answer.confirmers.map((choice) => ({ ...choice, asks_anyway: WHEN })),
+      instances: answer.instances.map((instance) => ({
+        ...instance,
+        actions: instance.actions.map((action) => ({ ...action, asks_anyway: WHEN })),
+      })),
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await logIn(page, "/settings/changes");
+    const who = page.getByRole("region", { name: "Who confirms" }).locator(".warn");
+    await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
+    const row = page.locator(".opt-main .warn").first();
+    for (const warning of [who, row]) {
+      await expect(warning).toContainText(`MCParr does not ask you, except ${WHEN}.`);
+      await expect(warning).toContainText("Keep your client asking before it runs a tool.");
+      await expect(warning).not.toContainText("without MCParr asking you");
+      const cut = await warning.evaluate((box) => [
+        box.scrollWidth - box.clientWidth,
+        box.scrollHeight - box.clientHeight,
+      ]);
+      expect(cut).toEqual([0, 0]);
+    }
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+test("with no reason to ask a person the warnings read as before", async ({ page }) => {
+  await fakeChanges(page, choiceOf("model"));
+  await logIn(page, "/settings/changes");
+  await expect(page.getByRole("region", { name: "Who confirms" }).locator(".warn")).toHaveText(
+    "The assistant can make this change without showing the preview to anybody. MCParr does " +
+      "not ask you. Keep your client asking before it runs a tool.",
+  );
+  await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
+  await expect(page.locator(".opt-main .warn").first()).toHaveText(
+    "Once saved, an assistant can do this to sonarr without MCParr asking you: it previews, " +
+      "then sends the same call with the preview's code. Keep your client asking before it " +
+      "runs a tool.",
+  );
 });
 
 test("a change that cannot be delegated shows no choice", async ({ page }) => {

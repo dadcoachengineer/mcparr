@@ -785,7 +785,9 @@ function ActionRow(props: {
       warning={
         props.asksAPerson
           ? `Once saved, an assistant can ask to do this to ${instance.label}. A person is asked before it is sent.`
-          : `Once saved, an assistant can do this to ${instance.label} without MCParr asking you: it previews, then sends the same call with the preview's code. Keep your client asking before it runs a tool.`
+          : action.asks_anyway === null
+            ? `Once saved, an assistant can do this to ${instance.label} without MCParr asking you: it previews, then sends the same call with the preview's code. Keep your client asking before it runs a tool.`
+            : `Once saved, an assistant can do this to ${instance.label}: it previews, then sends the same call with the preview's code. MCParr does not ask you, except ${action.asks_anyway}. Keep your client asking before it runs a tool.`
       }
       note={props.state}
     />
@@ -871,7 +873,9 @@ function ConfirmerRow(props: {
           {delegated ? (
             <p className="warn">
               The assistant can make this change without showing the preview to anybody. MCParr
-              does not ask you. Keep your client asking before it runs a tool.
+              does not ask you
+              {choice.asks_anyway === null ? "" : `, except ${choice.asks_anyway}`}. Keep your client
+              asking before it runs a tool.
             </p>
           ) : (
             <span className="opt-sentence">

@@ -111,6 +111,13 @@ def test_names_go_as_one_value_that_the_serializer_encodes() -> None:
         "a",
         None,
         ["x" * 129],
+        # Characters that do not show.
+        ["\ufe0f"],
+        ["all\ufe0f"],
+        ["\u3164"],
+        ["a\u115f"],
+        ["\u034f"],
+        ["\u2800"],
     ],
 )
 def test_names_that_could_mean_something_else_are_refused(tags: Any) -> None:

@@ -225,7 +225,15 @@ TAG_FORM = WriteRule(
 )
 
 
-@pytest.mark.parametrize(("names", "held"), [(["fake", "other"], True), (["some", "more"], False)])
+@pytest.mark.parametrize(
+    ("names", "held"),
+    [
+        (["fake", "other"], True),
+        # Split over two names, which only the list before it is joined shows.
+        (["fake-api-", "key-0000"], True),
+        (["some", "more"], False),
+    ],
+)
 async def test_the_guard_reads_a_form_of_names_as_it_is_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str], held: bool
 ) -> None:

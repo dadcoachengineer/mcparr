@@ -94,21 +94,28 @@ class Privacy(Enum):
     UNKNOWN = "unknown"
 
 
-def reason_sentences(reasons: Collection[PersonReason]) -> list[str]:
-    """The fixed sentence of each of ``reasons``, in one order whatever the collection's."""
+def reason_sentences(reasons: Collection[PersonReason], *, past: bool = False) -> list[str]:
+    """MCParr's sentence for each of ``reasons``, always in the same order. ``past`` words them
+    for the answer about a change a person has already said yes to."""
+    has = "had" if past else "has"
     return [
-        f"{reason.value[0].upper()}{reason.value[1:]}, so a person has to confirm this change."
+        f"{reason.value[0].upper()}{reason.value[1:]}, so a person {has} to confirm this change."
         for reason in PersonReason
         if reason in reasons
     ]
 
 
+def may_ask_clauses(reasons: Collection[PersonReason]) -> str | None:
+    """``when X, or when Y`` for an action whose plan can give ``reasons``; None where it gives
+    none."""
+    clauses = [reason.value for reason in PersonReason if reason in reasons]
+    return f"when {', or when '.join(clauses)}" if clauses else None
+
+
 def may_ask_words(reasons: Collection[PersonReason]) -> str | None:
     """For a description of an action whose plan can give ``reasons``; None where it gives none."""
-    clauses = [reason.value for reason in PersonReason if reason in reasons]
-    if not clauses:
-        return None
-    return f"A person has to confirm a change when {', or when '.join(clauses)}."
+    when = may_ask_clauses(reasons)
+    return None if when is None else f"A person has to confirm a change {when}."
 
 
 class ArgKind(Enum):

@@ -40,6 +40,7 @@ from mcparr.outbound.rules import (
     _same,
     encode_segment,
 )
+from mcparr.safety.masker import ignorable
 
 WRITE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 DEFAULT_ID_CAP: Final = 25
@@ -192,8 +193,9 @@ class Numbers:
 @dataclass(frozen=True)
 class Names:
     """A free place in a form that takes a list of 1 to ``cap`` names, sent as one value with
-    commas between them. ``pattern`` matches each as a whole. No name holds a comma, is empty,
-    has space around it, stands for every item or is there twice, whatever the case."""
+    commas between them. ``pattern`` matches each as a whole. No name holds a comma or a
+    character that does not show, is empty, has space around it, stands for every item or is
+    there twice, whatever the case."""
 
     pattern: str
     cap: int = DEFAULT_ID_CAP
@@ -213,6 +215,7 @@ class Names:
             and "," not in name
             and name == name.strip()
             and name.isprintable()
+            and not any(map(ignorable, name))
             and not _means_every(name)
             for name in value
         ) and len({name.casefold() for name in value}) == len(value)

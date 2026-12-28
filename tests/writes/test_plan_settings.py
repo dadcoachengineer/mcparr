@@ -98,6 +98,21 @@ async def test_tags_that_cannot_be_read_protect_every_tag(
     assert seen.found[0][0].protected is None
 
 
+async def test_a_plan_gets_the_restarts_of_its_own_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = Seen()
+    other = {"restartable": ["elsewhere"], "safe_to_bounce": ["elsewhere"], "essential": []}
+    settings = {**SETTINGS, "docker": {"films": other, INSTANCE: RESTARTS}}
+    rig = Rig(tmp_path, monkeypatch, config=document(settings), action=spec(seen))
+    async with rig.running() as c:
+        await c.call()
+    [(_, restarts)] = seen.found
+    assert restarts.restartable == {"app", "other"}
+    assert restarts.safe_to_bounce == {"app"}
+    assert restarts.essential == {"core"}
+
+
 async def test_an_instance_with_no_entry_may_restart_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

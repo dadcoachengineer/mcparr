@@ -942,8 +942,8 @@ def _masked_error(
 
 def _error_from_parts(message: str, kept: Sequence[tuple[int, int]], as_one: str) -> str | None:
     """``message``, an error that holds fenced text, with its marks as they are and each part
-    between them masked on its own, the runs ``kept`` too. None where that could show more than
-    masking the text as one does:
+    between them masked on its own, the runs ``kept`` too. Returns None where one of these
+    checks finds that more would show than with the text masked as one:
 
     - a held value stands across a mark or in one;
     - an app's text shows something that ``as_one``, the message masked as it stands, hides;

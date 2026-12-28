@@ -616,7 +616,8 @@ def test_text_is_masked_and_a_held_value_is_withheld(tmp_path: Path) -> None:
     assert row["address"] == "192.0.2.7"
     assert row["target"] == WITHHELD
     assert row["detail"] == "why; held_value_removed"
-    assert len(str(row["plan"])) == 8000
+    assert len(str(row["plan"])) <= 8000
+    assert str(row["plan"]).endswith(" [cut]")
     assert SECRET not in repr(rig.journal.rows())
 
 
@@ -1910,3 +1911,20 @@ def test_a_refused_row_does_not_queue_behind_this_process_without_a_limit(
     assert isinstance(error, Refused)
     assert str(error) == "not sent: the journal was busy, so preview again"
     assert "refused" not in rig.events()
+
+
+@pytest.mark.parametrize("count", [25, 1])
+def test_a_plan_that_does_not_fit_its_column_says_what_was_left_out(
+    tmp_path: Path, count: int
+) -> None:
+    rig = started(tmp_path)
+    items = tuple(f"Title {n:02d} " + "x" * (9000 if count == 1 else 500) for n in range(count))
+    attempt = rig.send(Entry(tool="fake_set", plan="monitored: yes to no", items=items))
+    plan = str(rig.journal.rows(attempt)[0]["plan"])
+    assert len(plan) <= 8000
+    if count == 1:
+        assert plan == "monitored: yes to no [cut: 1 more items]"
+    else:
+        kept = plan.count("Title ")
+        assert items[0] in plan
+        assert plan.endswith(f" [cut: {count - kept} more items]")

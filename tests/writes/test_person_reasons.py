@@ -34,11 +34,14 @@ from mcparr.writes.token import Binding, PreviewError, PreviewStore, Turn, finge
 from writes.action_fixtures import action
 from writes.person_rig import CLIENT, PERSON, Person, make_rig, person_document, serving
 from writes.preview_rig import ARGUMENTS, NAME, Rig, code_of, document, said
+from writes.test_person_2026 import legs
 from writes.test_tier_http import ask, message
 
 pytestmark = pytest.mark.anyio
 
 SENTENCE = {reason: reason_sentences({reason})[0] for reason in PersonReason}
+# The same after a yes, when there is nothing left to confirm.
+HAD = {reason: reason_sentences({reason}, past=True)[0] for reason in PersonReason}
 DRY = {**ARGUMENTS, "dry_run": True}
 
 
@@ -129,7 +132,9 @@ async def test_who_confirms(
         structured = result.structured_content or {}
         asked = [] if answers is None else answers.asked
         sent = puts(s.rig)
-    sentence = None if reason is None else SENTENCE[reason]
+    # Once a person has said yes, the sentence is in the past.
+    applied = not dry_run and person_confirms and can_ask
+    sentence = None if reason is None else (HAD if applied else SENTENCE)[reason]
     # Whether the answer may offer the owner's way out: a real setting, and no reason.
     way_out = delegable and reason is None
     if dry_run:
@@ -141,14 +146,14 @@ async def test_who_confirms(
         assert structured["confirm_token"]
     elif can_ask:
         assert (structured["status"], len(asked), sent) == ("applied", 1, 1)
-        assert sentence is None or sentence in asked[0]
+        assert reason is None or SENTENCE[reason] in asked[0]
     else:
         assert result.is_error
         assert (asked, sent) == ([], 0)
         assert "needs a person" in text
         assert (OWNER_MAY_DELEGATE in text) is way_out
     if sentence is None:
-        assert "so a person has to confirm" not in text
+        assert "to confirm this change" not in text
         assert "person_needed" not in structured
     else:
         assert sentence in text
@@ -453,3 +458,56 @@ async def test_the_store_asks_a_person_for_a_plan_with_a_reason(reason: PersonRe
 def test_the_fingerprint_holds_what_a_plan_reads(changed: dict[str, Any]) -> None:
     plain = Plan(target=Target("a:1", "A"), changes=(), facts={})
     assert fingerprint(replace(plain, **changed)) != fingerprint(plain)
+
+
+# --- what is said once nothing is left to confirm ------------------------------------------------
+
+
+async def test_a_change_that_is_already_done_says_nothing_of_a_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = Reads(frozenset({PersonReason.NEW_NAME}))
+    rig = Rig(tmp_path, monkeypatch, action=spec(reads))
+    rig.sonarr.series["monitored"] = False
+    async with rig.running() as c:
+        result = await c.call()
+    assert result["structuredContent"]["status"] == "no_change"
+    assert "person_needed" not in result["structuredContent"]
+    assert "to confirm this change" not in said(result)
+
+
+async def test_a_repeated_answer_keeps_why_a_person_was_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = Reads(frozenset({PersonReason.NEW_NAME}))
+    rig = make_rig(tmp_path, monkeypatch, action=spec(reads))
+    async with serving(rig) as s, legs(s) as c:
+        state = await c.ask()
+        first = await c.reply(state)
+        again = await c.reply(state)
+    assert puts(rig) == 1
+    assert again.structured_content is not None
+    assert again.structured_content["replayed"] is True
+    for result in (first, again):
+        assert result.structured_content is not None
+        assert result.structured_content["person_needed"] == [HAD[PersonReason.NEW_NAME]]
+
+
+async def test_the_stored_plan_holds_the_torrents_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store asks for a person by the plan's own reasons, so the one a tracker gives is
+    written into the plan."""
+    reads = Reads(privacy=Privacy.PRIVATE)
+    made = by_model(reads, targets_torrent=True, plan_reasons=frozenset())
+    issued: list[Plan] = []
+    issue = PreviewStore.issue
+
+    def issuing(self: PreviewStore, binding: Binding, plan: Plan, **kwargs: Any) -> Any:
+        issued.append(plan)
+        return issue(self, binding, plan, **kwargs)
+
+    monkeypatch.setattr(PreviewStore, "issue", issuing)
+    async with served(tmp_path, monkeypatch, made) as (s, client, _):
+        await s.ask(client)
+    assert [plan.person_reasons for plan in issued] == [{PersonReason.PRIVATE_TRACKER}]

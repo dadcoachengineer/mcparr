@@ -4,7 +4,7 @@ fit, the change is refused."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,123 @@ async def test_the_preview_the_answer_the_repeat_and_the_journal_show_every_item
     assert all(item in str(row["plan"]) for row in planned for item in items)
 
 
+@dataclass
+class Named:
+    """A target whose title and path are long and full of what a fence escapes."""
+
+    reads: Reads
+
+    def spec(self) -> ActionSpec:
+        inner = spec(self.reads)
+
+        async def plan(context: PlanContext, arguments: Any) -> Plan:
+            found = await inner.plan(context, arguments)
+            target = replace(found.target, title="<&>" * 100, path_tail="&" * 300)
+            return replace(found, target=target)
+
+        return replace(inner, plan=plan)
+
+
+@pytest.mark.parametrize("character", ["&", "<", '"', "\u00e9"])
+async def test_whatever_is_accepted_is_repeated_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, character: str
+) -> None:
+    """At the longest titles the preview takes, the repeat still shows every item."""
+    reads = Reads()
+    rig = Rig(tmp_path, monkeypatch, action=Named(reads).spec())
+
+    def of(length: int) -> tuple[str, ...]:
+        return tuple(f"{n:02d} ".ljust(length, character) for n in range(MAX_ITEMS))
+
+    async with rig.running() as c:
+        low, high = 3, 600  # the first is taken and the last is not
+        while high - low > 1:
+            middle = (low + high) // 2
+            reads.items = of(middle)
+            if (await c.call()).get("isError"):
+                high = middle
+            else:
+                low = middle
+        reads.items = of(high)
+        refusal = await c.call()
+        reads.items = of(low)
+        sent = {**ARGUMENTS, "confirm_token": code_of(await c.call())}
+        answer = await c.call(sent)
+        again = await c.call(sent)
+    assert "Send fewer." in said(refusal)
+    assert again["structuredContent"]["replayed"]
+    assert len(again["structuredContent"]["items"]) == MAX_ITEMS
+    assert again["structuredContent"]["items"] == answer["structuredContent"]["items"]
+    assert all(f"- {item}" in said(again) for item in answer["structuredContent"]["items"])
+    assert "(cut)" not in said(again)
+    assert len(rig.sonarr.writes) == 1
+
+
+async def test_a_long_title_is_shown_whole_everywhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    title = "Pilot " + "long " * 100 + "end"
+    rig = Rig(tmp_path, monkeypatch, action=spec(Reads(title)))
+    async with rig.running() as c:
+        preview = await c.call()
+        sent = {**ARGUMENTS, "confirm_token": code_of(preview)}
+        answer = await c.call(sent)
+        again = await c.call(sent)
+    for result in (preview, answer, again):
+        assert result["structuredContent"]["items"] == [fenced(title)]
+        assert "truncated" not in said(result)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["Cookie: The Monster", "Authorization: Granted", "X-Api-Key: none", "password=hunter2"],
+)
+async def test_a_title_that_reads_like_a_header_hides_no_other_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=spec(Reads(header, "Episode Two", "Episode Three")))
+    async with rig.running() as c:
+        await c.call({**ARGUMENTS, "confirm_token": code_of(await c.call())})
+    planned = [str(row["plan"]) for row in rig.rows() if row["plan"] is not None]
+    assert planned
+    assert all(" | Episode Two | Episode Three" in plan for plan in planned)
+    assert all("monitored: yes to no; items: " in plan for plan in planned)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Authorization:", "Zm9vZmFrZTAwMDA"),
+        ('password="', "fake-pass-0000"),
+        ("Cookie: ", "session-fake-0000"),
+        ("Authorization: Bearer", "fake0000fake0000"),
+        ("password", "= fake-pass-0000"),
+    ],
+)
+async def test_a_value_named_in_one_item_and_given_in_the_next_is_not_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, second: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=spec(Reads(first, second, "Episode Three")))
+    async with rig.running() as c:
+        await c.call({**ARGUMENTS, "confirm_token": code_of(await c.call())})
+    planned = [str(row["plan"]) for row in rig.rows() if row["plan"] is not None]
+    assert planned
+    for plan in planned:
+        assert second.removeprefix("= ") not in plan
+        assert plan.endswith("| Episode Three")
+
+
+@pytest.mark.parametrize("items", [("fake-api-", "key-0000"), ("x fake-api-key", "-0000")])
+async def test_a_held_value_split_over_two_items_is_not_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, items: tuple[str, str]
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=spec(Reads(*items)))
+    async with rig.running() as c:
+        await c.call({**ARGUMENTS, "confirm_token": code_of(await c.call())})
+    for row in rig.rows():
+        assert not any(item in str(row["plan"]) for item in items)
+
+
 async def test_items_hold_no_held_value_and_no_fence_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -82,7 +199,16 @@ async def test_items_hold_no_held_value_and_no_fence_of_their_own(
     assert all(KEY not in str(row) for row in rig.rows())
 
 
-@pytest.mark.parametrize("items", [titles(MAX_ITEMS + 1), titles(13, 240), ("\u00e9" * 1501,)])
+@pytest.mark.parametrize(
+    "items",
+    [
+        titles(MAX_ITEMS + 1),
+        titles(MAX_ITEMS, 600),
+        ("x" * 9000,),
+        ("\u00e9" * 5000,),
+        tuple(f"{n} ".ljust(120, "&") for n in range(MAX_ITEMS)),
+    ],
+)
 async def test_too_many_items_are_refused_with_no_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, items: tuple[str, ...]
 ) -> None:
