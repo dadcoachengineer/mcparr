@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from mcparr.tokens import make_token
 from mcparr.web.writes import running_state
 from mcparr.writes import journal as journal_module
 from mcparr.writes import lease as lease_module
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, PersonReason
 from mcparr.writes.harness import (
     BUSY_AFTER_SECONDS,
     BUSY_MESSAGE,
@@ -1415,6 +1416,27 @@ def test_the_pause_covers_the_questions_where_a_person_confirms(
     monkeypatch.setattr(harness.limits, "_settings", lambda: only_questions)
     monkeypatch.setattr(harness.previews, "confirmer_of", lambda *a, **k: who)
     assert (harness.restore_left() is not None) is (who is Confirmer.PERSON)
+
+
+def test_the_pause_covers_the_questions_of_an_action_whose_plan_may_ask_a_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: None
+) -> None:
+    server = pause_of(tmp_path, SWITCHES)
+    harness = harness_of(server.service)
+    only_questions = LimitSettings(
+        caps=dict.fromkeys(ActionClass, Caps(None, None)),
+        cooldown_minutes=None,
+        pause_minutes=None,
+    )
+    monkeypatch.setattr(harness.limits, "_settings", lambda: only_questions)
+    monkeypatch.setattr(harness.previews, "confirmer_of", lambda *a, **k: Confirmer.MODEL)
+    assert harness.restore_left() is None
+    actions = dict(server.service.actions.actions)
+    name, spec = next(iter(actions.items()))
+    actions[name] = replace(spec, plan_reasons=frozenset({PersonReason.NEW_NAME}))
+    registry = replace(server.service.actions, actions=actions)
+    monkeypatch.setattr(server.service, "actions", registry)
+    assert harness.restore_left() is not None
 
 
 def test_a_pause_that_cannot_be_looked_at_costs_one_line_and_not_the_lease(
