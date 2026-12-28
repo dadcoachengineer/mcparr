@@ -48,7 +48,7 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
-from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
+from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments, check_request
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
@@ -105,6 +105,13 @@ MAY_HAVE_SENT_BEFORE: Final = (
     "look in the journal or the app before doing anything else."
 )
 NOTHING: Final = "Nothing was sent."
+# The most the titles of a change's items take together, in UTF-8: every one is shown in the
+# preview, the journal and the kept answer, each of which has a size of its own.
+MAX_ITEM_BYTES: Final = 3000
+TOO_MANY_ITEMS: Final = (
+    f"This change names more items than MCParr can show: at most {MAX_ITEMS}, and fewer where "
+    f"their titles are long. Send fewer. {NOTHING}"
+)
 INTERNAL: Final = "internal error; nothing was sent"
 NOT_HERE: Final = f"changes are not available on this server now. {NOTHING}"
 NOT_FOR_CALLER: Final = f"this action is not available to this caller. {NOTHING}"
@@ -844,10 +851,13 @@ class Previews:
 
     def _held_to_rules(self, action: ActionSpec, plan: Plan) -> Plan:
         """``plan`` with every reason for a person written into it, so that the fingerprint and
-        the store have them."""
+        the store have them. One that names too many items to show each is refused."""
         if plan.privacy is not None and not action.targets_torrent:
             _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
             raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
+        size = sum(len(item.encode("utf-8", "surrogatepass")) for item in plan.items)
+        if len(plan.items) > MAX_ITEMS or size > MAX_ITEM_BYTES:
+            raise refused(TOO_MANY_ITEMS)
         return replace(plan, person_reasons=person_reasons(action, plan))
 
     # --- the preview -----------------------------------------------------------------------------
@@ -942,6 +952,7 @@ class Previews:
                 }
                 for change in plan.changes
             ]
+            items = [app_text(action.service, "item", item) or "(no title)" for item in plan.items]
             # An action's own words, masked like the rest.
             means = (
                 self._service.mask(action.meaning(plan))
@@ -963,8 +974,11 @@ class Previews:
                     f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
                     for one in changes
                 ),
+                *([f"Items ({len(items)}):"] if items else []),
+                *(f"- {item}" for item in items),
                 *needs,
             ],
+            items=items,
             person_needed=needs,
         )
 
@@ -1032,17 +1046,22 @@ class Described:
     heading: str
     target: str
     lines: list[str]
+    items: list[str]
     person_needed: list[str]
 
     def more(self) -> dict[str, list[str]]:
         """What a structured answer holds only where there is something to say."""
-        found = {"person_needed": self.person_needed}
+        found = {"items": self.items, "person_needed": self.person_needed}
         return {key: value for key, value in found.items() if value}
 
 
 def plan_words(plan: Plan) -> str:
-    """The changes of ``plan`` as the journal's text holds them, for the journal to mask."""
-    return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
+    """The changes of ``plan``, and every item they are to, as the journal's text holds them,
+    for the journal to mask."""
+    words = "; ".join(
+        f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes
+    )
+    return f"{words}; items: {' | '.join(plan.items)}" if plan.items else words
 
 
 def _plain(value: object) -> str:

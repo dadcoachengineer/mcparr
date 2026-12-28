@@ -1296,7 +1296,7 @@ def _shown(value: object) -> str:
 
 
 # What of a success's structured answer a repeat gets again.
-_KEPT: Final = ("target", "changes", "person_needed")
+_KEPT: Final = ("target", "changes", "items", "person_needed")
 
 
 def _encoded(reply: Reply, word: str) -> str:

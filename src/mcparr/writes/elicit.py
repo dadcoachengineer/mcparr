@@ -229,6 +229,7 @@ def form_schema() -> types.ElicitRequestedSchema:
 # The question a person reads, in the order it is said. MCParr's words are all here but two, which
 # are the action's own: its phrase for what a yes does, and what the change means.
 _ASKS: Final = "{phrase} {title} in {app}{instance}?"
+_ITEMS: Final = "The items, {count} in all: {items}."
 _GOES: Final = "{field} goes from {old} to {new}."
 _LASTING: Final = "This cannot be undone."
 _UNSAID: Final = "MCParr asks {app} to make this change."
@@ -276,8 +277,10 @@ class PromptTooLong(Exception):
     """A change cannot be put to a person so that they see what it is: it is too long, or two
     different things in it would read alike. None is asked."""
 
-    def __init__(self) -> None:
-        super().__init__("This change cannot be shown to a person clearly. Nothing was sent.")
+    def __init__(self, advice: str = "") -> None:
+        super().__init__(
+            f"This change cannot be shown to a person clearly.{advice} Nothing was sent."
+        )
 
 
 @dataclass(frozen=True)
@@ -338,8 +341,8 @@ def build_prompt(
     without a yes. It is plain text: each value from outside MCParr is cleaned, masked by
     ``mask``, rid of anything that looks like an angle bracket and put between double angle
     brackets. A name that says which item it is may be cut; the old and new values of a change
-    never are. It takes no argument of the call, so no word of the model is in it but what the
-    plan's changes hold, and that is bracketed as well.
+    and the titles of the items it takes never are. It takes no argument of the call, so no word
+    of the model is in it but what the plan's changes hold, and that is bracketed as well.
 
     Raises :class:`PromptTooLong` rather than leave anything of a change out, or show two
     different values so that they read alike."""
@@ -394,6 +397,10 @@ def build_prompt(
             instance="" if instance is None else f" ({_unbracketed(clean_text(instance))[:most]})",
         )
     ]
+    if plan.items:
+        # Each one whole: a title is never cut here.
+        items = ", ".join(shown("item", item) for item in plan.items)
+        parts.append(_ITEMS.format(count=len(plan.items), items=items))
     for change in plan.changes:
         old, new = shown("old", change.old), shown("new", change.new)
         # By type too: 5 and "5" are a change, and would read as none.
@@ -421,7 +428,7 @@ def build_prompt(
     parts += [_ONLY_ON_RUN, _BRACKETED]
     prompt = " ".join(parts)
     if len(prompt) >= MAX_PROMPT_CHARS:
-        raise PromptTooLong
+        raise PromptTooLong(" Send fewer items in one call." if plan.items else "")
     _check_apart(values)  # last: what fits is few enough to compare each with each
     return prompt
 

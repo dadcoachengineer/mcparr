@@ -179,7 +179,7 @@ _LENGTHS: Final = {
     "tool": 100,
     "instance": 100,
     "target": 500,
-    "plan": 4000,
+    "plan": 8000,  # holds the title of every item of a change
     "detail": 1000,
 }
 
