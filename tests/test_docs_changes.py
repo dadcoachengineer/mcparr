@@ -166,6 +166,7 @@ def test_the_labels_are_the_interfaces() -> None:
     assert "<summary>Advanced: limits and times</summary>" in changes
     assert "I&apos;ve looked at it" in journal_page
     assert "Check the journal" in journal_page
+    assert 'lease: "MCParr took over changes",' in journal_page
     for label in (
         "Serve MCP over HTTP",
         "Allow changes",
@@ -174,6 +175,7 @@ def test_the_labels_are_the_interfaces() -> None:
         SET_MONITORED.title,
         "I've looked at it",
         "Check the journal",
+        "MCParr took over changes",
     ):
         assert f"**{label}**" in FLAT, label
     assert "under **Advanced** on the Changes page" in FLAT

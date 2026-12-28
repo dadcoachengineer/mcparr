@@ -631,6 +631,44 @@ test("a change that a limit refused shows what was asked, and an older row none"
   await expect(page.locator(".drawer[open] .facts")).toContainText("monitored: yes -> no");
 });
 
+test("a takeover says that a restart is the usual reason", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const takeover = {
+    ...config,
+    attempt: "a4",
+    steps: [
+      { ...config.steps[0]!, event: "lease", client: null, plan: null,
+        detail: "taken over at 2026-01-02 03:04:05 UTC" },
+    ],
+  };
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [takeover, ENTRIES[1]],
+    events: [...JOURNAL.events, "lease"],
+  });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer");
+  const name = entries.first().locator(".entry-what");
+  await expect(name).toHaveText("MCParr took over changes");
+  // The list cuts off a name that is too long, and the text read above would not show it.
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await name.evaluate((cell) => cell.scrollWidth - cell.clientWidth)).toBe(0);
+  }
+  await expect(page.getByLabel("Event").locator("option[value=lease]")).toHaveText(
+    "MCParr took over changes",
+  );
+  await entries.first().locator("summary").click();
+  const opened = entries.first().locator(".drawer-body");
+  await expect(opened).toContainText("normal if MCParr was restarted or upgraded");
+  await expect(opened).toContainText("a second MCParr may be using the same data folder");
+  await expect(opened).toContainText("taken over at 2026-01-02 03:04:05 UTC");
+  // Another kind of entry has no such note.
+  await entries.nth(1).locator("summary").click();
+  await expect(entries.nth(1).locator(".steps")).toBeVisible();
+  await expect(entries.nth(1)).not.toContainText("restarted or upgraded");
+});
+
 test("an unknown outcome is marked as looked at", async ({ page }) => {
   const posts = await fakeJournal(page);
   await logIn(page, "/journal");
