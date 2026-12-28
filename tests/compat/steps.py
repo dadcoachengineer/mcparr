@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import sqlite3
 import time
@@ -13,6 +14,9 @@ from writes.journal_rig import Clock, Rig
 from compat.releases import PATIENCE, Server
 
 ACTION = "sonarr_set_monitored"
+
+# The end of sonarr_item's entry: its output model, then its own title.
+ITEM_TITLE = re.compile(r'("title":"Items"(?:,"type":"object")?\},"title":"Sonarr series)"')
 
 
 def rows(data: Path) -> dict[str, list[dict[str, Any]]]:
@@ -109,3 +113,14 @@ def record_a_change(data: Path) -> None:
         rig.send(settle="applied")
     finally:
         rig.lease.release()
+
+
+def as_now(text: str) -> str:
+    """``text``, a list of tools as an older release sent it, with what has been changed on
+    purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself.
+    Nothing else of the list may differ."""
+    text = text.replace(
+        '"title":"Sonarr series"},"description":"One series by',
+        '"title":"Sonarr series details"},"description":"One series by',
+    )
+    return ITEM_TITLE.sub(r'\1 details"', text)

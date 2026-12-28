@@ -1142,3 +1142,26 @@ async def test_folders_without_an_answer_are_never_cut_by_the_limit_of_64() -> N
 async def test_a_title_that_matches_no_series_does_not_read_as_an_empty_library() -> None:
     output, _ = await call(SONARR, "sonarr_item", {"/api/v3/series": [SERIES]}, {"title": "zzqx"})
     assert output.text() == "sonarr main: no series matches the title"
+
+
+@pytest.mark.parametrize(
+    ("status", "monitored", "said"),
+    [
+        ("continuing", True, ", continuing"),
+        ("ended", False, ", ended, not monitored"),
+        ("ended", None, ", ended"),
+        (None, False, ", not monitored"),
+        (None, None, ""),
+    ],
+)
+async def test_both_series_lines_give_the_status_and_say_only_a_known_not_monitored(
+    status: str | None, monitored: bool | None, said: str
+) -> None:
+    series = {**SERIES, "status": status, "monitored": monitored}
+    one, _ = await call(SONARR, "sonarr_item", {"/api/v3/series/7": series}, {"id": 7})
+    listed, _ = await call(SONARR, "sonarr_series", {"/api/v3/series": [series]})
+    title = one.model_dump()["items"][0]["title"]
+    assert one.text().splitlines()[1] == f"7: {title} (2021){said}, 28/30 episodes"
+    assert listed.text().splitlines()[1] == (
+        f"7: {title} (2021){said}, 28/30 episodes, 0.1 GiB, added 2024-01-02"
+    )

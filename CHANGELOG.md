@@ -3,6 +3,12 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+- **Sonarr's two series tools have their own titles.** `sonarr_item` is now "Sonarr series details".
+- **A series line says more.** `sonarr_series` and `sonarr_item` say "not monitored" where that is
+  so, and `sonarr_series` also gives the status, such as "ended".
+
 ## 0.7.0
 
 MCParr can now make one change: turn monitoring of a Sonarr series on or off. It is off by default.
