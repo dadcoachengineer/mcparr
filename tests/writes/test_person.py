@@ -25,6 +25,7 @@ from mcparr.writes.elicit import (
     CANCELLED,
     DECLINED,
     NEEDS_PERSON,
+    NO_CHOICE,
     NOT_RUN,
     OWNER_MAY_DELEGATE,
     PAUSE_NOTE,
@@ -95,6 +96,15 @@ async def test_a_persons_yes_sends_once_through_the_same_rows(
         "instance": "sonarr-main",
         "replayed": False,
         "already_applied": False,
+        "message": (
+            "The change was made. <<untrusted:sonarr.title>>The Made-Up Lighthouse (2019)<</>>: "
+            "monitored changed from yes to no."
+        ),
+        "target": {
+            "title": "<<untrusted:sonarr.title>>The Made-Up Lighthouse (2019)<</>>",
+            "path_ending": "<<untrusted:sonarr.path>>The Made-Up Lighthouse<</>>",
+        },
+        "changes": [{"field": "monitored", "old": True, "new": False}],
     }
     assert puts(rig) == 1
     # The rows were there before the first byte.
@@ -226,7 +236,7 @@ async def test_a_code_preview_is_not_sent_once_the_setting_asks_a_person(
 ANSWERS: list[tuple[str, dict[str, Any] | None, float, str, str | None, str]] = [
     ("decline", None, 3.0, "declined", None, DECLINED),
     ("accept", {"decision": "Do not run"}, 3.0, "declined", None, NOT_RUN),
-    ("accept", None, 3.0, "declined", None, DECLINED),
+    ("accept", None, 3.0, "declined", None, NO_CHOICE),
     ("cancel", None, 3.0, "cancelled", None, CANCELLED),
     ("accept", {"decision": "Run"}, 0.1, "refused", "too_fast", TOO_FAST),
     ("accept", {"decision": "yes"}, 3.0, "refused", "bad_answer", BAD_ANSWER),
@@ -651,6 +661,7 @@ async def test_the_prompt_limit_asks_nobody(
     assert "questions to a person per hour" in said(result)
     assert (who.asked, puts(rig)) == ([], 0)
     assert details(rig) == [("refused", "limit")]
+    assert [r["plan"] for r in rig.rows()] == ["monitored: yes to no"]
 
 
 async def test_a_no_cools_the_target_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

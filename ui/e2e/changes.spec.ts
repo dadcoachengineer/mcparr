@@ -610,6 +610,27 @@ test("one entry for each change opens to its steps, by keyboard", async ({ page 
   await expect(entries.nth(1)).toContainText("HTTP 202");
 });
 
+test("a change that a limit refused shows what was asked, and an older row none", async ({
+  page,
+}) => {
+  const refused = ENTRIES[3]!;
+  const older = {
+    ...refused,
+    id: 3,
+    attempt: "a0",
+    steps: [{ ...refused.steps[0]!, plan: null, target: "An Older Made Up Show (2018)" }],
+  };
+  await fakeJournal(page, { ...JOURNAL, entries: [refused, older] });
+  await logIn(page, "/journal");
+  const rows = page.locator(".entry-subject");
+  await expect(rows).toHaveText([
+    "A Made Up Show (2019), monitored: yes -> no",
+    "An Older Made Up Show (2018)",
+  ]);
+  await rows.first().click();
+  await expect(page.locator(".drawer[open] .facts")).toContainText("monitored: yes -> no");
+});
+
 test("an unknown outcome is marked as looked at", async ({ page }) => {
   const posts = await fakeJournal(page);
   await logIn(page, "/journal");

@@ -26,6 +26,7 @@ from mcparr.writes.elicit import (
     CANCELLED,
     DECLINED,
     NEEDS_PERSON,
+    NO_CHOICE,
     NO_FIT,
     NOT_RUN,
     OWNER_MAY_DELEGATE,
@@ -268,7 +269,7 @@ NO: dict[str, tuple[dict[str, Any], str, tuple[str, object]]] = {
         NOT_RUN,
         ("declined", None),
     ),
-    "nothing chosen": ({"action": "accept", "content": {}}, DECLINED, ("declined", None)),
+    "nothing chosen": ({"action": "accept", "content": {}}, NO_CHOICE, ("declined", None)),
     "another field": (
         {"action": "accept", "content": {"decision": "Run", "extra": "x"}},
         BAD_ANSWER,

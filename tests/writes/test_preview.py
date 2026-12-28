@@ -1093,6 +1093,7 @@ async def test_a_cooled_target_gets_no_preview(
     row = rig.rows()[-1]
     assert (row["event"], row["detail"], row["target_ref"]) == ("refused", "limit", TARGET)
     assert row["target"] == "The Made-Up Lighthouse (2019)"
+    assert row["plan"] == "monitored: yes to no"
     assert len(str(row["fingerprint"])) == 64
 
 

@@ -120,9 +120,11 @@ _UNASKED: Final = "Some clients refuse without asking the person."
 # which limit refuses it, and it gives no time for a pause that another caller's ends started.
 PAUSE_NOTE: Final = "A pause may apply; the next call then says so."
 _ASK_FIRST: Final = f"Nothing was sent. Ask the user before you call again. {PAUSE_NOTE}"
-DECLINED: Final = f"The change was declined. {_ASK_FIRST} {_UNASKED}"
+# The three noes. None says that a person answered: a program can answer by itself.
+DECLINED: Final = f"The program declined the question. {_ASK_FIRST} {_UNASKED}"
 # For the form's own "Do not run": the form came back with a choice, so it was shown.
-NOT_RUN: Final = f"The change was declined. {_ASK_FIRST}"
+NOT_RUN: Final = f"The question was answered with Do not run. {_ASK_FIRST}"
+NO_CHOICE: Final = f"The form came back without a choice. {_ASK_FIRST}"
 CANCELLED: Final = f"The confirmation was cancelled. {_ASK_FIRST} {_UNASKED}"
 _CALL_AGAIN: Final = f"Nothing was sent; call again. {PAUSE_NOTE}"
 TIMED_OUT: Final = f"Nobody answered in time. {_CALL_AGAIN}"
@@ -541,7 +543,7 @@ def _judged(result: object, latency_ms: int, min_person_ms: int, *, shown: bool)
     if set(content) - {_FIELD} or decision not in (None, DO_NOT_RUN, RUN):
         return _refused("bad_answer", BAD_ANSWER, breaker=True, shown=shown)
     if decision != RUN:
-        said = NOT_RUN if decision == DO_NOT_RUN else DECLINED
+        said = NOT_RUN if decision == DO_NOT_RUN else NO_CHOICE
         return Refused(Event.DECLINED, None, said, True, shown, latency_ms)
     return Approved(latency_ms, shown)
 

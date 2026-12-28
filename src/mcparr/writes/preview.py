@@ -658,7 +658,9 @@ class Previews:
                 action_class=call.action.cls.value,
                 target=target,
                 target_ref=reference,
-                plan=said,
+                # A limit's refusal says what was asked. The guard's (``said``) does not: there
+                # the request itself was found unsafe.
+                plan=plan_words(plan) if reason is Reason.LIMIT and plan is not None else said,
                 fingerprint=state,
                 detail=reason.value,
                 confirmed_by=confirmed_by,
@@ -977,6 +979,17 @@ class Described:
     heading: str
     target: str
     lines: list[str]
+
+
+def plan_words(plan: Plan) -> str:
+    """The changes of ``plan`` as the journal's text holds them, for the journal to mask."""
+    return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
+
+
+def _plain(value: object) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value)
 
 
 def _field(service: str, name: str) -> str:

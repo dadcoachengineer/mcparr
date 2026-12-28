@@ -144,6 +144,9 @@ class Refusal:
     ends_in: float | None = None
     settings_unread: bool = False
     """Some of the limit settings could not be read, and the strictest was used."""
+    why: str | None = None
+    """What the caller's own token did that paused this target, in MCParr's words. None for every
+    other refusal, and where another caller's call is the latest."""
 
     @property
     def tell_owner(self) -> bool:
@@ -155,10 +158,12 @@ class Refusal:
         text = f"Refused by a limit: {self.limit.value}. Nothing was sent."
         if self.settings_unread:
             text = f"{text} Some limit settings cannot be read."
-        if self.ends_in is None:
-            return text
-        minutes = max(1, math.ceil(self.ends_in / 60))
-        return f"{text} It ends in about {minutes} minute{'' if minutes == 1 else 's'}."
+        if self.ends_in is not None:
+            minutes = max(1, math.ceil(self.ends_in / 60))
+            text = f"{text} It ends in about {minutes} minute{'' if minutes == 1 else 's'}."
+        if self.why is not None:
+            text = f"{text} The pause is there because {self.why}."
+        return text
 
 
 @dataclass(frozen=True)
@@ -784,8 +789,11 @@ class Limits:
         if not recent:
             return None
         youngest = min(recent, key=lambda one: one.age)
-        own = youngest.row.token_id == subject.token_id
-        return Refusal(Limit.COOLDOWN, window - youngest.age if own else None)
+        if youngest.row.token_id != subject.token_id:
+            return Refusal(Limit.COOLDOWN)
+        # A row whose target cannot be told may be of another: then nothing is said of this one.
+        why = _why_cooled(youngest) if youngest.row.target_ref == target else None
+        return Refusal(Limit.COOLDOWN, window - youngest.age, why=why)
 
     def _breaker(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject
@@ -864,6 +872,29 @@ def _starts_cooldown(row: _Row) -> bool:
     if row.event in ("sending", "declined", "cancelled", "timed_out"):
         return True
     return row.event == "refused" and row.reason not in _NO_COOLDOWN | _QUIET
+
+
+_QUESTION_ENDS: Final = MappingProxyType(
+    {
+        "declined": "the last question about it ended in a no",
+        "cancelled": "the last question about it was cancelled",
+        "timed_out": "the last question about it was not answered",
+        "refused": "the last try was refused",
+    }
+)
+
+
+def _why_cooled(one: _Aged) -> str | None:
+    """What the row that paused a target was, for the caller whose own row it is."""
+    if one.row.event != "sending":
+        return _QUESTION_ENDS.get(one.row.event)
+    # "Tried": the row stands for a change that was made, refused by the app or never known.
+    minutes = int(one.age // 60)
+    if minutes < 1:
+        ago = "less than a minute ago"
+    else:
+        ago = f"{minutes} minute{'' if minutes == 1 else 's'} ago"
+    return f"a change to it was tried {ago}"
 
 
 def _may_be_target(stored: object, target: str) -> bool:

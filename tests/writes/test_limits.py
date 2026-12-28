@@ -423,6 +423,76 @@ def test_another_callers_pause_has_no_end_to_tell(tmp_path: Path) -> None:
     assert found == Refusal(Limit.COOLDOWN, None)
 
 
+GENERAL = "Refused by a limit: a pause for this target. Nothing was sent."
+OTHERS = other(token_id="t_other")
+ENDS: list[tuple[str, Reason | None, str]] = [
+    ("declined", None, "the last question about it ended in a no"),
+    ("cancelled", None, "the last question about it was cancelled"),
+    ("timed_out", None, "the last question about it was not answered"),
+    ("refused", Reason.TOO_FAST, "the last try was refused"),
+]
+
+
+@pytest.mark.parametrize(("event", "reason", "why"), ENDS)
+def test_a_callers_own_pause_says_why(
+    tmp_path: Path, event: str, reason: Reason | None, why: str
+) -> None:
+    server = Server(tmp_path, LimitSettings())
+    server.record(event, reason=reason)
+    found = server.limits.confirm(SUBJECT)
+    assert found is not None
+    assert found.message == (
+        f"{GENERAL} It ends in about 10 minutes. The pause is there because {why}."
+    )
+
+
+@pytest.mark.parametrize("outcome", ["", "applied", "failed", "unknown", "applied_unverified"])
+@pytest.mark.parametrize(
+    ("seconds", "ago"),
+    [(0, "less than a minute"), (60, "1 minute"), (179, "2 minutes")],
+)
+def test_a_pause_after_a_change_says_how_long_ago_it_was_tried(
+    tmp_path: Path, outcome: str, seconds: int, ago: str
+) -> None:
+    server = Server(tmp_path, LimitSettings())
+    assert server.send(outcome=outcome) is None
+    server.tick(seconds)
+    found = server.limits.confirm(SUBJECT)
+    assert found is not None
+    assert found.why == f"a change to it was tried {ago} ago"
+
+
+@pytest.mark.parametrize(
+    ("event", "reason"), [(event, reason) for event, reason, _ in ENDS] + [("sending", None)]
+)
+@pytest.mark.parametrize("own_before", [False, True])
+def test_another_callers_pause_says_nothing_of_that_caller(
+    tmp_path: Path, event: str, reason: Reason | None, own_before: bool
+) -> None:
+    server = Server(tmp_path, LimitSettings())
+    if own_before:
+        server.record("declined")
+        server.tick(60)
+    if event == "sending":
+        # Sent past the pause that this caller's own row started.
+        server.tick(600 if own_before else 0)
+        assert server.send(OTHERS) is None
+    else:
+        server.record(event, OTHERS, reason=reason)
+    found = server.limits.confirm(SUBJECT)
+    assert found is not None
+    assert found.message == GENERAL
+
+
+def test_no_reason_is_given_from_a_row_whose_target_cannot_be_told(tmp_path: Path) -> None:
+    server = Server(tmp_path, LimitSettings())
+    server.record("declined", target_ref=None)
+    found = server.limits.confirm(SUBJECT)
+    assert found is not None
+    assert found.limit is Limit.COOLDOWN
+    assert found.why is None
+
+
 @pytest.mark.parametrize(
     ("event", "reason"),
     [

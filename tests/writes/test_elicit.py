@@ -29,6 +29,7 @@ from mcparr.writes.elicit import (
     CANCELLED,
     DECLINED,
     NEEDS_PERSON,
+    NO_CHOICE,
     NO_FIT,
     NOT_RUN,
     TIMED_OUT,
@@ -105,8 +106,8 @@ ANSWERS = [
     ("cancel", None, 3.0, Event.CANCELLED, None, False, CANCELLED),
     ("cancel", {"decision": "Run"}, 3.0, Event.CANCELLED, None, False, CANCELLED),
     ("accept", {"decision": "Do not run"}, 3.0, Event.DECLINED, None, True, NOT_RUN),
-    ("accept", {}, 3.0, Event.DECLINED, None, True, DECLINED),
-    ("accept", None, 3.0, Event.DECLINED, None, True, DECLINED),
+    ("accept", {}, 3.0, Event.DECLINED, None, True, NO_CHOICE),
+    ("accept", None, 3.0, Event.DECLINED, None, True, NO_CHOICE),
     ("accept", {"decision": "Run"}, 0.05, Event.REFUSED, "too_fast", True, TOO_FAST),
     ("accept", {"decision": "Run"}, 1.499, Event.REFUSED, "too_fast", True, TOO_FAST),
     ("accept", {"decision": "run"}, 3.0, Event.REFUSED, "bad_answer", True, BAD_ANSWER),
@@ -952,11 +953,16 @@ def test_a_refusal_says_once_that_a_client_may_not_have_asked(message: str) -> N
     assert message.count("Some clients refuse without asking the person.") == 1
 
 
-def test_a_choice_made_in_the_form_is_not_put_down_to_the_client() -> None:
-    assert NOT_RUN == (
-        "The change was declined. Nothing was sent. Ask the user before you call again. "
+def test_each_of_the_three_noes_says_which_it_was() -> None:
+    then = (
+        "Nothing was sent. Ask the user before you call again. "
         "A pause may apply; the next call then says so."
     )
+    assert f"The question was answered with Do not run. {then}" == NOT_RUN
+    assert f"The form came back without a choice. {then}" == NO_CHOICE
+    assert (
+        f"The program declined the question. {then} Some clients refuse without asking the person."
+    ) == DECLINED
 
 
 # --- the step before a question goes out ----------------------------------------------------

@@ -44,8 +44,8 @@ started continue. Id <<series:7:tvdb:900001>>. Nothing changes unless you choose
 ```
 
 It has one field, **Decision**, with the choices **Do not run** and **Run**. To make the change,
-choose **Run** and then accept the form (in Claude Code: **Accept**). Anything else, or no answer,
-changes nothing.
+choose **Run** and then accept the form: **Accept** in Claude Code in a terminal, **Submit** on the
+Code tab of the Claude desktop app. Anything else, or no answer, changes nothing.
 
 **A yes shows that your program answered, not that a person did.** Some programs can be set up to
 answer for you.
@@ -64,7 +64,9 @@ ask you.
 | The answer says | What it means |
 | --- | --- |
 | `The change was made.` | Done. |
-| `The change was declined.` | The answer was no. Some programs say no without asking you. |
+| `The question was answered with Do not run.` | The form came back with **Do not run**. Nothing was sent. |
+| `The program declined the question.` | Your program said no. Some do so without asking you. |
+| `The form came back without a choice.` | Neither **Run** nor **Do not run** was chosen. Nothing was sent. |
 | `The confirmation was cancelled.` | The question was closed. Nothing was sent. |
 | `Nobody answered in time.` | Nothing was sent. Ask again if you still want it. |
 | `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
