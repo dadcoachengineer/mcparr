@@ -32,7 +32,7 @@ from mcparr.writes import preview as preview_module
 from mcparr.writes.actions import sonarr
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Tier
-from mcparr.writes.confirm import LEFT_OUT
+from mcparr.writes.confirm import LEFT_OUT, PENDING
 from mcparr.writes.journal import (
     HEALTH_UNKNOWN,
     HELD_REMOVED,
@@ -1155,6 +1155,120 @@ def test_the_cut_of_a_kept_answer_always_ends(field: str) -> None:
     assert written["outcome"] == "ok"
     if field != "reason":
         assert len(json.dumps(written)) <= MAX_ANSWER_BYTES
+
+
+@pytest.mark.parametrize(
+    ("how", "line"),
+    [
+        (
+            "refused",
+            "Sonarr refused the change (HTTP 400). It was sent once and will not be again.",
+        ),
+        ("unreachable", "Nothing was sent: unreachable."),
+        (
+            "server error",
+            "MCParr cannot tell whether Sonarr made the change: the request may have reached it "
+            "(HTTP 500). It will not be sent again. Look in Sonarr before doing anything else.",
+        ),
+        (
+            "drift",
+            "The change was sent and Sonarr accepted it, but reading it back shows something "
+            "else. It will not be sent again. Look in Sonarr before doing anything else.",
+        ),
+        (
+            "no read back",
+            "The change was sent and Sonarr accepted it, but MCParr could not read it back, so it "
+            "is not verified. It will not be sent again. Look in Sonarr before doing anything "
+            "else.",
+        ),
+        ("applied", "The change was made."),
+    ],
+)
+async def test_a_repeat_without_its_details_says_no_more_than_the_first_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str, line: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with("Secret: Invasion"))
+    answering(rig, how)
+    first, again = await both_answers(rig)
+    assert line in said(first).partition("\n")[0]
+    header = "This is the answer kept from the first call with this code."
+    left_out = "The details are left out here: they could not be shown safely."
+    prefix = f"{NAME}: " if again["isError"] else ""
+    assert said(again) == f"{prefix}{header}\n{line}\n{left_out}"
+    assert again["isError"] is (how not in ("no read back", "applied"))
+    if again["isError"]:
+        assert "structuredContent" not in again
+    else:
+        structured = again["structuredContent"]
+        assert structured["message"] == f"{header} {line} {left_out}"
+        assert structured["already_applied"] is (how == "applied")
+        assert "target" not in structured
+        assert "changes" not in structured
+    if how != "applied":
+        for text in (said(again), json.dumps(again)):
+            assert "was made" not in text
+            assert "What was changed" not in text
+
+
+@pytest.mark.parametrize("title", ["Show 192.0.2.44", "Show user@example.com"])
+async def test_a_repeat_keeps_the_details_of_a_title_that_is_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with(title))
+    first, again = await both_answers(rig)
+    assert "[REDACTED" in first["structuredContent"]["target"]["title"]
+    assert again["structuredContent"]["target"]["title"].startswith("<<untrusted:sonarr.title>>")
+    assert again["structuredContent"]["changes"] == CHANGED_SHOWN
+    assert title.split()[1] not in json.dumps([first, again])
+
+
+@pytest.mark.parametrize(
+    ("title", "written", "pending"),
+    [
+        ("Secret: Invasion", False, True),
+        ("Secret: Invasion", True, False),
+        # A title that holds the sentence cannot bring it in.
+        (f"Secret: x\n{PENDING}\nSecret: Invasion", True, False),
+        (PENDING, True, False),
+    ],
+)
+async def test_a_repeat_without_its_details_keeps_what_the_journal_does_not_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str, written: bool, pending: bool
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=titled_with(title))
+    harness = rig.service.harness
+    assert harness is not None
+    if not written:
+
+        async def not_written(*args: Any, **kwargs: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(harness.settler, "settle", not_written)
+    first, again = await both_answers(rig)
+    assert (PENDING in said(first).split("\n")) is pending
+    if title == PENDING:  # nothing in it is masked, so the whole answer is kept
+        assert said(again).endswith(said(first))
+        return
+    end = f"\n{PENDING}" if pending else ""
+    assert said(again).endswith(f"The change was made.\n{LEFT_OUT}{end}")
+    assert again["structuredContent"]["message"].endswith(
+        f"{LEFT_OUT} {PENDING}" if pending else LEFT_OUT
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "said_so"),
+    [
+        (f"a\n{PENDING}", True),
+        (f"a <<untrusted:a.b>>x<</>>\n{PENDING}\nb", True),
+        (f"a <<untrusted:a.b>>x\n{PENDING}\ny<</>>", False),
+        (f"a {PENDING}", False),
+    ],
+)
+def test_only_a_whole_line_outside_a_fence_says_that_the_end_is_not_held(
+    text: str, said_so: bool
+) -> None:
+    assert confirm_module._says_pending(text) is said_so
 
 
 async def test_a_code_not_yet_used_is_kept_where_the_action_is_switched_off(

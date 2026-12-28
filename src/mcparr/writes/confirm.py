@@ -146,7 +146,7 @@ INTERNAL: Final = f"internal error. {NOTHING}"
 FIRST_ANSWER: Final = "This is the answer kept from the first call with this code."
 FIRST_ANSWERED: Final = "This is the answer kept from the first answer to this question."
 # In place of a kept answer's details, where masking them again broke a fence.
-LEFT_OUT: Final = "What was changed is left out here: it could not be shown safely."
+LEFT_OUT: Final = "The details are left out here: they could not be shown safely."
 _FENCE_MARKS: Final = re.compile(rf"<<untrusted:[^<>]*>>|{re.escape(FENCE_CLOSE)}")
 
 
@@ -1072,6 +1072,9 @@ class Confirms:
                 if not _same_fences(line, sentence):
                     sentence = ""
                 sentence = f"{sentence}\n{LEFT_OUT}".lstrip("\n")
+                # MCParr's own sentence too, and it holds for the kept answer whatever it was.
+                if _says_pending(kept):
+                    sentence = f"{sentence}\n{PENDING}"
             text = f"{first}\n{sentence if broken else masked}"
         structured = None
         if outcome == "ok":
@@ -1245,6 +1248,18 @@ def _same_fences(before: str, after: str) -> bool:
     """Whether ``after`` has the fences of ``before``, each whole."""
     marks = _fences(before)
     return marks is not None and _fences(after) == marks
+
+
+def _says_pending(text: str) -> bool:
+    """Whether :data:`PENDING` is a whole line of ``text`` outside every fence: MCParr's own, not
+    a name from the app that reads like it."""
+    fenced = False
+    for line in text.split("\n"):
+        if not fenced and line == PENDING:
+            return True
+        for mark in _FENCE_MARKS.findall(line):
+            fenced = mark != FENCE_CLOSE
+    return False
 
 
 def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: bool) -> str:
