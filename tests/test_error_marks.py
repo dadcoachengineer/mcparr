@@ -243,3 +243,32 @@ def test_the_app_text_of_every_field_is_held_against_the_whole(field: int) -> No
     lines = [f"Target: {app_text('sonarr', 'value', one)}." for one in said]
     answer = answered("\n".join([FIRST, *lines]))
     assert answer == f"{FIRST}\n{LEFT_OUT}"
+
+
+def test_what_is_left_of_an_error_is_masked_too() -> None:
+    held = HeldSecrets(["main"])
+    with holding(held):
+        message, _ = failed("Cookie: A Love Story")
+    answer = answered(message, held)
+    assert answer.endswith(LEFT_OUT), answer
+    assert "on instance [REDACTED]." in answer
+    assert "main" not in answer
+
+
+def test_mcparr_own_names_stay_where_the_parts_are_masked_alone() -> None:
+    # A login that is the kind's name: MCParr's own word stays, in the parts and in the whole
+    # text they are held against.
+    tool = "transmission_torrents"
+    fenced = app_message("transmission", "result", "Secret: x")
+    message = f"{tool}: transmission instance 'main': the app refused the request: {fenced}"
+    at = message.index("transmission instance")
+    result = _error_result(
+        message,
+        HeldSecrets(["transmission"], user_names=["transmission"]),
+        "transmission",
+        tool=tool,
+        own=[(at, at + len("transmission"))],
+    )
+    (content,) = result.content
+    assert isinstance(content, types.TextContent)
+    assert content.text == message
