@@ -3,6 +3,13 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Changed:**
+
+- The Journal's "Another server took over" is now "MCParr took over making changes". The opened
+  entry and the guide say that a restart or an upgrade is the usual reason (#655).
+
 ## 0.7.1
 
 Clearer answers, mostly from the first production test of 0.7.0. The apps and tools are the same,
