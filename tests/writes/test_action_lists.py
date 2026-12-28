@@ -13,7 +13,12 @@ from pydantic import Field, ValidationError
 
 from mcparr.outbound.rules import BodyKind
 from mcparr.safety.redact import HeldSecrets
-from mcparr.tools.registry import ActionRegistry, RegistryError
+from mcparr.tools.registry import (
+    FREE_TEXT,
+    ActionRegistry,
+    RegistryError,
+    check_input_schema,
+)
 from mcparr.writes.actions.sonarr import SET_MONITORED, SetMonitoredInput
 from mcparr.writes.classes import ArgKind
 from mcparr.writes.guard import GuardRefused, check_arguments
@@ -95,6 +100,9 @@ def test_a_list_can_be_left_out_where_it_keeps_its_bounds() -> None:
         (Annotated[list[Name], ArgKind.ACTED], BOUNDS),
         (list[Number] | Number, BOUNDS),
         (list[Number], Field(default=[1], min_length=1, max_length=25)),
+        # A constraint beside the two bounds, which could let pydantic convert what was sent.
+        (list[Number], Field(min_length=1, max_length=25, strict=False)),
+        (list[Number], Field(min_length=1, max_length=25, json_schema_extra={FREE_TEXT: True})),
     ],
 )
 def test_no_other_list_is_taken(annotation: Any, field: Any) -> None:
@@ -102,9 +110,32 @@ def test_no_other_list_is_taken(annotation: Any, field: Any) -> None:
         build(annotation, field)
 
 
-def test_a_read_tool_still_takes_no_list() -> None:
-    from mcparr.tools.registry import check_input_schema
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        {},
+        {"minItems": 1},
+        {"maxItems": 25},
+        {"minItems": 0, "maxItems": 25},
+        {"minItems": 1, "maxItems": 26},
+    ],
+)
+def test_the_published_schema_itself_is_held_to_the_bounds(bounds: dict[str, int]) -> None:
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "values": {"type": "array", "items": {"type": "integer", "minimum": 1, "maximum": 9}}
+        },
+    }
+    schema["properties"]["values"].update(bounds)  # type: ignore[index]
+    with pytest.raises(RegistryError):
+        check_input_schema("fakearr_set_flag", schema, allowed=frozenset(), lists=True)
+    schema["properties"]["values"].update({"minItems": 1, "maxItems": 25})  # type: ignore[index]
+    check_input_schema("fakearr_set_flag", schema, allowed=frozenset(), lists=True)
 
+
+def test_a_read_tool_still_takes_no_list() -> None:
     schema = made(list[Number]).model_json_schema()
     with pytest.raises(RegistryError):
         check_input_schema("fakearr_status", schema, allowed=frozenset())

@@ -28,6 +28,7 @@ from mcparr.writes.classes import (
     reason_sentences,
 )
 from mcparr.writes.elicit import OWNER_MAY_DELEGATE
+from mcparr.writes.preview import Previews
 from mcparr.writes.spec import ActionSpec, ActionSpecError, Plan, PlanContext, Target
 from mcparr.writes.token import Binding, PreviewError, PreviewStore, Turn, fingerprint
 from writes.action_fixtures import action
@@ -196,6 +197,21 @@ async def test_a_2026_client_that_cannot_ask_gets_the_reason(
     assert result["isError"]
     assert puts(rig) == 0
     assert SENTENCE[PersonReason.NEW_NAME] in said(result)
+
+
+@pytest.mark.parametrize("reason", [None, PersonReason.NEW_NAME])
+async def test_the_asking_itself_offers_no_way_out_for_a_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: PersonReason | None
+) -> None:
+    """The preview refuses a client that cannot be asked. Were it to let one through, the
+    asking would refuse it too, and offers the owner's setting only where that would help."""
+    reads = Reads(frozenset() if reason is None else frozenset({reason}))
+    monkeypatch.setattr(Previews, "_askable", lambda *a, **k: None)
+    async with served(tmp_path, monkeypatch, spec(reads), can_ask=False) as (s, client, _):
+        result = await s.ask(client)
+        assert result.is_error
+        assert puts(s.rig) == 0
+        assert (OWNER_MAY_DELEGATE in said_of(result)) is (reason is None)
 
 
 async def test_a_reason_that_appears_after_the_preview_ends_the_code(
