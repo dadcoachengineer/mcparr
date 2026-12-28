@@ -1,8 +1,9 @@
 # Changes
 
-Version 0.7.0 can make one change: turn monitoring of a Sonarr series on or off. It is off until
-you switch it on. MCParr never changes a torrent, a queue, a file, a request or a container. Each
-change is sent at most once and recorded.
+MCParr can turn monitoring of a Sonarr series on or off (since 0.7.0), and set the category or
+tags of one torrent in qBittorrent (see [A torrent's category and tags](#a-torrents-category-and-tags)).
+Each change is off until you switch it on, is sent at most once and recorded. MCParr does not
+delete, stop or move a torrent, and changes no queue, file, request or container.
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -159,4 +160,28 @@ wrong value under `writes` does not stop MCParr, and the **Changes** page shows 
 writes:
   person_clients:
     - name-as-activity-shows-it
+```
+
+## A torrent's category and tags
+
+Switch them on as above, for your qBittorrent: **Set a torrent's category**
+(`qbittorrent_set_category`) and **Add or remove a torrent's tags** (`qbittorrent_change_tags`).
+Name the torrent by the `download` code that `qbittorrent_torrents` gives. A person confirms each
+change unless you let the assistant; for a private torrent, one MCParr can't tell about, or a new
+tag, a person always does.
+
+- **Other tools may act on a category or tag**: Sonarr, Radarr, cleanup tools, and a program
+  qBittorrent runs when a download finishes. They could move or remove the torrent later.
+- **A category is refused** when automatic torrent management is on for the torrent (files could
+  move), when the category does not exist, or when it could give the torrent other share limits or
+  another action at the limit, or MCParr can't tell. Such a limit can remove a torrent with its
+  files.
+- **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
+  `protected` is never added or removed:
+
+```yaml
+writes:
+  tags:
+    allowed: [reviewed, keep]
+    protected: [do-not-touch]
 ```

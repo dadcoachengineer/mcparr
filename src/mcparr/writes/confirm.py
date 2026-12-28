@@ -357,7 +357,7 @@ class Confirms:
         if call.may_have_sent():
             said = UNCERTAIN
             if call.person:
-                said = PERSON_UNCERTAIN.format(app=call.action.service.capitalize())
+                said = PERSON_UNCERTAIN.format(app=call.action.app)
         elif call.in_turn or (call.person and not call.answers):
             said = NOTHING
         elif call.answers:
@@ -987,7 +987,7 @@ class Confirms:
     ) -> Reply:
         """The answer of the call that sent, or did not."""
         action = change.call.action
-        app = action.service.capitalize()
+        app = action.app
         status = "" if ended.status is None else f" (HTTP {ended.status})"
         look = LOOK.format(app=app)
         outcome = "error"

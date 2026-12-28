@@ -515,7 +515,10 @@ class Previews:
         # Before anything is read: no action has to think of an item that is named twice.
         for name, value in dumped.items():
             if isinstance(value, list) and _twice(value):
-                what = f"invalid arguments: {name}: an item is there twice; send each one once"
+                what = (
+                    f"invalid arguments: {name}: an item is there twice; send each one once "
+                    "(items that differ only in letter case count as one here)"
+                )
                 raise Stop(self._invalid(call, what))
         if call.confirms and dumped["dry_run"]:
             raise Stop(self._invalid(call, "invalid arguments: dry_run takes no confirm_token"))
@@ -1131,6 +1134,8 @@ def plan_words(plan: Plan) -> str:
 def _plain(value: object) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, tuple):
+        return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
 
 

@@ -1304,7 +1304,7 @@ def _failed_action(name: str, call: Call | None) -> str:
         return f"{name}: internal error. {PERSON_SENT_BEFORE}"
     if call is not None and call.person:
         # The assistant holds no code, and this call had the only one there was.
-        app = call.action.service.capitalize()
+        app = call.action.app
         said = PERSON_UNCERTAIN.format(app=app) if sent else NOTHING
         return f"{name}: internal error. {said}"
     return f"{name}: internal error. {UNCERTAIN if sent else MAY_HAVE_SENT_BEFORE}"

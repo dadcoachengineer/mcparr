@@ -277,6 +277,11 @@ class ActionSpec:
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
+    def app(self) -> str:
+        """The app's name as a person writes it."""
+        return "qBittorrent" if self.service == "qbittorrent" else self.service.capitalize()
+
+    @property
     def confirmed_by(self) -> Confirmer:
         return self.confirmer if self.confirmer is not None else default_confirmer(self.cls)
 
