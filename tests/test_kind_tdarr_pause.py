@@ -8,15 +8,17 @@ import json
 import logging
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from kind_harness import call, dumped
 from test_kind_tdarr import CRUD, LIBRARIES, NODES, answers, node, post
 
 from mcparr.kinds import tdarr as td
+from mcparr.kinds.common import get_json as get_json_as_it_is
 from mcparr.kinds.tdarr import REQUESTS, TDARR
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.tools.registry import ToolError, ToolOutput, result_text
+from mcparr.tools.registry import ToolOutput, result_text
 
 pytestmark = pytest.mark.anyio
 
@@ -126,6 +128,14 @@ async def test_a_node_line_does_not_read_as_running_while_all_are_paused(
     assert [n.paused for n in output.nodes] == [False, True]  # each node's own switch
 
 
+async def test_no_unknown_line_for_the_workers_while_all_are_paused() -> None:
+    nodes = {"n": limited(None, {"transcodecpu": 1})}
+    paused, _ = await run("tdarr_queue", record("manual"), overrides={NODES: nodes})
+    assert paused.worker_nodes_paused is None
+    assert td.ALL_PAUSED in paused.text()
+    assert td.WORKER_NODES_UNKNOWN not in paused.text()
+
+
 @pytest.mark.parametrize("name", TOOLS)
 async def test_not_paused(name: str) -> None:
     output, _ = await run(name, record(False))
@@ -185,16 +195,85 @@ async def test_nothing_else_of_the_settings_record_is_returned_or_logged(
     name: str, pause: object, status: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    try:
-        output, _ = await run(name, record(pause), status)
-        seen = shown(output) + dumped(output)
-    except ToolError as error:  # pragma: no cover - the tool must not fail here
-        pytest.fail(f"the tool failed: {type(error).__name__}")
-    for text in (seen, caplog.text):
+    output, _ = await run(name, record(pause), status)
+    read = output.all_nodes_paused is not None
+    assert len(pause_lines(caplog)) == (0 if read else 1)
+    for text in (shown(output) + dumped(output), caplog.text):
         for secret in SECRETS.values():
             assert secret not in text
         for key in SECRETS:
             assert key not in text
+
+
+# --- the log line, and a read that hangs ----------------------------------------------------------
+
+
+def pause_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == td.__name__]
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "reason"),
+    [
+        (record(SECRETS["extraSetting"]), 200, "no known value"),
+        (b"", 200, "UnexpectedAnswer"),
+        (record(False), 500, "ServiceError"),
+        (httpx.ConnectError("fake-password-2222"), 200, "ServiceError"),
+    ],
+)
+async def test_an_unread_setting_is_one_log_line_with_the_reasons_type_alone(
+    answer: object, status: int, reason: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    await run("tdarr_nodes", answer, status)
+    assert pause_lines(caplog) == [
+        f"tdarr instance main: Pause all nodes could not be read ({reason})"
+    ]
+    assert [r.levelno for r in caplog.records if r.name == td.__name__] == [logging.WARNING]
+
+
+def hang(monkeypatch: pytest.MonkeyPatch, before: Any = lambda: None) -> None:
+    """Make the settings read never answer; ``before`` runs as it starts."""
+
+    async def get_json(client: Any, rule: str, **kwargs: Any) -> Any:
+        if rule != "pause_all":
+            return await get_json_as_it_is(client, rule, **kwargs)
+        before()
+        await anyio.sleep_forever()
+
+    monkeypatch.setattr(td, "get_json", get_json)
+
+
+def test_the_settings_read_has_a_short_limit_of_its_own() -> None:
+    assert td.PAUSE_SECONDS == 10.0
+
+
+@pytest.mark.parametrize("name", TOOLS)
+async def test_a_hanging_read_is_given_up_and_unknown(
+    name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(td, "PAUSE_SECONDS", 0.01)
+    hang(monkeypatch)
+    with anyio.fail_after(5):
+        output, _ = await run(name, record(False))
+    assert output.all_nodes_paused is None
+    assert output.total == 2
+    assert pause_lines(caplog) == [
+        "tdarr instance main: Pause all nodes could not be read (TimeoutError)"
+    ]
+
+
+@pytest.mark.parametrize("name", TOOLS)
+async def test_a_cancel_from_outside_is_not_swallowed(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer = anyio.CancelScope()
+    hang(monkeypatch, outer.cancel)
+    answered = False
+    with anyio.fail_after(5), outer:
+        await run(name, record(False))
+        answered = True
+    assert outer.cancelled_caught
+    assert not answered
 
 
 # --- every node with workers paused by its own switch ---------------------------------------------
@@ -205,7 +284,14 @@ def with_workers(paused: object, limit: object = 1) -> dict[str, Any]:
 
 
 def without_workers(paused: object = False) -> dict[str, Any]:
-    return node(nodePaused=paused, workers={}, workerLimits={"transcodecpu": 0, "transcodegpu": 0})
+    return node(nodePaused=paused, workers={}, workerLimits=dict.fromkeys(td.WORKER_TYPES, 0))
+
+
+def limited(paused: object, limits: object) -> dict[str, Any]:
+    return node(nodePaused=paused, workers={}, workerLimits=limits)
+
+
+ODD_LIMITS = {"transcodecpu": 0, "transcodegpu": "2", "healthcheckcpu": "x"}
 
 
 @pytest.mark.parametrize(
@@ -224,6 +310,12 @@ def without_workers(paused: object = False) -> dict[str, Any]:
         ([with_workers(True), node(nodePaused=False, workers={}, workerLimits=None)], None),
         ([with_workers(True), node(nodePaused=True, workers={}, workerLimits=None)], True),
         ([without_workers(None)], False),
+        ([limited(True, None)], None),
+        ([without_workers(), limited(True, None)], None),
+        ([with_workers(True), limited(False, ODD_LIMITS)], None),
+        ([limited(False, None)], None),
+        ([limited(False, {"transcodecpu": 0})], None),
+        ([limited(True, ODD_LIMITS), with_workers(False)], False),
     ],
 )
 async def test_every_node_with_workers_paused(

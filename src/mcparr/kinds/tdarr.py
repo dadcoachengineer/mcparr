@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import unicodedata
@@ -135,6 +136,7 @@ from mcparr.tools.registry import (
 )
 
 KIND: Final = "tdarr"
+_log = logging.getLogger(__name__)
 
 
 @cache
@@ -281,6 +283,8 @@ LINES_BUDGET: Final = fit.LINES_BUDGET
 # tdarr_failed stops reading job reports this long before its call's deadline, so a slow Tdarr
 # still returns the files it listed, with the reports not read counted as unavailable (#65).
 REPORTS_MARGIN_SECONDS: Final = 10.0
+# The longest the read of Pause all nodes may take: the rest of the answer is not held up for it.
+PAUSE_SECONDS: Final = 10.0
 
 WORKER_TYPES: Final = ("transcodecpu", "transcodegpu", "healthcheckcpu", "healthcheckgpu")
 
@@ -1031,13 +1035,24 @@ def _pause_all(value: object) -> bool | None:
 
 
 async def _read_pause_all(client: ServiceClient) -> bool | None:
-    """Whether Pause all nodes is on; None when it cannot be read. The record holds other
-    settings: nothing else of it leaves this function."""
-    try:
-        answer = await get_json(client, "pause_all")
-    except (ServiceError, UnexpectedAnswer):
-        return None
-    return _pause_all(_obj(answer).get("pauseAllNodes"))
+    """Whether Pause all nodes is on; None when it cannot be read within
+    :data:`PAUSE_SECONDS`, and then one log line says why, by the reason's type alone. The record
+    holds other settings: nothing else of it leaves this function."""
+    paused: bool | None = None
+    reason = "TimeoutError"
+    with anyio.move_on_after(PAUSE_SECONDS):
+        try:
+            answer = await get_json(client, "pause_all")
+        except (ServiceError, UnexpectedAnswer) as error:
+            reason = type(error).__name__
+        else:
+            paused = _pause_all(_obj(answer).get("pauseAllNodes"))
+            reason = "no known value"
+    if paused is None:
+        _log.warning(
+            "tdarr instance %s: Pause all nodes could not be read (%s)", client.instance, reason
+        )
+    return paused
 
 
 async def nodes(context: ToolContext, arguments: InstanceInput) -> Nodes:
@@ -1314,10 +1329,16 @@ def _processing(found: list[dict[str, Any]]) -> Processing:
 
 
 def _worker_nodes_paused(found: list[dict[str, Any]]) -> bool | None:
-    """Whether every node that has workers (a worker limit above zero) is paused by its own
-    switch. None when a node that may have workers does not say, unless another one with workers
-    is not paused."""
-    paused_with_workers = False
+    """Whether every node that has workers is paused by its own switch; None when that cannot be
+    told.
+
+    A node with a worker limit above zero has workers. With none above zero, a limit that is
+    missing or unreadable means it may have workers; only all four limits read as zero mean it has
+    none. A missing type counts as unknown: no answer seen leaves one out, and the ``nodes.json``
+    test data of ``homeylab/tdarr-exporter`` (read for facts only; not confirmed to be recorded)
+    states all four, the zeros too. A node with any limit above zero is not affected."""
+    has_workers = False
+    may_have = False
     unknown = False
     for node in found:
         limits = [_count(_obj(node.get("workerLimits")).get(kind)) for kind in WORKER_TYPES]
@@ -1325,13 +1346,17 @@ def _worker_nodes_paused(found: list[dict[str, Any]]) -> bool | None:
         if any(limits):
             if paused is False:
                 return False
-            if paused:
-                paused_with_workers = True
-            else:
-                unknown = True
-        elif all(limit is None for limit in limits) and not paused:
-            unknown = True
-    return None if unknown else paused_with_workers
+            has_workers = True
+        elif None in limits:
+            may_have = True
+        else:
+            continue
+        unknown = unknown or not paused
+    if unknown:
+        return None
+    if has_workers:
+        return True
+    return None if may_have else False
 
 
 async def queue(context: ToolContext, arguments: LibraryInput) -> Queue:
