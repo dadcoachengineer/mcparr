@@ -24,6 +24,7 @@ from mcparr.db import DatabaseError
 from mcparr.health import Severity
 from mcparr.outbound.client import ServiceError
 from mcparr.reasons import APP_ERROR, REFUSED, STOPPED
+from mcparr.safety.redact import holding
 from mcparr.tokens import revoke_token, set_token_tier
 from mcparr.writes import confirm as confirm_module
 from mcparr.writes import journal as journal_module
@@ -1117,7 +1118,8 @@ async def test_a_broken_text_gives_its_first_line_masked_and_no_details(
     # A value of the details that also stands in the first line is not shown from there.
     shown = {"target": {"title": "change", "path_ending": None}, "changes": []}
     text = f"The change by {OTHER_KEY} was made.\nTarget: <<untrusted:sonarr.title>>cut off"
-    reply = harness.confirms.replay(kept(text=text, shown=shown))
+    with holding(rig.service.held_now()):  # as a call holds them
+        reply = harness.confirms.replay(kept(text=text, shown=shown))
     assert OTHER_KEY not in reply.text
     assert reply.text.endswith(f"was made.\n{LEFT_OUT}")
     assert reply.structured is not None
