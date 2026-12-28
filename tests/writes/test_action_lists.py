@@ -11,11 +11,14 @@ from typing import Annotated, Any, Literal
 import pytest
 from pydantic import Field, ValidationError
 
+from mcparr.outbound.rules import BodyKind
 from mcparr.safety.redact import HeldSecrets
 from mcparr.tools.registry import ActionRegistry, RegistryError
 from mcparr.writes.actions.sonarr import SET_MONITORED, SetMonitoredInput
 from mcparr.writes.classes import ArgKind
 from mcparr.writes.guard import GuardRefused, check_arguments
+from mcparr.writes.spec import ExpectedRequest
+from mcparr.writes.wrules import Names, WriteRule
 from writes.action_fixtures import FlagInput, action
 from writes.preview_rig import ARGUMENTS, KEY, Rig, said
 
@@ -177,3 +180,33 @@ async def test_the_guard_judges_each_item_as_it_judges_one_text() -> None:
             held=HeldSecrets([]),
             authorization="Bearer fake-token-0000",
         )
+
+
+# --- names that a form sends as one value ---------------------------------------------------------
+
+
+TAG_FORM = WriteRule(
+    name="sonarr_add_tags",
+    method="POST",
+    path="/api/v3/tag",
+    body=BodyKind.FORM,
+    free_body={"tags": Names(r"[^\x00]+")},
+)
+
+
+@pytest.mark.parametrize(("names", "held"), [(["fake", "other"], True), (["some", "more"], False)])
+async def test_the_guard_reads_a_form_of_names_as_it_is_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: list[str], held: bool
+) -> None:
+    """A held value with a comma in it, made only by the comma the form puts between names that
+    are no argument of the call."""
+    spec = replace(
+        SET_MONITORED,
+        write_rules=(TAG_FORM,),
+        expected=lambda plan: ExpectedRequest(rule=TAG_FORM.name, body={"tags": names}),
+    )
+    rig = Rig(tmp_path, monkeypatch, action=spec, other_key="fake,other")
+    async with rig.running() as c:
+        result = await c.call()
+    assert ("Not allowed in the request body" in said(result)) is held
+    assert rig.sonarr.writes == []

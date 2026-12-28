@@ -18,7 +18,7 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 from urllib.parse import parse_qsl
 
 import httpx
@@ -45,7 +45,10 @@ WRITE_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 DEFAULT_ID_CAP: Final = 25
 MAX_ID_CAP: Final = 100
 _MAX_ID: Final = 2**31 - 1
-_TYPED_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*):(int|uuid)\}")
+_TYPED_PLACEHOLDER: Final = re.compile(r"\{([a-z][a-z0-9_]*):(int|uuid|container)\}")
+# A container's name, as Docker takes one. Docker reads 12 or 64 hex digits as an id instead.
+_CONTAINER: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+_CONTAINER_ID: Final = re.compile(r"[0-9A-Fa-f]{12}|[0-9A-Fa-f]{64}")
 _SEGMENT: Final = re.compile(r"[A-Za-z0-9._~-]+")
 _HASH: Final = re.compile(r"[0-9A-Fa-f]{40}(?:[0-9A-Fa-f]{24})?")
 
@@ -168,7 +171,67 @@ class Text:
         return self.accepts(text)
 
 
-type Place = Flag | WholeNumber | Text
+@dataclass(frozen=True)
+class Numbers:
+    """A free place in a JSON body that takes a list of 1 to ``cap`` positive whole numbers,
+    each once. It is a second list beside the ids of a rule."""
+
+    cap: int = DEFAULT_ID_CAP
+
+    def __post_init__(self) -> None:
+        if type(self.cap) is not int or not 1 <= self.cap <= MAX_ID_CAP:
+            raise ValueError(f"a number list's cap is 1 to {MAX_ID_CAP}")
+
+    def accepts(self, value: object) -> bool:
+        return _number_list(value, self.cap)
+
+    def accepts_text(self, text: str) -> bool:
+        return False
+
+
+@dataclass(frozen=True)
+class Names:
+    """A free place in a form that takes a list of 1 to ``cap`` names, sent as one value with
+    commas between them. ``pattern`` matches each as a whole. No name holds a comma, is empty,
+    has space around it, stands for every item or is there twice, whatever the case."""
+
+    pattern: str
+    cap: int = DEFAULT_ID_CAP
+    max_length: int = 128
+
+    def __post_init__(self) -> None:
+        Text(self.pattern, self.max_length)  # the same bounds, and a pattern that compiles
+        if type(self.cap) is not int or not 1 <= self.cap <= MAX_ID_CAP:
+            raise ValueError(f"a name list's cap is 1 to {MAX_ID_CAP}")
+
+    def accepts(self, value: object) -> bool:
+        if not isinstance(value, list | tuple) or not 1 <= len(value) <= self.cap:
+            return False
+        one = Text(self.pattern, self.max_length)
+        return all(
+            one.accepts(name)
+            and "," not in name
+            and name == name.strip()
+            and name.isprintable()
+            and not _means_every(name)
+            for name in value
+        ) and len({name.casefold() for name in value}) == len(value)
+
+    def accepts_text(self, text: str) -> bool:
+        return self.accepts(text.split(","))
+
+
+type Place = Flag | WholeNumber | Text | Numbers | Names
+
+
+def _number_list(value: object, cap: int) -> bool:
+    """Whether ``value`` is a list of 1 to ``cap`` positive whole numbers, each once."""
+    return (
+        isinstance(value, list)
+        and 1 <= len(value) <= cap
+        and all(type(item) is int and 1 <= item <= _MAX_ID for item in value)
+        and len(set(value)) == len(value)
+    )
 
 
 @dataclass(frozen=True)
@@ -185,12 +248,7 @@ class IdList:
             raise ValueError(f"an id list's cap is 1 to {MAX_ID_CAP}")
 
     def accepts(self, value: object) -> bool:
-        return (
-            isinstance(value, list)
-            and 1 <= len(value) <= self.cap
-            and all(type(item) is int and 1 <= item <= _MAX_ID for item in value)
-            and len(set(value)) == len(value)
-        )
+        return _number_list(value, self.cap)
 
 
 def _refuse(rule: str, why: str) -> ValueError:
@@ -239,9 +297,14 @@ def _check_pinned(rule: str, key: str, value: object) -> None:
         raise _refuse(rule, f"the value pinned at {key!r} is never sent")
 
 
-def _check_free(rule: str, key: str, place: object) -> None:
-    if not isinstance(place, Flag | WholeNumber | Text):
+def _check_free(rule: str, key: str, place: object, body: BodyKind | None) -> None:
+    """A free place of the query (``body`` None) or of a body of that kind."""
+    if not isinstance(place, Flag | WholeNumber | Text | Numbers | Names):
         raise _refuse(rule, f"the free key {key!r} needs a type")
+    if isinstance(place, Numbers) and body is not BodyKind.JSON:
+        raise _refuse(rule, f"the list of numbers at {key!r} goes in a JSON body")
+    if isinstance(place, Names) and body is not BodyKind.FORM:
+        raise _refuse(rule, f"the list of names at {key!r} goes in a form")
     if key.casefold() in _PINNED_OFF_KEYS:
         raise _refuse(rule, f"{key!r} is only ever pinned to false")
 
@@ -341,7 +404,7 @@ class WriteRule:
                 raise _refuse(self.name, f"the query value of {key!r} is a string")
             _check_pinned(self.name, key, value)
         for key, place in self.free_query.items():
-            _check_free(self.name, key, place)
+            _check_free(self.name, key, place, None)
 
     def _check_body(self) -> None:
         keys = [*self.fixed_body, *self.free_body, *self.fixed_arrays]
@@ -364,7 +427,7 @@ class WriteRule:
                 raise _refuse(self.name, f"the form value of {key!r} is a string")
             _check_pinned(self.name, key, value)
         for key, place in self.free_body.items():
-            _check_free(self.name, key, place)
+            _check_free(self.name, key, place, self.body)
         for key, items in self.fixed_arrays.items():
             if key.casefold() in _PINNED_OFF_KEYS or not items or any(not item for item in items):
                 raise _refuse(self.name, f"{key!r} must pin a list of objects")
@@ -391,7 +454,10 @@ class WriteRule:
     def _check_delete(self) -> None:
         if self.body is not BodyKind.NONE:
             raise _refuse(self.name, "a DELETE has no body")
-        if not any(_TYPED_PLACEHOLDER.fullmatch(segment) for segment in self.segments):
+        if not any(
+            (found := _TYPED_PLACEHOLDER.fullmatch(segment)) and found.group(2) != "container"
+            for segment in self.segments
+        ):
             raise _refuse(self.name, "a DELETE names one item by its id")
         if "queue" in _folded(self.segments):
             # The arr apps' defaults remove the download with its data, and search again.
@@ -512,6 +578,17 @@ class WriteList:
             raise RequestNotAllowed(f"{self.kind}: the request is off the write rule {name}")
 
 
+def _is_route_value(shape: str, text: str) -> bool:
+    """Whether ``text`` fills a placeholder of ``shape``."""
+    if shape == "container":
+        return (
+            _CONTAINER.fullmatch(text) is not None
+            and _CONTAINER_ID.fullmatch(text) is None
+            and not _means_every(text)
+        )
+    return (_ID if shape == "int" else _UUID).fullmatch(text) is not None
+
+
 def _route_ids(rule: AnyWriteRule, request: httpx.Request, base_path: str) -> dict[str, str] | None:
     """The ids the request's path holds, by placeholder; None if the path is not the rule's."""
     try:
@@ -527,8 +604,7 @@ def _route_ids(rule: AnyWriteRule, request: httpx.Request, base_path: str) -> di
     ids: dict[str, str] = {}
     for template, actual in zip(rule.segments, segments, strict=True):
         if found := _TYPED_PLACEHOLDER.fullmatch(template):
-            shape = _ID if found.group(2) == "int" else _UUID
-            if not shape.fullmatch(actual):
+            if not _is_route_value(found.group(2), actual):
                 return None
             ids[found.group(1)] = actual
         elif actual != template:
@@ -713,7 +789,10 @@ def build_write_request(
                 raise RequestNotAllowed(f"{write_list.kind}: {rule_name} does not take that body")
             form: dict[str, str] = {}
             for key, item in {**rule.fixed_body, **given}.items():
-                form[key] = str(item).lower() if isinstance(item, bool) else str(item)
+                if isinstance(rule.free_body.get(key), Names):
+                    form[key] = ",".join(cast("Sequence[str]", item))
+                else:
+                    form[key] = str(item).lower() if isinstance(item, bool) else str(item)
             content = str(httpx.QueryParams(form)).encode()
             headers = {"content-type": "application/x-www-form-urlencoded"}
 

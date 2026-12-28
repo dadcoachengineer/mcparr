@@ -30,6 +30,7 @@ from collections import deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import parse_qsl
 
 import anyio
 import anyio.to_thread
@@ -801,6 +802,9 @@ class Previews:
             if round_trip and body is not None:
                 # The rest is what the app itself returned, which the rule holds it to.
                 body = {change.field: body[change.field] for change in plan.changes}
+            elif built.headers.get("content-type") == "application/x-www-form-urlencoded":
+                # As it goes out: a list of names is one value there, commas and all.
+                body = dict(parse_qsl(built.content.decode(), keep_blank_values=True))
             await check_request(
                 path=built.url.path,
                 query=dict(built.url.params),
