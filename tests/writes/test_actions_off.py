@@ -51,10 +51,11 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
+    "from mcparr.writes.actions.docker import RESTART_CONTAINER",
     "from mcparr.writes.actions.sonarr import SET_MONITORED",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED"]
+SHIPPED_ACTIONS = ["SET_MONITORED", "RESTART_CONTAINER"]
 
 
 def package() -> dict[str, str]:
@@ -147,15 +148,18 @@ def test_the_shipped_list_is_a_literal() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("= (SET_MONITORED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,) if os.environ.get('X') else ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, *found())"),
-        ("= (SET_MONITORED,)", "= (build(),)"),
-        ("= (SET_MONITORED,)", "= (unlisted,)"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, unlisted)"),
-        ("= (SET_MONITORED,)", "= ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS += found()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS = found()"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= tuple(load(os.environ.get('ACTIONS')))"),
+        (
+            "= (SET_MONITORED, RESTART_CONTAINER)",
+            "= (SET_MONITORED,) if os.environ.get('X') else ()",
+        ),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (SET_MONITORED, *found())"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (build(),)"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (unlisted,)"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (SET_MONITORED, unlisted)"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= ()"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (SET_MONITORED,)\nACTIONS += found()"),
+        ("= (SET_MONITORED, RESTART_CONTAINER)", "= (SET_MONITORED,)\nACTIONS = found()"),
         ("from typing import Final", "from typing import Final\nimport os"),
     ],
 )

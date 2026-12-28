@@ -162,6 +162,7 @@ def own_line(text: str) -> tuple[str, str, str]:
     return heading, first, f"{newline}{rest}"
 
 
+UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
 LOOK: Final = "It will not be sent again. Look in {app} before doing anything else."
 _NOT_HERE_FOR_CALLER: Final = "this action is not available to this caller."
@@ -181,6 +182,7 @@ class _Sender:
         self._client = client
         self._ready = ready
         self._answered = answered
+        self.wait = client.wait
         self.status: int | None = None
         self.why: str | None = None
         self.code = reasons.INTERNAL
@@ -855,7 +857,7 @@ class Confirms:
             sender,
         )
         result = None
-        look.scope.deadline = anyio.current_time() + self.apply_seconds
+        look.scope.deadline = anyio.current_time() + self.apply_seconds + sender.wait
         try:
             with look.scope:
                 try:
@@ -941,6 +943,12 @@ class Confirms:
         if state is SendState.REFUSED:
             return _Ended("failed", "the app refused the change", sender.status)
         if state is not SendState.ANSWERED:
+            if isinstance(result, ApplyResult) and result.proven:
+                # The read back shows the change, whatever became of the answer.
+                if result.outcome is Outcome.APPLIED:
+                    return _Ended("applied", None, sender.status)
+                if result.outcome is Outcome.DRIFT:
+                    return _Ended("drift", UNANSWERED_DRIFT, sender.status)
             return _Ended("unknown", sender.why or "cut off while it was sent", sender.status)
         outcome = result.outcome if isinstance(result, ApplyResult) else None
         if outcome is Outcome.APPLIED:
@@ -1006,10 +1014,10 @@ class Confirms:
             )
             outcome, reason = "ok", None
         elif ended.outcome == "drift":
-            first = (
-                f"The change was sent and {app} accepted it, but reading it back shows something "
-                f"else. {look}"
-            )
+            accepted = f"and {app} accepted it, but"
+            if ended.detail == UNANSWERED_DRIFT:
+                accepted = f"but {app} did not say that it did it, and"
+            first = f"The change was sent {accepted} reading it back shows something else. {look}"
             observed = result.observed if result is not None else ()
             shown = self._previews.describe(
                 change.call,
@@ -1042,6 +1050,13 @@ class Confirms:
         if said.meaning is not None and ended.outcome == "applied":
             lines.append(said.meaning)
         lines += extra
+        # What the read back found, in MCParr's words, for a change that may have left.
+        notes = (
+            result.notes
+            if result is not None and not (ended.detail or "").startswith("not sent")
+            else ()
+        )
+        lines += notes
         if not written:
             lines.append(PENDING)
         structured = None
@@ -1052,8 +1067,11 @@ class Confirms:
                 "instance": said.instance,
                 "replayed": False,
                 "already_applied": False,
-                "message": _message(
-                    first, said.title, said.changes, made=ended.outcome == "applied"
+                "message": " ".join(
+                    [
+                        _message(first, said.title, said.changes, made=ended.outcome == "applied"),
+                        *notes,
+                    ]
                 ),
                 "target": {"title": said.title, "path_ending": said.tail},
                 "changes": said.changes,

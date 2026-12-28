@@ -248,9 +248,10 @@ def test_the_real_registry_takes_the_action(monkeypatch: pytest.MonkeyPatch) -> 
     assert type(SET_MONITORED) is ActionSpec
 
 
-def test_the_shipped_list_is_this_action_alone() -> None:
+def test_the_shipped_list_is_these_actions_alone() -> None:
     """Everything MCParr can change in an app (R2). Adding an action changes this test."""
-    assert [spec.name for spec in shipped.ACTIONS] == ["sonarr_set_monitored"]
+    names = [spec.name for spec in shipped.ACTIONS]
+    assert names == ["sonarr_set_monitored", "docker_restart_container"]
     assert shipped.ACTIONS[0] is SET_MONITORED
 
 

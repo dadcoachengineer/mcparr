@@ -1,0 +1,254 @@
+"""A restart through the whole server: the preview, the code or the question, the one request and
+what the answer and the journal then say. The fake Docker never talks to a daemon."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import pytest
+
+from mcparr.writes.actions import docker as action
+from mcparr.writes.actions.docker import RESTART_CONTAINER
+from mcparr.writes.own_container import OwnContainer
+from writes import preview_rig
+from writes.confirm_rig import confirmed, ends, events, running
+from writes.preview_rig import Rig, code_of, said
+from writes.test_action_docker import (
+    INSPECT,
+    INSTANCE,
+    NAME,
+    NEW,
+    RESTART,
+    FakeDocker,
+)
+
+TOOL = "docker_restart_container"
+ARGUMENTS: dict[str, Any] = {"container": NAME}
+DOCKER: dict[str, Any] = {"kind": "docker", "name": INSTANCE, "url": "http://192.0.2.20:2375"}
+
+
+pytestmark = pytest.mark.anyio
+
+
+def writes(**docker: Any) -> dict[str, Any]:
+    lists = docker if docker else {"restartable": [NAME], "safe_to_bounce": [NAME]}
+    return {
+        "enabled": True,
+        "instances": {INSTANCE: {"local": True, "actions": {TOOL: True}}},
+        "confirmers": {TOOL: "model"},
+        "docker": {INSTANCE: lists},
+    }
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
+    app = FakeDocker()
+    monkeypatch.setattr(action, "read_own_container", lambda: OwnContainer(inside=False))
+    monkeypatch.setattr(action, "LOOK_SECONDS", 0.0)
+    monkeypatch.setattr(preview_rig, "FakeSonarr", lambda: app)
+    return app
+
+
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **docker: Any) -> Rig:
+    config = preview_rig.document(writes(**docker), [DOCKER])
+    return Rig(tmp_path, monkeypatch, config=config, action=RESTART_CONTAINER)
+
+
+async def restart(rig: Rig) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The preview and the answer to its code."""
+    async with running(rig) as c:
+        first = await c.call(ARGUMENTS, name=TOOL)
+        then = await c.call(confirmed(code_of(first), ARGUMENTS), name=TOOL)
+    return first, then
+
+
+async def test_a_restart_is_previewed_sent_once_and_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    first, result = await restart(rig)
+    assert "Change: restarted from no to yes." in said(first)
+    assert "may contact its trackers again" in said(first)
+    assert result["isError"] is False, said(result)
+    assert said(result).startswith("The change was made.\n")
+    assert "Read back from Docker after the change: restarted is yes." in said(result)
+    assert fake.writes == [RESTART]
+    assert ends(rig) == [("applied", None)]
+    for text in (said(first), said(result), str(rig.rows()), str(rig.db.recent_activity())):
+        for secret in ("fake-password-0000", "fake-label-0000", "/srv/fake", "198.51.100.7"):
+            assert secret not in text
+
+
+def lose(fake: FakeDocker, *, restarts: bool, status: int | None = None) -> None:
+    async def fault(request: httpx.Request) -> httpx.Response:
+        if restarts:
+            fake.found["State"]["StartedAt"] = NEW
+        else:
+            fake.found["State"].update({"Running": False, "Status": "exited"})
+        if status is None:
+            raise httpx.ReadTimeout("fake: cut", request=request)
+        return httpx.Response(status, json={"message": "APPTEXT"})
+
+    fake.faults[(*RESTART, 1)] = fault
+
+
+@pytest.mark.parametrize("status", [None, 500, 502])
+async def test_a_lost_answer_with_a_newer_start_is_a_restart_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker, status: int | None
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    lose(fake, restarts=True, status=status)
+    _, result = await restart(rig)
+    assert result["isError"] is False, said(result)
+    assert said(result).startswith("The change was made.\n")
+    assert fake.writes == [RESTART]
+    assert ends(rig) == [("applied", None)]
+
+
+@pytest.mark.parametrize("status", [None, 500])
+async def test_a_lost_answer_with_no_newer_start_says_what_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker, status: int | None
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    lose(fake, restarts=False, status=status)
+    _, result = await restart(rig)
+    assert result["isError"] is True
+    assert said(result).startswith(
+        f"{TOOL}: " + "MCParr cannot tell whether Docker made the change"
+    )
+    assert action._STOPPED in said(result)
+    assert "APPTEXT" not in said(result)
+    assert fake.writes == [RESTART]
+    assert [outcome for outcome, _ in ends(rig)] == ["unknown"]
+
+
+async def test_a_refusal_after_the_stop_is_a_refusal_that_says_it_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    lose(fake, restarts=False, status=400)
+    _, result = await restart(rig)
+    assert said(result).startswith(f"{TOOL}: " + "Docker refused the change (HTTP 400).")
+    assert action._STOPPED in said(result)
+    assert fake.writes == [RESTART]
+
+
+async def test_a_refusal_is_never_overruled_by_a_newer_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    lose(fake, restarts=True, status=403)
+    _, result = await restart(rig)
+    assert said(result).startswith(f"{TOOL}: " + "Docker refused the change (HTTP 403).")
+
+
+async def test_a_container_that_stops_again_is_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+
+    async def fault(_: httpx.Request) -> httpx.Response:
+        fake.found["State"].update({"StartedAt": NEW, "Running": False, "Status": "exited"})
+        return httpx.Response(204)
+
+    fake.faults[(*RESTART, 1)] = fault
+    _, result = await restart(rig)
+    text = said(result)
+    assert text.startswith(
+        f"{TOOL}: The change was sent and Docker accepted it, but reading it back"
+    )
+    assert "Read back from Docker: running is no, not yes." in text
+    assert action._STOPPED in text
+
+
+async def test_a_lost_answer_and_a_container_that_stopped_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+
+    async def fault(request: httpx.Request) -> httpx.Response:
+        fake.found["State"].update({"StartedAt": NEW, "Running": False, "Status": "exited"})
+        raise httpx.ReadTimeout("fake: cut", request=request)
+
+    fake.faults[(*RESTART, 1)] = fault
+    _, result = await restart(rig)
+    assert said(result).startswith(
+        f"{TOOL}: "
+        + "The change was sent but Docker did not say that it did it, and reading it back"
+    )
+
+
+@pytest.mark.parametrize("what", ["restarted", "recreated", "unlisted"])
+async def test_a_change_between_preview_and_code_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker, what: str
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    async with running(rig) as c:
+        code = code_of(await c.call(ARGUMENTS, name=TOOL))
+        if what == "restarted":
+            fake.found["State"]["StartedAt"] = NEW
+        elif what == "recreated":
+            fake.found["Id"] = "9" * 64
+        else:
+            gone = writes(restartable=[], safe_to_bounce=[])
+            rig.reload(preview_rig.document(gone, [DOCKER]))
+        result = await c.call(confirmed(code, ARGUMENTS), name=TOOL)
+    assert result["isError"] is True
+    assert fake.writes == []
+
+
+async def test_a_code_cannot_confirm_a_container_not_marked_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    """The assistant was given this action, and the container is not in safe_to_bounce."""
+    rig = server(tmp_path, monkeypatch, restartable=[NAME])
+    async with running(rig) as c:
+        result = await c.call(ARGUMENTS, name=TOOL)
+    assert result["isError"] is True
+    assert "has not marked this container as safe to restart" in said(result)
+    assert "owner can" not in said(result)
+    assert fake.writes == []
+    assert not any(event == "sending" for event, _ in events(rig))
+
+
+async def test_its_own_unknown_id_refuses_through_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    monkeypatch.setattr(action, "read_own_container", lambda: OwnContainer(inside=True))
+    rig = server(tmp_path, monkeypatch)
+    async with running(rig) as c:
+        result = await c.call(ARGUMENTS, name=TOOL)
+    assert "cannot tell which one, so it restarts none" in said(result)
+    assert fake.log == []
+
+
+async def test_the_apply_time_holds_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    """The action's own time would end before a slow container is read back."""
+    rig = server(tmp_path, monkeypatch)
+    assert rig.service.harness is not None
+    rig.service.harness.confirms.apply_seconds = 0.2
+
+    async def slow(_: httpx.Request) -> httpx.Response:
+        await anyio.sleep(0.5)
+        fake.found["State"]["StartedAt"] = NEW
+        return httpx.Response(204)
+
+    async def read_back(_: httpx.Request) -> httpx.Response:
+        # A read that waits, so that a time that ran out during the send would cut it.
+        await anyio.sleep(0.01)
+        return httpx.Response(200, json=fake.found)
+
+    fake.faults[(*RESTART, 1)] = slow
+    fake.faults[(*INSPECT, 3)] = read_back
+    _, result = await restart(rig)
+    assert said(result).startswith("The change was made."), said(result)

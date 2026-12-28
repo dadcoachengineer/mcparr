@@ -166,7 +166,7 @@ These show example data.
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible |
-| Platform (optional) | Docker (through a read-only socket proxy), Uptime Kuma, Nginx Proxy Manager |
+| Platform (optional) | Docker (through a socket proxy), Uptime Kuma, Nginx Proxy Manager |
 
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
@@ -178,14 +178,15 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 `stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tool
-that makes a change, `sonarr_set_monitored`, is not in that count. It is offered only once you
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tools
+that make a change, `sonarr_set_monitored` and `docker_restart_container`, are not in that count. Each is offered only once you
 [switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next
 
 More fixes, each a named change that is off until you switch it on, like rescanning one item,
-requeueing one file or restarting a container from a list you allow. Each previews first, is
+or
+requeueing one file. Each previews first, is
 confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 

@@ -67,6 +67,8 @@ _log = logging.getLogger("mcparr.web")
 # One plain sentence for the owner on what an action can do. An action without one here shows the
 # first sentence of its description.
 OWNER_SENTENCES: Final[Mapping[str, str]] = {
+    "docker_restart_container": "Restarts one container that config.yaml lists as restartable; "
+    "work running in that app is lost.",
     "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
     "then download episodes of a series that is monitored.",
 }

@@ -357,6 +357,11 @@ class ServiceClient:
         """Whether a login of this client gave a token (a kind whose API may need none)."""
         return self._token is not None
 
+    @property
+    def host(self) -> str:
+        """The host of the instance's address, without port, path or credentials."""
+        return httpx.URL(self._base_url).host
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

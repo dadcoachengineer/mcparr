@@ -14,7 +14,6 @@ from mcparr.kinds import KINDS
 from mcparr.kinds.base import ServiceKind
 
 SHIPPED_KINDS: Final[Mapping[str, ServiceKind]] = {
-    "sonarr": ServiceKind(
-        schema=KINDS["sonarr"].schema, request_list=KINDS["sonarr"].request_list, probe=None
-    )
+    name: ServiceKind(schema=KINDS[name].schema, request_list=KINDS[name].request_list, probe=None)
+    for name in ("docker", "sonarr")
 }

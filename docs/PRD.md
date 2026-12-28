@@ -178,11 +178,15 @@ Each must be proven by a test.
   own login if that one ends with a ban, an error or no answer, which store nothing newer
   (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
-- R2. **No changes unless you allow them.** Version 0.7.0 can make one change: turn monitoring of a Sonarr
-  series on or off. It is off by default. MCParr asks you in the conversation before each change, unless you
+- R2. **No changes unless you allow them.** MCParr can turn monitoring of a Sonarr series on or off, and
+  restart a container the owner listed (refusals below). Each is off by default. MCParr asks you in the conversation before each change, unless you
   let the assistant confirm. Each change is sent at most once and recorded. Each change sends one fixed
   request of its own; the request lists in R1 are for reading. MCParr never changes a torrent, a queue, a
-  file, a request or a container. Sonarr may download episodes of a series you monitor.
+  file or a request. A restart is refused for a container not on the owner's list, for MCParr's own (and for
+  every container where MCParr runs in one and cannot tell which), for the proxy it talks to, one that mounts
+  the Docker socket, an essential one, a known database image, an auto-remove one, one whose network others
+  use and one that is not running (`tests/writes/test_action_docker.py`). Sonarr may download episodes of a
+  series you monitor.
   MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that

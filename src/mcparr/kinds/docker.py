@@ -14,7 +14,8 @@ API 1.47, and v28.0.0, API 1.48; Apache-2.0), unversioned so the daemon answers 
   ``log_containers`` option (``docker_logs``). ``since`` (a whole number of seconds, Docker's
   Unix time) is sent only when a call asks for it, and ``tail`` a second time at most, to make up
   for the blank lines the first answer held (see :func:`logs`). ``follow`` is never sent, so the
-  answer ends.
+  answer ends. The one change, a restart, is not on this list: it is
+:mod:`mcparr.writes.actions.docker`, and needs a proxy that passes it (``docs/restart-proxy.md``).
 
 Never returned: a container's environment, command, entrypoint and arguments, labels other than
 Compose's project and service, mounts' host paths, and published ports' host addresses; any of

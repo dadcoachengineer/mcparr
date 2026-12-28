@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.spec import ActionSpec
 
-ACTIONS: Final[tuple[ActionSpec, ...]] = (SET_MONITORED,)
+ACTIONS: Final[tuple[ActionSpec, ...]] = (SET_MONITORED, RESTART_CONTAINER)

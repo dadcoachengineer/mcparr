@@ -1,8 +1,9 @@
 # Changes
 
-Version 0.7.0 can make one change: turn monitoring of a Sonarr series on or off. It is off until
-you switch it on. MCParr never changes a torrent, a queue, a file, a request or a container. Each
-change is sent at most once and recorded.
+MCParr can turn monitoring of a Sonarr series on or off, and
+[restart a container](#restarting-a-container) you list. Each is off until you switch it on. MCParr
+never changes a torrent, a queue, a file or a request. Each change is sent at most once and
+recorded.
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -30,6 +31,36 @@ offered, and your assistant has the tool `sonarr_set_monitored`. If not, check t
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
+
+## Restarting a container
+
+`docker_restart_container` restarts one running container, named in `restartable` in
+`config.yaml`. Work running in the app is lost, and a download client may contact its trackers
+again when it starts. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+lists described there.
+
+In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
+instance, then **Restart a container**. The token's level is **Local changes**.
+
+You confirm each restart, unless you let the assistant confirm. Even then, you confirm it for a
+container that is not in `safe_to_bounce`.
+
+MCParr refuses, and sends nothing, for:
+
+- a name that is not in `restartable`, or is in `essential`, or looks like a container's id
+- MCParr's own container. In a container that cannot tell its own id, it restarts none.
+- the proxy this instance talks to, and any container that mounts the Docker socket or its folder
+- an image whose name says it is a database (PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey,
+  InfluxDB, Elasticsearch and variants). This reads the name alone, so a renamed image passes.
+- an auto-remove container: Docker deletes it if it fails to start
+- a container whose network other containers use, or that uses the network of one that is not
+  running, or that links to one that is not running
+- a container that is not running, or is paused or restarting
+
+It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
+It then reads the container: a restart is one that shows a newer start of the same container. An
+error can come after Docker has already stopped the container, so read what the answer says. Your
+program may give up waiting before MCParr does; the **Journal** shows how it ended.
 
 ## Who confirms
 

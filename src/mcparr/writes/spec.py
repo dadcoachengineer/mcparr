@@ -141,6 +141,9 @@ class ExpectedRequest:
     path: Mapping[str, ArgValue] = field(default_factory=dict)
     query: Mapping[str, Scalar] = field(default_factory=dict)
     body: Mapping[str, object] | None = None
+    wait: float | None = None
+    """Seconds to wait for the answer, for an app that answers only once the work is done (a
+    container's restart). None for the usual times. It is not a part of the request."""
 
 
 def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
@@ -169,6 +172,12 @@ class ApplyResult:
     outcome: Outcome
     observed: tuple[Change, ...] = ()
     """What the read back found, where that differs from the plan."""
+    proven: bool = False
+    """The read back shows that the app did it, so the outcome holds also where the answer to the
+    send was lost or was a server's error. It never outweighs a refusal."""
+    notes: tuple[str, ...] = ()
+    """Sentences of MCParr's own about what the read back shows, added to the answer. No text of
+    the app goes in."""
 
 
 class WriteRuleLike(Protocol):

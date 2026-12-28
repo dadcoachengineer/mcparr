@@ -12,6 +12,8 @@ from writes.test_action_sonarr import FakeSonarr, planned
 
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.writes import confirm, elicit, journal, limits, preview, settings
+from mcparr.writes.actions import docker as action
+from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import ActionClass
 
@@ -191,3 +193,41 @@ def test_the_example_of_a_named_program_is_read_by_the_code() -> None:
     found = settings.resolve(example["writes"])
     assert found.person_clients == frozenset({"name-as-activity-shows-it"})
     assert found.problems == ()
+
+
+def test_the_restart_is_named_as_the_code_names_it() -> None:
+    assert f"`{RESTART_CONTAINER.name}`" in FLAT
+    assert f"**{RESTART_CONTAINER.title}**" in FLAT
+    assert f"at most {action.MAX_WAIT_SECONDS}" in FLAT
+    assert f"and {action.MARGIN_SECONDS} seconds" in FLAT
+
+
+def test_the_patterns_of_the_restart_proxy_pass_the_restart_and_nothing_else() -> None:
+    """The proxy adds ``^`` and ``$`` to each pattern (wollomatic/socket-proxy)."""
+    guide = (ROOT / "docs" / "restart-proxy.md").read_text(encoding="utf-8")
+    example = yaml.safe_load(guide.split("```yaml\n")[1].split("```")[0])
+    flags = dict(
+        flag.lstrip("-").split("=", 1) for flag in example["services"]["restart-proxy"]["command"]
+    )
+    post, get = flags["allowPOST"], flags["allowGET"]
+    assert set(flags) == {"listenip", "allowfrom", "allowGET", "allowPOST"}
+    assert re.fullmatch(post, "/containers/sonarr/restart")
+    for refused in (
+        "/containers/sonarr/stop",
+        "/containers/sonarr/kill",
+        "/containers/other/restart",
+        "/containers/sonarr2/restart",
+        "/containers/create",
+        "/containers/sonarr/restart/x",
+    ):
+        assert not re.fullmatch(post, refused), refused
+    for read in ("/version", "/containers/json", "/containers/radarr/json"):
+        assert re.fullmatch(get, read), read
+    assert not re.fullmatch(get, "/containers/sonarr/logs")
+    assert not re.fullmatch(get, "/containers/sonarr/archive")
+    whole = guide.split("```text\n")[1].split("```")[0].strip().removeprefix("-allowGET=")
+    assert re.fullmatch(whole, "/containers/sonarr/logs")
+    assert not re.fullmatch(whole, "/containers/sonarr/export")
+    found = settings.resolve(yaml.safe_load(guide.split("```yaml\n")[2].split("```")[0])["writes"])
+    assert found.problems == ()
+    assert found.docker["docker-restart"].restartable == {"sonarr", "radarr"}
