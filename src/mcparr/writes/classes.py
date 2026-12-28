@@ -13,6 +13,9 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
+# The most items one argument's list, or one change, can name.
+MAX_ITEMS: Final = 25
+
 
 class ActionClass(Enum):
     """The class of an action."""

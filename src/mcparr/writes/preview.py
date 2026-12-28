@@ -25,6 +25,7 @@ import json
 import logging
 import secrets
 import time
+import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
@@ -314,6 +315,16 @@ class PlanContext:
                         _log.warning("a client was not closed (%s)", type(error).__name__)
 
 
+def _twice(items: list[Any]) -> bool:
+    """Whether two items of a list are one: texts that differ in letter case, in the form of a
+    character or in the space around them alone count as one, as an app may read them."""
+    found = {
+        unicodedata.normalize("NFKC", item).strip().casefold() if isinstance(item, str) else item
+        for item in items
+    }
+    return len(found) != len(items)
+
+
 def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
     """Whether a refusal may say that the owner can give this change to the assistant. Never
     where the plan gives a reason: no setting lifts one."""
@@ -476,6 +487,11 @@ class Previews:
                 sent, sort_keys=True
             ):
                 what = f"invalid arguments: {name}: send the value in its own type"
+                raise Stop(self._invalid(call, what))
+        # Before anything is read: no action has to think of an item that is named twice.
+        for name, value in dumped.items():
+            if isinstance(value, list) and _twice(value):
+                what = f"invalid arguments: {name}: an item is there twice; send each one once"
                 raise Stop(self._invalid(call, what))
         if call.confirms and dumped["dry_run"]:
             raise Stop(self._invalid(call, "invalid arguments: dry_run takes no confirm_token"))
