@@ -3,6 +3,18 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Changed:**
+
+- The answer to a successful change, and to a repeat of its call, also says in its structured part
+  what was changed: a message, the series' title, and the value before and after.
+- A "no" to MCParr's question now says which kind it was: **Do not run**, a decline by your program,
+  or a form with no choice. None of them proves that a person answered.
+- A pause for one series says why, when your own token's call started it.
+- A change that a limit refuses is in the Journal with what was asked. Older rows stay as they are.
+- The guide to changes (`docs/changes.md`) also names the **Submit** button of the Claude desktop app.
+
 ## 0.7.0
 
 MCParr can now make one change: turn monitoring of a Sonarr series on or off. It is off by default.

@@ -68,6 +68,7 @@ from mcparr.writes.preview import (
     Reply,
     Stop,
     authorization_of,
+    plan_words,
 )
 from mcparr.writes.spec import ApplyResult, Outcome, Plan
 from mcparr.writes.token import (
@@ -1029,6 +1030,11 @@ class Confirms:
                 "instance": said.instance,
                 "replayed": False,
                 "already_applied": False,
+                "message": _message(
+                    first, said.title, said.changes, made=ended.outcome == "applied"
+                ),
+                "target": {"title": said.title, "path_ending": said.tail},
+                "changes": said.changes,
             }
         return Reply(outcome, reason, "\n".join(lines), structured)
 
@@ -1041,14 +1047,17 @@ class Confirms:
     def replay(self, replay: Replay, first: str = FIRST_ANSWER) -> Reply:
         """The first call's answer, masked by what is held and set now."""
         found = _decoded(replay.answer)
+        sentence, stored = "", None
         if found is None:
             # The store's own words, for a call that ended without an answer of its own.
             outcome, word = "error" if replay.sent else "refused", ""
             reason: str | None = reasons.REFUSED
             text = self._service.mask(replay.answer, lines=True)
         else:
-            outcome, reason, word, kept = found
-            text = f"{first}\n{self._service.mask(kept, lines=True)}"
+            outcome, reason, word, kept, stored = found
+            masked = self._service.mask(kept, lines=True)
+            sentence = masked.partition("\n")[0]
+            text = f"{first}\n{masked}"
         structured = None
         if outcome == "ok":
             structured = {
@@ -1056,8 +1065,37 @@ class Confirms:
                 "replayed": True,
                 # Accepted is not applied: only a change that was read back counts.
                 "already_applied": word == "applied",
+                "message": f"{first} {sentence}",
             }
+            shown = self._shown_again(stored, text)
+            if shown is not None:
+                title, changes = shown["target"]["title"], shown["changes"]
+                told = _message(sentence, title, changes, made=word == "applied")
+                structured.update(shown, message=f"{first} {told}")
         return Reply(outcome, reason, text, structured)
+
+    def _shown_again(self, stored: Any, text: str) -> dict[str, Any] | None:
+        """The target and changes kept from the first call, each value masked by what is held and
+        set now. ``text`` is the text part of the same answer, masked as a whole: None where a
+        value is not in it as masked alone, so that the structured part never shows what the text
+        part hides."""
+
+        def again(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {key: again(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return [again(item) for item in value]
+            if not isinstance(value, str):
+                return value
+            masked = self._service.mask(value, lines=True)
+            if masked not in text:
+                raise LookupError
+            return masked
+
+        try:
+            return None if stored is None else dict(again(stored))
+        except LookupError:
+            return None
 
     # --- what they share -------------------------------------------------------------------------
 
@@ -1116,9 +1154,7 @@ class Confirms:
                 action_class=call.action.cls.value,
                 target=plan.target.title,
                 target_ref=target_reference(gate.instance, plan.target.identity),
-                plan="; ".join(
-                    f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes
-                ),
+                plan=plan_words(plan),
                 fingerprint=state,
                 confirmed_by=confirmed_by,
                 latency_ms=latency_ms,
@@ -1180,11 +1216,15 @@ def _proved(reply: Reply) -> Reply:
     return Reply(reply.outcome, reply.reason, f"{reply.text.rstrip('.')}. {NOTHING}")
 
 
-def _plain(value: object) -> str:
-    """A value as the journal's text of a change holds it, masked by the journal."""
-    if isinstance(value, bool):
-        return "yes" if value else "no"
-    return str(value)
+def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: bool) -> str:
+    """A success for a program that shows the structured answer only. ``sentence`` is the first
+    line of the text part. Unless the change was read back (``made``), it says what was asked for,
+    not that it happened. It never says "now": a repeat gives it later."""
+    verb = " changed" if made else ""
+    said = ", ".join(
+        f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}" for one in changes
+    )
+    return f"{sentence} {title}: {said}." if made else f"{sentence} Asked for {title}: {said}."
 
 
 def _shown(value: object) -> str:
@@ -1201,18 +1241,37 @@ def _shown(value: object) -> str:
 def _encoded(reply: Reply, word: str) -> str:
     """``reply`` as the store keeps it, within its size: the text is cut where it is too long."""
     text = plain_markers(reply.text)
+    # The target and the changes of a success, masked as in the text, for a repeat's answer.
+    shown = None
+    if reply.structured is not None:
+        shown = plain_markers({key: reply.structured[key] for key in ("target", "changes")})
     while True:
-        written = canonical(
-            {"outcome": reply.outcome, "reason": reply.reason, "word": word, "text": text}
-        )
+        answer: dict[str, Any] = {
+            "outcome": reply.outcome,
+            "reason": reply.reason,
+            "word": word,
+            "text": text,
+        }
+        if shown is not None:
+            answer["shown"] = shown
+        written = canonical(answer)
         if len(written) <= MAX_ANSWER_BYTES:
             return written.decode("utf-8")
+        if shown is not None:  # the text matters more
+            shown = None
+            continue
         text = f"{text[: len(text) * MAX_ANSWER_BYTES // len(written) - 100]}\n(cut)"
 
 
-def _decoded(answer: str) -> tuple[str, str | None, str, str] | None:
+def _decoded(answer: str) -> tuple[str, str | None, str, str, Any] | None:
     try:
         found = json.loads(answer)
-        return found["outcome"], found["reason"], str(found["word"]), str(found["text"])
+        return (
+            found["outcome"],
+            found["reason"],
+            str(found["word"]),
+            str(found["text"]),
+            found.get("shown"),
+        )
     except (ValueError, KeyError, TypeError):
         return None

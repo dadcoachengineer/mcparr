@@ -41,7 +41,7 @@ from mcparr.writes.journal import (
 from mcparr.writes.limits import Limit, Refusal
 from mcparr.writes.preview import MAY_HAVE_SENT_BEFORE, Previews, Reply
 from mcparr.writes.spec import ApplyResult, Change, ExpectedRequest, Outcome, Plan
-from mcparr.writes.token import MAX_ANSWER_BYTES
+from mcparr.writes.token import MAX_ANSWER_BYTES, Replay
 from mcparr.writes.wclient import WriteClient
 from writes.confirm_rig import (
     SEND,
@@ -85,6 +85,12 @@ AGAIN = ("try again", "Try again", "retry")
 NO_PAUSE = {**SWITCHES, "limits": {"cooldown_minutes": "off"}}
 OFF = {**NO_PAUSE, "enabled": False}
 PERSON = {**SWITCHES, "confirmers": {NAME: "person"}}
+TITLE = "<<untrusted:sonarr.title>>The Made-Up Lighthouse (2019)<</>>"
+TARGET_SHOWN = {
+    "title": TITLE,
+    "path_ending": "<<untrusted:sonarr.path>>The Made-Up Lighthouse<</>>",
+}
+CHANGED_SHOWN = [{"field": "monitored", "old": True, "new": False}]
 
 
 @pytest.fixture
@@ -129,6 +135,9 @@ async def test_a_confirmed_change_is_sent_once_and_read_back(
         "instance": INSTANCE,
         "replayed": False,
         "already_applied": False,
+        "message": f"The change was made. {TITLE}: monitored changed from yes to no.",
+        "target": TARGET_SHOWN,
+        "changes": CHANGED_SHOWN,
     }
     # The preview's reads, the confirmation's own, the one request and the read back.
     assert rig.sonarr.log == [*READS, *READS, PUT, READ_BACK]
@@ -298,6 +307,12 @@ async def test_calls_at_the_same_moment_send_once_and_get_the_same_answer(
             "status": "applied",
             "replayed": True,
             "already_applied": True,
+            "message": (
+                "This is the answer kept from the first call with this code. "
+                f"{first['structuredContent']['message']}"
+            ),
+            "target": TARGET_SHOWN,
+            "changes": CHANGED_SHOWN,
         }
         assert (
             said(other)
@@ -738,6 +753,15 @@ async def test_the_outcome_is_what_the_client_did(
         # Accepted is not verified: nothing says that it was applied, or what that means.
         assert again["structuredContent"]["already_applied"] is False
         assert "release checks" not in said(result)
+        sentence = said(result).partition("\n")[0]
+        asked = f"Asked for {TITLE}: monitored from yes to no."
+        assert result["structuredContent"]["message"] == f"{sentence} {asked}"
+        for one in (result, again):
+            told = one["structuredContent"]["message"]
+            assert "not verified" in told
+            assert "was made" not in told
+            assert "changed" not in told
+            assert one["structuredContent"]["changes"] == CHANGED_SHOWN
 
 
 async def lying(context: Any, plan: Plan) -> ApplyResult:
@@ -854,6 +878,75 @@ async def test_a_repeat_is_answered_while_the_action_is_switched_off(
     assert len(rig.rows()) == 2
 
 
+async def test_a_repeat_masks_its_structured_answer_by_what_is_held_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    later = "fake-later-key-3333"
+
+    async def titled(context: Any, arguments: Any) -> Plan:
+        found = await sonarr.plan(context, arguments)
+        return replace(found, target=replace(found.target, title=f"Show {later}"))
+
+    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, plan=titled))
+    async with running(rig) as c:
+        code = await previewed(c)
+        first = await c.call(confirmed(code))
+        rig.env["OTHER_KEY"] = later
+        rig.reload(document())
+        again = await c.call(confirmed(code))
+    assert later in first["structuredContent"]["target"]["title"]
+    assert later in first["structuredContent"]["message"]
+    assert again["structuredContent"]["replayed"] is True
+    assert again["structuredContent"]["changes"] == CHANGED_SHOWN
+    assert "monitored changed from yes to no." in again["structuredContent"]["message"]
+    assert later not in json.dumps(again)
+
+
+def kept(**more: object) -> Replay:
+    answer = {
+        "outcome": "ok",
+        "reason": None,
+        "word": "applied",
+        "text": f"The change was made.\nTarget: {TITLE}.",
+        **more,
+    }
+    return Replay(json.dumps(answer), sent=True)
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        None,
+        # A value that the text does not hold as it is masked alone.
+        {"target": {"title": "another", "path_ending": None}, "changes": []},
+    ],
+)
+async def test_a_repeat_leaves_out_what_its_text_does_not_show(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown: object
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    harness = rig.service.harness
+    assert harness is not None
+    reply = harness.confirms.replay(kept() if shown is None else kept(shown=shown))
+    assert reply.structured == {
+        "status": "applied",
+        "replayed": True,
+        "already_applied": True,
+        "message": "This is the answer kept from the first call with this code. "
+        "The change was made.",
+    }
+
+
+def test_a_kept_answer_that_is_too_long_keeps_its_text_first() -> None:
+    long = "x" * MAX_ANSWER_BYTES
+    structured = {"target": {"title": long, "path_ending": None}, "changes": []}
+    reply = Reply("ok", None, "The change was made.", structured)
+    written = confirm_module._encoded(reply, "applied")
+    assert len(written.encode()) <= MAX_ANSWER_BYTES
+    assert json.loads(written)["text"] == "The change was made."
+    assert "shown" not in json.loads(written)
+
+
 async def test_a_code_not_yet_used_is_kept_where_the_action_is_switched_off(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -929,9 +1022,11 @@ async def test_a_limit_reached_since_the_preview_uses_the_code_up(
         result = await c.call(confirmed(codes[1]))
         again = await c.call(confirmed(codes[1]))
     assert "Refused by a limit: a pause for this target. Nothing was sent." in said(result)
+    assert "because a change to it was tried less than a minute ago." in said(result)
     assert "This is the answer kept from the first call with this code." in said(again)
     assert rig.sonarr.writes == [PUT]
-    assert [r["detail"] for r in rig.rows() if r["event"] == "refused"] == ["limit"]
+    refused = [r for r in rig.rows() if r["event"] == "refused"]
+    assert [(r["detail"], r["plan"]) for r in refused] == [("limit", "monitored: yes to no")]
 
 
 async def test_the_limits_are_asked_again_in_the_transaction_that_records(
@@ -948,6 +1043,7 @@ async def test_the_limits_are_asked_again_in_the_transaction_that_records(
         result = await c.call(confirmed(codes[1]))
     assert "Refused by a limit: a pause for this target. Nothing was sent." in said(result)
     assert rig.sonarr.writes == [PUT]
+    assert [r["plan"] for r in rig.rows() if r["event"] == "refused"] == ["monitored: yes to no"]
     assert events(rig)[2:] == [("refused", None)]
 
 
