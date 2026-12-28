@@ -205,7 +205,9 @@ class Harness:
             return None
         actions = self._service.actions.actions.values()
         person = any(
-            self.previews.confirmer_of(action, runtime) is Confirmer.PERSON for action in actions
+            action.may_ask
+            or self.previews.confirmer_of(action, runtime, plan=None) is Confirmer.PERSON
+            for action in actions
         )
         return self.limits.restore_left({action.cls for action in actions}, person=person)
 

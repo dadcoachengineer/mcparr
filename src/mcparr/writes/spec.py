@@ -23,6 +23,8 @@ from mcparr.writes.classes import (
     Audience,
     Confirmer,
     Effect,
+    PersonReason,
+    Privacy,
     default_confirmer,
 )
 
@@ -97,15 +99,31 @@ class Raw:
 @dataclass(frozen=True)
 class Plan:
     """What an action would do, read from the app. ``facts`` is what a later plan must find
-    unchanged."""
+    unchanged.
+
+    ``person_reasons`` says why a person has to confirm this change. ``privacy`` is for an action
+    on a torrent alone, and anything but ``PUBLIC``, None included, needs a person. ``items`` are
+    the app's titles of the several things one change takes (episodes, albums), each shown to
+    whoever confirms. All three are part of what a later plan must find unchanged."""
 
     target: Target
     changes: tuple[Change, ...]
     facts: Mapping[str, object]
     no_change: bool = False
     raw: Raw | None = field(default=None, repr=False, compare=False)
+    person_reasons: frozenset[PersonReason] = frozenset()
+    privacy: Privacy | None = None
+    items: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if type(self.person_reasons) is not frozenset or not all(
+            type(reason) is PersonReason for reason in self.person_reasons
+        ):
+            raise TypeError("a plan's reasons are a frozenset of PersonReason")
+        if self.privacy is not None and type(self.privacy) is not Privacy:
+            raise TypeError("a plan's privacy is a Privacy or None")
+        if type(self.items) is not tuple or not all(type(item) is str for item in self.items):
+            raise TypeError("a plan's items are a tuple of titles")
         if self.raw is not None and not isinstance(self.raw, Raw):
             raise TypeError("a plan's raw object is wrapped in Raw")
         if self.no_change and self.changes:
@@ -122,6 +140,16 @@ class ExpectedRequest:
     path: Mapping[str, ArgValue] = field(default_factory=dict)
     query: Mapping[str, Scalar] = field(default_factory=dict)
     body: Mapping[str, object] | None = None
+
+
+def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
+    """Every reason a person has to confirm ``plan``'s change: what the plan gives, declared or
+    not, and for an action on a torrent the tracker's, unless the plan says it is public."""
+    found = set(plan.person_reasons)
+    if action.targets_torrent and plan.privacy is not Privacy.PUBLIC:
+        private = plan.privacy is Privacy.PRIVATE
+        found.add(PersonReason.PRIVATE_TRACKER if private else PersonReason.UNKNOWN_TRACKER)
+    return frozenset(found)
 
 
 class Outcome(Enum):
@@ -207,6 +235,11 @@ class ActionSpec:
     ``meaning`` says in one plain sentence what the plan's change means, shown with its preview
     and its answer. It is MCParr's own words: it takes no text from the plan.
 
+    ``plan_reasons`` names the reasons the plan can give for a person, so that the description,
+    the instructions and the settings page can say so before there is a plan. A plan that gives
+    another one still needs a person. An action on a torrent need not name the tracker's two:
+    see :attr:`may_ask`.
+
     ``phrase`` begins the question to a person with what a yes does, as "Stop monitoring", for
     the plan's direction: a fixed phrase of MCParr's, never a value from the plan. Without one the
     question begins with ``title``."""
@@ -230,11 +263,19 @@ class ActionSpec:
     expected: ExpectedFn | None = None
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
+    plan_reasons: frozenset[PersonReason] = frozenset()
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
     def confirmed_by(self) -> Confirmer:
         return self.confirmer if self.confirmer is not None else default_confirmer(self.cls)
+
+    @property
+    def may_ask(self) -> frozenset[PersonReason]:
+        """The reasons a plan of this action can give for a person."""
+        if not self.targets_torrent:
+            return self.plan_reasons
+        return self.plan_reasons | {PersonReason.PRIVATE_TRACKER, PersonReason.UNKNOWN_TRACKER}
 
     def __post_init__(self) -> None:
         self._check_values()
@@ -258,6 +299,10 @@ class ActionSpec:
             self._refuse("not an audience")
         if not isinstance(self.targets_torrent, bool):
             self._refuse("targets_torrent is true or false")
+        if type(self.plan_reasons) is not frozenset or not all(
+            isinstance(reason, PersonReason) for reason in self.plan_reasons
+        ):
+            self._refuse("plan_reasons are a frozenset of PersonReason")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

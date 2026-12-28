@@ -47,13 +47,20 @@ from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
-from mcparr.writes.classes import Confirmer, Tier, allows
+from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments, check_request
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, ExpectedRequest, Plan, PlanRefused
+from mcparr.writes.spec import (
+    FIELD_NAME,
+    ActionSpec,
+    ExpectedRequest,
+    Plan,
+    PlanRefused,
+    person_reasons,
+)
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
     Binding,
@@ -307,6 +314,12 @@ class PlanContext:
                         _log.warning("a client was not closed (%s)", type(error).__name__)
 
 
+def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
+    """Whether a refusal may say that the owner can give this change to the assistant. Never
+    where the plan gives a reason: no setting lifts one."""
+    return action.owner_may_delegate and not (plan is not None and person_reasons(action, plan))
+
+
 def authorization_of(request: HTTPConnection) -> str | None:
     found = request.headers.getlist("authorization")
     return found[0] if len(found) == 1 else None
@@ -379,19 +392,24 @@ class Previews:
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
         await self._guard_arguments(call, gate, arguments)
-        confirmer = self.confirmer_of(call.action, gate.runtime)
+        confirmer = self.confirmer_of(call.action, gate.runtime, plan=None)
         dry_run = arguments.model_dump()["dry_run"]
-        if confirmer is Confirmer.PERSON:
+        # Refused before anything is read, unless the plan may have a reason of its own: then
+        # the answer has to give it, and may not offer the owner's way out.
+        if confirmer is Confirmer.PERSON and not call.action.may_ask:
             self._askable(call, gate, dry_run=dry_run)
         plan = await self.plan(call, gate, arguments)
         try:
             state = fingerprint(plan)
         except PreviewError:
             raise refused(UNPREVIEWABLE) from None
+        confirmer = self.confirmer_of(call.action, gate.runtime, plan=plan)
         if plan.no_change:
             self.still(call, gate)
             person = confirmer is Confirmer.PERSON
             return self._shown(call, gate, plan, status="no_change", person=person)
+        if confirmer is Confirmer.PERSON:
+            self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
         await self._guard_request(call, gate, plan, state)
         await self.limit(
@@ -415,19 +433,23 @@ class Previews:
             person = confirmer is Confirmer.PERSON
             why = self.why_not_asked(call, gate) if person else None
             if why is not None:
-                why = with_way_out(why, call.action.owner_may_delegate)
+                why = with_way_out(why, may_delegate(call.action, plan))
             return self._shown(call, gate, plan, status="dry_run", person=person, unasked=why)
         if confirmer is Confirmer.PERSON:
             return ToAsk(gate, arguments, plan)
         return self._issue(call, gate, arguments, plan, confirmer)
 
-    def _askable(self, call: Call, gate: Gate, *, dry_run: bool) -> None:
-        """Refuse, before anything is read, a change a person has to confirm where nobody can
-        be asked. A dry run asks nobody."""
+    def _askable(self, call: Call, gate: Gate, *, dry_run: bool, plan: Plan | None = None) -> None:
+        """Refuse a change a person has to confirm where nobody can be asked, with the reasons
+        of ``plan`` where it gives any. A dry run asks nobody."""
         why = None if dry_run else self.why_not_asked(call, gate)
         if why is not None:
             said = NOT_LISTED if why == NOT_LISTED_HERE else NEEDS_PERSON
-            raise refused(with_way_out(said, call.action.owner_may_delegate))
+            reasons_of_plan = (
+                () if plan is None else reason_sentences(person_reasons(call.action, plan))
+            )
+            said = " ".join([*reasons_of_plan, said])
+            raise refused(with_way_out(said, may_delegate(call.action, plan)))
 
     def why_not_asked(self, call: Call, gate: Gate) -> str | None:
         """Why nobody can be asked through this call's client; None where somebody can."""
@@ -535,7 +557,7 @@ class Previews:
             call.journal_busy = refusal.code is Code.UNWRITABLE
             raise await deny(LOCKED, reasons.SWITCHED_OFF)
         # What the list of tools asks too. Switched on is not offered while the settings that are
-        # running are not in the journal, nor for an action on a torrent.
+        # running are not in the journal.
         if config.name not in self._service.offered_instances(action):
             raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
         gate = Gate(runtime, tier, token_id, principal, config.name, config.url, credentials)
@@ -555,8 +577,9 @@ class Previews:
                 raise refused(LEVEL_CHANGED)
             raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
 
-    def confirmer_of(self, action: ActionSpec, runtime: Runtime) -> Confirmer:
-        return runtime.writes.confirmer(action)
+    def confirmer_of(self, action: ActionSpec, runtime: Runtime, *, plan: Plan | None) -> Confirmer:
+        """Who confirms: ``plan`` is the change's, or None where there is none yet."""
+        return runtime.writes.confirmer(action, plan)
 
     # --- limits and the journal ------------------------------------------------------------------
 
@@ -787,7 +810,7 @@ class Previews:
                 plan = await action.plan(context, arguments)
             if plan is None:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
-            return plan
+            return self._held_to_rules(action, plan)
         except PlanRefused as found:
             raise refused(f"{found.message} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
@@ -802,6 +825,14 @@ class Previews:
             raise Stop(Reply("error", reasons.INTERNAL, text)) from None
         finally:
             await context.close()
+
+    def _held_to_rules(self, action: ActionSpec, plan: Plan) -> Plan:
+        """``plan`` with every reason for a person written into it, so that the fingerprint and
+        the store have them."""
+        if plan.privacy is not None and not action.targets_torrent:
+            _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
+            raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
+        return replace(plan, person_reasons=person_reasons(action, plan))
 
     # --- the preview -----------------------------------------------------------------------------
 
@@ -902,6 +933,7 @@ class Previews:
                 else None
             )
         target = title if tail is None else f"{title}, path ending {tail}"
+        needs = reason_sentences(person_reasons(action, plan))
         return Described(
             instance=shown_instance,
             title=title,
@@ -911,9 +943,13 @@ class Previews:
             heading=f"{action.title} ({action.name}) on instance {shown_instance}.",
             target=f"Target: {target}.",
             lines=[
-                f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
-                for one in changes
+                *(
+                    f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                    for one in changes
+                ),
+                *needs,
             ],
+            person_needed=needs,
         )
 
     def _shown(
@@ -946,6 +982,7 @@ class Previews:
             "target": {"title": said.title, "path_ending": said.tail},
             "changes": said.changes,
             "meaning": said.meaning,
+            **said.more(),
         }
         if status == "no_change":
             structured["next_step"] = NEXT_NO_CHANGE_PERSON if person else NEXT_NO_CHANGE
@@ -979,6 +1016,12 @@ class Described:
     heading: str
     target: str
     lines: list[str]
+    person_needed: list[str]
+
+    def more(self) -> dict[str, list[str]]:
+        """What a structured answer holds only where there is something to say."""
+        found = {"person_needed": self.person_needed}
+        return {key: value for key, value in found.items() if value}
 
 
 def plan_words(plan: Plan) -> str:

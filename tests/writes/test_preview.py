@@ -840,17 +840,14 @@ async def test_the_gate_refuses_an_instance_it_is_not_switched_on_for(
         )
 
 
-@pytest.mark.parametrize("why", ["its settings are not in the journal yet", "on a torrent"])
 async def test_the_gate_refuses_what_the_server_does_not_offer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    action = replace(SET_MONITORED, targets_torrent=why == "on a torrent")
-    rig = Rig(tmp_path, monkeypatch, action=action)
+    rig = Rig(tmp_path, monkeypatch)
     offered_anyway(rig, monkeypatch)
-    if why != "on a torrent":
-        # A reload that has not been recorded: the switch is on, and nothing is offered yet.
-        rig.write(document({**SWITCHES, "limits": {"preview_minutes": 2}}))
-        rig.service.use(rig.load())
+    # A reload that has not been recorded: the switch is on, and nothing is offered yet.
+    rig.write(document({**SWITCHES, "limits": {"preview_minutes": 2}}))
+    rig.service.use(rig.load())
     async with rig.running() as c:
         await gate_refuses(rig, c, "changes are not available on this server now")
 

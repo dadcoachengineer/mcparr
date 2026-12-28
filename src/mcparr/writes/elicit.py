@@ -68,8 +68,8 @@ from mcparr.safety.fence import (
     fence,
 )
 from mcparr.safety.masker import MARKERS
-from mcparr.writes.classes import ActionClass, Audience, Effect
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan
+from mcparr.writes.classes import ActionClass, Audience, Effect, reason_sentences
+from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons
 from mcparr.writes.token import (
     MAX_PREVIEW_SECONDS,
     MAX_PROMPT_CHARS,
@@ -400,6 +400,7 @@ def build_prompt(
         if repr(change.old) != repr(change.new) and _alike(old) == _alike(new):
             raise PromptTooLong
         parts.append(_GOES.format(field=named(change.field), old=old, new=new))
+    parts += reason_sentences(person_reasons(action, plan))
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:
         parts.append(_LASTING)
     if action.meaning is None:

@@ -31,7 +31,7 @@ from typing import Final
 from mcparr.config import Instance, is_name, proxy_hosts
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
 from mcparr.writes.journal import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, RETENTION_DAYS
-from mcparr.writes.spec import ActionSpec
+from mcparr.writes.spec import ActionSpec, Plan, person_reasons
 
 # The person settings and a preview's life. writes/elicit.py and writes/token.py hold the same
 # bounds and refuse a value outside them, so only a value inside them is handed on.
@@ -168,9 +168,13 @@ class WriteSettings:
     def instances_on(self, action: ActionSpec, instances: Iterable[Instance]) -> list[str]:
         return [instance.name for instance in instances if self.on(action, instance)]
 
-    def confirmer(self, action: ActionSpec) -> Confirmer:
-        """Who confirms ``action`` here: a person where an effect of the action or the owner
-        says so, then the assistant where the owner delegated it, else what the action says."""
+    def confirmer(self, action: ActionSpec, plan: Plan | None = None) -> Confirmer:
+        """Who confirms ``action`` here: a person where ``plan`` gives a reason, which nothing
+        below lifts, or an effect of the action or the owner says so, then the assistant where
+        the owner delegated it, else what the action says. Without a ``plan``, who confirms a
+        change of the action that gives no reason."""
+        if plan is not None and person_reasons(action, plan):
+            return Confirmer.PERSON
         if action.effects & PERSON_EFFECTS or self.all_person or action.name in self.person_actions:
             return Confirmer.PERSON
         if action.owner_may_delegate and action.name in self.model_actions:

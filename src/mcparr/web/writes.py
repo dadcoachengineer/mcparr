@@ -34,7 +34,7 @@ from mcparr.web.instances import (
 )
 from mcparr.web.masking import title_of as app_title
 from mcparr.writes.changes import ChangeLog
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, may_ask_words
 from mcparr.writes.journal import (
     MAX_RETENTION_DAYS,
     MIN_RETENTION_DAYS,
@@ -225,10 +225,13 @@ def _mapping(value: object) -> Mapping[Any, Any]:
 
 
 def _sentence(action: ActionSpec) -> str:
-    if (own := OWNER_SENTENCES.get(action.name)) is not None:
-        return own
-    first, stop, _ = action.description.partition(". ")
-    return f"{first}." if stop else first
+    """What the page says of an action, with when a person is asked whatever is set."""
+    said = OWNER_SENTENCES.get(action.name)
+    if said is None:
+        first, stop, _ = action.description.partition(". ")
+        said = f"{first}." if stop else first
+    when = may_ask_words(action.may_ask)
+    return said if when is None else f"{said} {when}"
 
 
 def limits_offered(actions: Mapping[str, ActionSpec]) -> dict[str, Limit]:

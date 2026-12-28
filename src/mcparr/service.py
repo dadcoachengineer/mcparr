@@ -100,7 +100,7 @@ from mcparr.tools.timeline import READS as TIMELINE_READS
 from mcparr.tools.timeline import stack_timeline_tool
 from mcparr.writes import shipped
 from mcparr.writes.changes import ChangeLog
-from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier, allows
+from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier, allows, may_ask_words
 from mcparr.writes.confirm import (
     LOOK_IF_ANSWERED,
     PERSON_SENT_BEFORE,
@@ -205,6 +205,14 @@ PERSON_INSTRUCTIONS: Final = ACTION_INSTRUCTIONS.replace(
     f"{_AFTER_THE_YES} A tool whose description says a person confirms gives no code: where "
     "this program can show the question, MCParr asks the user itself; otherwise the call says "
     "what to do instead.",
+)
+
+
+# Added where an offered action gives a code, and a person may still be asked.
+MAY_ASK_INSTRUCTIONS: Final = (
+    "For some changes, as a tool's description says, a person has to confirm although the tool "
+    "normally gives a code: MCParr then asks the user itself or says what to do instead, and "
+    "there is no code."
 )
 
 
@@ -1181,6 +1189,10 @@ CONFIRMED_BY_A_PERSON: Final = (
     "call says what to do instead. There is no code and nothing for you to send. With dry_run it "
     "only previews."
 )
+ASKED_ANYWAY: Final = (
+    "Then there is no code: MCParr asks the user itself where this program can show the "
+    "question, and otherwise says what to do instead."
+)
 _NO_CODE_HERE: Final = "Not used here: a person confirms this change, so there is no code."
 
 
@@ -1188,12 +1200,13 @@ def _action_tool(action: ActionSpec, *, person: bool) -> types.Tool:
     """An action as the tool list shows it: never as a read-only tool. ``person`` says that a
     person confirms it here. Destructive is what destroys or loses something, whoever confirms."""
     reaches_out = {Effect.SEARCH, Effect.TRACKER, Effect.PROVIDER}
+    said = f"{action.description} {CONFIRMED_BY_A_PERSON if person else CONFIRMED_BY_A_CODE}"
+    if not person and (when := may_ask_words(action.may_ask)) is not None:
+        said = f"{said} {when} {ASKED_ANYWAY}"
     return types.Tool(
         name=action.name,
         title=action.title,
-        description=(
-            f"{action.description} {CONFIRMED_BY_A_PERSON if person else CONFIRMED_BY_A_CODE}"
-        ),
+        description=said,
         input_schema=_person_schema(action) if person else dict(action.input_schema),
         annotations=types.ToolAnnotations(
             title=action.title,
@@ -1413,11 +1426,15 @@ class McpService:
         if not offered:
             return result
         asks = any(self._asks_a_person(action) for action in offered)
-        return {**result, "instructions": PERSON_INSTRUCTIONS if asks else ACTION_INSTRUCTIONS}
+        said = PERSON_INSTRUCTIONS if asks else ACTION_INSTRUCTIONS
+        if any(action.may_ask and not self._asks_a_person(action) for action in offered):
+            said = f"{said} {MAY_ASK_INSTRUCTIONS}"
+        return {**result, "instructions": said}
 
     def _asks_a_person(self, action: ActionSpec) -> bool:
         assert self.harness is not None  # noqa: S101 - asked of an offered action
-        return self.harness.previews.confirmer_of(action, self.runtime) is Confirmer.PERSON
+        confirmer = self.harness.previews.confirmer_of(action, self.runtime, plan=None)
+        return confirmer is Confirmer.PERSON
 
     def held_now(self) -> HeldSecrets:
         """The values to hide or to refuse now."""
@@ -1930,10 +1947,9 @@ class McpService:
 
     def offered_instances(self, action: ActionSpec) -> list[str]:
         """The instances this server offers ``action`` for, to a caller whose level allows it:
-        none while it does not hold the write lease, and none for an action on a torrent, since
-        MCParr cannot yet tell a private torrent from a public one. The list of tools and the
-        interface's Changes page both ask here."""
-        if self.harness is None or not self.harness.lease.held or action.targets_torrent:
+        none while it does not hold the write lease. The list of tools and the interface's
+        Changes page both ask here."""
+        if self.harness is None or not self.harness.lease.held:
             return []
         return self.action_instances(action)
 

@@ -72,7 +72,7 @@ from mcparr.writes.lease import RELEASE_BUSY_SECONDS, RENEW_BUSY_SECONDS, Lease
 from mcparr.writes.limits import Caps, LimitSettings
 from writes.action_fixtures import action, register
 from writes.journal_rig import ENTRY, Clock
-from writes.test_tier_http import LOCAL, Server, ask, names
+from writes.test_tier_http import LOCAL, Server, ask, message, names
 from writes.test_writes_changes import SWITCHES, config
 
 pytestmark = pytest.mark.anyio
@@ -303,7 +303,7 @@ async def test_an_action_needs_the_lease_to_be_listed_or_known(
     assert server.setup.net.requests == []
 
 
-async def test_an_action_on_a_torrent_is_not_listed(
+async def test_an_action_on_a_torrent_is_listed_and_says_when_a_person_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     register(monkeypatch, action(targets_torrent=True))
@@ -311,7 +311,11 @@ async def test_an_action_on_a_torrent_is_not_listed(
     assert harness_of(server.service).lease.acquire()
     async with server.app.lifespan(), server.client() as c:
         headers = await server.session(c, "destructive")
-        assert LOCAL not in names(await ask(c, headers, "tools/list"))
+        found = message(await ask(c, headers, "tools/list"))["result"]["tools"]
+        listed = {t["name"]: t for t in found}
+        said = listed[LOCAL]["description"]
+        assert "A person has to confirm a change when the torrent is on a private tracker" in said
+        assert "Then there is no code" in said
 
 
 # --- the lease ------------------------------------------------------------------------------------
@@ -1409,7 +1413,7 @@ def test_the_pause_covers_the_questions_where_a_person_confirms(
         pause_minutes=None,
     )
     monkeypatch.setattr(harness.limits, "_settings", lambda: only_questions)
-    monkeypatch.setattr(harness.previews, "confirmer_of", lambda action, runtime: who)
+    monkeypatch.setattr(harness.previews, "confirmer_of", lambda *a, **k: who)
     assert (harness.restore_left() is not None) is (who is Confirmer.PERSON)
 
 

@@ -616,13 +616,18 @@ async def test_another_server_holding_the_lease_is_said(tmp_path: Path, one_acti
     assert offered(answer)["in_force"] is False
 
 
-async def test_an_action_on_a_torrent_is_never_said_to_be_offered(
+async def test_an_action_on_a_torrent_is_offered_and_says_when_a_person_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     register(monkeypatch, action(targets_torrent=True))
     status, answer = await save(Site(tmp_path), ALL_ON)
     assert status == 200, answer
-    assert answer["offered"] == []
+    row = offered(answer)
+    assert row["in_force"] is True
+    assert row["sentence"] == (
+        "A fixture action. A person has to confirm a change when the torrent is on a private "
+        "tracker, or when MCParr can't tell whether the torrent's tracker is private."
+    )
 
 
 # --- what cannot be read is not written over ------------------------------------------------------
