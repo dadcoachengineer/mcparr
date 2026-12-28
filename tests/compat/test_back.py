@@ -16,6 +16,7 @@ from compat.folders import Folder, unpack
 from compat.releases import API_KEY, OLDER, ORIGIN, Release, Server, Sonarr, this_release
 from compat.steps import (
     ACTION,
+    as_now,
     await_offered,
     copy_of,
     lost,
@@ -122,8 +123,9 @@ def test_back_without_changes_ever_switched_on(
             assert server.refused(newer)
         else:
             reads(server, newer)
-            sent = [t.replace(f'"version":"{version}"', f'"version":"{new.version}"') for t in
-                    server.wire(folder.tokens["default"], "modern")]  # fmt: skip
+            own, theirs = f'"version":"{new.version}"', f'"version":"{version}"'
+            listed = server.wire(folder.tokens["default"], "modern")
+            sent = [as_now(t.replace(theirs, own)) for t in listed]
             assert sent == now
         history = server.web("GET", "/activity?limit=500")["entries"]
         assert {row["id"] for row in before["activity"]} <= {row["id"] for row in history}

@@ -5,7 +5,7 @@ ships an action, so "nothing is offered" is not true only because there is nothi
 tests of answers and of stdio run 0.6.3 beside it, and need its tag (releases.py).
 
 The greeting and the list of tools are held to 0.6.3's bytes. A release that changes a tool or the
-instructions on purpose has to change what this file expects, and say so.
+instructions on purpose has to change what this file expects, and say so: ``steps.as_now``.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from compat.folders import Folder, answers, unpack
 from compat.releases import OLDER, Release, Server, Sonarr, stdio, this_release
 from compat.steps import (
     ACTION,
+    as_now,
     await_offered,
     copy_of,
     lost,
@@ -47,9 +48,9 @@ def files(data: Path) -> dict[str, tuple[int, bytes]]:
 
 
 def expected(version: str) -> dict[str, list[str]]:
-    """0.6.3's answers, with this version in ``serverInfo``."""
+    """0.6.3's answers, with this version in ``serverInfo`` and the changes made since."""
     return {
-        era: [text.replace('"version":"0.6.3"', f'"version":"{version}"') for text in sent]
+        era: [as_now(text.replace('"version":"0.6.3"', f'"version":"{version}"')) for text in sent]
         for era, sent in answers().items()
     }
 
@@ -184,7 +185,7 @@ def test_stdio_answers_as_0_6_3_and_never_has_the_action(
     new = this_release()
     folder = unpack("0.6.3", tmp_path / "data", sonarr.port)
     before = [
-        as_version(steady(line), new.version)
+        as_now(as_version(steady(line), new.version))
         for line in stdio(old, copy_of(folder.path, "old"), era, *CALLS)
     ]
     assert len(before) == 2 + len(CALLS)
