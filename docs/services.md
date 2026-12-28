@@ -87,9 +87,10 @@ only). Other versions were not checked.
   filter, whether true or false is asked, and counted in `unclear`.
 - **A series with no episodes:** the list sends no `statistics` for it
   ([`SeriesController.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Series/SeriesController.cs)),
-  so `sonarr_series` does not know whether it is complete. The read of one series sends zeros, and
-  `sonarr_item` says 0 episodes also where it found the series by its title, and so does
-  `stack_find`, which searches the same way.
+  and the read of one series sends zeros. So MCParr reads an entry of the list with no
+  `statistics` as 0 episodes and size 0: `sonarr_series` counts it as not complete and without
+  files, `sonarr_item` says 0/0 episodes where it found the series by its title, and `stack_find`,
+  which searches the same way, 0 of 0. A `statistics` object with numbers missing stays unknown.
 
 ## Instances that share a login
 

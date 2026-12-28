@@ -344,7 +344,13 @@ def test_what_points_to_the_plays_of_plex_is_named_and_the_case_of_no_app_is_sai
     ("kind", "name", "path", "rows"),
     [
         (RADARR, "radarr_movies", "/api/v3/movie", [{"id": 1, "title": "No Stats"}]),
-        (SONARR, "sonarr_series", "/api/v3/series", [{"id": 1, "title": "No Stats"}]),
+        # Sonarr's list with no `statistics` at all says 0 (tested below); an empty one does not.
+        (
+            SONARR,
+            "sonarr_series",
+            "/api/v3/series",
+            [{"id": 1, "title": "No Stats", "statistics": {}}],
+        ),
         (LIDARR, "lidarr_artists", "/api/v1/artist", [{"id": 1, "artistName": "No Stats"}]),
     ],
 )
@@ -434,7 +440,8 @@ async def test_complete_is_every_counted_episode_with_a_file_and_at_least_one(
         serial(1, files=None),
         serial(1, counted=None),
         serial(1, every=None),
-        bare_serial(1, "statistics"),
+        serial(1, statistics={}),
+        serial(1, statistics=None),
         serial(1, files=11),  # more files than counted episodes
         serial(1, every=9),  # more counted episodes than episodes
         serial(1, files=-1),
@@ -511,8 +518,26 @@ async def test_each_row_says_how_many_episodes_were_not_counted_and_why() -> Non
     assert "not counted" not in none
 
 
-async def test_a_series_with_no_numbers_says_so_and_not_a_count() -> None:
-    output = await series([bare_serial(1, "statistics")])
+async def test_a_series_the_list_sends_no_statistics_for_has_0_of_0_and_no_files() -> None:
+    """Sonarr's list leaves ``statistics`` out for a series with no episodes."""
+    rows = [bare_serial(1, "statistics"), serial(2)]
+    plain = await series(rows)
+    empty = plain.items[0]
+    assert (empty.episodes, empty.episodes_with_files, empty.episodes_not_counted) == (0, 0, 0)
+    assert (empty.size_on_disk_bytes, plain.not_stated, plain.unclear) == (0, None, None)
+    assert "0/0 episodes, no files" in plain.text()
+    for asked, found in (
+        ({"complete": False}, [1]),
+        ({"complete": True}, [2]),
+        ({"has_file": False}, [1]),
+        ({"has_file": True}, [2]),
+    ):
+        output = await series(rows, **asked)
+        assert (ids(output), output.unclear) == (found, None), asked
+
+
+async def test_a_series_with_empty_statistics_says_so_and_not_a_count() -> None:
+    output = await series([serial(1, statistics={})])
     assert output.items[0].episodes_not_counted is None
     assert "episode counts not stated" in output.text()
     assert "None" not in output.text().splitlines()[1]

@@ -874,6 +874,23 @@ def _season_episode_line(e: SeasonEpisode) -> str:
     return f"{e.id}: {number_text} {e.title or ''}{have}"
 
 
+# What Sonarr's read of one series answers for a series with no episodes.
+_NO_EPISODES: Final = {
+    "episodeCount": 0,
+    "episodeFileCount": 0,
+    "totalEpisodeCount": 0,
+    "sizeOnDisk": 0,
+}
+
+
+def _listed(entry: dict[str, Any]) -> dict[str, Any]:
+    """An entry of the series list, with its zeros where it has no episodes: the list leaves
+    ``statistics`` out for such a series (see above). Not for the read of one series."""
+    if "statistics" in entry:
+        return entry
+    return {**entry, "statistics": _NO_EPISODES}
+
+
 def _series(item: Mapping[str, Any]) -> Series:
     nested = item.get("statistics")
     stats: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
@@ -927,7 +944,7 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
                     found.append(entry)
 
         await read_each(context, instance, "library", take, rows=("id", "title"))
-        found = [_with_counts(entry) for entry in found]
+        found = [_listed(entry) for entry in found]
     page: SeasonEpisodes | None = None
     note: str | None = None
     if arguments.episodes:
@@ -949,14 +966,6 @@ async def item(context: ToolContext, arguments: ItemInput) -> Items:
         season_episodes=page,
         note=note,
     )
-
-
-def _with_counts(entry: dict[str, Any]) -> dict[str, Any]:
-    """An entry of the series list, saying 0 episodes where it has none: the list leaves
-    ``statistics`` out for such a series (see above)."""
-    if "statistics" in entry:
-        return entry
-    return {**entry, "statistics": {"episodeCount": 0, "episodeFileCount": 0}}
 
 
 def _newest_season(series: Mapping[str, Any]) -> int:
@@ -1267,7 +1276,8 @@ class SeriesList(lib.LibraryPage):
         return said
 
 
-def _series_row(entry: Mapping[str, Any]) -> lib.Row:
+def _series_row(listed: dict[str, Any]) -> lib.Row:
+    entry = _listed(listed)
     nested = entry.get("statistics")
     stats: Mapping[str, Any] = nested if isinstance(nested, dict) else {}
     with_files = whole(stats.get("episodeFileCount"))

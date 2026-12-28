@@ -10,8 +10,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).
-- `sonarr_item` and `stack_find` say 0 episodes for a series that has none, instead of leaving
-  the count out.
+- A series with no episodes, for which Sonarr's list sends no statistics, now reads as 0 of 0
+  episodes and size 0. In `sonarr_series`, `has_file`=false and `complete`=false find it, and it
+  is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and
+  `stack_find` say 0 episodes instead of leaving the count out.
 
 **Changed:**
 
