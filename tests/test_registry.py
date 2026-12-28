@@ -1,6 +1,7 @@
 """The tool registry's rules: R2 (no write tool), R3 (typed arguments), R7 (no settings tool)."""
 
 import dataclasses
+from collections import Counter
 from enum import StrEnum
 from typing import Annotated, Any
 
@@ -23,6 +24,7 @@ from mcparr.tools.registry import (
     check_output_model,
 )
 from mcparr.tools.stack import StackSources
+from mcparr.writes import shipped
 
 SOURCES = StackSources(instances=tuple, kinds={}, messages=list)
 RULES = {"fakearr": frozenset({"status", "item"})}
@@ -529,3 +531,11 @@ def test_only_the_named_exception_may_use_a_passthrough_word() -> None:
     check_input_schema("tdarr_file", schema)
     with pytest.raises(RegistryError, match="cannot carry"):
         check_input_schema("tdarr_job", schema)
+
+
+def test_no_two_tools_share_a_title() -> None:
+    """A program's tool list shows titles, so each must name one tool (#645)."""
+    registry = build_registry(KINDS, SOURCES)
+    titles = [spec.title for spec in registry.tools.values()]
+    titles += [action.title for action in shipped.ACTIONS]
+    assert {title: n for title, n in Counter(titles).items() if n > 1} == {}

@@ -835,7 +835,8 @@ class Items(ToolOutput):
         lines = [f"{KIND} {self.instance}: {head}"]
         for s in self.items:
             have = f", {s.episodes_with_files}/{s.episodes} episodes" if s.episodes else ""
-            lines.append(f"{s.id}: {s.title} ({s.year}), {s.status}{have}")
+            state = _series_state(s.status, s.monitored)
+            lines.append(f"{s.id}: {s.title} ({s.year}){state}{have}")
         if self.note:
             lines.append(self.note)
         page = self.season_episodes
@@ -847,6 +848,12 @@ class Items(ToolOutput):
             for e in page.items:
                 lines.append(_season_episode_line(e))
         return "\n".join(lines)
+
+
+def _series_state(status: str | None, monitored: bool | None) -> str:
+    """A series line's status and, only where Sonarr says so, that it is not monitored."""
+    said = f", {status}" if status else ""
+    return said + (", not monitored" if monitored is False else "")
 
 
 def _season_episode_line(e: SeasonEpisode) -> str:
@@ -1192,7 +1199,8 @@ class SeriesList(lib.LibraryPage):
                 f"{r.size_on_disk_bytes / lib.GIB:.1f} GiB" if r.size_on_disk_bytes else "no files"
             )
             lines.append(
-                f"{r.id}: {r.title} ({r.year}), {r.episodes_with_files}/{r.episodes} episodes, "
+                f"{r.id}: {r.title} ({r.year}){_series_state(r.status, r.monitored)}, "
+                f"{r.episodes_with_files}/{r.episodes} episodes, "
                 f"{gib}, added {(r.added or '?')[:10]}"
             )
         lines.extend(self.own_notes())
@@ -1397,7 +1405,7 @@ TOOLS: Final = (
     ),
     ToolSpec(
         name="sonarr_item",
-        title="Sonarr series",
+        title="Sonarr series details",
         description=(
             "One series by Sonarr's id, or series whose title holds the given text, matched in "
             "Sonarr's own library (never a TVDB search). A title search reads the whole "
