@@ -5,6 +5,12 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**Fixed:**
+
+- **Tdarr:** `tdarr_nodes` and `tdarr_queue` say when Tdarr's **Pause all nodes** is on, so a paused
+  Tdarr no longer looks like a stuck one. `tdarr_queue` also says when every node with workers is
+  paused by its own switch. When MCParr can't tell, it says unknown. To read the setting, both tools
+  now send one more request. MCParr takes only the pause from it (#643).
 - **Sonarr's two series tools have their own titles.** `sonarr_item` is now "Sonarr series details".
 - **A series line says more.** `sonarr_series` and `sonarr_item` say "not monitored" where that is
   so, and `sonarr_series` also gives the status, such as "ended".

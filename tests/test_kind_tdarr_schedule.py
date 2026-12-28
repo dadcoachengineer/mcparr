@@ -604,14 +604,16 @@ async def test_the_schedules_need_no_other_request(monkeypatch: pytest.MonkeyPat
         ("POST", CRUD),
         ("POST", PIES),
         ("GET", NODES),
+        ("POST", CRUD),
     ]
     _, listed = await call(TDARR, "tdarr_nodes", answer, options=CHICAGO)
-    assert [(r.method, r.url.path) for r in listed.sent] == [("GET", NODES)]
+    assert [(r.method, r.url.path) for r in listed.sent] == [("GET", NODES), ("POST", CRUD)]
     assert [rule.name for rule in td.REQUESTS.rules] == [
         "status",
         "nodes",
         "libraries",
         "file",
+        "pause_all",
         "search",
         "pies",
         "failed_transcodes",
