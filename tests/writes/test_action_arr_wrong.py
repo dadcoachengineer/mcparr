@@ -13,6 +13,7 @@ import anyio
 import httpx
 import pytest
 
+from mcparr.writes import shipped
 from writes.arr_rig import CLIENT_NAME, ArrRig, FakeArr, answer, switches
 from writes.person_rig import Person, serving
 from writes.person_rig import said as person_said
@@ -485,8 +486,9 @@ def _adds_kids(item: dict[str, Any]) -> None:
 
 
 def _note(added: int, removed: int, app: str) -> str:
-    words = "tag was" if added == 1 else "tags were"
-    return f"{added} other {words} added and {removed} removed in the same save; look in {app}."
+    counts = [(added, "added"), (removed, "removed")]
+    parts = [f"{n} other {'tag was' if n == 1 else 'tags were'} {what}" for n, what in counts if n]
+    return f"{' and '.join(parts)} in the same save; look in {app}."
 
 
 @pytest.mark.parametrize("case", AUTO_CASES, ids=ids(AUTO_CASES))
@@ -526,10 +528,10 @@ async def test_a_tag_change_shows_and_records_no_other_tag_of_the_item(
         done = await c.call(sent, name=case.tool)
         again = await c.call(sent, name=case.tool)
     value = f"<<untrusted:{kind}.value>>kids<</>>"
-    assert f"other_tags_that_stay: <<untrusted:{kind}.value>>3<</>>." in said(first)
+    assert "3 other tags stay as they are." in said(first), said(first)
     assert f"asked_tags_on_the_item is {value}." in said(done), said(done)
     told = done["structuredContent"]["message"]
-    assert f"tags_added: {value}, other_tags_that_stay: " in told, told
+    assert f"tags_to_add: {value}" in told, told
     for shown in (str(first), str(done), str(again), str(rig.rows())):
         assert "requester" not in shown
         assert "anime" not in shown
@@ -545,7 +547,8 @@ async def test_the_question_names_only_the_tags_that_move(
     async with serving(rig) as s, s.client(who, name=CLIENT_NAME) as c:  # type: ignore[arg-type]
         await c.call_tool(case.tool, case.arguments)
     (question,) = who.asked
-    assert "Tags added: <<anime>>. Other tags that stay: <<1>>." in question, question
+    assert "Tags to add: <<anime>>." in question, question
+    assert "1 other tag stays as it is." in question, question
     assert "goes from" not in question
     assert "keep" not in question
 
@@ -581,7 +584,7 @@ async def test_an_unknown_end_says_which_asked_tags_are_on_the_item(
 
     found = await confirmed(rig, case, lambda _: app.faults.update({case.request: nothing_stored}))
     assert "asked_tags_on_the_item is (nothing)." in said(found), said(found)
-    assert "tags_added is" not in said(found)
+    assert "tags_to_add is" not in said(found)
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
@@ -887,4 +890,30 @@ async def test_the_record_names_the_tags_in_words(
     await confirmed(rig, case)
     plans = [str(row["plan"]) for row in rig.rows() if row["plan"]]
     assert plans, plans
-    assert set(plans) == {"tags_added: anime; other_tags_that_stay: 1"}, plans
+    assert set(plans) == {"tags_to_add: anime"}, plans
+
+
+# Whether a plan's items are things the change changes. A new action gets its line here.
+CAPPED = {
+    "sonarr_set_monitored": False,
+    "qbittorrent_set_category": False,
+    "qbittorrent_change_tags": False,
+    "docker_restart_container": False,
+    "seerr_decline_request": False,
+    "sonarr_set_episodes_monitored": True,
+    "sonarr_set_quality_profile": False,
+    "sonarr_change_tags": False,
+    "sonarr_create_tag": False,
+    "radarr_set_monitored": False,
+    "radarr_set_quality_profile": False,
+    "radarr_change_tags": False,
+    "radarr_create_tag": False,
+    "lidarr_set_albums_monitored": True,
+    "lidarr_set_quality_profile": False,
+    "lidarr_change_tags": False,
+    "lidarr_create_tag": False,
+}
+
+
+def test_the_cap_on_items_holds_for_the_actions_whose_items_are_changed() -> None:
+    assert {action.name: action.items_capped for action in shipped.ACTIONS} == CAPPED

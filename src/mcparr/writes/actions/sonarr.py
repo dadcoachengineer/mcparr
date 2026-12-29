@@ -446,6 +446,7 @@ SET_EPISODES_MONITORED: Final = ActionSpec(
     apply=apply_episodes,
     expected=expected_episodes,
     meaning=meaning_episodes,
+    items_capped=True,
     phrase=phrase_episodes,
     plan_reads=("status", "series", "episodes"),
     write_rules=(SET_EPISODES,),

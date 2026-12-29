@@ -409,6 +409,7 @@ def build_prompt(
             raise PromptTooLong
         words = _IS if stated(change.old, change.new) else _GOES
         parts.append(words.format(field=named(change.field), old=old, new=new))
+    parts += [plain(one) for one in plan.before_send]
     parts += reason_sentences(person_reasons(action, plan))
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:
         parts.append(_LASTING)

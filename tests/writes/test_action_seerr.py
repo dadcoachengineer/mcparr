@@ -967,3 +967,16 @@ async def test_the_plan_declares_the_requesters_name(
     request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
     plan = await planned(FakeSeerr(request))
     assert plan.declared == (() if category is None else (masker.Literal(name, category),))
+
+
+@pytest.mark.parametrize("cap", [1, "many"], ids=["one", "unreadable"])
+async def test_the_cap_on_items_does_not_count_the_lines_of_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: object
+) -> None:
+    person = Person("decline")
+    writes = {**WRITES, "limits": {"bulk_max": cap}}
+    async with served(tmp_path, monkeypatch, person, writes=writes) as (_, client, app):
+        result = await call(client)
+    assert "Refused by a limit" not in text_of(result), text_of(result)
+    assert len(person.asked) == 1
+    assert app.writes == []

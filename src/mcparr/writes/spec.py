@@ -119,11 +119,10 @@ class Raw:
 
 
 def stated(old: object, new: object) -> bool:
-    """A change said as what the field holds, not as a change from one value to another: a list
-    of what moves (nothing before it), or what stays as it is."""
-    return (old is None and isinstance(new, list | tuple)) or (
-        type(old) is type(new) and old == new
-    )
+    """A list of what moves (tags to add), with nothing before it: it is said as "field: values",
+    not as a change from one value to another. It reads the kind of the two values alone, so
+    masked values are told apart as the raw ones are."""
+    return old is None and isinstance(new, list | tuple)
 
 
 @dataclass(frozen=True)
@@ -152,9 +151,17 @@ class Plan:
     privacy: Privacy | None = None
     items: tuple[str, ...] = ()
     declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
+    before_send: tuple[str, ...] = ()
+    """Sentences of MCParr's own that hold before the send and may not after it (how many other
+    tags stay): the preview and the question say them, no later answer and no row of the journal
+    does. No text of the app goes in."""
 
     def __post_init__(self) -> None:
         _literals(self.declared)
+        if type(self.before_send) is not tuple or not all(
+            type(one) is str for one in self.before_send
+        ):
+            raise TypeError("before_send is a tuple of texts")
         if type(self.person_reasons) is not frozenset or not all(
             type(reason) is PersonReason for reason in self.person_reasons
         ):
@@ -348,6 +355,9 @@ class ActionSpec:
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
     meaning_names_audience: bool = False
+    items_capped: bool = False
+    """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
+    ``limits.bulk_max`` caps their number. False where they only describe one thing."""
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -392,6 +402,8 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        if type(self.items_capped) is not bool:
+            self._refuse("items_capped is true or false")
         if type(self.items_word) is not str or not re.fullmatch(r"[a-z]{1,20}", self.items_word):
             self._refuse("items_word is one short word")
         # 401, 403 and 405 say that the request was not let in or not taken: nothing was done.

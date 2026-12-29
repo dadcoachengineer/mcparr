@@ -369,19 +369,33 @@ def queue_warning(plan: Plan) -> str:
 @dataclass(frozen=True)
 class Seen:
     """What the read back found. ``now`` is each thing asked for as it was read (its name, what
-    was asked, what was found), ``wrong`` those that are not as asked, ``notes`` what else the
-    app changed, in MCParr's words, and ``made`` what to say of a change that holds, where that
+    was asked, what was found), ``wrong`` those that are not as asked, ``others`` how many other
+    tags the item gained and lost, and ``made`` what to say of a change that holds, where that
     is not ``now``."""
 
     now: tuple[Change, ...]
     wrong: tuple[Change, ...] = ()
-    notes: tuple[str, ...] = ()
+    others: tuple[int, int] = (0, 0)
     made: tuple[Change, ...] = ()
 
 
-def seen(*asked: Change, notes: tuple[str, ...] = (), made: tuple[Change, ...] = ()) -> Seen:
+def seen(*asked: Change, others: tuple[int, int] = (0, 0), made: tuple[Change, ...] = ()) -> Seen:
     """``asked`` holds for each thing asked for: its name, the value sent and the value read."""
-    return Seen(asked, tuple(c for c in asked if c.old != c.new), notes, made)
+    return Seen(asked, tuple(c for c in asked if c.old != c.new), others, made)
+
+
+def _others(app: ArrApp, others: tuple[int, int], *, answered: bool) -> tuple[str, ...]:
+    """A note of the other tags that changed: what the app's auto tagging rules, or someone else,
+    did. Numbers alone, never labels. Only an answered send says that the save did it."""
+    parts = [
+        f"{count} other {'tag was' if count == 1 else 'tags were'} {what}"
+        for count, what in zip(others, ("added", "removed"), strict=True)
+        if count
+    ]
+    if not parts:
+        return ()
+    when = "in the same save" if answered else "since the preview"
+    return (f"{' and '.join(parts)} {when}; look in {app.app}.",)
 
 
 async def send_once(
@@ -401,14 +415,16 @@ async def send_once(
             found = await look(instance)
         except Exception:  # noqa: BLE001 - it stays unknown, with nothing to say
             return ApplyResult(Outcome.UNKNOWN)
-        return ApplyResult(Outcome.UNKNOWN, found.now, notes=found.notes, keep_notes=True)
+        notes = _others(app, found.others, answered=False)
+        return ApplyResult(Outcome.UNKNOWN, found.now, notes=notes, keep_notes=True)
     try:
         found = await look(instance)
     except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
+    notes = _others(app, found.others, answered=True)
     if found.wrong:
-        return ApplyResult(Outcome.DRIFT, found.wrong, notes=found.notes, keep_notes=True)
-    return ApplyResult(Outcome.APPLIED, found.made or found.now, notes=found.notes, keep_notes=True)
+        return ApplyResult(Outcome.DRIFT, found.wrong, notes=notes, keep_notes=True)
+    return ApplyResult(Outcome.APPLIED, found.made or found.now, notes=notes, keep_notes=True)
 
 
 def planned_item(plan: Plan, field: str) -> tuple[int, int | str, Change]:
@@ -438,13 +454,6 @@ async def look_at_item(
     return item, other
 
 
-def other_tags(app: ArrApp, expected: set[int], found: tuple[int, ...]) -> tuple[str, ...]:
-    """A note of how many tags the item has beyond ``expected``, and how many of those are gone:
-    what the app's auto tagging rules, or someone else, did. Numbers alone, never labels."""
-    added, removed = len(set(found) - expected), len(expected - set(found))
-    if not added and not removed:
-        return ()
-    words = "tag was" if added == 1 else "tags were"
-    return (
-        f"{added} other {words} added and {removed} removed in the same save; look in {app.app}.",
-    )
+def other_tags(expected: set[int], found: tuple[int, ...]) -> tuple[int, int]:
+    """How many tags the item has beyond ``expected``, and how many of those are gone."""
+    return len(set(found) - expected), len(expected - set(found))

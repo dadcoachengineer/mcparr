@@ -142,8 +142,8 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         item, other = await arr.look_at_item(context, APP, instance, movie_id, tmdb_id)
         if other:
             return Seen(other, other)
-        notes = arr.other_tags(APP, set(old_tags), item.tags)
-        return arr.seen(Change("monitored", monitored, item.monitored), notes=notes)
+        others = arr.other_tags(set(old_tags), item.tags)
+        return arr.seen(Change("monitored", monitored, item.monitored), others=others)
 
     return await arr.send_once(context, APP, expected_request(plan), look)
 

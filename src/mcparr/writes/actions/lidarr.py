@@ -225,6 +225,7 @@ SET_ALBUMS_MONITORED: Final = ActionSpec(
     meaning=meaning,
     phrase=phrase,
     plan_reads=("status", "artist", "albums"),
+    items_capped=True,
     write_rules=(SET_ALBUMS,),
     targets_torrent=False,
     confirmer=Confirmer.PERSON,

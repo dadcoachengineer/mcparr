@@ -874,7 +874,7 @@ class Previews:
             # Before anything of the plan is shown or written down.
             declare_for_call(plan.declared)
             plan = self._held_to_rules(action, plan)
-            if plan.items:
+            if plan.items and action.items_capped:
                 # The owner's cap on the items of one change, recorded as the other limits are.
                 count = len(plan.items)
                 subject = Subject(
@@ -1095,7 +1095,9 @@ class Previews:
             if status == "no_change"
             else "Preview: nothing has been changed."
         )
-        lines = [first, said.heading, said.target, *said.lines]
+        # What holds before a send alone, so no other answer says it.
+        before = [self._service.mask(one) for one in plan.before_send]
+        lines = [first, said.heading, said.target, *said.lines, *before]
         if said.meaning is not None:
             lines.append(said.meaning)
         structured: dict[str, Any] = {
@@ -1106,6 +1108,7 @@ class Previews:
             "changes": said.changes,
             "meaning": said.meaning,
             **said.more(),
+            **({"before_send": before} if before else {}),
         }
         if status == "no_change":
             structured["next_step"] = NEXT_NO_CHANGE_PERSON if person else NEXT_NO_CHANGE

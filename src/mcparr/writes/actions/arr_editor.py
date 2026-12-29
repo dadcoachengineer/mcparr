@@ -210,7 +210,7 @@ def quality_profile_action(
             return Seen(
                 (change,),
                 () if found == new else (change,),
-                arr.other_tags(app, set(old_tags), item.tags),
+                arr.other_tags(set(old_tags), item.tags),
             )
 
         return await arr.send_once(context, app, expected(plan), look)
@@ -289,12 +289,16 @@ def change_tags_action(
         send = tuple(sorted(one for one in ids if (one in item.tags) is not add))
         stays = len(set(item.tags) - set(send))
         await arr.checked_profiles(context, app, instance, item)
-        # What is added or removed, and how many others stay: never the item's whole list.
-        moved = Change("tags_added" if add else "tags_removed", None, arr.labels(known, send))
-        others = (Change("other_tags_that_stay", stays, stays),) if stays else ()
+        # What is to be added or removed, never the item's whole list. How many others stay is
+        # said before the send alone: the app's rules can change them in the same save.
+        moved = Change("tags_to_add" if add else "tags_to_remove", None, arr.labels(known, send))
+        kept = "1 other tag stays" if stays == 1 else f"{stays} other tags stay"
         return Plan(
             target=item.target(app),
-            changes=(moved, *others) if send else (),
+            changes=(moved,) if send else (),
+            before_send=(f"{kept} as {'it is' if stays == 1 else 'they are'}.",)
+            if send and stays
+            else (),
             facts={
                 **item.facts(),
                 "apply_tags": arguments.change,
@@ -312,8 +316,8 @@ def change_tags_action(
         how, send = plan.facts.get("apply_tags"), plan.facts.get("send")
         if how not in ("add", "remove") or not isinstance(send, tuple) or not send:
             raise ValueError("this plan names no tags to send")
-        moved = "tags_added" if how == "add" else "tags_removed"
-        if not plan.changes or plan.changes[0].field != moved:
+        moved = "tags_to_add" if how == "add" else "tags_to_remove"
+        if len(plan.changes) != 1 or plan.changes[0].field != moved:
             raise ValueError("this plan holds no change of tags")
         if type(item_id) is not int or not isinstance(public, int | str):
             raise ValueError("this plan names no item")
@@ -356,7 +360,7 @@ def change_tags_action(
             return Seen(
                 (change,),
                 () if len(held) == len(send) else (change,),
-                arr.other_tags(app, expected_now, item.tags),
+                arr.other_tags(expected_now, item.tags),
             )
 
         return await arr.send_once(context, app, expected(plan), look)

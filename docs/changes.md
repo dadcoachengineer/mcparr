@@ -12,8 +12,8 @@ most once and recorded. MCParr asks no app to delete, stop or move a download.
 | Docker | [A restart of a container you list](#restarting-a-container). |
 | Seerr | [A decline of a pending request](#declining-a-request). |
 
-- **Sonarr may download episodes of a series you monitor.** The change does not touch which
-  seasons or episodes are monitored.
+- **Sonarr may download episodes of a series you monitor.** Monitoring a series does not touch
+  which seasons or episodes are monitored.
 - **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
 
@@ -278,6 +278,7 @@ things because of a change:
 A name the app has no profile for is answered with the names it has, and a tag that isn't allowed
 with the labels you allow, up to 20 of either. Tags follow the same lists as
 [a torrent's](#a-torrents-category-and-tags); these apps store a label in lower case. A tag change
-shows what it adds or removes and how many others stay. Labels and profile names are shown as the
-app has them, whatever the masking settings, and a label can hold a person's name. An item whose
-stored profile the app no longer has is refused.
+shows what it adds or removes; its preview and question also say how many others stay. Labels and
+profile names are shown as the app has them, whatever the masking settings, and a label can hold a
+person's name. Monitoring a movie, and any profile or tag change, is refused for an item whose
+stored profile the app no longer has.
