@@ -1,0 +1,255 @@
+"""Every read of a torrent client that shows a name or a category hides what the plain torrent
+list hides: the values of every torrent's tracker addresses, wherever they stand (#661)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fake_transmission import FakeTransmission
+from fake_transmission import torrent as transmission_torrent
+from kind_harness import TEST_SECRET, call
+
+from mcparr import download_code
+from mcparr.kinds import qbittorrent as qb
+from mcparr.kinds import torrents as tq
+from mcparr.kinds.qbittorrent import QBITTORRENT
+from mcparr.kinds.transmission import TRANSMISSION
+from mcparr.outbound import client as outbound
+from mcparr.safety.redact import REDACTED
+
+pytestmark = pytest.mark.anyio
+
+INFO = "/api/v2/torrents/info"
+CATEGORIES = "/api/v2/torrents/categories"
+COUNT = "/api/v2/torrents/count"
+RPC = "/transmission/rpc"
+WANTED = "1" * 40
+OTHER = "2" * 40
+
+# Made-up values of the other torrent's address: a passkey, one of its magnet link, a user name.
+SECRETS = {"tracker": "0therK3yq8v2n5", "magnet": "m4gnetK3yw7x1c", "user": "madeupuser77"}
+ENCODINGS: dict[str, Callable[[str], str]] = {
+    "written": lambda s: s,
+    "upper": str.upper,
+    "percent": lambda s: "".join(f"%{ord(c):02X}" for c in s),
+    "json": lambda s: "".join(f"\\u{ord(c):04x}" for c in s),
+    "decimal": lambda s: "".join(f"&#{ord(c)};" for c in s),
+    "hex": lambda s: "".join(f"&#x{ord(c):04x};" for c in s),
+    "split": lambda s: s[:5] + "\u200b" + s[5:],
+}
+
+
+def address(secret: str) -> dict[str, str]:
+    """The fields of a qBittorrent torrent whose address holds ``secret``."""
+    value = SECRETS[secret]
+    if secret == "tracker":
+        return {"tracker": f"https://tracker.example.org/announce?passkey={value}"}
+    if secret == "magnet":
+        link = f"https%3A%2F%2Ftracker.example.org%2F{value}%2Fannounce"
+        return {"magnet_uri": f"magnet:?xt=urn:btih:{OTHER}&tr={link}"}
+    return {"tracker": f"udp://{value}@tracker.example.org:6969/announce"}
+
+
+def row(hash_: str, name: str = "Made.Up.Show", **more: Any) -> dict[str, Any]:
+    return {
+        "hash": hash_,
+        "name": name,
+        "category": "tv",
+        "state": "stalledUP",
+        "progress": 1,
+        "ratio": 2.0,
+        "max_ratio": 1.0,
+        "max_seeding_time": -1,
+        "max_inactive_seeding_time": -1,
+        "size": 1000,
+        "completed": 1000,
+        "tracker": "https://tracker.example.org/announce",
+        **more,
+    }
+
+
+def code(hash_: str = WANTED) -> str:
+    with download_code.deriving(TEST_SECRET):
+        found = download_code.code(hash_)
+    assert found is not None
+    return found
+
+
+def library(secret: str, name: str = "Made.Up.Show", category: str = "tv") -> list[dict[str, Any]]:
+    return [
+        row(WANTED, name, category=category),
+        row(OTHER, "Other", **address(secret)),
+    ]
+
+
+async def torrents(rows: list[dict[str, Any]], **arguments: Any) -> tuple[Any, str]:
+    answers = {INFO: rows, COUNT: str(len(rows)).encode()}
+    output, _ = await call(QBITTORRENT, "qbittorrent_torrents", answers, arguments)
+    return output, output.text() + json.dumps(output.model_dump(), ensure_ascii=False)
+
+
+async def categories(rows: list[dict[str, Any]], names: list[str]) -> tuple[Any, str]:
+    answers = {INFO: rows, CATEGORIES: {name: {"name": name} for name in names}}
+    output, _ = await call(QBITTORRENT, "qbittorrent_categories", answers)
+    return output, output.text() + json.dumps(output.model_dump(), ensure_ascii=False)
+
+
+def holds(said: str, written: str) -> bool:
+    return any(one in said for one in (written, json.dumps(written)[1:-1]))
+
+
+@pytest.mark.parametrize("secret", SECRETS)
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("more", [{}, {"past_goal": True}, {"filter": "completed"}, {"offset": 0}])
+async def test_one_download_is_shown_as_the_list_shows_it(
+    secret: str, encoding: str, more: dict[str, Any]
+) -> None:
+    written = ENCODINGS[encoding](SECRETS[secret])
+    rows = library(secret, f"x {written}", f"y {written}")
+    listed, said = await torrents(rows)
+    assert not holds(said, written)
+    (in_list,) = [t for t in listed.items if t.download == code()]
+    one, said = await torrents(rows, download=code(), **more)
+    assert not holds(said, written)
+    assert one.items == [in_list]
+
+
+@pytest.mark.parametrize("secret", SECRETS)
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("held", ["listed", "by_category"])
+async def test_the_categories_are_masked_as_the_list_masks_them(
+    secret: str, encoding: str, held: str
+) -> None:
+    written = ENCODINGS[encoding](SECRETS[secret])
+    name = f"y {written}"
+    rows = library(secret, category=name)
+    listed, said = await torrents(rows)
+    assert not holds(said, written)
+    category = next(t.category for t in listed.items if t.download == code())
+    # The same text, under the fence of the category list.
+    shown = category.replace("qbittorrent.torrent.category", "qbittorrent.category.name")
+    # A category qBittorrent lists, or one that only a torrent holds.
+    output, said = await categories(rows, ["tv", name] if held == "listed" else ["tv"])
+    assert not holds(said, written)
+    assert shown in [usage.name for usage in output.by_category]
+    assert (shown in output.categories) is (held == "listed")
+    assert output.note is None
+
+
+async def test_a_download_past_its_goal_is_the_only_one_counted() -> None:
+    rows = [row(WANTED, max_ratio=5.0), row(OTHER, "Other")]
+    none, _ = await torrents(rows, download=code(), past_goal=True)
+    assert (none.items, none.truncated) == ([], False)
+    one, _ = await torrents(rows, download=code(OTHER), past_goal=True)
+    assert [t.download for t in one.items] == [code(OTHER)]
+    one, _ = await torrents(rows, download=code())
+    assert (len(one.items), one.total, one.truncated) == (1, 1, False)
+
+
+def all_hidden(output: Any) -> bool:
+    names = [*output.categories, *(u.name for u in output.by_category if u.name)]
+    return all(REDACTED in name and "tv" not in name for name in names)
+
+
+@pytest.mark.parametrize("over", ["values", "name", "time"])
+async def test_no_name_where_the_list_hides_every_name(
+    monkeypatch: pytest.MonkeyPatch, over: str
+) -> None:
+    name = "tv"
+    if over == "values":
+        monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    elif over == "time":
+        monkeypatch.setattr(tq, "DEADLINE", -1.0)
+    rows = library("tracker")
+    names = ["tv", "movies"]
+    if over == "name":
+        name = "z" * (tq.MAX_NAME + 1)
+        rows[0]["name"] = name
+        names = ["tv", name]
+    one, _ = await torrents(rows, download=code())
+    assert one.note is not None
+    assert REDACTED in one.items[0].name
+    output, said = await categories(rows, names)
+    assert output.note == tq.NAMES_HIDDEN
+    assert tq.NAMES_HIDDEN in said
+    assert len(output.categories) == 2
+    assert all_hidden(output)
+
+
+async def test_no_name_where_the_time_is_up_between_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    masked: list[str] = []
+    real = tq.field
+
+    def field(kind: str, name: str, value: object, declared: Any) -> str | None:
+        if declared is not None:
+            masked.append(str(value))
+        return real(kind, name, value, declared)
+
+    monkeypatch.setattr(tq, "field", field)
+    monkeypatch.setattr(tq, "_now", lambda: 1e12 if masked else 0.0)
+    output, _ = await categories(library("tracker"), ["tv", "movies"])
+    assert len(masked) == 1
+    assert output.note == tq.NAMES_HIDDEN
+    assert all_hidden(output)
+
+
+async def test_no_name_where_the_list_is_more_than_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 100)
+    output, _ = await categories(library("tracker"), ["tv", "movies"])
+    assert isinstance(output, qb.Categories)
+    assert (output.sizes_note, output.note) == (tq.SIZES_NOT_READ, tq.NAMES_HIDDEN)
+    assert len(output.categories) == 2
+    assert all_hidden(output)
+
+
+# --- Transmission ---------------------------------------------------------------------------------
+
+
+def labeled(secret: str, label: str) -> list[dict[str, Any]]:
+    value = SECRETS[secret]
+    url = (
+        f"udp://{value}@tracker.example.org:6969/announce"
+        if secret == "user"
+        else f"https://tracker.example.org/announce?passkey={value}"
+    )
+    return [
+        transmission_torrent(1, labels=[label, "tv"], trackers=[]),
+        transmission_torrent(2, labels=[], trackers=[{"announce": url, "scrape": ""}]),
+    ]
+
+
+async def transmission(tool: str, rows: list[dict[str, Any]]) -> tuple[Any, str]:
+    output, _ = await call(TRANSMISSION, tool, {RPC: FakeTransmission(rows)})
+    return output, output.text() + json.dumps(output.model_dump(), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("secret", ["tracker", "user"])
+@pytest.mark.parametrize("encoding", ENCODINGS)
+async def test_transmissions_labels_are_masked_as_its_list_masks_them(
+    secret: str, encoding: str
+) -> None:
+    written = ENCODINGS[encoding](SECRETS[secret])
+    rows = labeled(secret, f"y {written}")
+    _, said = await transmission("transmission_torrents", rows)
+    assert not holds(said, written)
+    output, said = await transmission("transmission_categories", rows)
+    assert not holds(said, written)
+    assert len(output.categories) == 2
+    assert output.note is None
+
+
+async def test_transmissions_labels_are_hidden_where_its_list_hides_every_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    output, said = await transmission("transmission_categories", labeled("tracker", "movies"))
+    assert output.note == tq.NAMES_HIDDEN
+    assert tq.NAMES_HIDDEN in said
+    assert all(REDACTED in name for name in output.categories)

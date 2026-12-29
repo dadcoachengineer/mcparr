@@ -265,6 +265,13 @@ _OVER: Final = (
 )
 
 
+NAMES_HIDDEN: Final = (
+    "Every category name is hidden: MCParr could not mask the names with the tracker values of "
+    "the torrent list, which is more than it reads or can mask in one call, or took too long, and "
+    "a name masked with only some of them could show the rest."
+)
+
+
 class _Late(Exception):
     """The call's time (:data:`DEADLINE`) is up."""
 
@@ -353,6 +360,28 @@ def list_values(
     # The masker is one step, and the first of the texts would make it: it is made and timed here.
     declared.masker(frozenset(), current_held())
     return None if _now() > deadline else declared
+
+
+def mask_categories(
+    kind: str, names: Iterable[str], listed: Iterable[Any], urls: UrlsOf
+) -> tuple[dict[str, str | None], bool]:
+    """Each of the category names ``names`` as it is shown, masked with the values of the torrent
+    list ``listed`` as the list itself masks them (:func:`list_values`), and whether they are all
+    hidden instead: where the list hides every name, or the time is up. Runs in a worker
+    thread."""
+    deadline = _now() + DEADLINE
+    found = dict.fromkeys(names)
+    declared = list_values(listed, urls, found, deadline)
+    if declared is not None:
+        try:
+            shown: dict[str, str | None] = {}
+            for name in found:
+                _check(deadline)
+                shown[name] = field(kind, "category.name", name, declared)
+            return shown, False
+        except _Late:
+            pass
+    return {name: field(kind, "category.name", name, None) for name in found}, True
 
 
 def project[T: Torrent](
@@ -789,11 +818,14 @@ class CategoryUsage(Categories):
     unreadable: int
     caution: str
     sizes_note: str | None = None
+    note: str | None = Field(default=None, exclude_if=_none)
 
     def text(self) -> str:
         lines = [super().text().split("\n", 1)[0], self.caution]
         if self.sizes_note:
             lines.append(self.sizes_note)
+        if self.note:
+            lines.append(self.note)
         if self.overall is not None:
             lines.extend(usage_line(usage) for usage in (self.overall, *self.by_category))
         if self.categories_not_shown:

@@ -203,7 +203,8 @@ REQUESTS: Final = RequestList(
             "POST",
             PATH,
             body=BodyKind.JSON,
-            json_body=_call("torrent-get", fields=("labels",)),
+            # The trackers too: their values are masked in the labels (#661).
+            json_body=_call("torrent-get", fields=("labels", "trackers")),
         ),
         RequestRule(
             "free_space",
@@ -624,9 +625,15 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
 
 
 class Categories(tq.Categories):
-    """The distinct labels of the torrents, sorted."""
+    """The distinct labels of the torrents, sorted. They are masked as ``transmission_torrents``
+    masks them, with the tracker values of every torrent; ``note`` says so when they are all
+    hidden instead."""
 
     kind = KIND
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def text(self) -> str:
+        return super().text() if self.note is None else f"{super().text()}\n{self.note}"
 
 
 def _label_names(listed: Iterable[Any]) -> list[str]:
@@ -644,12 +651,18 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         answer = await _ask(client, "labels")
     finally:
         await client.aclose()
-    names = _label_names(as_list(answer.get("torrents"), KIND, instance))
+    listed = as_list(answer.get("torrents"), KIND, instance)
+    names = _label_names(listed)
     if len(names) > MAX_LABELS:
         raise TooLarge(
             f"{KIND} instance {instance!r}: it has more than {MAX_LABELS} distinct labels"
         )
-    return Categories(instance=instance, categories=tq.category_names(KIND, names))
+    shown, hidden = await masking(POOL, tq.mask_categories, KIND, names, listed, _tracker_urls)
+    return Categories(
+        instance=instance,
+        categories=[n for name in names if (n := shown[name]) is not None],
+        note=tq.NAMES_HIDDEN if hidden else None,
+    )
 
 
 # --- the status check -----------------------------------------------------------------------------

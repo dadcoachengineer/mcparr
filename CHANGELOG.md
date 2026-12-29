@@ -30,6 +30,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Fixed:**
 
+- `qbittorrent_torrents` with `download`, `qbittorrent_categories` and
+  `transmission_categories` hide the values of every torrent's tracker address in names, categories
+  and labels, as the torrent list does (#661). Where the list would hide every name, or is more
+  than MCParr reads, so do they.
 - An error that quotes an app's text, after a failed change or a request that Transmission refused,
   no longer loses the end mark of that text. Where the text cannot be shown safely with its marks,
   the error says that the details are left out (#651).
