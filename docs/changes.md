@@ -32,9 +32,9 @@ can't, no change is made.
 3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your app,
    then each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
-   connected, give it this token instead and reconnect. If you gave it the
-   **Recommended instructions** of an older version, copy the new ones from **Home**: the old ones say
-   that it can only read.
+   connected, give it this token instead and reconnect. If you gave it the **Recommended
+   instructions** of an older version, copy the new ones from **Home**: the old ones say that it
+   can only read.
 
 After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
 assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
@@ -46,13 +46,11 @@ Changes already made stay made.
 
 `docker_restart_container` restarts one running container that you list under **May be
 restarted**. You need [a socket proxy that allows the restart](restart-proxy.md), and the
-[container lists](#tags-and-containers).
+[container lists](#tags-and-containers). Switch on **Restart a container** for your Docker
+instance, as [above](#switching-it-on).
 
-In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
-instance, then **Restart a container**. The token's level is **Local changes**.
-
-You confirm each restart, unless you let the assistant confirm; which restarts it then may make
-without asking you is also in [the lists](#tags-and-containers).
+You confirm each restart, unless you let the assistant confirm. The lists also say which
+containers it may then restart without asking you.
 
 MCParr refuses, and sends nothing, for:
 
@@ -73,8 +71,8 @@ MCParr refuses, and sends nothing, for:
 - a container that is not running, or is paused or restarting
 
 It sends the restart once and waits for the container's stop timeout (30 seconds where it sets
-none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer start of the same container.
-Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
+none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows
+a newer start of the same container. Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
 the restart policy may have started it. A restart by someone else at that moment looks the same.
 After a 500, MCParr says that it cannot tell, and what it read.
 
@@ -94,9 +92,9 @@ a second restart can be sent while the first one runs.
 
 ## Declining a request
 
-`seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr. In
-**Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Seerr, then
-**Decline a request**. **You always confirm it:** no setting gives it to the assistant.
+`seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr.
+Switch on **Decline a request** for your Seerr, as [above](#switching-it-on). **You always
+confirm it:** no setting gives it to the assistant.
 
 - **The person who asked, and Seerr's notification channels, may be told,** with no reason. Seerr
   asks TMDB for the title to write its message, and a synced watchlist may request the title again.
@@ -167,6 +165,7 @@ here it is Sonarr.
 - `The change may have been made.`
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
+- `reading it back shows something else`
 
 Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
 what it found, if it could read it. That does not show whether your change did it.
@@ -268,8 +267,7 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
   tracker address are hidden in every name, category and tag that a change shows, and a category or
   tag that holds one is not changed. Where the list holds more than MCParr can mask in one call,
   nothing is changed.
-- **Tags** work only for tags you allow, under [Tags and containers](#tags-and-containers);
-  none are allowed at first. A protected tag is never added or removed.
+- **Tags** follow your [tag lists](#tags-and-containers). At first none is allowed.
 
 ## Tags and containers
 
@@ -321,7 +319,7 @@ and a new tag, which a person always confirms. MCParr starts no search, but the 
 things because of a change:
 
 - **Monitoring** lets release checks grab the item (an episode or album only if its series or artist
-  is monitored too). Unmonitoring stops no download already started.
+  is monitored too).
 - **A quality profile** can bring upgrades or other releases. **Tags** steer indexers, download
   clients and delay profiles, so a change can start a download or drop a waiting one.
 - **Auto tagging** in Sonarr and Radarr runs on the same save and is not held to your tag settings.
