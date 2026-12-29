@@ -50,13 +50,25 @@ class PlanRefused(Exception):
     """An action's ``plan`` will not preview this change, and nothing may be sent for it.
     ``code`` is a short word for why. ``message`` is a fixed sentence of MCParr's own, which may
     be shown to the caller: no text of the app goes into either. ``declared`` is as
-    :attr:`Plan.declared`, for what was read before the refusal."""
+    :attr:`Plan.declared`, for what was read before the refusal. ``names`` are a few names as the
+    app gives them (the profiles that there are): the answer lists them after ``message``,
+    masked and fenced as the app's text. The journal does not get them."""
 
-    def __init__(self, code: str, message: str, *, declared: tuple[Literal, ...] = ()) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        declared: tuple[Literal, ...] = (),
+        names: tuple[str, ...] = (),
+    ) -> None:
         super().__init__(message)
         self.code: Final = code
         self.message: Final = message
         self.declared: Final = _literals(declared)
+        if type(names) is not tuple or not all(type(name) is str for name in names):
+            raise TypeError("names are a tuple of texts")
+        self.names: Final = names
 
 
 type ChangeValue = Scalar | tuple[Scalar, ...]
@@ -190,8 +202,10 @@ class ApplyResult:
 
     outcome: Outcome
     observed: tuple[Change, ...] = ()
-    """What the read back found, where that differs from the plan. For an ``UNKNOWN`` outcome,
-    what it found of each thing the change names, as asked or not: the answer says it."""
+    """What the read back read, each as the thing, what was asked, and what was found. An answer
+    states as read only what is here. ``APPLIED``: each thing it read and found as asked; with
+    none, the answer says only that the change was found as asked. ``DRIFT``: each that is not as
+    asked. ``UNKNOWN``: each thing the change names that was read, as asked or not."""
     also: tuple[Change, ...] = ()
     """What else the app changed in the same save (a tag that a rule of the app added), from its
     old value to its new one. Not a drift: the answer names it beside the change."""

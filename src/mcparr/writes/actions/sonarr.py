@@ -314,7 +314,7 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         return ApplyResult(Outcome.DRIFT, other)
     if found is not monitored:
         return ApplyResult(Outcome.DRIFT, (Change("monitored", monitored, found),))
-    return ApplyResult(Outcome.APPLIED)
+    return ApplyResult(Outcome.APPLIED, (Change("monitored", monitored, found),))
 
 
 SET_MONITORED: Final = ActionSpec(

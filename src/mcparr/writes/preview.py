@@ -83,6 +83,7 @@ from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule, build_writ
 if TYPE_CHECKING:
     from mcparr.service import McpService
 
+MAX_REFUSAL_NAMES: Final = 20
 _log = logging.getLogger("mcparr.writes.preview")
 
 PLAN_SECONDS: Final = 30.0
@@ -869,7 +870,9 @@ class Previews:
             return self._held_to_rules(action, plan)
         except PlanRefused as found:
             declare_for_call(found.declared)
-            raise refused(f"{found.message} {NOTHING}") from None
+            with holding(self._service.held_since(call.began)):
+                words = refusal_words(action.service, found)
+            raise refused(f"{words} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:
@@ -1140,6 +1143,19 @@ def _plain(value: object) -> str:
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def refusal_words(service: str, found: PlanRefused) -> str:
+    """The sentence of an action's refusal, with the app's names that it lists. Call it after the
+    refusal's declared values are declared."""
+    if not found.names:
+        return found.message
+    shown = [
+        app_text(service, "name", name) or "(no name)" for name in found.names[:MAX_REFUSAL_NAMES]
+    ]
+    more = len(found.names) - len(shown)
+    rest = f", and {more} more" if more else ""
+    return f"{found.message} Names: {', '.join(shown)}{rest}."
 
 
 def _field(service: str, name: str) -> str:

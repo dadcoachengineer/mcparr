@@ -4,6 +4,7 @@ outcome stays unknown unless the read back proves that this change did it."""
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,8 +20,10 @@ from mcparr.writes.spec import (
     ApplyContext,
     ApplyResult,
     Change,
+    ExpectedRequest,
     Outcome,
     Plan,
+    PlanContext,
 )
 from mcparr.writes.wclient import WriteRefused, WriteUnknown
 from writes.preview_rig import ARGUMENTS, Rig, code_of, said
@@ -339,3 +342,85 @@ async def test_what_else_changed_is_claimed_by_nobody_where_the_answer_was_lost(
 def test_the_apps_name_as_a_person_writes_it() -> None:
     assert SET_MONITORED.app == "Sonarr"
     assert replace(SET_MONITORED, service="qbittorrent").app == "qBittorrent"
+
+
+# --- what an answer states as read ---------------------------------------------------------------
+
+
+def two_changes(observed: tuple[Change, ...]) -> ActionSpec:
+    """The Sonarr action with a second planned change, whose read back says ``observed``."""
+
+    async def plan(context: PlanContext, arguments: Mapping[str, Any]) -> Plan:
+        found = await SET_MONITORED.plan(context, arguments)
+        return replace(found, changes=(*found.changes, Change("tags", (), ("kids",))))
+
+    async def apply(context: ApplyContext, planned: Plan) -> ApplyResult:
+        one = replace(planned, changes=planned.changes[:1])
+        result = await SET_MONITORED.apply(context, one)
+        return replace(result, observed=observed)
+
+    def expected(planned: Plan) -> ExpectedRequest:
+        return expected_request(replace(planned, changes=planned.changes[:1]))
+
+    return replace(SET_MONITORED, plan=plan, apply=apply, expected=expected)
+
+
+@pytest.mark.parametrize(
+    "observed",
+    [
+        (),
+        (Change("monitored", False, False),),
+        # Read, and not as planned in full: the app added a tag of its own.
+        (Change("monitored", False, False), Change("tags", ("kids",), ("kids", "auto"))),
+    ],
+)
+async def test_only_what_was_read_is_stated_as_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observed: tuple[Change, ...]
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=two_changes(observed))
+    async with rig.running() as client:
+        code = code_of(await client.call(dict(ARGUMENTS)))
+        sent_again = {**ARGUMENTS, "confirm_token": code}
+        first = await client.call(sent_again)
+        again = await client.call(sent_again)
+    read = [line for line in said(first).splitlines() if line.startswith("Read back")]
+    if observed:
+        assert len(read) == len(observed)
+        assert "monitored is no." in read[0]
+    else:
+        assert read == ["Read back from Sonarr after the change: it was found as asked."]
+    for result in (first, again):
+        message = result["structuredContent"]["message"]
+        assert "Asked for" in message
+        assert "changed from" not in message
+
+
+async def test_a_change_read_in_full_is_still_stated_as_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    async with rig.running() as client:
+        code = code_of(await client.call(dict(ARGUMENTS)))
+        sent_again = {**ARGUMENTS, "confirm_token": code}
+        first = await client.call(sent_again)
+        again = await client.call(sent_again)
+    assert "Read back from Sonarr after the change: monitored is no." in said(first)
+    for result in (first, again):
+        assert "monitored changed from yes to no." in result["structuredContent"]["message"]
+        assert "read_narrower" not in result["structuredContent"]
+
+
+async def test_what_else_changed_may_be_a_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        result = await SET_MONITORED.apply(context, plan)
+        also = (Change("profile", 1, 4), Change("seasons", (), (2, 3)))
+        return replace(result, also=also)
+
+    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, apply=apply))
+    result = await sent(rig)
+    assert "Sonarr also changed: profile is <<untrusted:sonarr.value>>4<</>>." in said(result)
+    assert "seasons is <<untrusted:sonarr.value>>2<</>>, " in said(result)
+    assert ">>3<</>>" in said(result)
+    assert ended(rig) == "applied"

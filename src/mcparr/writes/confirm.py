@@ -46,6 +46,7 @@ from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, MARKS, same_marks
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.masker import declare_for_call
+from mcparr.safety.redact import holding
 from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import session_of, with_way_out
@@ -72,6 +73,7 @@ from mcparr.writes.preview import (
     authorization_of,
     may_delegate,
     plan_words,
+    refusal_words,
 )
 from mcparr.writes.settings import WriteSettings
 from mcparr.writes.spec import ApplyResult, Change, Outcome, Plan, PlanRefused, person_reasons
@@ -191,6 +193,8 @@ class _Sender:
         self.why: str | None = None
         # The sentence of a refusal by the action itself, before its request.
         self.refusal: str | None = None
+        # The same with the app's names it lists, for the answer alone.
+        self.refusal_words: str | None = None
         self.code = reasons.INTERNAL
 
     async def send(
@@ -885,6 +889,8 @@ class Confirms:
                 except PlanRefused as found:
                     declare_for_call(found.declared)
                     sender.refusal = found.message
+                    with holding(self._service.held_since(change.call.began)):
+                        sender.refusal_words = refusal_words(action.service, found)
                 except Exception as error:  # noqa: BLE001 - the client says what was sent
                     _log.warning(
                         "%s: its apply ended with an error (%s at %s)",
@@ -1043,12 +1049,15 @@ class Confirms:
         observed = () if result is None else result.observed
         besides = () if result is None else result.also
         also: list[dict[str, Any]] = []
+        # Whether the read back read every planned change, as planned.
+        read_all = _read_all(change.plan.changes, observed)
         if ended.outcome == "applied":
             first, outcome, reason = "The change was made.", "ok", None
+            after = f"Read back from {app} after the change:"
             extra = [
-                f"Read back from {app} after the change: {one['field']} is {_shown(one['new'])}."
-                for one in said.changes
-            ]
+                f"{after} {one['field']} is {_shown(one['new'])}."
+                for one in self._found(change, observed)
+            ] or [f"{after} it was found as asked."]
             also = self._found(change, besides)
             extra += _also(app, also)
         elif ended.outcome == "applied_unverified":
@@ -1087,7 +1096,7 @@ class Confirms:
             first = f"{app} refused the change{status}. It was sent once and will not be again."
             reason = sender.code
         elif sender.refusal is not None and ended.detail == f"not sent: {sender.refusal}":
-            first = f"Nothing was sent. {sender.refusal}"
+            first = f"Nothing was sent. {sender.refusal_words or sender.refusal}"
             reason = reasons.REFUSED
         else:
             why = (ended.detail or "").removeprefix("not sent: ")
@@ -1127,7 +1136,12 @@ class Confirms:
                 "already_applied": False,
                 "message": " ".join(
                     [
-                        _message(first, said.title, said.changes, made=ended.outcome == "applied"),
+                        _message(
+                            first,
+                            said.title,
+                            said.changes,
+                            made=ended.outcome == "applied" and read_all,
+                        ),
                         *notes,
                     ]
                 ),
@@ -1137,6 +1151,8 @@ class Confirms:
             }
             if also:
                 structured["also_changed"] = also
+            if ended.outcome == "applied" and not read_all:
+                structured["read_narrower"] = True
         return Reply(outcome, reason, "\n".join(lines), structured)
 
     def _found(self, change: _Change, found: tuple[Change, ...]) -> list[dict[str, Any]]:
@@ -1194,7 +1210,8 @@ class Confirms:
             shown = None if broken else self._shown_again(stored, text)
             if shown is not None:
                 title, changes = shown["target"]["title"], shown["changes"]
-                told = _message(sentence, title, changes, made=word == "applied")
+                made = word == "applied" and not shown.get("read_narrower")
+                told = _message(sentence, title, changes, made=made)
                 structured.update(shown, message=f"{first} {told}")
         return Reply(outcome, reason, text, structured)
 
@@ -1375,12 +1392,19 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+def _read_all(planned: tuple[Change, ...], observed: tuple[Change, ...]) -> bool:
+    return all(
+        any(one.field == change.field and one.new == change.new for one in observed)
+        for change in planned
+    )
+
+
 def _also(app: str, changes: list[dict[str, Any]]) -> list[str]:
     return [f"{app} also changed: {one['field']} is {_shown(one['new'])}." for one in changes]
 
 
 # What of a success's structured answer a repeat gets again.
-_KEPT: Final = ("target", "changes", "items", "person_needed", "also_changed")
+_KEPT: Final = ("target", "changes", "items", "person_needed", "also_changed", "read_narrower")
 
 
 def _encoded(reply: Reply, word: str) -> str:
