@@ -29,6 +29,7 @@ import posixpath
 import re
 from collections.abc import Mapping
 from datetime import datetime
+from enum import Enum
 from typing import Annotated, Any, Final
 
 import anyio
@@ -476,8 +477,8 @@ def expected_request(plan: Plan) -> ExpectedRequest:
 
 def meaning(plan: Plan) -> str:
     said = (
-        "The container is stopped and started again. Work running in the app is lost, and a "
-        "download client may contact its trackers again when it starts."
+        "The container is stopped and started again. Work running in the app is lost, and at "
+        "startup the app may contact trackers or indexers or scan its library."
     )
     _, _, _, stop = _planned(plan)
     if stop is not None and (stop < 0 or stop + MARGIN_SECONDS > MAX_WAIT_SECONDS):
@@ -496,6 +497,9 @@ _STOPPED: Final = "The container is not running now. Look in Docker and start it
 _LOOPING: Final = "The container is restarting over and over now: it looks like a crash loop."
 _SAME_START: Final = "Read back: the container still runs from the same start as before."
 _AGAIN: Final = "It has been started again by its restart policy since, so it may have crashed."
+_NO_COUNT: Final = (
+    "Docker gives no restart count, so MCParr cannot tell whether its restart policy started it."
+)
 _UNHEALTHY: Final = "Its health check says unhealthy now. MCParr does not judge that."
 _STARTING: Final = "Its health check says it is still starting. MCParr does not judge that."
 # A start that fails answers 400 or 409 after the container was stopped.
@@ -504,9 +508,23 @@ _PROXY_RULES: Final = "A socket proxy answers so when its rules do not pass the 
 _PROXY_NOTE: Final = _PROXY_RULES + "docs/restart-proxy.md."
 
 
-def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyResult:
+class _Answer(Enum):
+    """How the send of the restart ended."""
+
+    DONE = "done"
+    # No answer, or one that says nothing of the daemon: the request may not have arrived.
+    LOST = "lost"
+    # An error with which Docker may say that the stop or the start failed.
+    ERROR = "error"
+
+
+def _judged(
+    found: Mapping[str, Any], ident: str, started: datetime, answer: _Answer
+) -> ApplyResult:
     """What an inspection says of the restart of the container ``ident`` that had started at
-    ``started``."""
+    ``started``. After a lost answer a newer start shows that the restart was made only with a
+    restart count of 0: a restart asked of Docker sets it to 0, and above 0 the restart policy
+    started the container, whether or not the request arrived. After an error it never does."""
     if found.get("Id") != ident:
         return ApplyResult(Outcome.UNKNOWN, notes=(_ANOTHER,))
     state = found.get("State")
@@ -527,10 +545,18 @@ def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyRes
             notes.append(_SAME_START)
         not_yet = (Change("restarted", True, False),)
         return ApplyResult(Outcome.UNKNOWN, not_yet, notes=tuple(notes))
-    if not up:
-        down = (Change("running", True, False),)
-        return ApplyResult(Outcome.DRIFT, down, proven=True, notes=tuple(notes))
     count = found.get("RestartCount")
+    seen = (Change("restarted", True, True),)
+    down = () if up else (Change("running", True, False),)
+    zero = type(count) is int and count == 0
+    if answer is _Answer.ERROR or (answer is _Answer.LOST and not zero):
+        if type(count) is int and count > 0:
+            notes.append(_AGAIN)
+        elif answer is _Answer.LOST:
+            notes.append(_NO_COUNT)
+        return ApplyResult(Outcome.UNKNOWN, seen + down, notes=tuple(notes))
+    if not up:
+        return ApplyResult(Outcome.DRIFT, down, proven=True, notes=tuple(notes))
     if type(count) is int and count > 0:
         notes.append(_AGAIN)
     health = state.get("Health")
@@ -539,13 +565,14 @@ def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyRes
         notes.append(_UNHEALTHY)
     elif status == "starting":
         notes.append(_STARTING)
-    seen = (Change("restarted", True, True),)
     return ApplyResult(Outcome.APPLIED, seen, proven=True, notes=tuple(notes))
 
 
-async def _look(client: ServiceClient, name: str, ident: str, started: datetime) -> ApplyResult:
+async def _look(
+    client: ServiceClient, name: str, ident: str, started: datetime, answer: _Answer
+) -> ApplyResult:
     try:
-        return _judged(await _inspect(client, name), ident, started)
+        return _judged(await _inspect(client, name), ident, started, answer)
     except ServiceError as error:
         note = _GONE if error.status == 404 else _UNREAD
     except (ToolError, PlanRefused):
@@ -557,38 +584,37 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
     """Send the request of :func:`expected_request` once, then read the container.
 
     After a lost answer the container is read up to :data:`LOOKS` times, :data:`LOOK_SECONDS`
-    apart, until it shows a newer start: a restart takes a while, and these are reads of the one
-    container, bounded in number. After an error that does not say what Docker did
-    (``unknown_statuses``) it is read once, and nothing it shows proves that this call did it.
-    Any other refusal passes through."""
+    apart, until it shows a newer start with a restart count of 0: a restart takes a while, and
+    these are reads of the one container, bounded in number. After an error that does not say what
+    Docker did (``unknown_statuses``), or a 500, with which Docker says that the stop or the start
+    failed and which a proxy's 500 can't be told from, it is read once, and nothing it shows
+    proves that this call did it. Any other refusal passes through."""
     name, ident, started, _ = _planned(plan)
     request = expected_request(plan)
     # One instance: the one that was previewed.
     (instance,) = context.instances(KIND)
-    answered = True
-    lost = False
+    answer = _Answer.DONE
     try:
         await context.writer(instance).send(request.rule, path=request.path)
     except WriteRefused as error:
         if error.status not in UNKNOWN_STATUSES:
             raise
-        answered = False
-    except WriteUnknown:
-        answered, lost = False, True
+        answer = _Answer.ERROR
+    except WriteUnknown as error:
+        answer = _Answer.ERROR if error.status == 500 else _Answer.LOST
     client = context.client(instance)
     try:
-        result = await _look(client, name, ident, started)
-        for _ in range(LOOKS - 1 if lost else 0):
+        result = await _look(client, name, ident, started, answer)
+        for _ in range(LOOKS - 1 if answer is _Answer.LOST else 0):
             if result.proven:
                 break
             await anyio.sleep(LOOK_SECONDS)
-            result = await _look(client, name, ident, started)
+            result = await _look(client, name, ident, started, answer)
     finally:
         await client.aclose()
-    if answered and result.outcome is Outcome.UNKNOWN and result.notes == (_UNREAD,):
+    unread = result.outcome is Outcome.UNKNOWN and result.notes == (_UNREAD,)
+    if answer is _Answer.DONE and unread:
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
-    if not answered and not lost:
-        return ApplyResult(Outcome.UNKNOWN, result.observed, notes=result.notes)
     return result
 
 
@@ -597,9 +623,9 @@ RESTART_CONTAINER: Final = ActionSpec(
     title="Restart a container",
     description=(
         "Restarts one running container that the owner listed as restartable. Work running in "
-        "the app is lost, and a download client may contact its trackers again when it starts. "
-        "MCParr refuses some containers, such as itself, its proxy and known databases, and "
-        "says why."
+        "the app is lost, and at startup it may contact trackers or indexers or scan its "
+        "library. MCParr refuses some containers, such as itself, its proxy and known "
+        "databases, and says why."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,

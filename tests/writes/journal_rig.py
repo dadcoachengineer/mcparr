@@ -26,6 +26,7 @@ ENTRY = Entry(
     plan="monitored: no to yes",
     fingerprint="ab" * 32,
     confirmed_by="model-token",
+    declared=(),
 )
 
 

@@ -32,6 +32,8 @@ heading to the next, as the notes of that version's GitHub Release.
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
 - Where the answer to a change is lost, MCParr reads the app once and says what it found. The
   outcome stays unknown, and nothing is sent again.
+- The error answer of a change follows the service's masking settings, as the error of a read
+  does. A credential is never shown.
 
 **Fixed:**
 

@@ -609,6 +609,7 @@ def test_text_is_masked_and_a_held_value_is_withheld(tmp_path: Path) -> None:
         plan="x" * 9000,
         detail="why",
         address="192.0.2.7",
+        declared=(),
     )
     attempt = rig.send(entry)
     row = rig.journal.rows(attempt)[0]
@@ -626,7 +627,7 @@ def test_text_is_masked_and_a_held_value_is_withheld(tmp_path: Path) -> None:
 )
 def test_a_field_that_is_not_of_its_shape_is_withheld(tmp_path: Path, field: str) -> None:
     rig = started(tmp_path)
-    attempt = rig.send(Entry(**{field: "two words and more"}))  # type: ignore[arg-type]
+    attempt = rig.send(Entry(**{field: "two words and more"}, declared=()))  # type: ignore[arg-type]
     column = "class" if field == "action_class" else field
     assert rig.journal.rows(attempt)[0][column] == WITHHELD
 
@@ -649,7 +650,7 @@ def test_a_held_value_is_looked_for_before_masking_too(tmp_path: Path) -> None:
         holds=lambda text: SECRET in text,
     )
     attempt = new_attempt()
-    journal.append_sending(attempt, Entry(target=f"a show {SECRET}"), rig.lease)
+    journal.append_sending(attempt, Entry(target=f"a show {SECRET}", declared=()), rig.lease)
     assert journal.rows(attempt)[0]["target"] == WITHHELD
 
 
@@ -923,7 +924,7 @@ def test_a_lone_surrogate_in_any_text_is_replaced(tmp_path: Path) -> None:
     entry = Entry(
         client=LONE, tool=LONE, instance=LONE, target=LONE, plan=LONE, detail=LONE,
         token_id=LONE, address="2001:db8::1%\ud800",
-    )  # fmt: skip
+    declared=())  # fmt: skip
     journal.append_sending(attempt, entry, rig.lease)
     row = journal.rows(attempt)[0]
     assert row["target"] == row["plan"] == row["client"] == "a?b?"
@@ -1837,7 +1838,7 @@ class LetGo:
 
 
 def _short_and_written(rig: Rig, patch: pytest.MonkeyPatch) -> None:
-    assert rig.journal.record_change(lambda conn: Entry(plan="made up"), wait=0.2)
+    assert rig.journal.record_change(lambda conn: Entry(plan="made up", declared=()), wait=0.2)
 
 
 def _short_and_raised(rig: Rig, patch: pytest.MonkeyPatch) -> None:
@@ -1919,7 +1920,9 @@ def test_a_plan_that_does_not_fit_its_column_says_what_was_left_out(
 ) -> None:
     rig = started(tmp_path)
     items = tuple(f"Title {n:02d} " + "x" * (9000 if count == 1 else 500) for n in range(count))
-    attempt = rig.send(Entry(tool="fake_set", plan="monitored: yes to no", items=items))
+    attempt = rig.send(
+        Entry(tool="fake_set", plan="monitored: yes to no", items=items, declared=())
+    )
     plan = str(rig.journal.rows(attempt)[0]["plan"])
     assert len(plan) <= 8000
     if count == 1:
@@ -1940,7 +1943,9 @@ def test_a_held_value_split_over_two_items_is_withheld(
     rig = started(tmp_path)
     held = (SECRET, "a fake pass word 0000")
     monkeypatch.setattr(rig.journal, "_holds", lambda text: any(one in text for one in held))
-    attempt = rig.send(Entry(tool="fake_set", plan="monitored: yes to no", items=items))
+    attempt = rig.send(
+        Entry(tool="fake_set", plan="monitored: yes to no", items=items, declared=())
+    )
     row = rig.journal.rows(attempt)[0]
     assert row["plan"] == "[withheld]"
     assert row["detail"] == "held_value_removed"

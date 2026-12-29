@@ -1223,6 +1223,7 @@ def _record_tier(
         # follows it.
         plan=f"{words} (token {name})",
         detail="source: web",
+        declared=(),
     )
     try:
         state.journal.record("config", entry)
