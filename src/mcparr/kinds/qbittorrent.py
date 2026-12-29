@@ -637,9 +637,11 @@ def _project(
     limit: int,
     keep: Callable[[Mapping[str, Any]], bool] | None = None,
     start: int = 0,
+    reads_less: tuple[bool, bool] = (True, True),
 ) -> tuple[list[Torrent], str | None]:
     """The torrents shown, and the note if they are hidden (:func:`mcparr.kinds.torrents.project`).
-    Runs in a worker thread."""
+    ``reads_less`` is its ``limit_reads_less`` and ``category_reads_less``. Runs in a worker
+    thread."""
     return tq.project(
         KIND,
         listed,
@@ -649,11 +651,17 @@ def _project(
         texts=lambda item: (item.get("name"), item.get("category")),
         keep=keep,
         start=start,
+        limit_reads_less=reads_less[0],
+        category_reads_less=reads_less[1],
     )
 
 
 def _project_past_goal(
-    listed: list[Any], limit: int, start: int, chosen: Callable[[Mapping[str, Any]], bool]
+    listed: list[Any],
+    limit: int,
+    start: int,
+    chosen: Callable[[Mapping[str, Any]], bool],
+    reads_less: tuple[bool, bool] = (True, True),
 ) -> tuple[list[Torrent], str | None, int]:
     """:func:`_project` for only the torrents past their goal, and how many there are in all.
     Runs in a worker thread."""
@@ -663,7 +671,9 @@ def _project_past_goal(
         for i in listed
         if isinstance(i, dict)
     }
-    shown, note = _project(listed, limit, lambda item: reached.get(id(item), False), start)
+    shown, note = _project(
+        listed, limit, lambda item: reached.get(id(item), False), start, reads_less
+    )
     return shown, note, sum(reached.values())
 
 
@@ -709,15 +719,23 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300); the clock goes the same way.
     matched: int | None = None
+    # What would make qBittorrent's answer smaller, for the advice of a note that hides names.
+    reads_less = (not read_all, arguments.category is None)
     reset = _CLOCK.set(clock_of(headers))
     try:
         if arguments.past_goal:
             projected, note, matched = await masking(
-                POOL, _project_past_goal, listed, arguments.limit, arguments.offset, is_wanted
+                POOL,
+                _project_past_goal,
+                listed,
+                arguments.limit,
+                arguments.offset,
+                is_wanted,
+                reads_less,
             )
         else:
             projected, note = await masking(
-                POOL, _project, listed, arguments.limit, is_wanted, arguments.offset
+                POOL, _project, listed, arguments.limit, is_wanted, arguments.offset, reads_less
             )
     finally:
         _CLOCK.reset(reset)

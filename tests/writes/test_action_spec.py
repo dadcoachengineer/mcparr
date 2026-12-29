@@ -7,11 +7,13 @@ import dataclasses
 import json
 import logging
 import pickle
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from mcparr.outbound.rules import RequestRule
+from mcparr.writes import shipped
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
 from mcparr.writes.spec import ActionSpecError, Change, OwnerSetting, Plan, Raw, Target
 from writes.action_fixtures import WriteRuleStub, action
@@ -188,3 +190,40 @@ def test_a_plan_with_no_change_lists_none() -> None:
 def test_what_an_answer_is_worded_by_is_held_to_its_form(changed: dict[str, Any], why: str) -> None:
     with pytest.raises(ActionSpecError, match=why):
         action(**changed)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda facts: facts.__setitem__("id", 2),
+        lambda facts: facts.__delitem__("id"),
+        lambda facts: facts.pop("id"),
+        lambda facts: facts.popitem(),
+        lambda facts: facts.clear(),
+        lambda facts: facts.update(id=2),
+        lambda facts: facts.setdefault("more", 2),
+        lambda facts: facts.__ior__({"id": 2}),
+        lambda facts: facts["deep"].__setitem__("one", 2),
+        lambda facts: facts["listed"][0].__setitem__("one", 2),
+    ],
+)
+def test_the_facts_of_a_plan_are_read_only(change: Callable[[Any], object]) -> None:
+    given: dict[str, Any] = {"id": 1, "deep": {"one": 1}, "listed": [{"one": 1}]}
+    made = plan(facts=given)
+    with pytest.raises((TypeError, AttributeError)):
+        change(made.facts)
+    # Nor through what the plan was made from.
+    given["listed"].append(2)
+    given["deep"]["one"] = 2
+    assert made.facts == {"id": 1, "deep": {"one": 1}, "listed": ({"one": 1},)}
+    assert copy.deepcopy(made).facts == made.facts
+    assert json.loads(json.dumps(made.facts)) == {
+        "id": 1,
+        "deep": {"one": 1},
+        "listed": [{"one": 1}],
+    }
+
+
+def test_every_shipped_action_says_that_its_words_are_its_own() -> None:
+    """A value an app gave would otherwise be hidden in them, and the gap would tell it."""
+    assert [spec.name for spec in shipped.ACTIONS if not spec.own_words] == []

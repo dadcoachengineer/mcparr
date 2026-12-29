@@ -574,6 +574,9 @@ def _project(listed: list[Any], limit: int) -> tuple[list[Torrent], str | None]:
         urls=_tracker_urls,
         build=_torrent,
         texts=lambda item: (item.get("name"), ", ".join(_labels(item)), item.get("errorString")),
+        # Every torrent is read whatever the arguments are.
+        limit_reads_less=False,
+        category_reads_less=False,
     )
     return [t for t in shown if isinstance(t, Torrent)], note
 

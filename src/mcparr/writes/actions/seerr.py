@@ -44,6 +44,7 @@ from mcparr.kinds.common import InstanceName, when
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import _json_value
 from mcparr.safety import masker
+from mcparr.safety.fence import clean_text
 from mcparr.safety.shown import current_setting
 from mcparr.tools.registry import ToolInput
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
@@ -219,9 +220,13 @@ def _declared(name: str) -> tuple[masker.Literal, ...]:
     return tuple(found)
 
 
-def _number_shows(tmdb_id: int, declared: tuple[masker.Literal, ...]) -> bool:
-    """Whether the TMDB number, all that says which title this is, can still be read once the
-    name is hidden."""
+def _hides_only_the_name(
+    own: tuple[str, ...], asked_by: str, name: str, declared: tuple[masker.Literal, ...]
+) -> bool:
+    """Whether hiding the requester's name hides nothing else of what the preview and the question
+    are made of: each of ``own``, MCParr's words for this request, reads as with no name, and of
+    ``asked_by`` the name alone is hidden. A word hidden beside it would tell the name, and could
+    leave nobody able to tell which request this is."""
     setting = current_setting()
     hidden = tuple(
         one
@@ -232,8 +237,15 @@ def _number_shows(tmdb_id: int, declared: tuple[masker.Literal, ...]) -> bool:
             else one.category not in setting.restore
         )
     )
-    number = str(tmdb_id)
-    return not hidden or masker.mask(number, masker.Declared(hidden)) == number
+    if not hidden:
+        return True
+    values, nothing = masker.Declared(hidden), masker.Declared()
+    if any(masker.mask(one, values) != masker.mask(one, nothing) for one in own):
+        return False
+    said = masker.mask(clean_text(asked_by), values)
+    if name not in asked_by:  # too long to show, so it is not in the line
+        return said == masker.mask(clean_text(asked_by), nothing)
+    return said is not None and said.removeprefix("Asked by ") in masker.MARKERS
 
 
 def _details(
@@ -299,27 +311,34 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
     facts = _facts(request)
     _, name = _requester(request)
     declared = _declared(name)
-    if not _number_shows(tmdb_id, declared):
-        raise PlanRefused(
-            "number_hidden",
-            "The masking settings hide the requester's name, and that would hide the TMDB number "
-            "too, so nobody could tell which request this is. MCParr does not decline it.",
-            declared=declared,
-        )
     what = "movie" if kind == "movie" else "TV show"
     what = f"4K {what}" if facts["is_4k"] else what[:1].upper() + what[1:]
+    target = Target(
+        identity=f"request:{request_id}:tmdb:{tmdb_id}", title=f"{what}, TMDB {tmdb_id}"
+    )
+    asked_by = _asked_by(facts["requester_id"], name)
+    items = _details(kind, facts["seasons"], asked_by, facts["created"], facts["media_status"])
+    change = Change("status", "pending", "declined")
+    words = (
+        target.title,
+        target.identity,
+        change.field,
+        "pending",
+        "declined",
+        *(item for item in items if item != asked_by),
+    )
+    if not _hides_only_the_name(words, asked_by, name, declared):
+        raise PlanRefused(
+            "words_hidden",
+            "The masking settings hide the requester's name, and that would also hide other "
+            "words that say which request this is and what happens to it. MCParr does not "
+            "decline it.",
+            declared=declared,
+        )
     return Plan(
-        target=Target(
-            identity=f"request:{request_id}:tmdb:{tmdb_id}", title=f"{what}, TMDB {tmdb_id}"
-        ),
-        changes=(Change("status", "pending", "declined"),),
-        items=_details(
-            kind,
-            facts["seasons"],
-            _asked_by(facts["requester_id"], name),
-            facts["created"],
-            facts["media_status"],
-        ),
+        target=target,
+        changes=(change,),
+        items=items,
         facts=facts,
         declared=declared,
     )
@@ -438,6 +457,7 @@ DECLINE_REQUEST: Final = ActionSpec(
     expected=expected_request,
     meaning=meaning,
     phrase=phrase,
+    own_words=True,
     plan_reads=("request",),
     write_rules=(DECLINE,),
     targets_torrent=False,

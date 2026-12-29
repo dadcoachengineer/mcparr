@@ -102,6 +102,8 @@ def declaring_action(
         expected=expected,
         apply=apply if result is not None else SET_MONITORED.apply,
         meaning=(lambda found: meaning) if meaning is not None else SET_MONITORED.meaning,
+        # A meaning given here holds a value of the app, which no action says of its own.
+        own_words=meaning is None,
         phrase=lambda found: "Change",
     )
 

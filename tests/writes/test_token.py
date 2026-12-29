@@ -18,6 +18,7 @@ import anyio
 import anyio.lowlevel
 import pytest
 
+from mcparr.safety.masker import Category, Literal
 from mcparr.writes import token as tokens
 from mcparr.writes.classes import ActionClass, Confirmer, Tier
 from mcparr.writes.spec import Change, Plan, Raw, Target
@@ -436,7 +437,7 @@ async def test_the_preview_does_not_follow_the_caller_s_facts() -> None:
     facts["tags"].append("b")
     async with kept.confirming(issued.token, binding()) as turn:
         assert isinstance(turn, Turn)
-        assert turn.plan.facts == {"tags": ["a"]}
+        assert turn.plan.facts == {"tags": ("a",)}
         assert not turn.check_state(plan(facts=facts))
 
 
@@ -1519,3 +1520,25 @@ async def test_random_interleavings_send_once_and_leave_nothing_held() -> None:
         sent += out
     assert given_back > 500
     assert sent > 200
+
+
+async def test_previews_and_answers_of_one_list_hold_its_declared_values_once() -> None:
+    """A qBittorrent list can declare thousands of values, and each preview and kept answer
+    would hold them once more."""
+    kept = store()
+
+    def values() -> tuple[Literal, ...]:
+        return tuple(Literal(f"madeup-value-{i}", Category.CREDENTIAL) for i in range(50))
+
+    first = kept.issue(binding(), plan(declared=values()), confirmer=Confirmer.MODEL)
+    second = kept.issue(binding(), plan(declared=values()), confirmer=Confirmer.MODEL)
+    async with kept.confirming(first.token, binding()) as turn:
+        assert isinstance(turn, Turn)
+        held = turn.plan.declared
+        turn.settle("done", values())
+    async with kept.confirming(second.token, binding()) as turn:
+        assert isinstance(turn, Turn)
+        assert turn.plan.declared is held
+    async with kept.confirming(first.token, binding()) as again:
+        assert isinstance(again, Replay)
+        assert again.declared is held

@@ -613,7 +613,7 @@ def _planned_tags(plan: Plan) -> tuple[str, bool, list[str], list[str]]:
         change.field != "tags"
         or not isinstance(change.old, tuple)
         or not isinstance(change.new, tuple)
-        or list(change.old) != before
+        or change.old != before
     ):
         raise ValueError("this plan's change is not one of the tags")
     old = [str(tag) for tag in change.old]
@@ -772,6 +772,7 @@ SET_CATEGORY: Final = ActionSpec(
     expected=expected_category,
     meaning=category_meaning,
     phrase=category_phrase,
+    own_words=True,
     plan_reads=("version", "torrents", "categories"),
     write_rules=(SET_CATEGORY_RULE,),
     targets_torrent=True,
@@ -796,6 +797,7 @@ CHANGE_TAGS: Final = ActionSpec(
     expected=expected_tags,
     meaning=tags_meaning,
     phrase=tags_phrase,
+    own_words=True,
     plan_reads=("version", "torrents", "tags"),
     owner_settings=frozenset({OwnerSetting.TAGS}),
     write_rules=(ADD_TAGS_RULE, REMOVE_TAGS_RULE),

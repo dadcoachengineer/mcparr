@@ -646,6 +646,7 @@ RESTART_CONTAINER: Final = ActionSpec(
     expected=expected_request,
     meaning=meaning,
     phrase=phrase,
+    own_words=True,
     plan_reads=("inspect", "containers"),
     owner_settings=frozenset({OwnerSetting.RESTARTS}),
     write_rules=(RESTART,),

@@ -639,6 +639,9 @@ def _project(listed: list[Any], limit: int, now: float) -> tuple[list[Torrent], 
         urls=_tracker_urls,
         build=lambda item, declared: _torrent(item, declared, now),
         texts=lambda item: (item.get("name"), item.get("label"), _error(item)),
+        # Every torrent is read whatever the arguments are.
+        limit_reads_less=False,
+        category_reads_less=False,
     )
 
 

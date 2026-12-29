@@ -236,6 +236,7 @@ def quality_profile_action(
         expected=expected,
         meaning=meaning,
         phrase=phrase,
+        own_words=True,
         owner_may_delegate=True,
         plan_reads=(
             "status",
@@ -385,6 +386,7 @@ def change_tags_action(
         expected=expected,
         meaning=meaning,
         phrase=phrase,
+        own_words=True,
         owner_may_delegate=True,
         owner_settings=frozenset({OwnerSetting.TAGS}),
         plan_reads=(
@@ -471,6 +473,7 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         expected=expected,
         meaning=meaning,
         phrase=phrase,
+        own_words=True,
         # A new name in the app: a person, always.
         owner_may_delegate=False,
         plan_reads=("status", "tags"),

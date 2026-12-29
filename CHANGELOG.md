@@ -51,6 +51,10 @@ heading to the next, as the notes of that version's GitHub Release.
   now hide a tracker's passkey or user name also where it belongs to another torrent that is read,
   as the torrent list does (#661). On a very large library, names can be hidden, or Transmission's
   category list can give an error.
+- Where a list hides every torrent name because it is more than MCParr can mask, it now advises a
+  smaller limit or a category only where that can help. Transmission and Deluge read every torrent
+  whatever they are asked.
+- An error no longer hides an address that is also a display name, where your settings show both.
 - An error that quotes an app's text, after a failed change or a request that Transmission refused,
   no longer loses the end mark of that text. Where the text cannot be shown safely with its marks,
   the error says that the details are left out (#651).

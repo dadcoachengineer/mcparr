@@ -224,6 +224,7 @@ SET_ALBUMS_MONITORED: Final = ActionSpec(
     expected=expected_request,
     meaning=meaning,
     phrase=phrase,
+    own_words=True,
     plan_reads=("status", "artist", "albums"),
     items_capped=True,
     write_rules=(SET_ALBUMS,),

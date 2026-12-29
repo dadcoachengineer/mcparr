@@ -503,6 +503,20 @@ class PreviewStore:
         """Whether this preview, or its answer, is still held. It drops nothing."""
         return preview_id in self._entries
 
+    def shared(self, declared: tuple[Literal, ...]) -> tuple[Literal, ...]:
+        """``declared``, or the equal tuple that a preview or an answer holds already. The changes
+        on one app's torrent list each declare its thousands of values: without this every one of
+        them would be held once more, for as long as its answer is kept."""
+        seen: set[int] = set()
+        for entry in self._entries.values():
+            held = (entry.declared, () if entry.plan is None else entry.plan.declared)
+            for other in held:
+                if other and id(other) not in seen:
+                    if other == declared:
+                        return other
+                    seen.add(id(other))
+        return declared
+
     def issue(self, binding: Binding, plan: Plan, *, confirmer: Confirmer) -> Issued:
         """Keep a preview and give its token. Refuses, and keeps nothing, where a limit is reached:
         no preview and no kept answer is ever dropped to make room."""
@@ -540,7 +554,12 @@ class PreviewStore:
             preview_id=preview_id,
             binding=replace(binding, arguments={}),
             # A copy of the facts, so that the caller's own cannot change what was previewed.
-            plan=replace(plan, facts=json.loads(written)["facts"], raw=None),
+            plan=replace(
+                plan,
+                facts=json.loads(written)["facts"],
+                raw=None,
+                declared=self.shared(plan.declared),
+            ),
             issued_at=issued_at,
             seal=self._seal(preview_id, claims, binding.session, state, issued_at),
             deadline=self._clock() + seconds,
@@ -652,7 +671,7 @@ class PreviewStore:
         if declared is None:
             found = call_declared()
             declared = () if found is None else found.literals
-        entry.declared = declared
+        entry.declared = self.shared(declared)
         entry.plan = entry.prompt = None
         entry.forget_at = self._clock() + KEEP_SECONDS
         self._release(entry)
