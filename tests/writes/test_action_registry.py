@@ -66,7 +66,11 @@ def test_a_good_action_is_registered() -> None:
 def test_the_shipped_actions_are_registered_only_where_writes_are_enabled() -> None:
     for kinds in (KINDS, FAKE_SERVICE_KINDS):
         on = build_action_registry(kinds, frozenset(), writes_enabled=True)
-        assert on.names == {"sonarr_set_monitored"}
+        assert on.names == {
+            "sonarr_set_monitored",
+            "qbittorrent_set_category",
+            "qbittorrent_change_tags",
+        }
         off = build_action_registry(kinds, frozenset(), writes_enabled=False)
         assert off.names == frozenset()
 

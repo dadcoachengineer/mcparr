@@ -105,6 +105,11 @@ def _means_every(value: str) -> bool:
     return folded in {"", "all"} or "*" in folded or folded in _NEVER_COMMANDS
 
 
+def never_sent(value: str) -> bool:
+    """Whether a write rule never sends ``value``, for an action to refuse it before a preview."""
+    return _means_every(value)
+
+
 def _value_allowed(key: str, value: object) -> bool:
     """Whether ``value``, which MCParr is about to set at ``key``, may be sent."""
     if key.casefold() in {"hash", "hashes"}:

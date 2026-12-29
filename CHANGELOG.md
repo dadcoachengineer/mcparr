@@ -7,6 +7,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- Two changes for qBittorrent, each off until you switch it on: `qbittorrent_set_category` and
+  `qbittorrent_change_tags`. A category is refused where it could move files or change share
+  limits. Tags work only for those listed in `writes.tags.allowed`. See
+  [Changes](docs/changes.md).
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).

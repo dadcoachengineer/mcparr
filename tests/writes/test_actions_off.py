@@ -51,10 +51,11 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
+    "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
     "from mcparr.writes.actions.sonarr import SET_MONITORED",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED"]
+SHIPPED_ACTIONS = ["SET_MONITORED", "SET_CATEGORY", "CHANGE_TAGS"]
 
 
 def package() -> dict[str, str]:
@@ -147,20 +148,23 @@ def test_the_shipped_list_is_a_literal() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("= (SET_MONITORED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,) if os.environ.get('X') else ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, *found())"),
-        ("= (SET_MONITORED,)", "= (build(),)"),
-        ("= (SET_MONITORED,)", "= (unlisted,)"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, unlisted)"),
-        ("= (SET_MONITORED,)", "= ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS += found()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS = found()"),
+        ("= (SHIPPED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
+        ("= (SHIPPED,)", "= (SHIPPED,) if os.environ.get('X') else ()"),
+        ("= (SHIPPED,)", "= (SHIPPED, *found())"),
+        ("= (SHIPPED,)", "= (build(),)"),
+        ("= (SHIPPED,)", "= (unlisted,)"),
+        ("= (SHIPPED,)", "= (SHIPPED, unlisted)"),
+        ("= (SHIPPED,)", "= ()"),
+        ("= (SHIPPED,)", "= (SHIPPED,)\nACTIONS += found()"),
+        ("= (SHIPPED,)", "= (SHIPPED,)\nACTIONS = found()"),
         ("from typing import Final", "from typing import Final\nimport os"),
     ],
 )
 def test_the_shipped_check_sees(old: str, new: str) -> None:
     text = package()["writes/shipped.py"]
+    literal = f"= ({', '.join(SHIPPED_ACTIONS)})"
+    old, new = (part.replace("= (SHIPPED,)", literal) for part in (old, new))
+    new = new.replace("SHIPPED", ", ".join(SHIPPED_ACTIONS))
     assert text.count(old) == 1
     with pytest.raises(AssertionError):
         check_shipped(text.replace(old, new))

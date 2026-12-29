@@ -25,19 +25,22 @@ The reads, each a report of the session's state:
 - ``GET /api/v2/torrents/count``: how many torrents there are, when no filter is asked for;
 - ``GET /api/v2/torrents/categories``: the categories;
 - ``GET /api/v2/log/main``: qBittorrent's own log, as it holds it in memory (``qbittorrent_log``,
-  #481; see :func:`log`).
+  #481; see :func:`log`);
+- ``GET /api/v2/torrents/tags``: the tag names, for the preview of a change of tags.
 
-Never on the list: anything that changes a torrent (pause, stop, resume, delete, recheck,
-reannounce, set a category or a limit), ``app/preferences`` (which holds credentials), search
-(which runs search plugins against websites), RSS, ``sync``, and ``log/peers`` (the addresses of
-other people's peers and why each was blocked). Never returned: a torrent's
-magnet link and tracker URL (each can hold a passkey: only the tracker's host is returned), its
-hash, paths, comment and creator, and a category's save path.
+Never on the list, which is for reading: anything that changes a torrent. The two changes MCParr
+can make, to a torrent's category and tags, have rules of their own in
+:mod:`mcparr.writes.actions.qbittorrent`, off until the owner switches them on. No tool or action
+pauses, stops, resumes, deletes, rechecks or reannounces. Also never: ``app/preferences`` (which
+holds credentials), search (which runs search plugins against websites), RSS, ``sync``, and
+``log/peers`` (the addresses of other people's peers and why each was blocked). Never returned: a
+torrent's magnet link and tracker URL (each can hold a passkey: only the tracker's host is
+returned), its hash, paths, comment and creator, and a category's save path.
 
 Seeding goals (#453) come from the same ``torrents/info`` answer, with no request of their own:
 ``max_ratio``, ``max_seeding_time`` (minutes) and ``max_inactive_seeding_time`` (minutes) are the
 limits that apply to a torrent, -1 meaning none (``docs/services.md`` gives the source). Nothing
-here changes, stops or removes a torrent, and qBittorrent is asked nothing it was not before.
+here changes, stops or removes a torrent.
 
 Text in a torrent list goes through the shared masker (:mod:`mcparr.safety.masker`, #333), by the
 code the torrent clients share (:mod:`mcparr.kinds.torrents`, where its limits are described):
@@ -159,6 +162,8 @@ REQUESTS: Final = RequestList(
             fixed_query={"normal": "false"},
             free_query=frozenset({"info", "warning", "critical"}),
         ),
+        # For qbittorrent_change_tags alone: whether a tag it adds is a new one.
+        RequestRule("tags", "GET", "/api/v2/torrents/tags"),
     ),
 )
 
@@ -567,6 +572,11 @@ _KEEP: Final = frozenset(
 )
 
 
+def is_torrent(item: object) -> bool:
+    """Whether an entry of the torrent list is read as a torrent: its values are declared."""
+    return isinstance(item, dict) and ("hash" in item or "name" in item)
+
+
 async def _read_all(
     client: ServiceClient, query: Mapping[str, str | int] | None
 ) -> tuple[list[dict[str, Any]], int, httpx.Headers]:
@@ -578,7 +588,7 @@ async def _read_all(
 
     def take(item: Any) -> None:
         nonlocal odd
-        if isinstance(item, dict) and ("hash" in item or "name" in item):
+        if is_torrent(item):
             kept.append({k: v for k, v in item.items() if k in _KEEP})
         else:
             odd += 1
