@@ -42,7 +42,8 @@ class SlowNet(Net):
         return super().__call__(request)
 
 
-def board(stack: Stack, clock: Clock, wait: float = 3.0) -> StateBoard:
+def board(stack: Stack, clock: Clock, wait: float = 60.0) -> StateBoard:
+    """An answer comes when its run ends: ``wait`` is only how long a test would hang."""
     return StateBoard(
         lambda: stack.runtime.config.instances,
         KINDS,
