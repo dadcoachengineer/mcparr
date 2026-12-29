@@ -164,6 +164,8 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/request/count", (), ()),
         ("GET", "/api/v1/request", (), ("filter", "mediaType", "requestedBy", "skip", "take")),
         ("GET", "/api/v1/user", (), ("skip", "take")),
+        # For seerr_decline_request: one stored request, which asks TMDB nothing.
+        ("GET", "/api/v1/request/{id:int}", (), ()),
     }
 
 
@@ -180,7 +182,9 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/api/v1/collection/1",
         "/api/v1/regions",
         "/api/v1/media",
-        "/api/v1/request/12",
+        "/api/v1/request/12?language=en",
+        "/api/v1/request/12/retry",
+        "/api/v1/request/abc",
         "/api/v1/settings/discover/reset",  # a GET that clears and rebuilds a table
         "/api/v1/settings/main",
         "/api/v1/settings/plex/users",
