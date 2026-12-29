@@ -53,7 +53,8 @@ confirm it:** no setting gives it to the assistant.
 
 Seerr refuses the change with HTTP 403 if its CSRF protection is on, which takes no API key, or if
 the key may not manage requests. It refuses with HTTP 409 if the request stopped being pending just
-then. Hiding display names for Seerr under masking also leaves the requester's name out.
+then. Hiding display names for Seerr under masking also hides the requester's name. The journal
+never holds it.
 
 ## Who confirms
 
@@ -110,9 +111,12 @@ names Seerr instead of Sonarr.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
+Where the app's answer was lost, MCParr reads the series or the request once and adds what it
+found, if it could read it. That does not show whether your change did it.
+
 If the series or the request is already the way you wanted, you are done. If not, ask again after 10
-minutes. If
-the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
+minutes. If the **Journal** page marks the change **needs a look**, open it and choose **I've looked
+at it**.
 
 ### The journal
 

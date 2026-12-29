@@ -225,7 +225,7 @@ class PersonConfirms:
             )
             text = INTERNAL
             if call.may_have_sent():
-                text = PERSON_UNCERTAIN.format(app=call.action.service.capitalize())
+                text = PERSON_UNCERTAIN.format(app=call.action.app)
             elif call.answers and not call.in_turn:
                 text = f"internal error. {PERSON_SENT_BEFORE}"
             return Reply("error", reasons.INTERNAL, text)

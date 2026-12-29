@@ -384,7 +384,7 @@ def build_prompt(
         words = plain(name).replace("_", " ")
         return words[:1].upper() + words[1:]
 
-    app = action.service.capitalize()
+    app = action.app
     target = plan.target
     most = MAX_SHOWN_CHARS
     title = shown("title", target.title, cap=most)

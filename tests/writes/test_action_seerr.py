@@ -21,11 +21,11 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from mcparr.kinds import KINDS
-from mcparr.masking_policy import MaskPolicy, ValueKind, capabilities
+from mcparr.masking_policy import capabilities
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
 from mcparr.runtime import load_runtime
-from mcparr.safety import shown
+from mcparr.safety import masker
 from mcparr.writes import shipped
 from mcparr.writes.actions import seerr as action
 from mcparr.writes.actions.seerr import DECLINE_REQUEST, DeclineRequestInput
@@ -478,7 +478,8 @@ async def applied(app: FakeSeerr) -> tuple[Outcome, tuple[Change, ...]]:
 
 async def test_it_looks_once_more_sends_once_and_reads_back() -> None:
     app = FakeSeerr()
-    assert await applied(app) == (Outcome.APPLIED, ())
+    found = (Change("status", "declined", "declined"),)
+    assert await applied(app) == (Outcome.APPLIED, found)
     assert app.log == [GET, GET, POST, GET]
 
 
@@ -712,16 +713,67 @@ async def test_a_hidden_display_name_shows_nowhere(
 ) -> None:
     person = Person()
     async with served(tmp_path, monkeypatch, person, masking={"display_name": "mask"}) as (
-        _,
+        s,
         client,
         app,
     ):
         dry = await call(client, dry_run=True)
         result = await call(client)
+        repeated = await call(client)
+        rows = json.dumps(s.rig.rows(), default=str)
     assert app.writes == [POST]
-    for said in (text_of(dry), text_of(result), json.dumps(dry.structured_content), *person.asked):
-        assert NAME_SHOWN not in said
-    assert "Asked by Seerr user 4, whose name the masking settings hide" in person.asked[0]
+    said = [rows, *person.asked]
+    for one in (dry, result, repeated):
+        said += [text_of(one), json.dumps(one.structured_content)]
+    assert not [text for text in said if NAME_SHOWN in text]
+    assert "Asked by [REDACTED]" in person.asked[0]
+
+
+async def test_a_shown_display_name_is_never_written_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with served(tmp_path, monkeypatch, Person()) as (s, client, app):
+        result = await call(client)
+        rows = json.dumps(s.rig.rows(), default=str)
+    assert app.writes == [POST]
+    assert NAME_SHOWN not in rows
+    assert "Read back from Seerr after the change: status is " in text_of(result)
+    assert ">>declined<</>>." in text_of(result)
+
+
+async def test_a_change_right_before_the_send_says_why_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = json.dumps({**MOVIE, "updatedAt": "2030-02-03T05:00:00.000Z"}).encode()
+    async with served(tmp_path, monkeypatch, Person()) as (s, client, app):
+        # The third read: the preview, the yes, then the one before the send.
+        app.faults[(*GET, 3)] = answer(200, other)
+        result = await call(client)
+        (settled,) = [row for row in s.rig.rows() if row["event"] == "settled"]
+    said = "The request changed since the preview, so MCParr does not decline it."
+    assert f"Nothing was sent. {said}" in text_of(result)
+    assert settled["detail"] == f"not sent: {said}"
+    assert (settled["outcome"], app.writes) == ("failed", [])
+
+
+async def test_a_lost_answer_reads_back_once_and_stays_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[FakeSeerr] = []
+
+    async def lost(request: httpx.Request) -> httpx.Response:
+        held[0].request["status"] = 3
+        raise httpx.ReadError("fake: dropped", request=request)
+
+    async with served(tmp_path, monkeypatch, Person()) as (s, client, app):
+        held.append(app)
+        app.faults[(*POST, 1)] = lost
+        result = await call(client)
+        (settled,) = [row for row in s.rig.rows() if row["event"] == "settled"]
+    assert settled["outcome"] == "unknown"
+    assert ">>declined<</>>." in text_of(result)
+    assert "That does not show whether this change did it." in text_of(result)
+    assert app.log[app.log.index(POST) :] == [POST, GET]
 
 
 async def test_a_display_name_that_is_an_email_is_masked(
@@ -840,13 +892,17 @@ async def test_an_unknown_outcome_shows_what_is_there_now(
     assert app.writes == [POST]
 
 
-async def test_a_hidden_name_is_left_out_and_declared_for_the_call() -> None:
-    """Declared too, as every sensitive value a call reads is: any other text of the call that
-    holds it is masked."""
-    policy = MaskPolicy({"seerr": frozenset()}, {"seerr": frozenset({ValueKind.DISPLAY_NAME})})
-    with shown.calling(policy, "seerr"):
-        plan = await planned(FakeSeerr())
-        declared = shown.declared_names()
-    assert plan.items[0] == "Asked by Seerr user 4, whose name the masking settings hide"
-    assert declared is not None
-    assert NAME_SHOWN in {literal.value for literal in declared.literals}
+@pytest.mark.parametrize(
+    ("name", "category"),
+    [
+        (NAME_SHOWN, masker.Category.DISPLAY_NAME),
+        ("user@example.com", masker.Category.EMAIL),
+        (" ", None),
+    ],
+)
+async def test_the_plan_declares_the_requesters_name(
+    name: str, category: masker.Category | None
+) -> None:
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    plan = await planned(FakeSeerr(request))
+    assert plan.declared == (() if category is None else (masker.Literal(name, category),))

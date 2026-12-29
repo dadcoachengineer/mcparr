@@ -40,10 +40,9 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import Field
 
 from mcparr.kinds.common import InstanceName, when
-from mcparr.masking_policy import ValueKind
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import _json_value
-from mcparr.safety.shown import declare, hides
+from mcparr.safety import masker
 from mcparr.tools.registry import ToolInput
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
 from mcparr.writes.spec import (
@@ -199,14 +198,20 @@ def _requester(request: dict[str, Any]) -> tuple[int | None, str]:
 
 def _asked_by(number: int | None, name: str) -> str:
     who = "a user Seerr does not name" if number is None else f"Seerr user {number}"
-    # Left out here, and not only masked: the question to a person shows what the plan holds.
-    if hides(ValueKind.DISPLAY_NAME):
-        return f"Asked by {who}, whose name the masking settings hide"
     if not name.strip():
         return f"Asked by {who}"
     if len(name) > _MAX_NAME:
         return f"Asked by {who}, whose name is too long to show"
     return f"Asked by {name}"
+
+
+def _declared(name: str) -> tuple[masker.Literal, ...]:
+    """The requester's name, which MCParr masks as the settings say and never writes down. A name
+    that is an email address is masked as one."""
+    if not name.strip():
+        return ()
+    category = masker.Category.EMAIL if "@" in name else masker.Category.DISPLAY_NAME
+    return (masker.Literal(name, category),)
 
 
 def _details(
@@ -282,7 +287,6 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
         raise _not_pending(status)
     facts = _facts(request)
     _, name = _requester(request)
-    declare(ValueKind.DISPLAY_NAME, [name])
     what = "movie" if kind == "movie" else "TV show"
     what = f"4K {what}" if facts["is_4k"] else what[:1].upper() + what[1:]
     return Plan(
@@ -298,6 +302,7 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
             facts["media_status"],
         ),
         facts=facts,
+        declared=_declared(name),
     )
 
 
@@ -356,7 +361,7 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
     if observed != (Change("status", "declined", "declined"),):
         return ApplyResult(Outcome.DRIFT, observed)
-    return ApplyResult(Outcome.APPLIED)
+    return ApplyResult(Outcome.APPLIED, observed)
 
 
 async def _read_back(
