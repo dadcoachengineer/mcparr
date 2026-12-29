@@ -596,4 +596,5 @@ def _next_row(
         address=who.address,
         plan="; ".join(taken),
         detail=f"source: {who.source}",
+        declared=(),
     )
