@@ -114,7 +114,7 @@ def test_each_rule_sends_the_body_it_pins_and_the_server_has_the_fields_it_asks_
         "session": {"method": "session-get", "arguments": {"fields": list(tr.SESSION_FIELDS)}},
         "stats": {"method": "session-stats"},
         "torrents": {"method": "torrent-get", "arguments": {"fields": list(tr.TORRENT_FIELDS)}},
-        "labels": {"method": "torrent-get", "arguments": {"fields": ["labels"]}},
+        "labels": {"method": "torrent-get", "arguments": {"fields": ["labels", "trackers"]}},
     }
     for name, body in sent.items():
         request = build_request(REQUESTS, name, BASE)
@@ -962,7 +962,7 @@ async def test_the_labels_are_the_distinct_names_sorted_and_masked() -> None:
     shown = output.model_dump()["categories"]
     assert [plain(c) for c in shown] == ["hd", "k-[REDACTED]", "movies", "tv"]
     assert PASSKEY not in json.dumps(shown)
-    assert net.calls == [("torrent-get", {"fields": ["labels"]})]
+    assert net.calls == [("torrent-get", {"fields": ["labels", "trackers"]})]
     assert output.text().startswith("transmission main: 4 categories")
 
 

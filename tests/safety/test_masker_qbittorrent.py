@@ -43,6 +43,7 @@ COUNT = "/api/v2/torrents/count"
 CATEGORIES = "/api/v2/torrents/categories"
 _N = "<<untrusted:qbittorrent.torrent.name>>"
 _C = "<<untrusted:qbittorrent.torrent.category>>"
+_L = "<<untrusted:qbittorrent.category.name>>"
 CUT = 300
 pytestmark = pytest.mark.anyio
 
@@ -171,7 +172,13 @@ def _expected(mode: str) -> dict[str, list[str | None]]:
             for c, out in zip(cats, main["categories"], strict=True)
         ],
         "trackers": main["trackers"],
-        "category_list": main["category_list"],
+        # Masked with the torrent list's values, as a torrent's category is (#661).
+        "category_list": [
+            CATEGORY_DIFFERENCES[c][0].replace(_C, _L) if c in CATEGORY_DIFFERENCES else out
+            for c, out in zip(
+                sorted(masking_corpus.QBT_CATEGORIES), main["category_list"], strict=True
+            )
+        ],
     }
 
 
@@ -393,7 +400,7 @@ async def test_a_passkey_glued_to_other_text_masks_what_the_redactor_masks(
     assert not shows_other(unfenced(output.items[1].name), redact(name))
 
 
-async def test_categories_are_masked_with_nothing_declared() -> None:
+async def test_categories_of_an_empty_list_are_masked_for_what_is_held() -> None:
     with holding(HeldSecrets(("pw12", "ab"))):
         output, _ = await call(
             QBITTORRENT,
