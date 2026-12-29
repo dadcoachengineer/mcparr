@@ -198,6 +198,7 @@ async def test_a_message_hides_what_the_torrent_list_hides(
     (line,) = output.lines
     assert unfenced(line.text) == f'Torrent errored. Torrent: "{shown}"'
     assert output.note is None
+    assert "note" not in output.model_dump()
 
 
 @pytest.mark.parametrize("secret", SECRETS)
@@ -257,6 +258,7 @@ async def test_no_text_where_the_torrents_values_cannot_be_used(
     texts = [f"first {value}", "second"]
     output, said, _ = await log(texts, rows, **more)
     assert output.note == expected
+    assert output.model_dump()["note"] == expected
     assert expected in output.text()
     assert value not in said
     assert "second" not in said
@@ -267,7 +269,7 @@ async def test_no_text_where_the_torrents_values_cannot_be_used(
 
 
 async def test_a_value_cut_in_two_by_the_logs_own_cut_is_hidden() -> None:
-    passkey = "Zq7" * 160
+    passkey = "".join(f"k{n}x" for n in range(200))[:480]  # no part of it repeats
     rows = [row(WANTED), row(OTHER, tracker=f"https://tracker.example.org/{passkey}/announce")]
     # Seven whole values shrink to markers, so what is left of the eighth is within what is shown.
     text = " ".join(["Failed:"] + [passkey] * 9)
