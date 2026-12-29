@@ -1,4 +1,4 @@
-"""Docker (PRD sections 4 and 5): containers and allowed logs, through a read-only socket proxy.
+"""Docker (PRD sections 4 and 5): containers and allowed logs, through a filtering socket proxy.
 
 MCParr never mounts the Docker socket. The instance's URL is a socket proxy that passes GET
 requests to the Docker Engine API and refuses the rest. MCParr's own request list (R1) pins four
@@ -14,7 +14,8 @@ API 1.47, and v28.0.0, API 1.48; Apache-2.0), unversioned so the daemon answers 
   ``log_containers`` option (``docker_logs``). ``since`` (a whole number of seconds, Docker's
   Unix time) is sent only when a call asks for it, and ``tail`` a second time at most, to make up
   for the blank lines the first answer held (see :func:`logs`). ``follow`` is never sent, so the
-  answer ends.
+  answer ends. The one change, a restart, is not on this list: it is
+:mod:`mcparr.writes.actions.docker`, and needs a proxy that passes it (``docs/restart-proxy.md``).
 
 Never returned: a container's environment, command, entrypoint and arguments, labels other than
 Compose's project and service, mounts' host paths, and published ports' host addresses; any of
@@ -1566,7 +1567,7 @@ TOOLS: Final = (
     ToolSpec(
         name="docker_containers",
         title="Docker containers",
-        description="Every container, running or not, through a read-only socket proxy: each "
+        description="Every container, running or not, through a filtering socket proxy: each "
         "one's name, image, state, Docker's status summary, health, creation time, Compose project "
         "and service, and ports. The restart count needs a request for each container: "
         "docker_container has it. Never its environment, command or other labels.",

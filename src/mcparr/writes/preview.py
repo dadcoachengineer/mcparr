@@ -48,7 +48,8 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.marker_guard import plain_markers
-from mcparr.safety.masker import declare_for_call
+from mcparr.safety.masker import Literal as Sensitive
+from mcparr.safety.masker import call_declared, declare_for_call
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
@@ -517,7 +518,10 @@ class Previews:
         # Before anything is read: no action has to think of an item that is named twice.
         for name, value in dumped.items():
             if isinstance(value, list) and _twice(value):
-                what = f"invalid arguments: {name}: an item is there twice; send each one once"
+                what = (
+                    f"invalid arguments: {name}: an item is there twice; send each one once "
+                    "(items that differ only in letter case count as one here)"
+                )
                 raise Stop(self._invalid(call, what))
         if call.confirms and dumped["dry_run"]:
             raise Stop(self._invalid(call, "invalid arguments: dry_run takes no confirm_token"))
@@ -735,6 +739,7 @@ class Previews:
                 fingerprint=state,
                 detail=reason.value,
                 confirmed_by=confirmed_by,
+                declared=declared_now(plan),
             ),
         )
 
@@ -1143,6 +1148,14 @@ def _plain(value: object) -> str:
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
+    """What a row of the journal, made now, keeps to be masked with: what this call declared, and
+    what ``plan`` did."""
+    found = call_declared()
+    held = () if found is None else found.literals
+    return tuple(dict.fromkeys((*held, *(() if plan is None else plan.declared))))
 
 
 def refusal_words(service: str, found: PlanRefused) -> str:

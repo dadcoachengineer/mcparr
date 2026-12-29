@@ -7,6 +7,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- Two changes for qBittorrent, each off until you switch it on: `qbittorrent_set_category` and
+  `qbittorrent_change_tags`. A category is refused where it could move files or change share
+  limits. Tags work only for those listed in `writes.tags.allowed`. See
+  [Changes](docs/changes.md).
+- **Restart a container** (`docker_restart_container`), off until you switch it on, for containers
+  that `config.yaml` lists. MCParr refuses some of those, such as its own and its socket proxy. It
+  needs [a proxy that passes the restart](docs/restart-proxy.md). See
+  [Changes](docs/changes.md#restarting-a-container).
 - A change you can switch on, `seerr_decline_request`: decline a pending request in Seerr,
   Overseerr or Jellyseerr. MCParr always asks you first. The person who asked can get a message,
   and MCParr can't undo it.

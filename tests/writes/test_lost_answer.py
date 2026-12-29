@@ -297,48 +297,6 @@ def test_a_note_may_be_given_for_any_refusal_status() -> None:
     assert replace(SET_MONITORED, refusal_notes=notes).refusal_notes == notes
 
 
-def saving_more(outcome: Outcome) -> ActionSpec:
-    """The Sonarr action whose apply says that the app changed something else in the same save."""
-
-    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
-        request = expected_request(plan)
-        (instance,) = context.instances("sonarr")
-        with contextlib.suppress(WriteUnknown):
-            await context.writer(instance).send(request.rule, body=request.body)
-        wrong = (Change("monitored", False, True),) if outcome is Outcome.DRIFT else ()
-        return ApplyResult(outcome, wrong, also=(Change("tags", (), ("kids",)),))
-
-    return replace(SET_MONITORED, apply=apply)
-
-
-@pytest.mark.parametrize("outcome", [Outcome.APPLIED, Outcome.DRIFT])
-async def test_what_else_the_app_changed_is_told_also_on_a_repeat(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: Outcome
-) -> None:
-    rig = Rig(tmp_path, monkeypatch, action=saving_more(outcome))
-    async with rig.running() as client:
-        code = code_of(await client.call(dict(ARGUMENTS)))
-        sent_again = {**ARGUMENTS, "confirm_token": code}
-        first = await client.call(sent_again)
-        again = await client.call(sent_again)
-    assert "Sonarr also changed: tags is <<untrusted:sonarr.value>>kids<</>>." in said(first)
-    if outcome is Outcome.APPLIED:
-        for result in (first, again):
-            [change] = result["structuredContent"]["also_changed"]
-            assert change["field"] == "tags"
-            assert "kids" in change["new"][0]
-
-
-async def test_what_else_changed_is_claimed_by_nobody_where_the_answer_was_lost(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rig = Rig(tmp_path, monkeypatch, action=saving_more(Outcome.UNKNOWN))
-    lost(rig, done=False)
-    result = await sent(rig)
-    assert "also changed" not in said(result)
-    assert "Read back from Sonarr: tags is <<untrusted:sonarr.value>>kids<</>>." in said(result)
-
-
 def test_the_apps_name_as_a_person_writes_it() -> None:
     assert SET_MONITORED.app == "Sonarr"
     assert replace(SET_MONITORED, service="qbittorrent").app == "qBittorrent"
@@ -410,17 +368,11 @@ async def test_a_change_read_in_full_is_still_stated_as_made(
         assert "read_narrower" not in result["structuredContent"]
 
 
-async def test_what_else_changed_may_be_a_number(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_a_send_that_ends_unknown_is_in_the_application_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
-        result = await SET_MONITORED.apply(context, plan)
-        also = (Change("profile", 1, 4), Change("seasons", (), (2, 3)))
-        return replace(result, also=also)
-
-    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, apply=apply))
-    result = await sent(rig)
-    assert "Sonarr also changed: profile is <<untrusted:sonarr.value>>4<</>>." in said(result)
-    assert "seasons is <<untrusted:sonarr.value>>2<</>>, " in said(result)
-    assert ">>3<</>>" in said(result)
-    assert ended(rig) == "applied"
+    rig = Rig(tmp_path, monkeypatch)
+    lost(rig, done=True)
+    await sent(rig)
+    said_so = "sonarr_set_monitored: its request got no answer that says what was done"
+    assert any(said_so in line for line in caplog.messages)

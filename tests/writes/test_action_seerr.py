@@ -10,11 +10,13 @@ import contextlib
 import copy
 import functools
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 import mcp_types as types
 import pytest
@@ -43,8 +45,9 @@ from mcparr.writes.spec import (
 from mcparr.writes.wclient import WriteClient, WriteNotSent, WriteRefused
 from mcparr.writes.wrules import WriteList, build_write_request
 from writes import preview_rig
-from writes.person_rig import CLIENT, Person, Served, serving
+from writes.person_rig import CLIENT, Hanging, Person, Served, serving
 from writes.preview_rig import Rig, document
+from writes.test_person_ends import expire, until
 
 pytestmark = pytest.mark.anyio
 
@@ -739,6 +742,64 @@ async def test_a_shown_display_name_is_never_written_down(
     assert NAME_SHOWN not in rows
     assert "Read back from Seerr after the change: status is " in text_of(result)
     assert ">>declined<</>>." in text_of(result)
+
+
+@pytest.mark.parametrize("masking", [None, {"display_name": "mask"}], ids=["shown", "hidden"])
+@pytest.mark.parametrize("end", ["do not run", "declined", "timed out", "stopped"])
+async def test_a_question_that_ends_with_nothing_sent_never_writes_the_name_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    end: str,
+    masking: dict[str, str] | None,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="mcparr")
+    person = {
+        "do not run": Person(content={"decision": "Do not run"}),
+        "declined": Person(action="decline", content={}),
+        "timed out": Person(),
+        "stopped": Hanging(),
+    }[end]
+    results: list[types.CallToolResult] = []
+    kwargs: dict[str, Any] = {} if masking is None else {"masking": masking}
+    async with served(tmp_path, monkeypatch, person, **kwargs) as (s, client, app):
+
+        async def asked() -> None:
+            results.append(await call(client))
+
+        if end == "timed out":
+
+            async def late() -> None:
+                expire(s)
+
+            person.meanwhile = late
+        if isinstance(person, Hanging):
+            async with anyio.create_task_group() as group:
+                group.start_soon(asked)
+                await person.arrived.wait()
+                with anyio.fail_after(5):
+                    s.rig.service.interrupt_calls()
+                    await until(lambda: bool(results))
+                    await s.rig.service.close_actions()
+                person.answer()
+        else:
+            await asked()
+        rows = s.rig.rows()
+        written = json.dumps([rows, s.rig.db.recent_activity()], default=str)
+    event = {
+        "do not run": "declined",
+        "declined": "declined",
+        "timed out": "timed_out",
+        "stopped": "cancelled",
+    }[end]
+    assert [row["event"] for row in rows] == ["asked", event]
+    assert app.writes == []
+    assert NAME_SHOWN not in written
+    assert NAME_SHOWN not in caplog.text
+    # The person read the name, unless the setting hides it, and then no answer holds it.
+    assert (NAME_SHOWN in person.asked[0]) is (masking is None)
+    if masking is not None:
+        assert NAME_SHOWN not in text_of(results[0])
 
 
 async def test_a_change_right_before_the_send_says_why_and_sends_nothing(
