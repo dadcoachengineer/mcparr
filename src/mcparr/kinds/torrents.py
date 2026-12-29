@@ -17,8 +17,9 @@ of a parameter named as a credential's, and every path segment and parameter val
 characters, or of 8 or more with a letter and a digit. The user name of a URL (3 characters or
 more) is declared as a ``user_name``, which the operator's setting can show. Each is masked, in
 any encoding the owner pinned on #333, in every torrent's name and category. A tracker's host is a
-tracker name, not a hostname: it is shown, masked only as any text is. Category names go through
-the masker with nothing declared.
+tracker name, not a hostname: it is shown, masked only as any text is. A kind whose category tool
+reads the torrents too masks each name with the values of that list (:func:`mask_categories`); the
+others mask them with nothing declared (:func:`category_names`).
 
 The declaring and the masking run in a worker thread of the kind's own limiter (``POOL``), so a
 large answer does not hold up the server's other requests (#352), and stop at the next URL or name
