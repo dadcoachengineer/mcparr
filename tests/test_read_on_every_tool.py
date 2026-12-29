@@ -287,10 +287,11 @@ async def logs_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
 
 
 async def qbittorrent_log_run(count: int, arguments: dict[str, Any]) -> ToolOutput:
-    from test_kind_qbittorrent_log import LOG, WARNING, Memory
+    from test_kind_qbittorrent_log import INFO_PATH, LOG, NO_TORRENTS, WARNING, Memory
 
     memory = Memory([(WARNING, f"{token(n)} line") for n in range(count)])
-    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: memory}, arguments)
+    answers = {LOG: memory, INFO_PATH: NO_TORRENTS}
+    output, _ = await call(QBITTORRENT, "qbittorrent_log", answers, arguments)
     return output
 
 

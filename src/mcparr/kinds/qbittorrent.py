@@ -963,7 +963,10 @@ class Log(ToolOutput):
     tried at a failed WebAPI login is never shown. The command line of an external program is
     hidden where qBittorrent writes it between backticks, as a second guard: it is a message of the
     `normal` level, which is never read, so everyday messages (a torrent added, removed or
-    resumed) are left out and the log is not complete."""
+    resumed) are left out and the log is not complete. Each message is masked with the tracker
+    values of every torrent qBittorrent has now, as ``qbittorrent_torrents`` masks a name; ``note``
+    says so where every text is hidden instead. A torrent removed since its message was written
+    has left no values to hide."""
 
     cut_field = "lines"
     newest_last = True
@@ -997,10 +1000,10 @@ class Log(ToolOutput):
     search_stopped: Literal["page", "bound", "time"] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="Why the call stopped before the oldest message, if a search did: `page` (the "
-        "page was full), `bound` (a call searches at most 10,000 messages) or `time` (masking the "
-        "messages took too long, with contains or without). The older messages are then not "
-        "searched or read yet: `next_offset` leads on. Absent otherwise",
+        description="Why the call stopped before the oldest message, where it says so: with "
+        "contains `page` (the page was full) or `bound` (a call searches at most 10,000 "
+        "messages), and with it or without `time` (masking the messages took too long). The older "
+        "messages are then not searched or read yet: `next_offset` leads on. Absent otherwise",
     )
     note: str | None = Field(
         default=None,
