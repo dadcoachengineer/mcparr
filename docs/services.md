@@ -304,7 +304,7 @@ are more than 128 MiB, or hold more tracker values than one call can mask (qBitt
 the table above). Ids, times and severities still show. **One limit:** the values are those of the
 torrents qBittorrent has now. A torrent removed since its message was written, or a tracker removed
 from one, has left no values to hide: what a message quotes of it is masked only as any text is,
-so a passkey in its name shows.
+so a passkey in its name can show.
 
 Reading the values and masking take at most about 10 seconds: past that no further message is
 masked, `search_stopped` is `time` and `next_offset` leads on. Measured on a laptop with 10,000
