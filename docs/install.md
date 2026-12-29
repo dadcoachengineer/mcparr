@@ -201,6 +201,13 @@ on an empty volume, and serves only an allowed Host. CI runs it on every pull re
 `hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
 volume at `/config`.
 
+## Upgrading to 0.8.0, and going back
+
+0.8.0 opens the data folder of 0.7.1 as it is, with the changes you switched on still on and the new
+ones off. 0.7.1 opens that of 0.8.0 too, without the new changes. If you ever let the assistant
+confirm one of the new ones, even if you took it back, 0.7.1 asks you before every change until you
+remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says so.
+
 ## Upgrading to 0.7.0, and going back
 
 **Upgrading** from 0.6.3 is a change of the tag from `0.6` to `0.7`, or an upgrade of the PyPI
@@ -213,13 +220,10 @@ together.
 0.7.1 uses the data folder of 0.7.0 as it is, and adds no setting. You can go between the two by
 changing the version, with nothing to do first.
 
-0.8.0 opens the data folder of 0.7.1 as it is, with the changes you switched on still on and the new
-ones off. 0.7.1 opens that of 0.8.0 too, without the new changes. If you let the assistant confirm
-one of the new ones, 0.7.1 asks you before every change, and its Changes page says why.
-
-**Going back to 0.6.3 or older** takes one step first, if anything was ever saved on the Changes page, even if all of
-it is off now. `config.yaml` then has a `writes` section, and 0.6.3 and older refuse to start with
-it. **While 0.7.0 or later is still installed**, before you change the version, remove the section:
+**Going back to 0.6.3 or older** takes one step first, if anything was ever saved on the Changes
+page, even if all of it is off now. `config.yaml` then has a `writes` section, and 0.6.3 and older
+refuse to start with it. **While 0.7.0 or later is still installed**, before you change the version,
+remove the section:
 
 ```sh
 docker exec mcparr mcparr config strip-writes

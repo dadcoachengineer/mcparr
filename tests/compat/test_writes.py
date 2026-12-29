@@ -254,6 +254,8 @@ def test_0_7_1_opens_what_this_version_wrote(
         assert NEW_ACTION in names(server, token)
         view = server.web("GET", "/settings/writes")
         assert view["problems"] == []
+        said_now = {c["name"]: c["confirmer"] for c in view["confirmers"]}
+        assert (said_now[ACTION], said_now[NEW_ACTION]) == ("model", "model")
         assert view["journal_locked"] is False
         for key, names_kept in LISTS["tags"].items():
             assert view["tags"][key] == names_kept, key

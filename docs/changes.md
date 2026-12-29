@@ -70,11 +70,11 @@ MCParr refuses, and sends nothing, for:
   running, or that links to one that is not running
 - a container that is not running, or is paused or restarting
 
-It sends the restart once and waits for the container's stop timeout (30 seconds where it sets
-none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows
-a newer start of the same container. Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
-the restart policy may have started it. A restart by someone else at that moment looks the same.
-After a 500, MCParr says that it cannot tell, and what it read.
+It sends the restart once and waits for the container's stop timeout (30 seconds where it sets none)
+and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer
+start of the same container. Where Docker's answer was lost, it counts only if Docker's restart
+count is also 0, since above 0 the restart policy may have started it. A restart by someone else at
+that moment looks the same. After a 500, MCParr says that it cannot tell, and what it read.
 
 An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
 says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
