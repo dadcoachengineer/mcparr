@@ -23,6 +23,7 @@ from mcparr.safety.masker import (
     declaring,
     mask_for_log,
 )
+from mcparr.service import _for_assistant
 from mcparr.writes import shipped
 from mcparr.writes.actions.sonarr import SET_MONITORED, SET_SERIES
 from mcparr.writes.spec import (
@@ -455,6 +456,29 @@ def test_a_plan_keeps_its_declared_values_to_itself() -> None:
             ApplyResult(Outcome.APPLIED, declared=wrong)
         with pytest.raises(TypeError):
             PlanRefused("no", "No.", declared=wrong)
+
+
+async def test_the_answer_of_a_change_that_was_made_holds_nothing_told_by_the_read_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def result(_: Plan) -> ApplyResult:
+        return ApplyResult(Outcome.APPLIED, notes=(f"Seen: {PASSKEY}.",), declared=(SECRET,))
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(titled(f"T {PASSKEY}"), result=result))
+    _, answer, again = await confirmed(rig)
+    assert "Seen: [REDACTED]." in answer["structuredContent"]["message"]
+    for one in (answer, again):
+        assert PASSKEY not in json.dumps(one)
+
+
+@pytest.mark.parametrize("secret", ["2001:db8::1", "tok:192.0.2.5"])
+def test_a_shown_address_beside_a_declared_secret_is_not_written_back(secret: str) -> None:
+    kinds = frozenset({ValueKind.ADDRESS, ValueKind.EMAIL})
+    policy = MaskPolicy(shown={"sonarr": kinds}, offered={"sonarr": kinds})
+    with declaring(), shown.calling(policy, "sonarr"):
+        declare_for_call([Literal(secret, Category.CREDENTIAL)])
+        for text in (f"{secret}:192.0.2.9", f"192.0.2.9,{secret}", f"u@example.com/{secret}"):
+            assert secret not in _for_assistant(text), text
 
 
 # --- a repeat, and a setting that changed since --------------------------------------------------

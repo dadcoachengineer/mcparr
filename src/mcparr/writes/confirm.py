@@ -87,7 +87,7 @@ from mcparr.writes.token import (
     canonical,
     fingerprint,
 )
-from mcparr.writes.wclient import SendState, WriteClient, WriteUnknown
+from mcparr.writes.wclient import SendState, WriteClient, WriteRefused, WriteUnknown
 from mcparr.writes.where import where
 from mcparr.writes.wrules import WriteList
 
@@ -164,6 +164,8 @@ def own_line(text: str) -> tuple[str, str, str]:
 
 
 UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
+ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
+ERROR_DRIFT: Final = "the app answered with an error, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
 LOOK: Final = "It will not be sent again. Look in {app} before doing anything else."
 _NOT_HERE_FOR_CALLER: Final = "this action is not available to this caller."
@@ -179,8 +181,10 @@ class _Sender:
         client: WriteClient,
         ready: Callable[[], Awaitable[None]],
         answered: Callable[[], None],
+        unknown_statuses: frozenset[int],
     ) -> None:
         self._client = client
+        self._unknown_statuses = unknown_statuses
         self._ready = ready
         self._answered = answered
         self.status: int | None = None
@@ -202,7 +206,9 @@ class _Sender:
             response = await self._client.send(rule_name, path=path, query=query, body=body)
         except ServiceError as error:
             self.status, self.why, self.code = error.status, error.reason, error.code
-            if isinstance(error, WriteUnknown):
+            if isinstance(error, WriteUnknown) or (
+                isinstance(error, WriteRefused) and error.status in self._unknown_statuses
+            ):
                 # What follows is a read back, which a stop may end.
                 self._answered()
             raise
@@ -821,7 +827,12 @@ class Confirms:
             confirmed_by=change.confirmed_by,
             latency_ms=latency_ms,
         )
-        sender = _Sender(client, lambda: self._database_free(change), lambda: self._read_back(look))
+        sender = _Sender(
+            client,
+            lambda: self._database_free(change),
+            lambda: self._read_back(look),
+            call.action.unknown_statuses,
+        )
         # Counted from before the row to after its end, so that no stop gives the lease up
         # meanwhile.
         with self._applying():
@@ -954,7 +965,9 @@ class Confirms:
             if why is None:
                 why = "the change ended before its request was sent"
             return _Ended("failed", f"not sent: {why}", sender.status)
-        if state is SendState.REFUSED:
+        # An error that does not say what the app did is no refusal.
+        unsure = state is SendState.REFUSED and sender.status in change.call.action.unknown_statuses
+        if state is SendState.REFUSED and not unsure:
             return _Ended("failed", "the app refused the change", sender.status)
         if state is not SendState.ANSWERED:
             if isinstance(result, ApplyResult) and result.proven:
@@ -962,7 +975,11 @@ class Confirms:
                 if result.outcome is Outcome.APPLIED:
                     return _Ended("applied", None, sender.status)
                 if result.outcome is Outcome.DRIFT:
-                    return _Ended("drift", UNANSWERED_DRIFT, sender.status)
+                    detail = ERROR_DRIFT if unsure else UNANSWERED_DRIFT
+                    return _Ended("drift", detail, sender.status)
+            if unsure:
+                # Not the sender's words: they say that the app refused it.
+                return _Ended("unknown", ANSWERED_WITH_ERROR, sender.status)
             return _Ended("unknown", sender.why or "cut off while it was sent", sender.status)
         outcome = result.outcome if isinstance(result, ApplyResult) else None
         if outcome is Outcome.APPLIED:
@@ -1042,7 +1059,7 @@ class Confirms:
             outcome, reason = "ok", None
         elif ended.outcome == "drift":
             accepted = f"and {app} accepted it, but"
-            if ended.detail == UNANSWERED_DRIFT:
+            if ended.detail in (UNANSWERED_DRIFT, ERROR_DRIFT):
                 accepted = f"but {app} did not say that it did it, and"
             first = f"The change was sent {accepted} reading it back shows something else. {look}"
             extra = [
@@ -1078,6 +1095,14 @@ class Confirms:
             reason = sender.code if sender.why is not None else reasons.REFUSED
             if self._service.stopping:
                 reason = reasons.STOPPED
+        # The action's own sentence for this status, where the change was not simply made.
+        refused_as = sender.status is not None and ended.detail in (
+            "the app refused the change",
+            ANSWERED_WITH_ERROR,
+            ERROR_DRIFT,
+        )
+        if refused_as and (note := action.refusal_notes.get(sender.status or 0)):
+            first = f"{first} {note}"
         lines = [first, said.heading, said.target, *said.lines]
         # What the change means holds only where it was read back.
         if said.meaning is not None and ended.outcome == "applied":

@@ -430,7 +430,7 @@ def stepped_text(
     leaves. The text, and whether it is cut. ``value`` may be a text that ``masked`` is only
     partly of: what cannot be laid over it is left as ``masked`` has it."""
     stepped, at, cut = last_step_at(masked, limit, MARKERS)
-    declared = with_call_values(declared_names(), service)
+    declared = declared_names()
     read, at = read_over(service, value, declared, masked, stepped, at, limit, lines=lines)
     shown, at = marker_guard.attempt(
         "numbering a text",
