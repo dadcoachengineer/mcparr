@@ -603,7 +603,7 @@ def test_items_that_cannot_be_looked_at_are_not_journaled(tmp_path: Path) -> Non
 
     rig = started(tmp_path)
     rig.journal._split = broken
-    rig.send(Entry(tool="t", action_class="local", target="T", plan="p", items=("I",)))
+    rig.send(Entry(tool="t", action_class="local", target="T", plan="p", items=("I",), declared=()))
     row = rig.journal.rows()[-1]
     assert row["target"] == row["plan"] == "[withheld]"
 
@@ -768,7 +768,10 @@ def test_an_entrys_values_leave_what_mcparr_names_itself_and_are_not_in_its_repr
         plan="Desk",
         declared=declared,
     )
-    rig.service.journal.record("refused", entry)
+    # Written within a call that declared the same: its values are not for these columns either.
+    with declaring():
+        declare_for_call(declared)
+        rig.service.journal.record("refused", entry)
     row = rig.rows()[-1]
     assert (row["client"], row["tool"], row["instance"]) == ("Desk", "a_tool", "sonarr-main")
     assert row["target"] == "On [REDACTED] by [REDACTED] at [REDACTED]"
@@ -861,3 +864,31 @@ async def test_the_row_of_a_confirmation_that_was_cut_off_is_masked(
     row = rig.rows()[-1]
     assert (row["event"], row["target"]) == ("refused", "T [REDACTED]")
     assert_hidden(PASSKEY, rig, answer, again)
+
+
+@pytest.mark.parametrize("says", [{"target": "T"}, {"plan": "P"}, {"items": ("I",)}])
+def test_an_entry_that_says_what_changes_has_to_say_what_was_declared(
+    says: dict[str, Any],
+) -> None:
+    with pytest.raises(TypeError):
+        Entry(**says)
+    assert Entry(**says, declared=()).declared == ()
+
+
+async def test_a_value_declared_by_a_refusal_after_the_send_is_in_no_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        (instance,) = context.instances("sonarr")
+        body = {"seriesIds": [plan.facts["series_id"]], "monitored": False}
+        await context.writer(instance).send(SET_SERIES.name, body=body)
+        raise PlanRefused("changed", "Gone.", declared=(SECRET,))
+
+    action = replace(declaring_action(titled(f"T {PASSKEY}")), apply=apply)
+    rig = rig_of(tmp_path, monkeypatch, action)
+    _, answer, again = await confirmed(rig)
+    assert rig.sonarr.writes
+    for one in (answer, again):
+        assert "T [REDACTED]" in said(one)
+        assert "T [REDACTED]" in one["structuredContent"]["target"]["title"]
+        assert PASSKEY not in json.dumps(one)
