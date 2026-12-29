@@ -523,16 +523,24 @@ async def test_auto_tagging_that_takes_the_asked_tag_back_is_drift(
 # --- the owner's tag settings ------------------------------------------------------------------
 
 
+UNREAD = "protected tags cannot be read"
+PROTECTED = "owner protects one of these tags"
+NOT_LISTED = "lists in writes.tags.allowed"
+BOTH = ["anime", "keep"]
+
+
 @pytest.mark.parametrize(
-    "tags",
+    ("tags", "words"),
     [
-        {"protected": ["ANIME"]},
-        {"protected": ["keep"]},
-        {"allowed": ["kids"]},
-        {"allowed": ["anime"]},
-        {"allowed": "anime"},
-        {"protected": "anime"},
-        {"unknown": []},
+        ({"allowed": BOTH, "protected": ["ANIME"]}, PROTECTED),
+        ({"allowed": BOTH, "protected": ["Keep"]}, PROTECTED),
+        ({}, NOT_LISTED),
+        ({"allowed": []}, NOT_LISTED),
+        ({"allowed": ["kids"]}, NOT_LISTED),
+        ({"allowed": ["anime"]}, NOT_LISTED),
+        ({"allowed": "anime"}, NOT_LISTED),
+        ({"allowed": BOTH, "protected": "anime"}, UNREAD),
+        ({"allowed": BOTH, "unknown": []}, UNREAD),
     ],
     ids=repr,
 )
@@ -542,30 +550,42 @@ async def test_a_tag_the_settings_do_not_allow_is_neither_added_nor_removed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tags: dict[str, Any],
+    words: str,
     change: str,
     kind: str,
 ) -> None:
     case = BY_TOOL[f"{kind}_change_tags"]
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
-    arguments = {**case.arguments, "change": change, "tags": ["anime", "keep"]}
-    assert "tag settings do not allow" in await refused(rig, case, arguments)
+    arguments = {**case.arguments, "change": change, "tags": BOTH}
+    assert words in await refused(rig, case, arguments)
 
 
-async def test_allowed_tags_are_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tags = {"allowed": ["Anime"], "protected": ["kids"]}
+async def test_a_list_written_with_capitals_allows_the_apps_lower_case_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tags = {"allowed": ["ANIME"], "protected": ["Kids"]}
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
     case = BY_TOOL["sonarr_change_tags"]
     found = await confirmed(rig, case, arguments={**SERIES, "change": "add", "tags": ["anime"]})
     assert found["structuredContent"]["status"] == "applied", said(found)
 
 
-@pytest.mark.parametrize("tags", [{"protected": ["made-up"]}, {"allowed": ["kids"]}], ids=repr)
+@pytest.mark.parametrize(
+    ("tags", "words"),
+    [
+        ({"allowed": ["made-up"], "protected": ["Made-Up"]}, PROTECTED),
+        ({}, NOT_LISTED),
+        ({"allowed": ["kids"]}, NOT_LISTED),
+        ({"allowed": ["made-up"], "protected": 5}, UNREAD),
+    ],
+    ids=repr,
+)
 async def test_a_tag_the_settings_do_not_allow_is_not_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any], words: str
 ) -> None:
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
     found = await preview(rig, "sonarr_create_tag", {"label": "made-up"})
-    assert "tag settings do not allow" in said(found)
+    assert words in said(found), said(found)
     assert rig.apps["sonarr"].log == []
 
 
@@ -574,7 +594,8 @@ async def test_a_label_the_app_does_not_have(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     case = BY_TOOL[f"{kind}_change_tags"]
-    rig = ArrRig(tmp_path, monkeypatch)
+    tags = {"allowed": ["anime", "nothing"]}
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
     text = await refused(rig, case, {**case.arguments, "tags": ["anime", "nothing"]})
     assert f"{kind}_create_tag" in text
 

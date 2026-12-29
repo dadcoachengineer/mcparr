@@ -474,14 +474,15 @@ CHANGE_SERIES_TAGS: Final = arr_editor.change_tags_action(
     "Add or remove a series' tags",
     "Adds or removes tags of one series in Sonarr; other tags stay. Tags decide which indexers, "
     "download clients, delay and release profiles and notifications apply, so Sonarr can then "
-    "download something, or drop a waiting release. It makes no new tag (sonarr_create_tag "
-    "does). Auto tagging rules run on the same save and can change tags too.",
+    "download something, or drop a waiting release. Only tags listed in writes.tags.allowed "
+    "change. It makes no new tag (sonarr_create_tag does). Auto tagging rules run on the same "
+    "save and can change tags too.",
 )
 
 CREATE_SONARR_TAG: Final = arr_editor.create_tag_action(
     APP,
     "Create a Sonarr tag",
-    "Creates one tag in Sonarr, on nothing: sonarr_change_tags puts it on a series. Sonarr "
-    "deletes a tag that stays unused, at its daily cleanup. A label that exists already changes "
-    "nothing.",
+    "Creates one tag in Sonarr, on nothing, if writes.tags.allowed lists it: sonarr_change_tags "
+    "puts it on a series. Sonarr deletes a tag that stays unused, at its daily cleanup. A label "
+    "that exists already changes nothing.",
 )

@@ -12,7 +12,8 @@ heading to the next, as the notes of that version's GitHub Release.
   episodes it did not count (#646).
 - Changes in Sonarr, Radarr and Lidarr, each off until you switch it on: monitor or unmonitor
   episodes, movies and albums, set a quality profile, add or remove tags, and create a tag
-  ([Changes](docs/changes.md#more-changes-in-sonarr-radarr-and-lidarr)).
+  ([Changes](docs/changes.md#more-changes-in-sonarr-radarr-and-lidarr)). Tags are changed only
+  where `writes.tags.allowed` lists them.
 - A series with no episodes, for which Sonarr's list sends no statistics, now reads as 0 of 0
   episodes and size 0. In `sonarr_series`, `has_file`=false and `complete`=false find it, and it
   is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and
@@ -20,8 +21,6 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
-- If `writes.tags.allowed` can't be read, every tag is now protected. Before, it read as an empty
-  list, which allows every tag.
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
 

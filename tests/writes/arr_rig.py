@@ -33,6 +33,8 @@ CLIENT_NAME: Final = "scripted"
 ARTIST_MBID: Final = "00000000-0000-4000-8000-000000000001"
 HOSTS: Final = {"sonarr": "192.0.2.10", "radarr": "192.0.2.11", "lidarr": "192.0.2.12"}
 NAMES: Final = [spec.name for spec in shipped.ACTIONS]
+# The tags MCParr may change, one written with capitals: the apps store labels in lower case.
+ALLOWED: Final = ("Anime", "kids", "keep", "made-up", "made-up-4k")
 Fault = Callable[[httpx.Request], Awaitable[httpx.Response]]
 
 PROFILES: Final = [{"id": 4, "name": "HD Made-Up", "items": []}, {"id": 6, "name": "UHD"}]
@@ -211,6 +213,7 @@ def switches(*, confirmers: str | None = "model", writes: dict[str, Any] | None 
             for kind in HOSTS
         },
         "person_clients": [CLIENT_NAME],
+        "tags": {"allowed": list(ALLOWED)},
     }
     if confirmers is not None:
         found["confirmers"] = {name: confirmers for name in delegable}

@@ -1138,7 +1138,7 @@ def _plain(value: object) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, tuple):
-        return ", ".join(map(_plain, value)) or "none"
+        return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
 
 

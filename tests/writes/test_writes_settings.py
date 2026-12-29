@@ -245,14 +245,6 @@ def test_protected_tags_that_cannot_be_read_protect_every_tag(tags: object) -> N
     assert settings.problems
 
 
-@pytest.mark.parametrize("allowed", ["x", [1], ["a\nb"], {"x": True}], ids=repr)
-def test_allowed_tags_that_cannot_be_read_allow_none(allowed: object) -> None:
-    """An empty allowed list allows every tag, so an unreadable one may not read as empty."""
-    settings = read({"tags": {"allowed": allowed, "protected": ["y"]}})
-    assert settings.tags.protected is None
-    assert settings.problems
-
-
 def docker(**entry: Any) -> WriteSettings:
     return read({"docker": {"main": entry}})
 

@@ -267,14 +267,15 @@ CHANGE_ARTIST_TAGS: Final = arr_editor.change_tags_action(
     "Add or remove an artist's tags",
     "Adds or removes tags of one artist in Lidarr; other tags stay. Tags decide which indexers, "
     "download clients, delay and release profiles and notifications apply, so Lidarr can then "
-    "download something, or drop a waiting release. It makes no new tag (lidarr_create_tag "
-    "does). Lidarr's auto tagging rules can change tags at a later refresh.",
+    "download something, or drop a waiting release. Only tags listed in writes.tags.allowed "
+    "change. It makes no new tag (lidarr_create_tag does). Lidarr's auto tagging rules can change"
+    " tags at a later refresh.",
 )
 
 CREATE_LIDARR_TAG: Final = arr_editor.create_tag_action(
     APP,
     "Create a Lidarr tag",
-    "Creates one tag in Lidarr, on nothing: lidarr_change_tags puts it on an artist. Lidarr "
-    "deletes a tag that stays unused, at its daily cleanup. A label that exists already changes "
-    "nothing.",
+    "Creates one tag in Lidarr, on nothing, if writes.tags.allowed lists it: lidarr_change_tags "
+    "puts it on an artist. Lidarr deletes a tag that stays unused, at its daily cleanup. A label "
+    "that exists already changes nothing.",
 )

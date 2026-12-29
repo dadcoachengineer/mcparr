@@ -66,19 +66,24 @@ class CreateTagInput(ToolInput):
 
 
 def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> None:
-    """Refuse a label the owner's tag settings do not let MCParr touch."""
+    """Hold the owner's tag settings, in both directions. The apps store a label in lower case,
+    so the owner's lists are compared without regard to case."""
     settings = context.tags(instance)
-    protected = settings.protected
-    allowed = {name.casefold() for name in settings.allowed}
-    kept = None if protected is None else {name.casefold() for name in protected}
-    for label in wanted:
-        folded = label.casefold()
-        if kept is None or folded in kept or (allowed and folded not in allowed):
-            raise PlanRefused(
-                "tag_not_allowed",
-                "MCParr's tag settings do not allow one of these tags: it is protected, it is "
-                "not among the allowed ones, or the settings could not be read.",
-            )
+    if settings.protected is None:
+        raise PlanRefused(
+            "tags_unread",
+            "MCParr's owner's protected tags cannot be read, so no tag is changed.",
+        )
+    protected = {tag.casefold() for tag in settings.protected}
+    if any(tag.casefold() in protected for tag in wanted):
+        raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
+    allowed = {tag.casefold() for tag in settings.allowed}
+    if any(tag.casefold() not in allowed for tag in wanted):
+        raise PlanRefused(
+            "tag_not_allowed",
+            "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
+            "these is not there.",
+        )
 
 
 def _spec(app: ArrApp, **given: Any) -> ActionSpec:
