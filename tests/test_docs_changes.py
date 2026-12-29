@@ -193,22 +193,19 @@ def test_the_example_of_a_named_program_is_read_by_the_code() -> None:
     assert found.problems == ()
 
 
-LISTS = DOC.split("## Tags and containers")[1]
+LISTS = DOC.split("\n## Which tags may change\n")[1]
 
 
 def test_the_example_of_the_lists_is_read_by_the_code() -> None:
     example = yaml.safe_load(LISTS.split("```yaml\n")[1].split("```")[0])
     found = settings.resolve(example["writes"])
-    assert found.tags == settings.Tags(frozenset({"keep"}), frozenset({"pinned"}))
-    assert found.docker["my-docker"] == settings.Restarts(
-        frozenset({"player"}), frozenset({"player"}), frozenset({"database"})
-    )
+    assert found.tags == settings.Tags(frozenset({"reviewed", "keep"}), frozenset({"do-not-touch"}))
     assert found.problems == ()
 
 
 def test_the_lists_are_named_as_the_changes_page_names_them() -> None:
     interface = _ui("pages/ChangeLists.tsx")
     named = [row.split("**")[1] for row in LISTS.splitlines() if row.startswith("| `")]
-    assert len(named) == 5
+    assert len(named) == 2
     for label in named:
         assert f'label: "{label}"' in interface, label

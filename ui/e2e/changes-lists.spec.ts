@@ -1,11 +1,15 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import type { Page, Route } from "@playwright/test";
 
 import { LISTS, LONG, manyNames, ODD } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
-// Settings, Changes: the lists of tags and containers. A default install has none, since no change
-// it ships reads them; the rest is against made-up answers. What the server refuses is tested in
+// Settings, Changes: the lists of tags and containers. A default install has none, since no app is
+// set up whose change reads them; a qBittorrent has the tag lists; the rest is against made-up
+// answers. What the server refuses is tested in
 // Python (tests/writes/test_web_lists.py).
 
 async function logIn(page: Page): Promise<void> {
@@ -48,6 +52,40 @@ test("a default install has no list", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Tags" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
   await expect(page.locator("textarea")).toHaveCount(0);
+});
+
+// The server as it runs, with the changes it ships: a qBittorrent of its own, added by hand to
+// config.yaml. Nothing is saved, so that the journal of the tests stays as it was.
+test.describe("with a qBittorrent set up", () => {
+  const config = join(process.env["MCPARR_E2E_DIR"] ?? "", "config.yaml");
+  let original = "";
+  test.beforeEach(() => {
+    original = readFileSync(config, "utf8");
+    expect(original).not.toContain("instances:");
+    writeFileSync(
+      config,
+      `${original}instances:\n  - name: qbit\n    kind: qbittorrent\n    url: http://127.0.0.1:9\n    credential:\n      api_key: {env: MCPARR_E2E_UNSET}\n`,
+    );
+  });
+  test.afterEach(() => {
+    writeFileSync(config, original);
+  });
+
+  test("the shipped change of tags puts the tag lists on the page", async ({ page }) => {
+    await logIn(page);
+    await expect(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(page.getByRole("heading", { name: "Tags" })).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await expect(tags(page)).toContainText("Used for tag changes in qBittorrent.");
+    await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
+    await expect(page.locator("textarea")).toHaveCount(2);
+    // No change is on, so nothing is promised for a save.
+    await box(page, "Tags MCParr may change").fill("reviewed");
+    await expect(page.locator(".name-list .warn")).toHaveText([
+      "Once its changes are on, MCParr can also change: reviewed.",
+    ]);
+  });
 });
 
 test("the lists are shown a name a line, each saying what empty means", async ({ page }) => {

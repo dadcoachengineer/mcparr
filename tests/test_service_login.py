@@ -41,7 +41,7 @@ pytestmark = pytest.mark.anyio
 
 URL = "http://192.0.2.20:8080"
 ENV = {"QBT_USER": "fake-user", "QBT_PASS": "fake-password-0000"}
-KINDS = {"qbittorrent": QBITTORRENT, **SHIPPED_KINDS}
+KINDS = {**SHIPPED_KINDS, "qbittorrent": QBITTORRENT}
 LOGIN = "/api/v2/auth/login"
 INSTANCE = {
     "kind": "qbittorrent",

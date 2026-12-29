@@ -119,7 +119,7 @@ def test_qbittorrent_is_registered() -> None:
     )
 
 
-def test_the_request_list_is_the_login_and_five_reads() -> None:
+def test_the_request_list_is_the_login_and_reads() -> None:
     assert [(r.method, r.path) for r in REQUESTS.rules] == [
         ("POST", LOGIN),
         ("GET", "/api/v2/app/version"),
@@ -128,6 +128,7 @@ def test_the_request_list_is_the_login_and_five_reads() -> None:
         ("GET", "/api/v2/torrents/count"),
         ("GET", "/api/v2/torrents/categories"),
         ("GET", "/api/v2/log/main"),
+        ("GET", "/api/v2/torrents/tags"),
     ]
     assert QBITTORRENT.login is not None
     assert QBITTORRENT.login.rule == "login"

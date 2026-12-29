@@ -308,8 +308,14 @@ def name_list_fault(value: object, *, containers: bool) -> str | None:
         # reader of the file or the page sees is what is compared.
         if name.isprintable() and name != name.strip():
             return f"{_shown(name)} has a space at its start or end"
-        if not name.isprintable() or any(ignorable(char) for char in name):
-            return f"{ascii(name)[:40]} has a hidden character"
+        hidden = next(
+            (at for at, c in enumerate(name, 1) if not c.isprintable() or ignorable(c)), None
+        )
+        if hidden is not None:
+            return (
+                f"{ascii(name)[:40]} has a hidden character, U+{ord(name[hidden - 1]):04X}, "
+                f"at position {hidden}"
+            )
         if containers and not _CONTAINER.fullmatch(name):
             return (
                 f"{_shown(name)} is not a container name: use letters, digits, _ . and -, "

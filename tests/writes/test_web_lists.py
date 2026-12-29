@@ -56,7 +56,7 @@ def held(tmp_path: Path) -> bytes:
     return (tmp_path / "config.yaml").read_bytes()
 
 
-async def test_with_the_actions_that_ship_the_page_has_no_list_and_takes_none(
+async def test_with_sonarr_alone_the_shipped_actions_give_no_list_and_take_none(
     tmp_path: Path,
 ) -> None:
     site = Site(tmp_path, kinds=KINDS_USED, instances=[SHOWS], writes={"tags": TAGS})
@@ -73,6 +73,27 @@ async def test_with_the_actions_that_ship_the_page_has_no_list_and_takes_none(
         assert status == 400, refused
     assert held(tmp_path) == before
     assert site.rows() == rows
+
+
+async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_them(
+    tmp_path: Path,
+) -> None:
+    qbit = {"name": "qbit", "kind": "qbittorrent", "url": "http://192.0.2.10:8080"}
+    qbit["credential"] = {"api_key": {"env": "ARR_KEY"}}
+    kinds = {**KINDS_USED, "qbittorrent": KINDS["qbittorrent"]}
+    site = Site(tmp_path, kinds=kinds, instances=[qbit])
+    answer = await view(site)
+    assert answer["tags"] == {
+        "apps": ["qBittorrent"],
+        "actions": ["qbittorrent_change_tags"],
+        "readable": True,
+        "allowed": [],
+        "protected": [],
+    }
+    assert "containers" not in answer
+    status, answer = await save(site, {"tags": {"allowed": ["reviewed"]}})
+    assert status == 200, answer
+    assert site.service.runtime.writes.tags == Tags(frozenset({"reviewed"}))
 
 
 async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
@@ -440,6 +461,9 @@ def test_a_list_with_a_name_that_does_not_read_as_it_looks_fails_closed(odd: str
         (problem,) = [p for p in found.problems if p.startswith(f"{path}:")]
         assert why in problem
         assert problem.isascii()
+        # Where in the name it stands: an emoji's mark cannot be seen.
+        if odd == odd.strip():
+            assert f"U+{ord(odd[-1]):04X}, at position {len(odd)}" in problem
 
 
 async def test_the_page_is_told_how_two_names_are_compared(tmp_path: Path, both: None) -> None:

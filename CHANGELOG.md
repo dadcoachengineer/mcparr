@@ -7,6 +7,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- Two changes for qBittorrent, each off until you switch it on: `qbittorrent_set_category` and
+  `qbittorrent_change_tags`. A category is refused where it could move files or change share
+  limits. Tags work only for those allowed in **Settings, Changes** (`writes.tags.allowed`). See
+  [Changes](docs/changes.md).
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).
@@ -15,9 +19,8 @@ heading to the next, as the notes of that version's GitHub Release.
   is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and
   `stack_find` say 0 episodes instead of leaving the count out.
 
-- **Settings, Changes** can set which tags MCParr may change, which are protected, and which
-  containers it may restart. Before, only `config.yaml` could. The page shows a list only when a
-  change for one of your apps uses it.
+- **Settings, Changes** sets which tags MCParr may change and which are protected, when you have
+  qBittorrent set up. `config.yaml` works too.
 - The Journal names what a change to one of these lists, or to `person_clients`, added and
   removed. A list in `config.yaml` with a name that has a space at its start or end, or a character
   that does not show, is no longer read.
