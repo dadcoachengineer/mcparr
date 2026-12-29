@@ -30,7 +30,7 @@ FILES: Final = {
 }
 # Stands for the port of the app the instance of the folder points at.
 PORT: Final = "{APP_PORT}"
-# Every column of 0.5.0 and 0.6.3 that holds a time of day.
+# Every column of the older releases that holds a time of day.
 TIMES: Final = {
     "activity": ("time",),
     "app_log": ("time",),

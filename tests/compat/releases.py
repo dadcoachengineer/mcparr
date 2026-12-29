@@ -1,8 +1,8 @@
 """The releases the compat tests run: this checkout's, and older ones taken from their git tags.
 
 An older release is its ``src`` as tagged (``git archive``), run in a child process with the
-Python and the packages of this environment: 0.5.0 and 0.6.3 ask for the same runtime packages as
-this build. Its version is what a small ``dist-info`` beside its source says.
+Python and the packages of this environment: each release in ``OLDER`` asks for the same runtime
+packages as this build. Its version is what a small ``dist-info`` beside its source says.
 
 A tag that is missing fails a test where ``CI`` is set, and skips it on a developer's machine.
 """
@@ -29,7 +29,9 @@ import pytest
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 LAUNCHER: Final = Path(__file__).with_name("launcher.py")
-OLDER: Final = ("0.5.0", "0.6.3")
+OLDER: Final = ("0.5.0", "0.6.3", "0.7.1")
+# Those from before changes: they know no ``writes`` section and no token level.
+PRE_WRITES: Final = ("0.5.0", "0.6.3")
 # How long a child may take to open its port, to answer or to stop, on a very busy machine.
 PATIENCE: Final = 60.0
 API_KEY: Final = "fake-api-key-0000"
