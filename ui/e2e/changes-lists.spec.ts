@@ -531,6 +531,37 @@ test("a typed name is sent as typed, but for plain spaces and tabs around it", a
   }
 });
 
+for (const [field, held] of [
+  ["Tags MCParr may change", "allowed"],
+  ["Protected tags", "protected"],
+] as const) {
+  test(`a comma under ${field} is said to make one tag, typed and saved`, async ({ page }) => {
+    const note = '"reviewed, keep" counts as one tag: put one tag per line.';
+    let now = LISTS;
+    const saves = await fake(
+      page,
+      () => now,
+      async (route) => {
+        const saved = { ...LISTS.tags, [held]: ["reviewed, keep"] };
+        now = { ...LISTS, revision: "r2", tags: saved };
+        await route.fulfill({ json: now });
+      },
+    );
+    const own = box(page, field);
+    await expect(page.getByText(/counts as one tag/)).toHaveCount(0);
+    await own.fill("reviewed, keep");
+    await expect(page.getByText(/counts as one tag/)).toHaveText([note]);
+    await expect(own).toHaveAccessibleDescription(new RegExp(note));
+    // Not refused: it is saved as typed, and said still.
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves).toEqual([{ tags: { [held]: ["reviewed, keep"] } }]);
+    await expect(own).toHaveAccessibleDescription(new RegExp(note));
+    await own.fill("reviewed\nkeep");
+    await expect(page.getByText(/counts as one tag/)).toHaveCount(0);
+  });
+}
+
 test("a tag is said to be protected exactly where the server would compare it so", async ({
   page,
 }) => {

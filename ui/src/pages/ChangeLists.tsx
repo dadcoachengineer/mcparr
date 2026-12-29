@@ -220,6 +220,12 @@ const lead = (on: boolean): string => (on ? "Once saved" : "Once its changes are
 // Whether one of ``actions`` is on for one of the instances, as the page now has the switches.
 export type SwitchedOn = (actions: string[], instance?: string) => boolean;
 
+// A line with a comma is one tag to MCParr, which a person may have meant as two.
+const oneTag = (names: string[]): string[] =>
+  names
+    .filter((name) => name.includes(","))
+    .map((name) => `"${name}" counts as one tag: put one tag per line.`);
+
 function tagsTold(
   saved: Record<TagList, string[]>,
   now: Record<TagList, string[]>,
@@ -236,10 +242,11 @@ function tagsTold(
   return {
     allowed: {
       warning: naming(`${lead(on)}, MCParr can also change`, added),
-      notes: notes(naming("Never changed (listed below)", both)),
+      notes: [...oneTag(now.allowed), ...notes(naming("Never changed (listed below)", both))],
     },
     protected: {
       warning: naming(`${lead(on)}, MCParr can also change`, without(freed, added)),
+      notes: oneTag(now.protected),
     },
   };
 }
