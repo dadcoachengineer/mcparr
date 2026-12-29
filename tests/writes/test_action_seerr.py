@@ -487,14 +487,24 @@ async def test_it_looks_once_more_sends_once_and_reads_back() -> None:
     assert app.log == [GET, GET, POST, GET]
 
 
+async def test_a_tv_request_is_declined_with_its_one_request() -> None:
+    app = FakeSeerr(SHOW)
+    plan = await planned(app, media_type="tv")
+    found = await action.apply(Context(app, plan), plan)
+    assert found.outcome is Outcome.APPLIED
+    assert app.writes == [("POST", f"/api/v1/request/{REQUEST_ID}/decline")]
+    assert (app.bodies, set(app.queries)) == ([b""], {""})
+
+
 @pytest.mark.parametrize("status", [2, 3, 5])
 async def test_a_status_that_changed_right_before_the_send_sends_nothing(status: int) -> None:
     app = FakeSeerr()
     app.strict = False  # an older app, which would decline it
     plan = await planned(app)
     app.request["status"] = status
-    with pytest.raises(PlanRefused):
+    with pytest.raises(PlanRefused) as error:
         await action.apply(Context(app, plan), plan)
+    assert error.value.code == "not_pending"
     assert app.writes == []
 
 
