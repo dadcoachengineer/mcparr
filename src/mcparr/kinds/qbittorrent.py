@@ -25,7 +25,7 @@ The reads, each a report of the session's state:
 - ``GET /api/v2/torrents/count``: how many torrents there are, when no filter is asked for;
 - ``GET /api/v2/torrents/categories``: the categories;
 - ``GET /api/v2/log/main``: qBittorrent's own log, as it holds it in memory (``qbittorrent_log``,
-  #481; see :func:`log`);
+  #481; see :func:`log`), which reads ``torrents/info`` too, to mask its messages (#661);
 - ``GET /api/v2/torrents/tags``: the tag names, for the preview of a change of tags.
 
 Never on the list, which is for reading: anything that changes a torrent. The two changes MCParr
@@ -89,6 +89,7 @@ from mcparr.kinds.common import (
     number,
     read,
     read_rows,
+    redacted,
     text,
     unexpected,
     unfenced,
@@ -112,6 +113,7 @@ from mcparr.tools.registry import (
     Refused,
     TooLarge,
     ToolContext,
+    ToolError,
     ToolInput,
     ToolItem,
     ToolOutput,
@@ -992,12 +994,19 @@ class Log(ToolOutput):
         "newest first after `offset` (at most 10,000, to the last match of the page). Null "
         "without it"
     )
-    search_stopped: Literal["page", "bound"] | None = Field(
+    search_stopped: Literal["page", "bound", "time"] | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="With contains: why the search stopped before the oldest message, if it did: "
-        "`page` (the page was full) or `bound` (a call searches at most 10,000 messages). The "
-        "older messages are then not searched yet: `next_offset` leads on. Absent otherwise",
+        description="Why the call stopped before the oldest message, if a search did: `page` (the "
+        "page was full), `bound` (a call searches at most 10,000 messages) or `time` (masking the "
+        "messages took too long, with contains or without). The older messages are then not "
+        "searched or read yet: `next_offset` leads on. Absent otherwise",
+    )
+    note: str | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Why every message's text is hidden, when it is: the torrent list, whose "
+        "tracker values the messages are masked with, could not be read or used",
     )
     places: list[int] | None = Field(
         default=None,
@@ -1067,7 +1076,15 @@ class Log(ToolOutput):
 
     def own_notes(self) -> list[str]:
         notes = [self.memory_note, LEFT_OUT]
-        if self.search_stopped == "page":
+        if self.note is not None:
+            notes.append(self.note)
+        if self.search_stopped == "time":
+            done = self.searched if self.searched is not None else len(self.lines)
+            notes.append(
+                f"Stopped after the newest {done:,} messages: masking them took too long. The "
+                "older ones are not read yet: `next_offset` leads on."
+            )
+        elif self.search_stopped == "page":
             notes.append(
                 f"Searched {self.searched:,} messages, the newest after the offset, and stopped "
                 "there because the page was full: the older ones are not searched yet."
@@ -1086,6 +1103,17 @@ MEMORY_NOTE: Final = (
     f"{MEMORY_MESSAGES:,} messages, and not its log file: it starts anew when qBittorrent "
     "restarts, so a message from before a restart is gone."
 )
+
+LINES_HIDDEN: Final = (
+    "Every message's text is hidden: the torrent list is more than MCParr reads or can mask in "
+    "one call, or took too long, and a message masked with only some of its tracker values could "
+    "show the rest."
+)
+LINES_UNREAD: Final = (
+    "Every message's text is hidden: MCParr could not read the torrent list, whose tracker values "
+    "it masks the messages with."
+)
+
 
 # An address as it stands in a message: a marker the masker put in its place, an IPv4 address, or an
 # IPv6 one (also the IPv4-mapped form Qt writes, ``::ffff:198.51.100.7``) with an optional zone.
@@ -1174,69 +1202,109 @@ def _searchable(shown: str | None) -> str:
     return plain.casefold()
 
 
-def _message(item: Mapping[str, Any]) -> LogMessage:
+def _message(item: Mapping[str, Any], declared: masker.Declared | None) -> LogMessage:
+    """One message; with no ``declared`` (the torrents' values are not known), its text is the
+    redaction marker."""
     raw = str(item.get("message", ""))
-    return LogMessage(
-        id=int(item["id"]),
-        time=tq.unix_time(item.get("timestamp")),
-        level=_TYPES.get(item["type"]),  # type: ignore[arg-type]
-        text=text(
+    if declared is None:
+        shown = redacted(KIND, "log.line", raw)
+    else:
+        shown = text(
             KIND,
             "log.line",
             raw[:MAX_MESSAGE_CHARS],
             max_length=MESSAGE_LENGTH,
+            declared=declared,
             then=_after_masking,
-        ),
+            # A value cut in two by MCParr's own cut is masked too.
+            edge="end" if len(raw) > MAX_MESSAGE_CHARS else None,
+        )
+    return LogMessage(
+        id=int(item["id"]),
+        time=tq.unix_time(item.get("timestamp")),
+        level=_TYPES.get(item["type"]),  # type: ignore[arg-type]
+        text=shown,
     )
 
 
 def _window(
-    kept: Sequence[Mapping[str, Any]], offset: int, limit: int, contains: str | None
+    kept: Sequence[Mapping[str, Any]],
+    offset: int,
+    limit: int,
+    contains: str | None,
+    torrents: list[dict[str, Any]] | None,
 ) -> tuple[
-    list[LogMessage], list[int] | None, int, bool, int | None, Literal["page", "bound"] | None
+    list[LogMessage],
+    list[int] | None,
+    int,
+    bool,
+    int | None,
+    Literal["page", "bound", "time"] | None,
+    bool,
 ]:
     """The page, oldest first and masked: the ``limit`` newest of ``kept`` after the ``offset``
     newest. Also, with ``contains``, the place of each message from the newest read; how many
     messages were read (all of them for a plain page, and for a search, up to its last match, at
     most :data:`SEARCH_MAX`); whether an older one is left; how many a search searched (None
-    without one); and why it stopped before the oldest (``page`` or ``bound``). With ``contains``
-    the messages are masked newest first and their shown text searched, and the search stops at
-    the ``limit``-th match, so the next page, which begins after it, masks no message twice. Runs
-    in a worker thread."""
+    without one); why it stopped before the oldest (``page``, ``bound`` or ``time``); and whether
+    the tracker values of ``torrents`` could be used.
+
+    Each message is masked with those values, as the torrent list masks a name (#661,
+    :func:`mcparr.kinds.torrents.list_values`). With ``torrents`` None (not read), or values past
+    the list's limits, every text is the redaction marker. Reading the values and masking share
+    the list's :data:`~mcparr.kinds.torrents.DEADLINE`: once it is past, no further message is
+    masked, and ``next_offset`` leads on from the last one that was (at least one is).
+
+    With ``contains`` the messages are masked newest first and their shown text searched, and the
+    search stops at the ``limit``-th match, so the next page, which begins after it, masks no
+    message twice. Runs in a worker thread."""
     end = len(kept) - offset
-    if contains is None:
-        window = kept[max(end - limit, 0) : max(end, 0)]
-        return [_message(item) for item in window], None, len(window), end - limit > 0, None, None
-    needle = contains.casefold()
+    deadline = tq.deadline_from_now()
+    declared = None
+    if torrents is not None and end > 0:
+        declared = tq.list_values(torrents, _tracker_urls, (), deadline)
+    needle = None if contains is None else contains.casefold()
+    count = limit if needle is None else SEARCH_MAX
     found: list[LogMessage] = []
     places: list[int] = []
     scanned = 0
-    stopped: Literal["page", "bound"] | None = None
+    late = False
     last = time.perf_counter()
-    for rank, index in enumerate(range(end - 1, max(end - 1 - SEARCH_MAX, -1), -1)):
-        check_cancelled()  # a cancelled search frees its thread at the next message
+    for rank, index in enumerate(range(end - 1, max(end - 1 - count, -1), -1)):
+        check_cancelled()  # a cancelled call frees its thread at the next message
+        if declared is not None and rank and tq.late(deadline):
+            late = True
+            break
         if time.perf_counter() - last >= SEARCH_WORK:
             time.sleep(SEARCH_REST)  # others get the interpreter: see SEARCH_WORK
             last = time.perf_counter()
         scanned = rank + 1
-        message = _message(kept[index])
-        if needle in _searchable(message.text):
+        message = _message(kept[index], declared)
+        if needle is None or needle in _searchable(message.text):
             found.append(message)
             places.append(rank)
             if len(found) == limit:
                 break
     older = end - scanned > 0
-    if older:
+    stopped: Literal["page", "bound", "time"] | None = None
+    if late:
+        stopped = "time"
+    elif older and needle is not None:
         stopped = "page" if len(found) == limit else "bound"
     found.reverse()
     places.reverse()
-    return found, places, scanned, older, scanned, stopped
+    hidden = declared is None
+    if needle is None:
+        return found, None, scanned, older, None, stopped, hidden
+    return found, places, scanned, older, scanned, stopped, hidden
 
 
 async def log(context: ToolContext, arguments: LogInput) -> Log:
     """The newest ``limit`` messages of qBittorrent's log at ``level`` and above, since the time
-    asked for, after the newest ``offset``. One request: qBittorrent answers every message it holds
-    at those severities (at most 20,000), so the count is exact, and the page is cut here."""
+    asked for, after the newest ``offset``. One request for the log: qBittorrent answers every
+    message it holds at those severities (at most 20,000), so the count is exact, and the page is
+    cut here. Where there is a message to show, one more reads every torrent for its tracker
+    values (:func:`_window`)."""
     instance = choose_instance(context, KIND, arguments.instance)
     since = None if arguments.since is None else since_seconds(arguments.since, datetime.now(UTC))
     rows: list[dict[str, Any]] = []
@@ -1262,7 +1330,14 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         elif not (isinstance(item, dict) and item.get("type") == NORMAL_TYPE):
             odd += 1  # a normal message is left out, not odd: it was asked not to come
 
-    client = context.client(instance)
+    wanted = {
+        t
+        for t, name in _TYPES.items()
+        if _ORDER.index(LogLevel(name)) >= _ORDER.index(arguments.level)
+    }
+    torrents: list[dict[str, Any]] | None = None
+    unread = LINES_HIDDEN
+    client = context.client(instance)  # one client, so one login, for both reads
     try:
         await client.send_each("log", take, query=_levels(arguments.level))
     except ResponseTooLarge:
@@ -1295,23 +1370,28 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
                 code=error.code,
             ) from None
         raise
+    else:
+        if odd and not rows:  # no message among them: not an empty log
+            raise unexpected(KIND, instance)
+        left_out.note(odd)
+        rows = sorted((r for r in rows if r["type"] in wanted), key=lambda r: r["id"])
+        if since is not None:
+            # ``timestamp`` is whole seconds since the epoch in every release read, whatever its
+            # comment in the controller says.
+            rows = [r for r in rows if isinstance(r["timestamp"], int) and r["timestamp"] >= since]
+        # The torrents are read, after the log, for their tracker values alone: a message can
+        # quote a torrent's name (#661). Where they can't be, no text is shown.
+        if len(rows) > arguments.offset:
+            try:
+                torrents, _, _ = await _read_all(client, None)
+            except ResponseTooLarge:
+                pass
+            except (ServiceError, ToolError):
+                unread = LINES_UNREAD
     finally:
         await client.aclose()
-    if odd and not rows:  # no message among them: not an empty log
-        raise unexpected(KIND, instance)
-    left_out.note(odd)
-    wanted = {
-        t
-        for t, name in _TYPES.items()
-        if _ORDER.index(LogLevel(name)) >= _ORDER.index(arguments.level)
-    }
-    rows = sorted((r for r in rows if r["type"] in wanted), key=lambda r: r["id"])
-    if since is not None:
-        # ``timestamp`` is whole seconds since the epoch in every release read, whatever its
-        # comment in the controller says.
-        rows = [r for r in rows if isinstance(r["timestamp"], int) and r["timestamp"] >= since]
-    messages, places, read, older, searched, stopped = await masking(
-        POOL, _window, rows, arguments.offset, arguments.limit, arguments.contains
+    messages, places, read, older, searched, stopped, hidden = await masking(
+        POOL, _window, rows, arguments.offset, arguments.limit, arguments.contains, torrents
     )
     return Log(
         instance=instance,
@@ -1326,6 +1406,7 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         searched=searched,
         search_stopped=stopped,
+        note=unread if hidden and read else None,  # also where a search finds nothing
         places=places,
         memory_note=MEMORY_NOTE,
     )
@@ -1401,13 +1482,15 @@ TOOLS: Final = (
             "resumed, an external program run) are left out, so this log is not complete; as a "
             "second guard, a command line is hidden where it stands between backticks. "
             "Tracker addresses with a passkey, addresses and a login are hidden as in any text "
-            "from an app. Never the list of peers qBittorrent blocked."
+            "from an app. The torrents are read too, to hide their trackers' passkeys and user "
+            "names where a message quotes one; where that can't be done every message's text is "
+            "hidden, and `note` says so. Never the list of peers qBittorrent blocked."
         ),
         service=KIND,
         input_model=LogInput,
         output_model=Log,
         run=log,
-        requests=("log",),
+        requests=("log", "torrents"),
     ),
     ToolSpec(
         name="qbittorrent_categories",

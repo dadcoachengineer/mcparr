@@ -1052,6 +1052,7 @@ async def test_the_labels() -> None:
         "web.connected",
         "core.get_enabled_plugins",
         "label.get_labels",
+        "core.get_torrents_status",
     ]
 
 

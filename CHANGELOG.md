@@ -48,6 +48,8 @@ heading to the next, as the notes of that version's GitHub Release.
   now hide a tracker's passkey or user name also where it belongs to another torrent that is read,
   as the torrent list does (#661). On a very large library, names can be hidden, or Transmission's
   category list can give an error.
+- Deluge's label list and `qbittorrent_log` now hide those values too (#661). Both read every
+  torrent for that, and hide every name or message text where they can't.
 - Where a list hides every torrent name because it is more than MCParr can mask, it now advises a
   smaller limit or a category only where that can help. Transmission and Deluge read every torrent
   whatever they are asked.

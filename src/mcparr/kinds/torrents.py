@@ -280,6 +280,10 @@ NAMES_HIDDEN: Final = (
     "the torrent list, which is more than it reads or can mask in one call, or took too long, and "
     "a name masked with only some of them could show the rest."
 )
+NAMES_UNREAD: Final = (
+    "Every category name is hidden: MCParr could not read the torrent list, whose tracker values "
+    "it masks the names with."
+)
 NAME_TOO_LONG: Final = (
     "Every category name is hidden: one of them is over {chars} characters, too long for MCParr "
     "to mask with the tracker values of the torrent list."
@@ -292,6 +296,15 @@ class _Late(Exception):
 
 def _now() -> float:
     return time.monotonic()
+
+
+def deadline_from_now() -> float:
+    """When a call that starts to declare and mask now is out of time (:data:`DEADLINE`)."""
+    return _now() + DEADLINE
+
+
+def late(deadline: float) -> bool:
+    return _now() > deadline
 
 
 def _check(deadline: float) -> None:
