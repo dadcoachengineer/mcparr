@@ -22,6 +22,7 @@ from mcparr.outbound.rules import RequestList, RequestNotAllowed
 from mcparr.safety.redact import HeldSecrets
 from mcparr.service import build_action_registry
 from mcparr.writes import shipped
+from mcparr.writes.actions import arr
 from mcparr.writes.actions import sonarr as action
 from mcparr.writes.actions.sonarr import SET_MONITORED, SetMonitoredInput
 from mcparr.writes.classes import ActionClass, Confirmer
@@ -248,9 +249,23 @@ def test_the_real_registry_takes_the_action(monkeypatch: pytest.MonkeyPatch) -> 
     assert type(SET_MONITORED) is ActionSpec
 
 
-def test_the_shipped_list_is_this_action_alone() -> None:
+def test_the_shipped_list_is_these_actions() -> None:
     """Everything MCParr can change in an app (R2). Adding an action changes this test."""
-    assert [spec.name for spec in shipped.ACTIONS] == ["sonarr_set_monitored"]
+    assert [spec.name for spec in shipped.ACTIONS] == [
+        "sonarr_set_monitored",
+        "sonarr_set_episodes_monitored",
+        "sonarr_set_quality_profile",
+        "sonarr_change_tags",
+        "sonarr_create_tag",
+        "radarr_set_monitored",
+        "radarr_set_quality_profile",
+        "radarr_change_tags",
+        "radarr_create_tag",
+        "lidarr_set_albums_monitored",
+        "lidarr_set_quality_profile",
+        "lidarr_change_tags",
+        "lidarr_create_tag",
+    ]
     assert shipped.ACTIONS[0] is SET_MONITORED
 
 
@@ -481,7 +496,7 @@ async def test_an_answer_too_deep_to_write_out_again_is_refused(
     status = json.dumps(STATUS).encode()
     app.faults[("GET", STATUS_PATH, 1)] = answer(200, status)
     app.faults[("GET", SERIES_PATH, 1)] = answer(200, series)
-    monkeypatch.setattr(action, "json", SimpleNamespace(dumps=too_deep))
+    monkeypatch.setattr(arr, "json", SimpleNamespace(dumps=too_deep))
     assert (await refused(app)).code == "unexpected_answer"
 
 

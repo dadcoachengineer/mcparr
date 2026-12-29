@@ -185,6 +185,10 @@ async def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/calendar"),
         ("GET", "/api/v1/diskspace"),
         ("GET", "/api/v1/rootfolder"),
+        # For the actions on tags and quality profiles.
+        ("GET", "/api/v1/tag"),
+        ("GET", "/api/v1/qualityprofile"),
+        ("GET", "/api/v1/metadataprofile"),
         ("GET", "/api/v1/artist"),
         ("GET", "/api/v1/artist/{id:int}"),
         ("GET", "/api/v1/album"),

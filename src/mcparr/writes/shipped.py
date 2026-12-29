@@ -10,7 +10,39 @@ from __future__ import annotations
 
 from typing import Final
 
-from mcparr.writes.actions.sonarr import SET_MONITORED
+from mcparr.writes.actions.lidarr import (
+    CHANGE_ARTIST_TAGS,
+    CREATE_LIDARR_TAG,
+    SET_ALBUMS_MONITORED,
+    SET_ARTIST_PROFILE,
+)
+from mcparr.writes.actions.radarr import (
+    CHANGE_MOVIE_TAGS,
+    CREATE_RADARR_TAG,
+    SET_MOVIE_MONITORED,
+    SET_MOVIE_PROFILE,
+)
+from mcparr.writes.actions.sonarr import (
+    CHANGE_SERIES_TAGS,
+    CREATE_SONARR_TAG,
+    SET_EPISODES_MONITORED,
+    SET_MONITORED,
+    SET_SERIES_PROFILE,
+)
 from mcparr.writes.spec import ActionSpec
 
-ACTIONS: Final[tuple[ActionSpec, ...]] = (SET_MONITORED,)
+ACTIONS: Final[tuple[ActionSpec, ...]] = (
+    SET_MONITORED,
+    SET_EPISODES_MONITORED,
+    SET_SERIES_PROFILE,
+    CHANGE_SERIES_TAGS,
+    CREATE_SONARR_TAG,
+    SET_MOVIE_MONITORED,
+    SET_MOVIE_PROFILE,
+    CHANGE_MOVIE_TAGS,
+    CREATE_RADARR_TAG,
+    SET_ALBUMS_MONITORED,
+    SET_ARTIST_PROFILE,
+    CHANGE_ARTIST_TAGS,
+    CREATE_LIDARR_TAG,
+)

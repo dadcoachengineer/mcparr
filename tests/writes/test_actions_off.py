@@ -51,10 +51,39 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
-    "from mcparr.writes.actions.sonarr import SET_MONITORED",
+    "from mcparr.writes.actions.lidarr import "
+    "CHANGE_ARTIST_TAGS, "
+    "CREATE_LIDARR_TAG, "
+    "SET_ALBUMS_MONITORED, "
+    "SET_ARTIST_PROFILE",
+    "from mcparr.writes.actions.radarr import "
+    "CHANGE_MOVIE_TAGS, "
+    "CREATE_RADARR_TAG, "
+    "SET_MOVIE_MONITORED, "
+    "SET_MOVIE_PROFILE",
+    "from mcparr.writes.actions.sonarr import "
+    "CHANGE_SERIES_TAGS, "
+    "CREATE_SONARR_TAG, "
+    "SET_EPISODES_MONITORED, "
+    "SET_MONITORED, "
+    "SET_SERIES_PROFILE",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED"]
+SHIPPED_ACTIONS = [
+    "SET_MONITORED",
+    "SET_EPISODES_MONITORED",
+    "SET_SERIES_PROFILE",
+    "CHANGE_SERIES_TAGS",
+    "CREATE_SONARR_TAG",
+    "SET_MOVIE_MONITORED",
+    "SET_MOVIE_PROFILE",
+    "CHANGE_MOVIE_TAGS",
+    "CREATE_RADARR_TAG",
+    "SET_ALBUMS_MONITORED",
+    "SET_ARTIST_PROFILE",
+    "CHANGE_ARTIST_TAGS",
+    "CREATE_LIDARR_TAG",
+]
 
 
 def package() -> dict[str, str]:
@@ -147,23 +176,25 @@ def test_the_shipped_list_is_a_literal() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("= (SET_MONITORED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,) if os.environ.get('X') else ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, *found())"),
-        ("= (SET_MONITORED,)", "= (build(),)"),
-        ("= (SET_MONITORED,)", "= (unlisted,)"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED, unlisted)"),
-        ("= (SET_MONITORED,)", "= ()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS += found()"),
-        ("= (SET_MONITORED,)", "= (SET_MONITORED,)\nACTIONS = found()"),
+        ("= (", "= tuple(load(os.environ.get('ACTIONS'))) or ("),
+        ("\n)\n", "\n) if os.environ.get('X') else ()\n"),
+        ("\n)\n", "\n    *found(),\n)\n"),
+        ("\n)\n", "\n    build(),\n)\n"),
+        ("\n)\n", "\n    unlisted,\n)\n"),
+        ("    SET_MONITORED,\n", ""),
+        ("\n)\n", "\n)\nACTIONS += found()\n"),
+        ("\n)\n", "\n)\nACTIONS = found()\n"),
         ("from typing import Final", "from typing import Final\nimport os"),
     ],
 )
 def test_the_shipped_check_sees(old: str, new: str) -> None:
     text = package()["writes/shipped.py"]
-    assert text.count(old) == 1
+    # The assignment and what closes it, not an import's lines.
+    at = 0 if old.startswith("from") else text.index("ACTIONS: Final")
+    head, rest = text[:at], text[at:]
+    assert old in rest
     with pytest.raises(AssertionError):
-        check_shipped(text.replace(old, new))
+        check_shipped(head + rest.replace(old, new, 1))
 
 
 def test_writes_are_off_unless_asked_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

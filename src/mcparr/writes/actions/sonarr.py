@@ -1,8 +1,9 @@
-"""``sonarr_set_monitored``: monitor or unmonitor one series in Sonarr.
+"""The actions on Sonarr: monitor one series or some of its episodes, set a series' quality
+profile, add or remove its tags, and create a tag.
 
-The change is ``PUT /api/v3/series/editor`` with ``{"seriesIds": [id], "monitored": bool}`` and
-nothing else. Confirmed in Sonarr's source (https://github.com/Sonarr/Sonarr, tag
-``v4.0.20.3014``, under ``src/``):
+``sonarr_set_monitored`` is ``PUT /api/v3/series/editor`` with
+``{"seriesIds": [id], "monitored": bool}`` and nothing else. Confirmed in Sonarr's source
+(https://github.com/Sonarr/Sonarr, tag ``v4.0.20.3014``, under ``src/``):
 
 - ``Sonarr.Api.V3/Series/SeriesEditorController.cs``, ``SaveAll``: it loads the stored series of
   ``seriesIds`` and sets on each only the fields the body holds. A move of files is queued only
@@ -44,16 +45,17 @@ between the second plan and the send is found by the read back (``tvdbId``), not
 
 from __future__ import annotations
 
-import json
-import re
-from typing import Annotated, Any, Final
+from collections.abc import Mapping
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import Field
 
 from mcparr.kinds.common import InstanceName
 from mcparr.outbound.client import ServiceError
-from mcparr.outbound.rules import BodyKind, _json_value
+from mcparr.outbound.rules import BodyKind
 from mcparr.tools.registry import ToolInput
+from mcparr.writes.actions import arr, arr_editor
+from mcparr.writes.actions.arr import ArrApp, Seen
 from mcparr.writes.classes import ActionClass, Confirmer
 from mcparr.writes.spec import (
     ActionSpec,
@@ -70,6 +72,18 @@ from mcparr.writes.spec import (
 from mcparr.writes.wrules import Flag, IdList, WriteRule
 
 KIND: Final = "sonarr"
+APP: Final = ArrApp(
+    kind=KIND,
+    app="Sonarr",
+    noun="series",
+    api="v3",
+    ids_key="seriesIds",
+    id_name="series_id",
+    public_key="tvdbId",
+    public_name="tvdb_id",
+    public_word="TheTVDB id",
+    title_key="title",
+)
 
 SET_SERIES: Final = WriteRule(
     name="sonarr_edit_series_monitored",
@@ -107,88 +121,21 @@ class SetMonitoredInput(ToolInput):
     ] = None
 
 
-def _instance(context: PlanContext, wanted: str | None) -> str:
-    names = context.instances(KIND)
-    if wanted is None and len(names) == 1:
-        return names[0]
-    if wanted is not None and wanted in names:
-        return wanted
-    raise PlanRefused(
-        "no_instance",
-        "There is no enabled Sonarr instance of that name, or there is more than one and none "
-        "was named.",
-    )
-
-
-def _unexpected() -> PlanRefused:
-    return PlanRefused("unexpected_answer", "Sonarr's answer was not what MCParr expects.")
-
-
-def _object(content: bytes) -> dict[str, Any]:
-    """The JSON object an answer holds: no key twice (letter case apart, as Sonarr reads them)
-    and no number that is not finite."""
-    found = _json_value(content)
-    value = found[0] if found is not None else None
-    if not isinstance(value, dict) or len(value) != len({key.casefold() for key in value}):
-        raise _unexpected()
-    try:
-        json.dumps(value, allow_nan=False)
-    except (ValueError, RecursionError):
-        raise _unexpected() from None
-    return value
-
-
 async def _read_series(context: PlanContext, instance: str, series_id: int) -> dict[str, Any]:
-    client = context.client(instance)
-    try:
-        response = await client.send("series", path={"id": series_id})
-    finally:
-        await client.aclose()
-    return _object(response.content)
-
-
-async def _read_status(context: PlanContext, instance: str) -> tuple[str, str]:
-    """When the app started and what it calls itself. A restored or restarted Sonarr gives other
-    values, which ends an earlier preview."""
-    client = context.client(instance)
-    try:
-        response = await client.send("status")
-    finally:
-        await client.aclose()
-    status = _object(response.content)
-    if status.get("appName") != "Sonarr":
-        raise PlanRefused("not_sonarr", "The app at this instance's address is not Sonarr.")
-    started, name = status.get("startTime"), status.get("instanceName")
-    if not isinstance(started, str) or not started or not isinstance(name, str):
-        raise _unexpected()
-    return started, name
+    return await arr.read_object(context, APP, instance, "series", path={"id": series_id})
 
 
 def _checked(series: dict[str, Any]) -> tuple[int, int, bool]:
     """The id, the TheTVDB id and ``monitored`` of a series."""
     series_id, tvdb_id, monitored = series.get("id"), series.get("tvdbId"), series.get("monitored")
     if type(series_id) is not int or type(tvdb_id) is not int or type(monitored) is not bool:
-        raise _unexpected()
+        raise arr.unexpected(APP)
     return series_id, tvdb_id, monitored
 
 
-def _title(title: str, year: int) -> str:
-    """The title with the year, which Sonarr leaves out of most titles."""
-    if year <= 0 or re.search(rf"\({year}\)\s*$", title):
-        return title
-    return f"{title} ({year})"
-
-
-def _folder(path: object) -> str:
-    """The last part of the series' folder, never the folders above it."""
-    if not isinstance(path, str):
-        return ""
-    return re.split(r"[/\\]", path.rstrip("/\\"))[-1]
-
-
 async def plan(context: PlanContext, arguments: SetMonitoredInput) -> Plan:
-    instance = _instance(context, arguments.instance)
-    started, app_name = await _read_status(context, instance)
+    instance = arr.instance_of(context, APP, arguments.instance)
+    started, app_name = await arr.read_status(context, APP, instance)
     try:
         series = await _read_series(context, instance, arguments.series_id)
     except ServiceError as error:
@@ -198,9 +145,9 @@ async def plan(context: PlanContext, arguments: SetMonitoredInput) -> Plan:
     series_id, tvdb_id, monitored = _checked(series)
     title, year = series.get("title"), series.get("year")
     if not isinstance(title, str) or not title or type(year) is not int:
-        raise _unexpected()
+        raise arr.unexpected(APP)
     if series_id != arguments.series_id:
-        raise _unexpected()
+        raise arr.unexpected(APP)
     if tvdb_id != arguments.tvdb_id:
         raise PlanRefused(
             "target_mismatch",
@@ -212,8 +159,8 @@ async def plan(context: PlanContext, arguments: SetMonitoredInput) -> Plan:
     return Plan(
         target=Target(
             identity=f"series:{series_id}:tvdb:{tvdb_id}",
-            title=_title(title, year),
-            path_tail=_folder(series.get("path")),
+            title=arr.display_title(title, year),
+            path_tail=arr.folder(series.get("path")),
         ),
         changes=() if no_change else (Change("monitored", monitored, wanted),),
         facts={
@@ -326,4 +273,215 @@ SET_MONITORED: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=True,
+)
+
+
+# --- episodes -------------------------------------------------------------------------------------
+
+SET_EPISODES: Final = WriteRule(
+    name="sonarr_edit_episodes_monitored",
+    method="PUT",
+    path="/api/v3/episode/monitor",
+    body=BodyKind.JSON,
+    ids=IdList("episodeIds", cap=25),
+    # Always sent: Sonarr reads a missing one as false.
+    free_body={"monitored": Flag()},
+)
+
+
+class SetEpisodesInput(ToolInput):
+    instance: arr_editor.Instance = None
+    series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
+    tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
+    episode_ids: Annotated[list[arr_editor.Id], Field(min_length=1, max_length=25)] = Field(
+        description="Sonarr's ids of the episodes, as sonarr_item gives them for a season"
+    )
+    monitored: bool = Field(description="true to monitor them, false to unmonitor them")
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+def _episode(record: Mapping[str, Any]) -> tuple[int, int, str, bool]:
+    """The season, number, shown title and ``monitored`` of an episode."""
+    season = arr.whole(APP, record.get("seasonNumber"))
+    number = arr.whole(APP, record.get("episodeNumber"))
+    title, monitored = record.get("title"), record.get("monitored")
+    if not isinstance(title, str) or type(monitored) is not bool:
+        raise arr.unexpected(APP)
+    return season, number, f"S{season:02d}E{number:02d} {title}".rstrip(), monitored
+
+
+async def _episodes(
+    context: PlanContext, instance: str, series_id: int, wanted: tuple[int, ...]
+) -> dict[int, dict[str, Any]]:
+    return await arr.read_children(
+        context, APP, instance, "episodes", "seriesId", series_id, frozenset(wanted)
+    )
+
+
+async def plan_episodes(context: PlanContext, arguments: SetEpisodesInput) -> Plan:
+    instance = arr.instance_of(context, APP, arguments.instance)
+    started, app_name = await arr.read_status(context, APP, instance)
+    item = await arr.plan_item(context, APP, instance, arguments.series_id, arguments.tvdb_id)
+    asked = tuple(arguments.episode_ids)
+    records = await _episodes(context, instance, item.id, asked)
+    if set(records) != set(asked):
+        raise PlanRefused(
+            "not_in_series",
+            "At least one of episode_ids is not an episode of this series. Look the episodes up "
+            "with sonarr_item.",
+        )
+    found = sorted((*_episode(record), identity) for identity, record in records.items())
+    wanted = arguments.monitored
+    differ = [episode for episode in found if episode[3] is not wanted]
+    return Plan(
+        target=item.target(APP),
+        changes=(Change("monitored", not wanted, wanted),) if differ else (),
+        items=tuple(episode[2] for episode in differ),
+        facts={
+            "item_id": item.id,
+            "public_id": item.public,
+            "title": item.title,
+            "series_monitored": item.monitored,
+            "episodes": tuple((episode[4], episode[3]) for episode in found),
+            "send": tuple(episode[4] for episode in differ),
+            "app_started": started,
+            "app_name": app_name,
+        },
+        no_change=not differ,
+    )
+
+
+def _planned_episodes(plan: Plan) -> tuple[int, int, tuple[int, ...], bool]:
+    """The series id, the TheTVDB id, the episode ids and the new value a plan holds."""
+    series_id, tvdb_id, change = arr.planned_item(plan, "monitored")
+    send = plan.facts.get("send")
+    if (
+        type(tvdb_id) is not int
+        or type(change.new) is not bool
+        or not isinstance(send, tuple)
+        or not send
+    ):
+        raise ValueError("this plan names no episodes to send")
+    return series_id, tvdb_id, send, change.new
+
+
+def expected_episodes(plan: Plan) -> ExpectedRequest:
+    _, _, send, monitored = _planned_episodes(plan)
+    return ExpectedRequest(
+        rule=SET_EPISODES.name, body={"episodeIds": list(send), "monitored": monitored}
+    )
+
+
+def meaning_episodes(plan: Plan) -> str:
+    if not plan.changes[0].new:
+        return (
+            "Sonarr's automatic release checks will then skip these episodes; downloads already "
+            "started continue."
+        )
+    said = "Sonarr's automatic release checks can then download these episodes."
+    if plan.facts.get("series_monitored") is False:
+        said = (
+            "The series is not monitored, so this has no effect on automatic downloads until the "
+            "series is monitored."
+        )
+    return said
+
+
+def phrase_episodes(plan: Plan) -> str:
+    start = "Start" if plan.changes[0].new else "Stop"
+    return f"{start} monitoring episodes of"
+
+
+async def apply_episodes(context: ApplyContext, plan: Plan) -> ApplyResult:
+    series_id, tvdb_id, send, monitored = _planned_episodes(plan)
+
+    async def look(instance: str) -> Seen:
+        _, other = await arr.look_at_item(context, APP, instance, series_id, tvdb_id)
+        if other:
+            return Seen(other, other)
+        records = await _episodes(context, instance, series_id, send)
+        held = sum(_episode(record)[3] is monitored for record in records.values())
+        total = len(send)
+        return arr.seen(Change("episodes_as_asked", f"{total} of {total}", f"{held} of {total}"))
+
+    return await arr.send_once(context, APP, expected_episodes(plan), look)
+
+
+SET_EPISODES_MONITORED: Final = ActionSpec(
+    name="sonarr_set_episodes_monitored",
+    title="Monitor or unmonitor episodes",
+    description=(
+        "Monitors or unmonitors up to 25 episodes of one series in Sonarr. It starts no search "
+        "and changes no series or season setting. Sonarr's checks for new releases can download "
+        "a monitored episode of a monitored series, and skip an unmonitored one. Unmonitoring "
+        "removes no queued download, and if one fails Sonarr may search for a replacement."
+    ),
+    service=KIND,
+    cls=ActionClass.LOCAL,
+    effects=frozenset(),
+    input_model=SetEpisodesInput,
+    plan=plan_episodes,
+    apply=apply_episodes,
+    expected=expected_episodes,
+    meaning=meaning_episodes,
+    phrase=phrase_episodes,
+    plan_reads=("status", "series", "episodes"),
+    write_rules=(SET_EPISODES,),
+    targets_torrent=False,
+    confirmer=Confirmer.PERSON,
+    owner_may_delegate=True,
+    idempotent=True,
+)
+
+
+# --- the quality profile and tags -----------------------------------------------------------------
+
+
+class SeriesProfileInput(ToolInput):
+    instance: arr_editor.Instance = None
+    series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
+    tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
+    quality_profile: arr_editor.ProfileName = Field(
+        max_length=100, description="The quality profile's name, as Sonarr shows it"
+    )
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+class SeriesTagsInput(ToolInput):
+    instance: arr_editor.Instance = None
+    series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
+    tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
+    change: Literal["add", "remove"] = Field(description="add or remove the tags")
+    tags: arr_editor.Labels = Field(description="Labels of tags Sonarr has")
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+SET_SERIES_PROFILE: Final = arr_editor.quality_profile_action(
+    APP,
+    SeriesProfileInput,
+    "Set a series' quality profile",
+    "Sets the quality profile of one series in Sonarr. It starts no search, but Sonarr's checks "
+    "for new releases, and imports, then use the new profile and can download upgrades or other "
+    "releases. Sonarr's auto tagging rules run on the same save and can change tags.",
+)
+
+CHANGE_SERIES_TAGS: Final = arr_editor.change_tags_action(
+    APP,
+    SeriesTagsInput,
+    "Add or remove a series' tags",
+    "Adds or removes tags of one series in Sonarr; other tags stay. Tags decide which indexers, "
+    "download clients, delay and release profiles and notifications apply, so Sonarr can then "
+    "download something, or drop a waiting release. It makes no new tag (sonarr_create_tag "
+    "does). Auto tagging rules run on the same save and can change tags too.",
+)
+
+CREATE_SONARR_TAG: Final = arr_editor.create_tag_action(
+    APP,
+    "Create a Sonarr tag",
+    "Creates one tag in Sonarr, on nothing: sonarr_change_tags puts it on a series. Sonarr "
+    "deletes a tag that stays unused, at its daily cleanup. A label that exists already changes "
+    "nothing.",
 )
