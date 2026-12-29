@@ -33,6 +33,9 @@ A local Seerr account has no media server account, so no ``person`` code. The op
 user Seerr marks as local, and the answer says that it comes from MCParr's setting. A code that no
 account of any app has cannot be told apart without asking another app, which no tool does.
 
+- ``GET /api/v1/request/{id}`` reads one stored request, with no TMDB call. No read tool sends
+  it: it is what ``seerr_decline_request`` (:mod:`mcparr.writes.actions.seerr`) reads.
+
 No search, discovery, movie, TV or media endpoint is used: those can look titles up at TMDB. A
 request's title comes from stored data only: the title Sonarr or Radarr holds for its TVDB or TMDB
 id, read from each enabled instance's library (PRD section 5).
@@ -175,6 +178,8 @@ REQUESTS: Final = RequestList(
             free_query=frozenset({"skip", "take", "filter", "mediaType", "requestedBy"}),
         ),
         RequestRule("users", "GET", "/api/v1/user", free_query=frozenset({"skip", "take"})),
+        # One stored request: what seerr_decline_request reads. It asks TMDB nothing.
+        RequestRule("request", "GET", "/api/v1/request/{id:int}"),
     ),
 )
 

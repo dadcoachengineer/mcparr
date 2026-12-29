@@ -229,7 +229,7 @@ def form_schema() -> types.ElicitRequestedSchema:
 # The question a person reads, in the order it is said. MCParr's words are all here but two, which
 # are the action's own: its phrase for what a yes does, and what the change means.
 _ASKS: Final = "{phrase} {title} in {app}{instance}?"
-_ITEMS: Final = "The items, {count} in all: {items}."
+_ITEMS: Final = "The {word}, {count} in all: {items}."
 _GOES: Final = "{field} goes from {old} to {new}."
 _LASTING: Final = "This cannot be undone."
 _UNSAID: Final = "MCParr asks {app} to make this change."
@@ -400,7 +400,7 @@ def build_prompt(
     if plan.items:
         # Each one whole: a title is never cut here.
         items = ", ".join(shown("item", item) for item in plan.items)
-        parts.append(_ITEMS.format(count=len(plan.items), items=items))
+        parts.append(_ITEMS.format(word=action.items_word, count=len(plan.items), items=items))
     for change in plan.changes:
         old, new = shown("old", change.old), shown("new", change.new)
         # By type too: 5 and "5" are a change, and would read as none.
@@ -414,10 +414,16 @@ def build_prompt(
         parts.append(_UNSAID.format(app=app))
     else:
         parts.append(plain(action.meaning(plan)))
-    effects = [words for effect, words in _EFFECT_WORDS.items() if effect in action.effects]
+    # Who is told is said once: not again where the meaning has said it.
+    effects = [
+        words
+        for effect, words in _EFFECT_WORDS.items()
+        if effect in action.effects
+        and not (effect is Effect.NOTIFY and action.meaning_names_audience)
+    ]
     if effects:
         parts.append(_ALSO.format(effects="; ".join(effects)))
-    if Effect.NOTIFY in action.effects:
+    if Effect.NOTIFY in action.effects and not action.meaning_names_audience:
         told = _AUDIENCE_WORDS[action.audience] if action.audience is not None else None
         parts.append(_TOLD.format(audience=told or "other people; MCParr cannot tell who"))
     if target.path_tail and not _repeats(target.path_tail, target.title):

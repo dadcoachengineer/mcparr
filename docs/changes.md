@@ -9,6 +9,7 @@ Restarting a download client does interrupt its downloads while it restarts.
 | Sonarr | Whether a series is monitored (`sonarr_set_monitored`). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
+| Seerr | [A decline of a pending request](#declining-a-request). |
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -88,6 +89,27 @@ next start. Nothing is sent again.
 
 If two Docker instances reach the same daemon, list a container under one of them only: otherwise
 a second restart can be sent while the first one runs.
+
+## Declining a request
+
+`seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr. In
+**Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Seerr, then
+**Decline a request**. **You always confirm it:** no setting gives it to the assistant.
+
+- **The person who asked, and Seerr's notification channels, may be told,** with no reason. Seerr
+  asks TMDB for the title to write its message, and a synced watchlist may request the title again.
+  Such a request can be approved automatically.
+- **MCParr can't undo it.**
+- **The question names no title,** since Seerr stores none with a request. Look the request up
+  first.
+- **A movie's media status is reset,** also from available; Seerr does not reset a deleted one. The
+  question says where Seerr has the media as processing, partly available, available or blocklisted
+  (on Overseerr: deleted).
+- **MCParr reads the request again before it sends,** and sends nothing if it has changed or is no
+  longer pending.
+
+Seerr refuses with HTTP 403 if its CSRF protection is on, or if the key may not manage requests.
+The journal never holds the requester's name.
 
 ## Who confirms
 
@@ -190,7 +212,8 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change. A torrent and a container wait the same way, for any change to them.
+  undo the change. A torrent and a container wait the same way, for any change to them, and so does
+  a Seerr request.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
   to all series for 60 minutes. Each other change pauses the same way, on its own.
 

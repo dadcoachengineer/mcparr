@@ -127,6 +127,7 @@ Each must be proven by a test.
   Exceptions, made on purpose, for changes the owner switches on (R2):
   - Restarting a container: the app does what it does at startup, such as contacting trackers or
     indexers or scanning its library.
+  - Declining a request: Seerr asks TMDB for the title, to write its message.
 
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
@@ -186,6 +187,8 @@ Each must be proven by a test.
   - Sonarr: turn monitoring of a series on or off.
   - qBittorrent: set the category or the tags of one torrent.
   - Docker: restart a container the owner listed.
+  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
+    synced watchlist may request the title again.
 
   Each is off by default. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and

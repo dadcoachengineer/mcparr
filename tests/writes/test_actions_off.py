@@ -53,10 +53,17 @@ SHIPPED_IMPORTS = [
     "from typing import Final",
     "from mcparr.writes.actions.docker import RESTART_CONTAINER",
     "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
+    "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
     "from mcparr.writes.actions.sonarr import SET_MONITORED",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED", "SET_CATEGORY", "CHANGE_TAGS", "RESTART_CONTAINER"]
+SHIPPED_ACTIONS = [
+    "SET_MONITORED",
+    "SET_CATEGORY",
+    "CHANGE_TAGS",
+    "RESTART_CONTAINER",
+    "DECLINE_REQUEST",
+]
 
 
 def package() -> dict[str, str]:
