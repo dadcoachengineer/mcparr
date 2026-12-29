@@ -58,8 +58,9 @@ never holds it.
 
 ## Who confirms
 
-You do, unless you choose otherwise; a decline you always confirm. Ask your assistant to monitor or unmonitor a series. MCParr
-then asks you, in the same conversation. With made-up data, the question looks like this:
+You do, unless you choose otherwise; a decline you always confirm. Ask your assistant to monitor or
+unmonitor a series. MCParr then asks you, in the same conversation. With made-up data, the question
+looks like this:
 
 ```text
 Stop monitoring <<The Made-Up Lighthouse (2019)>> in Sonarr (sonarr-main)? Monitored goes from
