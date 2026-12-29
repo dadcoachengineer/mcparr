@@ -273,6 +273,8 @@ async def test_a_profile_name_the_app_does_not_have_or_has_twice(
         twice = await c.call(case.arguments, name=case.tool)
     assert "has no quality profile of that name" in said(unknown), said(unknown)
     assert "ask the user" in said(unknown)
+    for name in ("HD Made-Up", "UHD"):
+        assert f"<<untrusted:{kind}.name>>{name}<</>>" in said(unknown), said(unknown)
     assert "more than one quality profile of that name" in said(twice), said(twice)
     assert rig.apps[kind].writes == []
 
@@ -526,6 +528,8 @@ async def test_a_tag_change_shows_and_records_no_other_tag_of_the_item(
     value = f"<<untrusted:{kind}.value>>kids<</>>"
     assert f"other_tags_that_stay: <<untrusted:{kind}.value>>3<</>>." in said(first)
     assert f"asked_tags_on_the_item is {value}." in said(done), said(done)
+    told = done["structuredContent"]["message"]
+    assert f"tags_added: {value}, other_tags_that_stay: " in told, told
     for shown in (str(first), str(done), str(again), str(rig.rows())):
         assert "requester" not in shown
         assert "anime" not in shown
@@ -631,12 +635,27 @@ async def test_an_allowed_label_allows_no_label_that_only_folds_to_it(
     assert "has no tag of one of these labels" in said(found), said(found)
 
 
+async def test_a_label_that_only_folds_to_an_existing_one_is_still_new(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": {"allowed": ["strasse"]}}))
+    rig.apps["sonarr"].tags.append({"id": 8, "label": "stra\u00dfe"})
+    who = Person("decline")
+    async with serving(rig) as s, s.client(who, name=CLIENT_NAME) as c:  # type: ignore[arg-type]
+        await c.call_tool("sonarr_create_tag", {"label": "strasse"})
+    (question,) = who.asked
+    assert "Create the tag <<strasse>>" in question, question
+
+
 @pytest.mark.parametrize(
     ("allowed", "words"),
     [
-        (["kids", "Keep"], "Listed there: keep, kids."),
+        (
+            ["kids", "Keep"],
+            "Names: <<untrusted:sonarr.name>>keep<</>>, <<untrusted:sonarr.name>>kids<</>>.",
+        ),
         ([], "None is listed."),
-        ([f"t{n:02}" for n in range(30)], "t24, and 5 more."),
+        ([f"t{n:02}" for n in range(30)], "t19<</>>, and 10 more."),
     ],
     ids=["two", "none", "thirty"],
 )

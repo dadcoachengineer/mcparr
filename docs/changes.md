@@ -89,6 +89,9 @@ If an answer says one of these, **look in the app** before you ask again.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
+Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
+it. That does not show whether your change did it.
+
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If
 the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
 
@@ -180,8 +183,8 @@ same, and so is who confirms, except that a new tag is always confirmed by a per
 | Add or remove tags | of a series | of a movie | of an artist |
 | Create a tag | one | one | one |
 
-A quality profile is named as the app shows it. No read tool lists the profiles, so the assistant
-has to ask you.
+A quality profile is named as the app shows it. A name the app doesn't have is answered with the
+names it does have, and a tag that isn't allowed with the labels you allow, up to 20 of either.
 
 The app's own checks can download things because of a change:
 

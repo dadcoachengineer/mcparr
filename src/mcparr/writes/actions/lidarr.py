@@ -239,7 +239,7 @@ class ArtistProfileInput(ToolInput):
     foreign_artist_id: ForeignId = Field(description=_FOREIGN_ID)
     quality_profile: arr_editor.ProfileName = Field(
         max_length=100,
-        description="The profile's name as Lidarr shows it; ask the user, no tool lists them",
+        description="The profile's name as Lidarr shows it; a wrong one gets the list",
     )
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None

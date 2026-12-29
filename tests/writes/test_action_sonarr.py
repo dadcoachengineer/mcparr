@@ -30,6 +30,7 @@ from mcparr.writes.guard import check_arguments, check_request
 from mcparr.writes.settings import Restarts, Tags
 from mcparr.writes.spec import (
     ActionSpec,
+    ApplyResult,
     Change,
     ExpectedRequest,
     Outcome,
@@ -43,7 +44,6 @@ from mcparr.writes.wclient import (
     WriteClient,
     WriteNotSent,
     WriteRefused,
-    WriteUnknown,
 )
 from mcparr.writes.wrules import WriteList, build_write_request
 from writes.action_fixtures import register
@@ -829,23 +829,18 @@ async def test_a_read_back_that_fails_is_unverified(fault: Fault) -> None:
     assert app.log == [*READS, PUT, READ_BACK]
 
 
-# --- the send: once, and its errors pass --------------------------------------------------------
+# --- the send: once; its errors pass, but for a lost answer ---------------------------------------
 
 
 @pytest.mark.parametrize(
     ("fault", "error"),
     [
-        (cut(httpx.ReadError), WriteUnknown),
-        (cut(httpx.RemoteProtocolError), WriteUnknown),
-        (cut(httpx.ReadTimeout), WriteUnknown),
         (cut(httpx.ConnectError), WriteNotSent),
-        (answer(500), WriteUnknown),
-        (answer(307), WriteUnknown),
         (answer(400), WriteRefused),
         (answer(401), WriteRefused),
         (answer(404), WriteRefused),
     ],
-    ids=["read", "cut", "timeout", "unreachable", "500", "307", "400", "401", "404"],
+    ids=["unreachable", "400", "401", "404"],
 )
 async def test_a_send_that_fails_is_not_sent_again(fault: Fault, error: type[Exception]) -> None:
     app = FakeSonarr()
@@ -857,15 +852,36 @@ async def test_a_send_that_fails_is_not_sent_again(fault: Fault, error: type[Exc
     assert app.log == [*READS, PUT]
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [
+        cut(httpx.ReadError),
+        cut(httpx.RemoteProtocolError),
+        cut(httpx.ReadTimeout),
+        answer(500),
+        answer(307),
+    ],
+    ids=["read", "cut", "timeout", "500", "307"],
+)
+async def test_a_lost_answer_is_read_back_once_and_never_sent_again(fault: Fault) -> None:
+    app = FakeSonarr()
+    app.faults[(*PUT, 1)] = fault
+    plan = await planned(app)
+    result = await action.apply(Context(app, plan), plan)
+    assert result == ApplyResult(Outcome.UNKNOWN, (Change("monitored", False, True),))
+    assert app.log == [*READS, PUT, READ_BACK]
+
+
 async def test_a_series_deleted_before_the_send_is_not_known_to_be_done() -> None:
     """Sonarr answers 500 for an id it has no series for. The plan read right before the send
     finds a series that is gone; only one deleted after that read gets this far."""
     app = FakeSonarr()
     plan = await planned(app)
     app.series["id"] = SERIES_ID + 1
-    with pytest.raises(WriteUnknown):
-        await action.apply(Context(app, plan), plan)
-    assert app.log == [*READS, PUT]
+    result = await action.apply(Context(app, plan), plan)
+    assert result.outcome is Outcome.UNKNOWN
+    assert not result.proven
+    assert app.log == [*READS, PUT, READ_BACK]
 
 
 async def test_the_same_call_twice_sends_once() -> None:

@@ -31,7 +31,6 @@ from mcparr.writes.wrules import IdList, Numbers, Text, WholeNumber, WriteRule, 
 
 MAX_TAGS: Final = 10
 MAX_LABEL: Final = 64
-MAX_LISTED: Final = 25
 LABEL: Final = "[a-z0-9-]+"
 
 # The arguments every action of these apps ends with.
@@ -82,21 +81,15 @@ def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> No
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
     allowed = {tag.lower() for tag in settings.allowed}
     if any(tag.lower() not in allowed for tag in wanted):
+        # The owner's own allowed labels, those an app can have.
+        listed = tuple(sorted(label for label in allowed if re.fullmatch(LABEL, label)))
+        none = "" if listed else " None is listed."
         raise PlanRefused(
             "tag_not_allowed",
             "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
-            f"these is not there. {_listed(allowed)}",
+            f"these is not there.{none}",
+            names=listed,
         )
-
-
-def _listed(allowed: set[str]) -> str:
-    """The owner's own allowed labels, those an app can have."""
-    labels = sorted(label for label in allowed if re.fullmatch(LABEL, label))
-    if not labels:
-        return "None is listed."
-    more = len(labels) - MAX_LISTED
-    rest = f", and {more} more" if more > 0 else ""
-    return f"Listed there: {', '.join(labels[:MAX_LISTED])}{rest}."
 
 
 def _spec(app: ArrApp, **given: Any) -> ActionSpec:
@@ -150,14 +143,16 @@ def quality_profile_action(
         if not found:
             raise PlanRefused(
                 "no_profile",
-                f"{app.app} has no quality profile of that name. No read tool lists them: ask "
-                f"the user for the name as {app.app} shows it.",
+                f"{app.app} has no quality profile of that name. Give one as {app.app} shows it; "
+                "ask the user which.",
+                names=tuple(known.values()),
             )
         if len(found) > 1:
             raise PlanRefused(
                 "ambiguous_profile",
                 f"{app.app} has more than one quality profile of that name, apart from upper and "
                 f"lower case. Give it exactly as written, or rename one in {app.app}.",
+                names=tuple(known.values()),
             )
         (wanted,) = found
         old = item.record["qualityProfileId"]
@@ -410,7 +405,7 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         _settled(context, instance, (label,))
         started, app_name = await arr.read_status(context, app, instance)
         known = await arr.tags(context, app, instance)
-        exists = any(one.casefold() == label.casefold() for one in known.values())
+        exists = any(one.lower() == label.lower() for one in known.values())
         return Plan(
             target=Target(identity=f"tag:{label}", title=label),
             changes=() if exists else (Change("tag", None, label),),

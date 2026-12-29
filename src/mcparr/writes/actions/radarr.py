@@ -180,7 +180,7 @@ class MovieProfileInput(ToolInput):
     tmdb_id: arr_editor.Id = Field(description=_TMDB_ID)
     quality_profile: arr_editor.ProfileName = Field(
         max_length=100,
-        description="The profile's name as Radarr shows it; ask the user, no tool lists them",
+        description="The profile's name as Radarr shows it; a wrong one gets the list",
     )
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None

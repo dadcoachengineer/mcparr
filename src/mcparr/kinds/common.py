@@ -50,7 +50,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.shown import declared_names, hides, read_over
+from mcparr.safety.shown import declared_names, hides, read_over, with_call_values
 from mcparr.tools.registry import (
     NameAnInstance,
     ToolContext,
@@ -486,6 +486,8 @@ def text(
         return None
     if declared is None:
         declared = declared_names()
+    # And what the whole call declared, as an action's plan does.
+    declared = with_call_values(declared, service)
     # Every pick, and the cut, are made on the answer without the last step: the cut falls
     # where it falls there, and the step, the setting and the numbers are laid over what is
     # left, each within the room the cut leaves (#379).
