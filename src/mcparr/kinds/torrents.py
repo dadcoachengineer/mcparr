@@ -17,8 +17,9 @@ of a parameter named as a credential's, and every path segment and parameter val
 characters, or of 8 or more with a letter and a digit. The user name of a URL (3 characters or
 more) is declared as a ``user_name``, which the operator's setting can show. Each is masked, in
 any encoding the owner pinned on #333, in every torrent's name and category. A tracker's host is a
-tracker name, not a hostname: it is shown, masked only as any text is. Category names go through
-the masker with nothing declared.
+tracker name, not a hostname: it is shown, masked only as any text is. A kind whose category tool
+reads the torrents too masks each name with the values of that list (:func:`mask_categories`); the
+others mask them with nothing declared (:func:`category_names`).
 
 The declaring and the masking run in a worker thread of the kind's own limiter (``POOL``), so a
 large answer does not hold up the server's other requests (#352), and stop at the next URL or name
@@ -256,12 +257,24 @@ MAX_NAME: Final = 1_000  # characters in one name or category
 _NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
 _DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
 
+_HINT: Final = " A smaller limit or a category may avoid this."
+_CATEGORY_HINT: Final = " A category may avoid this."
 _OVER: Final = (
     "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
     "can mask in one call (over {cap} tracker values, or values, names or URLs too long or too "
     "costly to read, or more than {seconds} seconds of work, which a busy machine reaches "
-    "sooner), and a name masked with only some of them could show the rest. A smaller limit or "
-    "a category may avoid this."
+    "sooner), and a name masked with only some of them could show the rest."
+) + _HINT
+
+
+NAMES_HIDDEN: Final = (
+    "Every category name is hidden: MCParr could not mask the names with the tracker values of "
+    "the torrent list, which is more than it reads or can mask in one call, or took too long, and "
+    "a name masked with only some of them could show the rest."
+)
+NAME_TOO_LONG: Final = (
+    "Every category name is hidden: one of them is over {chars} characters, too long for MCParr "
+    "to mask with the tracker values of the torrent list."
 )
 
 
@@ -353,6 +366,43 @@ def list_values(
     # The masker is one step, and the first of the texts would make it: it is made and timed here.
     declared.masker(frozenset(), current_held())
     return None if _now() > deadline else declared
+
+
+def lookup_note(note: str | None, *, category_helps: bool = False) -> str | None:
+    """A list's note as the lookup of one download gives it, without the advice to ask for a
+    smaller limit, since such a lookup does not read by the limit. ``category_helps`` says that a
+    category would make it read fewer torrents (qBittorrent, where none was given): that advice
+    stays."""
+    if note is None:
+        return None
+    return note.replace(_HINT, _CATEGORY_HINT if category_helps else "")
+
+
+def mask_categories(
+    kind: str, names: Iterable[str], listed: Iterable[Any], urls: UrlsOf
+) -> tuple[dict[str, str | None], str | None]:
+    """Each of the category names ``names`` as it is shown, masked with the values of the torrent
+    list ``listed`` as the list itself masks them (:func:`list_values`), and None; or, where they
+    are all hidden instead, the note that says why: where the list hides every name, the time is
+    up, or one of ``names`` is over :data:`MAX_NAME`. With no name there is no note. Runs in a
+    worker thread."""
+    deadline = _now() + DEADLINE
+    found = dict.fromkeys(names)
+    if not found:
+        return {}, None
+    declared = list_values(listed, urls, found, deadline)
+    if declared is not None:
+        try:
+            shown: dict[str, str | None] = {}
+            for name in found:
+                _check(deadline)
+                shown[name] = field(kind, "category.name", name, declared)
+            return shown, None
+        except _Late:
+            pass
+    long = any(len(name) > MAX_NAME for name in found)
+    note = NAME_TOO_LONG.format(chars=f"{MAX_NAME:,}") if long else NAMES_HIDDEN
+    return {name: field(kind, "category.name", name, None) for name in found}, note
 
 
 def project[T: Torrent](
@@ -612,10 +662,7 @@ CAUTION: Final = (
     "only the limits set in qBittorrent, which knows no tracker's own rule (a minimum seeding "
     "time, say), and reaching it may only stop a torrent: see goal_reached_by_action."
 )
-SIZES_NOT_READ: Final = (
-    "The sizes were not read: the list of torrents is larger than MCParr reads. Only the "
-    "category names are given."
-)
+SIZES_NOT_READ: Final = "The sizes were not read: the list of torrents is larger than MCParr reads."
 MAX_USAGES: Final = 200  # categories shown in one answer, so that it fits the result limit
 
 _BUCKET: Final[Mapping[GoalStatus, str]] = {
@@ -789,11 +836,14 @@ class CategoryUsage(Categories):
     unreadable: int
     caution: str
     sizes_note: str | None = None
+    note: str | None = Field(default=None, exclude_if=_none)
 
     def text(self) -> str:
         lines = [super().text().split("\n", 1)[0], self.caution]
         if self.sizes_note:
             lines.append(self.sizes_note)
+        if self.note:
+            lines.append(self.note)
         if self.overall is not None:
             lines.extend(usage_line(usage) for usage in (self.overall, *self.by_category))
         if self.categories_not_shown:
