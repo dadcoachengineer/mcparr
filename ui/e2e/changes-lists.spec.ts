@@ -62,7 +62,8 @@ test("the lists are shown a name a line, each saying what empty means", async ({
   await expect(box(page, "May be restarted on docker")).toHaveAccessibleDescription(
     /Empty: MCParr restarts no container here\./,
   );
-  await expect(box(page, "Safe to restart without asking you on docker")).toHaveAccessibleDescription(
+  const safe = box(page, "Safe to restart without asking you on docker");
+  await expect(safe).toHaveAccessibleDescription(
     /choose The assistant under Who confirms.*MCParr does not ask you.*asked before every restart/,
   );
   await expect(box(page, "Never restart on docker")).toHaveValue("database");
