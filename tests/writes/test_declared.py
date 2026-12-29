@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from mcparr.safety.masker import (
 from mcparr.service import _for_assistant
 from mcparr.writes import shipped
 from mcparr.writes.actions.sonarr import SET_MONITORED, SET_SERIES
+from mcparr.writes.journal import Entry
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
@@ -38,7 +39,8 @@ from mcparr.writes.spec import (
     PlanRefused,
     Target,
 )
-from mcparr.writes.token import fingerprint
+from mcparr.writes.token import Replay, fingerprint
+from writes.journal_rig import started
 from writes.preview_rig import ARGUMENTS, SWITCHES, Rig, code_of, document, said
 from writes.test_preview import cooled
 
@@ -442,6 +444,8 @@ def test_nothing_is_declared_outside_a_call() -> None:
 
 
 def test_a_plan_keeps_its_declared_values_to_itself() -> None:
+    assert ApplyResult(Outcome.APPLIED).proven is False
+    assert PASSKEY not in repr(Replay("", False, (SECRET,)))
     plain = Plan(Target("a", "b"), (), {})
     held = replace(plain, declared=(SECRET,))
     assert PASSKEY not in repr(held)
@@ -538,6 +542,67 @@ async def test_a_name_declared_by_its_kind_is_not_written_down_also_where_it_is_
     _, answer, _ = await confirmed(rig)
     assert TRACKER in json.dumps(answer)
     assert TRACKER not in journal(rig)
+
+
+async def test_a_name_by_its_kind_and_a_plans_value_are_both_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def edit(plan: Plan, _: int) -> Plan:
+        shown.declare(ValueKind.TRACKER_NAME, [TRACKER])
+        target = Target(plan.target.identity, f"On {TRACKER} {PASSKEY}")
+        return replace(plan, target=target, declared=(SECRET,))
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit), masking={"tracker_name": "mask"})
+    for one in await confirmed(rig):
+        assert TRACKER not in json.dumps(one)
+        assert PASSKEY not in json.dumps(one)
+
+
+@pytest.mark.parametrize("action", [False, True])
+def test_only_an_actions_call_keeps_what_a_kind_declares(action: bool) -> None:
+    with declaring():
+        with shown.calling(MaskPolicy(), "sonarr", action=action):
+            shown.declare(ValueKind.TRACKER_NAME, [TRACKER])
+        assert (call_declared() is not None) is action
+    with declaring():
+        with shown.calling(MaskPolicy(), "sonarr"):
+            shown.declare(ValueKind.TRACKER_NAME, [TRACKER])
+        assert call_declared() is None
+
+
+def test_a_setting_that_cannot_be_read_hides_all_that_is_declared() -> None:
+    class Broken(MaskPolicy):
+        def shown_for(self, service: str) -> frozenset[ValueKind]:
+            raise RuntimeError("fake")
+
+    with declaring(), shown.calling(Broken(), "sonarr"):
+        declare_for_call([Literal(TRACKER, Category.TRACKER_NAME)])
+        hidden = shown.assistant_declared()
+    assert hidden is not None
+    assert [one.value for one in hidden.literals] == [TRACKER]
+
+
+async def test_a_value_at_the_edge_of_an_item_is_masked_and_not_withheld(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edit = titled(f"T {PASSKEY}", items=(f"{PASSKEY} I", f"J {PASSKEY}"), declared=(SECRET,))
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit))
+    await confirmed(rig)
+    row = rig.rows()[0]
+    assert row["target"] == "T [REDACTED]"
+    assert "[REDACTED] I" in str(row["plan"])
+    assert PASSKEY not in journal(rig)
+
+
+def test_items_that_cannot_be_looked_at_are_not_journaled(tmp_path: Path) -> None:
+    def broken(parts: Sequence[str]) -> bool:
+        raise RuntimeError("fake")
+
+    rig = started(tmp_path)
+    rig.journal._split = broken
+    rig.send(Entry(tool="t", action_class="local", target="T", plan="p", items=("I",)))
+    row = rig.journal.rows()[-1]
+    assert row["target"] == row["plan"] == "[withheld]"
 
 
 # --- a refusal right before the send -------------------------------------------------------------

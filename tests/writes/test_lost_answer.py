@@ -231,6 +231,8 @@ async def test_a_proof_decides_after_such_an_error_too(
     rig.sonarr.faults[SEND] = answer(409)
     result = await sent(rig)
     assert first in said(result)
+    # A note for the status belongs to an answer that is not simply the change made.
+    assert ("A change was under way." in said(result)) is (outcome is Outcome.DRIFT)
     assert ended(rig) == journaled
     if outcome is Outcome.DRIFT:
         said_of_it = "the app answered with an error, and the read back differs"
@@ -285,6 +287,11 @@ def test_which_statuses_may_say_nothing(status: Any) -> None:
 def test_which_notes_an_action_may_give(notes: Any) -> None:
     with pytest.raises(ActionSpecError):
         replace(SET_MONITORED, refusal_notes=notes)
+
+
+def test_a_note_may_be_given_for_any_refusal_status() -> None:
+    notes = {400: "A.", 403: "B.", 499: "C."}
+    assert replace(SET_MONITORED, refusal_notes=notes).refusal_notes == notes
 
 
 def saving_more(outcome: Outcome) -> ActionSpec:
