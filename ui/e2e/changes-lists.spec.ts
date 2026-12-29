@@ -384,6 +384,46 @@ test("after another save the page is read again and what was typed is kept", asy
   );
 });
 
+// A list typed in that the next read no longer offers: what was typed goes, and is said.
+const NO_LONGER_OFFERED: [string, Partial<typeof LISTS>, string][] = [
+  [
+    "made unreadable",
+    { tags: { ...LISTS.tags, readable: false, allowed: [], protected: [] } },
+    "Protected tags",
+  ],
+  ["of a removed instance", { containers: [] }, "Never restart on docker"],
+];
+for (const [how, after, name] of NO_LONGER_OFFERED) {
+  test(`after another save, what was typed in a list ${how} is said`, async ({ page }) => {
+    let now = LISTS;
+    await fake(
+      page,
+      () => now,
+      async (route) => {
+        now = { ...LISTS, revision: "r2", ...after };
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      },
+    );
+    await box(page, name).fill("mine");
+    await save(page).click();
+    await expect(page.getByRole("alert")).toContainText(
+      `then save. What you typed was dropped, as they can't be edited here now: ${name}.`,
+    );
+    await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  });
+}
+
+test("a switch or a number leaves what is typed in a list as it is", async ({ page }) => {
+  await fake(page);
+  const own = box(page, "Protected tags");
+  await own.fill("pinned\n");
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await expect(own).toHaveValue("pinned\n");
+  await page.getByText("Advanced: limits and times").click();
+  await page.locator(".limit input").first().fill("7");
+  await expect(own).toHaveValue("pinned\n");
+});
+
 // What the page had typed and undone, or a blank line more, is no change. It stays none after
 // another save, so the next save does not write the old list over that one.
 for (const [how, typedOver] of [

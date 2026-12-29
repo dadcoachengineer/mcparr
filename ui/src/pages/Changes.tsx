@@ -389,7 +389,12 @@ export function ChangesPage(): ReactNode {
         if (id === latest.current) {
           latest.current += 1;
           setSettings(read);
+          // What was typed in a list that is no longer offered goes, and that is said.
+          let dropped: string[] = [];
           if (read.revision !== null) {
+            const offered = savedLists(read);
+            const typedLists = Object.keys(pruned(settings, draft).lists);
+            dropped = typedLists.filter((key) => !(key in offered));
             // First against what the page had: what said no change then, such as a list typed
             // back or a blank line more, must not come to be one against what is there now.
             setDraft((old) => pruned(read, pruned(settings, old)));
@@ -403,6 +408,12 @@ export function ChangesPage(): ReactNode {
               const named = changed.map((field) => listName(field, containers)).join("; ");
               message = `${message} Another save changed these lists: ${named}.`;
             }
+          }
+          if (dropped.length > 0) {
+            const containers = settings.containers ?? [];
+            const named = dropped.map((field) => listName(field, containers)).join("; ");
+            const why = "as they can't be edited here now";
+            message = `${message.replace(/\.$/, "")}. What you typed was dropped, ${why}: ${named}.`;
           }
         }
       } catch {
@@ -423,6 +434,12 @@ export function ChangesPage(): ReactNode {
     void load().finally(() => setBusy(false));
   }
 
+  // As pruned, but for the lists: what is typed in one stays as typed while another field is used.
+  const beside = (settings: ChangeSettings, old: Draft, next: Draft): Draft => ({
+    ...pruned(settings, next),
+    lists: old.lists,
+  });
+
   const current = usable ? { ...savedSwitches(settings), ...draft.switches } : {};
   const flip = (key: string): void => {
     if (!usable) {
@@ -430,7 +447,10 @@ export function ChangesPage(): ReactNode {
     }
     setSaved(false);
     setDraft((old) =>
-      pruned(settings, { ...old, switches: { ...old.switches, [key]: current[key] !== true } }),
+      beside(settings, old, {
+        ...old,
+        switches: { ...old.switches, [key]: current[key] !== true },
+      }),
     );
   };
 
@@ -585,7 +605,10 @@ export function ChangesPage(): ReactNode {
                     setSaved(false);
                     setError(null);
                     setDraft((old) =>
-                      pruned(settings, { ...old, numbers: { ...old.numbers, [limit.key]: text } }),
+                      beside(settings, old, {
+                        ...old,
+                        numbers: { ...old.numbers, [limit.key]: text },
+                      }),
                     );
                   }}
                 />
