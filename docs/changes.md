@@ -1,7 +1,8 @@
 # Changes
 
 MCParr can make the changes listed here, each off until you switch it on. Each change is sent at
-most once and recorded. MCParr asks no app to delete, stop or move a download.
+most once and recorded. MCParr sends no app a request to delete, stop or move a download.
+Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
@@ -16,6 +17,8 @@ most once and recorded. MCParr asks no app to delete, stop or move a download.
   which seasons or episodes are monitored.
 - **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
+- **A restart loses the work running in the app.** The app then does what it does at startup,
+  such as contacting trackers or indexers or scanning its library.
 
 ## Switching it on
 
@@ -42,8 +45,7 @@ Changes already made stay made.
 ## Restarting a container
 
 `docker_restart_container` restarts one running container, named in `restartable` in
-`config.yaml`. Work running in the app is lost, and a download client may contact its trackers
-again when it starts. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+`config.yaml`. You need [a socket proxy that allows the restart](restart-proxy.md), and the
 lists described there.
 
 In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
@@ -70,8 +72,11 @@ MCParr refuses, and sends nothing, for:
   running, or that links to one that is not running
 - a container that is not running, or is paused or restarting
 
-It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
-It then reads the container: a restart is one that shows a newer start of the same container.
+It sends the restart once and waits for the container's stop timeout (30 seconds where it sets
+none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer start of the same container.
+Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
+the restart policy may have started it. A restart by someone else at that moment looks the same.
+After a 500, MCParr says that it cannot tell, and what it read.
 
 An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
 says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
@@ -79,14 +84,23 @@ refusal; a socket proxy answers 403 or 405 when its rules do not pass the restar
 answer says about the container. Your program may give up waiting before MCParr does; the
 **Journal** shows how it ended.
 
+If you stop or restart MCParr while it waits for Docker, it ends within 7 seconds and does not
+read the container back. Where Docker has answered that it restarted it by then, the **Journal**
+shows "applied, not checked". Where Docker has not answered, it shows "unknown" after MCParr's
+next start. Nothing is sent again.
+
+If two Docker instances reach the same daemon, list a container under one of them only: otherwise
+a second restart can be sent while the first one runs.
+
 ## Declining a request
 
 `seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr. In
 **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Seerr, then
 **Decline a request**. **You always confirm it:** no setting gives it to the assistant.
 
-- **The person who asked, and Seerr's notification channels, may be told,** with no reason.
-- **MCParr can't undo it.** A watchlist that Seerr syncs can request the title again.
+- **The person who asked, and Seerr's notification channels, may be told,** with no reason. Seerr
+  asks TMDB for the title to write its message, and a synced watchlist may request the title again.
+- **MCParr can't undo it.**
 - **The question names no title,** since Seerr stores none with a request. Look the request up
   first.
 - **A movie's media status is reset,** also from available. The question says where Seerr has the
@@ -152,8 +166,8 @@ here it is Sonarr.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
-Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
-it. That does not show whether your change did it.
+Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
+what it found, if it could read it. That does not show whether your change did it.
 
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
 **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
@@ -198,8 +212,8 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change. A torrent waits the same way, for any change to it, and so does a Seerr request,
-  movie or artist.
+  undo the change. A torrent and a container wait the same way, for any change to them, and so do a
+  Seerr request, a movie, an artist and a new tag.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
@@ -248,6 +262,10 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
   move), when the category does not exist, or when it could give the torrent other share limits or
   another action at the limit, or MCParr can't tell. Such a limit can remove a torrent with its
   files.
+- **Names are hidden as in the torrent list**: passkeys, passwords and user names from any torrent's
+  tracker address are hidden in every name, category and tag that a change shows, and a category or
+  tag that holds one is not changed. Where the list holds more than MCParr can mask in one call,
+  nothing is changed.
 - **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
   `protected` is never added or removed:
 

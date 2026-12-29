@@ -35,6 +35,7 @@ No title is shown: Seerr stores none for a request, and asking it for one would 
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, Any, Final, Literal
 
 from pydantic import Field
@@ -43,6 +44,7 @@ from mcparr.kinds.common import InstanceName, when
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import _json_value
 from mcparr.safety import masker
+from mcparr.safety.shown import current_setting
 from mcparr.tools.registry import ToolInput
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
 from mcparr.writes.spec import (
@@ -84,6 +86,7 @@ _MEDIA: Final = {
 _MAX_SEASONS: Final = 100
 # A longer display name is not cut, which could leave part of a hidden value: it is left out.
 _MAX_NAME: Final = 200
+_ADDRESS_FORM: Final = re.compile(r"[^\s@]+@[^\s@]+")
 
 
 class DeclineRequestInput(ToolInput):
@@ -206,12 +209,31 @@ def _asked_by(number: int | None, name: str) -> str:
 
 
 def _declared(name: str) -> tuple[masker.Literal, ...]:
-    """The requester's name, which MCParr masks as the settings say and never writes down. A name
-    that is an email address is masked as one."""
+    """The requester's name, which MCParr masks as the settings say and never writes down. One in
+    the form of an email address is that too, and is hidden where either kind is."""
     if not name.strip():
         return ()
-    category = masker.Category.EMAIL if "@" in name else masker.Category.DISPLAY_NAME
-    return (masker.Literal(name, category),)
+    found = [masker.Literal(name, masker.Category.DISPLAY_NAME)]
+    if _ADDRESS_FORM.fullmatch(name.strip()):
+        found.append(masker.Literal(name, masker.Category.EMAIL))
+    return tuple(found)
+
+
+def _number_shows(tmdb_id: int, declared: tuple[masker.Literal, ...]) -> bool:
+    """Whether the TMDB number, all that says which title this is, can still be read once the
+    name is hidden."""
+    setting = current_setting()
+    hidden = tuple(
+        one
+        for one in declared
+        if (
+            one.category in setting.hidden
+            if one.category is masker.Category.DISPLAY_NAME
+            else one.category not in setting.restore
+        )
+    )
+    number = str(tmdb_id)
+    return not hidden or masker.mask(number, masker.Declared(hidden)) == number
 
 
 def _details(
@@ -232,20 +254,9 @@ def _details(
     return tuple(found)
 
 
-# The facts the read right before the send must give again, as the plan read them.
-_UNCHANGED: Final = (
-    "request_id",
-    "type",
-    "tmdb_id",
-    "is_4k",
-    "seasons",
-    "updated",
-    "requester_id",
-)
-
-
 def _facts(request: dict[str, Any]) -> dict[str, Any]:
-    """What a request says of itself that a yes is given to."""
+    """What a request says of itself that a yes is given to. The read right before the send has
+    to give every one of them again."""
     request_id, kind, tmdb_id, status = _checked(request)
     is_4k = request.get("is4k")
     if type(is_4k) is not bool:
@@ -287,6 +298,14 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
         raise _not_pending(status)
     facts = _facts(request)
     _, name = _requester(request)
+    declared = _declared(name)
+    if not _number_shows(tmdb_id, declared):
+        raise PlanRefused(
+            "number_hidden",
+            "The masking settings hide the requester's name, and that would hide the TMDB number "
+            "too, so nobody could tell which request this is. MCParr does not decline it.",
+            declared=declared,
+        )
     what = "movie" if kind == "movie" else "TV show"
     what = f"4K {what}" if facts["is_4k"] else what[:1].upper() + what[1:]
     return Plan(
@@ -302,7 +321,7 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
             facts["media_status"],
         ),
         facts=facts,
-        declared=_declared(name),
+        declared=declared,
     )
 
 
@@ -342,10 +361,22 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
     # One instance: the one that was previewed.
     (instance,) = context.instances(KIND)
     # Older apps decline a request in any state. An error here ends the change, with nothing sent.
-    found = _facts(await _read_request(context, instance, request_id))
+    try:
+        found = _facts(await _read_request(context, instance, request_id))
+    except ServiceError as error:
+        if error.status == 404:
+            raise PlanRefused(
+                "not_found", "The request is gone from Seerr, so there is nothing to decline."
+            ) from None
+        raise PlanRefused(
+            "unreadable",
+            "Seerr could not be read right before the send, so MCParr does not decline the "
+            "request.",
+        ) from None
     if found["status"] != _PENDING:
         raise _not_pending(found["status"])
-    if any(found[key] != plan.facts.get(key) for key in _UNCHANGED):
+    # Every fact: the plan was made from the same function.
+    if found != dict(plan.facts):
         raise PlanRefused(
             "changed", "The request changed since the preview, so MCParr does not decline it."
         )

@@ -10,10 +10,10 @@ download client and its helpers, request and media servers, transcoding, and the
 can make a few changes if you switch them on. A web interface in the style of the Servarr apps (Sonarr, Radarr,
 Prowlarr) configures it and shows what it has done, and it can send its own logs to any syslog collector.
 
-Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** No tool makes
-an app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
-a download. That makes it safe for users of private trackers, where an automated search or a stalled
-torrent has consequences for the account.
+Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** Reading makes
+no app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
+a download. A change the owner switches on does only what R2 names. That makes reading safe for users of
+private trackers, where an automated search or a stalled torrent has consequences for the account.
 
 ## 2. Problem
 
@@ -124,6 +124,11 @@ Each must be proven by a test.
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
   library or download, and contacts no indexer, tracker or metadata provider.
+  Exceptions, made on purpose, for changes the owner switches on (R2):
+  - Restarting a container: the app does what it does at startup, such as contacting trackers or
+    indexers or scanning its library.
+  - Declining a request: Seerr asks TMDB for the title, to write its message.
+
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
   A rejected login is never retried on MCParr's own: the rejection is stored in the shared
@@ -184,15 +189,15 @@ Each must be proven by a test.
     profile, add or remove allowed tags, and create an allowed tag (a person always confirms that).
   - qBittorrent: set the category or the tags of one torrent.
   - Docker: restart a container the owner listed.
-  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked.
+  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. Seerr
+    asks TMDB for the title to write its message, and a synced watchlist may request the title again.
 
   Each is off by default. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
-  makes no other change to an app. Those apps may download things, or drop or unmatch a queued
-  download, because of a change, other tools
-  may act on a torrent's category or tags, and a restarted download client may contact its trackers. A
-  restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
+  makes no other change to an app. Sonarr, Radarr and Lidarr may download things, or drop or unmatch
+  a queued download, because of a change, and other tools may act on a torrent's category or tags.
+  A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image
   known by name as a database, an auto-remove one, one whose network others use and one that is not running

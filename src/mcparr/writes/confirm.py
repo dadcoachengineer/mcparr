@@ -63,7 +63,6 @@ from mcparr.writes.preview import (
     STOPPING,
     UNSENDABLE,
     Call,
-    Described,
     Gate,
     Kept,
     PlanContext,
@@ -827,7 +826,6 @@ class Confirms:
     ) -> Reply:
         """Record the change as ``sending``, run the action, and record how it ended."""
         call, gate, turn = change.call, change.gate, change.turn
-        said = self._previews.describe(call, gate.instance, change.plan, reasons="past")
         identity = change.plan.target.identity
         check = self._limits.check(self._subject(call, gate, turn, identity))
         latency_ms = change.latency_ms
@@ -875,7 +873,7 @@ class Confirms:
                 with anyio.CancelScope(shield=True):
                     ended = self._judge(change, client.state, sender, look, result)
                     written = await self._record_end(change, ended, result=result)
-                    reply = self._said(change, said, ended, sender, result, written)
+                    reply = self._said(change, ended, sender, result, written)
                     turn.settle(_encoded(reply, ended.outcome))
         return reply
 
@@ -1051,7 +1049,6 @@ class Confirms:
     def _said(
         self,
         change: _Change,
-        said: Described,
         ended: _Ended,
         sender: _Sender,
         result: ApplyResult | None,
@@ -1060,11 +1057,10 @@ class Confirms:
         """The answer of the call that sent, or did not."""
         action = change.call.action
         app = action.app
-        if result is not None and result.declared:
-            # ``said`` was made before the read back told what else is sensitive.
-            said = self._previews.describe(
-                change.call, change.gate.instance, change.plan, reasons="past"
-            )
+        # Described only now: what the apply and its read back declared, by any way, is hidden.
+        said = self._previews.describe(
+            change.call, change.gate.instance, change.plan, reasons="past"
+        )
         status = "" if ended.status is None else f" (HTTP {ended.status})"
         look = LOOK.format(app=app)
         outcome = "error"

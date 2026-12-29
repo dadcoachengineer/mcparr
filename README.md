@@ -9,14 +9,15 @@ Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, 
 things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tdarr and Calibre-Web.
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
-It sends no request that makes an app search an indexer, contact a tracker or rescan a library. It
-can also make a few changes, such as turning monitoring of a Sonarr series on or off, setting the
-category or tags of one torrent in qBittorrent, restarting a container you list, or declining a
-pending request in Seerr. Each change is off by default, and MCParr asks you in the conversation
-before it, unless you let the assistant confirm; a decline you always confirm. Sonarr, Radarr and
-Lidarr may download things, or drop or unmatch a waiting download, because of a change, other tools
-may act on a category or tag, and a restarted download
-client may contact its trackers again. Read
+Reading sends no request that makes an app search an indexer, contact a tracker or rescan a
+library. MCParr can also make a few changes, such as turning monitoring of a Sonarr series on or off,
+setting the category or tags of one torrent in qBittorrent, restarting a container you list, or
+declining a pending request in Seerr. Each change is off by default, and MCParr asks you in the
+conversation before it, unless you let the assistant confirm; some changes always need a person.
+Sonarr, Radarr and Lidarr may download things, or drop or unmatch a waiting download, because of a
+change, and other tools may act on a category or tag. A
+container you restart does what it does at startup, such as contacting trackers or indexers or
+scanning its library. Read
 [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
@@ -189,7 +190,8 @@ tools that make changes are not in that count. Each is offered only once you
 ## What's next
 
 More fixes, each a named change that is off until you switch it on, like rescanning one item or
-requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
+requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no
+arbitrary API calls, and no indexer searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation

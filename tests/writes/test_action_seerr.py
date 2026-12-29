@@ -40,6 +40,7 @@ from mcparr.writes.spec import (
     Outcome,
     Plan,
     PlanRefused,
+    Target,
     WriteSender,
 )
 from mcparr.writes.wclient import WriteClient, WriteNotSent, WriteRefused
@@ -516,6 +517,8 @@ async def test_a_type_that_changed_alone_sends_nothing() -> None:
         {"is4k": True},
         {"seasons": [{"seasonNumber": 1}]},
         {"updatedAt": "2030-02-03T05:00:00.000Z"},
+        {"createdAt": "2030-02-03T04:30:00.000Z"},
+        {"media": {**SHOW["media"], "status": 5}},
         {"requestedBy": {**ACCOUNT, "id": 5}},
     ],
 )
@@ -528,6 +531,46 @@ async def test_a_request_that_changed_right_before_the_send_sends_nothing(
     with pytest.raises(PlanRefused) as error:
         await action.apply(Context(app, plan), plan)
     assert error.value.code == "changed"
+    assert app.writes == []
+
+
+@pytest.mark.parametrize("key", sorted(action._facts(MOVIE)))
+async def test_every_fact_is_compared_right_before_the_send(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    app = FakeSeerr()
+    plan = await planned(app)
+    read = action._facts
+
+    def differs(request: dict[str, Any]) -> dict[str, Any]:
+        return {**read(request), key: "another"}
+
+    monkeypatch.setattr(action, "_facts", differs)
+    with pytest.raises(PlanRefused):
+        await action.apply(Context(app, plan), plan)
+    assert app.writes == []
+
+
+@pytest.mark.parametrize(
+    ("fault", "code", "why"),
+    [
+        (answer(404), "not_found", "The request is gone from Seerr"),
+        (answer(500), "unreadable", "Seerr could not be read right before the send"),
+        (answer(403), "unreadable", "Seerr could not be read right before the send"),
+        (cut(httpx.ReadError), "unreadable", "Seerr could not be read right before the send"),
+        (answer(200, b"<html>"), "unexpected_answer", "Seerr's answer was not what"),
+    ],
+)
+async def test_a_failed_read_right_before_the_send_sends_nothing(
+    fault: Fault, code: str, why: str
+) -> None:
+    app = FakeSeerr()
+    plan = await planned(app)
+    app.faults[(*GET, 2)] = fault
+    with pytest.raises(PlanRefused) as error:
+        await action.apply(Context(app, plan), plan)
+    assert error.value.code == code
+    assert why in error.value.message
     assert app.writes == []
 
 
@@ -817,6 +860,113 @@ async def test_a_change_right_before_the_send_says_why_and_sends_nothing(
     assert (settled["outcome"], app.writes) == ("failed", [])
 
 
+async def test_a_request_deleted_while_the_person_is_asked_is_not_declined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[FakeSeerr] = []
+
+    async def deleted() -> None:
+        # The first read is the preview's: every later one finds nothing.
+        for count in (2, 3, 4):
+            held[0].faults[(*GET, count)] = answer(404)
+
+    person = Person(meanwhile=deleted)
+    async with served(tmp_path, monkeypatch, person) as (_, client, app):
+        held.append(app)
+        result = await call(client)
+    assert result.is_error
+    assert "Seerr has no request with this request_id." in text_of(result)
+    assert (len(person.asked), app.writes) == (1, [])
+
+
+@pytest.mark.parametrize(
+    ("name", "masking", "hidden"),
+    [
+        ("Sam @ Madeup", {"display_name": "mask", "email": "show"}, True),
+        ("Sam @ Madeup", None, False),
+        ("user@example.com", None, True),
+        ("user@example.com", {"email": "show"}, False),
+        ("user@example.com", {"email": "show", "display_name": "mask"}, True),
+    ],
+)
+async def test_a_name_is_hidden_where_either_of_its_kinds_is(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    masking: dict[str, str] | None,
+    hidden: bool,
+) -> None:
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    kwargs: dict[str, Any] = {} if masking is None else {"masking": masking}
+    async with served(tmp_path, monkeypatch, person, request_=request, **kwargs) as (
+        s,
+        client,
+        app,
+    ):
+        dry = await call(client, dry_run=True)
+        await call(client)
+        rows = json.dumps(s.rig.rows(), default=str)
+    assert app.writes == [POST]
+    assert (name not in text_of(dry)) is hidden
+    # The question to a person can hide more than the preview (a shown address), never less.
+    assert not hidden or name not in person.asked[0]
+    assert name not in rows
+
+
+@pytest.mark.parametrize("name", [str(TMDB_ID), "900603"])
+async def test_a_hidden_name_that_would_hide_the_number_is_not_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        result = await call(client)
+    assert result.is_error
+    assert "would hide the TMDB number" in text_of(result)
+    assert (person.asked, app.writes) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("name", "masking"),
+    [(str(TMDB_ID), None), ("pending", {"display_name": "mask"})],
+)
+async def test_the_number_stays_where_the_name_cannot_hide_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    masking: dict[str, str] | None,
+) -> None:
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    kwargs: dict[str, Any] = {} if masking is None else {"masking": masking}
+    async with served(tmp_path, monkeypatch, person, request_=request, **kwargs) as (
+        _,
+        client,
+        app,
+    ):
+        await call(client)
+    assert f"TMDB {TMDB_ID}" in person.asked[0]
+    assert app.writes == [POST]
+
+
+AUDIENCES_NAMED = {Audience.REQUESTER: ("person who asked", "channels")}
+
+
+def test_a_meaning_that_names_who_is_told_names_each_of_them() -> None:
+    """An action with ``meaning_names_audience`` leaves the question's "Who is told" out, so its
+    own words have to say it."""
+    named = [spec for spec in shipped.ACTIONS if spec.meaning_names_audience]
+    assert DECLINE_REQUEST in named
+    for spec in named:
+        assert spec.meaning is not None
+        assert spec.audience is not None
+        words = spec.meaning(Plan(target=Target("made-up", "Made up"), changes=(), facts={}))
+        assert not [one for one in AUDIENCES_NAMED[spec.audience] if one not in words]
+
+
 async def test_a_lost_answer_reads_back_once_and_stays_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -958,6 +1108,7 @@ async def test_an_unknown_outcome_shows_what_is_there_now(
     [
         (NAME_SHOWN, masker.Category.DISPLAY_NAME),
         ("user@example.com", masker.Category.EMAIL),
+        ("Sam @ Madeup", masker.Category.DISPLAY_NAME),
         (" ", None),
     ],
 )
@@ -966,7 +1117,10 @@ async def test_the_plan_declares_the_requesters_name(
 ) -> None:
     request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
     plan = await planned(FakeSeerr(request))
-    assert plan.declared == (() if category is None else (masker.Literal(name, category),))
+    kinds = [masker.Category.DISPLAY_NAME] if category is not None else []
+    if category is masker.Category.EMAIL:
+        kinds.append(category)
+    assert plan.declared == tuple(masker.Literal(name, kind) for kind in kinds)
 
 
 @pytest.mark.parametrize("cap", [1, "many"], ids=["one", "unreadable"])

@@ -16,8 +16,8 @@ heading to the next, as the notes of that version's GitHub Release.
   needs [a proxy that passes the restart](docs/restart-proxy.md). See
   [Changes](docs/changes.md#restarting-a-container).
 - A change you can switch on, `seerr_decline_request`: decline a pending request in Seerr,
-  Overseerr or Jellyseerr. MCParr always asks you first. The person who asked can get a message,
-  and MCParr can't undo it.
+  Overseerr or Jellyseerr. MCParr always asks you first. The person who asked, and Seerr's
+  notification channels, can be told, and MCParr can't undo it.
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).
@@ -35,8 +35,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
-- Where the answer to a change is lost, MCParr reads the app once and says what it found. The
-  outcome stays unknown, and nothing is sent again.
+- Where the answer to a change is lost, MCParr reads the app again and says what it found. The
+  outcome stays unknown unless that proves the change, and nothing is sent again.
+- The error answer of a change follows the service's masking settings, as the error of a read
+  does. A credential is never shown.
 
 **Fixed:**
 

@@ -11,6 +11,7 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from writes.test_action_sonarr import FakeSonarr, planned
 
 from mcparr.safety.marker_guard import plain_markers
+from mcparr.stop import BUDGET_SECONDS
 from mcparr.writes import confirm, elicit, journal, limits, preview, settings
 from mcparr.writes.actions import docker as action
 from mcparr.writes.actions.docker import RESTART_CONTAINER
@@ -200,6 +201,13 @@ def test_the_restart_is_named_as_the_code_names_it() -> None:
     assert f"**{RESTART_CONTAINER.title}**" in FLAT
     assert f"at most {action.MAX_WAIT_SECONDS}" in FLAT
     assert f"and {action.MARGIN_SECONDS} seconds" in FLAT
+
+
+def test_what_a_stop_of_mcparr_leaves_of_a_restart_is_the_codes_own_time() -> None:
+    """The time a stop has is under Docker's own 10 seconds, and the guide gives it."""
+    assert BUDGET_SECONDS < 10
+    text = " ".join((ROOT / "docs" / "changes.md").read_text(encoding="utf-8").split())
+    assert f"ends within {int(BUDGET_SECONDS)} seconds and does not read the container back" in text
 
 
 def test_the_patterns_of_the_restart_proxy_pass_the_restart_and_nothing_else() -> None:
