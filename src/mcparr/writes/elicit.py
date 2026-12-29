@@ -266,7 +266,7 @@ _EFFECT_WORDS: Final[Mapping[Effect, str]] = {
     Effect.DATA_LOSS: "data can be lost for good",
 }
 _AUDIENCE_WORDS: Final[Mapping[Audience, str]] = {
-    Audience.REQUESTER: "the person who asked, and whoever else the app is set up to tell",
+    Audience.REQUESTER: "the person who asked",
     Audience.ADMINS: "whoever the app's administrators set it to tell",
     Audience.APP_CHANNELS: "the app's own notification connections",
     Audience.OTHERS: "other people",
@@ -414,10 +414,16 @@ def build_prompt(
         parts.append(_UNSAID.format(app=app))
     else:
         parts.append(plain(action.meaning(plan)))
-    effects = [words for effect, words in _EFFECT_WORDS.items() if effect in action.effects]
+    # Who is told is said once: not again where the meaning has said it.
+    effects = [
+        words
+        for effect, words in _EFFECT_WORDS.items()
+        if effect in action.effects
+        and not (effect is Effect.NOTIFY and action.meaning_names_audience)
+    ]
     if effects:
         parts.append(_ALSO.format(effects="; ".join(effects)))
-    if Effect.NOTIFY in action.effects:
+    if Effect.NOTIFY in action.effects and not action.meaning_names_audience:
         told = _AUDIENCE_WORDS[action.audience] if action.audience is not None else None
         parts.append(_TOLD.format(audience=told or "other people; MCParr cannot tell who"))
     if target.path_tail and not _repeats(target.path_tail, target.title):

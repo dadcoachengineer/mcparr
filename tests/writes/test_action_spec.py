@@ -179,6 +179,8 @@ def test_a_plan_with_no_change_lists_none() -> None:
         ({"refusal_notes": {403: ""}}, "refusal_notes"),
         ({"unknown_statuses": frozenset({200})}, "unknown_statuses"),
         ({"unknown_statuses": {404}}, "unknown_statuses"),
+        ({"meaning_names_audience": True}, "meaning_names_audience"),
+        ({"meaning_names_audience": 1}, "meaning_names_audience"),
     ],
 )
 def test_what_an_answer_is_worded_by_is_held_to_its_form(changed: dict[str, Any], why: str) -> None:

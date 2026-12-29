@@ -257,7 +257,9 @@ class ActionSpec:
     ``items_word`` is what a plan's ``items`` are called where they are shown ("items",
     "details"). ``refusal_notes`` is MCParr's sentence, by status, for a refusal of the change by
     the app, added to the answer. ``unknown_statuses`` are the statuses of a refusal that says
-    nothing of what the app did: the outcome is then unknown, never "refused"."""
+    nothing of what the app did: the outcome is then unknown, never "refused".
+    ``meaning_names_audience`` says that ``meaning`` already says who is told, so the question
+    does not say it again."""
 
     name: str
     title: str
@@ -282,6 +284,7 @@ class ActionSpec:
     items_word: str = "items"
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
+    meaning_names_audience: bool = False
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -332,6 +335,11 @@ class ActionSpec:
             type(status) is int and 400 <= status < 500 for status in self.unknown_statuses
         ):
             self._refuse("unknown_statuses are a frozenset of refusal statuses")
+        if type(self.meaning_names_audience) is not bool or (
+            self.meaning_names_audience
+            and (self.meaning is None or Effect.NOTIFY not in self.effects)
+        ):
+            self._refuse("meaning_names_audience is for a meaning that says who is told")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

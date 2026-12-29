@@ -74,8 +74,14 @@ _PENDING: Final = 1
 _DECLINED: Final = 3
 # ``MediaRequestStatus`` and ``MediaStatus`` (``server/constants/media.ts``), in MCParr's words.
 _STATUS: Final = {1: "pending", 2: "approved", 3: "declined", 4: "failed", 5: "completed"}
-# A media status that says more than "not there yet": a decline can reset it.
-_MEDIA: Final = {3: "processing", 4: "partially available", 5: "available"}
+# A media status that says more than "not there yet": a decline can reset it. 6 is blocklisted on
+# Seerr and Jellyseerr, and deleted on Overseerr.
+_MEDIA: Final = {
+    3: "processing",
+    4: "partially available",
+    5: "available",
+    6: "blocklisted (on Overseerr: deleted)",
+}
 _MAX_SEASONS: Final = 100
 # A longer display name is not cut, which could leave part of a hidden value: it is left out.
 _MAX_NAME: Final = 200
@@ -221,6 +227,40 @@ def _details(
     return tuple(found)
 
 
+# The facts the read right before the send must give again, as the plan read them.
+_UNCHANGED: Final = (
+    "request_id",
+    "type",
+    "tmdb_id",
+    "is_4k",
+    "seasons",
+    "updated",
+    "requester_id",
+)
+
+
+def _facts(request: dict[str, Any]) -> dict[str, Any]:
+    """What a request says of itself that a yes is given to."""
+    request_id, kind, tmdb_id, status = _checked(request)
+    is_4k = request.get("is4k")
+    if type(is_4k) is not bool:
+        raise _unexpected()
+    number, _ = _requester(request)
+    media = request["media"].get("status4k" if is_4k else "status")
+    return {
+        "request_id": request_id,
+        "tmdb_id": tmdb_id,
+        "type": kind,
+        "is_4k": is_4k,
+        "status": status,
+        "seasons": _seasons(request) if kind == "tv" else (),
+        "requester_id": number,
+        "created": when(request.get("createdAt")),
+        "updated": when(request.get("updatedAt")),
+        "media_status": _MEDIA.get(media) if type(media) is int else None,
+    }
+
+
 async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
     instance = _instance(context, arguments.instance)
     try:
@@ -240,35 +280,24 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
         )
     if status != _PENDING:
         raise _not_pending(status)
-    is_4k = request.get("is4k")
-    if type(is_4k) is not bool:
-        raise _unexpected()
-    seasons = _seasons(request) if kind == "tv" else ()
-    number, name = _requester(request)
+    facts = _facts(request)
+    _, name = _requester(request)
     declare(ValueKind.DISPLAY_NAME, [name])
-    asked, updated = when(request.get("createdAt")), when(request.get("updatedAt"))
-    media = request["media"].get("status4k" if is_4k else "status")
-    media_status = _MEDIA.get(media) if type(media) is int else None
     what = "movie" if kind == "movie" else "TV show"
-    what = f"4K {what}" if is_4k else what[:1].upper() + what[1:]
+    what = f"4K {what}" if facts["is_4k"] else what[:1].upper() + what[1:]
     return Plan(
         target=Target(
             identity=f"request:{request_id}:tmdb:{tmdb_id}", title=f"{what}, TMDB {tmdb_id}"
         ),
         changes=(Change("status", "pending", "declined"),),
-        items=_details(kind, seasons, _asked_by(number, name), asked, media_status),
-        facts={
-            "request_id": request_id,
-            "tmdb_id": tmdb_id,
-            "type": kind,
-            "is_4k": is_4k,
-            "status": status,
-            "seasons": seasons,
-            "requester_id": number,
-            "created": asked,
-            "updated": updated,
-            "media_status": media_status,
-        },
+        items=_details(
+            kind,
+            facts["seasons"],
+            _asked_by(facts["requester_id"], name),
+            facts["created"],
+            facts["media_status"],
+        ),
+        facts=facts,
     )
 
 
@@ -289,9 +318,9 @@ def expected_request(plan: Plan) -> ExpectedRequest:
 
 def meaning(plan: Plan) -> str:
     return (
-        "The person who asked, and any channel Seerr is set up to tell, can get a message, with "
-        "no reason given. MCParr can't undo a decline, and neither can Seerr 3; the title can "
-        "usually be requested again, and a watchlist can ask for it again by itself."
+        "MCParr can't show the title: if unsure, look the request up in Seerr first. The person "
+        "who asked, and Seerr's channels, may be told, with no reason. MCParr can't undo it, and "
+        "a watchlist can request the title again."
     )
 
 
@@ -300,7 +329,7 @@ def phrase(plan: Plan) -> str:
 
 
 async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
-    """Look at the status once more, send the request of :func:`expected_request` once, then read
+    """Read the request once more, send the request of :func:`expected_request` once, then read
     the request again. A 404 and an answer that was cut say nothing of what Seerr did: what the
     read back shows is given with the unknown outcome."""
     request_id = _planned(plan)
@@ -308,9 +337,13 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
     # One instance: the one that was previewed.
     (instance,) = context.instances(KIND)
     # Older apps decline a request in any state. An error here ends the change, with nothing sent.
-    *_, status = _checked(await _read_request(context, instance, request_id))
-    if status != _PENDING:
-        raise _not_pending(status)
+    found = _facts(await _read_request(context, instance, request_id))
+    if found["status"] != _PENDING:
+        raise _not_pending(found["status"])
+    if any(found[key] != plan.facts.get(key) for key in _UNCHANGED):
+        raise PlanRefused(
+            "changed", "The request changed since the preview, so MCParr does not decline it."
+        )
     try:
         await context.writer(instance).send(request.rule, path=request.path)
     except (WriteRefused, WriteUnknown) as error:
@@ -354,11 +387,10 @@ DECLINE_REQUEST: Final = ActionSpec(
     title="Decline a request",
     description=(
         "Declines one pending request in Seerr, Overseerr or Jellyseerr. The person who asked "
-        "and any channel Seerr is set up to tell can get a message, with no reason, and Seerr "
-        "asks TMDB for the title to write it. MCParr can't undo a decline. The title can usually "
-        "be requested again, and a watchlist can ask for it again by itself. Seerr stores no "
-        "title with a request, so the preview names it by type and TMDB id. With Seerr's CSRF "
-        "protection on, Seerr refuses this."
+        "and Seerr's notification channels can be told, without a reason. MCParr can't undo it, "
+        "and a watchlist may request the title again. The preview has no title: get it from "
+        "seerr_requests where it has one, and tell the user first. Seerr refuses this with CSRF "
+        "protection on."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -376,6 +408,7 @@ DECLINE_REQUEST: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     idempotent=True,
     items_word="details",
+    meaning_names_audience=True,
     # Seerr answers 404 for any error inside its handler.
     unknown_statuses=frozenset({404}),
     refusal_notes={

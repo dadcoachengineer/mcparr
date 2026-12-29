@@ -164,6 +164,7 @@ def own_line(text: str) -> tuple[str, str, str]:
 
 PENDING: Final = "The journal does not hold the end of this change yet."
 LOOK: Final = "It will not be sent again. Look in {app} before doing anything else."
+ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
 _NOT_HERE_FOR_CALLER: Final = "this action is not available to this caller."
 _NO_INSTANCE: Final = "there is no one enabled instance of that name for this action."
 _UNCONFIRMED: Final = "the instance's credential is not confirmed for its URL."
@@ -938,8 +939,11 @@ class Confirms:
             if why is None:
                 why = "the change ended before its request was sent"
             return _Ended("failed", f"not sent: {why}", sender.status)
-        if state is SendState.REFUSED and sender.status not in change.call.action.unknown_statuses:
-            return _Ended("failed", "the app refused the change", sender.status)
+        if state is SendState.REFUSED:
+            if sender.status not in change.call.action.unknown_statuses:
+                return _Ended("failed", "the app refused the change", sender.status)
+            # Not the sender's words: they say that the app refused it.
+            return _Ended("unknown", ANSWERED_WITH_ERROR, sender.status)
         if state is not SendState.ANSWERED:
             return _Ended("unknown", sender.why or "cut off while it was sent", sender.status)
         outcome = result.outcome if isinstance(result, ApplyResult) else None

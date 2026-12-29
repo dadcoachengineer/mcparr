@@ -352,6 +352,7 @@ async def test_the_type_4k_and_seasons_are_shown(
         (True, 5, 2, None),
         (True, 1, 5, "Seerr has the media as available"),
         (False, 2, 5, None),
+        (False, 6, 1, "Seerr has the media as blocklisted (on Overseerr: deleted)"),
     ],
 )
 async def test_media_that_is_already_there_is_said(
@@ -419,6 +420,7 @@ async def test_another_target_is_refused(changed: dict[str, Any]) -> None:
         {**SHOW, "seasons": None},
         {**SHOW, "seasons": [{"seasonNumber": "1"}]},
         {**SHOW, "seasons": [{}]},
+        {**SHOW, "seasons": [{"seasonNumber": -1}]},
         {**SHOW, "seasons": [{"seasonNumber": n} for n in range(101)]},
     ],
 )
@@ -429,7 +431,17 @@ async def test_an_answer_that_is_not_as_expected_is_refused(request_: dict[str, 
 
 
 @pytest.mark.parametrize(
-    "content", [b"[]", b"{", b'{"id": 12, "Id": 12}', b'{"id": 12, "n": NaN}', b""]
+    "content",
+    [
+        b"[]",
+        b"{",
+        b"",
+        # A whole request, so that nothing but the guard itself refuses it.
+        json.dumps({**MOVIE, "Status": 3}).encode(),
+        json.dumps({**MOVIE, "extra": float("nan")}).encode(),
+        # Too large for a number: read as infinity.
+        json.dumps({**MOVIE, "extra": 0}).replace('"extra": 0', '"extra": 1e999').encode(),
+    ],
 )
 async def test_an_answer_that_is_no_object_is_refused(content: bytes) -> None:
     app = FakeSeerr()
@@ -478,6 +490,40 @@ async def test_a_status_that_changed_right_before_the_send_sends_nothing(status:
     app.request["status"] = status
     with pytest.raises(PlanRefused):
         await action.apply(Context(app, plan), plan)
+    assert app.writes == []
+
+
+async def test_a_type_that_changed_alone_sends_nothing() -> None:
+    # A movie has no seasons, so a TV show that lists none differs in its type only.
+    app = FakeSeerr(MOVIE)
+    plan = await planned(app)
+    app.request.update({"type": "tv", "seasons": []})
+    with pytest.raises(PlanRefused) as error:
+        await action.apply(Context(app, plan), plan)
+    assert error.value.code == "changed"
+    assert app.writes == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": REQUEST_ID + 1},
+        {"media": {**SHOW["media"], "tmdbId": TMDB_ID + 1}},
+        {"is4k": True},
+        {"seasons": [{"seasonNumber": 1}]},
+        {"updatedAt": "2030-02-03T05:00:00.000Z"},
+        {"requestedBy": {**ACCOUNT, "id": 5}},
+    ],
+)
+async def test_a_request_that_changed_right_before_the_send_sends_nothing(
+    change: dict[str, Any],
+) -> None:
+    app = FakeSeerr(SHOW)
+    plan = await planned(app, media_type="tv")
+    app.request.update(change)
+    with pytest.raises(PlanRefused) as error:
+        await action.apply(Context(app, plan), plan)
+    assert error.value.code == "changed"
     assert app.writes == []
 
 
@@ -638,15 +684,15 @@ async def test_a_persons_yes_declines_once_and_no_account_field_shows(
         f"The details, 2 in all: <<Asked by {NAME_SHOWN}>>, <<Asked on 2030-02-03 04:05 UTC>>. "
         "Status goes from <<pending>> to <<declined>>."
     )
-    for said in (
-        "The person who asked, and any channel Seerr is set up to tell, can get a message, with "
-        "no reason given.",
-        "MCParr can't undo a decline, and neither can Seerr 3",
-        "a watchlist can ask for it again by itself",
-        "people are told; an outside metadata provider is asked",
-        "Who is told: the person who asked, and whoever else the app is set up to tell.",
-    ):
-        assert said in question
+    assert (
+        "MCParr can't show the title: if unsure, look the request up in Seerr first. The person "
+        "who asked, and Seerr's channels, may be told, with no reason. MCParr can't undo it, and "
+        "a watchlist can request the title again. It also means: an outside metadata provider is "
+        "asked. Id "
+    ) in question
+    # Who is told is said once.
+    assert question.count("told") == 1
+    assert "Who is told" not in question
     assert not [secret for secret in SECRETS if secret in all_said]
 
 
@@ -724,6 +770,7 @@ async def test_a_no_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         {"updatedAt": "2030-02-03T05:00:00.000Z"},
         {"is4k": True},
         {"requestedBy": {**ACCOUNT, "displayName": "Another Madeup"}},
+        {"requestedBy": {**ACCOUNT, "id": 5}},
     ],
 )
 async def test_a_request_that_changed_before_the_yes_is_not_declined(
@@ -765,6 +812,17 @@ async def test_a_refusal_says_what_it_may_mean_and_passes_no_body_on(
     assert app.writes == [POST]
 
 
+async def test_a_404_is_journaled_as_an_error_that_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with served(tmp_path, monkeypatch, Person()) as (s, client, app):
+        app.faults[(*POST, 1)] = answer(404)
+        await call(client)
+        (settled,) = [row for row in s.rig.rows() if row["event"] == "settled"]
+    assert settled["outcome"] == "unknown"
+    assert settled["detail"] == "the app answered with an error, which does not say what it did"
+
+
 @pytest.mark.parametrize("fault", [answer(404), cut(httpx.ReadError), answer(500)])
 async def test_an_unknown_outcome_shows_what_is_there_now(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: Fault
@@ -773,13 +831,12 @@ async def test_an_unknown_outcome_shows_what_is_there_now(
     async with served(tmp_path, monkeypatch, person) as (s, client, app):
         app.faults[(*POST, 1)] = fault
         result = await call(client)
-        rows = [(row["event"], row["detail"]) for row in s.rig.rows()]
-        outcomes = [row for row in s.rig.rows() if row["event"] == "settled"]
+        (settled,) = [row for row in s.rig.rows() if row["event"] == "settled"]
     text = text_of(result)
     assert "MCParr cannot tell whether Seerr made the change" in text
     assert "Read back from Seerr: status is <<untrusted:seerr.value>>pending<</>>." in text
-    assert len(outcomes) == 1, rows
-    assert "unknown" in str(outcomes[0])
+    assert settled["outcome"] == "unknown"
+    assert "refused" not in str(settled)
     assert app.writes == [POST]
 
 
