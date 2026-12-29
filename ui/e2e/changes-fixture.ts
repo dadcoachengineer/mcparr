@@ -30,6 +30,7 @@ export const CHANGES = {
             "episodes of a series that is monitored.",
           class: "local",
           asks_a_person: false,
+          asks_anyway: null as string | null,
           on: false,
           in_force: false,
         },
@@ -48,13 +49,20 @@ export const CHANGES = {
           sentence: "Monitors or unmonitors one series.",
           class: "local",
           asks_a_person: false,
+          asks_anyway: null as string | null,
           on: true,
           in_force: false,
         },
       ],
     },
   ],
-  confirmers: [] as { name: string; title: string; app: string; confirmer: string }[],
+  confirmers: [] as {
+    name: string;
+    title: string;
+    app: string;
+    confirmer: string;
+    asks_anyway: string | null;
+  }[],
   all_person: false,
   limits: [
     ["local.per_hour", 60, 0, 10000],

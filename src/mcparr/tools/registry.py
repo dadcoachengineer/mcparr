@@ -57,7 +57,7 @@ from mcparr import reasons
 from mcparr.config import Tools
 from mcparr.outbound.client import ServiceClient
 from mcparr.writes.argument_kinds import DECLARED_KINDS, kind_of
-from mcparr.writes.classes import ActionClass, ArgKind
+from mcparr.writes.classes import MAX_ITEMS, ActionClass, ArgKind
 from mcparr.writes.spec import ActionSpec
 from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule
 
@@ -649,10 +649,12 @@ def check_input_schema(
     schema: Mapping[str, Any],
     allowed: frozenset[tuple[str, str]] = _PASSTHROUGH_ALLOWED,
     acted: frozenset[str] = frozenset(),
+    lists: bool = False,
 ) -> None:
     """Refuse an input schema that could carry passthrough (R3). ``allowed`` holds the named
     exceptions, as pairs of a tool and an argument; ``acted`` an action's arguments of
-    ``ArgKind.ACTED``, which need no pattern."""
+    ``ArgKind.ACTED``, which need no pattern. With ``lists``, for an action alone, an argument
+    can be a list of 1 to at most :data:`MAX_ITEMS` items."""
     if schema.get("type") != "object" or schema.get("additionalProperties") is not False:
         raise RegistryError(f"{tool}: input is an object with no additional properties")
     properties = schema.get("properties", {})
@@ -670,6 +672,13 @@ def check_input_schema(
             if len(non_null) != 1:
                 raise RegistryError(f"{tool}.{name}: an argument has one type")
             resolved = {**non_null[0], **{k: v for k, v in resolved.items() if k != "anyOf"}}
+        if lists and resolved.get("type") == "array":
+            least, most = resolved.get("minItems"), resolved.get("maxItems")
+            if type(least) is not int or type(most) is not int or not 1 <= least <= most:
+                raise RegistryError(f"{tool}.{name}: a list has minItems and maxItems")
+            if most > MAX_ITEMS:
+                raise RegistryError(f"{tool}.{name}: a list takes at most {MAX_ITEMS} items")
+            resolved = _resolve(resolved.get("items", {}), schema)
         _check_property(tool, name, resolved, allowed, name in acted)
 
 
@@ -846,6 +855,48 @@ def _option(
     return option
 
 
+def _unpacked(where: str, member: Any, outer: list[object]) -> tuple[Any, list[object]]:
+    """The type inside ``member`` and its constraints: ``outer`` ones, and those of its
+    ``Annotated``."""
+    if get_origin(member) is not Annotated:
+        return member, outer
+    constraints = outer
+    member, *inner = get_args(member)
+    if any(type(item) is not ArgKind for item in constraints) and any(
+        type(item) is not ArgKind for item in inner
+    ):
+        raise RegistryError(f"{where}: constraints are in one place")
+    for item in inner:
+        if not isinstance(item, FieldInfo):
+            constraints = [*constraints, item]
+        elif item.json_schema_extra is None:
+            constraints = [*constraints, *item.metadata]
+        else:
+            raise RegistryError(f"{where}: nothing is added to a schema inside a type")
+    return member, constraints
+
+
+def _list_option(
+    where: str, annotation: Any, constraints: list[object], marked: bool
+) -> dict[str, Any]:
+    """The schema of a list an action takes: from 1 to at most :data:`MAX_ITEMS` whole numbers,
+    or texts an app acts on. Nothing else is taken in a list."""
+    if len(get_args(annotation)) != 1:
+        raise RegistryError(f"{where}: a list says what it holds")
+    (item,) = get_args(annotation)
+    base, inner = _unpacked(where, item, [])
+    option = _option(where, base, inner, False)
+    said = [one for one in inner if type(one) is ArgKind]
+    if not (base is int or (base is str and said == [ArgKind.ACTED])):
+        raise RegistryError(f"{where}: a list holds whole numbers or ArgKind.ACTED texts")
+    found: dict[type, Any] = {type(one): one for one in constraints}
+    if marked or len(found) != len(constraints) or set(found) != {_MIN_LENGTH, _MAX_LENGTH}:
+        raise RegistryError(f"{where}: a list has a min_length and a max_length, and no more")
+    # The bounds themselves are judged in the published schema, by check_input_schema.
+    least, most = found[_MIN_LENGTH].min_length, found[_MAX_LENGTH].max_length
+    return {"type": "array", "items": option, "minItems": least, "maxItems": most}
+
+
 def _argument_options(where: str, info: FieldInfo) -> list[dict[str, Any]]:
     """What an argument takes, but for nothing, one schema for each type. Its constraints are in
     one place: on the field, or inside its ``Annotated`` member of a union. An ``ArgKind`` is no
@@ -858,21 +909,10 @@ def _argument_options(where: str, info: FieldInfo) -> list[dict[str, Any]]:
     for member in get_args(annotation) if union else (annotation,):
         if member is NoneType:
             continue
-        constraints: list[object] = info.metadata
-        if get_origin(member) is Annotated:
-            member, *inner = get_args(member)
-            if any(type(item) is not ArgKind for item in constraints) and any(
-                type(item) is not ArgKind for item in inner
-            ):
-                raise RegistryError(f"{where}: constraints are in one place")
-            for item in inner:
-                if not isinstance(item, FieldInfo):
-                    constraints = [*constraints, item]
-                elif item.json_schema_extra is None:
-                    constraints = [*constraints, *item.metadata]
-                else:
-                    raise RegistryError(f"{where}: nothing is added to a schema inside a type")
-        options.append(_option(where, member, constraints, info.json_schema_extra is not None))
+        member, constraints = _unpacked(where, member, info.metadata)
+        marked = info.json_schema_extra is not None
+        build = _list_option if get_origin(member) is list else _option
+        options.append(build(where, member, constraints, marked))
     return options
 
 
@@ -918,7 +958,12 @@ def _check_action_argument(spec: ActionSpec, name: str, info: FieldInfo) -> None
         raise RegistryError(f"{where}: an argument has one type")
     said = kind_of(spec.input_model, name)
     for option in options:
-        _check_property(spec.name, name, option, frozenset(), said is ArgKind.ACTED)
+        # A list is judged by its items; its own bounds were judged when the schema was built.
+        listed = option.get("type") == "array"
+        if listed and not info.is_required() and info.default is not None:
+            raise RegistryError(f"{where}: a list has no default but None")
+        one = option["items"] if listed else option
+        _check_property(spec.name, name, one, frozenset(), said is ArgKind.ACTED)
     # What the guard cannot judge when it is called is not registered.
     if said is None and any(o.get("type") == "string" or "enum" in o for o in options):
         raise RegistryError(f"{where}: the kind of this text cannot be told")
@@ -985,7 +1030,7 @@ def _check_action(spec: ActionSpec, request_rules: Mapping[str, frozenset[str]])
     # What a client is shown passes the same rules as a read tool's.
     fields = spec.input_model.model_fields
     acted = frozenset(n for n in fields if kind_of(spec.input_model, n) is ArgKind.ACTED)
-    check_input_schema(spec.name, spec.input_schema, allowed=frozenset(), acted=acted)
+    check_input_schema(spec.name, spec.input_schema, allowed=frozenset(), acted=acted, lists=True)
     rules = request_rules.get(spec.service, frozenset())
     if not rules:
         raise RegistryError(f"{spec.name}: {spec.service} has no R1 request list")

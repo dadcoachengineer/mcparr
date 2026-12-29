@@ -45,6 +45,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -179,7 +180,7 @@ _LENGTHS: Final = {
     "tool": 100,
     "instance": 100,
     "target": 500,
-    "plan": 4000,
+    "plan": 8000,  # holds the title of every item of a change; a cut row says so
     "detail": 1000,
 }
 
@@ -335,11 +336,48 @@ class Entry:
     # stored as given or the row is refused.
     target_ref: str | None = None
     plan: str | None = None
+    # The titles of what the change takes, stored after ``plan`` in its column.
+    items: tuple[str, ...] = ()
     fingerprint: str | None = None
     confirmed_by: str | None = None
     latency_ms: int | None = None
     status: int | None = None
     detail: str | None = None
+
+
+# An item that ends where a value would start, or starts as the value of a name before it.
+_FIRST_HALF: Final = re.compile(
+    r"""[:=]\s*(?:(?:bearer|basic|digest|token|apikey)\b)?\s*["']?\s*$""", re.IGNORECASE
+)
+_SECOND_HALF: Final = re.compile(r"\s*[:=]")
+_PROBE: Final = "zq7probe"
+# What a row keeps free to say that its plan was cut.
+_CUT_ROOM: Final = 40
+
+
+def _opens(item: str, mask: Callable[[str], str]) -> bool:
+    """Whether ``item`` leaves a name open, so that what follows it would be hidden as its value
+    if the two were one text: the next item is then withheld."""
+    if _FIRST_HALF.search(item):
+        return True
+    return mask(item) == item and _PROBE not in mask(f"{item} {_PROBE}")
+
+
+def _with_items(plan: str, items: list[str], room: int) -> str:
+    """``plan`` and then ``items`` within ``room`` characters. What does not fit is left out, an
+    item whole, and the row says so."""
+    whole = f"{plan}; items: {' | '.join(items)}" if items else plan
+    if len(whole) <= room:
+        return whole
+    if not items:
+        return f"{plan[: room - _CUT_ROOM]} [cut]"
+    text = plan[: room - _CUT_ROOM]
+    for index, item in enumerate(items):
+        longer = f"{text}{' | ' if index else '; items: '}{item}"
+        if len(longer) > room - _CUT_ROOM:
+            return f"{text} [cut: {len(items) - index} more items]"
+        text = longer
+    return f"{text} [cut]"
 
 
 @dataclass(frozen=True)
@@ -1471,7 +1509,7 @@ class Journal:
         holds withheld, and every other field kept only in its own shape."""
         held = False
 
-        def free(name: str, value: str | None) -> str | None:
+        def free(name: str, value: str | None, limit: int | None = None) -> str | None:
             nonlocal held
             if value is None:
                 return None
@@ -1489,7 +1527,37 @@ class Journal:
             except Exception:  # noqa: BLE001 - a text that cannot be masked is not stored
                 _log.exception("a journal text was not masked")
                 return WITHHELD
-            return masked[: _LENGTHS[name]]
+            return masked[: _LENGTHS[name] if limit is None else limit]
+
+        def planned() -> str | None:
+            """The plan and its items, each masked by itself: one that reads like a header or
+            a password hides nothing of the next, unless it ends where the value would start."""
+            nonlocal held
+            room = _LENGTHS["plan"]
+            plan = free("plan", entry.plan, sys.maxsize)
+            if plan is None or plan == WITHHELD:
+                return plan
+            items: list[str] = []
+            if entry.items:
+                if self._holds is None or self._mask is None:
+                    return WITHHELD
+                try:
+                    # A value held, split over items. Each item is looked at once more alone.
+                    for joined in ("".join(entry.items), " ".join(entry.items)):
+                        if self._holds(_encodable(joined)):
+                            held = True
+                            return WITHHELD
+                    taken = False
+                    for item in entry.items:
+                        shown = free("plan", item, sys.maxsize)
+                        if shown is None or shown == WITHHELD:
+                            return WITHHELD
+                        items.append(WITHHELD if taken or _SECOND_HALF.match(item) else shown)
+                        taken = _opens(_encodable(item), self._mask)
+                except Exception:  # noqa: BLE001 - a text that cannot be masked is not stored
+                    _log.exception("a journal item was not masked")
+                    return WITHHELD
+            return _with_items(plan, items, room)
 
         def shaped(value: str | None, fits: Callable[[str], bool]) -> str | None:
             nonlocal held
@@ -1520,7 +1588,7 @@ class Journal:
             "class": word(entry.action_class),
             "target": free("target", entry.target),
             "target_ref": self._target_ref(entry.target_ref),
-            "plan": free("plan", entry.plan),
+            "plan": planned(),
             "fingerprint": shaped(
                 entry.fingerprint, lambda text: _FINGERPRINT.fullmatch(text) is not None
             ),

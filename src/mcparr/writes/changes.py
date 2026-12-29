@@ -65,7 +65,7 @@ from mcparr.writes.settings import TARGET_KEY, Policy, PolicyValue, WriteSetting
 _log = logging.getLogger("mcparr.writes.changes")
 
 HEALTH_UNRECORDED: Final = "writes:unrecorded"
-# The journal keeps 4000 characters of a row's plan, after masking: a change that needs more is
+# The journal keeps 8000 characters of a row's plan, after masking: a change that needs more is
 # written in several rows.
 _ROW_CHARS: Final = 3000
 _ITEM_CHARS: Final = 600

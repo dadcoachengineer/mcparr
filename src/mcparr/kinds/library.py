@@ -272,7 +272,8 @@ class LibraryPage(ToolOutput):
     unclear: dict[str, int] | None = Field(
         default=None,
         exclude_if=lambda value: not value,
-        description="How many entries could not answer a filter (no size, date or flag) and are "
+        description="How many entries could not answer a filter (no size, date, flag, status or "
+        "episode numbers) and are "
         "left out of it, by the filter's name: they are not counted as matching or as not",
     )
     not_stated: dict[str, int] | None = Field(

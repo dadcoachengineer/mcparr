@@ -8,10 +8,13 @@ way to compare a tier with a class.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from enum import Enum
 from types import MappingProxyType
 from typing import Final
+
+# The most items one argument's list, or one change, can name.
+MAX_ITEMS: Final = 25
 
 
 class ActionClass(Enum):
@@ -70,6 +73,49 @@ class Audience(Enum):
     APP_CHANNELS = "app_channels"
     """The app's own notification connections, set up by the owner."""
     OTHERS = "others"
+
+
+class PersonReason(Enum):
+    """Why a person has to confirm one change, though the action and the settings would let the
+    assistant: what the plan read decides it. Each value is MCParr's own clause, read after
+    "when" in a description and at the start of a sentence in a preview. No setting lifts it."""
+
+    NEW_NAME = "the change makes a new name in the app, such as a tag"
+    PRIVATE_TRACKER = "the torrent is on a private tracker"
+    UNKNOWN_TRACKER = "MCParr can't tell whether the torrent's tracker is private"
+    NOT_SAFE_TO_RESTART = "the owner has not marked this container as safe to restart"
+
+
+class Privacy(Enum):
+    """Whether the tracker of a torrent is private, as the plan of an action on it read it."""
+
+    PUBLIC = "public"
+    PRIVATE = "private"
+    UNKNOWN = "unknown"
+
+
+def reason_sentences(reasons: Collection[PersonReason], *, past: bool = False) -> list[str]:
+    """MCParr's sentence for each of ``reasons``, always in the same order. ``past`` words them
+    for the answer about a change a person has already said yes to."""
+    has = "had" if past else "has"
+    return [
+        f"{reason.value[0].upper()}{reason.value[1:]}, so a person {has} to confirm this change."
+        for reason in PersonReason
+        if reason in reasons
+    ]
+
+
+def may_ask_clauses(reasons: Collection[PersonReason]) -> str | None:
+    """``when X, or when Y`` for an action whose plan can give ``reasons``; None where it gives
+    none."""
+    clauses = [reason.value for reason in PersonReason if reason in reasons]
+    return f"when {', or when '.join(clauses)}" if clauses else None
+
+
+def may_ask_words(reasons: Collection[PersonReason]) -> str | None:
+    """For a description of an action whose plan can give ``reasons``; None where it gives none."""
+    when = may_ask_clauses(reasons)
+    return None if when is None else f"A person has to confirm a change {when}."
 
 
 class ArgKind(Enum):

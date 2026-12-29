@@ -46,7 +46,7 @@ from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, MARKS, same_marks
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.tools.registry import ToolContext, ToolInput
-from mcparr.writes.classes import Confirmer, Tier, allows
+from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments
 from mcparr.writes.journal import Entry, Journal, Refused, Settler
@@ -69,9 +69,11 @@ from mcparr.writes.preview import (
     Reply,
     Stop,
     authorization_of,
+    may_delegate,
     plan_words,
 )
-from mcparr.writes.spec import ApplyResult, Outcome, Plan
+from mcparr.writes.settings import WriteSettings
+from mcparr.writes.spec import ApplyResult, Outcome, Plan, person_reasons
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
     MIN_PERSON_SECONDS,
@@ -120,9 +122,10 @@ TARGET_CHANGED: Final = f"The target changed since the preview; preview again. {
 _CODE_IS_OVER: Final = (
     "MCParr's settings now ask a person to confirm this change, so this code can no longer be used."
 )
-NOW_A_PERSON: Final = (
-    f"{_CODE_IS_OVER} To have a person asked, call again without confirm_token. {NOTHING}"
-)
+_ASK_AGAIN: Final = "To have a person asked, call again without confirm_token."
+NOW_A_PERSON: Final = f"{_CODE_IS_OVER} {_ASK_AGAIN} {NOTHING}"
+# The same where what the app shows now asks a person, and no setting does.
+_CODE_IS_NOT_ENOUGH: Final = "So this code can no longer be used."
 # What answers a question that no answer can send any longer.
 VOIDED: Final = f"MCParr's settings changed after this question was asked; call again. {NOTHING}"
 LEVEL_CHANGED: Final = (
@@ -207,8 +210,15 @@ class _Sender:
 class _ApplyContext(PlanContext):
     """The reads of the plan's context and one sender, for the previewed instance."""
 
-    def __init__(self, inner: ToolContext, kind: str, instance: str, sender: _Sender) -> None:
-        super().__init__(inner, kind, instance)
+    def __init__(
+        self,
+        inner: ToolContext,
+        kind: str,
+        instance: str,
+        writes: WriteSettings,
+        sender: _Sender,
+    ) -> None:
+        super().__init__(inner, kind, instance, writes)
         self._sender = sender
 
     def writer(self, instance: str) -> _Sender:
@@ -528,12 +538,12 @@ class Confirms:
         await self._guard(call, gate, arguments, turn)
         if kept is None or _expired(gate, kept, person=person):
             await self._end(call, gate, turn, QUESTION_ENDED if person else ENDED)
-        confirmer = self._previews.confirmer_of(call.action, gate.runtime)
+        confirmer = self._previews.confirmer_of(call.action, gate.runtime, plan=turn.plan)
         if not person and (turn.needs_person or confirmer is Confirmer.PERSON):
             why = self._previews.why_not_asked(call, gate)
             said = NOW_A_PERSON
             if why is not None:
-                why = with_way_out(why, call.action.owner_may_delegate)
+                why = with_way_out(why, may_delegate(call.action, turn.plan))
                 said = f"{_CODE_IS_OVER} {why} {NOTHING}"
             await self._end(call, gate, turn, said)
         identity = turn.plan.target.identity
@@ -654,6 +664,14 @@ class Confirms:
                 outcome=reply.outcome,
                 reason=reply.reason,
                 detail=detail,
+            )
+        # A code never confirms a plan that needs a person, also where this one is the first to.
+        needs = person_reasons(call.action, fresh)
+        if needs and not turn.needs_person:
+            why = self._previews.why_not_asked(call, gate)
+            said = [*reason_sentences(needs), _CODE_IS_NOT_ENOUGH, why or _ASK_AGAIN, NOTHING]
+            await self._end(
+                call, gate, turn, " ".join(said), plan=turn.plan, confirmed_by=confirmed_by
             )
         try:
             same = turn.check_state(fresh)
@@ -780,7 +798,7 @@ class Confirms:
     ) -> Reply:
         """Record the change as ``sending``, run the action, and record how it ended."""
         call, gate, turn = change.call, change.gate, change.turn
-        said = self._previews.describe(call, gate.instance, change.plan)
+        said = self._previews.describe(call, gate.instance, change.plan, reasons="past")
         identity = change.plan.target.identity
         check = self._limits.check(self._subject(call, gate, turn, identity))
         latency_ms = change.latency_ms
@@ -833,6 +851,7 @@ class Confirms:
             self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
             action.service,
             gate.instance,
+            gate.runtime.writes,
             sender,
         )
         result = None
@@ -1038,6 +1057,7 @@ class Confirms:
                 ),
                 "target": {"title": said.title, "path_ending": said.tail},
                 "changes": said.changes,
+                **said.more(),
             }
         return Reply(outcome, reason, "\n".join(lines), structured)
 
@@ -1171,6 +1191,7 @@ class Confirms:
                 target=plan.target.title,
                 target_ref=target_reference(gate.instance, plan.target.identity),
                 plan=plan_words(plan),
+                items=plan.items,
                 fingerprint=state,
                 confirmed_by=confirmed_by,
                 latency_ms=latency_ms,
@@ -1266,13 +1287,19 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+# What of a success's structured answer a repeat gets again.
+_KEPT: Final = ("target", "changes", "items", "person_needed")
+
+
 def _encoded(reply: Reply, word: str) -> str:
     """``reply`` as the store keeps it, within its size: the text is cut where it is too long."""
     text = plain_markers(reply.text)
     # The target and the changes of a success, masked as in the text, for a repeat's answer.
     shown = None
     if reply.structured is not None:
-        shown = plain_markers({key: reply.structured[key] for key in ("target", "changes")})
+        shown = plain_markers(
+            {key: reply.structured[key] for key in _KEPT if key in reply.structured}
+        )
 
     def written(body: str, more: Any) -> bytes:
         answer = {"outcome": reply.outcome, "reason": reply.reason, "word": word, "text": body}

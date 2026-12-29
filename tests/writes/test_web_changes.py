@@ -7,6 +7,7 @@ import contextlib
 import copy
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from mcparr.service import WRITES_HEALTH_KEY
 from mcparr.web import api, instances
 from mcparr.web import writes as page
 from mcparr.writes.actions.sonarr import SET_MONITORED
+from mcparr.writes.classes import PersonReason
 from mcparr.writes.journal import HEAD_FILE, KEY_FILE
 from mcparr.writes.lease import Lease
 from writes.action_fixtures import action, register
@@ -112,6 +114,7 @@ async def test_looking_at_the_page_writes_nothing(tmp_path: Path, one_action: No
         "sentence": "Sets a flag.",
         "class": "local",
         "asks_a_person": False,
+        "asks_anyway": None,
         "on": False,
         "in_force": False,
     }
@@ -496,6 +499,7 @@ async def test_the_real_action_is_offered_as_the_page_says_it(
             "sentence": page.OWNER_SENTENCES["sonarr_set_monitored"],
             "class": "local",
             "asks_a_person": True,
+            "asks_anyway": None,
             "on": False,
             "in_force": False,
         }
@@ -506,6 +510,7 @@ async def test_the_real_action_is_offered_as_the_page_says_it(
             "title": "Monitor or unmonitor a series",
             "app": "Sonarr",
             "confirmer": "person",
+            "asks_anyway": None,
         }
     ]
     status, saved = await save(site, REAL_ON)
@@ -616,13 +621,35 @@ async def test_another_server_holding_the_lease_is_said(tmp_path: Path, one_acti
     assert offered(answer)["in_force"] is False
 
 
-async def test_an_action_on_a_torrent_is_never_said_to_be_offered(
+async def test_an_action_on_a_torrent_is_offered_and_says_when_a_person_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     register(monkeypatch, action(targets_torrent=True))
     status, answer = await save(Site(tmp_path), ALL_ON)
     assert status == 200, answer
-    assert answer["offered"] == []
+    row = offered(answer)
+    assert row["in_force"] is True
+    assert row["sentence"] == (
+        "A fixture action. A person has to confirm a change when the torrent is on a private "
+        "tracker, or when MCParr can't tell whether the torrent's tracker is private."
+    )
+
+
+@pytest.mark.parametrize("owner", [None, "model"])
+async def test_an_action_that_may_ask_a_person_says_when_in_both_places(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str | None
+) -> None:
+    may_ask = replace(SET_MONITORED, plan_reasons=frozenset({PersonReason.NEW_NAME}))
+    register(monkeypatch, action(), may_ask)
+    kinds = {**FAKE_SERVICE_KINDS, "sonarr": KINDS["sonarr"]}
+    writes: dict[str, Any] = {} if owner is None else {"confirmers": {may_ask.name: owner}}
+    site = Site(tmp_path, kinds=kinds, instances=[ARR, SONARR], writes=writes)
+    answer = await view(site)
+    when = "when the change makes a new name in the app, such as a tag"
+    shows = next(i for i in answer["instances"] if i["name"] == "shows")
+    [row] = shows["actions"]
+    assert (row["asks_anyway"], row["asks_a_person"]) == (when, owner is None)
+    assert [choice["asks_anyway"] for choice in answer["confirmers"]] == [when]
 
 
 # --- what cannot be read is not written over ------------------------------------------------------

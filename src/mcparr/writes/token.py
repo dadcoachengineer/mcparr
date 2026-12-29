@@ -198,6 +198,9 @@ def _plan_bytes(plan: Plan) -> bytes:
             "changes": [[change.field, change.old, change.new] for change in plan.changes],
             "no_change": plan.no_change,
             "facts": plan.facts,
+            "reasons": sorted(reason.name for reason in plan.person_reasons),
+            "privacy": None if plan.privacy is None else plan.privacy.name,
+            "items": plan.items,
         }
     )
 
@@ -500,8 +503,13 @@ class PreviewStore:
         claims = binding._claims()
         if plan.no_change:
             raise PreviewInvalid
-        # A person for anything but a plain "model", and for a destructive action whatever is said.
-        person = confirmer is not Confirmer.MODEL or binding.action_class is ActionClass.DESTRUCTIVE
+        # A person for anything but a plain "model", and whatever is said for a destructive
+        # action and for a plan that gives a reason.
+        person = (
+            confirmer is not Confirmer.MODEL
+            or binding.action_class is ActionClass.DESTRUCTIVE
+            or bool(plan.person_reasons)
+        )
         if person and not binding.session:
             raise PreviewInvalid
         written = _plan_bytes(plan)

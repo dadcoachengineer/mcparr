@@ -25,10 +25,12 @@ import json
 import logging
 import secrets
 import time
+import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
+from urllib.parse import parse_qsl
 
 import anyio
 import anyio.to_thread
@@ -45,17 +47,27 @@ from mcparr.kinds.common import text as app_text
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
+from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
-from mcparr.writes.classes import Confirmer, Tier, allows
+from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments, check_request
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, ExpectedRequest, Plan, PlanRefused
+from mcparr.writes.settings import Restarts, Tags, WriteSettings
+from mcparr.writes.spec import (
+    FIELD_NAME,
+    ActionSpec,
+    ExpectedRequest,
+    Plan,
+    PlanRefused,
+    person_reasons,
+)
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
+    MAX_ANSWER_BYTES,
     Binding,
     Issued,
     PreviewError,
@@ -97,6 +109,13 @@ MAY_HAVE_SENT_BEFORE: Final = (
     "look in the journal or the app before doing anything else."
 )
 NOTHING: Final = "Nothing was sent."
+# What the answer kept for a repeat needs beside what the preview already says of the change: the
+# outcome, MCParr's first and last lines and the marks of the JSON.
+_KEPT_ROOM: Final = 2048
+TOO_MANY_ITEMS: Final = (
+    f"This change names more items than MCParr can show: at most {MAX_ITEMS}, and fewer where "
+    f"their titles are long. Send fewer. {NOTHING}"
+)
 INTERNAL: Final = "internal error; nothing was sent"
 NOT_HERE: Final = f"changes are not available on this server now. {NOTHING}"
 NOT_FOR_CALLER: Final = f"this action is not available to this caller. {NOTHING}"
@@ -266,13 +285,17 @@ def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
 
 
 class PlanContext:
-    """What ``plan`` can reach: the reads of its action on the one instance of the preview. It
-    has no sender, and it keeps every client it gave out, to close them."""
+    """What ``plan`` can reach: the reads of its action on the one instance of the preview, and
+    of the owner's settings the tags and that instance's restarts alone (PRD rule R7), from the
+    runtime the gate found. It has no sender, and it keeps every client it gave out, to close
+    them."""
 
-    def __init__(self, inner: ToolContext, kind: str, instance: str) -> None:
+    def __init__(self, inner: ToolContext, kind: str, instance: str, writes: WriteSettings) -> None:
         self._inner = inner
         self._kind = kind
         self._instance = instance
+        self._tags = writes.tags
+        self._restarts = writes.docker.get(instance, Restarts())
         self.clients: list[ServiceClient] = []
 
     def instances(self, kind: str) -> list[str]:
@@ -296,6 +319,14 @@ class PlanContext:
         self._only(instance)
         return self._inner.options(instance)
 
+    def tags(self, instance: str) -> Tags:
+        self._only(instance)
+        return self._tags
+
+    def restarts(self, instance: str) -> Restarts:
+        self._only(instance)
+        return self._restarts
+
     async def close(self) -> None:
         """Close every client that was given out. A cancel does not cut this short."""
         with anyio.CancelScope(shield=True):
@@ -305,6 +336,22 @@ class PlanContext:
                         await client.aclose()
                     except Exception as error:  # noqa: BLE001 - the others are closed too
                         _log.warning("a client was not closed (%s)", type(error).__name__)
+
+
+def _twice(items: list[Any]) -> bool:
+    """Whether two items of a list are one: texts that differ in letter case, in the form of a
+    character or in the space around them alone count as one, as an app may read them."""
+    found = {
+        unicodedata.normalize("NFKC", item).strip().casefold() if isinstance(item, str) else item
+        for item in items
+    }
+    return len(found) != len(items)
+
+
+def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
+    """Whether a refusal may say that the owner can give this change to the assistant. Never
+    where the plan gives a reason: no setting lifts one."""
+    return action.owner_may_delegate and not (plan is not None and person_reasons(action, plan))
 
 
 def authorization_of(request: HTTPConnection) -> str | None:
@@ -379,19 +426,25 @@ class Previews:
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
         await self._guard_arguments(call, gate, arguments)
-        confirmer = self.confirmer_of(call.action, gate.runtime)
+        confirmer = self.confirmer_of(call.action, gate.runtime, plan=None)
         dry_run = arguments.model_dump()["dry_run"]
-        if confirmer is Confirmer.PERSON:
+        # Refused before anything is read, unless the plan may have a reason of its own: then
+        # the answer has to give it, and may not offer the owner's way out.
+        if confirmer is Confirmer.PERSON and not call.action.may_ask:
             self._askable(call, gate, dry_run=dry_run)
         plan = await self.plan(call, gate, arguments)
         try:
             state = fingerprint(plan)
         except PreviewError:
             raise refused(UNPREVIEWABLE) from None
+        confirmer = self.confirmer_of(call.action, gate.runtime, plan=plan)
         if plan.no_change:
             self.still(call, gate)
             person = confirmer is Confirmer.PERSON
             return self._shown(call, gate, plan, status="no_change", person=person)
+        self._repeats_whole(call, gate.instance, plan)
+        if confirmer is Confirmer.PERSON:
+            self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
         await self._guard_request(call, gate, plan, state)
         await self.limit(
@@ -415,19 +468,23 @@ class Previews:
             person = confirmer is Confirmer.PERSON
             why = self.why_not_asked(call, gate) if person else None
             if why is not None:
-                why = with_way_out(why, call.action.owner_may_delegate)
+                why = with_way_out(why, may_delegate(call.action, plan))
             return self._shown(call, gate, plan, status="dry_run", person=person, unasked=why)
         if confirmer is Confirmer.PERSON:
             return ToAsk(gate, arguments, plan)
         return self._issue(call, gate, arguments, plan, confirmer)
 
-    def _askable(self, call: Call, gate: Gate, *, dry_run: bool) -> None:
-        """Refuse, before anything is read, a change a person has to confirm where nobody can
-        be asked. A dry run asks nobody."""
+    def _askable(self, call: Call, gate: Gate, *, dry_run: bool, plan: Plan | None = None) -> None:
+        """Refuse a change a person has to confirm where nobody can be asked, with the reasons
+        of ``plan`` where it gives any. A dry run asks nobody."""
         why = None if dry_run else self.why_not_asked(call, gate)
         if why is not None:
             said = NOT_LISTED if why == NOT_LISTED_HERE else NEEDS_PERSON
-            raise refused(with_way_out(said, call.action.owner_may_delegate))
+            reasons_of_plan = (
+                () if plan is None else reason_sentences(person_reasons(call.action, plan))
+            )
+            said = " ".join([*reasons_of_plan, said])
+            raise refused(with_way_out(said, may_delegate(call.action, plan)))
 
     def why_not_asked(self, call: Call, gate: Gate) -> str | None:
         """Why nobody can be asked through this call's client; None where somebody can."""
@@ -454,6 +511,11 @@ class Previews:
                 sent, sort_keys=True
             ):
                 what = f"invalid arguments: {name}: send the value in its own type"
+                raise Stop(self._invalid(call, what))
+        # Before anything is read: no action has to think of an item that is named twice.
+        for name, value in dumped.items():
+            if isinstance(value, list) and _twice(value):
+                what = f"invalid arguments: {name}: an item is there twice; send each one once"
                 raise Stop(self._invalid(call, what))
         if call.confirms and dumped["dry_run"]:
             raise Stop(self._invalid(call, "invalid arguments: dry_run takes no confirm_token"))
@@ -535,7 +597,7 @@ class Previews:
             call.journal_busy = refusal.code is Code.UNWRITABLE
             raise await deny(LOCKED, reasons.SWITCHED_OFF)
         # What the list of tools asks too. Switched on is not offered while the settings that are
-        # running are not in the journal, nor for an action on a torrent.
+        # running are not in the journal.
         if config.name not in self._service.offered_instances(action):
             raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
         gate = Gate(runtime, tier, token_id, principal, config.name, config.url, credentials)
@@ -555,8 +617,9 @@ class Previews:
                 raise refused(LEVEL_CHANGED)
             raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
 
-    def confirmer_of(self, action: ActionSpec, runtime: Runtime) -> Confirmer:
-        return runtime.writes.confirmer(action)
+    def confirmer_of(self, action: ActionSpec, runtime: Runtime, *, plan: Plan | None) -> Confirmer:
+        """Who confirms: ``plan`` is the change's, or None where there is none yet."""
+        return runtime.writes.confirmer(action, plan)
 
     # --- limits and the journal ------------------------------------------------------------------
 
@@ -608,6 +671,10 @@ class Previews:
             replaced(entry.instance),
         )
         target, plan, detail = replaced(entry.target), replaced(entry.plan), replaced(entry.detail)
+        # An item by itself, and a value split over two of them.
+        plan = plan or any(
+            replaced(one) for one in (*entry.items, "".join(entry.items), " ".join(entry.items))
+        )
         if not (client or tool or instance or target or plan or detail):
             return entry
         said = WITHHELD if detail else entry.detail
@@ -618,6 +685,7 @@ class Previews:
             instance=WITHHELD if instance else entry.instance,
             target=WITHHELD if target else entry.target,
             plan=WITHHELD if plan else entry.plan,
+            items=() if plan else entry.items,
             detail=HELD_REMOVED if said is None else f"{said}; {HELD_REMOVED}",
         )
 
@@ -661,6 +729,7 @@ class Previews:
                 # A limit's refusal says what was asked. The guard's (``said``) does not: there
                 # the request itself was found unsafe.
                 plan=plan_words(plan) if reason is Reason.LIMIT and plan is not None else said,
+                items=plan.items if reason is Reason.LIMIT and plan is not None else (),
                 fingerprint=state,
                 detail=reason.value,
                 confirmed_by=confirmed_by,
@@ -755,13 +824,19 @@ class Previews:
             if round_trip and body is not None:
                 # The rest is what the app itself returned, which the rule holds it to.
                 body = {change.field: body[change.field] for change in plan.changes}
-            await check_request(
-                path=built.url.path,
-                query=dict(built.url.params),
-                body=body,
-                held=self._service.held_since(call.began),
-                authorization=authorization_of(request),
-            )
+            bodies: list[object] = [body]
+            if built.headers.get("content-type") == "application/x-www-form-urlencoded":
+                # As it goes out too: a list of names is one value there, commas and all. The
+                # names before they are joined are still read as a list.
+                bodies.append(dict(parse_qsl(built.content.decode(), keep_blank_values=True)))
+            for one in bodies:
+                await check_request(
+                    path=built.url.path,
+                    query=dict(built.url.params),
+                    body=one,
+                    held=self._service.held_since(call.began),
+                    authorization=authorization_of(request),
+                )
         except (ValueError, RequestNotAllowed) as error:
             _log.error(
                 "%s: the request of a plan cannot be built (%s at %s)",
@@ -780,6 +855,7 @@ class Previews:
             self._service.plan_context(gate.runtime, action, gate.instance, gate.credentials),
             action.service,
             gate.instance,
+            gate.runtime.writes,
         )
         try:
             plan = None
@@ -787,7 +863,7 @@ class Previews:
                 plan = await action.plan(context, arguments)
             if plan is None:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
-            return plan
+            return self._held_to_rules(action, plan)
         except PlanRefused as found:
             raise refused(f"{found.message} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
@@ -802,6 +878,16 @@ class Previews:
             raise Stop(Reply("error", reasons.INTERNAL, text)) from None
         finally:
             await context.close()
+
+    def _held_to_rules(self, action: ActionSpec, plan: Plan) -> Plan:
+        """``plan`` with every reason for a person written into it, so that the fingerprint and
+        the store have them. One that names too many items to show each is refused."""
+        if plan.privacy is not None and not action.targets_torrent:
+            _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
+            raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
+        if len(plan.items) > MAX_ITEMS:
+            raise refused(TOO_MANY_ITEMS)
+        return replace(plan, person_reasons=person_reasons(action, plan))
 
     # --- the preview -----------------------------------------------------------------------------
 
@@ -877,10 +963,37 @@ class Previews:
             seconds=int(min(issued.seconds, allowed)),
         )
 
-    def describe(self, call: Call, instance: str, plan: Plan, *, meaning: bool = True) -> Described:
+    def _repeats_whole(self, call: Call, instance: str, plan: Plan) -> None:
+        """Refuse a change whose items would not fit in the answer that is kept for a repeat: it
+        holds them twice, fenced and masked, in its text and beside it, and a repeat shows
+        every one."""
+        if not plan.items:
+            return
+        said = self.describe(call, instance, plan, reasons="past")
+        text = "\n".join([said.heading, said.target, *said.lines, said.meaning or ""])
+        shown = {
+            "target": {"title": said.title, "path_ending": said.tail},
+            "changes": said.changes,
+            **said.more(),
+        }
+        # The changes once more, for the lines that say what was read back.
+        kept = plain_markers({"text": text, "shown": shown, "read_back": said.changes})
+        room = _KEPT_ROOM + 100 * len(said.changes)
+        if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
+            raise refused(TOO_MANY_ITEMS)
+
+    def describe(
+        self,
+        call: Call,
+        instance: str,
+        plan: Plan,
+        *,
+        meaning: bool = True,
+        reasons: Literal["now", "past", "unsaid"] = "now",
+    ) -> Described:
         """What ``plan`` says of its change, as it may be shown now: MCParr's words, and the
         app's text masked and fenced. ``meaning`` leaves the action's sentence out for changes
-        that are not a plan's."""
+        that are not a plan's. ``reasons`` words why a person is asked, or leaves it out."""
         action = call.action
         held = self._service.held_since(call.began)
         with holding(held):
@@ -895,6 +1008,11 @@ class Previews:
                 }
                 for change in plan.changes
             ]
+            # Whole: an item is never cut. One that would not fit refuses the change.
+            items = [
+                app_text(action.service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
+                for item in plan.items
+            ]
             # An action's own words, masked like the rest.
             means = (
                 self._service.mask(action.meaning(plan))
@@ -902,6 +1020,11 @@ class Previews:
                 else None
             )
         target = title if tail is None else f"{title}, path ending {tail}"
+        needs = (
+            []
+            if reasons == "unsaid"
+            else reason_sentences(person_reasons(action, plan), past=reasons == "past")
+        )
         return Described(
             instance=shown_instance,
             title=title,
@@ -911,9 +1034,16 @@ class Previews:
             heading=f"{action.title} ({action.name}) on instance {shown_instance}.",
             target=f"Target: {target}.",
             lines=[
-                f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
-                for one in changes
+                *(
+                    f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                    for one in changes
+                ),
+                *([f"Items ({len(items)}):"] if items else []),
+                *(f"- {item}" for item in items),
+                *needs,
             ],
+            items=items,
+            person_needed=needs,
         )
 
     def _shown(
@@ -930,7 +1060,10 @@ class Previews:
     ) -> Reply:
         """The answer: MCParr's words, the app's text masked and fenced, and the code last, added
         after all masking, which might take it for a secret."""
-        said = self.describe(call, gate.instance, plan)
+        # Where nothing is left to confirm, nothing says who would have.
+        said = self.describe(
+            call, gate.instance, plan, reasons="unsaid" if status == "no_change" else "now"
+        )
         first = (
             "No change: it is already as asked." + ("" if person else " There is no code.")
             if status == "no_change"
@@ -946,6 +1079,7 @@ class Previews:
             "target": {"title": said.title, "path_ending": said.tail},
             "changes": said.changes,
             "meaning": said.meaning,
+            **said.more(),
         }
         if status == "no_change":
             structured["next_step"] = NEXT_NO_CHANGE_PERSON if person else NEXT_NO_CHANGE
@@ -979,10 +1113,18 @@ class Described:
     heading: str
     target: str
     lines: list[str]
+    items: list[str]
+    person_needed: list[str]
+
+    def more(self) -> dict[str, list[str]]:
+        """What a structured answer holds only where there is something to say."""
+        found = {"items": self.items, "person_needed": self.person_needed}
+        return {key: value for key, value in found.items() if value}
 
 
 def plan_words(plan: Plan) -> str:
-    """The changes of ``plan`` as the journal's text holds them, for the journal to mask."""
+    """The changes of ``plan`` as the journal's text holds them, for the journal to mask. Its
+    items go beside them, in ``Entry.items``, so that each is masked by itself."""
     return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
 
 

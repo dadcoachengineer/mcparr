@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from writes.journal_rig import Clock, Rig
 
@@ -182,12 +182,16 @@ SERIES_CHANGES = (
 )
 
 
+# What the library lists say of an entry a filter could not be answered for, as it is worded now.
+_UNCLEAR: Final = ("(no size, date or flag)", "(no size, date, flag, status or episode numbers)")
+
+
 def as_now(text: str) -> str:
     """``text``, a list of tools as an older release sent it, with what has been changed on
     purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself,
-    and ``sonarr_series`` got three filters and a field (#646). Nothing else of the list may
-    differ."""
-    for old, new in SERIES_CHANGES:
+    and ``sonarr_series`` got three filters and a field (#646), and the library lists' note on
+    what could not be answered names two more. Nothing else of the list may differ."""
+    for old, new in (*SERIES_CHANGES, _UNCLEAR):
         text = text.replace(old, new)
     text = text.replace(
         '"title":"Sonarr series"},"description":"One series by',

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ from mcparr.tokens import make_token
 from mcparr.web.writes import running_state
 from mcparr.writes import journal as journal_module
 from mcparr.writes import lease as lease_module
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, PersonReason
 from mcparr.writes.harness import (
     BUSY_AFTER_SECONDS,
     BUSY_MESSAGE,
@@ -72,7 +73,7 @@ from mcparr.writes.lease import RELEASE_BUSY_SECONDS, RENEW_BUSY_SECONDS, Lease
 from mcparr.writes.limits import Caps, LimitSettings
 from writes.action_fixtures import action, register
 from writes.journal_rig import ENTRY, Clock
-from writes.test_tier_http import LOCAL, Server, ask, names
+from writes.test_tier_http import LOCAL, Server, ask, message, names
 from writes.test_writes_changes import SWITCHES, config
 
 pytestmark = pytest.mark.anyio
@@ -303,7 +304,7 @@ async def test_an_action_needs_the_lease_to_be_listed_or_known(
     assert server.setup.net.requests == []
 
 
-async def test_an_action_on_a_torrent_is_not_listed(
+async def test_an_action_on_a_torrent_is_listed_and_says_when_a_person_is_asked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     register(monkeypatch, action(targets_torrent=True))
@@ -311,7 +312,11 @@ async def test_an_action_on_a_torrent_is_not_listed(
     assert harness_of(server.service).lease.acquire()
     async with server.app.lifespan(), server.client() as c:
         headers = await server.session(c, "destructive")
-        assert LOCAL not in names(await ask(c, headers, "tools/list"))
+        found = message(await ask(c, headers, "tools/list"))["result"]["tools"]
+        listed = {t["name"]: t for t in found}
+        said = listed[LOCAL]["description"]
+        assert "A person has to confirm a change when the torrent is on a private tracker" in said
+        assert "Then there is no code" in said
 
 
 # --- the lease ------------------------------------------------------------------------------------
@@ -1409,8 +1414,29 @@ def test_the_pause_covers_the_questions_where_a_person_confirms(
         pause_minutes=None,
     )
     monkeypatch.setattr(harness.limits, "_settings", lambda: only_questions)
-    monkeypatch.setattr(harness.previews, "confirmer_of", lambda action, runtime: who)
+    monkeypatch.setattr(harness.previews, "confirmer_of", lambda *a, **k: who)
     assert (harness.restore_left() is not None) is (who is Confirmer.PERSON)
+
+
+def test_the_pause_covers_the_questions_of_an_action_whose_plan_may_ask_a_person(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, registered: None
+) -> None:
+    server = pause_of(tmp_path, SWITCHES)
+    harness = harness_of(server.service)
+    only_questions = LimitSettings(
+        caps=dict.fromkeys(ActionClass, Caps(None, None)),
+        cooldown_minutes=None,
+        pause_minutes=None,
+    )
+    monkeypatch.setattr(harness.limits, "_settings", lambda: only_questions)
+    monkeypatch.setattr(harness.previews, "confirmer_of", lambda *a, **k: Confirmer.MODEL)
+    assert harness.restore_left() is None
+    actions = dict(server.service.actions.actions)
+    name, spec = next(iter(actions.items()))
+    actions[name] = replace(spec, plan_reasons=frozenset({PersonReason.NEW_NAME}))
+    registry = replace(server.service.actions, actions=actions)
+    monkeypatch.setattr(server.service, "actions", registry)
+    assert harness.restore_left() is not None
 
 
 def test_a_pause_that_cannot_be_looked_at_costs_one_line_and_not_the_lease(

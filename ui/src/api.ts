@@ -1073,6 +1073,8 @@ export interface ChangeAction {
   sentence: string;
   class: string;
   asks_a_person: boolean;
+  // "when X, or when Y": when a person is asked although the assistant confirms; else null.
+  asks_anyway: string | null;
   // The action's own switch as config.yaml has it, and whether the running server offers it.
   on: boolean;
   in_force: boolean;
@@ -1096,6 +1098,8 @@ export interface ChangeChoice {
   title: string;
   app: string;
   confirmer: ChangeConfirmer;
+  // As ChangeAction.asks_anyway.
+  asks_anyway: string | null;
 }
 
 export interface ChangeLimit {

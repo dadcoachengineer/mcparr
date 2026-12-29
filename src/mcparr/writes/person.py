@@ -85,6 +85,7 @@ from mcparr.writes.preview import (
     Reply,
     Stop,
     ToAsk,
+    may_delegate,
     refused,
 )
 from mcparr.writes.token import (
@@ -255,7 +256,7 @@ class PersonConfirms:
             elicit_seconds=writes.elicit_seconds,
             min_person_ms=writes.min_person_ms,
             person_clients=writes.person_clients,
-            may_delegate=call.action.owner_may_delegate,
+            may_delegate=may_delegate(call.action, ask.plan),
         )
         prompt = self._question(call, ask)
         await self._end_voided(ask.gate.principal, ask.gate.tier)
