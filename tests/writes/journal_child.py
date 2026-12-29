@@ -49,7 +49,7 @@ def main() -> None:
     def record() -> str:
         attempt = new_attempt()
         epochs[attempt] = journal.append_sending(
-            attempt, Entry(tool="fake_set", target="one-target"), lease
+            attempt, Entry(tool="fake_set", target="one-target", declared=()), lease
         )
         return attempt
 

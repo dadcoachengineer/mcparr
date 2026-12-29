@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import itertools
 import json
 import logging
 import math
@@ -61,7 +62,13 @@ from mcparr.safety import marker_guard, markers, shown
 from mcparr.safety.encoded import held_in
 from mcparr.safety.fence import MARKS as FENCE_MARKS
 from mcparr.safety.fence import clean_text, marks_of, same_marks
-from mcparr.safety.masker import MARKERS, mask_for_log, masked_whole
+from mcparr.safety.masker import (
+    MARKERS,
+    call_declared,
+    declaring,
+    mask_for_log,
+    masked_whole,
+)
 from mcparr.safety.own import own_split, scrub_keeping_own, without_own_user_names
 from mcparr.safety.redact import (
     REDACTED,
@@ -76,7 +83,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.unfence import unfence_arguments
+from mcparr.safety.unfence import unfence_arguments, unfence_name
 from mcparr.stop import ANSWERED_KEY
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
@@ -100,8 +107,17 @@ from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
 from mcparr.tools.timeline import READS as TIMELINE_READS
 from mcparr.tools.timeline import stack_timeline_tool
 from mcparr.writes import shipped
+from mcparr.writes.argument_kinds import kind_of
 from mcparr.writes.changes import ChangeLog
-from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier, allows, may_ask_words
+from mcparr.writes.classes import (
+    ActionClass,
+    ArgKind,
+    Confirmer,
+    Effect,
+    Tier,
+    allows,
+    may_ask_words,
+)
 from mcparr.writes.confirm import (
     LEFT_OUT,
     LOOK_IF_ANSWERED,
@@ -645,7 +661,12 @@ def _masked(
     )
     with unstepped(), gathering as noted:
         answer, mains = masked_whole(
-            text, lines, redacted_first=redacted_first, max_length=max_length
+            text,
+            lines,
+            redacted_first=redacted_first,
+            max_length=max_length,
+            # What the call declared: the assistant's as the setting says, a record's all of it.
+            declared=shown.assistant_declared() if assistant else call_declared(),
         )
         if answer is not None and clean:
             answer = clean_text(answer)
@@ -666,8 +687,40 @@ def _masked(
     if not assistant:
         return stepped[:at]
     line = clean_text(text) if clean else text
-    read, at = shown.read_over(None, line, None, answer, stepped, at, max_length, lines=lines)
+    read, at = shown.read_over(
+        None, line, call_declared(), answer, stepped, at, max_length, lines=lines
+    )
     return read[:at]
+
+
+def _names_as_read(action: ActionSpec, arguments: dict[str, Any]) -> dict[str, Any]:
+    """``arguments`` of ``action`` with each name the app acts on (``ArgKind.ACTED``) unfenced.
+    Nothing else is changed: not a code, an id or a confirm_token."""
+
+    def name(value: Any) -> Any:
+        return unfence_name(value) if isinstance(value, str) else value
+
+    model = action.input_model
+    return {
+        key: ([name(item) for item in value] if isinstance(value, list) else name(value))
+        if key in model.model_fields and kind_of(model, key) is ArgKind.ACTED
+        else value
+        for key, value in arguments.items()
+    }
+
+
+def _record_split(parts: Sequence[str]) -> bool:
+    """Whether a value the call declared lies across two of ``parts``, where no part masked by
+    itself would hide it."""
+    declared = call_declared()
+    if declared is None:
+        return False
+    for gap in ("", " "):
+        ends = list(itertools.accumulate(len(part) + len(gap) for part in parts))[:-1]
+        for span in declared.masker().spans(gap.join(parts)):
+            if any(span.start < end - len(gap) and span.end > end for end in ends):
+                return True
+    return False
 
 
 # The text MCParr writes down (a label, an Activity entry) and the text it sends back to the
@@ -1304,7 +1357,7 @@ def _failed_action(name: str, call: Call | None) -> str:
         return f"{name}: internal error. {PERSON_SENT_BEFORE}"
     if call is not None and call.person:
         # The assistant holds no code, and this call had the only one there was.
-        app = call.action.service.capitalize()
+        app = call.action.app
         said = PERSON_UNCERTAIN.format(app=app) if sent else NOTHING
         return f"{name}: internal error. {said}"
     return f"{name}: internal error. {UNCERTAIN if sent else MAY_HAVE_SENT_BEFORE}"
@@ -1388,7 +1441,11 @@ class McpService:
         # know, and would take its message down. The change log, the harness, the hourly look and
         # the interface (through the change log) all use this one.
         self.journal = Journal(
-            db, health=health, mask=self._record_masked, holds=self._record_holds
+            db,
+            health=health,
+            mask=self._record_masked,
+            holds=self._record_holds,
+            split=_record_split,
         )
         # The record of the settings of changes: none for a process with no action (stdio).
         self.change_log = (
@@ -2059,6 +2116,13 @@ class McpService:
     async def _call_tool(
         self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult | types.InputRequiredResult:
+        # What an action's plan declares sensitive holds for the whole call, its records too.
+        with declaring():
+            return await self._called(ctx, params)
+
+    async def _called(
+        self, ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
+    ) -> types.CallToolResult | types.InputRequiredResult:
         self._track(ctx)
         # On 2026-07-28 a call can repeat one that was answered with a question to a person.
         answering = ctx.protocol_version in MODERN_PROTOCOL_VERSIONS and (
@@ -2243,7 +2307,9 @@ class McpService:
         return Call(
             ctx=ctx,
             action=action,
-            arguments=arguments,
+            # A name copied from a read's answer, as read tools take it (#505). Before the
+            # guard, the repeats check, the fingerprint and the plan, which all read these.
+            arguments=_names_as_read(action, arguments),
             began=began,
             client=_client_name(ctx, began),
             address=_transport(ctx, self.runtime)[1],
@@ -2288,7 +2354,7 @@ class McpService:
         secret = self.runtime.credentials.install_secret
         # What a kind's code needs in any call, so that a plan can use it.
         with (
-            shown.calling(policy, action.service),
+            shown.calling(policy, action.service, action=True),
             download_code.deriving(secret),
             person_code.deriving(secret),
             snapshots.deriving(secret),
@@ -2337,7 +2403,12 @@ class McpService:
             ):
                 heading, first, rest = own_line(text)
                 text = f"{heading}{first.replace('preview again', 'call again')}{rest}"
-            result = _error_result(f"{action.name}: {text}", held, action.service, tool=action.name)
+            # Under the call's settings, as the answer of a read's error is: what the service
+            # shows is shown also in a refusal. A credential never is.
+            with shown.calling(policy, action.service, action=True):
+                result = _error_result(
+                    f"{action.name}: {text}", held, action.service, tool=action.name
+                )
             return result, reply.outcome, 0, reply.reason
         result = types.CallToolResult(
             content=[types.TextContent(type="text", text=reply.text)],

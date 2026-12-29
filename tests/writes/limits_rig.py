@@ -49,6 +49,7 @@ def entry(subject: Subject, **more: object) -> Entry:
         fingerprint=STATE,
         target_ref=target_reference(subject.instance, subject.identity),
         confirmed_by="model-token",
+        declared=(),
     )
     return dataclasses.replace(base, **more)  # type: ignore[arg-type]
 
