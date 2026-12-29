@@ -163,7 +163,10 @@ def test_the_shipped_list_is_a_literal() -> None:
 )
 def test_the_shipped_check_sees(old: str, new: str) -> None:
     text = package()["writes/shipped.py"]
-    literal = f"= ({', '.join(SHIPPED_ACTIONS)})"
+    # The list as the file writes it, on one line or on several.
+    found = re.search(r"^ACTIONS: .*?= (\(.*?\))$", text, re.MULTILINE | re.DOTALL)
+    assert found is not None
+    literal = f"= {found.group(1)}"
     old, new = (part.replace("= (SHIPPED,)", literal) for part in (old, new))
     new = new.replace("SHIPPED", ", ".join(SHIPPED_ACTIONS))
     assert text.count(old) == 1
