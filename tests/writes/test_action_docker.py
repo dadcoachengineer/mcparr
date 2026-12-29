@@ -225,6 +225,7 @@ def test_what_the_spec_says_of_it() -> None:
     schema = RESTART_CONTAINER.input_schema
     assert set(schema["properties"]) == {"instance", "container", "dry_run", "confirm_token"}
     assert set(schema["required"]) == {"container"}
+    assert "may contact trackers or indexers or scan" in RESTART_CONTAINER.description
 
 
 @pytest.mark.parametrize(

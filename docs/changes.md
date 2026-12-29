@@ -1,7 +1,8 @@
 # Changes
 
 MCParr can make the changes listed here, each off until you switch it on. Each change is sent at
-most once and recorded. MCParr asks no app to delete, stop or move a download.
+most once and recorded. MCParr sends no app a request to delete, stop or move a download.
+Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
@@ -13,6 +14,8 @@ most once and recorded. MCParr asks no app to delete, stop or move a download.
   seasons or episodes are monitored.
 - **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
+- **A restart loses the work running in the app.** The app then does what it does at startup,
+  such as contacting trackers or indexers or scanning its library.
 
 ## Switching it on
 
@@ -39,8 +42,7 @@ Changes already made stay made.
 ## Restarting a container
 
 `docker_restart_container` restarts one running container, named in `restartable` in
-`config.yaml`. Work running in the app is lost, and a download client may contact its trackers
-again when it starts. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+`config.yaml`. You need [a socket proxy that allows the restart](restart-proxy.md), and the
 lists described there.
 
 In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
@@ -69,12 +71,19 @@ MCParr refuses, and sends nothing, for:
 
 It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
 It then reads the container: a restart is one that shows a newer start of the same container.
+Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
+the restart policy may have started it. A restart by someone else at that moment looks the same.
+After a 500, MCParr says that it cannot tell, and what it read.
 
 An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
 says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
 refusal; a socket proxy answers 403 or 405 when its rules do not pass the restart. Read what the
 answer says about the container. Your program may give up waiting before MCParr does; the
-**Journal** shows how it ended.
+**Journal** shows how it ended. If MCParr is ended while it still waits for Docker, the
+**Journal** shows "unknown" after its next start.
+
+If two Docker instances reach the same daemon, list a container under one of them only: otherwise
+a second restart can be sent while the first one runs.
 
 ## Who confirms
 

@@ -10,10 +10,10 @@ download client and its helpers, request and media servers, transcoding, and the
 can make a few changes if you switch them on. A web interface in the style of the Servarr apps (Sonarr, Radarr,
 Prowlarr) configures it and shows what it has done, and it can send its own logs to any syslog collector.
 
-Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** No tool makes
-an app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
-a download. That makes it safe for users of private trackers, where an automated search or a stalled
-torrent has consequences for the account.
+Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** Reading makes
+no app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
+a download. A change the owner switches on does only what R2 names. That makes reading safe for users of
+private trackers, where an automated search or a stalled torrent has consequences for the account.
 
 ## 2. Problem
 
@@ -187,7 +187,7 @@ Each must be proven by a test.
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
   makes no other change to an app. Sonarr may download episodes of a series you monitor, and other tools
-  may act on a torrent's category or tags, and a restarted download client may contact its trackers. A
+  may act on a torrent's category or tags. A
   restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image

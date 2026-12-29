@@ -79,7 +79,7 @@ async def test_a_restart_is_previewed_sent_once_and_read_back(
     rig = server(tmp_path, monkeypatch)
     first, result = await restart(rig)
     assert "Change: restarted from no to yes." in said(first)
-    assert "may contact its trackers again" in said(first)
+    assert "may contact trackers or indexers or scan its library" in said(first)
     assert result["isError"] is False, said(result)
     assert said(result).startswith("The change was made.\n")
     assert "Read back from Docker after the change: restarted is yes." in said(result)
@@ -103,7 +103,7 @@ def lose(fake: FakeDocker, *, restarts: bool, status: int | None = None) -> None
     fake.faults[(*RESTART, 1)] = fault
 
 
-@pytest.mark.parametrize("status", [None, 500, 502])
+@pytest.mark.parametrize("status", [None, 502])
 async def test_a_lost_answer_with_a_newer_start_is_a_restart_made(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker, status: int | None
 ) -> None:
@@ -335,3 +335,77 @@ async def test_a_container_that_is_not_restartable_is_told_the_ones_that_are(
     assert "mcparr" not in text.split("Names:")[1]
     assert "radarr" not in str(rig.rows())
     assert fake.log == []
+
+
+MISSING = object()
+
+
+@pytest.mark.parametrize("status", [None, 500, 502], ids=["timeout", "500", "502"])
+@pytest.mark.parametrize(
+    "count", [0, 3, MISSING, "0", False], ids=["0", "3", "none", "text", "bool"]
+)
+@pytest.mark.parametrize("up", [True, False], ids=["running", "stopped"])
+async def test_a_newer_start_after_a_lost_answer_counts_only_with_no_policy_restart(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeDocker,
+    status: int | None,
+    count: object,
+    up: bool,
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+
+    async def fault(request: httpx.Request) -> httpx.Response:
+        fake.found["State"]["StartedAt"] = NEW
+        if not up:
+            fake.found["State"].update({"Running": False, "Status": "exited"})
+        if count is MISSING:
+            del fake.found["RestartCount"]
+        else:
+            fake.found["RestartCount"] = count
+        if status is None:
+            raise httpx.ReadTimeout("fake: cut", request=request)
+        return httpx.Response(status, json={"message": "APPTEXT"})
+
+    fake.faults[(*RESTART, 1)] = fault
+    _, result = await restart(rig)
+    text = said(result)
+    assert fake.writes == [RESTART]
+    assert "APPTEXT" not in text
+    proven = status != 500 and type(count) is int and count == 0
+    if proven and up:
+        assert text.startswith("The change was made.\n")
+        assert ends(rig) == [("applied", None)]
+        return
+    assert "The change was made" not in text
+    if proven:
+        assert "reading it back shows something else" in text
+        assert [outcome for outcome, _ in ends(rig)] == ["drift"]
+        return
+    assert text.startswith(f"{TOOL}: MCParr cannot tell whether Docker made the change")
+    assert "Read back from Docker: restarted is yes." in text
+    assert ("Read back from Docker: running is no." in text) is not up
+    assert (action._STOPPED in text) is not up
+    if status != 500:
+        note = action._AGAIN if count == 3 else action._NO_COUNT
+        assert note in text
+    assert [outcome for outcome, _ in ends(rig)] == ["unknown"]
+
+
+async def test_a_count_that_the_restart_resets_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    """The policy had restarted it before; the restart that is still on its way sets 0."""
+    rig = server(tmp_path, monkeypatch)
+    fake.found["RestartCount"] = 3
+    lose(fake, restarts=True)
+
+    async def done(_: httpx.Request) -> httpx.Response:
+        fake.found["RestartCount"] = 0
+        return httpx.Response(200, json=fake.found)
+
+    # The preview, the confirmation and the first look come before it.
+    fake.faults[(*INSPECT, 4)] = done
+    _, result = await restart(rig)
+    assert said(result).startswith("The change was made."), said(result)
+    assert ends(rig) == [("applied", None)]
