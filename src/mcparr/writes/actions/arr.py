@@ -384,9 +384,9 @@ def seen(*asked: Change, others: tuple[int, int] = (0, 0), made: tuple[Change, .
     return Seen(asked, tuple(c for c in asked if c.old != c.new), others, made)
 
 
-def _others(app: ArrApp, others: tuple[int, int], *, answered: bool) -> tuple[str, ...]:
+def _others(app: ArrApp, others: tuple[int, int]) -> tuple[str, ...]:
     """A note of the other tags that changed: what the app's auto tagging rules, or someone else,
-    did. Numbers alone, never labels. Only an answered send says that the save did it."""
+    did. Numbers alone, never labels. Nothing tells which save did it."""
     parts = [
         f"{count} other {'tag was' if count == 1 else 'tags were'} {what}"
         for count, what in zip(others, ("added", "removed"), strict=True)
@@ -394,8 +394,7 @@ def _others(app: ArrApp, others: tuple[int, int], *, answered: bool) -> tuple[st
     ]
     if not parts:
         return ()
-    when = "in the same save" if answered else "since the preview"
-    return (f"{' and '.join(parts)} {when}; look in {app.app}.",)
+    return (f"{' and '.join(parts)} since the preview; look in {app.app}.",)
 
 
 async def send_once(
@@ -415,13 +414,13 @@ async def send_once(
             found = await look(instance)
         except Exception:  # noqa: BLE001 - it stays unknown, with nothing to say
             return ApplyResult(Outcome.UNKNOWN)
-        notes = _others(app, found.others, answered=False)
+        notes = _others(app, found.others)
         return ApplyResult(Outcome.UNKNOWN, found.now, notes=notes, keep_notes=True)
     try:
         found = await look(instance)
     except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
-    notes = _others(app, found.others, answered=True)
+    notes = _others(app, found.others)
     if found.wrong:
         return ApplyResult(Outcome.DRIFT, found.wrong, notes=notes, keep_notes=True)
     return ApplyResult(Outcome.APPLIED, found.made or found.now, notes=notes, keep_notes=True)

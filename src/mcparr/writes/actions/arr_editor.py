@@ -81,9 +81,15 @@ def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> No
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
     allowed = {tag.lower() for tag in settings.allowed}
     if any(tag.lower() not in allowed for tag in wanted):
-        # The owner's own allowed labels, those an app can have.
-        listed = tuple(sorted(label for label in allowed if re.fullmatch(LABEL, label)))
-        none = "" if listed else " None is listed."
+        # The owner's own allowed labels, those an app can have and none protects.
+        listed = tuple(
+            sorted(
+                label
+                for label in allowed
+                if re.fullmatch(LABEL, label) and label.casefold() not in protected
+            )
+        )
+        none = "" if listed else " None can be changed."
         raise PlanRefused(
             "tag_not_allowed",
             "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
@@ -233,7 +239,6 @@ def quality_profile_action(
             "quality_profiles",
             *(("metadata_profiles",) if app.metadata_profile else ()),
             *(("queue",) if app.queue else ()),
-            "tags",
         ),
         write_rules=(rule,),
     )

@@ -296,7 +296,7 @@ things because of a change:
 A name the app has no profile for is answered with the names it has, and a tag that isn't allowed
 with the labels you allow, up to 20 of either. Tags follow the same lists as
 [a torrent's](#a-torrents-category-and-tags); these apps store a label in lower case. A tag change
-shows what it adds or removes; its preview and question also say how many others stay. Labels and
-profile names are shown as the app has them, whatever the masking settings, and a label can hold a
-person's name. Monitoring a movie, and any profile or tag change, is refused for an item whose
-stored profile the app no longer has.
+shows what it adds or removes; its preview and question also say how many others stay. No masking
+setting hides a label or a profile name, and a label can hold a person's name. A key, password,
+email or address recognized in one is still masked. Monitoring a movie, and any profile or tag
+change, is refused for an item whose stored profile the app no longer has.

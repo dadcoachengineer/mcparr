@@ -5,6 +5,7 @@ owner's tag settings. Every refusal counts the changing requests sent: none."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -488,7 +489,7 @@ def _adds_kids(item: dict[str, Any]) -> None:
 def _note(added: int, removed: int, app: str) -> str:
     counts = [(added, "added"), (removed, "removed")]
     parts = [f"{n} other {'tag was' if n == 1 else 'tags were'} {what}" for n, what in counts if n]
-    return f"{' and '.join(parts)} in the same save; look in {app}."
+    return f"{' and '.join(parts)} since the preview; look in {app}."
 
 
 @pytest.mark.parametrize("case", AUTO_CASES, ids=ids(AUTO_CASES))
@@ -657,7 +658,7 @@ async def test_a_label_that_only_folds_to_an_existing_one_is_still_new(
             ["kids", "Keep"],
             "Names: <<untrusted:sonarr.name>>keep<</>>, <<untrusted:sonarr.name>>kids<</>>.",
         ),
-        ([], "None is listed."),
+        ([], "None can be changed."),
         ([f"t{n:02}" for n in range(30)], "t19<</>>, and 10 more."),
     ],
     ids=["two", "none", "thirty"],
@@ -668,6 +669,25 @@ async def test_a_tag_that_is_not_allowed_is_told_what_is(
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": {"allowed": allowed}}))
     case = BY_TOOL["sonarr_change_tags"]
     assert words in await refused(rig, case, {**case.arguments, "tags": ["anime"]})
+
+
+@pytest.mark.parametrize(
+    ("allowed", "words"),
+    [
+        (["kids", "keep"], "Names: <<untrusted:sonarr.name>>kids<</>>."),
+        (["Keep"], "None can be changed."),
+    ],
+    ids=["one-protected", "all-protected"],
+)
+async def test_a_protected_tag_is_not_named_as_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: list[str], words: str
+) -> None:
+    tags = {"allowed": allowed, "protected": ["KEEP"]}
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
+    case = BY_TOOL["sonarr_change_tags"]
+    text = await refused(rig, case, {**case.arguments, "tags": ["anime"]})
+    assert words in text, text
+    assert "keep<</>>" not in text, text
 
 
 @pytest.mark.parametrize(
@@ -687,21 +707,28 @@ async def test_the_preview_warns_of_auto_tagging(
     assert "auto tagging rules run on the same save" in said(found), said(found)
 
 
+@pytest.mark.parametrize("change", ["add", "remove"])
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
 async def test_auto_tagging_that_takes_the_asked_tag_back_is_drift(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, change: str
 ) -> None:
     target = SERIES if kind == "sonarr" else MOVIE
     rig = ArrRig(tmp_path, monkeypatch)
-    rig.apps[kind].auto = lambda item: item.update(tags=[3])
-    arguments = {**target, "change": "add", "tags": ["anime"]}
+    old = [3] if change == "add" else [1, 3]
+    rig.apps[kind].item["tags"] = list(old)
+    rig.apps[kind].auto = lambda item: item.update(tags=list(old))
+    arguments = {**target, "change": change, "tags": ["anime"]}
     async with rig.running() as c:
         first = await c.call(arguments, name=f"{kind}_change_tags")
         found = await c.call(
             {**arguments, "confirm_token": code_of(first)}, name=f"{kind}_change_tags"
         )
+    field = "asked_tags_on_the_item" if change == "add" else "asked_tags_off_the_item"
     assert "reading it back shows something else" in said(found), said(found)
-    assert "tags_on_the_item is (nothing), not " in said(found)
+    assert f"{field} is (nothing), not " in said(found), said(found)
+    # The asked tag is not one of the other tags.
+    for text in (str(found), str(rig.rows()[-1]["detail"])):
+        assert not re.search(r"other tags? w(as|ere)", text), text
 
 
 # --- the owner's tag settings ------------------------------------------------------------------

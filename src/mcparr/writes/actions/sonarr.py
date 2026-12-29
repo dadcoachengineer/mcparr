@@ -35,6 +35,14 @@ profile, add or remove its tags, and create a tag.
 - ``Sonarr.Api.V3/System/SystemController.cs``: ``GET /api/v3/system/status`` holds ``appName``,
   ``instanceName`` and ``startTime``.
 
+The changes of episodes and of new tags, from the same source:
+
+- ``Sonarr.Api.V3/Episodes/EpisodeController.cs``: ``PUT /api/v3/episode/monitor`` takes
+  ``episodeIds`` and ``monitored``; a body without ``monitored`` unmonitors them.
+  ``GET /api/v3/episode`` with ``seriesId`` reads the series' episodes.
+- ``Sonarr.Api.V3/Tags/TagController.cs``: ``POST /api/v3/tag`` takes ``{"label"}``, which Sonarr
+  does not validate, and answers 201 with the id and the label.
+
 A full ``PUT /api/v3/series/{id}`` is not used: it stores the whole object the body holds, and
 its seasons without their images (``Sonarr.Api.V3/Series/SeasonResource.cs``, ``ToModel``).
 

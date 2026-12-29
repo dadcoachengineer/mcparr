@@ -131,8 +131,6 @@ def _check(found: dict[str, Any], app: FakeArr, case: Case, preview: str, outcom
     everything = str(found)
     for gone in (r"\bstays? as\b", "before_send", "other_tags", r"\b0 other"):
         assert not re.search(gone, everything), everything
-    if outcome == "unknown":
-        assert "in the same save" not in everything, everything
     assert _asked(text) <= _asked(preview), text
     read = re.findall(
         r"^Read back from \w+(?: after the change)?: (\w+) is (.*?)(?:, not .*)?\.$",
@@ -242,9 +240,9 @@ Make = Callable[[dict[str, Any]], None]
 @pytest.mark.parametrize(
     ("tags", "note"),
     [
-        ([1, 2, 3], "1 other tag was added in the same save"),
-        ([1], "1 other tag was removed in the same save"),
-        ([1, 2], "1 other tag was added and 1 other tag was removed in the same save"),
+        ([1, 2, 3], "1 other tag was added since the preview"),
+        ([1], "1 other tag was removed since the preview"),
+        ([1, 2], "1 other tag was added and 1 other tag was removed since the preview"),
     ],
     ids=["added", "removed", "both"],
 )
