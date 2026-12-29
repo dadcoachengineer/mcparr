@@ -48,6 +48,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.marker_guard import plain_markers
+from mcparr.safety.masker import declare_for_call
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
@@ -82,6 +83,7 @@ from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule, build_writ
 if TYPE_CHECKING:
     from mcparr.service import McpService
 
+MAX_REFUSAL_NAMES: Final = 20
 _log = logging.getLogger("mcparr.writes.preview")
 
 PLAN_SECONDS: Final = 30.0
@@ -863,9 +865,14 @@ class Previews:
                 plan = await action.plan(context, arguments)
             if plan is None:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
+            # Before anything of the plan is shown or written down.
+            declare_for_call(plan.declared)
             return self._held_to_rules(action, plan)
         except PlanRefused as found:
-            raise refused(f"{found.message} {NOTHING}") from None
+            declare_for_call(found.declared)
+            with holding(self._service.held_since(call.began)):
+                words = refusal_words(action.service, found)
+            raise refused(f"{words} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:
@@ -1129,9 +1136,26 @@ def plan_words(plan: Plan) -> str:
 
 
 def _plain(value: object) -> str:
+    """A value as the journal holds it, a list item by item: written by ``repr``, a quote or a
+    backslash would change a value, and the masker might not know it again."""
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, tuple):
+        return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def refusal_words(service: str, found: PlanRefused) -> str:
+    """The sentence of an action's refusal, with the app's names that it lists. Call it after the
+    refusal's declared values are declared."""
+    if not found.names:
+        return found.message
+    shown = [
+        app_text(service, "name", name) or "(no name)" for name in found.names[:MAX_REFUSAL_NAMES]
+    ]
+    more = len(found.names) - len(shown)
+    rest = f", and {more} more" if more else ""
+    return f"{found.message} Names: {', '.join(shown)}{rest}."
 
 
 def _field(service: str, name: str) -> str:

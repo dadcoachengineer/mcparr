@@ -138,7 +138,7 @@ async def test_a_lost_answer_with_no_newer_start_says_what_was_read(
     ("then", "note"),
     [
         ({"Running": False, "Status": "exited"}, action._STOPPED),
-        ({"StartedAt": NEW}, action._STARTED_SINCE),
+        ({"StartedAt": NEW}, "Read back from Docker: restarted is yes."),
         ({}, action._SAME_START),
         ({"StartedAt": NEW, "Running": False, "Status": "exited"}, action._STOPPED),
     ],
@@ -167,6 +167,9 @@ async def test_an_error_that_can_follow_the_stop_is_unknown_and_never_refused(
         f"reached it (HTTP {status})."
     )
     assert note in text
+    assert ("Read back from Docker: restarted is no." in text) is ("StartedAt" not in then)
+    assert "That does not show whether this change did it." in text or "StartedAt" not in then
+    assert "The change was made" not in text
     assert "refused" not in text
     assert "APPTEXT" not in text
     assert fake.writes == [RESTART]
@@ -183,7 +186,8 @@ async def test_a_refusal_is_never_overruled_by_a_newer_start(
     _, result = await restart(rig)
     text = said(result)
     assert text.startswith(f"{TOOL}: Docker refused the change (HTTP {status}).")
-    assert action._STARTED_SINCE in text
+    assert "Read back" not in text
+    assert fake.log[fake.log.index(RESTART) + 1 :] == []
     assert ("docs/restart-proxy.md" in text) is (status in (403, 405))
     assert ends(rig) == [("failed", "the app refused the change")]
 
@@ -315,3 +319,19 @@ async def test_the_apply_time_holds_the_wait(
     fake.faults[(*INSPECT, 3)] = read_back
     _, result = await restart(rig)
     assert said(result).startswith("The change was made."), said(result)
+
+
+async def test_a_container_that_is_not_restartable_is_told_the_ones_that_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    config = {"restartable": ["radarr", "lidarr", "mcparr"], "essential": ["MCPARR"]}
+    rig = server(tmp_path, monkeypatch, **config)
+    async with running(rig) as c:
+        result = await c.call(ARGUMENTS, name=TOOL)
+    text = said(result)
+    assert "has not listed this container" in text
+    assert "lidarr" in text
+    assert "radarr" in text
+    assert "mcparr" not in text.split("Names:")[1]
+    assert "radarr" not in str(rig.rows())
+    assert fake.log == []

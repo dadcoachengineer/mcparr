@@ -254,9 +254,12 @@ def _check_networks(ident: str, name: str, mode: str, rows: list[_Row], own: Own
                 "Other containers use this container's network. Docker would not restart them, "
                 "and they would lose their network.",
             )
-    # Follow the shared networks to the container that has one of its own.
-    owner, seen = _network_owner(mode), {ident}
-    while owner is not None:
+    # Follow the shared networks to the container that has one of its own. A chain longer than
+    # the list goes in a circle.
+    owner = _network_owner(mode)
+    for _ in range(len(rows) + 1):
+        if owner is None:
+            return
         # MCParr may share this network itself, and then this container may be MCParr's own.
         if any(_refers(owner, mine, set()) for mine in own.ids):
             raise _shares_own_network()
@@ -268,16 +271,16 @@ def _check_networks(ident: str, name: str, mode: str, rows: list[_Row], own: Own
             ),
             None,
         )
-        if found is None or found.ident in seen:
-            raise PlanRefused(
-                "network_owner",
-                "This container uses another container's network, and MCParr cannot follow it "
-                "to a running one: it may stop and not start again.",
-            )
+        if found is None:
+            break
         if own.may_be(found.ident):
             raise _shares_own_network()
-        seen.add(found.ident)
         owner = _network_owner(found.mode)
+    raise PlanRefused(
+        "network_owner",
+        "This container uses another container's network, and MCParr cannot follow it to a "
+        "running one: it may stop and not start again.",
+    )
 
 
 def _shares_own_network() -> PlanRefused:
@@ -319,6 +322,14 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
             "not_restartable",
             "The owner has not listed this container as one that may be restarted "
             "(writes.docker in config.yaml).",
+            # The owner's own list, so that the assistant can name one of them.
+            names=tuple(
+                sorted(
+                    one
+                    for one in restarts.restartable
+                    if one.casefold() not in {other.casefold() for other in restarts.essential}
+                )
+            ),
         )
     if _ID_SHAPED.fullmatch(name) or name.casefold() == "all":
         raise PlanRefused(
@@ -487,7 +498,8 @@ _SAME_START: Final = "Read back: the container still runs from the same start as
 _AGAIN: Final = "It has been started again by its restart policy since, so it may have crashed."
 _UNHEALTHY: Final = "Its health check says unhealthy now. MCParr does not judge that."
 _STARTING: Final = "Its health check says it is still starting. MCParr does not judge that."
-_STARTED_SINCE: Final = "Read back: the container has been started again since the preview."
+# A start that fails answers 400 or 409 after the container was stopped.
+UNKNOWN_STATUSES: Final = frozenset({400, 409})
 _PROXY_RULES: Final = "A socket proxy answers so when its rules do not pass the restart: see "
 _PROXY_NOTE: Final = _PROXY_RULES + "docs/restart-proxy.md."
 
@@ -513,7 +525,8 @@ def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyRes
     if not newer:
         if up:
             notes.append(_SAME_START)
-        return ApplyResult(Outcome.UNKNOWN, notes=tuple(notes))
+        not_yet = (Change("restarted", True, False),)
+        return ApplyResult(Outcome.UNKNOWN, not_yet, notes=tuple(notes))
     if not up:
         down = (Change("running", True, False),)
         return ApplyResult(Outcome.DRIFT, down, proven=True, notes=tuple(notes))
@@ -526,7 +539,8 @@ def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyRes
         notes.append(_UNHEALTHY)
     elif status == "starting":
         notes.append(_STARTING)
-    return ApplyResult(Outcome.APPLIED, proven=True, notes=tuple(notes))
+    seen = (Change("restarted", True, True),)
+    return ApplyResult(Outcome.APPLIED, seen, proven=True, notes=tuple(notes))
 
 
 async def _look(client: ServiceClient, name: str, ident: str, started: datetime) -> ApplyResult:
@@ -540,36 +554,41 @@ async def _look(client: ServiceClient, name: str, ident: str, started: datetime)
 
 
 async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
-    """Send the request of :func:`expected_request` once, then read the container. After an
-    answer that does not say it was done, look a few times for a newer start of the same id."""
+    """Send the request of :func:`expected_request` once, then read the container.
+
+    After a lost answer the container is read up to :data:`LOOKS` times, :data:`LOOK_SECONDS`
+    apart, until it shows a newer start: a restart takes a while, and these are reads of the one
+    container, bounded in number. After an error that does not say what Docker did
+    (``unknown_statuses``) it is read once, and nothing it shows proves that this call did it.
+    Any other refusal passes through."""
     name, ident, started, _ = _planned(plan)
     request = expected_request(plan)
     # One instance: the one that was previewed.
     (instance,) = context.instances(KIND)
     answered = True
-    refused = False
+    lost = False
     try:
         await context.writer(instance).send(request.rule, path=request.path)
-    except WriteRefused:
-        # A start that fails answers 400 after the container was stopped: look once, and say.
-        answered, refused = False, True
-    except WriteUnknown:
+    except WriteRefused as error:
+        if error.status not in UNKNOWN_STATUSES:
+            raise
         answered = False
+    except WriteUnknown:
+        answered, lost = False, True
     client = context.client(instance)
     try:
         result = await _look(client, name, ident, started)
-        for _ in range(0 if answered or refused else LOOKS - 1):
+        for _ in range(LOOKS - 1 if lost else 0):
             if result.proven:
                 break
             await anyio.sleep(LOOK_SECONDS)
             result = await _look(client, name, ident, started)
     finally:
         await client.aclose()
-    if refused and result.proven and result.outcome is Outcome.APPLIED:
-        # The answer was an error, so say what was read: it proves no change of this call's.
-        return ApplyResult(result.outcome, proven=True, notes=(_STARTED_SINCE, *result.notes))
     if answered and result.outcome is Outcome.UNKNOWN and result.notes == (_UNREAD,):
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
+    if not answered and not lost:
+        return ApplyResult(Outcome.UNKNOWN, result.observed, notes=result.notes)
     return result
 
 
@@ -597,8 +616,7 @@ RESTART_CONTAINER: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=False,
-    # A start that fails answers 400 or 409 after the container was stopped.
-    unknown_statuses=frozenset({400, 409}),
+    unknown_statuses=UNKNOWN_STATUSES,
     refusal_notes={403: _PROXY_NOTE, 405: _PROXY_NOTE},
     plan_reasons=frozenset({PersonReason.NOT_SAFE_TO_RESTART}),
 )
