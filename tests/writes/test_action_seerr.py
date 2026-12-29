@@ -28,7 +28,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
 from mcparr.runtime import load_runtime
 from mcparr.safety import masker, shown
-from mcparr.service import _for_assistant, _for_record
+from mcparr.service import _for_assistant, _for_record, _masked
 from mcparr.writes import shipped
 from mcparr.writes.actions import seerr as action
 from mcparr.writes.actions.seerr import DECLINE_REQUEST, DeclineRequestInput
@@ -1249,11 +1249,14 @@ def test_a_text_for_the_assistant_shows_only_what_the_settings_show(display_name
         # name may be shown too.
         masker.declare_for_call([masker.Literal("madeupname", masker.Category.DISPLAY_NAME)])
         beside = _for_assistant("Write to madeupname@example.org")
+        # A sentence of MCParr's own is not searched for what an app gave.
+        own = _masked("Write to madeupname@example.org", lines=False, assistant=True, own=True)
     assert (name in said) is (display_name == "show")
     assert key not in said
     assert name not in kept
     assert key not in kept
     assert ("madeupname" in beside) is (display_name == "show")
+    assert own == "Write to madeupname@example.org"
 
 
 async def test_a_hidden_name_that_is_too_long_to_show_is_asked_about(

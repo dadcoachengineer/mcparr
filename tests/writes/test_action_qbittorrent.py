@@ -2108,7 +2108,7 @@ def test_the_values_held_since_a_call_began_take_in_one_held_later(
     assert "fake-later-key-0000" not in rig.service.held_since(before).values
     runtime = rig.service.runtime
     rig.service.runtime = dataclasses.replace(
-        runtime, also_held=[*runtime.also_held, "fake-later-key-0000"]
+        runtime, also_held=(*runtime.also_held, "fake-later-key-0000")
     )
     assert "fake-later-key-0000" in rig.service.held_since(before).values
 

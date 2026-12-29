@@ -242,3 +242,61 @@ def test_facts_that_hold_themselves_are_refused_where_they_are_written() -> None
     made = plan(facts={"listed": listed})
     with pytest.raises(Unencodable):
         fingerprint(made)
+
+
+# What an app or a caller wrote: none of it may stand in a sentence that is said to be MCParr's.
+SENTINEL = "zzsentinel"
+HEX = "5e47" * 16
+
+
+class Everything(dict[str, Any]):
+    """Facts that give ``value`` for every key that ``given`` does not name."""
+
+    def __init__(self, value: object, given: dict[str, Any]) -> None:
+        super().__init__(given)
+        self.value = value
+
+    def __missing__(self, key: str) -> Any:
+        return self.value
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self[key]
+
+
+def sentinel_plans(name: str) -> list[Plan]:
+    """Plans of the action ``name`` with the sentinel wherever an app's or a caller's text can
+    stand, one for each way its sentences can go."""
+    target = Target(f"{SENTINEL}:1", SENTINEL, SENTINEL)
+    made: list[tuple[Target, Change, dict[str, Any]]] = []
+    facts: dict[str, Any]
+    if name == "docker_restart_container":
+        for stop in (None, 10, -1):
+            facts = {"name": SENTINEL, "id": HEX, "started": "2030-01-01T00:00:00Z", "stop": stop}
+            where = Target(f"container:{SENTINEL}", SENTINEL)
+            made.append((where, Change("restarted", False, True), facts))
+    elif name == "qbittorrent_change_tags":
+        for how, old, new in (("add", (), (SENTINEL,)), ("remove", (SENTINEL,), ())):
+            facts = {"hash": HEX[:40], "change": how, "tags": old}
+            made.append((target, Change("tags", old, new), facts))
+    else:
+        for value in (SENTINEL, True, False, None):
+            for after in (SENTINEL, False):
+                change = Change(SENTINEL, SENTINEL, after)
+                made.append((target, change, Everything(value, {})))
+    plans = []
+    for where, change, facts in made:
+        found = Plan(target=where, changes=(change,), items=(SENTINEL,), facts={})
+        object.__setattr__(found, "facts", facts)
+        plans.append(found)
+    return plans
+
+
+@pytest.mark.parametrize("spec", shipped.ACTIONS, ids=lambda spec: spec.name)
+def test_no_shipped_actions_sentence_holds_what_an_app_or_a_caller_wrote(spec: Any) -> None:
+    """``own_words`` says so: such a sentence is not searched for what the call declared."""
+    plans = sentinel_plans(spec.name)
+    assert plans
+    for found in plans:
+        for sentence in (spec.meaning(found), spec.phrase(found)):
+            assert SENTINEL not in sentence.lower(), sentence
+            assert HEX[:12] not in sentence, sentence

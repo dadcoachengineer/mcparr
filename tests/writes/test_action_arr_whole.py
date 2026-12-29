@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from mcparr.writes.actions import arr_editor
 from writes.arr_rig import ARTIST_MBID, CLIENT_NAME, ArrRig, FakeArr, switches
 from writes.person_rig import Person, serving
 from writes.person_rig import said as person_said
@@ -243,3 +244,33 @@ async def test_a_new_tag_is_a_persons_whatever_the_settings_say(
     assert found["isError"]
     assert "confirm_token" not in str(found)
     assert rig.apps[kind].writes == []
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
+async def test_what_holds_before_a_send_holds_nothing_an_app_or_a_caller_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The tag actions alone have such a sentence, and it is said to be MCParr's own."""
+    moved, kept = "zzsentinel-moved", "zzsentinel-kept"
+    writes = switches(writes={"tags": {"allowed": [moved]}})
+    rig = ArrRig(tmp_path, monkeypatch, writes=writes)
+    app = rig.apps[kind]
+    app.tags = [{"id": 1, "label": moved}, {"id": 3, "label": kept}]
+    for field_name in ("title", "artistName", "path", "rootFolderPath"):
+        if field_name in app.item:
+            app.item[field_name] = f"/zzsentinel/{field_name}"
+    app.profiles[0]["name"] = "zzsentinel profile"
+    app.status["instanceName"] = "zzsentinel instance"
+    targets: dict[str, dict[str, Any]] = {"sonarr": SERIES, "radarr": MOVIE, "lidarr": ARTIST}
+    arguments = {**targets[kind], "change": "add", "tags": [moved]}
+    async with rig.running() as c:
+        preview = await c.call(arguments, name=f"{kind}_change_tags")
+    (sentence,) = preview["structuredContent"]["before_send"]
+    assert sentence == "1 other tag stays as it is."
+
+
+def test_no_other_action_says_anything_before_its_send() -> None:
+    """A new one has to be shown to hold nothing of an app's before it is said to be own."""
+    folder = Path(arr_editor.__file__).parent
+    saying = {one.name for one in folder.glob("*.py") if "before_send=" in one.read_text()}
+    assert saying == {"arr_editor.py"}
