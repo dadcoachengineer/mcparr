@@ -1,0 +1,562 @@
+"""The values an action's plan declares sensitive are masked in every text of the call."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mcparr.cli import tool_names
+from mcparr.kinds import KINDS
+from mcparr.masking_policy import MaskPolicy, ValueKind, capabilities
+from mcparr.runtime import Runtime, load_runtime
+from mcparr.safety import shown
+from mcparr.safety.masker import (
+    Category,
+    Literal,
+    call_declared,
+    declare_for_call,
+    declaring,
+    mask_for_log,
+)
+from mcparr.writes import shipped
+from mcparr.writes.actions.sonarr import SET_MONITORED, SET_SERIES
+from mcparr.writes.spec import (
+    ActionSpec,
+    ApplyContext,
+    ApplyResult,
+    Change,
+    ExpectedRequest,
+    Outcome,
+    Plan,
+    PlanContext,
+    PlanRefused,
+    Target,
+)
+from mcparr.writes.token import fingerprint
+from writes.preview_rig import ARGUMENTS, SWITCHES, Rig, code_of, document, said
+from writes.test_preview import cooled
+
+pytestmark = pytest.mark.anyio
+
+# A tracker's passkey, as a torrent's address holds it.
+PASSKEY = "q7rt2m9kx4"
+SECRET = Literal(PASSKEY, Category.CREDENTIAL)
+TRACKER = "Northern Lights Exchange"
+EMAIL = "requester@example.com"
+
+
+def long_name(length: int, end: str) -> str:
+    """Plain words of ``length`` characters in all, ``end`` last: a single long run would be
+    masked as a secret by its shape."""
+    words = ("Aa bb " * length)[: length - len(end) - 1]
+    return f"{words} {end}"
+
+
+# Whoever confirms is a person: no model's code stands in.
+ASKS = {**SWITCHES, "confirmers": {}}
+ELICITS: dict[str, Any] = {"elicitation": {"form": {}}}
+
+type Edit = Callable[[Plan, int], Plan]
+
+
+def declaring_action(
+    edit: Edit,
+    *,
+    result: Callable[[Plan], ApplyResult] | None = None,
+    meaning: str | None = None,
+) -> ActionSpec:
+    """The Sonarr action with its plan passed through ``edit``, which is told how many plans
+    came before. With ``result``, ``apply`` sends and then ends as it says."""
+    made = [0]
+
+    async def plan(context: PlanContext, arguments: Any) -> Plan:
+        found = edit(await SET_MONITORED.plan(context, arguments), made[0])
+        made[0] += 1
+        return found
+
+    def expected(found: Plan) -> ExpectedRequest:
+        body = {"seriesIds": [found.facts["series_id"]], "monitored": False}
+        return ExpectedRequest(rule=SET_SERIES.name, body=body)
+
+    async def apply(context: ApplyContext, found: Plan) -> ApplyResult:
+        assert result is not None
+        request = expected(found)
+        (instance,) = context.instances("sonarr")
+        await context.writer(instance).send(request.rule, body=request.body)
+        return result(found)
+
+    return replace(
+        SET_MONITORED,
+        plan=plan,
+        expected=expected,
+        apply=apply if result is not None else SET_MONITORED.apply,
+        meaning=(lambda found: meaning) if meaning is not None else SET_MONITORED.meaning,
+        phrase=lambda found: "Change",
+    )
+
+
+def titled(title: str, *, items: tuple[str, ...] = (), declared: tuple[Literal, ...] = ()) -> Edit:
+    def edit(plan: Plan, _: int) -> Plan:
+        target = Target(plan.target.identity, title, plan.target.path_tail)
+        return replace(plan, target=target, items=items, declared=declared)
+
+    return edit
+
+
+class MaskedRig(Rig):
+    """A rig that reads ``masking`` as the server does, with what each kind offers a setting."""
+
+    def load(self, *, create: bool = False) -> Runtime:
+        return load_runtime(
+            self.data_dir,
+            kinds={name: kind.schema for name, kind in KINDS.items()},
+            tools=tool_names(KINDS),
+            env=self.env,
+            create_credentials=create,
+            masking=capabilities(KINDS),
+            actions={spec.name: spec for spec in shipped.ACTIONS},
+        )
+
+
+def rig_of(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    action: ActionSpec,
+    *,
+    writes: dict[str, Any] = SWITCHES,
+    masking: dict[str, str] | None = None,
+) -> Rig:
+    config = document(writes)
+    if masking is not None:
+        config["masking"] = {"services": {"sonarr": masking}}
+    return MaskedRig(tmp_path, monkeypatch, action=action, config=config)
+
+
+def journal(rig: Rig) -> str:
+    return json.dumps(rig.rows(), default=str)
+
+
+async def confirmed(rig: Rig) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The preview, the answer to its code and the answer to the same call again."""
+    async with rig.running() as client:
+        preview = await client.call(dict(ARGUMENTS))
+        sent = {**ARGUMENTS, "confirm_token": code_of(preview)}
+        return preview, await client.call(sent), await client.call(sent)
+
+
+def assert_hidden(value: str, rig: Rig, *answers: dict[str, Any]) -> None:
+    for answer in answers:
+        assert value not in json.dumps(answer), answer
+    assert value not in journal(rig)
+
+
+# --- the two that got through --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("length", [250, 299, 300, 301, 305, 320, 400, 2000, 9000])
+async def test_a_passkey_at_the_end_of_a_long_title_is_nowhere(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, length: int
+) -> None:
+    name = long_name(length, PASSKEY)
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(titled(name, declared=(SECRET,))))
+    preview, answer, again = await confirmed(rig)
+    assert "The change was made." in said(answer)
+    for piece in (PASSKEY, PASSKEY[:6]):
+        assert_hidden(piece, rig, preview, answer, again)
+    assert [r["event"] for r in rig.rows()] == ["sending", "settled"]
+    assert str(rig.rows()[0]["target"]).startswith("Aa bb")
+
+
+async def test_a_passkey_in_a_long_tag_is_in_neither_the_question_nor_the_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tag = long_name(400, PASSKEY)
+
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(plan, changes=(Change("tags", (tag,), ("kept",)),), declared=(SECRET,))
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit), writes=ASKS)
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert "Aa bb Aa" in json.dumps(asked["inputRequests"])
+    assert_hidden(PASSKEY, rig, asked)
+    assert [r["event"] for r in rig.rows()] == ["asked"]
+    assert "tags: Aa bb" in str(rig.rows()[0]["plan"])
+
+
+# --- every text of the plan ----------------------------------------------------------------------
+
+
+async def test_every_part_of_a_plan_is_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(
+            plan,
+            target=Target(f"series:{PASSKEY}", f"Title {PASSKEY}", f"Folder {PASSKEY}"),
+            changes=(Change("tags", (f"old-{PASSKEY}", "x"), f"new {PASSKEY}"),),
+            items=(f"Item {PASSKEY}", "Another"),
+            declared=(SECRET,),
+        )
+
+    action = declaring_action(
+        edit, meaning=f"It means {PASSKEY}.", result=lambda _: ApplyResult(Outcome.APPLIED)
+    )
+    rig = rig_of(tmp_path, monkeypatch, action)
+    preview, answer, again = await confirmed(rig)
+    assert "The change was made." in said(answer)
+    assert "It means [REDACTED]." in said(answer)
+    assert "old-[REDACTED]" in said(preview)
+    assert_hidden(PASSKEY, rig, preview, answer, again)
+
+
+async def test_the_question_holds_no_declared_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(
+            plan,
+            target=Target("series:1", f"Title {PASSKEY}", f"Folder {PASSKEY}"),
+            changes=(Change("tags", (f"old-{PASSKEY}",), f"new {PASSKEY}"),),
+            items=(f"Item {PASSKEY}",),
+            declared=(SECRET,),
+        )
+
+    action = declaring_action(edit, meaning=f"It means {PASSKEY}.")
+    rig = rig_of(tmp_path, monkeypatch, action, writes=ASKS)
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert "It means [REDACTED]." in json.dumps(asked)
+    assert_hidden(PASSKEY, rig, asked)
+
+
+# --- names, under both settings ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("category", "value", "masking", "read"),
+    [
+        (Category.TRACKER_NAME, TRACKER, None, True),
+        (Category.TRACKER_NAME, TRACKER, {"tracker_name": "mask"}, False),
+        (Category.EMAIL, EMAIL, None, False),
+        (Category.EMAIL, EMAIL, {"email": "show"}, True),
+        (Category.USER_NAME, "quietfox", None, False),
+        (Category.USER_NAME, "quietfox", {"user_name": "show"}, True),
+        (Category.FILE_PATH, "shelf-nine", None, True),
+        (Category.FILE_PATH, "shelf-nine", {"file_path": "mask"}, False),
+        (Category.CREDENTIAL, PASSKEY, {"user_name": "show", "email": "show"}, False),
+    ],
+)
+async def test_the_setting_reaches_what_is_read_and_never_what_is_written_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    category: Category,
+    value: str,
+    masking: dict[str, str] | None,
+    read: bool,
+) -> None:
+    edit = titled(
+        f"Held by {value}", items=(f"From {value}",), declared=(Literal(value, category),)
+    )
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit), masking=masking)
+    preview, answer, again = await confirmed(rig)
+    for one in (preview, answer, again):
+        assert (value in json.dumps(one)) is read, one
+    assert value not in journal(rig)
+    assert "Held by [REDACTED" in str(rig.rows()[0]["target"])
+
+
+@pytest.mark.parametrize(("masking", "read"), [(None, True), ({"tracker_name": "mask"}, False)])
+async def test_the_person_who_is_asked_reads_what_the_setting_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, masking: dict[str, str] | None, read: bool
+) -> None:
+    edit = titled(f"On {TRACKER}", declared=(Literal(TRACKER, Category.TRACKER_NAME),))
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit), writes=ASKS, masking=masking)
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert (TRACKER in json.dumps(asked)) is read
+    assert TRACKER not in journal(rig)
+
+
+@pytest.mark.parametrize(
+    ("kind", "category", "shown_by_default"),
+    [
+        (ValueKind.DISPLAY_NAME, Category.DISPLAY_NAME, True),
+        (ValueKind.DEVICE_NAME, Category.DEVICE_NAME, False),
+        (ValueKind.IRC_NICK, Category.IRC_NICK, False),
+        (ValueKind.ADDRESS, Category.ADDRESS, False),
+    ],
+)
+def test_what_each_setting_lets_the_assistant_read(
+    kind: ValueKind, category: Category, shown_by_default: bool
+) -> None:
+    offered = {"seerr": frozenset({kind})}
+    default = frozenset({kind}) if shown_by_default else frozenset[ValueKind]()
+    other = frozenset[ValueKind]() if shown_by_default else frozenset({kind})
+    for chosen, read in ((default, shown_by_default), (other, not shown_by_default)):
+        policy = MaskPolicy(shown={"seerr": chosen}, offered=offered)
+        with declaring(), shown.calling(policy, "seerr"):
+            declare_for_call([Literal("Robin Example", category), SECRET])
+            hidden = shown.assistant_declared()
+            assert hidden is not None
+            values = {one.value for one in hidden.literals}
+            assert values == ({PASSKEY} if read else {PASSKEY, "Robin Example"})
+            record = call_declared()
+            assert record is not None
+            assert len(record.literals) == 2
+
+
+def test_with_no_setting_the_assistant_reads_nothing_declared() -> None:
+    with declaring():
+        declare_for_call([Literal("Robin Example", Category.DISPLAY_NAME)])
+        hidden = shown.assistant_declared()
+    assert hidden is not None
+    assert [one.value for one in hidden.literals] == ["Robin Example"]
+
+
+# --- what is declared later ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["preview alone", "confirm alone"])
+async def test_both_plans_of_a_confirmation_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: bool
+) -> None:
+    def edit(plan: Plan, before: int) -> Plan:
+        declared = (SECRET,) if (before == 0) is first else ()
+        target = Target(plan.target.identity, f"Title {PASSKEY}")
+        return replace(plan, target=target, declared=declared)
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit))
+    preview, answer, again = await confirmed(rig)
+    assert "The change was made." in said(answer)
+    assert (PASSKEY in json.dumps(preview)) is not first
+    assert_hidden(PASSKEY, rig, answer, again)
+
+
+async def test_what_the_read_back_declares_is_masked_in_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def result(_: Plan) -> ApplyResult:
+        return ApplyResult(
+            Outcome.DRIFT,
+            (Change("tags", "old", f"now {PASSKEY}"),),
+            notes=(f"Seen: {PASSKEY}.",),
+            declared=(SECRET,),
+        )
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(titled(f"T {PASSKEY}"), result=result))
+    async with rig.running() as client:
+        preview = await client.call(dict(ARGUMENTS))
+        answer = await client.call({**ARGUMENTS, "confirm_token": code_of(preview)})
+    assert "reading it back shows something else" in said(answer)
+    assert "Seen: [REDACTED]." in said(answer)
+    assert PASSKEY not in json.dumps(answer)
+
+
+async def test_a_refusal_and_its_row_hold_no_declared_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def edit(plan: Plan, _: int) -> Plan:
+        raise PlanRefused("no", f"The tag {PASSKEY} is in use.", declared=(SECRET,))
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit))
+    async with rig.running() as client:
+        refused = await client.call(dict(ARGUMENTS))
+    assert "The tag [REDACTED] is in use." in said(refused)
+    assert PASSKEY not in json.dumps(refused)
+    assert PASSKEY not in json.dumps([vars_of(e) for e in rig.db.recent_activity()], default=str)
+    assert rig.sonarr.writes == []
+
+
+def vars_of(entry: object) -> dict[str, object]:
+    return {name: getattr(entry, name) for name in dir(entry) if not name.startswith("_")}
+
+
+async def test_a_refusal_after_the_plan_is_journaled_without_the_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edit = titled(f"T {PASSKEY}", items=(f"I {PASSKEY}",), declared=(SECRET,))
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit))
+    # A pause for this target, which refuses the preview after its plan.
+    await cooled(rig)
+    async with rig.running() as client:
+        refused = await client.call(dict(ARGUMENTS))
+    assert refused["isError"]
+    assert [r["event"] for r in rig.rows()] == ["declined", "refused"]
+    assert "I [REDACTED]" in str(rig.rows()[1]["plan"])
+    assert_hidden(PASSKEY, rig, refused)
+
+
+@pytest.mark.parametrize("gap", ["", " "])
+async def test_a_value_split_over_the_title_and_the_items_is_not_journaled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gap: str
+) -> None:
+    value = f"q7rt2{gap}m9kx4"
+    declared = (Literal(value, Category.CREDENTIAL),)
+    for title, items in (("T q7rt2", ("m9kx4 I",)), ("T", ("I q7rt2", "m9kx4 J"))):
+        rig = rig_of(
+            tmp_path / str(len(items)),
+            monkeypatch,
+            declaring_action(titled(title, items=items, declared=declared)),
+        )
+        await confirmed(rig)
+        row = rig.rows()[0]
+        for half in ("q7rt2", "m9kx4"):
+            assert half not in journal(rig)
+        assert row["target"] == row["plan"] == "[withheld]"
+
+
+async def test_the_log_of_the_call_holds_no_declared_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logged: list[str] = []
+
+    def result(_: Plan) -> ApplyResult:
+        logged.append(mask_for_log(f"read {PASSKEY} and {TRACKER}"))
+        return ApplyResult(Outcome.APPLIED)
+
+    declared = (SECRET, Literal(TRACKER, Category.TRACKER_NAME))
+    edit = titled("T", declared=declared)
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit, result=result))
+    await confirmed(rig)
+    assert logged == ["read [REDACTED] and [REDACTED]"]
+    assert mask_for_log(PASSKEY) == PASSKEY
+
+
+def test_nothing_is_declared_outside_a_call() -> None:
+    with pytest.raises(RuntimeError):
+        declare_for_call([SECRET])
+    declare_for_call([])
+    with declaring():
+        declare_for_call([SECRET])
+    assert call_declared() is None
+
+
+def test_a_plan_keeps_its_declared_values_to_itself() -> None:
+    plain = Plan(Target("a", "b"), (), {})
+    held = replace(plain, declared=(SECRET,))
+    assert PASSKEY not in repr(held)
+    assert PASSKEY not in repr(ApplyResult(Outcome.APPLIED, declared=(SECRET,)))
+    assert held == plain
+    assert fingerprint(held) == fingerprint(plain)
+    wrong: Any
+    for wrong in ([SECRET], (PASSKEY,)):
+        with pytest.raises(TypeError):
+            replace(plain, declared=wrong)
+        with pytest.raises(TypeError):
+            ApplyResult(Outcome.APPLIED, declared=wrong)
+        with pytest.raises(TypeError):
+            PlanRefused("no", "No.", declared=wrong)
+
+
+# --- a repeat, and a setting that changed since --------------------------------------------------
+
+
+def declaring_by_kind(value: str) -> ActionSpec:
+    """An action whose plan declares a name as a kind's code does, by the kind of value."""
+
+    def edit(plan: Plan, _: int) -> Plan:
+        shown.declare(ValueKind.TRACKER_NAME, [value])
+        return replace(plan, target=Target(plan.target.identity, f"On {value}"))
+
+    return declaring_action(edit)
+
+
+@pytest.mark.parametrize("how", ["plan", "kind"])
+async def test_a_repeat_follows_the_setting_as_it_is_then(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    edit = titled(f"On {TRACKER}", declared=(Literal(TRACKER, Category.TRACKER_NAME),))
+    action = declaring_action(edit) if how == "plan" else declaring_by_kind(TRACKER)
+    rig = rig_of(tmp_path, monkeypatch, action)
+    async with rig.running() as client:
+        preview = await client.call(dict(ARGUMENTS))
+        sent = {**ARGUMENTS, "confirm_token": code_of(preview)}
+        first = await client.call(sent)
+        config = document()
+        config["masking"] = {"services": {"sonarr": {"tracker_name": "mask"}}}
+        rig.reload(config)
+        again = await client.call(sent)
+    assert TRACKER in json.dumps(first)
+    assert again["structuredContent"]["replayed"] is True
+    assert TRACKER not in json.dumps(again)
+    assert "On [REDACTED]" in again["structuredContent"]["target"]["title"]
+
+
+async def test_a_name_declared_by_its_kind_is_hidden_from_the_person_and_the_journal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = rig_of(
+        tmp_path,
+        monkeypatch,
+        declaring_by_kind(TRACKER),
+        writes=ASKS,
+        masking={"tracker_name": "mask"},
+    )
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert_hidden(TRACKER, rig, asked)
+
+
+async def test_a_name_declared_by_its_kind_is_not_written_down_also_where_it_is_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, declaring_by_kind(TRACKER))
+    _, answer, _ = await confirmed(rig)
+    assert TRACKER in json.dumps(answer)
+    assert TRACKER not in journal(rig)
+
+
+# --- a refusal right before the send -------------------------------------------------------------
+
+
+async def test_a_refusal_before_the_send_keeps_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        raise PlanRefused(
+            "changed", f"The request by {PASSKEY} is not pending any more.", declared=(SECRET,)
+        )
+
+    action = replace(declaring_action(titled("T")), apply=apply)
+    rig = rig_of(tmp_path, monkeypatch, action)
+    _, answer, again = await confirmed(rig)
+    said_it = "Nothing was sent. The request by [REDACTED] is not pending any more."
+    assert said_it in said(answer)
+    assert said_it in said(again)
+    assert rig.sonarr.writes == []
+    end = rig.rows()[-1]
+    assert (end["event"], end["outcome"]) == ("settled", "failed")
+    assert end["detail"] == "not sent: The request by [REDACTED] is not pending any more."
+    assert_hidden(PASSKEY, rig, answer, again)
+
+
+async def test_the_reason_is_masked_also_where_the_row_is_written_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        raise PlanRefused("changed", f"{PASSKEY} changed.", declared=(SECRET,))
+
+    action = replace(declaring_action(titled("T")), apply=apply)
+    rig = rig_of(tmp_path, monkeypatch, action)
+    assert rig.service.harness is not None
+    settler = rig.service.harness.confirms._settler
+    handed: list[str | None] = []
+    real = settler.settle
+
+    async def keeping(*args: Any, **kwargs: Any) -> bool:
+        handed.append(kwargs["detail"])
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(settler, "settle", keeping)
+    await confirmed(rig)
+    assert handed == ["not sent: [REDACTED] changed."]

@@ -50,7 +50,7 @@ from mcparr.safety.redact import (
     shows_other,
     unstepped,
 )
-from mcparr.safety.shown import declared_names, hides, read_over
+from mcparr.safety.shown import declared_names, hides, read_over, with_call_values
 from mcparr.tools.registry import (
     NameAnInstance,
     ToolContext,
@@ -430,7 +430,7 @@ def stepped_text(
     leaves. The text, and whether it is cut. ``value`` may be a text that ``masked`` is only
     partly of: what cannot be laid over it is left as ``masked`` has it."""
     stepped, at, cut = last_step_at(masked, limit, MARKERS)
-    declared = declared_names()
+    declared = with_call_values(declared_names(), service)
     read, at = read_over(service, value, declared, masked, stepped, at, limit, lines=lines)
     shown, at = marker_guard.attempt(
         "numbering a text",
@@ -486,6 +486,8 @@ def text(
         return None
     if declared is None:
         declared = declared_names()
+    # And what the whole call declared, as an action's plan does.
+    declared = with_call_values(declared, service)
     # Every pick, and the cut, are made on the answer without the last step: the cut falls
     # where it falls there, and the step, the setting and the numbers are laid over what is
     # left, each within the room the cut leaves (#379).

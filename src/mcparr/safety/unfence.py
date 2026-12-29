@@ -55,6 +55,19 @@ def unfence(value: str) -> str:
     return _ESCAPES.sub(lambda found: _UNESCAPED[found.group(1)], inner)
 
 
+def unfence_name(value: str) -> str:
+    """:func:`unfence` for a name an action acts on: a fence is taken off only where ``value`` is
+    exactly one whole fence. A value with a mark anywhere else stays as it was typed, since what
+    it names cannot be told."""
+    if len(value) > MAX_UNFENCED:
+        return value
+    whole = _FENCE.fullmatch(value)
+    if whole is None and ("<<untrusted:" in value or "<</>>" in value):
+        return value
+    inner = value if whole is None else whole.group(1)
+    return _ESCAPES.sub(lambda found: _UNESCAPED[found.group(1)], inner)
+
+
 @functools.cache
 def _schema(model: type[BaseModel]) -> dict[str, Any]:
     return model.model_json_schema()

@@ -48,6 +48,7 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.marker_guard import plain_markers
+from mcparr.safety.masker import declare_for_call
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
@@ -863,8 +864,11 @@ class Previews:
                 plan = await action.plan(context, arguments)
             if plan is None:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
+            # Before anything of the plan is shown or written down.
+            declare_for_call(plan.declared)
             return self._held_to_rules(action, plan)
         except PlanRefused as found:
+            declare_for_call(found.declared)
             raise refused(f"{found.message} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
@@ -1129,8 +1133,12 @@ def plan_words(plan: Plan) -> str:
 
 
 def _plain(value: object) -> str:
+    """A value as the journal holds it, a list item by item: written by ``repr``, a quote or a
+    backslash would change a value, and the masker might not know it again."""
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, tuple):
+        return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
 
 

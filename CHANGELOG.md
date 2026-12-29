@@ -19,6 +19,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
+- Where the answer to a change is lost, MCParr reads the app once and says what it found. The
+  outcome stays unknown, and nothing is sent again.
 
 **Fixed:**
 

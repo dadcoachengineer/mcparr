@@ -67,6 +67,7 @@ from mcparr.writes.spec import (
     PlanRefused,
     Target,
 )
+from mcparr.writes.wclient import WriteUnknown
 from mcparr.writes.wrules import Flag, IdList, WriteRule
 
 KIND: Final = "sonarr"
@@ -274,14 +275,32 @@ def phrase(plan: Plan) -> str:
     return "Start monitoring" if plan.changes[0].new else "Stop monitoring"
 
 
+async def _seen(
+    context: ApplyContext, instance: str, series_id: int, monitored: bool
+) -> tuple[Change, ...]:
+    """What the series looks like after a send with no answer; nothing where it cannot be read.
+    That it is as asked does not show who made it so."""
+    try:
+        found_id, _, found = _checked(await _read_series(context, instance, series_id))
+    except Exception:  # noqa: BLE001 - the outcome stays unknown whatever failed
+        return ()
+    if found_id != series_id:
+        return (Change("id", series_id, found_id),)
+    return (Change("monitored", monitored, found),)
+
+
 async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
     """Send the request of :func:`expected_request` once, then read the series again. An error of
-    the send is the write client's own, and passes through."""
+    the send is the write client's own, and passes through, but for a lost answer: the series is
+    read once and what it shows is told with the unknown outcome."""
     series_id, tvdb_id, monitored = _planned(plan)
     request = expected_request(plan)
     # One instance: the one that was previewed.
     (instance,) = context.instances(KIND)
-    await context.writer(instance).send(request.rule, body=request.body)
+    try:
+        await context.writer(instance).send(request.rule, body=request.body)
+    except WriteUnknown:
+        return ApplyResult(Outcome.UNKNOWN, await _seen(context, instance, series_id, monitored))
     try:
         found_id, found_tvdb, found = _checked(await _read_series(context, instance, series_id))
     except Exception:  # noqa: BLE001 - the change was answered; only the read back failed

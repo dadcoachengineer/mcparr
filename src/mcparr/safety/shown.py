@@ -62,6 +62,8 @@ from mcparr.safety.masker import (
     Literal,
     Span,
     _laid,
+    call_declared,
+    declare_for_call,
     held_masker,
     mask_held,
 )
@@ -150,6 +152,8 @@ class Call:
     literals: set[Literal] = field(default_factory=set)
     names: Declared | None = None
     warned: bool = False
+    # An action's call: what is declared by kind is also declared for the whole call.
+    action: bool = False
     # A setting of its own, for a text read under another service's name (:func:`reading_as`).
     fixed: Setting | None = None
 
@@ -179,10 +183,10 @@ _CALL: contextvars.ContextVar[Call | None] = contextvars.ContextVar("mcparr_show
 
 
 @contextlib.contextmanager
-def calling(policy: MaskPolicy, called: str | None) -> Iterator[Call]:
+def calling(policy: MaskPolicy, called: str | None, *, action: bool = False) -> Iterator[Call]:
     """Within this block every text and error follows ``policy`` as it is now, for the service
     ``called``: a later change of the policy is for the next call."""
-    call = Call(policy, called)
+    call = Call(policy, called, action=action)
     token = _CALL.set(call)
     try:
         yield call
@@ -233,15 +237,21 @@ def declare(kind: ValueKind, values: Iterable[object], *, service: str | None = 
     call (:func:`declared_names`) then has them masked, in the field and wherever else they
     stand; where it shows the kind (the default for a tracker or a display name) nothing is
     declared, so the answer is as it was. A service reads its answer, declares, and only then
-    projects it."""
+    projects it.
+
+    In an action's call every value is also declared for the whole call, shown or not
+    (:func:`mcparr.safety.masker.declare_for_call`): its records hide it whatever the setting, and
+    a repeat of the call hides it where the setting has changed since."""
     call = _CALL.get()
     if call is None:
         return
     try:
         category = _DECLARED[kind]
+        found = {Literal(v, category) for v in values if isinstance(v, str) and v.strip() != ""}
+        if call.action:
+            declare_for_call(sorted(found, key=lambda lit: lit.value))
         if category not in call.setting(service).hidden:
             return
-        found = {Literal(v, category) for v in values if isinstance(v, str) and v.strip() != ""}
         if found - call.literals:
             call.literals |= found
             call.names = Declared(
@@ -264,6 +274,41 @@ def hides(kind: ValueKind, *, service: str | None = None) -> bool:
     except Exception as error:  # noqa: BLE001 - the default hides no declared kind
         _failed("reading what a setting hides", error)
         return False
+
+
+def assistant_declared(service: str | None = None) -> Declared | None:
+    """What the call declared (:func:`mcparr.safety.masker.declare_for_call`) and the assistant,
+    or the person who is asked, may not read under the call's setting. A credential is always in.
+    With no setting to read, everything is."""
+    values = call_declared()
+    call = _CALL.get()
+    if values is None or call is None:
+        return values
+    try:
+        setting = call.setting(service)
+        shown = set(setting.restore)
+        for category in (Category.TRACKER_NAME, Category.DISPLAY_NAME):
+            if category not in setting.hidden:
+                shown.add(category)
+        if not setting.hide_paths:
+            shown.add(Category.FILE_PATH)
+        name = call.called or service
+        if name is not None and ValueKind.DEVICE_NAME in call.policy.shown_for(name):
+            shown.add(Category.DEVICE_NAME)
+        return call_declared(frozenset(shown))
+    except Exception as error:  # noqa: BLE001 - everything declared is the strict side
+        call.failed("reading what a setting hides", error)
+        return values
+
+
+def with_call_values(declared: Declared | None, service: str | None = None) -> Declared | None:
+    """``declared`` and :func:`assistant_declared` as one list, for a text of ``service``."""
+    more = assistant_declared(service)
+    if more is None:
+        return declared
+    if declared is None:
+        return more
+    return Declared(tuple(dict.fromkeys((*declared.literals, *more.literals))))
 
 
 def kinds_line() -> str | None:
