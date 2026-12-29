@@ -20,7 +20,7 @@ from mcparr import credentials
 from mcparr.kinds.common import text as fenced
 from mcparr.safety import redact as module
 from mcparr.safety.masker import mask_for_log
-from mcparr.safety.redact import redact
+from mcparr.safety.redact import TRUNCATED, redact
 
 RNG = random.Random(464)  # noqa: S311 - made-up values
 ID_ALPHABET = string.ascii_lowercase + string.digits
@@ -237,6 +237,13 @@ def test_a_cut_of_a_fenced_text_leaves_no_piece_of_a_default_value(start: int) -
 )
 def test_an_ordinary_word_that_starts_like_a_default_value_is_left_alone(text: str) -> None:
     assert redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "cut", ["mcp_def", "mcp_default_", "mcp_default_abc", "mcp_abcd", "mcp_abcd1234_abc"]
+)
+def test_a_value_cut_inside_or_after_its_prefix_is_marked_as_hidden(cut: str) -> None:
+    assert redact(f"got {cut}{TRUNCATED}") == f"got [REDACTED]{TRUNCATED}"
 
 
 @pytest.mark.parametrize("unit", ["mcp_default_", "_mcp_abcd1234_"])
