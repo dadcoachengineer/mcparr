@@ -390,14 +390,17 @@ export function ChangesPage(): ReactNode {
           latest.current += 1;
           setSettings(read);
           if (read.revision !== null) {
-            setDraft((old) => pruned(read, old));
+            // First against what the page had: what said no change then, such as a list typed
+            // back or a blank line more, must not come to be one against what is there now.
+            setDraft((old) => pruned(read, pruned(settings, old)));
           }
           if (caught instanceof ApiError && caught.status === 409) {
             message = `${message}. The page has been read again: check it, then save.`;
             const changed = movedLists(settings, read);
             if (changed.length > 0) {
               setMoved((old) => [...new Set([...old, ...changed])]);
-              const named = changed.map(listName).join("; ");
+              const containers = read.containers ?? [];
+              const named = changed.map((field) => listName(field, containers)).join("; ");
               message = `${message} Another save changed these lists: ${named}.`;
             }
           }

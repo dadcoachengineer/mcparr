@@ -48,8 +48,8 @@ restarted**. You need [a socket proxy that allows the restart](restart-proxy.md)
 In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
 instance, then **Restart a container**. The token's level is **Local changes**.
 
-You confirm each restart, unless you let the assistant confirm. Even then, you confirm it for a
-container that is not under **Safe to restart without asking you**.
+You confirm each restart, unless you let the assistant confirm; which restarts it then may make
+without asking you is also in [the lists](#tags-and-containers).
 
 MCParr refuses, and sends nothing, for:
 

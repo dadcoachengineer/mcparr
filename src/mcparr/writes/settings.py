@@ -116,6 +116,8 @@ class Restarts:
     restartable: frozenset[str] = frozenset()
     safe_to_bounce: frozenset[str] = frozenset()
     essential: frozenset[str] = frozenset()
+    # As :attr:`Tags.faults`: where this is not empty, the lists were not read and hold nothing.
+    faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
 
 
 def _empty() -> Mapping[str, object]:
@@ -305,11 +307,11 @@ def visible(name: str) -> str:
     )
 
 
-def _bad_name(value: object) -> str | None:
+def _bad_name(value: object, *, containers: bool = False) -> str | None:
     """The first name of a list that cannot be read, as it can be seen, or None where the fault
     is not one name's."""
     for name in value if isinstance(value, list) else []:
-        if isinstance(name, str) and name and name_list_fault([name], containers=False):
+        if isinstance(name, str) and name and name_list_fault([name], containers=containers):
             return visible(name)
     return None
 
@@ -501,14 +503,17 @@ class _Reader:
         if found is None or set(found) - set(RESTART_LISTS):
             if found is not None:
                 self.note(path, "an unknown key, so nothing may be restarted")
-            return Restarts()
-        try:
-            restartable, safe, essential = (
-                self.names(found.get(key), f"{path}.{key}", containers=True)
-                for key in RESTART_LISTS
-            )
-        except ValueError:
-            return Restarts()
+            return Restarts(faults=((path, None),))
+        read: list[frozenset[str]] = []
+        faults: list[tuple[str, str | None]] = []
+        for key in RESTART_LISTS:
+            try:
+                read.append(self.names(found.get(key), f"{path}.{key}", containers=True))
+            except ValueError:
+                faults.append((f"{path}.{key}", _bad_name(found.get(key), containers=True)))
+        if faults:
+            return Restarts(faults=tuple(faults))
+        restartable, safe, essential = read
         for key, listed in (("restartable", restartable), ("safe_to_bounce", safe)):
             if any(c.casefold() in hosts for c in listed):
                 self.note(f"{path}.{key}", "names the instance's own proxy, never restarted")
@@ -563,6 +568,9 @@ def resolve(
         name: read.restarts(name, entry, hosts.get(name, frozenset()))
         for name, entry in read.entries(section.get("docker"), "writes.docker", names).items()
     }
+    if not isinstance(section.get("docker"), Mapping | None):
+        unread = Restarts(faults=(("writes.docker", None),))
+        docker = dict.fromkeys(configured or (), unread)
     acting_user: dict[str, int] = {}
     for name, user in read.entries(section.get("acting_user"), "writes.acting_user", names).items():
         if type(user) is int and 0 < user < 2**31:

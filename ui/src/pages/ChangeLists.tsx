@@ -38,12 +38,14 @@ export function savedLists(settings: ChangeSettings): Record<string, string[]> {
 }
 
 // A list by the words above it: "tags.protected" is "Protected tags".
-export function listName(field: string): string {
+export function listName(field: string, containers: ChangeContainers[]): string {
   const [section, second = "", third] = field.split(".");
   if (section === "tags") {
     return TAG_WORDS[second as TagList].label;
   }
-  return `${CONTAINER_WORDS[third as ContainerList].label} on ${second}`;
+  // The instance by the name its card shows.
+  const label = containers.find((one) => one.name === second)?.label ?? second;
+  return `${CONTAINER_WORDS[third as ContainerList].label} on ${label}`;
 }
 
 export function listChanged(saved: string[], text: string): boolean {

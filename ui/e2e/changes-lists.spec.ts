@@ -362,6 +362,77 @@ test("after another save the page is read again and what was typed is kept", asy
   );
 });
 
+// What the page had typed and undone, or a blank line more, is no change. It stays none after
+// another save, so the next save does not write the old list over that one.
+for (const [how, typedOver] of [
+  ["a blank line more", "pinned\n"],
+  ["typed and undone", "pinned"],
+] as const) {
+  test(`after another save, ${how} writes nothing over it`, async ({ page }) => {
+    let now = LISTS;
+    let other = true;
+    const saves = await fake(
+      page,
+      () => now,
+      async (route) => {
+        if (!other) {
+          await route.fulfill({ json: now });
+          return;
+        }
+        other = false;
+        const theirs = { ...LISTS.tags, protected: ["pinned", "extra"] };
+        now = { ...LISTS, revision: "r2", tags: theirs };
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      },
+    );
+    const own = box(page, "Protected tags");
+    await own.fill("other");
+    await own.fill(typedOver);
+    await box(page, "Tags MCParr may change").fill("keep\nextra\nmore");
+    await expect(page.getByText("1 unsaved change")).toBeVisible();
+    await save(page).click();
+    await expect(page.getByRole("alert")).toContainText("has been read again");
+    await expect(own).toHaveValue("pinned\nextra");
+    await expect(page.getByText("1 unsaved change")).toBeVisible();
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves[1]).toEqual({ tags: { allowed: ["keep", "extra", "more"] } });
+  });
+}
+
+// The same holds for a number typed back to what is saved.
+test("after another save a number typed back writes nothing over it", async ({ page }) => {
+  let now = LISTS;
+  let other = true;
+  const saves = await fake(
+    page,
+    () => now,
+    async (route) => {
+      if (!other) {
+        await route.fulfill({ json: now });
+        return;
+      }
+      other = false;
+      const limits = LISTS.limits.map((limit) =>
+        limit.key === "local.per_hour" ? { ...limit, value: 5, in_force: 5 } : limit,
+      );
+      now = { ...LISTS, revision: "r2", limits };
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+    },
+  );
+  await page.getByText("Advanced: limits and times").click();
+  const hourly = page.locator(".limit input").first();
+  await hourly.fill("7");
+  await hourly.fill("60");
+  await box(page, "Tags MCParr may change").fill("keep");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("has been read again");
+  await expect(hourly).toHaveValue("5");
+  await save(page).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(saves[1]).toEqual({ tags: { allowed: ["keep"] } });
+});
+
 test("a list of containers that another save emptied is said to hold nothing", async ({
   page,
 }) => {
@@ -371,16 +442,20 @@ test("a list of containers that another save emptied is said to hold nothing", a
     () => now,
     async (route) => {
       const containers = LISTS.containers.map((one) => ({ ...one, essential: [] }));
-      now = { ...LISTS, revision: "r2", containers };
+      now = {
+        ...LISTS,
+        revision: "r2",
+        containers: containers.map((one) => ({ ...one, label: "The Docker box" })),
+      };
       await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
     },
   );
   await box(page, "May be restarted on docker").fill("player");
   await save(page).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Another save changed these lists: Never restart on docker.",
+    "Another save changed these lists: Never restart on The Docker box.",
   );
-  await expect(box(page, "Never restart on docker")).toHaveAccessibleDescription(
+  await expect(box(page, "Never restart on The Docker box")).toHaveAccessibleDescription(
     /Now saved: nothing\./,
   );
   await page.on("dialog", (dialog) => void dialog.accept());

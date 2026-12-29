@@ -317,6 +317,15 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
     instance = _instance(context, arguments.instance)
     name = arguments.container
     restarts = context.restarts(instance)
+    if restarts.faults:
+        # Nothing was read, so MCParr cannot say what the owner lists.
+        place, bad = restarts.faults[0]
+        raise PlanRefused(
+            "restarts_unread",
+            f"MCParr cannot read {place}, so it restarts nothing there. Its owner can see why "
+            "under Settings, Changes, or in config.yaml.",
+            names=() if bad is None else (bad,),
+        )
     if name.casefold() in {one.casefold() for one in restarts.essential}:
         raise PlanRefused("essential", "The owner lists this container as essential.")
     if name not in restarts.restartable:
