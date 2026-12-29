@@ -8,8 +8,9 @@ heading to the next, as the notes of that version's GitHub Release.
 **Added:**
 
 - **Restart a container** (`docker_restart_container`), off until you switch it on. It restarts
-  only containers that `config.yaml` lists, and never MCParr's own, its socket proxy, a database or
-  one that mounts the Docker socket. It needs [a proxy that passes the restart](docs/restart-proxy.md).
+  only containers that `config.yaml` lists, and refuses some of those, among them MCParr's own, its
+  socket proxy and images known by name as databases; [Changes](docs/changes.md#restarting-a-container)
+  says how each is recognized. It needs [a proxy that passes the restart](docs/restart-proxy.md).
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).

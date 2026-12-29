@@ -117,5 +117,14 @@ def test_reading_the_files_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None
     assert not module.read_own_container().inside
 
 
+@pytest.mark.parametrize("marker", ["/.dockerenv", "/run/.containerenv"])
+def test_each_engines_marker_says_it_is_a_container(
+    monkeypatch: pytest.MonkeyPatch, marker: str
+) -> None:
+    monkeypatch.setattr(module, "_text", lambda path: "")
+    monkeypatch.setattr(Path, "exists", lambda path: path.as_posix() == marker)
+    assert module.read_own_container().unknown
+
+
 def test_a_file_that_is_not_there_reads_as_empty(tmp_path: object) -> None:
     assert module._text("/no/such/file/at/all") == ""

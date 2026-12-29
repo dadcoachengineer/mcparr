@@ -48,19 +48,28 @@ container that is not in `safe_to_bounce`.
 MCParr refuses, and sends nothing, for:
 
 - a name that is not in `restartable`, or is in `essential`, or looks like a container's id
-- MCParr's own container. In a container that cannot tell its own id, it restarts none.
-- the proxy this instance talks to, and any container that mounts the Docker socket or its folder
-- an image whose name says it is a database (PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey,
-  InfluxDB, Elasticsearch and variants). This reads the name alone, so a renamed image passes.
+- MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
+  its own id, it restarts none.
+- the proxy this instance talks to: a container that answers to the host of the instance's URL (its
+  name, hostname, Compose service, network alias or address), or publishes the URL's port
+- a container that mounts the Docker socket, a folder that usually holds it, or its Windows pipe.
+  A proxy recognized in none of these ways passes, so list yours in `essential`.
+- images known by name as databases: PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, InfluxDB,
+  Elasticsearch and variants. This reads the name alone, so a renamed image passes. A container
+  whose image has no name, only an id, is refused too.
 - an auto-remove container: Docker deletes it if it fails to start
 - a container whose network other containers use, or that uses the network of one that is not
   running, or that links to one that is not running
 - a container that is not running, or is paused or restarting
 
 It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
-It then reads the container: a restart is one that shows a newer start of the same container. An
-error can come after Docker has already stopped the container, so read what the answer says. Your
-program may give up waiting before MCParr does; the **Journal** shows how it ended.
+It then reads the container: a restart is one that shows a newer start of the same container.
+
+An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
+says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
+refusal; a socket proxy answers 403 or 405 when its rules do not pass the restart. Read what the
+answer says about the container. Your program may give up waiting before MCParr does; the
+**Journal** shows how it ended.
 
 ## Who confirms
 

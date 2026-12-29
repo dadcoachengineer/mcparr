@@ -3,6 +3,7 @@ what the answer and the journal then say. The fake Docker never talks to a daemo
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,9 @@ import pytest
 
 from mcparr.writes.actions import docker as action
 from mcparr.writes.actions.docker import RESTART_CONTAINER
+from mcparr.writes.confirm import ANSWERED_WITH_ERROR
 from mcparr.writes.own_container import OwnContainer
+from mcparr.writes.spec import ApplyContext, ApplyResult, Outcome, Plan
 from writes import preview_rig
 from writes.confirm_rig import confirmed, ends, events, running
 from writes.preview_rig import Rig, code_of, said
@@ -130,24 +133,84 @@ async def test_a_lost_answer_with_no_newer_start_says_what_was_read(
     assert [outcome for outcome, _ in ends(rig)] == ["unknown"]
 
 
-async def test_a_refusal_after_the_stop_is_a_refusal_that_says_it_stopped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+@pytest.mark.parametrize("status", [400, 409])
+@pytest.mark.parametrize(
+    ("then", "note"),
+    [
+        ({"Running": False, "Status": "exited"}, action._STOPPED),
+        ({"StartedAt": NEW}, action._STARTED_SINCE),
+        ({}, action._SAME_START),
+        ({"StartedAt": NEW, "Running": False, "Status": "exited"}, action._STOPPED),
+    ],
+    ids=["stopped", "newer-start", "unchanged", "started-and-stopped"],
+)
+async def test_an_error_that_can_follow_the_stop_is_unknown_and_never_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeDocker,
+    status: int,
+    then: dict[str, Any],
+    note: str,
 ) -> None:
     rig = server(tmp_path, monkeypatch)
-    lose(fake, restarts=False, status=400)
+
+    async def fault(_: httpx.Request) -> httpx.Response:
+        fake.found["State"].update(then)
+        return httpx.Response(status, json={"message": "APPTEXT"})
+
+    fake.faults[(*RESTART, 1)] = fault
     _, result = await restart(rig)
-    assert said(result).startswith(f"{TOOL}: " + "Docker refused the change (HTTP 400).")
-    assert action._STOPPED in said(result)
+    text = said(result)
+    assert result["isError"] is True
+    assert text.startswith(
+        f"{TOOL}: MCParr cannot tell whether Docker made the change: the request may have "
+        f"reached it (HTTP {status})."
+    )
+    assert note in text
+    assert "refused" not in text
+    assert "APPTEXT" not in text
     assert fake.writes == [RESTART]
+    assert ends(rig) == [("unknown", ANSWERED_WITH_ERROR)]
+    assert [row["status"] for row in rig.rows() if row["event"] == "settled"] == [status]
 
 
+@pytest.mark.parametrize("status", [403, 404, 405])
 async def test_a_refusal_is_never_overruled_by_a_newer_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker, status: int
+) -> None:
+    rig = server(tmp_path, monkeypatch)
+    lose(fake, restarts=True, status=status)
+    _, result = await restart(rig)
+    text = said(result)
+    assert text.startswith(f"{TOOL}: Docker refused the change (HTTP {status}).")
+    assert action._STARTED_SINCE in text
+    assert ("docs/restart-proxy.md" in text) is (status in (403, 405))
+    assert ends(rig) == [("failed", "the app refused the change")]
+
+
+async def test_what_was_read_is_in_the_structured_message_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
 ) -> None:
     rig = server(tmp_path, monkeypatch)
-    lose(fake, restarts=True, status=403)
+    fake.found["State"]["Health"] = {"Status": "unhealthy"}
     _, result = await restart(rig)
-    assert said(result).startswith(f"{TOOL}: " + "Docker refused the change (HTTP 403).")
+    assert result["isError"] is False, said(result)
+    assert action._UNHEALTHY in result["structuredContent"]["message"]
+
+
+async def test_no_note_of_a_read_back_where_nothing_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    async def nothing_sent(_: ApplyContext, __: Plan) -> ApplyResult:
+        return ApplyResult(Outcome.UNKNOWN, notes=("A NOTE OF A READ BACK.",))
+
+    unsent = dataclasses.replace(RESTART_CONTAINER, apply=nothing_sent)
+    config = preview_rig.document(writes(), [DOCKER])
+    rig = Rig(tmp_path, monkeypatch, config=config, action=unsent)
+    _, result = await restart(rig)
+    assert "Nothing was sent" in said(result)
+    assert "A NOTE OF A READ BACK." not in said(result)
+    assert fake.writes == []
 
 
 async def test_a_container_that_stops_again_is_told(

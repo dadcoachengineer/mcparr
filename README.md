@@ -10,10 +10,9 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
 It sends no request that makes an app search an indexer, contact a tracker, rescan a library or
-touch a download. It can make one change: turn monitoring of a Sonarr series on or off. That is off
-by default, and MCParr asks you in the conversation before each change, unless you let the assistant
-confirm. Sonarr may download episodes of a series you monitor. Read
-[Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
+touch a download. It can make a few changes; [docs/changes.md](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md)
+lists them. Each is off by default, and MCParr asks you in the conversation before each one, unless
+you let the assistant confirm. Sonarr may download episodes of a series you monitor.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
 > fixtures, never a live service, and releases have also been run against one self-hosted stack.
@@ -184,10 +183,8 @@ that make a change, `sonarr_set_monitored` and `docker_restart_container`, are n
 
 ## What's next
 
-More fixes, each a named change that is off until you switch it on, like rescanning one item,
-or
-requeueing one file. Each previews first, is
-confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
+More fixes, each a named change that is off until you switch it on, like rescanning one item or
+requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation
@@ -197,7 +194,7 @@ no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/mai
 - [The web interface](https://github.com/dadcoachengineer/mcparr/blob/main/docs/web-interface.md): signing in, instances, tools, activity and
   settings
 - [Services](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md): what every tool reads, and the credential it needs
-- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching the one change on, and what its answers mean
+- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching a change on, and what its answers mean
 - [Log export](https://github.com/dadcoachengineer/mcparr/blob/main/docs/log-export.md): sending logs to a syslog collector
 - [The hard rules](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules) (R1 to R7), each proved by a test
 - [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md): what changed in each release

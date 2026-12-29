@@ -96,8 +96,13 @@ _DATABASES: Final = (
     "valkey",
 )
 # Folders that hold a Docker socket in the usual installations.
-_SOCKET_FOLDERS: Final = re.compile(r"/|/run|/var|/var/run|/run/user(/[0-9]+)?")
+_SOCKET_FOLDERS: Final = re.compile(
+    r"/|/var|(/var)?/run(/(docker|podman|containerd|user(/[0-9]+(/(docker|podman))?)?))?"
+    r"|.*/\.docker(/(run|desktop))?"
+)
 _SOCKET_NAMES: Final = re.compile(r"(docker|podman|containerd)[^/]*\.sock[^/]*")
+# The named pipe of a Windows engine, with either slash.
+_SOCKET_PIPE: Final = re.compile(r"//[.?]/pipe/(docker|podman|containerd)[^/]*", re.IGNORECASE)
 
 
 class RestartInput(ToolInput):
@@ -170,9 +175,27 @@ def _holds_socket(mounts: object) -> bool:
             path = found.get(key)
             if not isinstance(path, str) or not path:
                 continue
+            if _SOCKET_PIPE.fullmatch(path.replace("\\", "/")):
+                return True
             path = "/" + posixpath.normpath(path).lstrip("/")
             if _SOCKET_FOLDERS.fullmatch(path) or _SOCKET_NAMES.fullmatch(posixpath.basename(path)):
                 return True
+    return False
+
+
+def _publishes(found: Mapping[str, Any], port: int) -> bool:
+    """Whether the container publishes ``port`` on its host."""
+    settings = found.get("NetworkSettings")
+    ports = settings.get("Ports") if isinstance(settings, dict) else None
+    if ports is None:
+        return False
+    for bindings in _mapping(ports).values():
+        if bindings is None:
+            continue
+        if not isinstance(bindings, list):
+            raise _unexpected()
+        if any(_mapping(one).get("HostPort") == str(port) for one in bindings):
+            return True
     return False
 
 
@@ -231,18 +254,34 @@ def _check_networks(ident: str, name: str, mode: str, rows: list[_Row], own: Own
                 "Other containers use this container's network. Docker would not restart them, "
                 "and they would lose their network.",
             )
-    owner = _network_owner(mode)
-    if owner is None:
-        return
-    # MCParr may share this network itself, and then this container may be MCParr's own.
-    if any(_refers(owner, mine, set()) for mine in own.ids):
-        raise PlanRefused("own_container", "This container may be the one MCParr itself runs in.")
-    if not any(_refers(owner, row.ident, row.names) and row.state == "running" for row in rows):
-        raise PlanRefused(
-            "network_owner",
-            "This container uses another container's network, and that one is not running: it "
-            "would stop and not start again.",
+    # Follow the shared networks to the container that has one of its own.
+    owner, seen = _network_owner(mode), {ident}
+    while owner is not None:
+        # MCParr may share this network itself, and then this container may be MCParr's own.
+        if any(_refers(owner, mine, set()) for mine in own.ids):
+            raise _shares_own_network()
+        found = next(
+            (
+                row
+                for row in rows
+                if _refers(owner, row.ident, row.names) and row.state == "running"
+            ),
+            None,
         )
+        if found is None or found.ident in seen:
+            raise PlanRefused(
+                "network_owner",
+                "This container uses another container's network, and MCParr cannot follow it "
+                "to a running one: it may stop and not start again.",
+            )
+        if own.may_be(found.ident):
+            raise _shares_own_network()
+        seen.add(found.ident)
+        owner = _network_owner(found.mode)
+
+
+def _shares_own_network() -> PlanRefused:
+    return PlanRefused("own_container", "This container may be the one MCParr itself runs in.")
 
 
 def _check_links(links: object, rows: list[_Row]) -> None:
@@ -304,6 +343,7 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
         listed = await get_json(client, "containers")
         address = f"[{client.host}]" if ":" in client.host else client.host
         url_hosts = proxy_hosts(f"http://{address}")
+        url_port = client.port
     finally:
         await client.aclose()
     if not isinstance(listed, list):
@@ -342,8 +382,19 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
             "This container answers to the host of this instance's own address: it is the "
             "proxy MCParr talks to.",
         )
+    if _publishes(found, url_port):
+        raise PlanRefused(
+            "own_proxy",
+            "This container publishes the port of this instance's own address: it may be the "
+            "proxy MCParr talks to.",
+        )
     image = config.get("Image")
-    if not isinstance(image, str) or not image or image.startswith("sha256:"):
+    if (
+        not isinstance(image, str)
+        or not image
+        or image.startswith("sha256:")
+        or _ID_SHAPED.fullmatch(image)
+    ):
         raise PlanRefused(
             "image_unknown",
             "Docker names no image for this container, so MCParr cannot tell whether it is a "
@@ -436,6 +487,9 @@ _SAME_START: Final = "Read back: the container still runs from the same start as
 _AGAIN: Final = "It has been started again by its restart policy since, so it may have crashed."
 _UNHEALTHY: Final = "Its health check says unhealthy now. MCParr does not judge that."
 _STARTING: Final = "Its health check says it is still starting. MCParr does not judge that."
+_STARTED_SINCE: Final = "Read back: the container has been started again since the preview."
+_PROXY_RULES: Final = "A socket proxy answers so when its rules do not pass the restart: see "
+_PROXY_NOTE: Final = _PROXY_RULES + "docs/restart-proxy.md."
 
 
 def _judged(found: Mapping[str, Any], ident: str, started: datetime) -> ApplyResult:
@@ -511,6 +565,9 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
             result = await _look(client, name, ident, started)
     finally:
         await client.aclose()
+    if refused and result.proven and result.outcome is Outcome.APPLIED:
+        # The answer was an error, so say what was read: it proves no change of this call's.
+        return ApplyResult(result.outcome, proven=True, notes=(_STARTED_SINCE, *result.notes))
     if answered and result.outcome is Outcome.UNKNOWN and result.notes == (_UNREAD,):
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
     return result
@@ -520,12 +577,10 @@ RESTART_CONTAINER: Final = ActionSpec(
     name="docker_restart_container",
     title="Restart a container",
     description=(
-        "Restarts one running container that MCParr's owner listed as restartable. Work "
-        "running in the app is lost, and a download client may contact its trackers again when "
-        "it starts. MCParr refuses its own container, the proxy it talks to, a container that "
-        "mounts the Docker socket, essential ones, images that are known databases, an "
-        "auto-remove container and one whose network others use. It sends Docker the restart "
-        "alone, once."
+        "Restarts one running container that the owner listed as restartable. Work running in "
+        "the app is lost, and a download client may contact its trackers again when it starts. "
+        "MCParr refuses some containers, such as itself, its proxy and known databases, and "
+        "says why."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -542,5 +597,8 @@ RESTART_CONTAINER: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=False,
+    # A start that fails answers 400 or 409 after the container was stopped.
+    unknown_statuses=frozenset({400, 409}),
+    refusal_notes={403: _PROXY_NOTE, 405: _PROXY_NOTE},
     plan_reasons=frozenset({PersonReason.NOT_SAFE_TO_RESTART}),
 )

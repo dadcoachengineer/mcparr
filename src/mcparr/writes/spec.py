@@ -261,7 +261,11 @@ class ActionSpec:
 
     ``phrase`` begins the question to a person with what a yes does, as "Stop monitoring", for
     the plan's direction: a fixed phrase of MCParr's, never a value from the plan. Without one the
-    question begins with ``title``."""
+    question begins with ``title``.
+
+    ``refusal_notes`` is MCParr's sentence, by status, for a refusal of the change by the app,
+    added to the answer. ``unknown_statuses`` are the statuses of a refusal that says nothing of
+    what the app did: the outcome is then unknown, never "refused"."""
 
     name: str
     title: str
@@ -283,6 +287,8 @@ class ActionSpec:
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
     plan_reasons: frozenset[PersonReason] = frozenset()
+    refusal_notes: Mapping[int, str] = field(default_factory=dict)
+    unknown_statuses: frozenset[int] = frozenset()
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -322,6 +328,15 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        if not all(
+            type(status) is int and 400 <= status < 500 and type(note) is str and note
+            for status, note in self.refusal_notes.items()
+        ):
+            self._refuse("refusal_notes are sentences by the status of a refusal")
+        if type(self.unknown_statuses) is not frozenset or not all(
+            type(status) is int and 400 <= status < 500 for status in self.unknown_statuses
+        ):
+            self._refuse("unknown_statuses are a frozenset of refusal statuses")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

@@ -27,6 +27,7 @@ and put a `\` before each dot in a name (`my\.app`).
 services:
   restart-proxy:
     image: wollomatic/socket-proxy:1.14.0
+    container_name: restart-proxy # `essential` below matches container names
     command:
       - -listenip=0.0.0.0
       - -allowfrom=mcparr
@@ -96,7 +97,8 @@ writes:
 - `restartable`: only these can be restarted. The web interface has no field for this list.
 - `safe_to_bounce`: for the others in `restartable`, a person always confirms, also where you let
   the assistant confirm.
-- `essential`: never restarted, whatever the other lists say.
+- `essential`: never restarted, whatever the other lists say. It matches container names, so name
+  the proxy and MCParr by what `docker ps` shows.
 
 Then switch the action on as in [Changes](changes.md#restarting-a-container).
 

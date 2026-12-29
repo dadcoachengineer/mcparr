@@ -165,6 +165,7 @@ def own_line(text: str) -> tuple[str, str, str]:
 UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
 LOOK: Final = "It will not be sent again. Look in {app} before doing anything else."
+ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
 _NOT_HERE_FOR_CALLER: Final = "this action is not available to this caller."
 _NO_INSTANCE: Final = "there is no one enabled instance of that name for this action."
 _UNCONFIRMED: Final = "the instance's credential is not confirmed for its URL."
@@ -941,7 +942,10 @@ class Confirms:
                 why = "the change ended before its request was sent"
             return _Ended("failed", f"not sent: {why}", sender.status)
         if state is SendState.REFUSED:
-            return _Ended("failed", "the app refused the change", sender.status)
+            if sender.status not in change.call.action.unknown_statuses:
+                return _Ended("failed", "the app refused the change", sender.status)
+            # Not the sender's words: they say that the app refused it.
+            return _Ended("unknown", ANSWERED_WITH_ERROR, sender.status)
         if state is not SendState.ANSWERED:
             if isinstance(result, ApplyResult) and result.proven:
                 # The read back shows the change, whatever became of the answer.
@@ -1038,6 +1042,8 @@ class Confirms:
             reason = sender.code
         elif ended.detail == "the app refused the change":
             first = f"{app} refused the change{status}. It was sent once and will not be again."
+            if sender.status is not None and (note := action.refusal_notes.get(sender.status)):
+                first = f"{first} {note}"
             reason = sender.code
         else:
             why = (ended.detail or "").removeprefix("not sent: ")

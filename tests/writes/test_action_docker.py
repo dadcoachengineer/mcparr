@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -369,14 +370,60 @@ def mounted(source: str, destination: str = "/inside") -> dict[str, Any]:
         mounted("/var"),
         mounted("/"),
         mounted("/run/user/1000"),
+        mounted("/run/user/1000/podman"),
+        mounted("/var/run/docker"),
+        mounted("/run/podman"),
+        mounted("/run/containerd"),
+        mounted("/home/fake/.docker"),
+        mounted("/Users/fake/.docker/run"),
+        mounted("/home/fake/.docker/desktop/"),
+        mounted("\\\\.\\pipe\\docker_engine"),
+        mounted("//./pipe/dockerDesktopLinuxEngine"),
+        mounted("/srv/fake/thing", "\\\\.\\pipe\\docker_engine"),
     ],
 )
 async def test_a_container_that_mounts_the_socket_is_refused(found: dict[str, Any]) -> None:
     assert (await refused(FakeDocker(found))).code == "docker_socket"
 
 
-async def test_an_ordinary_mount_is_not_the_socket() -> None:
-    await planned(FakeDocker(mounted("/var/lib/fake/docker-data")))
+@pytest.mark.parametrize(
+    "path",
+    ["/var/lib/fake/docker-data", "/srv/fake/.docker-data", "/var/run/fake", "/run/user/1000/bus"],
+)
+async def test_an_ordinary_mount_is_not_the_socket(path: str) -> None:
+    await planned(FakeDocker(mounted(path)))
+
+
+def publishing(*ports: str) -> dict[str, Any]:
+    bindings = [{"HostIp": "127.0.0.1", "HostPort": port} for port in ports]
+    return change(
+        NetworkSettings__Ports={"1/tcp": None, "2375/tcp": bindings},
+    )
+
+
+@pytest.mark.parametrize(
+    ("base", "port"),
+    [
+        (BASE, "2375"),
+        ("http://proxy.example.com:4243", "4243"),
+        ("http://192.0.2.20", "80"),
+        ("https://192.0.2.20", "443"),
+    ],
+)
+async def test_a_container_that_publishes_the_urls_port_is_refused(base: str, port: str) -> None:
+    app = FakeDocker(publishing("9999", port))
+    assert (await refused(app, base=base)).code == "own_proxy"
+
+
+async def test_another_published_port_is_fine() -> None:
+    await planned(FakeDocker(publishing("8989")))
+    await planned(FakeDocker(change(NetworkSettings__Ports=None)))
+
+
+@pytest.mark.parametrize("ports", ["x", {"1/tcp": "x"}, {"1/tcp": ["x"]}])
+async def test_ports_that_are_not_as_expected_are_refused(ports: object) -> None:
+    app = FakeDocker(change(NetworkSettings__Ports=ports))
+    assert (await refused(app)).code == "unexpected_answer"
 
 
 async def test_an_auto_remove_container_is_refused() -> None:
@@ -388,6 +435,10 @@ async def test_an_auto_remove_container_is_refused() -> None:
     ("base", "found"),
     [
         ("http://sonarr:2375", inspection()),
+        (
+            "http://by-service:2375",
+            change(Config__Labels={"com.docker.compose.service": "by-service"}),
+        ),
         ("http://SONARR.example.com:2375", inspection()),
         (
             "http://socket-proxy:2375",
@@ -448,7 +499,7 @@ async def test_an_image_that_is_no_database_by_its_name(image: str) -> None:
     await planned(FakeDocker(change(Config__Image=image)))
 
 
-@pytest.mark.parametrize("image", ["sha256:" + "0" * 64, "", None])
+@pytest.mark.parametrize("image", ["sha256:" + "0" * 64, "0" * 64, "a1" * 6, "", None])
 async def test_an_image_with_no_name_is_refused(image: object) -> None:
     assert (await refused(FakeDocker(change(Config__Image=image)))).code == "image_unknown"
 
@@ -479,6 +530,48 @@ async def test_a_network_owner_that_runs_is_fine(named: str) -> None:
     app = FakeDocker(change(HostConfig__NetworkMode=f"container:{named}"))
     app.rows = [row(ID, NAME, f"container:{named}"), row(OTHER_ID, "vpn")]
     await planned(app)
+
+
+def chain(*modes: tuple[str, str, str]) -> FakeDocker:
+    """The target uses the network of ``vpn``; ``modes`` are the others of the list."""
+    app = FakeDocker(change(HostConfig__NetworkMode="container:vpn"))
+    app.rows = [row(ID, NAME, "container:vpn"), *(row(*one) for one in modes)]
+    return app
+
+
+async def test_a_chain_of_networks_that_ends_in_its_own_is_refused(
+    own: dict[str, OwnContainer],
+) -> None:
+    own["own"] = OwnContainer(inside=True, ids=frozenset({ME}))
+    app = chain((OTHER_ID, "vpn", f"container:{ME}"), (ME, "gateway", "bridge"))
+    assert (await refused(app)).code == "own_container"
+
+
+@pytest.mark.parametrize("found", [OwnContainer(inside=True, ids=frozenset({ME}))])
+async def test_an_owner_named_that_is_mcparr_is_refused(
+    own: dict[str, OwnContainer], found: OwnContainer
+) -> None:
+    own["own"] = found
+    app = chain((ME, "vpn", "bridge"))
+    assert (await refused(app)).code == "own_container"
+
+
+@pytest.mark.parametrize(
+    "modes",
+    [
+        [(OTHER_ID, "vpn", "container:gone")],
+        [(OTHER_ID, "vpn", "container:gateway"), (ME, "gateway", "container:vpn")],
+    ],
+    ids=["owner-missing", "cycle"],
+)
+async def test_a_chain_of_networks_that_cannot_be_followed_is_refused(
+    modes: list[tuple[str, str, str]],
+) -> None:
+    assert (await refused(chain(*modes))).code == "network_owner"
+
+
+async def test_a_chain_of_networks_to_a_running_container_is_fine() -> None:
+    await planned(chain((OTHER_ID, "vpn", "container:gateway"), (ME, "gateway", "bridge")))
 
 
 async def test_a_link_to_a_stopped_container_is_refused() -> None:
@@ -780,6 +873,27 @@ async def test_a_plan_that_does_not_hold_together_sends_nothing(broken: dict[str
     odd = Plan(target=plan.target, changes=plan.changes, facts={**plan.facts, **broken})
     with pytest.raises(ValueError, match="no restart"):
         action.expected_request(odd)
+
+
+async def test_a_wait_above_the_deadline_is_waited_for() -> None:
+    """A slow stop takes longer than the client's own time for a request."""
+
+    async def slow(_: httpx.Request) -> httpx.Response:
+        await anyio.sleep(0.3)
+        return httpx.Response(204)
+
+    sender = WriteClient(
+        INSTANCE,
+        BASE,
+        WriteList("docker", (action.RESTART,)),
+        check=lambda: None,
+        expected=ExpectedRequest(rule=action.RESTART.name, path={"name": NAME}, wait=2.0),
+        timeout=0.1,
+        deadline=0.1,
+        transport=httpx.MockTransport(slow),
+    )
+    answered = await sender.send(action.RESTART.name, path={"name": NAME})
+    assert answered.status == 204
 
 
 @pytest.mark.parametrize("wait", [0, -1, 301, float("nan"), float("inf")])

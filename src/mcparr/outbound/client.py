@@ -362,6 +362,12 @@ class ServiceClient:
         """The host of the instance's address, without port, path or credentials."""
         return httpx.URL(self._base_url).host
 
+    @property
+    def port(self) -> int:
+        """The port of the instance's address, the scheme's own where it names none."""
+        url = httpx.URL(self._base_url)
+        return url.port or (443 if url.scheme == "https" else 80)
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
