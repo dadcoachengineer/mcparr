@@ -124,6 +124,10 @@ Each must be proven by a test.
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
   library or download, and contacts no indexer, tracker or metadata provider.
+  Exceptions, made on purpose, for changes the owner switches on (R2):
+  - Restarting a container: the app does what it does at startup, such as contacting trackers or
+    indexers or scanning its library.
+
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
   A rejected login is never retried on MCParr's own: the rejection is stored in the shared
