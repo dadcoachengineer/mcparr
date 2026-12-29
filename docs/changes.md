@@ -183,9 +183,10 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
   move), when the category does not exist, or when it could give the torrent other share limits or
   another action at the limit, or MCParr can't tell. Such a limit can remove a torrent with its
   files.
-- **Names are hidden as in the torrent list**: what any torrent's tracker address holds is hidden
-  in every name, category and tag that a change shows, and a category or tag that holds it is not
-  changed. Where the list holds more than MCParr can mask in one call, nothing is changed.
+- **Names are hidden as in the torrent list**: passkeys, passwords and user names from any torrent's
+  tracker address are hidden in every name, category and tag that a change shows, and a category or
+  tag that holds one is not changed. Where the list holds more than MCParr can mask in one call,
+  nothing is changed.
 - **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
   `protected` is never added or removed:
 

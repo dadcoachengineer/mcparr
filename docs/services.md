@@ -227,11 +227,10 @@ ask for a higher `level`), and the wording of a message in a version or language
 
 `qbittorrent_torrents` (a `goal` for each torrent, and `past_goal`) and `qbittorrent_categories` (the
 size of each category's torrents by goal) read nothing that was not already on the request list:
-every number comes from `GET /api/v2/torrents/info`. Nothing in MCParr removes, stops, rechecks or
-changes a torrent, or makes qBittorrent ask a tracker. Read from qBittorrent's source (GPL: read for
-facts, none of it copied) at `release-4.6.7` and `release-5.3.1`, the newest 5.x release read.
-Releases 5.0 to 5.2 were not read for this: where a field below is absent, MCParr says what it
-assumes.
+every number comes from `GET /api/v2/torrents/info`. These reads change no torrent and make
+qBittorrent ask no tracker. Read from qBittorrent's source (GPL: read for facts, none of it copied)
+at `release-4.6.7` and `release-5.3.1`, the newest 5.x release read. Releases 5.0 to 5.2 were not
+read for this: where a field below is absent, MCParr says what it assumes.
 
 | Fact | Source (4.6.7, then 5.3.1) |
 | --- | --- |
