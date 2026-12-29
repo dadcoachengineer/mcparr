@@ -333,7 +333,6 @@ async def plan(context: PlanContext, arguments: DeclineRequestInput) -> Plan:
             "The masking settings hide the requester's name, and that would also hide other "
             "words that say which request this is and what happens to it. MCParr does not "
             "decline it.",
-            declared=declared,
         )
     return Plan(
         target=target,

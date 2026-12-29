@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import gc
 import json
 import re
@@ -2096,6 +2097,20 @@ def test_the_values_held_since_a_call_began_are_one_set_for_as_long_as_they_do(
     assert union is not before
     assert rig.service.held_since(before) is union
     assert "fake-replaced-key-0000" in union.values
+
+
+def test_the_values_held_since_a_call_began_take_in_one_held_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login may give a session, or a save a new key, between two answers of one call."""
+    rig = QbitRig(tmp_path, monkeypatch, FakeQbit())
+    before = HeldSecrets(["fake-replaced-key-0000"])
+    assert "fake-later-key-0000" not in rig.service.held_since(before).values
+    runtime = rig.service.runtime
+    rig.service.runtime = dataclasses.replace(
+        runtime, also_held=[*runtime.also_held, "fake-later-key-0000"]
+    )
+    assert "fake-later-key-0000" in rig.service.held_since(before).values
 
 
 def test_a_union_that_is_the_first_set_itself_is_not_kept(

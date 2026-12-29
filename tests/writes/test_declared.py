@@ -894,3 +894,27 @@ async def test_a_value_declared_by_a_refusal_after_the_send_is_in_no_answer(
         assert "T [REDACTED]" in said(one)
         assert "T [REDACTED]" in one["structuredContent"]["target"]["title"]
         assert PASSKEY not in json.dumps(one)
+
+
+@pytest.mark.parametrize("word", ["stays", "other", "tag"])
+async def test_what_holds_before_a_send_is_whole_where_the_words_are_the_actions_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    """A value the app gave is not searched for in MCParr's sentence: the gap would tell it."""
+    sentence = "1 other tag stays as it is."
+    value = Literal(word, Category.CREDENTIAL)
+
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(plan, before_send=(sentence,), declared=(value,))
+
+    previewed = rig_of(tmp_path / "model", monkeypatch, declaring_action(edit))
+    async with previewed.running() as client:
+        preview = await client.call(dict(ARGUMENTS))
+    assert preview["structuredContent"]["before_send"] == [sentence], preview
+    assert sentence in said(preview)
+
+    rig = rig_of(tmp_path / "person", monkeypatch, declaring_action(edit), writes=ASKS)
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert sentence in json.dumps(asked["inputRequests"])

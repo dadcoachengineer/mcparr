@@ -970,7 +970,34 @@ async def test_a_hidden_name_that_is_a_word_of_what_is_asked_is_not_asked_about(
         dry = await call(client, dry_run=True)
     for one in (result, dry):
         assert one.is_error
-        assert "would also hide other words" in text_of(one)
+        assert_refused_for_its_words(one)
+    assert (person.asked, app.writes) == ([], [])
+
+
+def assert_refused_for_its_words(result: types.CallToolResult) -> None:
+    """The refusal is MCParr's own sentence, whole: a gap in it would tell the name."""
+    said = text_of(result)
+    assert (
+        "The masking settings hide the requester's name, and that would also hide other words "
+        "that say which request this is and what happens to it. MCParr does not decline it."
+    ) in said
+    assert "[REDACTED" not in said
+
+
+@pytest.mark.parametrize("name", ["say", "not", "does"])
+async def test_a_refusal_for_a_name_has_no_gap_that_tells_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A word of the details of a request whose time Seerr does not say."""
+    request = {**MOVIE, "createdAt": "soon", "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        result = await call(client)
+        dry = await call(client, dry_run=True)
+    for one in (result, dry):
+        assert_refused_for_its_words(one)
     assert (person.asked, app.writes) == ([], [])
 
 
