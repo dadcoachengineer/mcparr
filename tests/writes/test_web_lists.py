@@ -78,8 +78,12 @@ async def test_with_sonarr_alone_the_shipped_actions_give_no_list_and_take_none(
 async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_them(
     tmp_path: Path,
 ) -> None:
-    qbit = {"name": "qbit", "kind": "qbittorrent", "url": "http://192.0.2.10:8080"}
-    qbit["credential"] = {"api_key": {"env": "ARR_KEY"}}
+    qbit = {
+        "name": "qbit",
+        "kind": "qbittorrent",
+        "url": "http://192.0.2.10:8080",
+        "credential": {"api_key": {"env": "ARR_KEY"}},
+    }
     kinds = {**KINDS_USED, "qbittorrent": KINDS["qbittorrent"]}
     site = Site(tmp_path, kinds=kinds, instances=[qbit])
     answer = await view(site)
