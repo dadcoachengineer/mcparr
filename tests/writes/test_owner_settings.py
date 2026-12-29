@@ -48,7 +48,7 @@ def reads(*functions: Callable[..., Any]) -> frozenset[OwnerSetting]:
             waiting.extend(
                 v
                 for v in vars(one).values()
-                if inspect.isfunction(v) and v.__code__.co_filename != "<string>"
+                if inspect.isfunction(v) and inspect.unwrap(v).__code__.co_filename != "<string>"
             )
         tree = ast.parse(textwrap.dedent(inspect.getsource(one)))
         for node in ast.walk(tree):
