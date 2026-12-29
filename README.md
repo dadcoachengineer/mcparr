@@ -9,10 +9,11 @@ Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, 
 things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tdarr and Calibre-Web.
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
-It sends no request that makes an app search an indexer, contact a tracker, rescan a library or
-touch a download. It can make a few changes in Sonarr, Radarr and Lidarr: monitoring, quality
-profiles and tags. Each is off by default, and MCParr asks you in the conversation before a change,
-unless you let the assistant confirm. Your apps may download things because of a change. Read
+It sends no request that makes an app search an indexer, contact a tracker or rescan a library. It
+can make changes you switch on, such as monitoring, quality profiles and tags. Each is off by
+default, and MCParr asks you in the conversation before a change, unless you let the assistant
+confirm. Your apps may download things, or drop or unmatch a waiting download, because of a change.
+Read
 [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded

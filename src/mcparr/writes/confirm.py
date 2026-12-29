@@ -73,7 +73,7 @@ from mcparr.writes.preview import (
     plan_words,
 )
 from mcparr.writes.settings import WriteSettings
-from mcparr.writes.spec import ApplyResult, Outcome, Plan, person_reasons
+from mcparr.writes.spec import ApplyResult, Change, Outcome, Plan, person_reasons, stated
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
     MIN_PERSON_SECONDS,
@@ -199,8 +199,7 @@ class _Sender:
         except ServiceError as error:
             self.status, self.why, self.code = error.status, error.reason, error.code
             if isinstance(error, WriteUnknown):
-                # The app may have made the change, so an apply may read back: a stop ends that
-                # read as it ends one after an answer.
+                # What follows is a read back, which a stop may end.
                 self._answered()
             raise
         except RequestNotAllowed:
@@ -844,7 +843,7 @@ class Confirms:
                 # The end is recorded whatever happened, a cancel included.
                 with anyio.CancelScope(shield=True):
                     ended = self._judge(change, client.state, sender, look, result)
-                    written = await self._record_end(change, ended)
+                    written = await self._record_end(change, ended, result=result)
                     reply = self._said(change, said, ended, sender, result, written)
                     turn.settle(_encoded(reply, ended.outcome))
         return reply
@@ -955,9 +954,19 @@ class Confirms:
             return _Ended("unknown", "the read back could not tell", sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
 
-    async def _record_end(self, change: _Change, ended: _Ended, *, row_known: bool = True) -> bool:
+    async def _record_end(
+        self,
+        change: _Change,
+        ended: _Ended,
+        *,
+        row_known: bool = True,
+        result: ApplyResult | None = None,
+    ) -> bool:
         """Write the outcome, with the journal's full waits; False where it still waits."""
-        detail = self._previews.without_replaced(change.call, Entry(detail=ended.detail)).detail
+        # What else the read back found goes beside the outcome, for the owner to see later.
+        noted = () if result is None or result.outcome is None else result.notes
+        said = "; ".join(one for one in (ended.detail, *noted) if one) or None
+        detail = self._previews.without_replaced(change.call, Entry(detail=said)).detail
         try:
             written = await self._settler.settle(
                 change.turn.preview_id,
@@ -997,25 +1006,14 @@ class Confirms:
         outcome = "error"
         reason: str | None = reasons.APP_ERROR
         extra: list[str] = []
-        observed = result.observed if result is not None else ()
-        # What the read back found, described as a plan's changes are: masked and fenced.
-        found = self._previews.describe(
-            change.call,
-            change.gate.instance,
-            Plan(target=change.plan.target, changes=observed, facts={}),
-            meaning=False,
-        ).changes
-        also: list[dict[str, Any]] = []
+        observed = () if result is None else result.observed
         if ended.outcome == "applied":
             first, outcome, reason = "The change was made.", "ok", None
+            after = f"Read back from {app} after the change:"
             extra = [
-                f"Read back from {app} after the change: {one['field']} is {_shown(one['new'])}."
-                for one in said.changes
-            ]
-            also = found
-            extra += [
-                f"{app} also changed: {one['field']} is {_shown(one['new'])}." for one in also
-            ]
+                f"{after} {one['field']} is {_shown(one['new'])}."
+                for one in self._found(change, observed)
+            ] or [f"{after} it was found as asked."]
         elif ended.outcome == "applied_unverified":
             first = (
                 f"The change was sent and {app} accepted it, but MCParr could not read it back, "
@@ -1030,7 +1028,7 @@ class Confirms:
             extra = [
                 f"Read back from {app}: {one['field']} is {_shown(one['new'])}, not "
                 f"{_shown(one['old'])}."
-                for one in found
+                for one in self._found(change, observed)
             ]
         elif ended.outcome == "unknown":
             first = (
@@ -1038,9 +1036,14 @@ class Confirms:
                 f"it{status}. {look}"
             )
             reason = sender.code
-            extra = [
-                f"Read back from {app}: {one['field']} is {_shown(one['new'])}." for one in found
-            ]
+            # What it looks like, without a word on who made it so.
+            found = self._found(change, observed)
+            if found:
+                extra = [
+                    f"Read back from {app}: {one['field']} is {_shown(one['new'])}."
+                    for one in found
+                ]
+                extra.append("That does not show whether this change did it.")
         elif ended.detail == "the app refused the change":
             first = f"{app} refused the change{status}. It was sent once and will not be again."
             reason = sender.code
@@ -1055,6 +1058,13 @@ class Confirms:
         if said.meaning is not None and ended.outcome == "applied":
             lines.append(said.meaning)
         lines += extra
+        # What the read back found, in MCParr's words, for a change that may have left.
+        notes = (
+            tuple(self._service.mask(note) for note in result.notes)
+            if result is not None and not (ended.detail or "").startswith("not sent")
+            else ()
+        )
+        lines += notes
         if not written:
             lines.append(PENDING)
         structured = None
@@ -1065,16 +1075,26 @@ class Confirms:
                 "instance": said.instance,
                 "replayed": False,
                 "already_applied": False,
-                "message": _message(
-                    first, said.title, said.changes, made=ended.outcome == "applied"
+                "message": " ".join(
+                    [
+                        _message(first, said.title, said.changes, made=ended.outcome == "applied"),
+                        *notes,
+                    ]
                 ),
                 "target": {"title": said.title, "path_ending": said.tail},
                 "changes": said.changes,
                 **said.more(),
             }
-            if also:
-                structured["also_changed"] = also
         return Reply(outcome, reason, "\n".join(lines), structured)
+
+    def _found(self, change: _Change, found: tuple[Change, ...]) -> list[dict[str, Any]]:
+        """What the read back found, as it may be shown."""
+        return self._previews.describe(
+            change.call,
+            change.gate.instance,
+            Plan(target=change.plan.target, changes=found, facts={}),
+            meaning=False,
+        ).changes
 
     # --- a repeat --------------------------------------------------------------------------------
 
@@ -1286,7 +1306,10 @@ def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: 
     not that it happened. It never says "now": a repeat gives it later."""
     verb = " changed" if made else ""
     said = ", ".join(
-        f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}" for one in changes
+        f"{one['field']}: {_shown(one['new'])}"
+        if stated(one["old"], one["new"])
+        else f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}"
+        for one in changes
     )
     return f"{sentence} {title}: {said}." if made else f"{sentence} Asked for {title}: {said}."
 
@@ -1303,7 +1326,7 @@ def _shown(value: object) -> str:
 
 
 # What of a success's structured answer a repeat gets again.
-_KEPT: Final = ("target", "changes", "items", "person_needed", "also_changed")
+_KEPT: Final = ("target", "changes", "items", "person_needed")
 
 
 def _encoded(reply: Reply, word: str) -> str:

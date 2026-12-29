@@ -64,6 +64,7 @@ from mcparr.writes.spec import (
     Plan,
     PlanRefused,
     person_reasons,
+    stated,
 )
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
@@ -865,10 +866,15 @@ class Previews:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
             plan = self._held_to_rules(action, plan)
             if plan.items:
-                # The owner's cap on the items of one change.
-                too_many = await self._thread(self._limits.bulk, len(plan.items))
-                if too_many is not None:
-                    raise refused(too_many.message)
+                # The owner's cap on the items of one change, recorded as the other limits are.
+                count = len(plan.items)
+                subject = Subject(
+                    token_id=gate.token_id,
+                    tool=action.name,
+                    instance=gate.instance,
+                    action_class=action.cls,
+                )
+                await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
             return plan
         except PlanRefused as found:
             raise refused(f"{found.message} {NOTHING}") from None
@@ -1041,7 +1047,9 @@ class Previews:
             target=f"Target: {target}.",
             lines=[
                 *(
-                    f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                    f"{one['field']}: {_word(one['new'])}."
+                    if stated(one["old"], one["new"])
+                    else f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
                     for one in changes
                 ),
                 *([f"Items ({len(items)}):"] if items else []),
@@ -1131,7 +1139,12 @@ class Described:
 def plan_words(plan: Plan) -> str:
     """The changes of ``plan`` as the journal's text holds them, for the journal to mask. Its
     items go beside them, in ``Entry.items``, so that each is masked by itself."""
-    return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
+    return "; ".join(
+        f"{one.field}: {_plain(one.new)}"
+        if stated(one.old, one.new)
+        else f"{one.field}: {_plain(one.old)} to {_plain(one.new)}"
+        for one in plan.changes
+    )
 
 
 def _plain(value: object) -> str:

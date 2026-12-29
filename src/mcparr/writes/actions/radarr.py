@@ -126,7 +126,8 @@ def meaning(plan: Plan) -> str:
         else "Radarr's automatic release checks will then skip this movie; downloads already "
         "started continue."
     )
-    return said + arr.queue_warning(plan)
+    auto = " Its auto tagging rules run on the same save and can change tags."
+    return said + auto + arr.queue_warning(plan)
 
 
 def phrase(plan: Plan) -> str:
@@ -141,8 +142,8 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         item, other = await arr.look_at_item(context, APP, instance, movie_id, tmdb_id)
         if other:
             return Seen(other, other)
-        also = await arr.other_tags(context, APP, instance, set(old_tags), item.tags)
-        return arr.seen(Change("monitored", monitored, item.monitored), also=also)
+        notes = arr.other_tags(APP, set(old_tags), item.tags)
+        return arr.seen(Change("monitored", monitored, item.monitored), notes=notes)
 
     return await arr.send_once(context, APP, expected_request(plan), look)
 
@@ -151,11 +152,9 @@ SET_MOVIE_MONITORED: Final = ActionSpec(
     name="radarr_set_monitored",
     title="Monitor or unmonitor a movie",
     description=(
-        "Monitors or unmonitors one movie in Radarr. It starts no search. Radarr's checks for "
-        "new releases can download a monitored movie and skip an unmonitored one; downloads "
-        "already started continue. Auto tagging rules run on the same save and can change tags, "
-        "and a queued download of the movie can lose its match. An import list's cleaning can "
-        "unmonitor it again."
+        "Monitors or unmonitors one movie in Radarr. Starts no search, but Radarr can then "
+        "download a monitored movie; running downloads continue. Saving can change tags (auto "
+        "tagging) and unmatch a queued download."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -180,7 +179,8 @@ class MovieProfileInput(ToolInput):
     movie_id: arr_editor.Id = Field(description=_MOVIE_ID)
     tmdb_id: arr_editor.Id = Field(description=_TMDB_ID)
     quality_profile: arr_editor.ProfileName = Field(
-        max_length=100, description="The quality profile's name, as Radarr shows it"
+        max_length=100,
+        description="The profile's name as Radarr shows it; ask the user, no tool lists them",
     )
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
@@ -191,7 +191,7 @@ class MovieTagsInput(ToolInput):
     movie_id: arr_editor.Id = Field(description=_MOVIE_ID)
     tmdb_id: arr_editor.Id = Field(description=_TMDB_ID)
     change: Literal["add", "remove"] = Field(description="add or remove the tags")
-    tags: arr_editor.Labels = Field(description="Labels of tags Radarr has")
+    tags: arr_editor.Labels = Field(description="Labels of tags Radarr has and the owner allows")
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
 
@@ -200,27 +200,22 @@ SET_MOVIE_PROFILE: Final = arr_editor.quality_profile_action(
     APP,
     MovieProfileInput,
     "Set a movie's quality profile",
-    "Sets the quality profile of one movie in Radarr. It starts no search, but Radarr's checks "
-    "for new releases, and imports, then use the new profile and can download an upgrade or "
-    "another release. Auto tagging rules run on the same save, and a queued download of the "
-    "movie can lose its match.",
+    "Sets one movie's quality profile in Radarr, by name. Starts no search, but Radarr can then "
+    "download an upgrade or another release. Saving can change tags and unmatch a queued download.",
 )
 
 CHANGE_MOVIE_TAGS: Final = arr_editor.change_tags_action(
     APP,
     MovieTagsInput,
     "Add or remove a movie's tags",
-    "Adds or removes tags of one movie in Radarr; other tags stay. Tags decide which indexers, "
-    "download clients, delay and release profiles and notifications apply, so Radarr can then "
-    "download something, or drop a waiting release. Only tags listed in writes.tags.allowed "
-    "change. It makes no new tag (radarr_create_tag does). Auto tagging rules run on the same "
-    "save, and a queued download can lose its match.",
+    "Adds or removes tags the owner allows on one Radarr movie (radarr_create_tag makes new ones)."
+    " Tags steer downloads, so this can start one or drop a waiting release. Saving can change "
+    "other tags and unmatch a queued download.",
 )
 
 CREATE_RADARR_TAG: Final = arr_editor.create_tag_action(
     APP,
     "Create a Radarr tag",
-    "Creates one tag in Radarr, on nothing, if writes.tags.allowed lists it: radarr_change_tags "
-    "puts it on a movie. Radarr deletes a tag that stays unused, at its daily cleanup. A label "
-    "that exists already changes nothing.",
+    "Creates one tag in Radarr, on nothing, if the owner allows that label; radarr_change_tags "
+    "puts it on a movie. An existing label changes nothing.",
 )

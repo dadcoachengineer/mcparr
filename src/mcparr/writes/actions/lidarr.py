@@ -199,7 +199,10 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         records = await _albums(context, instance, artist_id, send)
         held = sum(_album(record)[2] is monitored for record in records.values())
         total = len(send)
-        return arr.seen(Change("albums_as_asked", f"{total} of {total}", f"{held} of {total}"))
+        return arr.seen(
+            Change("albums_as_asked", f"{total} of {total}", f"{held} of {total}"),
+            made=(Change("monitored", monitored, monitored),),
+        )
 
     return await arr.send_once(context, APP, expected_request(plan), look)
 
@@ -208,10 +211,9 @@ SET_ALBUMS_MONITORED: Final = ActionSpec(
     name="lidarr_set_albums_monitored",
     title="Monitor or unmonitor albums",
     description=(
-        "Monitors or unmonitors up to 25 albums of one artist in Lidarr. It starts no search and "
-        "does not change the artist. Lidarr's checks for new releases can download a monitored "
-        "album of a monitored artist, and skip an unmonitored one. Unmonitoring stops no running "
-        "download, and an import list can monitor an album again and search for it."
+        "Monitors or unmonitors up to 25 albums of one artist in Lidarr. Starts no search. Lidarr "
+        "can then download monitored albums of a monitored artist. Running downloads continue; an "
+        "import list can monitor an album again and search for it."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -236,7 +238,8 @@ class ArtistProfileInput(ToolInput):
     artist_id: arr_editor.Id = Field(description=_ARTIST_ID)
     foreign_artist_id: ForeignId = Field(description=_FOREIGN_ID)
     quality_profile: arr_editor.ProfileName = Field(
-        max_length=100, description="The quality profile's name, as Lidarr shows it"
+        max_length=100,
+        description="The profile's name as Lidarr shows it; ask the user, no tool lists them",
     )
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
@@ -247,7 +250,7 @@ class ArtistTagsInput(ToolInput):
     artist_id: arr_editor.Id = Field(description=_ARTIST_ID)
     foreign_artist_id: ForeignId = Field(description=_FOREIGN_ID)
     change: Literal["add", "remove"] = Field(description="add or remove the tags")
-    tags: arr_editor.Labels = Field(description="Labels of tags Lidarr has")
+    tags: arr_editor.Labels = Field(description="Labels of tags Lidarr has and the owner allows")
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
 
@@ -256,26 +259,22 @@ SET_ARTIST_PROFILE: Final = arr_editor.quality_profile_action(
     APP,
     ArtistProfileInput,
     "Set an artist's quality profile",
-    "Sets the quality profile of one artist in Lidarr. It starts no search, but Lidarr's checks "
-    "for new releases, and imports, then use the new profile and can download upgrades or other "
-    "releases.",
+    "Sets one artist's quality profile in Lidarr, by name. Starts no search, but Lidarr's checks "
+    "and imports can then download upgrades or other releases.",
 )
 
 CHANGE_ARTIST_TAGS: Final = arr_editor.change_tags_action(
     APP,
     ArtistTagsInput,
     "Add or remove an artist's tags",
-    "Adds or removes tags of one artist in Lidarr; other tags stay. Tags decide which indexers, "
-    "download clients, delay and release profiles and notifications apply, so Lidarr can then "
-    "download something, or drop a waiting release. Only tags listed in writes.tags.allowed "
-    "change. It makes no new tag (lidarr_create_tag does). Lidarr's auto tagging rules can change"
-    " tags at a later refresh.",
+    "Adds or removes tags the owner allows on one Lidarr artist (lidarr_create_tag makes new "
+    "ones). Tags steer downloads, so this can start one or drop a waiting release. A later refresh"
+    " can auto-tag.",
 )
 
 CREATE_LIDARR_TAG: Final = arr_editor.create_tag_action(
     APP,
     "Create a Lidarr tag",
-    "Creates one tag in Lidarr, on nothing, if writes.tags.allowed lists it: lidarr_change_tags "
-    "puts it on an artist. Lidarr deletes a tag that stays unused, at its daily cleanup. A label "
-    "that exists already changes nothing.",
+    "Creates one tag in Lidarr, on nothing, if the owner allows that label; lidarr_change_tags "
+    "puts it on an artist. An existing label changes nothing.",
 )

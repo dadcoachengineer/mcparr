@@ -92,11 +92,11 @@ def test_the_limits_in_the_text_are_the_codes() -> None:
     caps = limits.DEFAULT_CAPS[ActionClass.LOCAL]
     assert f"can make {caps.per_hour} changes an hour and {caps.per_day} a day" in FLAT
     assert f"can ask you {found.prompt_per_hour} questions an hour" in FLAT
-    assert f"that series waits {found.cooldown_minutes} minutes" in FLAT
+    assert f"what it was about waits {found.cooldown_minutes} minutes" in FLAT
     words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
     assert (
         f"Within an hour, {words[limits.FAILURES]} failures, {words[limits.DECLINES]} noes or "
-        f"{words[limits.UNANSWERED]} cancelled or unanswered questions pause changes to all series "
+        f"{words[limits.UNANSWERED]} cancelled or unanswered questions pause that kind of change "
         f"for {found.pause_minutes} minutes"
     ) in FLAT
 
@@ -109,7 +109,7 @@ def test_the_times_in_the_text_are_the_codes() -> None:
     assert f"for {journal.RETENTION_DAYS} days unless you set another time" in FLAT
     assert limits.HOUR == 3600
     assert "Within an hour, " in FLAT
-    assert f"that series waits {cooldown} minutes" in FLAT
+    assert f"what it was about waits {cooldown} minutes" in FLAT
     assert f"ask again after {cooldown} minutes" in FLAT
     # After a restore: the longest of the hourly limits, the wait and the pause.
     assert max(limits.HOUR, cooldown * 60, pause * 60) == 3600

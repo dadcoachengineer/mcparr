@@ -67,13 +67,14 @@ def _tags(kind: str, noun: str, target: dict[str, Any], change: str) -> Case:
         request=("PUT", f"/{noun}/editor"),
         # The tag the item has is not sent again.
         body={f"{noun}Ids": [7], "tags": [1] if add else [3], "applyTags": change},
+        # The tags that move, and how many others stay: never the item's list.
         lines=(
-            f"Change: tags from {fenced(kind, 'value', 'keep')} to "
-            + (
-                f"{fenced(kind, 'value', 'anime')}, {fenced(kind, 'value', 'keep')}."
-                if add
-                else "(nothing)."
-            ),
+            (
+                f"tags_added: {fenced(kind, 'value', 'anime')}.",
+                f"other_tags_that_stay: {fenced(kind, 'value', '1')}.",
+            )
+            if add
+            else (f"tags_removed: {fenced(kind, 'value', 'keep')}.",)
         ),
         stored=("tags", [1, 3] if add else []),
         meaning="Tags decide which indexers, download clients",

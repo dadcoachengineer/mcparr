@@ -242,7 +242,7 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         return ApplyResult(Outcome.DRIFT, other)
     if found is not monitored:
         return ApplyResult(Outcome.DRIFT, (Change("monitored", monitored, found),))
-    return ApplyResult(Outcome.APPLIED)
+    return ApplyResult(Outcome.APPLIED, (Change("monitored", monitored, found),))
 
 
 SET_MONITORED: Final = ActionSpec(
@@ -403,7 +403,10 @@ async def apply_episodes(context: ApplyContext, plan: Plan) -> ApplyResult:
         records = await _episodes(context, instance, series_id, send)
         held = sum(_episode(record)[3] is monitored for record in records.values())
         total = len(send)
-        return arr.seen(Change("episodes_as_asked", f"{total} of {total}", f"{held} of {total}"))
+        return arr.seen(
+            Change("episodes_as_asked", f"{total} of {total}", f"{held} of {total}"),
+            made=(Change("monitored", monitored, monitored),),
+        )
 
     return await arr.send_once(context, APP, expected_episodes(plan), look)
 
@@ -412,10 +415,9 @@ SET_EPISODES_MONITORED: Final = ActionSpec(
     name="sonarr_set_episodes_monitored",
     title="Monitor or unmonitor episodes",
     description=(
-        "Monitors or unmonitors up to 25 episodes of one series in Sonarr. It starts no search "
-        "and changes no series or season setting. Sonarr's checks for new releases can download "
-        "a monitored episode of a monitored series, and skip an unmonitored one. Unmonitoring "
-        "removes no queued download, and if one fails Sonarr may search for a replacement."
+        "Monitors or unmonitors up to 25 episodes of one series in Sonarr. Starts no search. "
+        "Sonarr can then download monitored episodes of a monitored series. Unmonitoring stops no "
+        "queued download; if one fails, Sonarr may search again."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -443,7 +445,8 @@ class SeriesProfileInput(ToolInput):
     series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
     tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
     quality_profile: arr_editor.ProfileName = Field(
-        max_length=100, description="The quality profile's name, as Sonarr shows it"
+        max_length=100,
+        description="The profile's name as Sonarr shows it; ask the user, no tool lists them",
     )
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
@@ -454,7 +457,7 @@ class SeriesTagsInput(ToolInput):
     series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
     tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
     change: Literal["add", "remove"] = Field(description="add or remove the tags")
-    tags: arr_editor.Labels = Field(description="Labels of tags Sonarr has")
+    tags: arr_editor.Labels = Field(description="Labels of tags Sonarr has and the owner allows")
     dry_run: arr_editor.DryRun = False
     confirm_token: arr_editor.ConfirmToken = None
 
@@ -463,26 +466,22 @@ SET_SERIES_PROFILE: Final = arr_editor.quality_profile_action(
     APP,
     SeriesProfileInput,
     "Set a series' quality profile",
-    "Sets the quality profile of one series in Sonarr. It starts no search, but Sonarr's checks "
-    "for new releases, and imports, then use the new profile and can download upgrades or other "
-    "releases. Sonarr's auto tagging rules run on the same save and can change tags.",
+    "Sets one series' quality profile in Sonarr, by name. Starts no search, but Sonarr's checks "
+    "and imports can then download upgrades or other releases. Auto tagging can change tags.",
 )
 
 CHANGE_SERIES_TAGS: Final = arr_editor.change_tags_action(
     APP,
     SeriesTagsInput,
     "Add or remove a series' tags",
-    "Adds or removes tags of one series in Sonarr; other tags stay. Tags decide which indexers, "
-    "download clients, delay and release profiles and notifications apply, so Sonarr can then "
-    "download something, or drop a waiting release. Only tags listed in writes.tags.allowed "
-    "change. It makes no new tag (sonarr_create_tag does). Auto tagging rules run on the same "
-    "save and can change tags too.",
+    "Adds or removes tags the owner allows on one Sonarr series (sonarr_create_tag makes new "
+    "ones). Tags steer downloads, so this can start one or drop a waiting release. Auto tagging "
+    "can change other tags.",
 )
 
 CREATE_SONARR_TAG: Final = arr_editor.create_tag_action(
     APP,
     "Create a Sonarr tag",
-    "Creates one tag in Sonarr, on nothing, if writes.tags.allowed lists it: sonarr_change_tags "
-    "puts it on a series. Sonarr deletes a tag that stays unused, at its daily cleanup. A label "
-    "that exists already changes nothing.",
+    "Creates one tag in Sonarr, on nothing, if the owner allows that label; sonarr_change_tags "
+    "puts it on a series. An existing label changes nothing.",
 )

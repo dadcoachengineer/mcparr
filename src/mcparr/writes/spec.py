@@ -53,6 +53,14 @@ class PlanRefused(Exception):
 type ChangeValue = Scalar | tuple[Scalar, ...]
 
 
+def stated(old: object, new: object) -> bool:
+    """Whether a change is said as its new value alone: what stays as it is (both the same), or
+    the things added or removed (a list, from nothing)."""
+    return (old is None and isinstance(new, list | tuple)) or (
+        type(old) is type(new) and old == new
+    )
+
+
 @dataclass(frozen=True)
 class Change:
     """One field an action would change."""
@@ -168,7 +176,11 @@ class Outcome(Enum):
 class ApplyResult:
     outcome: Outcome
     observed: tuple[Change, ...] = ()
-    """What the read back found, where that differs from the plan."""
+    """What the read back read, each as the thing, what was asked, and what was found. An answer
+    states as read only what is here."""
+    notes: tuple[str, ...] = ()
+    """Sentences of MCParr's own about what the read back shows, added to the answer. No text of
+    the app goes in."""
 
 
 class WriteRuleLike(Protocol):

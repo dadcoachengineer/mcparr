@@ -5,6 +5,7 @@ app's own file cites the source of its requests.
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Final
 
 from pydantic import Field
@@ -30,6 +31,7 @@ from mcparr.writes.wrules import IdList, Numbers, Text, WholeNumber, WriteRule, 
 
 MAX_TAGS: Final = 10
 MAX_LABEL: Final = 64
+MAX_LISTED: Final = 25
 LABEL: Final = "[a-z0-9-]+"
 
 # The arguments every action of these apps ends with.
@@ -67,7 +69,8 @@ class CreateTagInput(ToolInput):
 
 def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> None:
     """Hold the owner's tag settings, in both directions. The apps store a label in lower case,
-    so the owner's lists are compared without regard to case."""
+    so an allowed one is compared as ``lower()`` makes it. ``protected`` is compared with
+    ``casefold()``, which only ever protects more."""
     settings = context.tags(instance)
     if settings.protected is None:
         raise PlanRefused(
@@ -77,13 +80,23 @@ def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> No
     protected = {tag.casefold() for tag in settings.protected}
     if any(tag.casefold() in protected for tag in wanted):
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
-    allowed = {tag.casefold() for tag in settings.allowed}
-    if any(tag.casefold() not in allowed for tag in wanted):
+    allowed = {tag.lower() for tag in settings.allowed}
+    if any(tag.lower() not in allowed for tag in wanted):
         raise PlanRefused(
             "tag_not_allowed",
             "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
-            "these is not there.",
+            f"these is not there. {_listed(allowed)}",
         )
+
+
+def _listed(allowed: set[str]) -> str:
+    """The owner's own allowed labels, those an app can have."""
+    labels = sorted(label for label in allowed if re.fullmatch(LABEL, label))
+    if not labels:
+        return "None is listed."
+    more = len(labels) - MAX_LISTED
+    rest = f", and {more} more" if more > 0 else ""
+    return f"Listed there: {', '.join(labels[:MAX_LISTED])}{rest}."
 
 
 def _spec(app: ArrApp, **given: Any) -> ActionSpec:
@@ -96,6 +109,12 @@ def _spec(app: ArrApp, **given: Any) -> ActionSpec:
         "idempotent": True,
     }
     return ActionSpec(**{**values, **given})
+
+
+def _auto(app: ArrApp) -> str:
+    return (
+        " Its auto tagging rules run on the same save and can change tags." if app.auto_tags else ""
+    )
 
 
 # --- the quality profile --------------------------------------------------------------------------
@@ -128,11 +147,17 @@ def quality_profile_action(
         found = [key for key, one in known.items() if one == name] or [
             key for key, one in known.items() if one.casefold() == name.casefold()
         ]
-        if len(found) != 1:
+        if not found:
             raise PlanRefused(
                 "no_profile",
-                f"{app.app} has no one quality profile of that name. Give the name as {app.app} "
-                "shows it.",
+                f"{app.app} has no quality profile of that name. No read tool lists them: ask "
+                f"the user for the name as {app.app} shows it.",
+            )
+        if len(found) > 1:
+            raise PlanRefused(
+                "ambiguous_profile",
+                f"{app.app} has more than one quality profile of that name, apart from upper and "
+                f"lower case. Give it exactly as written, or rename one in {app.app}.",
             )
         (wanted,) = found
         old = item.record["qualityProfileId"]
@@ -167,7 +192,8 @@ def quality_profile_action(
     def meaning(plan: Plan) -> str:
         return (
             f"{app.app}'s automatic release checks and imports will use the new profile, and can "
-            f"download upgrades or other releases because of it.{arr.queue_warning(plan)}"
+            "download upgrades or other releases because of it."
+            f"{_auto(app)}{arr.queue_warning(plan)}"
         )
 
     def phrase(plan: Plan) -> str:
@@ -182,15 +208,15 @@ def quality_profile_action(
             item, other = await arr.look_at_item(context, app, instance, item_id, public)
             if other:
                 return Seen(other, other)
-            found = item.record.get("qualityProfileId")
-            if found == new:
-                shown = names.new
-            elif found == plan.facts["profile_id"]:
-                shown = names.old
-            else:
-                shown = f"another profile ({arr.whole(app, found)})"
-            also = await arr.other_tags(context, app, instance, set(old_tags), item.tags)
-            return arr.seen(Change("quality_profile", names.new, shown), also=also)
+            found = arr.whole(app, item.record.get("qualityProfileId"))
+            # The name as the app gives it now, never the one the plan had.
+            known = await arr.profiles(context, app, instance)
+            change = Change("quality_profile", names.new, known.get(found, f"profile {found}"))
+            return Seen(
+                (change,),
+                () if found == new else (change,),
+                arr.other_tags(app, set(old_tags), item.tags),
+            )
 
         return await arr.send_once(context, app, expected(plan), look)
 
@@ -249,31 +275,31 @@ def change_tags_action(
         known = await arr.tags(context, app, instance)
         ids: list[int] = []
         for label in wanted:
-            found = [key for key, one in known.items() if one.casefold() == label.casefold()]
-            if len(found) != 1:
+            # As the apps lower a label, so that no other tag is taken for the one named.
+            found = [key for key, one in known.items() if one.lower() == label.lower()]
+            if not found:
                 raise PlanRefused(
                     "unknown_tag",
                     f"{app.app} has no tag of one of these labels. {app.kind}_create_tag makes "
                     "a new one.",
                 )
+            if len(found) > 1:
+                raise PlanRefused(
+                    "ambiguous_tag",
+                    f"{app.app} has two tags whose labels differ only in upper and lower case. "
+                    f"Rename one in {app.app}.",
+                )
             ids.append(found[0])
         add = arguments.change == "add"
         send = tuple(sorted(one for one in ids if (one in item.tags) is not add))
-        after = set(item.tags) | set(send) if add else set(item.tags) - set(send)
+        stays = len(set(item.tags) - set(send))
         await arr.checked_profiles(context, app, instance, item)
+        # What is added or removed, and how many others stay: never the item's whole list.
+        moved = Change("tags_added" if add else "tags_removed", None, arr.labels(known, send))
+        others = (Change("other_tags_that_stay", stays, stays),) if stays else ()
         return Plan(
             target=item.target(app),
-            changes=(
-                (
-                    Change(
-                        "tags",
-                        arr.labels(known, item.tags),
-                        arr.labels(known, tuple(after)),
-                    ),
-                )
-                if send
-                else ()
-            ),
+            changes=(moved, *others) if send else (),
             facts={
                 **item.facts(),
                 "apply_tags": arguments.change,
@@ -287,10 +313,15 @@ def change_tags_action(
         )
 
     def planned(plan: Plan) -> tuple[int, int | str, str, tuple[int, ...]]:
-        item_id, public, _ = arr.planned_item(plan, "tags")
+        item_id, public = plan.facts.get("item_id"), plan.facts.get("public_id")
         how, send = plan.facts.get("apply_tags"), plan.facts.get("send")
         if how not in ("add", "remove") or not isinstance(send, tuple) or not send:
             raise ValueError("this plan names no tags to send")
+        moved = "tags_added" if how == "add" else "tags_removed"
+        if not plan.changes or plan.changes[0].field != moved:
+            raise ValueError("this plan holds no change of tags")
+        if type(item_id) is not int or not isinstance(public, int | str):
+            raise ValueError("this plan names no item")
         return item_id, public, str(how), send
 
     def expected(plan: Plan) -> ExpectedRequest:
@@ -321,16 +352,17 @@ def change_tags_action(
             item, other = await arr.look_at_item(context, app, instance, item_id, public)
             if other:
                 return Seen(other, other)
-            # What was asked: each sent tag on the item, or off it.
-            held = [one for one in send if (one in item.tags) is (how == "add")]
-            field = "tags_on_the_item" if how == "add" else "tags_taken_off"
-            done = sent_labels
-            if len(held) != len(send):
-                known = await arr.tags(context, app, instance)
-                done = arr.labels(known, tuple(held))
+            # Of the tags asked for, those the item now has, or no longer has.
+            held = tuple(one for one in send if (one in item.tags) is (how == "add"))
+            field = "asked_tags_on_the_item" if how == "add" else "asked_tags_off_the_item"
+            known = await arr.tags(context, app, instance)
+            change = Change(field, sent_labels, arr.labels(known, held))
             expected_now = (after - set(send)) | (set(send) & set(item.tags))
-            also = await arr.other_tags(context, app, instance, expected_now, item.tags)
-            return arr.seen(Change(field, sent_labels, done), also=also)
+            return Seen(
+                (change,),
+                () if len(held) == len(send) else (change,),
+                arr.other_tags(app, expected_now, item.tags),
+            )
 
         return await arr.send_once(context, app, expected(plan), look)
 
@@ -413,7 +445,9 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
 
         async def look(instance: str) -> Seen:
             known = await arr.tags(context, app, instance)
-            return arr.seen(Change("tag_exists", True, label in known.values()))
+            exists = label in known.values()
+            made = (Change("tag", label, label),) if exists else ()
+            return arr.seen(Change("tag_exists", True, exists), made=made)
 
         return await arr.send_once(context, app, expected(plan), look)
 

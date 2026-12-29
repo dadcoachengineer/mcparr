@@ -13,7 +13,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - Changes in Sonarr, Radarr and Lidarr, each off until you switch it on: monitor or unmonitor
   episodes, movies and albums, set a quality profile, add or remove tags, and create a tag
   ([Changes](docs/changes.md#more-changes-in-sonarr-radarr-and-lidarr)). Tags are changed only
-  where `writes.tags.allowed` lists them.
+  where `writes.tags.allowed` lists them, and a tag change shows only the tags it adds or
+  removes and how many others stay.
 - A series with no episodes, for which Sonarr's list sends no statistics, now reads as 0 of 0
   episodes and size 0. In `sonarr_series`, `has_file`=false and `complete`=false find it, and it
   is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and

@@ -153,7 +153,9 @@ async def test_the_owners_cap_on_the_items_of_one_change(
 ) -> None:
     case = BY_TOOL[tool]
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"limits": {"bulk_max": 1}}))
-    assert "items in one call" in await refused(rig, case)
+    assert "items in one call (at most 1)" in await refused(rig, case)
+    (row,) = rig.rows()
+    assert (row["event"], row["detail"]) == ("refused", "limit")
 
 
 @pytest.mark.parametrize("case", ITEM_CASES, ids=ids(ITEM_CASES))
@@ -269,8 +271,9 @@ async def test_a_profile_name_the_app_does_not_have_or_has_twice(
         unknown = await c.call({**case.arguments, "quality_profile": "8K"}, name=case.tool)
         rig.apps[kind].profiles.append({"id": 8, "name": "Uhd"})
         twice = await c.call(case.arguments, name=case.tool)
-    for found in (unknown, twice):
-        assert "no one quality profile" in said(found), said(found)
+    assert "has no quality profile of that name" in said(unknown), said(unknown)
+    assert "ask the user" in said(unknown)
+    assert "more than one quality profile of that name" in said(twice), said(twice)
     assert rig.apps[kind].writes == []
 
 
@@ -479,8 +482,13 @@ def _adds_kids(item: dict[str, Any]) -> None:
     item["tags"] = sorted(set(item["tags"]) | {2})
 
 
+def _note(added: int, removed: int, app: str) -> str:
+    words = "tag was" if added == 1 else "tags were"
+    return f"{added} other {words} added and {removed} removed in the same save; look in {app}."
+
+
 @pytest.mark.parametrize("case", AUTO_CASES, ids=ids(AUTO_CASES))
-async def test_tags_that_auto_tagging_changes_are_told_and_are_no_failure(
+async def test_tags_that_auto_tagging_changes_are_told_as_numbers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
     rig = ArrRig(tmp_path, monkeypatch)
@@ -490,17 +498,171 @@ async def test_tags_that_auto_tagging_changes_are_told_and_are_no_failure(
         sent = {**case.arguments, "confirm_token": code_of(first)}
         done = await c.call(sent, name=case.tool)
         again = await c.call(sent, name=case.tool)
-    also = [
-        {
-            "field": "other_tags_added",
-            "old": [],
-            "new": [f"<<untrusted:{case.kind}.value>>kids<</>>"],
-        }
-    ]
+    note = _note(1, 0, case.kind.capitalize())
     assert done["structuredContent"]["status"] == "applied", said(done)
-    assert done["structuredContent"]["also_changed"] == also
-    assert again["structuredContent"]["also_changed"] == also
-    assert f"also changed: other_tags_added is <<untrusted:{case.kind}.value>>kids" in said(done)
+    assert note in done["structuredContent"]["message"]
+    for found in (done, again):
+        assert note in said(found), said(found)
+        assert "kids" not in str(found)
+    # And the owner can see it later.
+    assert note in str(rig.rows()[-1]["detail"])
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
+async def test_a_tag_change_shows_and_records_no_other_tag_of_the_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    case = BY_TOOL[f"{kind}_change_tags"]
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": {"allowed": ["kids"]}}))
+    app = rig.apps[kind]
+    app.tags.append({"id": 8, "label": "7 - a requester"})
+    app.item["tags"] = [1, 3, 8]
+    arguments = {**case.arguments, "change": "add", "tags": ["kids"]}
+    async with rig.running() as c:
+        first = await c.call(arguments, name=case.tool)
+        sent = {**arguments, "confirm_token": code_of(first)}
+        done = await c.call(sent, name=case.tool)
+        again = await c.call(sent, name=case.tool)
+    value = f"<<untrusted:{kind}.value>>kids<</>>"
+    assert f"other_tags_that_stay: <<untrusted:{kind}.value>>3<</>>." in said(first)
+    assert f"asked_tags_on_the_item is {value}." in said(done), said(done)
+    for shown in (str(first), str(done), str(again), str(rig.rows())):
+        assert "requester" not in shown
+        assert "anime" not in shown
+        assert "keep" not in shown
+
+
+async def test_the_question_names_only_the_tags_that_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(confirmers=None))
+    who = Person("decline")
+    case = BY_TOOL["sonarr_change_tags"]
+    async with serving(rig) as s, s.client(who, name=CLIENT_NAME) as c:  # type: ignore[arg-type]
+        await c.call_tool(case.tool, case.arguments)
+    (question,) = who.asked
+    assert "Tags added: <<anime>>. Other tags that stay: <<1>>." in question, question
+    assert "goes from" not in question
+    assert "keep" not in question
+
+
+async def test_auto_tagging_that_adds_and_removes_tags_gives_no_planned_value_as_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = BY_TOOL["sonarr_change_tags"]
+    rig = ArrRig(tmp_path, monkeypatch)
+    rig.apps["sonarr"].auto = lambda item: item.update(tags=[1, 2])
+    arguments = {**SERIES, "change": "add", "tags": ["kids"]}
+    found = await confirmed(rig, case, arguments=arguments)
+    text = said(found)
+    value = "<<untrusted:sonarr.value>>kids<</>>"
+    assert f"Read back from Sonarr after the change: asked_tags_on_the_item is {value}." in text
+    assert _note(1, 1, "Sonarr") in text
+    assert "keep" not in text
+    assert "anime" not in text
+
+
+@pytest.mark.parametrize("how", AFTER)
+async def test_an_unknown_end_says_which_asked_tags_are_on_the_item(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    case = BY_TOOL["sonarr_change_tags"]
+    rig = ArrRig(tmp_path, monkeypatch)
+    app = rig.apps["sonarr"]
+
+    async def nothing_stored(request: httpx.Request) -> httpx.Response:
+        if how == AFTER[0]:
+            return httpx.Response(500, json={"message": "APPTEXT"})
+        raise httpx.ReadTimeout("fake: no answer", request=request)
+
+    found = await confirmed(rig, case, lambda _: app.faults.update({case.request: nothing_stored}))
+    assert "asked_tags_on_the_item is (nothing)." in said(found), said(found)
+    assert "tags_added is" not in said(found)
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
+async def test_a_third_profile_at_the_read_back_is_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    case = BY_TOOL[f"{kind}_set_quality_profile"]
+    rig = ArrRig(tmp_path, monkeypatch)
+    app = rig.apps[kind]
+    app.profiles.append({"id": 8, "name": "Third"})
+
+    def meanwhile(_: FakeArr) -> None:
+        async def fault(request: httpx.Request) -> httpx.Response:
+            response = app.serve(request)
+            app.item["qualityProfileId"] = 8
+            return response
+
+        app.faults[case.request] = fault
+
+    found = await confirmed(rig, case, meanwhile)
+    assert "reading it back shows something else" in said(found), said(found)
+    assert f"quality_profile is <<untrusted:{kind}.value>>Third<</>>, not " in said(found)
+    assert rig.rows()[-1]["outcome"] == "drift"
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
+async def test_two_tags_that_differ_only_in_case_have_their_own_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    case = BY_TOOL[f"{kind}_change_tags"]
+    rig = ArrRig(tmp_path, monkeypatch)
+    rig.apps[kind].tags.append({"id": 8, "label": "Anime"})
+    text = await refused(rig, case, {**case.arguments, "change": "add", "tags": ["anime"]})
+    assert "differ only in upper and lower case" in text
+    assert "create_tag" not in text
+
+
+async def test_an_allowed_label_allows_no_label_that_only_folds_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tags = {"allowed": ["strasse"]}
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
+    rig.apps["sonarr"].tags.append({"id": 8, "label": "stra\u00dfe"})
+    case = BY_TOOL["sonarr_change_tags"]
+    async with rig.running() as c:
+        other = await c.call({**case.arguments, "tags": ["stra\u00dfe"]}, name=case.tool)
+        # Nor is the other tag taken for the allowed name.
+        found = await c.call({**case.arguments, "tags": ["strasse"]}, name=case.tool)
+    assert "lists in writes.tags.allowed" in said(other), said(other)
+    assert rig.apps["sonarr"].writes == []
+    assert "has no tag of one of these labels" in said(found), said(found)
+
+
+@pytest.mark.parametrize(
+    ("allowed", "words"),
+    [
+        (["kids", "Keep"], "Listed there: keep, kids."),
+        ([], "None is listed."),
+        ([f"t{n:02}" for n in range(30)], "t24, and 5 more."),
+    ],
+    ids=["two", "none", "thirty"],
+)
+async def test_a_tag_that_is_not_allowed_is_told_what_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, allowed: list[str], words: str
+) -> None:
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": {"allowed": allowed}}))
+    case = BY_TOOL["sonarr_change_tags"]
+    assert words in await refused(rig, case, {**case.arguments, "tags": ["anime"]})
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "radarr_set_monitored",
+        "radarr_set_quality_profile",
+        "sonarr_set_quality_profile",
+        "sonarr_change_tags",
+    ],
+)
+async def test_the_preview_warns_of_auto_tagging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig = ArrRig(tmp_path, monkeypatch)
+    found = await preview(rig, tool, BY_TOOL[tool].arguments)
+    assert "auto tagging rules run on the same save" in said(found), said(found)
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr"])
@@ -706,4 +868,4 @@ async def test_the_record_names_the_tags_in_words(
     await confirmed(rig, case)
     plans = [str(row["plan"]) for row in rig.rows() if row["plan"]]
     assert plans, plans
-    assert all("keep" in plan and "('" not in plan for plan in plans), plans
+    assert set(plans) == {"tags_added: anime; other_tags_that_stay: 1"}, plans

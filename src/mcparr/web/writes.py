@@ -77,11 +77,11 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "start or drop one.",
     "sonarr_create_tag": "Creates one tag in Sonarr, on nothing.",
     "radarr_set_monitored": "Monitors or unmonitors one movie; Radarr's automatic checks can "
-    "then download a movie that is monitored.",
+    "then download a movie that is monitored. Saving can unmatch a queued download.",
     "radarr_set_quality_profile": "Sets a movie's quality profile; Radarr can then download an "
-    "upgrade or another release.",
+    "upgrade or another release. Saving can unmatch a queued download.",
     "radarr_change_tags": "Adds or removes a movie's tags; tags steer downloads, so this can "
-    "start or drop one.",
+    "start or drop one. Saving can unmatch a queued download.",
     "radarr_create_tag": "Creates one tag in Radarr, on nothing.",
     "lidarr_set_albums_monitored": "Monitors or unmonitors albums of an artist; Lidarr's "
     "automatic checks can then download the monitored ones.",
