@@ -1612,6 +1612,25 @@ async def test_no_allowed_tag_is_said(tmp_path: Path) -> None:
     assert caught.value.names == ()
 
 
+@pytest.mark.parametrize(
+    ("protected", "names", "none"),
+    [(["KEEP"], ("reviewed",), False), (["keep", "reviewed"], (), True)],
+    ids=["one of the allowed", "every allowed"],
+)
+async def test_a_protected_tag_is_not_named_as_allowed(
+    protected: list[str], names: tuple[str, ...], none: bool
+) -> None:
+    app = FakeQbit()
+    settings = Tags(allowed=frozenset({"Keep", "reviewed"}), protected=frozenset(protected))
+    with pytest.raises(PlanRefused) as caught:
+        await plan_tags(app, ["unlisted"], settings=settings)
+    assert caught.value.code == "tag_not_allowed"
+    assert caught.value.names == names
+    assert ("None can be changed." in caught.value.message) is none
+    assert "No tag is listed there." not in caught.value.message
+    assert app.log == []
+
+
 ODD_CATEGORY = "Films & <Series>"
 ODD_TAG = "rock & roll <live>"
 

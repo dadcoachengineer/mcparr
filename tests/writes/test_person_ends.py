@@ -793,17 +793,26 @@ async def test_close_ends_a_question_whose_row_was_still_being_stored(
         group.start_soon(Asking(s, c))
         await until(storing.is_set)
         # The row is stored during the close, after its first look at what waits.
-        s.harness.last_retry_seconds = 5
+        s.harness.last_retry_seconds = 60
         # As in a stop, the call that asked waits for no end of its own.
         monkeypatch.setattr(rig.service, "_stopping", True)
+        person = s.harness.person
+        looked = anyio.Event()
+        write_ends = person.write_ends
+
+        async def look() -> None:
+            await write_ends()
+            looked.set()
 
         async def stored_late() -> None:
-            await anyio.sleep(0.2)
+            await looked.wait()
             go.set()
 
         async def changes() -> None:
-            await anyio.sleep(0.5)
+            # What the close does between its two looks lasts until the row is stored.
+            await until(lambda: not person._storing)
 
+        monkeypatch.setattr(person, "write_ends", look)
         monkeypatch.setattr(s.harness.settler, "retry", changes)
         group.start_soon(stored_late)
         await rig.service.close_actions()

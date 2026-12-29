@@ -1,10 +1,11 @@
-"""Make ``fixtures/`` again: ``python tests/compat/regenerate.py`` (needs the tags v0.5.0 and
-v0.6.3, and calls nothing but this machine).
+"""Make ``fixtures/`` again: ``python tests/compat/regenerate.py`` (needs the tags of the releases
+in ``OLDER``, and calls nothing but this machine).
 
 Each release runs for real on an empty data folder, against a made-up Sonarr. It is set up, used
 and stopped as an owner would: an administrator, an instance, settings of the web interface,
 tokens and tool calls. Its randomness is a counter (launcher.py), so every secret in the files is
 plainly fake. Then 0.6.3 is run on a copy of each folder, and what it answers is kept.
+Name releases as arguments to make only their folders.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -145,18 +147,18 @@ def make(version: str, work: Path, newest: Release, port: int) -> str:
     return json.dumps(answered, indent=2) + "\n"
 
 
-def main() -> None:
+def main(versions: Sequence[str]) -> None:
     with tempfile.TemporaryDirectory() as temp, fake_sonarr() as app:
         work = Path(temp)
         newest = older_release("0.6.3", work / "answering")
         answered = set()
-        for version in OLDER:
+        for version in versions or OLDER:
             answered.add(make(version, work, newest, app.port))
             sys.stdout.write(f"made fixtures/{version}\n")
-    # The two folders are set up alike, so 0.6.3 says the same on both: one file holds it.
+    # The folders are set up alike, so 0.6.3 says the same on each: one file holds it.
     (answers,) = answered
     (FIXTURES / "answers-0.6.3.json").write_text(answers, encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

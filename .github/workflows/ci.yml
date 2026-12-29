@@ -61,7 +61,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
       # tests/compat runs these releases from their tags, and a shallow checkout has none.
-      - run: git fetch --no-tags --depth=1 origin tag v0.5.0 tag v0.6.3
+      - run: git fetch --no-tags --depth=1 origin tag v0.5.0 tag v0.6.3 tag v0.7.1
       - run: uv run pytest -n 4 -m "not timing"
       # By themselves and without coverage, as they assert how long a call takes. Its tracer slows
       # some code far more than other code, so a limit would say nothing about a real run.

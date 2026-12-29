@@ -1,7 +1,8 @@
 """Docker (PRD sections 4 and 5): containers and allowed logs, through a filtering socket proxy.
 
 MCParr never mounts the Docker socket. The instance's URL is a socket proxy that passes GET
-requests to the Docker Engine API and refuses the rest. MCParr's own request list (R1) pins four
+requests to the Docker Engine API and refuses the rest, but for the one POST of a restart where
+the owner runs such a proxy (``docs/restart-proxy.md``). MCParr's own request list (R1) pins four
 reads, from the Engine API's specification (moby ``api/swagger.yaml``, read 2026-12-16 at v27.5.1,
 API 1.47, and v28.0.0, API 1.48; Apache-2.0), unversioned so the daemon answers at its own version:
 
