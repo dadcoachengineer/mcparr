@@ -43,6 +43,7 @@ COUNT = "/api/v2/torrents/count"
 CATEGORIES = "/api/v2/torrents/categories"
 _N = "<<untrusted:qbittorrent.torrent.name>>"
 _C = "<<untrusted:qbittorrent.torrent.category>>"
+_L = "<<untrusted:qbittorrent.category.name>>"
 CUT = 300
 pytestmark = pytest.mark.anyio
 
@@ -173,7 +174,7 @@ def _expected(mode: str) -> dict[str, list[str | None]]:
         "trackers": main["trackers"],
         # Masked with the torrent list's values, as a torrent's category is (#661).
         "category_list": [
-            CATEGORY_DIFFERENCES.get(c, (out, ""))[0]
+            CATEGORY_DIFFERENCES[c][0].replace(_C, _L) if c in CATEGORY_DIFFERENCES else out
             for c, out in zip(
                 sorted(masking_corpus.QBT_CATEGORIES), main["category_list"], strict=True
             )
