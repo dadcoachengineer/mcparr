@@ -13,7 +13,7 @@ import pytest
 
 from mcparr.outbound.rules import RequestRule
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
-from mcparr.writes.spec import ActionSpecError, Change, Plan, Raw, Target
+from mcparr.writes.spec import ActionSpecError, Change, OwnerSetting, Plan, Raw, Target
 from writes.action_fixtures import WriteRuleStub, action
 
 NOTIFY = frozenset({Effect.NOTIFY})
@@ -77,6 +77,8 @@ def test_who_confirms(changed: dict[str, Any], confirmed_by: Confirmer) -> None:
         {"confirmer": "model"},
         {"audience": "app_channels", "effects": NOTIFY, "confirmer": Confirmer.PERSON},
         {"targets_torrent": None},
+        {"owner_settings": {OwnerSetting.TAGS}},
+        {"owner_settings": frozenset({"tags"})},
     ],
 )
 def test_an_unknown_value_is_refused(changed: dict[str, Any]) -> None:

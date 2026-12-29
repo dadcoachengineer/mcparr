@@ -63,6 +63,7 @@ from mcparr.writes.spec import (
     FIELD_NAME,
     ActionSpec,
     ExpectedRequest,
+    OwnerSetting,
     Plan,
     PlanRefused,
     person_reasons,
@@ -289,11 +290,19 @@ def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
 
 class PlanContext:
     """What ``plan`` can reach: the reads of its action on the one instance of the preview, and
-    of the owner's settings the tags and that instance's restarts alone (PRD rule R7), from the
-    runtime the gate found. It has no sender, and it keeps every client it gave out, to close
-    them."""
+    of the owner's settings the tags and that instance's restarts alone (PRD rule R7), each only
+    where the action names it, from the runtime the gate found. It has no sender, and it keeps
+    every client it gave out, to close them."""
 
-    def __init__(self, inner: ToolContext, kind: str, instance: str, writes: WriteSettings) -> None:
+    def __init__(
+        self,
+        inner: ToolContext,
+        kind: str,
+        instance: str,
+        writes: WriteSettings,
+        named: frozenset[OwnerSetting],
+    ) -> None:
+        self._named = named
         self._inner = inner
         self._kind = kind
         self._instance = instance
@@ -322,12 +331,20 @@ class PlanContext:
         self._only(instance)
         return self._inner.options(instance)
 
+    def _reads(self, setting: OwnerSetting) -> None:
+        if setting not in self._named:
+            raise ToolError(
+                "this action does not name that setting in owner_settings, so it is not read"
+            )
+
     def tags(self, instance: str) -> Tags:
         self._only(instance)
+        self._reads(OwnerSetting.TAGS)
         return self._tags
 
     def restarts(self, instance: str) -> Restarts:
         self._only(instance)
+        self._reads(OwnerSetting.RESTARTS)
         return self._restarts
 
     async def close(self) -> None:
@@ -863,6 +880,7 @@ class Previews:
             action.service,
             gate.instance,
             gate.runtime.writes,
+            action.owner_settings,
         )
         try:
             plan = None

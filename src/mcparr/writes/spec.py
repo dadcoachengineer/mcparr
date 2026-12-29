@@ -186,6 +186,13 @@ def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
     return frozenset(found)
 
 
+class OwnerSetting(Enum):
+    """A setting of the owner's that a plan can read."""
+
+    TAGS = "tags"
+    RESTARTS = "restarts"
+
+
 class Outcome(Enum):
     APPLIED = "applied"
     APPLIED_UNVERIFIED = "applied_unverified"
@@ -337,6 +344,9 @@ class ActionSpec:
     items_word: str = "items"
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
+    owner_settings: frozenset[OwnerSetting] = frozenset()
+    """The owner's settings the action reads. It gets no other, and the settings page shows the
+    lists only of those a shipped action names."""
     meaning_names_audience: bool = False
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
@@ -395,6 +405,10 @@ class ActionSpec:
             for status, note in self.refusal_notes.items()
         ):
             self._refuse("refusal_notes are sentences by the status of a refusal")
+        if type(self.owner_settings) is not frozenset or not all(
+            isinstance(setting, OwnerSetting) for setting in self.owner_settings
+        ):
+            self._refuse("owner_settings are a frozenset of OwnerSetting")
         if type(self.meaning_names_audience) is not bool or (
             self.meaning_names_audience
             and (self.meaning is None or Effect.NOTIFY not in self.effects)

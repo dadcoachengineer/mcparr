@@ -1047,6 +1047,35 @@ button.danger {
   background: var(--surface);
   white-space: normal;
 }
+/* A list of names on Settings, Changes: its words above, a name a line. */
+.name-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+/* The pill beside its label, as on a switch. */
+.name-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.name-list textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 420px;
+  resize: vertical;
+}
+.name-list textarea[aria-invalid="true"] {
+  border-color: var(--error);
+}
+.name-list .warn,
+.name-list .opt-state {
+  margin: 0;
+}
 .problems {
   margin: 0;
   padding-left: 20px;

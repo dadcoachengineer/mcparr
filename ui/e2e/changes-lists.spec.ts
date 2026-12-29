@@ -1,0 +1,646 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import type { Page, Route } from "@playwright/test";
+
+import { LISTS, LONG, manyNames, ODD } from "./changes-fixture";
+import { PASSWORD } from "./fake-api";
+import { expect, test } from "./test";
+
+// Settings, Changes: the lists of tags and containers. A default install has none, since no app is
+// set up whose change reads them; a qBittorrent has the tag lists and a Docker instance the
+// container lists; the rest is against made-up answers. What the server refuses is tested in
+// Python (tests/writes/test_web_lists.py).
+
+async function logIn(page: Page): Promise<void> {
+  await page.goto("./");
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await page.goto("./#/settings/changes");
+}
+
+async function fake(
+  page: Page,
+  answer: () => unknown = () => LISTS,
+  put?: (route: Route) => Promise<void>,
+): Promise<unknown[]> {
+  const saves: unknown[] = [];
+  await page.route("**/api/v1/settings/writes", async (route) => {
+    if (route.request().method() === "PUT") {
+      saves.push((route.request().postDataJSON() as { changes: unknown }).changes);
+      if (put !== undefined) {
+        await put(route);
+        return;
+      }
+    }
+    await route.fulfill({ json: answer() });
+  });
+  await logIn(page);
+  return saves;
+}
+
+const tags = (page: Page) => page.getByRole("region", { name: "Tags" });
+const boxes = (page: Page) => page.getByRole("region", { name: /^Containers to restart/ });
+const box = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save" });
+
+test("a default install has no list", async ({ page }) => {
+  await logIn(page);
+  await expect(page.getByRole("heading", { name: "All changes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tags" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
+  await expect(page.locator("textarea")).toHaveCount(0);
+});
+
+// The server as it runs, with the changes it ships: an app of its own, added by hand to
+// config.yaml. Nothing is saved, so that the journal of the tests stays as it was.
+test.describe("with the changes that ship", () => {
+  const config = join(process.env["MCPARR_E2E_DIR"] ?? "", "config.yaml");
+  let original = "";
+  test.beforeEach(() => {
+    original = readFileSync(config, "utf8");
+    expect(original).not.toContain("instances:");
+  });
+  test.afterEach(() => {
+    writeFileSync(config, original);
+  });
+
+  // An address nothing answers on: no app is asked anything.
+  async function setUp(page: Page, instance: string[], region: string): Promise<void> {
+    writeFileSync(config, `${original}instances:\n${instance.join("\n")}\n`);
+    await logIn(page);
+    await expect(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await expect(page.getByRole("heading", { name: new RegExp(`^${region}`) })).toBeVisible({
+        timeout: 1000,
+      });
+    }).toPass();
+  }
+
+  test("the shipped change of tags puts the tag lists on the page", async ({ page }) => {
+    const qbit = [
+      "  - name: qbit",
+      "    kind: qbittorrent",
+      "    url: http://127.0.0.1:9",
+      "    credential:",
+      "      api_key: {env: MCPARR_E2E_UNSET}",
+    ];
+    await setUp(page, qbit, "Tags");
+    await expect(tags(page)).toContainText("Used for tag changes in qBittorrent.");
+    await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
+    await expect(page.locator("textarea")).toHaveCount(2);
+    // No change is on, so nothing is promised for a save.
+    await box(page, "Tags MCParr may change").fill("reviewed");
+    await expect(page.locator(".name-list .warn")).toHaveText([
+      "Once its changes are on, MCParr can also change: reviewed.",
+    ]);
+  });
+
+  test("the shipped restart puts the container lists on the page", async ({ page }) => {
+    const docker = ["  - name: dock", "    kind: docker", "    url: http://127.0.0.1:9"];
+    await setUp(page, docker, "Containers to restart");
+    await expect(page.getByRole("heading", { name: "Tags" })).toHaveCount(0);
+    await expect(page.locator("textarea")).toHaveCount(3);
+    await box(page, "May be restarted on dock").fill("player");
+    await expect(page.locator(".name-list .warn")).toHaveText([
+      "Once its changes are on, MCParr may also restart: player.",
+    ]);
+    await expect(box(page, "Never restart on dock")).toHaveAccessibleDescription(
+      /such as itself, a proxy it recognizes and databases it knows by name\./,
+    );
+    // The choice of who confirms a restart is on the same page.
+    await expect(
+      page.getByRole("combobox", { name: /^Who confirms: Restart a container/ }),
+    ).toBeVisible();
+  });
+});
+
+test("the lists are shown a name a line, each saying what empty means", async ({ page }) => {
+  await fake(page);
+  await expect(tags(page)).toContainText("Used for tag changes in qBittorrent and Sonarr.");
+  await expect(box(page, "Tags MCParr may change")).toHaveValue("keep\nextra");
+  await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
+    /Empty: MCParr changes no tags\./,
+  );
+  await expect(box(page, "Protected tags")).toHaveValue("pinned");
+  await expect(box(page, "May be restarted on docker")).toHaveValue("player\nindexer");
+  await expect(box(page, "May be restarted on docker")).toHaveAccessibleDescription(
+    /Empty: MCParr restarts nothing\./,
+  );
+  const safe = box(page, "Safe to restart without asking you on docker");
+  await expect(safe).toHaveAccessibleDescription(
+    /If you let the assistant confirm restarts.*All others still need your yes\./,
+  );
+  await expect(box(page, "Never restart on docker")).toHaveValue("database");
+  await expect(page.locator(".name-list .warn")).toHaveCount(0);
+  await expect(save(page)).toBeDisabled();
+});
+
+test("what is typed stays, and only the changed lists are sent, a name once", async ({ page }) => {
+  const saves = await fake(page);
+  const allowed = box(page, "Tags MCParr may change");
+  await allowed.click();
+  await allowed.press("ControlOrMeta+a");
+  // A line break at the end stays while the next name is still to come.
+  await allowed.pressSequentially("keep\nextra\n");
+  await expect(allowed).toHaveValue("keep\nextra\n");
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await allowed.pressSequentially("  new one \nnew one\n\n");
+  await expect(page.getByText("1 unsaved change")).toBeVisible();
+  await box(page, "Never restart on docker").fill("");
+  await save(page).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(saves).toEqual([
+    {
+      tags: { allowed: ["keep", "extra", "new one"] },
+      containers: { docker: { essential: [] } },
+    },
+  ]);
+});
+
+test("a list typed back to what is saved is no change", async ({ page }) => {
+  await fake(page);
+  const own = box(page, "Protected tags");
+  await own.fill("other");
+  await expect(page.getByText("1 unsaved change")).toBeVisible();
+  await own.fill("pinned");
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await expect(save(page)).toBeDisabled();
+});
+
+// The same page with restarts already given to the assistant.
+const DELEGATED = {
+  ...LISTS,
+  confirmers: LISTS.confirmers.map((choice) => ({ ...choice, confirmer: "model" })),
+};
+const ALSO_CHANGE = "Once saved, MCParr can also change:";
+const ALSO_RESTART = "Once saved, MCParr may also restart:";
+const UNASKED = "Once saved, the assistant can restart these without asking you:";
+const SAFE = "Safe to restart without asking you on docker";
+
+const WIDER = [
+  ["Tags MCParr may change", "keep\nextra\nmore", `${ALSO_CHANGE} more.`],
+  ["May be restarted on docker", "player\nindexer\nmore", `${ALSO_RESTART} more.`],
+  [SAFE, "player\nindexer", `${UNASKED} indexer.`],
+] as const;
+
+const NARROWER = [
+  ["Tags MCParr may change", "keep"],
+  ["Protected tags", "pinned\nmore"],
+  ["May be restarted on docker", "player"],
+  [SAFE, ""],
+  ["Never restart on docker", "database\nmore"],
+] as const;
+
+const warnings = (page: Page) => page.locator(".name-list .warn");
+
+test("a list that lets more happen warns while unsaved, and a narrower one does not", async ({
+  page,
+}) => {
+  await fake(page, () => DELEGATED);
+  await expect(warnings(page)).toHaveCount(0);
+  for (const [name, text, warning] of WIDER) {
+    const own = box(page, name);
+    const before = await own.inputValue();
+    await own.fill(text);
+    await expect(warnings(page)).toHaveText([warning]);
+    await expect(own).toHaveAccessibleDescription(new RegExp(warning.replace(".", "\\.")));
+    await own.fill(before);
+    await expect(warnings(page)).toHaveCount(0);
+  }
+  for (const [name, text] of NARROWER) {
+    await box(page, name).fill(text);
+  }
+  await expect(page.getByText("5 unsaved changes")).toBeVisible();
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test("a warning of a restart names only what every list together will let happen", async ({
+  page,
+}) => {
+  await fake(page, () => DELEGATED);
+  // Never restarted, the instance's own proxy in any case, and one that will be restarted.
+  await box(page, "May be restarted on docker").fill(
+    "player\nindexer\nDatabase\nFront-Proxy\nrequests",
+  );
+  await expect(warnings(page)).toHaveText([`${ALSO_RESTART} requests.`]);
+  await expect(boxes(page)).toContainText("Never restarted (listed below): Database.");
+  await expect(boxes(page)).toContainText(
+    "Never restarted (this instance's own proxy): Front-Proxy.",
+  );
+});
+
+test("a name taken off Never restart is warned of only where it may be restarted", async ({
+  page,
+}) => {
+  await fake(page, () => ({
+    ...LISTS,
+    containers: LISTS.containers.map((one) => ({
+      ...one,
+      restartable: ["player", "database"],
+      essential: ["database", "vault"],
+    })),
+  }));
+  await box(page, "Never restart on docker").fill("");
+  // vault is under no other list, so nothing about it changes.
+  await expect(warnings(page)).toHaveText([`${ALSO_RESTART} database.`]);
+  await expect(box(page, "Never restart on docker")).toHaveAccessibleDescription(
+    new RegExp(`${ALSO_RESTART} database\\.`),
+  );
+  await box(page, "May be restarted on docker").fill("player");
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test("a safe name counts only where it may be restarted", async ({ page }) => {
+  await fake(page, () => DELEGATED);
+  await box(page, SAFE).fill("player\nother\ndatabase");
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(boxes(page)).toContainText(
+    "No effect (not under May be restarted): other, database.",
+  );
+  await box(page, "May be restarted on docker").fill("player\nindexer\nother\ndatabase");
+  await expect(warnings(page)).toHaveText([`${ALSO_RESTART} other.`, `${UNASKED} other.`]);
+});
+
+test("nothing is said to go unasked unless the assistant confirms restarts", async ({ page }) => {
+  await fake(page);
+  const later = "No effect until you let the assistant confirm restarts.";
+  await box(page, SAFE).fill("player\nindexer");
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(boxes(page)).toContainText(later);
+  // Given to the assistant on the page, not saved yet: now every safe name is new.
+  const choice = page.getByRole("combobox", { name: /^Who confirms: Restart a container/ });
+  await choice.selectOption("model");
+  await expect(warnings(page)).toHaveText([`${UNASKED} player, indexer.`]);
+  await expect(boxes(page)).not.toContainText(later);
+  await choice.selectOption("person");
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test("a restart taken back from the assistant says nothing of going unasked", async ({ page }) => {
+  await fake(page, () => DELEGATED);
+  await box(page, SAFE).fill("player\nindexer");
+  await page.getByRole("combobox", { name: /^Who confirms: Restart/ }).selectOption("person");
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test("a warning of tags names only what no list protects", async ({ page }) => {
+  await fake(page);
+  const allowed = box(page, "Tags MCParr may change");
+  await allowed.fill("keep\nextra\nPinned\nmore");
+  await expect(warnings(page)).toHaveText([`${ALSO_CHANGE} more.`]);
+  await expect(tags(page)).toContainText("Never changed (listed below): Pinned.");
+  // Protected no longer: said for the one that may be changed, under the list that lets it go.
+  await allowed.fill("keep\nextra\npinned");
+  await expect(warnings(page)).toHaveCount(0);
+  await box(page, "Protected tags").fill("");
+  await expect(warnings(page)).toHaveText([`${ALSO_CHANGE} pinned.`]);
+  await allowed.fill("keep\nextra");
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test("a refusal stands beside its list, which takes the focus", async ({ page }) => {
+  const why = "writes.docker.docker.restartable: 'a b' is not a container name";
+  await fake(
+    page,
+    () => LISTS,
+    (route) =>
+      route.fulfill({
+        status: 400,
+        json: { error: why, field: "containers.docker.restartable" },
+      }),
+  );
+  const own = box(page, "May be restarted on docker");
+  await own.fill("a b");
+  await save(page).click();
+  // Beside the field, without the place in the file.
+  await expect(page.locator(".name-list .field-error")).toHaveText(
+    "'a b' is not a container name",
+  );
+  await expect(page.getByRole("alert")).toContainText(why);
+  await expect(own).toBeFocused();
+  await expect(own).toHaveValue("a b");
+  await expect(own).toHaveAttribute("aria-invalid", "true");
+  await expect(own).toHaveAccessibleDescription(/is not a container name/);
+  await own.fill("a");
+  await expect(page.locator(".name-list .field-error")).toHaveCount(0);
+  await expect(own).not.toHaveAttribute("aria-invalid", "true");
+});
+
+test("after another save the page is read again and what was typed is kept", async ({ page }) => {
+  let now = LISTS;
+  await fake(
+    page,
+    () => now,
+    async (route) => {
+      const theirs = { ...LISTS.tags, allowed: ["keep", "theirs"], protected: ["theirs"] };
+      now = { ...LISTS, revision: "r2", tags: theirs };
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+    },
+  );
+  await box(page, "Protected tags").fill("mine");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("has been read again");
+  await expect(box(page, "Protected tags")).toHaveValue("mine");
+  await expect(page.getByText("1 unsaved change")).toBeVisible();
+  // What the other save protected would be let go by this one, which is said.
+  await expect(page.locator(".name-list .warn")).toContainText("can also change: theirs.");
+  // And which lists it changed, with what they hold now, beside what was typed.
+  await expect(page.getByRole("alert")).toContainText(
+    "Another save changed these lists: Tags MCParr may change; Protected tags.",
+  );
+  await expect(box(page, "Protected tags")).toHaveAccessibleDescription(
+    /Changed by another save\. Now saved: theirs\./,
+  );
+  await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
+    /Now saved: keep, theirs\./,
+  );
+  await expect(box(page, "May be restarted on docker")).not.toHaveAccessibleDescription(
+    /another save/,
+  );
+});
+
+// What the page had typed and undone, or a blank line more, is no change. It stays none after
+// another save, so the next save does not write the old list over that one.
+for (const [how, typedOver] of [
+  ["a blank line more", "pinned\n"],
+  ["typed and undone", "pinned"],
+] as const) {
+  test(`after another save, ${how} writes nothing over it`, async ({ page }) => {
+    let now = LISTS;
+    let other = true;
+    const saves = await fake(
+      page,
+      () => now,
+      async (route) => {
+        if (!other) {
+          await route.fulfill({ json: now });
+          return;
+        }
+        other = false;
+        const theirs = { ...LISTS.tags, protected: ["pinned", "extra"] };
+        now = { ...LISTS, revision: "r2", tags: theirs };
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      },
+    );
+    const own = box(page, "Protected tags");
+    await own.fill("other");
+    await own.fill(typedOver);
+    await box(page, "Tags MCParr may change").fill("keep\nextra\nmore");
+    await expect(page.getByText("1 unsaved change")).toBeVisible();
+    await save(page).click();
+    await expect(page.getByRole("alert")).toContainText("has been read again");
+    await expect(own).toHaveValue("pinned\nextra");
+    await expect(page.getByText("1 unsaved change")).toBeVisible();
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves[1]).toEqual({ tags: { allowed: ["keep", "extra", "more"] } });
+  });
+}
+
+// The same holds for a number typed back to what is saved.
+test("after another save a number typed back writes nothing over it", async ({ page }) => {
+  let now = LISTS;
+  let other = true;
+  const saves = await fake(
+    page,
+    () => now,
+    async (route) => {
+      if (!other) {
+        await route.fulfill({ json: now });
+        return;
+      }
+      other = false;
+      const limits = LISTS.limits.map((limit) =>
+        limit.key === "local.per_hour" ? { ...limit, value: 5, in_force: 5 } : limit,
+      );
+      now = { ...LISTS, revision: "r2", limits };
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+    },
+  );
+  await page.getByText("Advanced: limits and times").click();
+  const hourly = page.locator(".limit input").first();
+  await hourly.fill("7");
+  await hourly.fill("60");
+  await box(page, "Tags MCParr may change").fill("keep");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("has been read again");
+  await expect(hourly).toHaveValue("5");
+  await save(page).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect(saves[1]).toEqual({ tags: { allowed: ["keep"] } });
+});
+
+test("a list of containers that another save emptied is said to hold nothing", async ({
+  page,
+}) => {
+  let now = LISTS;
+  await fake(
+    page,
+    () => now,
+    async (route) => {
+      const containers = LISTS.containers.map((one) => ({ ...one, essential: [] }));
+      now = {
+        ...LISTS,
+        revision: "r2",
+        containers: containers.map((one) => ({ ...one, label: "The Docker box" })),
+      };
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+    },
+  );
+  await box(page, "May be restarted on docker").fill("player");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Another save changed these lists: Never restart on The Docker box.",
+  );
+  await expect(box(page, "Never restart on The Docker box")).toHaveAccessibleDescription(
+    /Now saved: nothing\./,
+  );
+  await page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".name-list")).not.toContainText(["another save"]);
+  await expect(page.getByText("Changed by another save")).toHaveCount(0);
+});
+
+const later = (words: string) => words.replace("Once saved", "Once its changes are on");
+const offs: [string, (answer: typeof LISTS) => typeof LISTS][] = [
+  ["the main switch", (answer) => ({ ...answer, enabled: false })],
+  [
+    "the instance",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({ ...one, enabled: false })),
+    }),
+  ],
+  [
+    "each action",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({
+        ...one,
+        actions: one.actions.map((action) => ({ ...action, on: false })),
+      })),
+    }),
+  ],
+  [
+    "each class",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({ ...one, classes: { local: false } })),
+    }),
+  ],
+];
+
+for (const [off, without] of offs) {
+  test(`with ${off} off nothing is promised for the save`, async ({ page }) => {
+    await fake(page, () => without(DELEGATED));
+    for (const [name, text, warning] of WIDER) {
+      const own = box(page, name);
+      const before = await own.inputValue();
+      await own.fill(text);
+      await expect(warnings(page)).toHaveText([later(warning)]);
+      await own.fill(before);
+    }
+  });
+}
+
+test("switching the main switch on, not saved yet, makes the save the moment", async ({
+  page,
+}) => {
+  await fake(page, () => ({ ...LISTS, enabled: false }));
+  await box(page, "Tags MCParr may change").fill("keep\nextra\nmore");
+  await expect(warnings(page)).toHaveText([later(`${ALSO_CHANGE} more.`)]);
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await expect(warnings(page).filter({ hasText: "also change" })).toHaveText([
+    `${ALSO_CHANGE} more.`,
+  ]);
+});
+
+test("a typed name is sent as typed, but for plain spaces and tabs around it", async ({
+  page,
+}) => {
+  const saves = await fake(page);
+  const allowed = box(page, "Tags MCParr may change");
+  for (const [at, one] of ODD.names.entries()) {
+    await allowed.fill(one.line);
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves[at]).toEqual({ tags: { allowed: [one.sent] } });
+  }
+});
+
+for (const [field, held] of [
+  ["Tags MCParr may change", "allowed"],
+  ["Protected tags", "protected"],
+] as const) {
+  test(`a comma under ${field} is said to make one tag, typed and saved`, async ({ page }) => {
+    const note = '"reviewed, keep" counts as one tag: put one tag per line.';
+    let now = LISTS;
+    const saves = await fake(
+      page,
+      () => now,
+      async (route) => {
+        const saved = { ...LISTS.tags, [held]: ["reviewed, keep"] };
+        now = { ...LISTS, revision: "r2", tags: saved };
+        await route.fulfill({ json: now });
+      },
+    );
+    const own = box(page, field);
+    await expect(page.getByText(/counts as one tag/)).toHaveCount(0);
+    await own.fill("reviewed, keep");
+    await expect(page.getByText(/counts as one tag/)).toHaveText([note]);
+    await expect(own).toHaveAccessibleDescription(new RegExp(note));
+    // Not refused: it is saved as typed, and said still.
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves).toEqual([{ tags: { [held]: ["reviewed, keep"] } }]);
+    await expect(own).toHaveAccessibleDescription(new RegExp(note));
+    await own.fill("reviewed\nkeep");
+    await expect(page.getByText(/counts as one tag/)).toHaveCount(0);
+  });
+}
+
+test("a tag is said to be protected exactly where the server would compare it so", async ({
+  page,
+}) => {
+  await fake(page);
+  for (const pair of ODD.pairs) {
+    await box(page, "Tags MCParr may change").fill(pair.allowed);
+    await box(page, "Protected tags").fill(pair.protected);
+    const note = `Never changed (listed below): ${pair.allowed}.`;
+    await expect(tags(page).getByText(note, { exact: true }), pair.allowed).toHaveCount(
+      pair.same ? 1 : 0,
+    );
+  }
+});
+
+test("lists that cannot be read are said and not offered to type over", async ({ page }) => {
+  await fake(page, () => ({
+    ...LISTS,
+    tags: { ...LISTS.tags, readable: false, allowed: [], protected: [] },
+    containers: LISTS.containers.map((one) => ({ ...one, readable: false })),
+  }));
+  await expect(tags(page)).toContainText("so it changes no tags.");
+  await expect(tags(page)).toContainText("it says which list and why.");
+  await expect(boxes(page)).toContainText("so it restarts nothing here.");
+  await expect(page.locator("textarea")).toHaveCount(0);
+});
+
+// How far each element's content reaches past it, sideways.
+async function cut(page: Page, selector: string): Promise<number[]> {
+  return page
+    .locator(selector)
+    .evaluateAll((found) => found.map((one) => one.scrollWidth - one.clientWidth));
+}
+
+for (const width of [320, 1280]) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const count of [0, 1, 60]) {
+      test(`${count} names are not cut off at ${width}, ${colorScheme}`, async ({ page }) => {
+        const names = manyNames(count);
+        await page.addInitScript(
+          (kept) => window.localStorage.setItem("mcparr.theme", kept),
+          colorScheme,
+        );
+        await page.setViewportSize({ width, height: 900 });
+        await fake(page, () => ({
+          ...DELEGATED,
+          tags: { ...LISTS.tags, allowed: names, protected: names },
+          containers: [
+            {
+              ...LISTS.containers[0],
+              label: LONG,
+              proxy: names,
+              restartable: names,
+              safe_to_bounce: [...names, "alone"],
+              essential: names,
+            },
+          ],
+        }));
+        await expect(page.locator("textarea")).toHaveCount(5);
+        const drawn = await page.locator("html").getAttribute("data-theme");
+        expect(drawn === "light").toBe(colorScheme === "light");
+        // Every warning there is, with every name in it.
+        for (const own of await page.locator("textarea").all()) {
+          const text = await own.inputValue();
+          const added = [text, ...manyNames(61).slice(60), "new"].join("\n");
+          await own.fill(added);
+        }
+        await box(page, "Protected tags").fill("");
+        await box(page, `Never restart on ${LONG}`).fill("");
+        await expect(page.locator(".name-list .warn").first()).toBeVisible();
+        expect(await cut(page, ".name-list textarea")).toEqual([0, 0, 0, 0, 0]);
+        for (const selector of [".name-list", ".name-list .warn", ".name-list .opt-state"]) {
+          expect((await cut(page, selector)).filter((past) => past > 0)).toEqual([]);
+        }
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          ),
+        ).toBe(0);
+      });
+    }
+  }
+}

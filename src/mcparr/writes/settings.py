@@ -19,16 +19,16 @@ that is the instance's own proxy is never restarted. Both are named as problems.
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 
 from mcparr.config import Instance, is_name, proxy_hosts
+from mcparr.safety.masker import ignorable
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
 from mcparr.writes.journal import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, RETENTION_DAYS
 from mcparr.writes.spec import ActionSpec, Plan, person_reasons
@@ -57,6 +57,8 @@ _ACTION_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _CONTAINER: Final = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 _MAX_LISTED: Final = 200
 _MAX_TEXT: Final = 100
+TAG_LISTS: Final = ("allowed", "protected")
+RESTART_LISTS: Final = ("restartable", "safe_to_bounce", "essential")
 _CLASSES: Final = {cls.value: cls for cls in ActionClass}
 _TOP: Final = frozenset(
     {
@@ -102,6 +104,8 @@ class Tags:
 
     allowed: frozenset[str] = frozenset()
     protected: frozenset[str] | None = frozenset()
+    # Of what cannot be read: its place in config.yaml, and the name at fault, as it can be seen.
+    faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,8 @@ class Restarts:
     restartable: frozenset[str] = frozenset()
     safe_to_bounce: frozenset[str] = frozenset()
     essential: frozenset[str] = frozenset()
+    # As :attr:`Tags.faults`: where this is not empty, the lists were not read and hold nothing.
+    faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
 
 
 def _empty() -> Mapping[str, object]:
@@ -288,6 +294,75 @@ def _limit_policy(limits: object, found: Policy) -> None:
             found[f"writes.limits.{key}"] = _scalar(limits[key])
 
 
+def visible(name: str) -> str:
+    """``name`` with each character that does not show written as its code, so that a person who
+    reads it can find it."""
+    return "".join(
+        c
+        if c.isprintable() and not ignorable(c)
+        else f"\\u{ord(c):04X}"
+        if ord(c) <= 0xFFFF
+        else f"\\U{ord(c):08X}"
+        for c in name
+    )
+
+
+def _bad_name(value: object, *, containers: bool = False) -> str | None:
+    """The first name of a list that cannot be read, as it can be seen, or None where the fault
+    is not one name's."""
+    for name in value if isinstance(value, list) else []:
+        if isinstance(name, str) and name and name_list_fault([name], containers=containers):
+            return visible(name)
+    return None
+
+
+def name_list_fault(value: object, *, containers: bool) -> str | None:
+    """Why ``value``, a list of tags or of containers, cannot be read, or None where it can."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return "not a list of names"
+    if len(value) > _MAX_LISTED:
+        return f"more than {_MAX_LISTED} names"
+    for name in value:
+        if not isinstance(name, str) or not name:
+            return "a name is empty or not text"
+        if len(name) > _MAX_TEXT:
+            return f"a name is longer than {_MAX_TEXT} characters"
+        # A name is compared as written, so one that looks like another is not taken: what a
+        # reader of the file or the page sees is what is compared.
+        if name.isprintable() and name != name.strip():
+            return f"'{visible(name)}' has a space at its start or end"
+        hidden = next(
+            (at for at, c in enumerate(name, 1) if not c.isprintable() or ignorable(c)), None
+        )
+        if hidden is not None:
+            return (
+                f"'{visible(name)}' has a hidden character, U+{ord(name[hidden - 1]):04X}, "
+                f"at position {hidden}"
+            )
+        if containers and not _CONTAINER.fullmatch(name):
+            return (
+                f"{_shown(name)} is not a container name: use letters, digits, _ . and -, "
+                "starting with a letter or digit"
+            )
+    return None
+
+
+def lists_of(entry: object, keys: tuple[str, ...]) -> dict[str, list[str]] | None:
+    """The lists of ``writes.tags`` (``TAG_LISTS``) or of one instance under ``writes.docker``
+    (``RESTART_LISTS``) as written, or None where the reader cannot read the whole of it: then
+    every tag is protected, or nothing is restarted."""
+    if entry is None:
+        entry = {}
+    if not isinstance(entry, Mapping) or set(entry) - set(keys):
+        return None
+    containers = keys == RESTART_LISTS
+    if any(name_list_fault(entry.get(key), containers=containers) for key in keys):
+        return None
+    return {key: list(entry.get(key) or []) for key in keys}
+
+
 class _Reader:
     """Reads the parts of the section, noting what cannot be used."""
 
@@ -318,24 +393,12 @@ class _Reader:
         self.note(path, f"not a whole number from {low} to {high}, so {instead} is used")
         return instead
 
-    def names(self, value: object, path: str, pattern: re.Pattern[str] | None) -> frozenset[str]:
+    def names(self, value: object, path: str, *, containers: bool = False) -> frozenset[str]:
         """A list of names; raises ValueError where it cannot be read as one."""
-        if value is None:
-            return frozenset()
-        if (
-            not isinstance(value, list)
-            or len(value) > _MAX_LISTED
-            or not all(
-                isinstance(v, str)
-                and 0 < len(v) <= _MAX_TEXT
-                and v.isprintable()
-                and (pattern is None or pattern.fullmatch(v))
-                for v in value
-            )
-        ):
-            self.note(path, "not a list of names")
+        if (fault := name_list_fault(value, containers=containers)) is not None:
+            self.note(path, fault)
             raise ValueError(path)
-        return frozenset(value)
+        return frozenset(cast(list[str], value or []))
 
     def entries(self, value: object, path: str, known: set[str] | None) -> dict[str, object]:
         """A mapping keyed by instance name. An entry of an instance that is not configured is
@@ -420,32 +483,37 @@ class _Reader:
 
     def tags(self, value: object) -> Tags:
         entry = self.mapping(value, "writes.tags")
-        if entry is None or set(entry) - {"allowed", "protected"}:
+        if entry is None or set(entry) - set(TAG_LISTS):
             if entry is not None:
                 self.note("writes.tags", "an unknown key, so every tag is protected")
-            return Tags(protected=None)
-        allowed: frozenset[str] = frozenset()
-        protected: frozenset[str] | None = None
-        with contextlib.suppress(ValueError):
-            allowed = self.names(entry.get("allowed"), "writes.tags.allowed", None)
-        with contextlib.suppress(ValueError):
-            protected = self.names(entry.get("protected"), "writes.tags.protected", None)
-        return Tags(allowed, protected)
+            return Tags(protected=None, faults=(("writes.tags", None),))
+        read: dict[str, frozenset[str]] = {}
+        faults: list[tuple[str, str | None]] = []
+        for key in TAG_LISTS:
+            path = f"writes.tags.{key}"
+            try:
+                read[key] = self.names(entry.get(key), path)
+            except ValueError:
+                faults.append((path, _bad_name(entry.get(key))))
+        return Tags(read.get("allowed", frozenset()), read.get("protected"), tuple(faults))
 
     def restarts(self, name: str, entry: object, hosts: frozenset[str]) -> Restarts:
         path = f"writes.docker.{name}"
         found = self.mapping(entry, path)
-        keys = ("restartable", "safe_to_bounce", "essential")
-        if found is None or set(found) - set(keys):
+        if found is None or set(found) - set(RESTART_LISTS):
             if found is not None:
                 self.note(path, "an unknown key, so nothing may be restarted")
-            return Restarts()
-        try:
-            restartable, safe, essential = (
-                self.names(found.get(key), f"{path}.{key}", _CONTAINER) for key in keys
-            )
-        except ValueError:
-            return Restarts()
+            return Restarts(faults=((path, None),))
+        read: list[frozenset[str]] = []
+        faults: list[tuple[str, str | None]] = []
+        for key in RESTART_LISTS:
+            try:
+                read.append(self.names(found.get(key), f"{path}.{key}", containers=True))
+            except ValueError:
+                faults.append((f"{path}.{key}", _bad_name(found.get(key), containers=True)))
+        if faults:
+            return Restarts(faults=tuple(faults))
+        restartable, safe, essential = read
         for key, listed in (("restartable", restartable), ("safe_to_bounce", safe)):
             if any(c.casefold() in hosts for c in listed):
                 self.note(f"{path}.{key}", "names the instance's own proxy, never restarted")
@@ -500,6 +568,9 @@ def resolve(
         name: read.restarts(name, entry, hosts.get(name, frozenset()))
         for name, entry in read.entries(section.get("docker"), "writes.docker", names).items()
     }
+    if not isinstance(section.get("docker"), Mapping | None):
+        unread = Restarts(faults=(("writes.docker", None),))
+        docker = dict.fromkeys(configured or (), unread)
     acting_user: dict[str, int] = {}
     for name, user in read.entries(section.get("acting_user"), "writes.acting_user", names).items():
         if type(user) is int and 0 < user < 2**31:
@@ -514,7 +585,7 @@ def resolve(
         elif who != "person":
             read.note(f"writes.notify_confirm.{name}", "not model or person, so a person confirms")
     try:
-        person_clients = read.names(section.get("person_clients"), "writes.person_clients", None)
+        person_clients = read.names(section.get("person_clients"), "writes.person_clients")
     except ValueError:
         person_clients = frozenset()
     days = RETENTION_DAYS
