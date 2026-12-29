@@ -83,7 +83,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, SessionHandshake
 from mcparr.outbound.rules import BodyKind, FreeStr, JsonPin, RequestList, RequestRule
 from mcparr.safety import masker
@@ -617,7 +617,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         returned=len(projected),
         truncated=arguments.offset + len(page) < len(matched),
         items=projected,
-        note=note,
+        note=note if arguments.download is None else tq.lookup_note(note),
     )
 
 
@@ -633,7 +633,11 @@ class Categories(tq.Categories):
     note: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def text(self) -> str:
-        return super().text() if self.note is None else f"{super().text()}\n{self.note}"
+        if self.note is None:
+            return super().text()
+        # Before the list, so that a text that is cut keeps it.
+        head, _, names = super().text().partition("\n")
+        return "\n".join((head, self.note, names))
 
 
 def _label_names(listed: Iterable[Any]) -> list[str]:
@@ -649,6 +653,13 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     client = context.client(instance)
     try:
         answer = await _ask(client, "labels")
+    except ResponseTooLarge:
+        raise TooLarge(
+            f"{KIND} instance {instance!r}: the labels and trackers of its torrents are more than "
+            "MCParr reads in one answer, so the labels are not listed. The trackers are read to "
+            "hide their passkeys. transmission_torrents reads more of each torrent and fails too; "
+            "transmission_transfer still works."
+        ) from None
     finally:
         await client.aclose()
     listed = as_list(answer.get("torrents"), KIND, instance)

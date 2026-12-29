@@ -1,24 +1,32 @@
-"""Every read of a torrent client that shows a name or a category hides what the plain torrent
-list hides: the values of every torrent's tracker addresses, wherever they stand (#661)."""
+"""A ``download`` lookup and the category lists of qBittorrent and Transmission hide what the
+client's plain torrent list hides: the values of every torrent's tracker addresses, wherever they
+stand (#661)."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Callable
 from typing import Any
 
 import pytest
+from deluge_server import Deluge
+from deluge_server import torrent as deluge_torrent
 from fake_transmission import FakeTransmission
 from fake_transmission import torrent as transmission_torrent
 from kind_harness import TEST_SECRET, call
 
 from mcparr import download_code
+from mcparr.kinds import deluge
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds import torrents as tq
+from mcparr.kinds import transmission as tr
+from mcparr.kinds.deluge import DELUGE
 from mcparr.kinds.qbittorrent import QBITTORRENT
 from mcparr.kinds.transmission import TRANSMISSION
 from mcparr.outbound import client as outbound
 from mcparr.safety.redact import REDACTED
+from mcparr.tools.registry import ToolError
 
 pytestmark = pytest.mark.anyio
 
@@ -172,9 +180,9 @@ async def test_no_name_where_the_list_hides_every_name(
     one, _ = await torrents(rows, download=code())
     assert one.note is not None
     assert REDACTED in one.items[0].name
-    output, said = await categories(rows, names)
+    output, _ = await categories(rows, names)
     assert output.note == tq.NAMES_HIDDEN
-    assert tq.NAMES_HIDDEN in said
+    assert tq.NAMES_HIDDEN in output.text()
     assert len(output.categories) == 2
     assert all_hidden(output)
 
@@ -204,9 +212,65 @@ async def test_no_name_where_the_list_is_more_than_is_read(
     monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 100)
     output, _ = await categories(library("tracker"), ["tv", "movies"])
     assert isinstance(output, qb.Categories)
+    assert tq.NAMES_HIDDEN in output.text()
     assert (output.sizes_note, output.note) == (tq.SIZES_NOT_READ, tq.NAMES_HIDDEN)
     assert len(output.categories) == 2
     assert all_hidden(output)
+
+
+async def test_a_cancelled_call_stops_between_the_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Cancelled(BaseException):
+        pass
+
+    masked: list[str] = []
+    real = tq.field
+
+    def field(kind: str, name: str, value: object, declared: Any) -> str | None:
+        masked.append(str(value))
+        return real(kind, name, value, declared)
+
+    def cancelled() -> None:
+        if masked:
+            raise Cancelled
+
+    monkeypatch.setattr(tq, "field", field)
+    monkeypatch.setattr(tq, "check_cancelled", cancelled)
+    with pytest.raises(Cancelled):
+        tq.mask_categories("qbittorrent", ["tv", "movies"], [], lambda item, budget: iter(()))
+    assert masked == ["tv"]
+
+
+async def test_a_lookups_note_gives_no_advice_to_ask_for_less(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    listed, _ = await torrents(library("tracker"))
+    one, _ = await torrents(library("tracker"), download=code())
+    assert listed.note is not None
+    assert one.note is not None
+    assert "smaller limit" in listed.note
+    assert "smaller limit" not in one.note
+    assert listed.note.startswith(one.note)
+    rows = labeled("tracker", "movies")
+    with download_code.deriving(TEST_SECRET):
+        wanted = download_code.code(rows[0]["hashString"])
+    assert wanted is not None
+    for arguments, advised in (({}, True), ({"download": wanted}, False)):
+        output, _ = await call(
+            TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)}, arguments
+        )
+        assert isinstance(output, tr.Torrents)
+        assert output.note is not None
+        assert ("smaller limit" in output.note) is advised
+    for arguments, advised in (({}, True), ({"download": "dl-" + "a" * 9}, False)):
+        url = f"udp://{SECRETS['user']}@tracker.example.org:6969/announce"
+        server = Deluge({WANTED: deluge_torrent("A", trackers=[{"url": url}])})
+        output, _ = await call(DELUGE, "deluge_torrents", {"/json": server}, arguments)
+        assert isinstance(output, deluge.Torrents)
+        assert output.note is not None
+        assert ("smaller limit" in output.note) is advised
 
 
 # --- Transmission ---------------------------------------------------------------------------------
@@ -249,7 +313,16 @@ async def test_transmissions_labels_are_hidden_where_its_list_hides_every_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(tq, "MAX_DECLARED", 0)
-    output, said = await transmission("transmission_categories", labeled("tracker", "movies"))
+    output, _ = await transmission("transmission_categories", labeled("tracker", "movies"))
     assert output.note == tq.NAMES_HIDDEN
-    assert tq.NAMES_HIDDEN in said
+    # Before the list, so that a text that is cut keeps it.
+    assert output.text().splitlines()[1] == tq.NAMES_HIDDEN
+    assert len(output.text().splitlines()) == 2 + len(output.categories)
     assert all(REDACTED in name for name in output.categories)
+
+
+async def test_labels_too_large_to_read_say_why_and_what_still_works() -> None:
+    small = dataclasses.replace(TRANSMISSION, max_response_bytes=100)
+    answers = {RPC: FakeTransmission(labeled("tracker", "movies"))}
+    with pytest.raises(ToolError, match=r"labels and trackers.*transmission_transfer still works"):
+        await call(small, "transmission_categories", answers)

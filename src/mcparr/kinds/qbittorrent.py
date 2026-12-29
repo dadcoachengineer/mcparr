@@ -730,7 +730,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         truncated=(matched if matched is not None else len(wanted))
         > (arguments.offset + arguments.limit if read_all else arguments.limit),
         items=projected,
-        note=note,
+        note=note if arguments.download is None else tq.lookup_note(note),
     )
 
 

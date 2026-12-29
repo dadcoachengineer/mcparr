@@ -257,13 +257,13 @@ MAX_NAME: Final = 1_000  # characters in one name or category
 _NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
 _DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
 
+_HINT: Final = " A smaller limit or a category may avoid this."
 _OVER: Final = (
     "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
     "can mask in one call (over {cap} tracker values, or values, names or URLs too long or too "
     "costly to read, or more than {seconds} seconds of work, which a busy machine reaches "
-    "sooner), and a name masked with only some of them could show the rest. A smaller limit or "
-    "a category may avoid this."
-)
+    "sooner), and a name masked with only some of them could show the rest."
+) + _HINT
 
 
 NAMES_HIDDEN: Final = (
@@ -361,6 +361,12 @@ def list_values(
     # The masker is one step, and the first of the texts would make it: it is made and timed here.
     declared.masker(frozenset(), current_held())
     return None if _now() > deadline else declared
+
+
+def lookup_note(note: str | None) -> str | None:
+    """A list's note as the lookup of one download gives it: without the advice to ask for less,
+    which such a lookup, reading the whole list, can not follow."""
+    return None if note is None else note.replace(_HINT, "")
 
 
 def mask_categories(
