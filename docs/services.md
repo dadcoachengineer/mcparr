@@ -300,8 +300,8 @@ what a tracker's address holds. So the torrents are read after the log, as
 addresses by the code of the torrent list: a passkey, or a tracker's user name where the setting
 hides it, is hidden in any message, and `contains` cannot find it, since it searches the text as
 shown. Every message's text is `[REDACTED]`, and `note` says why, where the torrents cannot be read,
-are more than 128 MiB, or hold more tracker values than one call can mask (qBittorrent's row in
-the table above). Ids, times and severities still show. **One limit:** the values are those of the
+are more than 128 MiB, hold more tracker values than one call can mask (qBittorrent's row in
+the table above), or where reading those values took more than 10 seconds. Ids, times and severities still show. **One limit:** the values are those of the
 torrents qBittorrent has now. A torrent removed since its message was written, or a tracker removed
 from one, has left no values to hide: what a message quotes of it is masked only as any text is,
 so a passkey in its name can show.

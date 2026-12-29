@@ -24,6 +24,7 @@ from test_reads_hide_tracker_values import (
     torrents,
 )
 
+from mcparr import left_out
 from mcparr.kinds import deluge
 from mcparr.kinds import qbittorrent as qb
 from mcparr.kinds import torrents as tq
@@ -154,7 +155,8 @@ async def test_no_label_where_the_torrents_values_cannot_be_used(
         expected = tq.NAMES_UNREAD
     output, said = await labels(server)
     assert output.note == expected
-    assert expected in output.text()
+    # Before the list, so that a text that is cut keeps it.
+    assert output.text().split("\n")[1] == expected
     assert len(output.categories) == 2
     assert all(REDACTED in name and "tv" not in name for name in output.categories)
     assert SECRETS["tracker"] not in said
@@ -277,6 +279,48 @@ async def test_a_value_cut_in_two_by_the_logs_own_cut_is_hidden() -> None:
     output, said, _ = await log([text], rows)
     assert passkey[:12] not in said
     assert output.note is None
+
+
+@pytest.mark.parametrize("left", [2, 3])
+async def test_two_characters_left_by_the_logs_cut_are_hidden(left: int) -> None:
+    passkey = "".join(f"k{n}x" for n in range(200))[:480]
+    rows = [row(WANTED), row(OTHER, tracker=f"https://tracker.example.org/{passkey}/announce")]
+    start = "Failed: " + f"{passkey} " * 8
+    start += "." * (qb.MAX_MESSAGE_CHARS - left - len(start) - 1) + " "
+    output, _, _ = await log([start + passkey], rows)
+    (line,) = output.lines
+    assert f". {REDACTED}" in unfenced(line.text)
+    assert f". {passkey[:2]}" not in unfenced(line.text)
+
+
+@pytest.mark.parametrize("contains", [None, "message"])
+async def test_the_first_message_is_masked_even_when_time_is_up(
+    monkeypatch: pytest.MonkeyPatch, contains: str | None
+) -> None:
+    """Every call gets on, so a client that pages reaches the end."""
+    real = tq.list_values
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        monkeypatch.setattr(tq, "_now", lambda: 1e12)  # out of time once the values are read
+        return found
+
+    monkeypatch.setattr(tq, "list_values", slow)
+    more: dict[str, Any] = {} if contains is None else {"contains": contains}
+    output, _, _ = await log(["message 0", "message 1"], library("tracker"), **more)
+    assert [m.id for m in output.lines] == [1]
+    assert (output.next_offset, output.search_stopped) == (1, "time")
+    assert "Stopped after the newest message:" in output.text()
+
+
+@pytest.mark.parametrize(("odd", "said"), [(1, "1 entry"), (2, "2 entries")])
+async def test_unread_torrents_are_not_said_to_be_log_messages(odd: int, said: str) -> None:
+    with left_out.counting() as counted:
+        output, _, _ = await log(["x"], [*library("tracker"), *[{"unknown": 1}] * odd])
+    assert counted.rows == 0
+    assert output.note is not None
+    assert output.note.startswith(f"Left out of the torrent list: {said} ")
+    assert output.note in output.text()
 
 
 @pytest.mark.parametrize("contains", [None, "message"])

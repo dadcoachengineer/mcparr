@@ -1008,8 +1008,9 @@ class Log(ToolOutput):
     note: str | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
-        description="Why every message's text is hidden, when it is: the torrent list, whose "
-        "tracker values the messages are masked with, could not be read or used",
+        description="About the torrent list, whose tracker values the messages are masked with: "
+        "why every message's text is hidden, when it could not be read or used, or how many of "
+        "its entries could not be read",
     )
     places: list[int] | None = Field(
         default=None,
@@ -1083,9 +1084,10 @@ class Log(ToolOutput):
             notes.append(self.note)
         if self.search_stopped == "time":
             done = self.searched if self.searched is not None else len(self.lines)
+            newest = "message" if done == 1 else f"{done:,} messages"
             notes.append(
-                f"Stopped after the newest {done:,} messages: masking them took too long. The "
-                "older ones are not read yet: `next_offset` leads on."
+                f"Stopped after the newest {newest}: masking took too long. The older ones are "
+                "not read yet: `next_offset` leads on."
             )
         elif self.search_stopped == "page":
             notes.append(
@@ -1116,6 +1118,17 @@ LINES_UNREAD: Final = (
     "Every message's text is hidden: MCParr could not read the torrent list, whose tracker values "
     "it masks the messages with."
 )
+
+
+def _skipped(torrents: int) -> str | None:
+    """The note on entries of the torrent list that could not be read, so hide nothing."""
+    if not torrents:
+        return None
+    entries = "1 entry" if torrents == 1 else f"{torrents:,} entries"
+    return (
+        f"Left out of the torrent list: {entries} that could not be read as a torrent, so any "
+        "tracker values there are not hidden in the messages."
+    )
 
 
 # An address as it stands in a message: a marker the masker put in its place, an IPv4 address, or an
@@ -1219,8 +1232,10 @@ def _message(item: Mapping[str, Any], declared: masker.Declared | None) -> LogMe
             max_length=MESSAGE_LENGTH,
             declared=declared,
             then=_after_masking,
-            # A value cut in two by MCParr's own cut is masked too.
+            # A value that MCParr's own cut left 2 characters or more of is masked; at most
+            # 1 character of it can show.
             edge="end" if len(raw) > MAX_MESSAGE_CHARS else None,
+            edge_least=2,
         )
     return LogMessage(
         id=int(item["id"]),
@@ -1339,6 +1354,7 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         if _ORDER.index(LogLevel(name)) >= _ORDER.index(arguments.level)
     }
     torrents: list[dict[str, Any]] | None = None
+    unread_torrents = 0
     unread = LINES_HIDDEN
     client = context.client(instance)  # one client, so one login, for both reads
     try:
@@ -1386,7 +1402,9 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         # quote a torrent's name (#661). Where they can't be, no text is shown.
         if len(rows) > arguments.offset:
             try:
-                torrents, _, _ = await _read_all(client, None)
+                # Counted apart: the answer's "left out" line would read as of log messages.
+                with left_out.counting():
+                    torrents, unread_torrents, _ = await _read_all(client, None)
             except ResponseTooLarge:
                 pass
             except (ServiceError, ToolError):
@@ -1409,7 +1427,8 @@ async def log(context: ToolContext, arguments: LogInput) -> Log:
         else datetime.fromtimestamp(since, tz=UTC).isoformat().replace("+00:00", "Z"),
         searched=searched,
         search_stopped=stopped,
-        note=unread if hidden and read else None,  # also where a search finds nothing
+        # Also where a search finds nothing.
+        note=(unread if hidden else _skipped(unread_torrents)) if read else None,
         places=places,
         memory_note=MEMORY_NOTE,
     )
