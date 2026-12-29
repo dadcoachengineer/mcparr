@@ -631,6 +631,7 @@ def _masked(
     clean: bool = False,
     assistant: bool = False,
     redacted_first: bool = False,
+    own: bool = False,
 ) -> str:
     """``text`` with the values held for the current call (see :func:`holding`) and every secret
     shape masked, as :func:`mcparr.safety.masker.mask_text` does it: the one place this module
@@ -650,6 +651,9 @@ def _masked(
     it removed the held values (a validation message's place, which was made into a label
     first), and what it gave that way stays hidden too.
 
+    With ``own``, ``text`` is a sentence of MCParr's own with no text from an app in it: what the
+    call declared is not looked for, which would hide MCParr's words and so tell the value.
+
     With ``assistant``, what the call's service shows beyond the default is read over the answer
     (:func:`mcparr.safety.shown.read_over`) at the place of the cut, so it moves no cut; a record
     never is."""
@@ -666,7 +670,7 @@ def _masked(
             redacted_first=redacted_first,
             max_length=max_length,
             # What the call declared: the assistant's as the setting says, a record's all of it.
-            declared=shown.assistant_declared() if assistant else call_declared(),
+            declared=None if own else shown.assistant_declared() if assistant else call_declared(),
         )
         if answer is not None and clean:
             answer = clean_text(answer)
@@ -687,9 +691,10 @@ def _masked(
     if not assistant:
         return stepped[:at]
     line = clean_text(text) if clean else text
-    read, at = shown.read_over(
-        None, line, call_declared(), answer, stepped, at, max_length, lines=lines
-    )
+    # Only what the setting still hides holds a run back here: a name it shows must not keep an
+    # address in the form of that name hidden where the setting shows addresses.
+    declared = None if own else shown.assistant_declared()
+    read, at = shown.read_over(None, line, declared, answer, stepped, at, max_length, lines=lines)
     return read[:at]
 
 
@@ -1413,6 +1418,10 @@ class McpService:
         # The calls in flight, by the scope that ends each; and whether the process is stopping:
         # then a call in flight is ended and none begins (#491).
         self._in_flight: dict[anyio.CancelScope, tuple[str, anyio.Event | None]] = {}
+        # For each set of held values that a call began with: what is held now and their union.
+        self._unions: weakref.WeakKeyDictionary[HeldSecrets, tuple[HeldSecrets, HeldSecrets]] = (
+            weakref.WeakKeyDictionary()
+        )
         self._stopping = False
         self._refusals: list[anyio.Event] = []
         # A token a login gave is held (masked everywhere) from the moment it is kept.
@@ -1586,6 +1595,11 @@ class McpService:
         """``text`` as the assistant reads it, with the values the call holds; with ``lines``,
         line breaks are kept."""
         return _for_assistant(text, lines=lines)
+
+    def mask_own(self, text: str) -> str:
+        """:meth:`mask` for a sentence of MCParr's own (an action's meaning): the values held and
+        every secret shape are masked, and not the values the call declared, which an app gave."""
+        return _masked(text, lines=False, assistant=True, own=True)
 
     def validation_message(self, error: ValidationError) -> str:
         return _validation_message(error, self._held)
@@ -1857,7 +1871,17 @@ class McpService:
         ``before`` and what is held now. A value taken during it (a session id the app gave in
         the call's first answer) is held now and not in ``before``; a key a save replaced during
         it is in ``before`` and not held now, though the call used it. Both are hidden."""
-        return held_union(before, self._held)
+        now = self._held
+        kept = self._unions.get(before)
+        if kept is not None and kept[0] is now:
+            return kept[1]
+        union = held_union(before, now)
+        # One object for one pair of sets: a masker is kept by the set it was made for, so a new
+        # union each time would make every masker of the call again. Never ``before`` itself,
+        # which would keep its own entry alive.
+        if union is not before:
+            self._unions[before] = (now, union)
+        return union
 
     def _note_user_names(self, held: HeldSecrets, runtime: Runtime) -> None:
         """A warning for each instance whose user name ``held`` has found and masked in text

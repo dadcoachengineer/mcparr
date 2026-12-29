@@ -111,6 +111,10 @@ confirm it:** no setting gives it to the assistant.
 Seerr refuses with HTTP 403 if its CSRF protection is on, or if the key may not manage requests.
 The journal never holds the requester's name.
 
+Where your settings hide the requester's name and hiding it would also hide other words of the
+question (a name such as `Movie` or `pending`), MCParr does not decline the request: the gap would
+tell the name.
+
 ## Who confirms
 
 You do, unless you choose otherwise. Ask your assistant for a change. MCParr then asks you, in the

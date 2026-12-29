@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
+import gc
 import json
+import re
+import threading
+import weakref
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -32,6 +37,7 @@ from mcparr.outbound.login import LoginGate
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
 from mcparr.safety import masker
 from mcparr.safety.masker import call_declared, declare_for_call, declaring
+from mcparr.safety.redact import HeldSecrets
 from mcparr.safety.unfence import unfence_name
 from mcparr.service import McpService, build_action_registry
 from mcparr.token_watch import TokenWatch
@@ -2039,3 +2045,82 @@ async def test_no_name_where_building_the_masker_used_the_time(
     monkeypatch.setattr(tq, "_now", lambda: 1e12 if built else 0.0)
     app = FakeQbit(tracker=PRIVATE_URL)
     assert await refusal(plan_category(app), app) == "too_much"
+
+
+@pytest.mark.parametrize("by", ["person", "model"])
+async def test_no_masker_of_the_whole_lists_values_is_built_on_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    """With thousands of tracker values one takes a second or more to build, and no other request
+    is answered meanwhile."""
+    many = 600
+    loop = threading.get_ident()
+    built: list[tuple[bool, int]] = []
+    real = masker.Masker.__init__
+
+    def noted(self: masker.Masker, declared: masker.Declared, **kwargs: Any) -> None:
+        built.append((threading.get_ident() == loop, len(declared.literals)))
+        real(self, declared, **kwargs)
+
+    monkeypatch.setattr(masker.Masker, "__init__", noted)
+    app = FakeQbit()
+    for i in range(many):
+        address = f"https://tracker.example.org/{i:08d}abcdefgh1234/announce"
+        app.torrents.append(torrent(app.version, hash=f"{i:040x}", name=f"T{i}", tracker=address))
+    rig = QbitRig(tmp_path, monkeypatch, app, confirmers={SET_NAME: by}, hosts=SOCKET)
+    person = Person() if by == "person" else None
+    async with serving(rig) as s, s.client(person) as client:
+        arguments = category_call(rig)
+        answers = [said_result(await client.call_tool(SET_NAME, arguments))]
+        if by == "model":
+            token = re.search(r'confirm_token set to "([^"]+)"', answers[0])
+            assert token is not None
+            confirmed = {**arguments, "confirm_token": token[1]}
+            answers.append(said_result(await client.call_tool(SET_NAME, confirmed)))
+            # The kept answer, masked again with what its call declared.
+            answers.append(said_result(await client.call_tool(SET_NAME, confirmed)))
+            assert "answer kept from the first call" in answers[-1], answers
+    assert app.writes == [SET], answers
+    large = [on_loop for on_loop, size in built if size >= many]
+    assert large
+    assert not any(large)
+
+
+def test_the_values_held_since_a_call_began_are_one_set_for_as_long_as_they_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A masker is kept by the set it was made for: a new union each time would make every
+    masker of a call again, on the event loop, once a login has given a session."""
+    rig = QbitRig(tmp_path, monkeypatch, FakeQbit())
+    before = HeldSecrets(["fake-replaced-key-0000"])
+    union = rig.service.held_since(before)
+    assert union is not before
+    assert rig.service.held_since(before) is union
+    assert "fake-replaced-key-0000" in union.values
+
+
+def test_the_values_held_since_a_call_began_take_in_one_held_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login may give a session, or a save a new key, between two answers of one call."""
+    rig = QbitRig(tmp_path, monkeypatch, FakeQbit())
+    before = HeldSecrets(["fake-replaced-key-0000"])
+    assert "fake-later-key-0000" not in rig.service.held_since(before).values
+    runtime = rig.service.runtime
+    rig.service.runtime = dataclasses.replace(
+        runtime, also_held=(*runtime.also_held, "fake-later-key-0000")
+    )
+    assert "fake-later-key-0000" in rig.service.held_since(before).values
+
+
+def test_a_union_that_is_the_first_set_itself_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kept, the set would be held by its own entry for as long as the process runs."""
+    rig = QbitRig(tmp_path, monkeypatch, FakeQbit())
+    before = HeldSecrets([*rig.service.held_now().values, "fake-replaced-key-0000"])
+    assert rig.service.held_since(before) is before
+    gone = weakref.ref(before)
+    del before
+    gc.collect()
+    assert gone() is None

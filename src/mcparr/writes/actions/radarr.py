@@ -166,6 +166,7 @@ SET_MOVIE_MONITORED: Final = ActionSpec(
     expected=expected_request,
     meaning=meaning,
     phrase=phrase,
+    own_words=True,
     plan_reads=("status", "movie", "quality_profiles", "queue"),
     write_rules=(SET_MOVIE,),
     targets_torrent=False,

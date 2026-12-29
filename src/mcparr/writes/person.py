@@ -267,7 +267,10 @@ class PersonConfirms:
         issued, binding, kept = self._previews.issue(
             call, ask.gate, ask.arguments, ask.plan, Confirmer.PERSON
         )
-        question = _Question(issued.token, binding, ask, kept, settings, declared_now(ask.plan))
+        # The tuples that the store holds already: a question is kept as long as its preview.
+        ask = replace(ask, plan=replace(ask.plan, declared=self._store.shared(ask.plan.declared)))
+        declared = self._store.shared(declared_now(ask.plan))
+        question = _Question(issued.token, binding, ask, kept, settings, declared)
         if call.ctx.session.protocol_version in MODERN_PROTOCOL_VERSIONS:
             self._legs = {
                 preview_id: found
@@ -317,6 +320,7 @@ class PersonConfirms:
         try:
             async with self._store.confirming(question.token, binding) as found:
                 if isinstance(found, Replay):
+                    await self._previews.build_replay(call, found)
                     return self._confirms.replay(found, FIRST_ANSWERED)
                 call.in_turn = True
                 call.instance = question.binding.instance
@@ -379,6 +383,7 @@ class PersonConfirms:
             binding = replace(self._again(call, question), tier=question.binding.tier)
             async with self._store.confirming(question.token, binding) as found:
                 if isinstance(found, Replay):
+                    await self._previews.build_replay(call, found)
                     return self._confirms.replay(found, FIRST_ANSWERED)
                 if found.prompt is None:
                     return None
@@ -443,6 +448,7 @@ class PersonConfirms:
         try:
             async with self._store.confirming(question.token, self._again(call, question)) as found:
                 if isinstance(found, Replay):
+                    await self._previews.build_replay(call, found)
                     return _noted(self._confirms.replay(found, FIRST_ANSWERED))
                 found.park()  # the question stays as it was
         except (Stop, PreviewInvalid):
@@ -465,6 +471,7 @@ class PersonConfirms:
                     action=call.action,
                     plan=ask.plan,
                     mask=lambda text: plain_markers(self._service.mask(text)),
+                    own=lambda text: plain_markers(self._service.mask_own(text)),
                 )
             except PromptTooLong as error:
                 raise refused(str(error)) from None

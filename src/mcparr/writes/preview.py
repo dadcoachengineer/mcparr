@@ -47,6 +47,7 @@ from mcparr.kinds.common import text as app_text
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
+from mcparr.safety import shown
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.masker import Literal as Sensitive
 from mcparr.safety.masker import call_declared, declare_for_call
@@ -77,6 +78,7 @@ from mcparr.writes.token import (
     PreviewError,
     PreviewInvalid,
     PreviewStore,
+    Replay,
     canonical,
     fingerprint,
 )
@@ -891,6 +893,7 @@ class Previews:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
             # Before anything of the plan is shown or written down.
             declare_for_call(plan.declared)
+            await self.build_maskers(call)
             plan = self._held_to_rules(action, plan)
             if plan.items and action.items_capped:
                 # The owner's cap on the items of one change, recorded as the other limits are.
@@ -905,6 +908,7 @@ class Previews:
             return plan
         except PlanRefused as found:
             declare_for_call(found.declared)
+            await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
                 words = refusal_words(action.service, found)
             raise refused(f"{words} {NOTHING}") from None
@@ -920,6 +924,28 @@ class Previews:
             raise Stop(Reply("error", reasons.INTERNAL, text)) from None
         finally:
             await context.close()
+
+    async def build_maskers(self, call: Call) -> None:
+        """Build the maskers of what the call declared in a worker thread, for the assistant's
+        texts and for the records: the texts on the event loop then find them built. With
+        thousands of tracker values one takes a second or more."""
+        if call_declared() is None:
+            return
+        held = self._service.held_since(call.began)
+
+        def build() -> None:
+            with holding(held):
+                for declared in (call_declared(), shown.assistant_declared(call.action.service)):
+                    if declared is not None:
+                        declared.masker(held=held)
+
+        await anyio.to_thread.run_sync(build)
+
+    async def build_replay(self, call: Call, replay: Replay) -> None:
+        """:meth:`build_maskers` for a kept answer, which is masked with what its call
+        declared."""
+        declare_for_call(replay.declared)
+        await self.build_maskers(call)
 
     def _held_to_rules(self, action: ActionSpec, plan: Plan) -> Plan:
         """``plan`` with every reason for a person written into it, so that the fingerprint and
@@ -1024,6 +1050,12 @@ class Previews:
         if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
             raise refused(TOO_MANY_ITEMS)
 
+    def _words(self, action: ActionSpec, sentence: str) -> str:
+        """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
+        values the call declared where the action says that the sentence is MCParr's own."""
+        mask = self._service.mask_own if action.own_words else self._service.mask
+        return mask(sentence)
+
     def describe(
         self,
         call: Call,
@@ -1055,9 +1087,8 @@ class Previews:
                 app_text(action.service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
                 for item in plan.items
             ]
-            # An action's own words, masked like the rest.
             means = (
-                self._service.mask(action.meaning(plan))
+                self._words(action, action.meaning(plan))
                 if meaning and action.meaning is not None and changes
                 else None
             )
@@ -1114,7 +1145,7 @@ class Previews:
             else "Preview: nothing has been changed."
         )
         # What holds before a send alone, so no other answer says it.
-        before = [self._service.mask(one) for one in plan.before_send]
+        before = [self._words(call.action, one) for one in plan.before_send]
         lines = [first, said.heading, said.target, *said.lines, *before]
         if said.meaning is not None:
             lines.append(said.meaning)

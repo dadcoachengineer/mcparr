@@ -23,11 +23,12 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from mcparr.kinds import KINDS
-from mcparr.masking_policy import capabilities
+from mcparr.masking_policy import MaskPolicy, ValueKind, capabilities
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
 from mcparr.runtime import load_runtime
-from mcparr.safety import masker
+from mcparr.safety import masker, shown
+from mcparr.service import _for_assistant, _for_record, _masked
 from mcparr.writes import shipped
 from mcparr.writes.actions import seerr as action
 from mcparr.writes.actions.seerr import DECLINE_REQUEST, DeclineRequestInput
@@ -919,8 +920,9 @@ async def test_a_name_is_hidden_where_either_of_its_kinds_is(
         rows = json.dumps(s.rig.rows(), default=str)
     assert app.writes == [POST]
     assert (name not in text_of(dry)) is hidden
-    # The question to a person can hide more than the preview (a shown address), never less.
-    assert not hidden or name not in person.asked[0]
+    # The question to a person hides what the preview hides, and nothing more (the name in the
+    # form of an email address is shown where the settings show both of its kinds).
+    assert (name not in person.asked[0]) is hidden
     assert name not in rows
 
 
@@ -935,13 +937,93 @@ async def test_a_hidden_name_that_would_hide_the_number_is_not_asked_about(
     ) as (_, client, app):
         result = await call(client)
     assert result.is_error
-    assert "would hide the TMDB number" in text_of(result)
+    assert "would also hide other words" in text_of(result)
     assert (person.asked, app.writes) == ([], [])
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        f"TMDB {TMDB_ID}",
+        "Movie",
+        "request",
+        str(REQUEST_ID),
+        "status",
+        "pending",
+        "declined",
+        "2030",
+        "UTC",
+        "Asked",
+        "by",
+    ],
+)
+async def test_a_hidden_name_that_is_a_word_of_what_is_asked_is_not_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Hidden beside the name, the word would tell it: nobody is asked."""
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        result = await call(client)
+        dry = await call(client, dry_run=True)
+    for one in (result, dry):
+        assert one.is_error
+        assert_refused_for_its_words(one)
+    assert (person.asked, app.writes) == ([], [])
+
+
+def assert_refused_for_its_words(result: types.CallToolResult) -> None:
+    """The refusal is MCParr's own sentence, whole: a gap in it would tell the name."""
+    said = text_of(result)
+    assert (
+        "The masking settings hide the requester's name, and that would also hide other words "
+        "that say which request this is and what happens to it. MCParr does not decline it."
+    ) in said
+    assert "[REDACTED" not in said
+
+
+@pytest.mark.parametrize("name", ["say", "not", "does"])
+async def test_a_refusal_for_a_name_has_no_gap_that_tells_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A word of the details of a request whose time Seerr does not say."""
+    request = {**MOVIE, "createdAt": "soon", "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        result = await call(client)
+        dry = await call(client, dry_run=True)
+    for one in (result, dry):
+        assert_refused_for_its_words(one)
+    assert (person.asked, app.writes) == ([], [])
+
+
+@pytest.mark.parametrize("name", ["no", "undo it", "title", "a watchlist", "for"])
+async def test_a_hidden_name_hides_no_word_of_the_actions_own_sentences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": name}}
+    person = Person()
+    meaning = action.meaning(Plan(target=Target("made-up", "Made up"), changes=(), facts={}))
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        dry = await call(client, dry_run=True)
+        await call(client)
+    (question,) = person.asked
+    assert question.startswith("Decline the request for <<Movie, TMDB ")
+    assert meaning in question
+    assert meaning in text_of(dry)
+    assert "<<Asked by [REDACTED]>>" in question
+    assert app.writes == [POST]
+
+
+@pytest.mark.parametrize(
     ("name", "masking"),
-    [(str(TMDB_ID), None), ("pending", {"display_name": "mask"})],
+    [(str(TMDB_ID), None), ("no", {"display_name": "mask"})],
 )
 async def test_the_number_stays_where_the_name_cannot_hide_it(
     tmp_path: Path,
@@ -1144,3 +1226,48 @@ async def test_the_cap_on_items_does_not_count_the_lines_of_detail(
     assert "Refused by a limit" not in text_of(result), text_of(result)
     assert len(person.asked) == 1
     assert app.writes == []
+
+
+@pytest.mark.parametrize("display_name", ["show", "mask"])
+def test_a_text_for_the_assistant_shows_only_what_the_settings_show(display_name: str) -> None:
+    """A name in the form of an address, under ``email: show``: shown where its other kind is
+    shown too. A credential in the same form stays hidden, and MCParr's records hide both."""
+    name, key = "user@example.com", "other@example.com"
+    offered = {"seerr": frozenset({ValueKind.EMAIL, ValueKind.DISPLAY_NAME})}
+    kinds = {ValueKind.EMAIL} | ({ValueKind.DISPLAY_NAME} if display_name == "show" else set())
+    policy = MaskPolicy(shown={"seerr": frozenset(kinds)}, offered=offered)
+    literals = [
+        masker.Literal(name, masker.Category.DISPLAY_NAME),
+        masker.Literal(name, masker.Category.EMAIL),
+        masker.Literal(key, masker.Category.CREDENTIAL),
+    ]
+    with masker.declaring(), shown.calling(policy, "seerr"):
+        masker.declare_for_call(literals)
+        said = _for_assistant(f"Asked by {name} with {key}")
+        kept = _for_record(f"Asked by {name} with {key}")
+        # An address that is not the name, but holds it: shown as an address only where the
+        # name may be shown too.
+        masker.declare_for_call([masker.Literal("madeupname", masker.Category.DISPLAY_NAME)])
+        beside = _for_assistant("Write to madeupname@example.org")
+        # A sentence of MCParr's own is not searched for what an app gave.
+        own = _masked("Write to madeupname@example.org", lines=False, assistant=True, own=True)
+    assert (name in said) is (display_name == "show")
+    assert key not in said
+    assert name not in kept
+    assert key not in kept
+    assert ("madeupname" in beside) is (display_name == "show")
+    assert own == "Write to madeupname@example.org"
+
+
+async def test_a_hidden_name_that_is_too_long_to_show_is_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is not in the line, so there is nothing to hide there and nothing to tell it by."""
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": "n" * 201}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        await call(client)
+    assert "whose name is too long to show" in person.asked[0]
+    assert app.writes == [POST]

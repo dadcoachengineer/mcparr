@@ -281,25 +281,68 @@ async def test_a_lookups_note_gives_no_advice_to_ask_for_less(
     assert within.note is not None
     assert "may avoid" not in within.note
     assert one.note.startswith(within.note)
+    # Transmission and Deluge read every torrent whatever they are asked, so where the list holds
+    # too many tracker values nothing they could be asked for helps.
     rows = labeled("tracker", "movies")
     with download_code.deriving(TEST_SECRET):
         wanted = download_code.code(rows[0]["hashString"])
     assert wanted is not None
-    for arguments, advised in (({}, True), ({"download": wanted}, False)):
+    for arguments in ({}, {"limit": 1}, {"category": "movies"}, {"download": wanted}):
         output, _ = await call(
             TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)}, arguments
         )
         assert isinstance(output, tr.Torrents)
-        assert output.total == (2 if advised else 1)
         assert output.note is not None
-        assert ("may avoid" in output.note) is advised
-    for arguments, advised in (({}, True), ({"download": "dl-" + "a" * 9}, False)):
+        assert "may avoid" not in output.note
+    for arguments in ({}, {"limit": 1}, {"download": "dl-" + "a" * 9}):
         url = f"udp://{SECRETS['user']}@tracker.example.org:6969/announce"
         server = Deluge({WANTED: deluge_torrent("A", trackers=[{"url": url}])})
         output, _ = await call(DELUGE, "deluge_torrents", {"/json": server}, arguments)
         assert isinstance(output, deluge.Torrents)
         assert output.note is not None
-        assert ("may avoid" in output.note) is advised
+        assert "may avoid" not in output.note
+
+
+async def test_a_name_too_long_on_the_page_is_advised_a_smaller_limit_alone() -> None:
+    """There a smaller page can leave the name out, whatever the client reads."""
+    long = "n" * (tq.MAX_NAME + 1)
+    output, _ = await call(
+        TRANSMISSION,
+        "transmission_torrents",
+        {RPC: FakeTransmission([transmission_torrent(1, name=long)])},
+    )
+    assert isinstance(output, tr.Torrents)
+    assert output.note is not None
+    assert output.note.endswith(
+        " reaches sooner), and a name masked with only some of them "
+        "could show the rest. A smaller limit may avoid this."
+    )
+    server = Deluge({WANTED: deluge_torrent(long)})
+    output, _ = await call(DELUGE, "deluge_torrents", {"/json": server})
+    assert isinstance(output, deluge.Torrents)
+    assert output.note is not None
+    assert output.note.startswith("Every torrent name")
+    assert output.note.endswith(" A smaller limit may avoid this.")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "advice"),
+    [
+        ({}, " A smaller limit or a category may avoid this."),
+        ({"category": "tv"}, " A smaller limit may avoid this."),
+        # Past the first page every torrent is read, so a smaller limit reads no fewer.
+        ({"offset": 1}, " A category may avoid this."),
+        ({"past_goal": True}, " A category may avoid this."),
+        ({"offset": 1, "category": "tv"}, ""),
+    ],
+)
+async def test_qbittorrent_advises_what_would_make_its_answer_smaller(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], advice: str
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    listed, _ = await torrents(library("tracker"), **arguments)
+    assert listed.note is not None
+    assert listed.note.endswith("could show the rest." + advice)
 
 
 # --- Transmission ---------------------------------------------------------------------------------
@@ -357,3 +400,35 @@ async def test_labels_too_large_to_read_say_why_and_what_still_works() -> None:
     answers = {RPC: FakeTransmission(labeled("tracker", "movies"))}
     with pytest.raises(ToolError, match=r"labels and trackers.*transmission_transfer still works"):
         await call(small, "transmission_categories", answers)
+
+
+async def test_a_name_as_long_as_may_be_masked_is_not_why_every_name_is_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    rows = labeled("tracker", "movies")
+    rows[0]["name"] = "n" * tq.MAX_NAME
+    output, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)})
+    assert isinstance(output, tr.Torrents)
+    assert output.note is not None
+    assert "may avoid" not in output.note
+
+
+async def test_a_time_that_runs_out_while_the_page_is_masked_is_advised_a_smaller_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    late = [False]
+    real = tq.field
+
+    def field(kind: str, name: str, value: object, declared: Any) -> str | None:
+        late[0] = True
+        return real(kind, name, value, declared)
+
+    now = tq._now
+    monkeypatch.setattr(tq, "field", field)
+    monkeypatch.setattr(tq, "_now", lambda: now() + (tq.DEADLINE + 1 if late[0] else 0))
+    rows = [transmission_torrent(1), transmission_torrent(2, hashString=OTHER)]
+    output, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)})
+    assert isinstance(output, tr.Torrents)
+    assert output.note is not None
+    assert output.note.endswith(" A smaller limit may avoid this.")

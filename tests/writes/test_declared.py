@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -16,7 +17,7 @@ from mcparr.cli import tool_names
 from mcparr.kinds import KINDS
 from mcparr.masking_policy import MaskPolicy, ValueKind, capabilities
 from mcparr.runtime import Runtime, load_runtime
-from mcparr.safety import shown
+from mcparr.safety import masker, shown
 from mcparr.safety.masker import (
     Category,
     Literal,
@@ -102,6 +103,8 @@ def declaring_action(
         expected=expected,
         apply=apply if result is not None else SET_MONITORED.apply,
         meaning=(lambda found: meaning) if meaning is not None else SET_MONITORED.meaning,
+        # A meaning given here holds a value of the app, which no action says of its own.
+        own_words=meaning is None,
         phrase=lambda found: "Change",
     )
 
@@ -892,3 +895,76 @@ async def test_a_value_declared_by_a_refusal_after_the_send_is_in_no_answer(
         assert "T [REDACTED]" in said(one)
         assert "T [REDACTED]" in one["structuredContent"]["target"]["title"]
         assert PASSKEY not in json.dumps(one)
+
+
+@pytest.mark.parametrize("word", ["stays", "other", "tag"])
+async def test_what_holds_before_a_send_is_whole_where_the_words_are_the_actions_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str
+) -> None:
+    """A value the app gave is not searched for in MCParr's sentence: the gap would tell it."""
+    sentence = "1 other tag stays as it is."
+    value = Literal(word, Category.CREDENTIAL)
+
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(plan, before_send=(sentence,), declared=(value,))
+
+    previewed = rig_of(tmp_path / "model", monkeypatch, declaring_action(edit))
+    async with previewed.running() as client:
+        preview = await client.call(dict(ARGUMENTS))
+    assert preview["structuredContent"]["before_send"] == [sentence], preview
+    assert sentence in said(preview)
+
+    rig = rig_of(tmp_path / "person", monkeypatch, declaring_action(edit), writes=ASKS)
+    async with rig.running() as client:
+        asked = await client.modern(dict(ARGUMENTS), capabilities=ELICITS)
+    assert asked["resultType"] == "input_required", asked
+    assert sentence in json.dumps(asked["inputRequests"])
+
+
+async def test_a_refused_plans_values_are_not_built_into_a_masker_on_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal is masked with what it declares, which may be a whole list's values."""
+    many = 600
+    loop = threading.get_ident()
+    built: list[tuple[bool, int]] = []
+    real = masker.Masker.__init__
+
+    def noted(self: masker.Masker, declared: masker.Declared, **kwargs: Any) -> None:
+        built.append((threading.get_ident() == loop, len(declared.literals)))
+        real(self, declared, **kwargs)
+
+    def edit(plan: Plan, _: int) -> Plan:
+        values = tuple(Literal(f"fakevalue{i:05d}xyz", Category.CREDENTIAL) for i in range(many))
+        raise PlanRefused("made_up", "Refused.", declared=values)
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit))
+    monkeypatch.setattr(masker.Masker, "__init__", noted)
+    async with rig.running() as client:
+        answer = await client.call(dict(ARGUMENTS))
+    assert "Refused." in said(answer), answer
+    large = [on_loop for on_loop, size in built if size >= many]
+    assert large
+    assert not any(large)
+
+
+async def test_the_questions_of_equal_values_hold_one_tuple_of_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A question and its plan are kept as long as the preview is: an app's list may declare
+    thousands of values, anew for every plan."""
+
+    def edit(plan: Plan, _: int) -> Plan:
+        return replace(plan, declared=tuple([SECRET]))
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(edit), writes=ASKS)
+    async with rig.running() as client:
+        for who in ("local", "second"):
+            asked = await client.modern(dict(ARGUMENTS), who=who, capabilities=ELICITS)
+            assert asked["resultType"] == "input_required", asked
+        assert rig.service.harness is not None
+        questions = list(rig.service.harness.person._legs.values())
+    assert len(questions) == 2
+    held = [one.declared for one in questions] + [one.ask.plan.declared for one in questions]
+    assert all(one is held[0] for one in held), [id(one) for one in held]
+    assert held[0] == (SECRET,)

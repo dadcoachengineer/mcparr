@@ -402,6 +402,7 @@ class Confirms:
         try:
             async with self._store.confirming(token, binding) as found:
                 if isinstance(found, Replay):
+                    await self._previews.build_replay(call, found)
                     return self.replay(found)
                 call.in_turn = True
                 return await self._turn(call, arguments, binding, found, patience)
@@ -431,6 +432,7 @@ class Confirms:
             token = arguments.model_dump()["confirm_token"]
             async with self._store.confirming(token, binding) as found:
                 if isinstance(found, Replay):
+                    await self._previews.build_replay(call, found)
                     return self.replay(found)
                 # Left as it was: the code is not used by asking.
                 found.give_back()

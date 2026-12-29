@@ -335,7 +335,12 @@ def _check_apart(values: Collection[_Shown]) -> None:
 
 
 def build_prompt(
-    *, instance: str | None, action: ActionSpec, plan: Plan, mask: Callable[[str], str]
+    *,
+    instance: str | None,
+    action: ActionSpec,
+    plan: Plan,
+    mask: Callable[[str], str],
+    own: Callable[[str], str] | None = None,
 ) -> str:
     """The question, one paragraph, in the order a person reads it: what a yes does and to
     what, from what to what, what follows from it, which item it is in the app, and what happens
@@ -344,6 +349,8 @@ def build_prompt(
     brackets. A name that says which item it is may be cut; the old and new values of a change
     and the titles of the items it takes never are. It takes no argument of the call, so no word
     of the model is in it but what the plan's changes hold, and that is bracketed as well.
+    ``own`` masks the words of an action that says its phrase, meaning and ``before_send`` are
+    MCParr's own (:attr:`ActionSpec.own_words`); ``mask`` does for every other.
 
     Raises :class:`PromptTooLong` rather than leave anything of a change out, or show two
     different values so that they read alike."""
@@ -352,6 +359,11 @@ def build_prompt(
     def plain(value: str) -> str:
         """Masked whole, before any cap, so a cut cannot leave half of a hidden value readable."""
         return _unbracketed(mask(clean_text(value)))
+
+    def said(value: str) -> str:
+        """A sentence of MCParr's own."""
+        by = own if own is not None and action.own_words else mask
+        return _unbracketed(by(clean_text(value)))
 
     def shown(part: str, value: object, *, cap: int = MAX_PROMPT_CHARS) -> str:
         if isinstance(value, tuple):
@@ -392,7 +404,7 @@ def build_prompt(
     identity = shown("id", target.identity, cap=most)
     parts = [
         _ASKS.format(
-            phrase=action.title + ":" if action.phrase is None else plain(action.phrase(plan)),
+            phrase=action.title + ":" if action.phrase is None else said(action.phrase(plan)),
             title=title,
             app=app,
             instance="" if instance is None else f" ({_unbracketed(clean_text(instance))[:most]})",
@@ -409,14 +421,14 @@ def build_prompt(
             raise PromptTooLong
         words = _IS if stated(change.old, change.new) else _GOES
         parts.append(words.format(field=named(change.field), old=old, new=new))
-    parts += [plain(one) for one in plan.before_send]
+    parts += [said(one) for one in plan.before_send]
     parts += reason_sentences(person_reasons(action, plan))
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:
         parts.append(_LASTING)
     if action.meaning is None:
         parts.append(_UNSAID.format(app=app))
     else:
-        parts.append(plain(action.meaning(plan)))
+        parts.append(said(action.meaning(plan)))
     # Who is told is said once: not again where the meaning has said it.
     effects = [
         words

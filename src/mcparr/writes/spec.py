@@ -125,10 +125,37 @@ def stated(old: object, new: object) -> bool:
     return old is None and isinstance(new, list | tuple)
 
 
+class _ReadOnly(dict[object, object]):
+    """A dict that refuses every change. Still a dict, so that it is written, copied and compared
+    as one."""
+
+    def _refuse(self, *args: object, **kwargs: object) -> NoReturn:
+        raise TypeError("a plan's facts are read-only")
+
+    __setitem__ = __delitem__ = __ior__ = _refuse
+    clear = pop = popitem = setdefault = update = _refuse
+
+    def __reduce__(self) -> tuple[type[_ReadOnly], tuple[dict[object, object]]]:
+        return _ReadOnly, (dict(self),)
+
+
+def _read_only(value: object, depth: int = 0) -> object:
+    """``value`` with each mapping in it as a read-only copy and each list as a tuple.
+    Past the depth that a fingerprint takes, as it is: such a plan is refused where it is written.
+    """
+    if depth > 16:
+        return value
+    if isinstance(value, Mapping):
+        return _ReadOnly({key: _read_only(one, depth + 1) for key, one in value.items()})
+    if type(value) is list or type(value) is tuple:
+        return tuple(_read_only(one, depth + 1) for one in value)
+    return value
+
+
 @dataclass(frozen=True)
 class Plan:
     """What an action would do, read from the app. ``facts`` is what a later plan must find
-    unchanged.
+    unchanged. It is read-only all the way down: a copy is kept, with each list as a tuple.
 
     ``person_reasons`` says why a person has to confirm this change. ``privacy`` is for an action
     on a torrent alone, and anything but ``PUBLIC``, None included, needs a person. ``items`` are
@@ -158,6 +185,7 @@ class Plan:
 
     def __post_init__(self) -> None:
         _literals(self.declared)
+        object.__setattr__(self, "facts", _read_only(self.facts))
         if type(self.before_send) is not tuple or not all(
             type(one) is str for one in self.before_send
         ):
@@ -326,6 +354,10 @@ class ActionSpec:
     another one still needs a person. An action on a torrent need not name the tracker's two:
     see :attr:`may_ask`.
 
+    ``own_words`` says that the action's ``phrase``, ``meaning`` and its plans' ``before_send``
+    hold no text from an app, also none that a plan read: a value the call declared is then not
+    looked for in them, where hiding it would hide MCParr's words and so tell the value.
+
     ``phrase`` begins the question to a person with what a yes does, as "Stop monitoring", for
     the plan's direction: a fixed phrase of MCParr's, never a value from the plan. Without one the
     question begins with ``title``.
@@ -357,6 +389,7 @@ class ActionSpec:
     expected: ExpectedFn | None = None
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
+    own_words: bool = False
     plan_reasons: frozenset[PersonReason] = frozenset()
     items_word: str = "items"
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
@@ -412,6 +445,8 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        if type(self.own_words) is not bool:
+            self._refuse("own_words is true or false")
         if type(self.items_capped) is not bool:
             self._refuse("items_capped is true or false")
         if type(self.items_word) is not str or not re.fullmatch(r"[a-z]{1,20}", self.items_word):

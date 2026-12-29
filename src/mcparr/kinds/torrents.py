@@ -258,13 +258,21 @@ _NOT_CHEAP: Final = re.compile(r"[^A-Za-z0-9._-]")
 _DEAR: Final = re.compile(r"[^\x20-\x7e]|[\"'<>&]")
 
 _HINT: Final = " A smaller limit or a category may avoid this."
+_LIMIT_HINT: Final = " A smaller limit may avoid this."
 _CATEGORY_HINT: Final = " A category may avoid this."
 _OVER: Final = (
     "Every torrent name, category and tracker host is hidden: the answer holds more than MCParr "
     "can mask in one call (over {cap} tracker values, or values, names or URLs too long or too "
     "costly to read, or more than {seconds} seconds of work, which a busy machine reaches "
     "sooner), and a name masked with only some of them could show the rest."
-) + _HINT
+)
+
+
+def _advice(limit_helps: bool, category_helps: bool) -> str:
+    """What a list that hides every name advises: only what can help."""
+    if limit_helps and category_helps:
+        return _HINT
+    return _LIMIT_HINT if limit_helps else _CATEGORY_HINT if category_helps else ""
 
 
 NAMES_HIDDEN: Final = (
@@ -372,10 +380,12 @@ def lookup_note(note: str | None, *, category_helps: bool = False) -> str | None
     """A list's note as the lookup of one download gives it, without the advice to ask for a
     smaller limit, since such a lookup does not read by the limit. ``category_helps`` says that a
     category would make it read fewer torrents (qBittorrent, where none was given): that advice
-    stays."""
+    is given."""
     if note is None:
         return None
-    return note.replace(_HINT, _CATEGORY_HINT if category_helps else "")
+    for hint in (_HINT, _LIMIT_HINT, _CATEGORY_HINT):
+        note = note.removesuffix(hint)
+    return note + _advice(False, category_helps)
 
 
 def mask_categories(
@@ -415,6 +425,8 @@ def project[T: Torrent](
     texts: TextsOf,
     keep: Callable[[Mapping[str, Any]], bool] | None = None,
     start: int = 0,
+    limit_reads_less: bool = True,
+    category_reads_less: bool = True,
 ) -> tuple[list[T], str | None]:
     """The torrents shown, and the note if they are hidden. ``urls`` gives a torrent's tracker
     URLs, ``build`` makes a :class:`Torrent` of a client's torrent and what was declared (None:
@@ -423,12 +435,20 @@ def project[T: Torrent](
     only the torrents it accepts are shown; ``limit`` of them are shown from the ``start``-th (of
     those it accepts, or of ``listed`` without it); every torrent's URLs are still declared. Runs
     in a worker thread: the declaring and the masking are CPU work that no other request waits for
-    (#352)."""
+    (#352).
+
+    ``limit_reads_less`` and ``category_reads_less`` say whether the client is asked for fewer
+    torrents with a smaller limit or with a category, for the note's advice: where every torrent
+    is read all the same, a smaller limit helps only where a name on the page was too long, or the
+    time ran out while the page was masked."""
     deadline = _now() + DEADLINE
     shown_items = [i for i in listed[start : start + limit] if isinstance(i, dict)]
     if keep is not None:
         shown_items = [i for i in listed if isinstance(i, dict) and keep(i)][start : start + limit]
-    declared = list_values(listed, urls, (v for i in shown_items for v in texts(i)), deadline)
+    page_texts = [v for i in shown_items for v in texts(i)]
+    declared = list_values(listed, urls, page_texts, deadline)
+    # Whether what failed is in the page, which a smaller one would hold less of.
+    on_page = any(isinstance(v, str) and len(v) > MAX_NAME for v in page_texts)
     shown: list[T] = []
     if declared is not None:
         try:
@@ -437,10 +457,11 @@ def project[T: Torrent](
                 shown.append(build(i, declared))
             _check(deadline)
         except _Late:
-            declared = None
+            declared, on_page = None, True
     if declared is None:
         shown = [build(i, None) for i in shown_items]
     note = _OVER.format(cap=f"{MAX_DECLARED:,}", seconds=f"{DEADLINE:g}")
+    note += _advice(limit_reads_less or on_page, category_reads_less)
     return shown, note if declared is None else None
 
 
