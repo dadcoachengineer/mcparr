@@ -426,8 +426,11 @@ class _Reader:
             return Tags(protected=None)
         allowed: frozenset[str] = frozenset()
         protected: frozenset[str] | None = None
-        with contextlib.suppress(ValueError):
+        try:
             allowed = self.names(entry.get("allowed"), "writes.tags.allowed", None)
+        except ValueError:
+            # Which tags are allowed cannot be told: an empty list would allow every one.
+            return Tags(protected=None)
         with contextlib.suppress(ValueError):
             protected = self.names(entry.get("protected"), "writes.tags.protected", None)
         return Tags(allowed, protected)

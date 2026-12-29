@@ -86,7 +86,7 @@ from mcparr.writes.token import (
     canonical,
     fingerprint,
 )
-from mcparr.writes.wclient import SendState, WriteClient
+from mcparr.writes.wclient import SendState, WriteClient, WriteUnknown
 from mcparr.writes.where import where
 from mcparr.writes.wrules import WriteList
 
@@ -198,6 +198,10 @@ class _Sender:
             response = await self._client.send(rule_name, path=path, query=query, body=body)
         except ServiceError as error:
             self.status, self.why, self.code = error.status, error.reason, error.code
+            if isinstance(error, WriteUnknown):
+                # The app may have made the change, so an apply may read back: a stop ends that
+                # read as it ends one after an answer.
+                self._answered()
             raise
         except RequestNotAllowed:
             self.why, self.code = "the request was not the previewed one", reasons.REFUSED
@@ -993,11 +997,24 @@ class Confirms:
         outcome = "error"
         reason: str | None = reasons.APP_ERROR
         extra: list[str] = []
+        observed = result.observed if result is not None else ()
+        # What the read back found, described as a plan's changes are: masked and fenced.
+        found = self._previews.describe(
+            change.call,
+            change.gate.instance,
+            Plan(target=change.plan.target, changes=observed, facts={}),
+            meaning=False,
+        ).changes
+        also: list[dict[str, Any]] = []
         if ended.outcome == "applied":
             first, outcome, reason = "The change was made.", "ok", None
             extra = [
                 f"Read back from {app} after the change: {one['field']} is {_shown(one['new'])}."
                 for one in said.changes
+            ]
+            also = found
+            extra += [
+                f"{app} also changed: {one['field']} is {_shown(one['new'])}." for one in also
             ]
         elif ended.outcome == "applied_unverified":
             first = (
@@ -1010,17 +1027,10 @@ class Confirms:
                 f"The change was sent and {app} accepted it, but reading it back shows something "
                 f"else. {look}"
             )
-            observed = result.observed if result is not None else ()
-            shown = self._previews.describe(
-                change.call,
-                change.gate.instance,
-                Plan(target=change.plan.target, changes=observed, facts={}),
-                meaning=False,
-            )
             extra = [
                 f"Read back from {app}: {one['field']} is {_shown(one['new'])}, not "
                 f"{_shown(one['old'])}."
-                for one in shown.changes
+                for one in found
             ]
         elif ended.outcome == "unknown":
             first = (
@@ -1028,6 +1038,9 @@ class Confirms:
                 f"it{status}. {look}"
             )
             reason = sender.code
+            extra = [
+                f"Read back from {app}: {one['field']} is {_shown(one['new'])}." for one in found
+            ]
         elif ended.detail == "the app refused the change":
             first = f"{app} refused the change{status}. It was sent once and will not be again."
             reason = sender.code
@@ -1059,6 +1072,8 @@ class Confirms:
                 "changes": said.changes,
                 **said.more(),
             }
+            if also:
+                structured["also_changed"] = also
         return Reply(outcome, reason, "\n".join(lines), structured)
 
     # --- a repeat --------------------------------------------------------------------------------
@@ -1288,7 +1303,7 @@ def _shown(value: object) -> str:
 
 
 # What of a success's structured answer a repeat gets again.
-_KEPT: Final = ("target", "changes", "items", "person_needed")
+_KEPT: Final = ("target", "changes", "items", "person_needed", "also_changed")
 
 
 def _encoded(reply: Reply, word: str) -> str:

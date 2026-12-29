@@ -863,7 +863,13 @@ class Previews:
                 plan = await action.plan(context, arguments)
             if plan is None:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
-            return self._held_to_rules(action, plan)
+            plan = self._held_to_rules(action, plan)
+            if plan.items:
+                # The owner's cap on the items of one change.
+                too_many = await self._thread(self._limits.bulk, len(plan.items))
+                if too_many is not None:
+                    raise refused(too_many.message)
+            return plan
         except PlanRefused as found:
             raise refused(f"{found.message} {NOTHING}") from None
         except (ToolError, ServiceError) as error:
@@ -1131,6 +1137,8 @@ def plan_words(plan: Plan) -> str:
 def _plain(value: object) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
+    if isinstance(value, tuple):
+        return ", ".join(map(_plain, value)) or "none"
     return str(value)
 
 
