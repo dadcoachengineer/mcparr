@@ -178,6 +178,11 @@ Each must be proven by a test.
   own login if that one ends with a ban, an error or no answer, which store nothing newer
   (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
+
+  Exceptions, made on purpose, for changes the owner switches on (R2):
+
+  - Declining a request: Seerr asks TMDB for the title, to write its message.
+
 - R2. **No changes unless you allow them.** MCParr can make only the changes named here:
   - Sonarr: turn monitoring of a series on or off.
   - qBittorrent: set the category or the tags of one torrent.
