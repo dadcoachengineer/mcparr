@@ -86,6 +86,10 @@ source (GPL: read for facts only) was read at the tags `release-4.6.7`, `release
 - **The reads around them:** `app/version`, `torrents/info` (all torrents, to find the one with
   the download code), and `torrents/categories` or `torrents/tags`, for the preview and again
   before the send; `torrents/info` once more afterwards. `app/preferences` is never read.
+- **Masking:** a preview and the read back declare the tracker values of every torrent in the
+  list, by the code that `qbittorrent_torrents` uses, before anything is shown or written down.
+  Where they are over that tool's limits, or a name or category of the torrent is, no name is
+  shown and nothing is sent; at the read back the change is then reported as not verified.
 - **No file moves:** a category is set only where `auto_tmm` is `false`
   ([`torrentimpl.cpp`](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.2/src/base/bittorrent/torrentimpl.cpp),
   `setCategory`).

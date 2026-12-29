@@ -332,6 +332,34 @@ def declare(
     return masker.Declared(tuple(sorted(found, key=lambda lit: (lit.value, lit.category))))
 
 
+def list_values(
+    listed: Iterable[Any],
+    urls: UrlsOf,
+    texts: Iterable[object],
+    deadline: float | None = None,
+) -> masker.Declared | None:
+    """The values of a torrent list, for every text of an answer or a change made from it: what
+    ``urls`` gives of every torrent of ``listed`` (:func:`declare`), ready to mask. None where one
+    of ``texts``, the names and categories that are shown, is over :data:`MAX_NAME`, where the
+    values are over a limit, or where the time (``deadline``, :data:`DEADLINE` from now when none
+    is given) is up: then no name, category or tracker host of this list may be shown. Runs in a
+    worker thread."""
+    deadline = _now() + DEADLINE if deadline is None else deadline
+    if any(isinstance(v, str) and len(v) > MAX_NAME for v in texts):
+        return None
+    declared = declare(listed, MAX_DECLARED, urls, deadline=deadline)
+    if declared is None:
+        return None
+    try:
+        # The masker is one step, and the first of the texts would make it: it is made and timed
+        # here.
+        declared.masker(frozenset(), current_held())
+        _check(deadline)
+    except _Late:
+        return None
+    return declared
+
+
 def project[T: Torrent](
     kind: str,
     listed: list[Any],
@@ -355,15 +383,10 @@ def project[T: Torrent](
     shown_items = [i for i in listed[start : start + limit] if isinstance(i, dict)]
     if keep is not None:
         shown_items = [i for i in listed if isinstance(i, dict) and keep(i)][start : start + limit]
-    declared: masker.Declared | None = None
-    if not any(isinstance(v, str) and len(v) > MAX_NAME for i in shown_items for v in texts(i)):
-        declared = declare(listed, MAX_DECLARED, urls, deadline=deadline)
+    declared = list_values(listed, urls, (v for i in shown_items for v in texts(i)), deadline)
     shown: list[T] = []
     if declared is not None:
         try:
-            # The build is one step, and the first of the texts would make it: it is made and
-            # timed here.
-            declared.masker(frozenset(), current_held())
             for i in shown_items:
                 _check(deadline)
                 shown.append(build(i, declared))

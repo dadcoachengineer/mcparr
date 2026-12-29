@@ -572,6 +572,11 @@ _KEEP: Final = frozenset(
 )
 
 
+def is_torrent(item: object) -> bool:
+    """Whether an entry of the torrent list is read as a torrent: its values are declared."""
+    return isinstance(item, dict) and ("hash" in item or "name" in item)
+
+
 async def _read_all(
     client: ServiceClient, query: Mapping[str, str | int] | None
 ) -> tuple[list[dict[str, Any]], int, httpx.Headers]:
@@ -583,7 +588,7 @@ async def _read_all(
 
     def take(item: Any) -> None:
         nonlocal odd
-        if isinstance(item, dict) and ("hash" in item or "name" in item):
+        if is_torrent(item):
             kept.append({k: v for k, v in item.items() if k in _KEEP})
         else:
             odd += 1

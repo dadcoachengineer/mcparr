@@ -1041,7 +1041,6 @@ class Confirms:
         """The answer of the call that sent, or did not."""
         action = change.call.action
         app = action.app
-        app = action.app
         if result is not None and result.declared:
             # ``said`` was made before the read back told what else is sensitive.
             said = self._previews.describe(

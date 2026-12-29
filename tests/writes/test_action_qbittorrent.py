@@ -7,6 +7,7 @@ is built in the shapes of 4.6.7, 5.0, 5.1, 5.2 and 5.3, and it keeps every reque
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 from collections.abc import Awaitable, Callable, Iterator
@@ -29,7 +30,8 @@ from mcparr.kinds.common import text
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.login import LoginGate
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
-from mcparr.safety.masker import declare_for_call, declaring
+from mcparr.safety import masker
+from mcparr.safety.masker import call_declared, declare_for_call, declaring
 from mcparr.safety.unfence import unfence_name
 from mcparr.service import McpService, build_action_registry
 from mcparr.token_watch import TokenWatch
@@ -74,6 +76,7 @@ LOGIN = ("POST", "/qbt/api/v2/auth/login")
 VERSION = ("GET", "/qbt/api/v2/app/version")
 INFO = ("GET", "/qbt/api/v2/torrents/info")
 CATEGORIES = ("GET", "/qbt/api/v2/torrents/categories")
+COUNT = ("GET", "/qbt/api/v2/torrents/count")
 TAGS = ("GET", "/qbt/api/v2/torrents/tags")
 SET = ("POST", "/qbt/api/v2/torrents/setCategory")
 ADD = ("POST", "/qbt/api/v2/torrents/addTags")
@@ -214,6 +217,8 @@ class FakeQbit:
             return httpx.Response(200, content=self.version.encode())
         if call == INFO:
             return httpx.Response(200, content=json.dumps(self.torrents).encode())
+        if call == COUNT:  # the torrent list's own, never an action's
+            return httpx.Response(200, content=str(len(self.torrents)).encode())
         if call == CATEGORIES:
             return httpx.Response(200, content=json.dumps(self.categories).encode())
         if call == TAGS:
@@ -317,9 +322,21 @@ class Context:
         return self.sender
 
 
+@contextlib.contextmanager
+def in_a_call() -> Iterator[None]:
+    """A call, as the harness makes one, for what a plan declares: the test's own where it made
+    one."""
+    if masker._CALL_VALUES.get() is None:
+        with declaring():
+            yield
+    else:
+        yield
+
+
 async def plan_category(app: FakeQbit, to: str = "movies", **more: Any) -> Plan:
     arguments = SetCategoryInput(**{"download": code(), "category": to, **more})
-    with download_code.deriving(SECRET):
+    # A call, as the harness makes one: the plan declares what it read for it.
+    with download_code.deriving(SECRET), in_a_call():
         return await action.plan_category(Context(app, SET_CATEGORY), arguments)
 
 
@@ -333,13 +350,13 @@ async def plan_tags(
 ) -> Plan:
     values = {"download": code(), "change": change, "tags": tags, **more}
     context = Context(app, CHANGE_TAGS, tags=settings)
-    with download_code.deriving(SECRET):
+    with download_code.deriving(SECRET), in_a_call():
         return await action.plan_tags(context, ChangeTagsInput(**values))
 
 
 async def apply(app: FakeQbit, plan: Plan) -> Any:
     spec = SET_CATEGORY if plan.changes[0].field == "category" else CHANGE_TAGS
-    with download_code.deriving(SECRET):
+    with download_code.deriving(SECRET), in_a_call():
         return await spec.apply(Context(app, spec, plan), plan)
 
 
@@ -852,7 +869,12 @@ async def test_text_is_not_shown_where_the_tracker_values_cannot_be_declared(
 ) -> None:
     monkeypatch.setattr(tq, "MAX_DECLARED", 0)
     app = FakeQbit(tracker=PRIVATE_URL)
-    assert await refusal(plan_category(app), app) == "tracker_value"
+    # As the torrent list, which then hides every name: no name, no list of names, no change.
+    for planning in (plan_category(app), plan_category(app, "nothing"), plan_tags(app, ["keep"])):
+        with pytest.raises(PlanRefused) as caught:
+            await planning
+        assert (caught.value.code, caught.value.names) == ("too_much", ())
+    assert app.writes == []
 
 
 async def test_a_protected_tag_in_another_case_of_the_allowed_one() -> None:
@@ -903,14 +925,19 @@ def buried(length: int) -> str:
 
 @pytest.mark.parametrize("length", LONG)
 async def test_a_passkey_far_into_a_long_value(length: int) -> None:
+    long = len(buried(length)) > tq.MAX_NAME
     app = FakeQbit(tracker=PRIVATE_URL, name=buried(length))
-    plan = await plan_category(app)
-    assert PASSKEY not in plan.target.title
+    if long:
+        assert await refusal(plan_category(app), app) == "too_much"
+    else:
+        assert PASSKEY not in (await plan_category(app)).target.title
     app = FakeQbit(tracker=PRIVATE_URL, tags=buried(length))
-    assert await refusal(plan_tags(app, ["reviewed"]), app) == "tracker_value"
+    found = "tag_too_long" if long else "tracker_value"
+    assert await refusal(plan_tags(app, ["reviewed"]), app) == found
     app = FakeQbit(tracker=PRIVATE_URL, category=buried(length))
     app.categories[buried(length)] = category(app.version, buried(length))
-    assert await refusal(plan_category(app), app) == "tracker_value"
+    found = "too_much" if long else "tracker_value"
+    assert await refusal(plan_category(app), app) == found
 
 
 async def test_a_long_name_that_holds_nothing_is_shown() -> None:
@@ -949,20 +976,37 @@ async def test_a_long_value_with_a_passkey_reaches_nothing(
     kept = [said_result(result), rig.recorded(), caplog.text, *person.asked]
     for found in kept:
         assert PASSKEY not in found
-    # A long name is hidden and the change made; a tag or category is refused, with no question.
-    if where == "name":
+    # A name with the passkey is hidden and the change made. One too long to mask, as a long
+    # category, refuses the list, and a tag is refused by itself: with no question.
+    long = len(value) > tq.MAX_NAME
+    if where == "name" and not long:
         assert rig.rows()
         assert person.asked
         assert app.writes == [SET]
     else:
-        assert "tracker address" in said_result(result)
+        said = "tracker address" if not long else "too long"
+        assert said in said_result(result)
         assert app.writes == []
         assert person.asked == []
 
 
-async def test_a_name_too_long_to_judge_is_hidden() -> None:
-    plan = await plan_category(FakeQbit(name="x " * 600))
-    assert plan.target.title == action._HIDDEN_NAME
+async def test_a_name_too_long_to_mask_changes_nothing() -> None:
+    app = FakeQbit(name="x " * 600)
+    assert await refusal(plan_category(app), app) == "too_much"
+
+
+async def test_a_long_tag_says_that_it_is_too_long() -> None:
+    app = FakeQbit(tags="x " * 600)
+    with pytest.raises(PlanRefused, match="too long for MCParr") as caught:
+        await plan_tags(app, ["reviewed"])
+    assert caught.value.code == "tag_too_long"
+
+
+@pytest.mark.parametrize("name", ["renamefiles", "MissingMoviesSearch", "All"])
+async def test_a_category_that_no_rule_sends_is_refused_before_a_preview(name: str) -> None:
+    app = FakeQbit()
+    app.categories[name] = category(app.version, name)
+    assert await refusal(plan_category(app, name), app) == "category_name"
 
 
 async def test_adding_a_tag_that_holds_a_passkey_is_refused() -> None:
@@ -1609,16 +1653,33 @@ REFUSALS: dict[str, tuple[dict[str, Any], str, str]] = {
 }
 
 
-@pytest.mark.parametrize("refused", REFUSALS)
+@pytest.mark.parametrize("refused", [*REFUSALS, "not_found"])
 async def test_a_refusal_declares_the_torrents_tracker_values(refused: str) -> None:
-    changed, what, wanted = REFUSALS[refused]
+    changed, what, wanted = REFUSALS.get(refused, ({}, "category", "movies"))
     app = FakeQbit(tracker=PRIVATE_URL, **changed)
     app.categories["new*"] = category(app.version, "new*")
-    planning = plan_tags(app, [wanted]) if what == "tags" else plan_category(app, wanted)
-    with pytest.raises(PlanRefused) as caught:
-        await planning
-    assert caught.value.code == refused
-    assert PASSKEY in [one.value for one in caught.value.declared]
+    download = code("9" * 40 if refused == "not_found" else HASH)
+    with declaring():
+        planning = (
+            plan_tags(app, [wanted], download=download)
+            if what == "tags"
+            else plan_category(app, wanted, download=download)
+        )
+        with pytest.raises(PlanRefused) as caught:
+            await planning
+        assert caught.value.code == refused
+        declared = call_declared()
+        assert declared is not None
+        assert PASSKEY in [one.value for one in declared.literals]
+
+
+async def test_a_later_read_that_fails_keeps_what_the_list_declared() -> None:
+    app = FakeQbit(tracker=PRIVATE_URL)
+    app.faults[(*CATEGORIES, 1)] = answer(500, b"")
+    with declaring():
+        with pytest.raises(ServiceError):
+            await plan_category(app)
+        assert call_declared() is not None
 
 
 @pytest.mark.parametrize("tags", [False, True])
@@ -1737,3 +1798,193 @@ async def test_a_question_that_ends_without_a_yes_keeps_the_passkey_out(
         assert PASSKEY not in found
     for result in results:
         assert PASSKEY not in said_result(result)
+
+
+# --- the values of the whole list ---------------------------------------------------------------
+
+# Of the other torrent: a passkey in its tracker's address, one in its magnet link, and the user
+# name of an address.
+OTHERS = {"tracker": "0therK3yq8v2n5", "magnet": "m4gnetK3yw7x1c", "user": "madeupuser77"}
+
+
+def forget_reads(app: FakeQbit) -> None:
+    """Drop what the read tools sent: the module's rule is for the actions' requests."""
+    app.log.clear()
+    app.queries.clear()
+    app.headers.clear()
+
+
+def other_torrent(app: FakeQbit, secret: str) -> None:
+    """Give the second torrent the address that holds ``secret``."""
+    other = app.torrents[1]
+    if secret == "tracker":
+        other["tracker"] = f"https://tracker.example.org/announce?passkey={OTHERS[secret]}"
+    elif secret == "magnet":
+        link = f"https%3A%2F%2Ftracker.example.org%2F{OTHERS[secret]}%2Fannounce"
+        other["magnet_uri"] = f"magnet:?xt=urn:btih:{OTHER}&tr={link}"
+    else:
+        other["tracker"] = f"udp://{OTHERS[secret]}@tracker.example.org:6969/announce"
+
+
+ENCODINGS: dict[str, Callable[[str], str]] = {
+    "written": lambda s: s,
+    "upper": str.upper,
+    "percent": lambda s: "".join(f"%{ord(c):02X}" for c in s),
+    "json": lambda s: "".join(f"\\u{ord(c):04x}" for c in s),
+    "decimal": lambda s: "".join(f"&#{ord(c)};" for c in s),
+    "hex": lambda s: "".join(f"&#x{ord(c):04x};" for c in s),
+    "split": lambda s: s[:5] + "\u200b" + s[5:],
+}
+PLACES = ["name", "category", "tag", "other category", "asked for"]
+
+
+def shows(text_of: str, value: str) -> bool:
+    """Whether ``text_of`` holds ``value``, as it is or as JSON writes it."""
+    return any(one in text_of for one in (value, json.dumps(value)[1:-1]))
+
+
+@pytest.mark.parametrize("secret", OTHERS)
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("place", PLACES)
+async def test_an_action_hides_what_the_reads_hide(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    place: str,
+    encoding: str,
+    secret: str,
+) -> None:
+    """A value of one torrent's address stands in a name, a category or a tag of another, or in
+    what the model asks for."""
+    caplog.set_level("DEBUG")
+    written = ENCODINGS[encoding](OTHERS[secret])
+    value = f"x {written}"
+    app = FakeQbit()
+    other_torrent(app, secret)
+    if place == "name":
+        app.torrent["name"] = value
+    elif place == "category":
+        app.torrent["category"] = value
+        app.categories[value] = category(app.version, value)
+    elif place == "tag":
+        app.torrent["tags"] = f"old, {value}"
+    elif place == "other category":
+        app.categories[value] = category(app.version, value)
+    rig = QbitRig(tmp_path, monkeypatch, app, confirmers={}, hosts=SOCKET)
+    person = Person()
+    said_by_actions: list[str] = []
+    async with serving(rig) as s, s.client(person) as client:
+        listed = await client.call_tool("qbittorrent_torrents", {})
+        await client.call_tool("qbittorrent_categories", {})
+        read = said_result(listed) + json.dumps(listed.structured_content, ensure_ascii=False)
+        forget_reads(app)
+        caplog.clear()
+        calls = [
+            (SET_NAME, category_call(rig)),
+            (SET_NAME, category_call(rig, category="nothing")),
+            (TAGS_NAME, tags_call(rig)),
+        ]
+        if place == "asked for":
+            calls = [(SET_NAME, category_call(rig, category=value))]
+        for name, arguments in calls:
+            result = await client.call_tool(name, arguments)
+            said_by_actions.append(
+                said_result(result) + json.dumps(result.structured_content, ensure_ascii=False)
+            )
+    # What the torrent list hides, an action may not show. (The category list declares nothing,
+    # so an action hides more than it does.)
+    if place in ("name", "category"):
+        assert not shows(read, written)
+    logged = caplog.text
+    if place == "asked for":  # the test's own client logs what it sends
+        logged = "\n".join(
+            r.getMessage() for r in caplog.records if r.name.split(".")[0] == "mcparr"
+        )
+    kept = [
+        *said_by_actions,
+        rig.recorded(),
+        str(rig.db.recent_activity()),
+        logged,
+        *person.asked,
+    ]
+    for found in kept:
+        assert not shows(found, written)
+        assert OTHERS[secret] not in found.replace("\u200b", "").replace("\\u200b", "")
+
+
+@pytest.mark.parametrize("secret", OTHERS)
+async def test_the_actions_declare_what_the_torrent_list_declares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, secret: str
+) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL)
+    other_torrent(app, secret)
+    # An entry that is a torrent to the read, though no action could find it.
+    app.torrents.append({"name": "No hash", "tracker": f"https://t.example.org/{'z9' * 8}"})
+    declared: list[set[str]] = []
+    real = tq.list_values
+
+    def seen(*given: Any) -> Any:
+        found = real(*given)
+        assert found is not None
+        declared.append({one.value for one in found.literals})
+        return found
+
+    monkeypatch.setattr(tq, "list_values", seen)
+    rig = QbitRig(tmp_path, monkeypatch, app)
+    async with rig.running() as c:
+        await c.call({}, name="qbittorrent_torrents")
+    forget_reads(app)
+    plan = await plan_category(app)
+    result = await apply(app, plan)
+    read, planned, back = declared
+    assert read == planned == back
+    assert {PASSKEY, OTHERS[secret], "z9" * 8} <= read
+    assert {one.value for one in plan.declared} == {one.value for one in result.declared} == read
+
+
+@pytest.mark.parametrize("tags", [False, True])
+async def test_what_another_torrent_brought_meanwhile_is_not_told(tags: bool) -> None:
+    app = FakeQbit()
+    app.stores = False
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    other_torrent(app, "tracker")
+    app.torrent["tags" if tags else "category"] = f"x {OTHERS['tracker']}"
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.DRIFT
+    assert OTHERS["tracker"] not in str(result.observed)
+    assert OTHERS["tracker"] in [one.value for one in result.declared]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+@pytest.mark.parametrize("tags", [False, True])
+async def test_a_list_too_large_at_the_read_back_tells_no_text(answered: bool, tags: bool) -> None:
+    app = FakeQbit()
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    if not answered:
+        app.faults[(*(ADD if tags else SET), 1)] = cut(httpx.ReadError)
+    app.torrent["name"] = "x " * 600
+    result = await apply(app, plan)
+    expected = Outcome.APPLIED_UNVERIFIED if answered else Outcome.UNKNOWN
+    assert (result.outcome, result.observed, result.declared) == (expected, (), ())
+
+
+async def test_no_name_where_the_time_to_mask_is_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tq, "DEADLINE", -1.0)
+    app = FakeQbit(tracker=PRIVATE_URL)
+    assert await refusal(plan_category(app), app) == "too_much"
+
+
+async def test_no_name_where_building_the_masker_used_the_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    built: list[bool] = []
+    real = masker.Declared.masker
+
+    def build(self: Any, *given: Any) -> Any:
+        built.append(True)
+        return real(self, *given)
+
+    monkeypatch.setattr(masker.Declared, "masker", build)
+    monkeypatch.setattr(tq, "_now", lambda: 1e12 if built else 0.0)
+    app = FakeQbit(tracker=PRIVATE_URL)
+    assert await refusal(plan_category(app), app) == "too_much"
