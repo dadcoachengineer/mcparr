@@ -3,6 +3,7 @@ what the answer and the journal then say. The fake Docker never talks to a daemo
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 from pathlib import Path
 from typing import Any
@@ -409,3 +410,37 @@ async def test_a_count_that_the_restart_resets_is_waited_for(
     _, result = await restart(rig)
     assert said(result).startswith("The change was made."), said(result)
     assert ends(rig) == [("applied", None)]
+
+
+async def test_a_stop_during_the_wait_reads_nothing_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeDocker
+) -> None:
+    """Docker answers within the time a stop has: the send is not cut off, and the container is
+    not read again."""
+    rig = server(tmp_path, monkeypatch)
+
+    async def stopped(_: httpx.Request) -> httpx.Response:
+        # Nothing is written down yet: a process that ended here would leave the row as sent.
+        assert ends(rig) == []
+        rig.service.interrupt_calls()
+        await anyio.sleep(0.05)
+        fake.restart()
+        return httpx.Response(204)
+
+    finished: list[bool] = []
+
+    async def read_back(_: httpx.Request) -> httpx.Response:
+        # A read that waits, as one over a network does: here the cancel reaches it.
+        await anyio.sleep(0.05)
+        finished.append(True)
+        return httpx.Response(200, json=fake.found)
+
+    fake.faults[(*RESTART, 1)] = stopped
+    fake.faults[(*INSPECT, 3)] = read_back
+    async with running(rig) as c:
+        first = await c.call(ARGUMENTS, name=TOOL)
+        with contextlib.suppress(Exception):
+            await c.call(confirmed(code_of(first), ARGUMENTS), name=TOOL)
+    assert [outcome for outcome, _ in ends(rig)] == ["applied_unverified"]
+    assert fake.writes == [RESTART]
+    assert finished == []

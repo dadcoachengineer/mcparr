@@ -79,8 +79,12 @@ An error can come after Docker has already stopped the container. After a 400 or
 says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
 refusal; a socket proxy answers 403 or 405 when its rules do not pass the restart. Read what the
 answer says about the container. Your program may give up waiting before MCParr does; the
-**Journal** shows how it ended. If MCParr is ended while it still waits for Docker, the
-**Journal** shows "unknown" after its next start.
+**Journal** shows how it ended.
+
+If you stop or restart MCParr while it waits for Docker, it ends within 7 seconds and does not
+read the container back. Where Docker has answered that it restarted it by then, the **Journal**
+shows "applied, not checked". Where Docker has not answered, it shows "unknown" after MCParr's
+next start. Nothing is sent again.
 
 If two Docker instances reach the same daemon, list a container under one of them only: otherwise
 a second restart can be sent while the first one runs.
@@ -233,6 +237,10 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
   move), when the category does not exist, or when it could give the torrent other share limits or
   another action at the limit, or MCParr can't tell. Such a limit can remove a torrent with its
   files.
+- **Names are hidden as in the torrent list**: passkeys, passwords and user names from any torrent's
+  tracker address are hidden in every name, category and tag that a change shows, and a category or
+  tag that holds one is not changed. Where the list holds more than MCParr can mask in one call,
+  nothing is changed.
 - **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
   `protected` is never added or removed:
 

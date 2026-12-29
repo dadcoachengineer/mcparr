@@ -327,7 +327,8 @@ class Entry:
 
     ``declared`` are the values the call that made the entry knew to be sensitive (see
     :attr:`mcparr.writes.spec.Plan.declared`). The journal masks the entry with exactly these,
-    whoever writes it and whenever, in a call or outside one. They are never stored."""
+    whoever writes it and whenever, in a call or outside one. They are never stored. An entry
+    with a ``target``, a ``plan`` or ``items`` has to say them, ``()`` where there are none."""
 
     token_id: str | None = None
     tier: str | None = None
@@ -348,7 +349,12 @@ class Entry:
     latency_ms: int | None = None
     status: int | None = None
     detail: str | None = None
-    declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
+    declared: tuple[Literal, ...] | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        said = self.target is not None or self.plan is not None or bool(self.items)
+        if said and self.declared is None:
+            raise TypeError("an entry with a target, a plan or items says what was declared")
 
 
 # An item that ends where a value would start, or starts as the value of a name before it.
@@ -1607,7 +1613,7 @@ class Journal:
             instance = free("instance", entry.instance)
         # What the app said: the entry's own declared values, and no other call's.
         with declaring():
-            declare_for_call(entry.declared)
+            declare_for_call(entry.declared or ())
             split = across()
             target = WITHHELD if split else free("target", entry.target)
             plan = WITHHELD if split else planned()
