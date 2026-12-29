@@ -454,7 +454,6 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
         if section is None or isinstance(section, Mapping):
             found = lists_of(_mapping(section).get(instance.name), RESTART_LISTS)
         lists = {key: [] if found is None else found[key] for key in RESTART_LISTS}
-        named = dict.fromkeys(lists["restartable"] + lists["safe_to_bounce"])
         listed.append(
             {
                 "name": instance.name,
@@ -462,8 +461,16 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
                 "app": app_title(instance.kind),
                 "enabled": instance.enabled,
                 "readable": found is not None,
-                # Listed, and the instance's own proxy: never restarted.
-                "proxy": _proxy_names(instance.url, list(named)),
+                # What a container of the instance's own proxy goes by: never restarted.
+                "proxy": sorted(proxy_hosts(instance.url)),
+                # The changes that restart and that the owner may give to the assistant.
+                "restart_actions": [
+                    action.name
+                    for action in actions.values()
+                    if action.service == instance.kind
+                    and OwnerSetting.RESTARTS in action.owner_settings
+                    and action.owner_may_delegate
+                ],
                 **lists,
             }
         )
@@ -660,7 +667,7 @@ def _set_containers(
             # One already in the file does not hold up a save, which may take another out.
             new = [one for one in listed if one not in before[key]]
             if key != "essential" and (proxy := _proxy_names(instances[name].url, new)):
-                why = f"{proxy[0]} is this instance's own proxy, which is never restarted"
+                why = f"this instance's own proxy is never restarted: {proxy[0]}"
                 raise InstanceError(400, f"writes.docker.{name}.{key}: {why}", field=field)
             _set_list(entry, key, listed)
         _keep(docker, name, entry)

@@ -182,6 +182,15 @@ export const manyNames = (n: number): string[] =>
 // A build that has a change of tags and a restart, on a Docker instance with a long name.
 export const LISTS = {
   ...CHANGES,
+  confirmers: [
+    {
+      name: "docker_restart_container",
+      title: "Restart a container",
+      app: "Docker",
+      confirmer: "person",
+      asks_anyway: null as string | null,
+    },
+  ],
   tags: {
     apps: ["qBittorrent", "Sonarr"],
     readable: true,
@@ -196,6 +205,7 @@ export const LISTS = {
       enabled: true,
       readable: true,
       proxy: ["front-proxy"],
+      restart_actions: ["docker_restart_container"],
       restartable: ["player", "indexer"],
       safe_to_bounce: ["player"],
       essential: ["database"],

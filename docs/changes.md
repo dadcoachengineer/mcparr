@@ -163,9 +163,9 @@ writes:
 
 ## Tags and containers
 
-Some changes work only on the tags or containers that you list. **Settings, Changes** shows these
-lists only when your version of MCParr has such a change for an app that you have set up. Type one
-name a line, and save. You can also write them in the `writes` section of `config.yaml`:
+Some changes work only on tags or containers that you list. When your version of MCParr has such a
+change for an app you set up, **Settings, Changes** shows the lists. Type one name per line, then
+save. You can also write them in the `writes` section of `config.yaml`:
 
 ```yaml
 writes:
@@ -179,17 +179,19 @@ writes:
       essential: [database]
 ```
 
-| Setting | On the page | If it is empty |
+`my-docker` is the name of your Docker instance in MCParr.
+
+| Setting | On the page | What it does |
 | --- | --- | --- |
-| `tags.allowed` | **Tags MCParr may change** | No tag is changed. |
-| `tags.protected` | **Protected tags**, never added or removed | No tag is protected. |
-| `restartable` | **May be restarted** | No container is restarted. |
-| `safe_to_bounce` | **Safe to restart without asking you** | A person is asked before every restart. |
-| `essential` | **Never restart** | No name is set aside. |
+| `tags.allowed` | **Tags MCParr may change** | Only these tags are added or removed. Empty: none. |
+| `tags.protected` | **Protected tags** | These tags are never added or removed. |
+| `restartable` | **May be restarted** | Only these containers are restarted. Empty: none. |
+| `safe_to_bounce` | **Safe to restart without asking you** | See below. |
+| `essential` | **Never restart** | These are never restarted, even if in `restartable`. |
 
-`safe_to_bounce` matters only if you choose **The assistant** under **Who confirms** for restarts:
-the assistant can then restart those containers without MCParr asking you. A name in it counts only
-if it is also in `restartable`. `my-docker` is the name of your Docker instance in MCParr.
+If you let the assistant confirm restarts, under **Who confirms**, it can restart the containers in
+`safe_to_bounce` without asking you. All others still need your yes. A name in `safe_to_bounce`
+must also be in `restartable`.
 
-If MCParr can't read the tag lists, it protects every tag. If it can't read a Docker instance's
-lists, it restarts nothing there. The page then says so and does not let you type over them.
+If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
+it restarts nothing there. The page says so, and you fix `config.yaml` to set them again.

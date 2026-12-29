@@ -1149,8 +1149,10 @@ export interface ChangeContainers extends Record<ContainerList, string[]> {
   enabled: boolean;
   // False where they cannot be read: then nothing is restarted.
   readable: boolean;
-  // Listed names that are the instance's own proxy, which is never restarted.
+  // The names the instance's own proxy goes by, in lower case: never restarted.
   proxy: string[];
+  // The changes that restart here and that the owner may give to the assistant.
+  restart_actions: string[];
 }
 
 export interface ChangeSettings extends ChangeRunning {

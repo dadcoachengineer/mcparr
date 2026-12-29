@@ -300,15 +300,15 @@ def name_list_fault(value: object, *, containers: bool) -> str | None:
         return f"more than {_MAX_LISTED} names"
     for name in value:
         if not isinstance(name, str) or not name:
-            return "a name is empty or is no text"
+            return "a name is empty or not text"
         if len(name) > _MAX_TEXT:
             return f"a name is longer than {_MAX_TEXT} characters"
         if not name.isprintable():
-            return f"{_shown(name)} holds a character that does not show"
+            return f"{_shown(name)} has a hidden character"
         if containers and not _CONTAINER.fullmatch(name):
             return (
-                f"{_shown(name)} is not a container's name: it starts with a letter or a digit "
-                "and holds only letters, digits, _ . and -"
+                f"{_shown(name)} is not a container name: use letters, digits, _ . and -, "
+                "starting with a letter or digit"
             )
     return None
 

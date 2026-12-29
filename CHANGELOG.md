@@ -15,9 +15,9 @@ heading to the next, as the notes of that version's GitHub Release.
   is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and
   `stack_find` say 0 episodes instead of leaving the count out.
 
-- **Settings, Changes** can set the tags MCParr may change and the protected ones, and the
-  containers it may restart, for changes that use them. Until now they were set in `config.yaml`
-  alone. The page shows a list only where a change for one of your apps reads it.
+- **Settings, Changes** can set which tags MCParr may change, which are protected, and which
+  containers it may restart. Before, only `config.yaml` could. The page shows a list only when a
+  change for one of your apps uses it.
 
 **Changed:**
 

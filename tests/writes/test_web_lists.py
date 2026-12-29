@@ -14,6 +14,7 @@ from test_service import ARR
 from mcparr.kinds import KINDS
 from mcparr.web import instances
 from mcparr.writes.actions.sonarr import SET_MONITORED
+from mcparr.writes.classes import Confirmer
 from mcparr.writes.settings import Restarts, Tags
 from mcparr.writes.spec import OwnerSetting
 from writes.action_fixtures import action, register
@@ -85,10 +86,26 @@ async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
             "app": "fakearr",
             "enabled": True,
             "readable": True,
-            "proxy": [],
+            "proxy": ["proxy", "proxy.example"],
+            "restart_actions": [],
             **BOXES,
         }
     ]
+
+
+async def test_the_restarts_the_owner_may_give_to_the_assistant_are_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads = frozenset({OwnerSetting.RESTARTS})
+    asks = {"confirmer": Confirmer.PERSON, "owner_may_delegate": True}
+    register(
+        monkeypatch,
+        action(name="fakearr_restart", owner_settings=reads, **asks),
+        action(name="fakearr_stop", owner_settings=reads),
+        action(name="fakearr_tag", owner_settings=frozenset({OwnerSetting.TAGS}), **asks),
+    )
+    answer = await view(site_of(tmp_path))
+    assert answer["containers"][0]["restart_actions"] == ["fakearr_restart"]
 
 
 async def test_a_list_no_app_here_reads_is_not_given(tmp_path: Path, both: None) -> None:
@@ -178,35 +195,35 @@ async def test_an_empty_list_is_written_over_one_and_not_added_where_there_is_no
     [
         ({"tags": {"allowed": "keep"}}, "tags.allowed", "not a list of names"),
         ({"tags": {"protected": None}}, "tags.protected", "not a list of names"),
-        ({"tags": {"allowed": [1]}}, "tags.allowed", "empty or is no text"),
-        ({"tags": {"allowed": [""]}}, "tags.allowed", "empty or is no text"),
+        ({"tags": {"allowed": [1]}}, "tags.allowed", "empty or not text"),
+        ({"tags": {"allowed": [""]}}, "tags.allowed", "empty or not text"),
         ({"tags": {"allowed": ["a" * 101]}}, "tags.allowed", "longer than 100 characters"),
-        ({"tags": {"allowed": ["a\u200bb"]}}, "tags.allowed", "a character that does not show"),
+        ({"tags": {"allowed": ["a\u200bb"]}}, "tags.allowed", "has a hidden character"),
         ({"tags": {"allowed": ["a"] * 201}}, "tags.allowed", "more than 200 names"),
         (
             {"containers": {"main": {"restartable": ["two words"]}}},
             "containers.main.restartable",
-            "is not a container's name",
+            "is not a container name",
         ),
         (
             {"containers": {"main": {"safe_to_bounce": ["-app"]}}},
             "containers.main.safe_to_bounce",
-            "is not a container's name",
+            "is not a container name",
         ),
         (
             {"containers": {"main": {"essential": ["a/b"]}}},
             "containers.main.essential",
-            "is not a container's name",
+            "is not a container name",
         ),
         (
             {"containers": {"main": {"restartable": ["Proxy"]}}},
             "containers.main.restartable",
-            "this instance's own proxy",
+            "this instance's own proxy is never restarted",
         ),
         (
             {"containers": {"main": {"safe_to_bounce": ["proxy.example"]}}},
             "containers.main.safe_to_bounce",
-            "this instance's own proxy",
+            "this instance's own proxy is never restarted",
         ),
     ],
 )
@@ -234,11 +251,8 @@ async def test_an_essential_container_may_be_the_proxy(tmp_path: Path, both: Non
     assert status == 200, answer
 
 
-async def test_a_proxy_already_listed_is_said_and_holds_up_no_save(
-    tmp_path: Path, both: None
-) -> None:
+async def test_a_proxy_already_listed_holds_up_no_save(tmp_path: Path, both: None) -> None:
     site = site_of(tmp_path, docker={"main": {"restartable": ["proxy"]}})
-    assert (await view(site))["containers"][0]["proxy"] == ["proxy"]
     status, answer = await save(site, {"containers": {"main": {"restartable": ["proxy", "app"]}}})
     assert status == 200, answer
     assert site.service.runtime.writes.docker["main"].restartable == {"app"}

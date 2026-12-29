@@ -414,6 +414,13 @@ export function ChangesPage(): ReactNode {
     setDraft((old) => ({ ...old, lists: { ...old.lists, [field]: text } }));
   };
   const lists = { drafts: draft.lists, edited, refused, disabled: busy, change };
+  const delegated = (actions: string[]): { saved: boolean; form: boolean } => {
+    const saved = usable ? savedSwitches(settings) : {};
+    return {
+      saved: actions.some((action) => saved[delegateKey(action)] === true),
+      form: actions.some((action) => current[delegateKey(action)] === true),
+    };
+  };
 
   return (
     <>
@@ -507,7 +514,7 @@ export function ChangesPage(): ReactNode {
             flip={flip}
           />
           <TagLists settings={settings} edit={lists} />
-          <ContainerLists settings={settings} edit={lists} />
+          <ContainerLists settings={settings} edit={lists} delegated={delegated} />
           <details
             className="advanced"
             open={advanced}

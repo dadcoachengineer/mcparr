@@ -50,88 +50,80 @@ export interface ListEdit {
   change: (field: string, text: string) => void;
 }
 
+type TagList = "allowed" | "protected";
+
 interface Words {
   label: string;
   hint: string;
-  // Which way a new list lets more happen, and what that means for the names it frees.
-  wider: "added" | "removed";
-  warning: (names: string) => string;
 }
 
-const TAG_WORDS: Record<"allowed" | "protected", Words> = {
+const TAG_WORDS: Record<TagList, Words> = {
   allowed: {
     label: "Tags MCParr may change",
     hint:
-      "Spell each tag as the app does. A change can add or remove only these. Empty: MCParr " +
-      "changes no tag.",
-    wider: "added",
-    warning: (names) => `Once saved, a change can also add or remove: ${names}.`,
+      "Spell each tag as the app does. MCParr adds or removes only these. Empty: MCParr " +
+      "changes no tags.",
   },
   protected: {
     label: "Protected tags",
     hint:
-      "No change adds or removes these, even if they are also listed above. Empty: no tag is " +
+      "MCParr never adds or removes these, even if also listed above. Empty: no tag is " +
       "protected.",
-    wider: "removed",
-    warning: (names) => `Once saved, these are no longer protected: ${names}.`,
   },
 };
 
 const CONTAINER_WORDS: Record<ContainerList, Words> = {
   restartable: {
     label: "May be restarted",
-    hint:
-      "MCParr restarts only these, and can still refuse one of them. Empty: MCParr restarts no " +
-      "container here.",
-    wider: "added",
-    warning: (names) => `Once saved, a restart can also be asked of: ${names}.`,
+    hint: "MCParr restarts only these. Empty: MCParr restarts nothing.",
   },
   safe_to_bounce: {
     label: "Safe to restart without asking you",
     hint:
-      "This matters only where you choose The assistant under Who confirms: it can then restart " +
-      "these on its own yes, and MCParr does not ask you. For every other container a person is " +
-      "still asked. A name counts only if it is also under May be restarted. Empty: a person is " +
-      "asked before every restart.",
-    wider: "added",
-    warning: (names) =>
-      `Once saved, if The assistant confirms restarts, it can restart these without MCParr ` +
-      `asking you: ${names}. Keep your client asking before it runs a tool.`,
+      "If you let the assistant confirm restarts, it can restart these without asking you. " +
+      "All others still need your yes. A name here must also be under May be restarted.",
   },
   essential: {
     label: "Never restart",
-    hint: "These are not restarted, even if listed above. Empty: no name is set aside here.",
-    wider: "removed",
-    warning: (names) => `Once saved, these are no longer set aside: ${names}.`,
+    hint:
+      "Never restarted, even if listed above. MCParr also refuses itself, its proxy and " +
+      "databases it recognizes.",
   },
 };
 
-function NameList(props: {
-  field: string;
-  words: Words;
-  saved: string[];
-  // Names the screen reader is told the list belongs to, where the page has several.
-  of?: string;
-  edit: ListEdit;
+// The server names the place in config.yaml first, which the field's own place already says.
+function besideField(message: string): string {
+  const said = message.replace(/^writes\.[^:]+: /, "");
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
+// What a list lets happen once it is saved, or a line under a list on what does nothing.
+interface Told {
+  warning?: string | undefined;
   notes?: string[] | undefined;
-}): ReactNode {
-  const { field, words, saved, edit } = props;
+}
+
+function NameList(
+  props: Told & {
+    field: string;
+    words: Words;
+    saved: string[];
+    // Told to a screen reader after the label, where the page has several of a kind.
+    of?: string;
+    edit: ListEdit;
+  },
+): ReactNode {
+  const { field, words, saved, edit, warning } = props;
   const id = useId();
   const text = edit.drafts[field] ?? saved.join("\n");
   const unsaved = edit.edited.includes(field);
-  const refused = edit.refused?.field === field ? edit.refused.message : null;
-  const before = new Set(namesOf(saved.join("\n")));
-  const now = new Set(namesOf(text));
-  const freed =
-    words.wider === "added"
-      ? [...now].filter((name) => !before.has(name))
-      : [...before].filter((name) => !now.has(name));
+  const refused = edit.refused?.field === field ? besideField(edit.refused.message) : null;
   const notes = props.notes ?? [];
   const described = [
     `${id}-hint`,
     ...(refused === null ? [] : [`${id}-error`]),
     ...(notes.length === 0 ? [] : [`${id}-notes`]),
-    ...(unsaved && freed.length > 0 ? [`${id}-warning`] : []),
+    ...(warning === undefined ? [] : [`${id}-warning`]),
   ];
   return (
     <div className="name-list">
@@ -174,11 +166,105 @@ function NameList(props: {
         </div>
       )}
       <div id={`${id}-warning`} aria-live="polite">
-        {unsaved && freed.length > 0 && <p className="warn">{words.warning(freed.join(", "))}</p>}
+        {warning !== undefined && <p className="warn">{warning}</p>}
       </div>
     </div>
   );
 }
+
+const without = (names: string[], others: string[]): string[] =>
+  names.filter((name) => !others.includes(name));
+
+// ``words`` and the names, or nothing where there is no name.
+const naming = (words: string, names: string[]): string | undefined =>
+  names.length === 0 ? undefined : `${words}: ${names.join(", ")}.`;
+
+const notes = (...lines: (string | undefined)[]): string[] =>
+  lines.filter((line): line is string => line !== undefined);
+
+// Case does not count for a protected tag or a container that is never restarted.
+function notIn(names: string[], held: string[]): string[] {
+  const lower = new Set(held.map((name) => name.toLowerCase()));
+  return names.filter((name) => !lower.has(name.toLowerCase()));
+}
+
+// The tags that can be changed with these lists.
+const changeable = (lists: Record<TagList, string[]>): string[] =>
+  notIn(lists.allowed, lists.protected);
+
+function tagsTold(
+  saved: Record<TagList, string[]>,
+  now: Record<TagList, string[]>,
+): Record<TagList, Told> {
+  // What the save lets MCParr change and it could not before, under the list that does it.
+  const freed = without(changeable(now), changeable(saved));
+  const added = without(freed, saved.allowed);
+  const both = without(now.allowed, notIn(now.allowed, now.protected));
+  return {
+    allowed: {
+      warning: naming("Once saved, MCParr can also change", added),
+      notes: notes(naming("Never changed (listed below)", both)),
+    },
+    protected: {
+      warning: naming("Once saved, MCParr can also change", without(freed, added)),
+    },
+  };
+}
+
+// The containers MCParr may restart with these lists, and those of them that are safe.
+function restarted(lists: Record<ContainerList, string[]>, proxy: string[]): string[] {
+  return notIn(notIn(lists.restartable, lists.essential), proxy);
+}
+
+function containersTold(
+  one: ChangeContainers,
+  now: Record<ContainerList, string[]>,
+  delegated: { saved: boolean; form: boolean },
+): Record<ContainerList, Told> {
+  const before = restarted(one, one.proxy);
+  const after = restarted(now, one.proxy);
+  const freed = without(after, before);
+  const added = without(freed, one.restartable);
+  // Restarted without asking: only safe ones, and only while the assistant confirms.
+  const unasked = (on: boolean, lists: Record<ContainerList, string[]>, may: string[]) =>
+    on ? lists.safe_to_bounce.filter((name) => may.includes(name)) : [];
+  const alone = without(now.safe_to_bounce, now.restartable);
+  const essential = without(now.restartable, notIn(now.restartable, now.essential));
+  const own = (names: string[]): string[] => without(names, notIn(names, one.proxy));
+  const widened = without(without(now.safe_to_bounce, one.safe_to_bounce), alone);
+  return {
+    restartable: {
+      warning: naming("Once saved, MCParr may also restart", added),
+      notes: notes(
+        naming("Never restarted (listed below)", essential),
+        naming("Never restarted (this instance's own proxy)", own(now.restartable)),
+      ),
+    },
+    safe_to_bounce: {
+      warning: naming(
+        "Once saved, the assistant can restart these without asking you",
+        without(unasked(delegated.form, now, after), unasked(delegated.saved, one, before)),
+      ),
+      notes: notes(
+        naming("No effect (not under May be restarted)", alone),
+        naming("Never restarted (this instance's own proxy)", own(now.safe_to_bounce)),
+        !delegated.form && widened.length > 0
+          ? "No effect until you let the assistant confirm restarts."
+          : undefined,
+      ),
+    },
+    essential: {
+      warning: naming("Once saved, MCParr may also restart", without(freed, added)),
+    },
+  };
+}
+
+const typed = (edit: ListEdit, field: string, saved: string[]): string[] =>
+  namesOf(edit.drafts[field] ?? saved.join("\n"));
+
+// "a", "a and b", "a, b and c".
+const inWords = (names: string[]): string =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 export function TagLists({ settings, edit }: { settings: ChangeSettings; edit: ListEdit }) {
   const heading = useId();
@@ -186,13 +272,14 @@ export function TagLists({ settings, edit }: { settings: ChangeSettings; edit: L
   if (tags === undefined) {
     return null;
   }
+  const told = tagsTold(tags, {
+    allowed: typed(edit, "tags.allowed", tags.allowed),
+    protected: typed(edit, "tags.protected", tags.protected),
+  });
   return (
     <section className="card" aria-labelledby={heading}>
       <h2 id={heading}>Tags</h2>
-      <p className="measure">
-        For changes of tags in {tags.apps.join(", ")}. The two lists hold for all of them. One tag
-        a line.
-      </p>
+      <p className="measure">Used for tag changes in {inWords(tags.apps)}. One tag per line.</p>
       {tags.readable ? (
         (["allowed", "protected"] as const).map((list) => (
           <NameList
@@ -201,55 +288,41 @@ export function TagLists({ settings, edit }: { settings: ChangeSettings; edit: L
             words={TAG_WORDS[list]}
             saved={tags[list]}
             edit={edit}
+            {...told[list]}
           />
         ))
       ) : (
         <p className="warn measure">
-          The tags in config.yaml cannot be read, so every tag is protected and MCParr changes
-          none. Correct that file to set them here.
+          MCParr can&apos;t read the tag lists in config.yaml, so it changes no tags. Fix the file
+          to set them here.
         </p>
       )}
     </section>
   );
 }
 
-// What a list as it stands does not do, said under it.
-function containerNotes(
-  one: ChangeContainers,
-  drafts: Record<string, string>,
-): Partial<Record<ContainerList, string[]>> {
-  const now = (list: ContainerList): string[] =>
-    namesOf(drafts[`containers.${one.name}.${list}`] ?? one[list].join("\n"));
-  const never = (list: ContainerList): string[] => {
-    const proxy = now(list).filter((name) => one.proxy.includes(name));
-    return proxy.length === 0
-      ? []
-      : [`Never restarted, as this instance's own proxy: ${proxy.join(", ")}.`];
-  };
-  const restartable = now("restartable");
-  const essential = now("essential");
-  const both = restartable.filter((name) => essential.includes(name));
-  const alone = now("safe_to_bounce").filter((name) => !restartable.includes(name));
-  return {
-    restartable: [
-      ...(both.length === 0
-        ? []
-        : [`Not restarted, as also under Never restart: ${both.join(", ")}.`]),
-      ...never("restartable"),
-    ],
-    safe_to_bounce: [
-      ...(alone.length === 0
-        ? []
-        : [`Not counted, as not under May be restarted: ${alone.join(", ")}.`]),
-      ...never("safe_to_bounce"),
-    ],
-  };
-}
+// Whether the assistant confirms any of these changes, as saved and as the page now has it.
+export type Delegated = (actions: string[]) => { saved: boolean; form: boolean };
 
-function ContainerCard({ one, edit }: { one: ChangeContainers; edit: ListEdit }): ReactNode {
+function ContainerCard(props: {
+  one: ChangeContainers;
+  edit: ListEdit;
+  delegated: Delegated;
+}): ReactNode {
+  const { one, edit } = props;
   const heading = useId();
   const friendly = one.label === one.name ? null : one.label;
-  const notes = containerNotes(one, edit.drafts);
+  const now = (list: ContainerList): string[] =>
+    typed(edit, `containers.${one.name}.${list}`, one[list]);
+  const told = containersTold(
+    one,
+    {
+      restartable: now("restartable"),
+      safe_to_bounce: now("safe_to_bounce"),
+      essential: now("essential"),
+    },
+    props.delegated(one.restart_actions),
+  );
   return (
     <section className="card" aria-labelledby={heading}>
       <h2 id={heading} className="opt-heading">
@@ -260,7 +333,7 @@ function ContainerCard({ one, edit }: { one: ChangeContainers; edit: ListEdit })
       )}
       {one.readable ? (
         <>
-          <p className="measure">One container&apos;s name a line, spelled as Docker shows it.</p>
+          <p className="measure">One container name per line, as Docker shows it.</p>
           {CONTAINER_LISTS.map((list) => (
             <NameList
               key={list}
@@ -269,22 +342,26 @@ function ContainerCard({ one, edit }: { one: ChangeContainers; edit: ListEdit })
               saved={one[list]}
               of={one.label}
               edit={edit}
-              notes={notes[list]}
+              {...told[list]}
             />
           ))}
         </>
       ) : (
         <p className="warn measure">
-          The containers of this instance in config.yaml cannot be read, so MCParr restarts none.
-          Correct that file to set them here.
+          MCParr can&apos;t read these lists in config.yaml, so it restarts nothing here. Fix the
+          file to set them here.
         </p>
       )}
     </section>
   );
 }
 
-export function ContainerLists({ settings, edit }: { settings: ChangeSettings; edit: ListEdit }) {
-  return (settings.containers ?? []).map((one) => (
-    <ContainerCard key={one.name} one={one} edit={edit} />
+export function ContainerLists(props: {
+  settings: ChangeSettings;
+  edit: ListEdit;
+  delegated: Delegated;
+}) {
+  return (props.settings.containers ?? []).map((one) => (
+    <ContainerCard key={one.name} one={one} edit={props.edit} delegated={props.delegated} />
   ));
 }
