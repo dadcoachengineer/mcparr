@@ -1,8 +1,9 @@
 # Changes
 
-Version 0.7.0 can make one change: turn monitoring of a Sonarr series on or off. It is off until
-you switch it on. MCParr never changes a torrent, a queue, a file, a request or a container. Each
-change is sent at most once and recorded.
+MCParr can turn monitoring of a Sonarr series on or off, and make
+[a few more changes in Sonarr, Radarr and Lidarr](#more-changes-in-sonarr-radarr-and-lidarr). Each
+is off until you switch it on. MCParr never changes a torrent, a queue, a file, a request or a
+container. Each change is sent at most once and recorded.
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -30,6 +31,46 @@ offered, and your assistant has the tool `sonarr_set_monitored`. If not, check t
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
+
+## More changes in Sonarr, Radarr and Lidarr
+
+Each has its own switch in **Settings, Changes**, under the app it changes. The steps above are the
+same, and so is who confirms, except that a new tag is always confirmed by a person.
+
+| Change | Sonarr | Radarr | Lidarr |
+| --- | --- | --- | --- |
+| Monitor or unmonitor | a series, or up to 25 of its episodes | a movie | up to 25 albums of one artist |
+| Set the quality profile | of a series | of a movie | of an artist |
+| Add or remove tags | of a series | of a movie | of an artist |
+| Create a tag | one | one | one |
+
+MCParr starts no search. The app's own checks can still download things because of a change:
+
+- **Monitoring** lets automatic release checks grab the item. An episode or album is grabbed only
+  if its series or artist is monitored too. Unmonitoring stops no download already started.
+- **A quality profile** can make the app download upgrades or other releases.
+- **Tags** decide which indexers, download clients, delay and release profiles and notifications
+  apply, so a change can start a download or drop a waiting one.
+- **Auto tagging rules** in Sonarr and Radarr run on the same save. The answer names the other
+  tags that changed. These rules are not held to MCParr's tag settings.
+- **In Radarr**, saving a movie that has a queued download can make Radarr lose the match, and the
+  import then waits for you.
+- **A new tag** that stays on nothing is deleted by the app at its daily cleanup.
+
+MCParr refuses a change to an item whose stored quality profile (or, in Lidarr, metadata profile)
+the app no longer has. Set one in the app first. A change to one series, movie or artist makes it
+wait before the next change of any kind to it (see [Limits](#limits)).
+
+To keep tags out of MCParr's reach, list them in `config.yaml`. A protected tag is never added or
+removed, and with an `allowed` list only those tags are. If either list can't be read, no tag is
+changed.
+
+```yaml
+writes:
+  tags:
+    protected:
+      - keep
+```
 
 ## Who confirms
 
