@@ -98,7 +98,10 @@ REMOVE_TAGS_RULE: Final = WriteRule(
     free_body={"hashes": _HASH_PLACE, "tags": _TAGS_PLACE},
 )
 
-# The releases whose source was read. Another may move files or set limits in another way.
+# The versions whose source was read. The functions for categories, tags and share limits were
+# compared over each release from 4.6.7 to 5.3.2: between the patch releases of one minor version
+# only the caps of a torrent's own limits differ (5.1.1). A later 5.3 release is taken to be like
+# them; another version may move files or set limits in another way.
 _FIRST: Final = (4, 6, 7)
 _PAST: Final = (5, 4, 0)
 _WITH_LIMITS: Final = (5, 2, 0)
