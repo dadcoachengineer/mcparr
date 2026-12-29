@@ -49,8 +49,8 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -62,6 +62,7 @@ import anyio.to_thread
 from mcparr.db import DB_FILE, JOURNAL_PRUNE_KEY, Database, DatabaseError
 from mcparr.files import FileTooLargeError, read_regular
 from mcparr.health import Health, Severity
+from mcparr.safety.masker import Literal, declare_for_call, declaring
 
 if TYPE_CHECKING:
     from mcparr.writes.lease import Lease
@@ -322,7 +323,12 @@ class Report:
 
 @dataclass(frozen=True, kw_only=True)
 class Entry:
-    """What a row says of a change. Free text is masked before it is stored."""
+    """What a row says of a change. Free text is masked before it is stored.
+
+    ``declared`` are the values the call that made the entry knew to be sensitive (see
+    :attr:`mcparr.writes.spec.Plan.declared`). The journal masks the entry with exactly these,
+    whoever writes it and whenever, in a call or outside one. They are never stored. An entry
+    with a ``target``, a ``plan`` or ``items`` has to say them, ``()`` where there are none."""
 
     token_id: str | None = None
     tier: str | None = None
@@ -343,6 +349,12 @@ class Entry:
     latency_ms: int | None = None
     status: int | None = None
     detail: str | None = None
+    declared: tuple[Literal, ...] | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        said = self.target is not None or self.plan is not None or bool(self.items)
+        if said and self.declared is None:
+            raise TypeError("an entry with a target, a plan or items says what was declared")
 
 
 # An item that ends where a value would start, or starts as the value of a name before it.
@@ -787,6 +799,7 @@ class Journal:
         health: Health | None = None,
         mask: Callable[[str], str] | None = None,
         holds: Callable[[str], bool] | None = None,
+        split: Callable[[Sequence[str]], bool] | None = None,
         wall: Callable[[], float] = time.time,
         disk_free: Callable[[Path], int] | None = None,
     ) -> None:
@@ -795,6 +808,7 @@ class Journal:
         self.process = process or process_name()
         self.health = health if health is not None else Health()
         self._mask = mask
+        self._split = split
         self._holds = holds
         self._wall = wall
         self._disk_free = disk_free or (lambda path: shutil.disk_usage(path).free)
@@ -990,6 +1004,7 @@ class Journal:
         status: int | None = None,
         latency_ms: int | None = None,
         detail: str | None = None,
+        declared: tuple[Literal, ...] = (),
     ) -> bool:
         """Record how a change that was recorded as ``sending`` ended. A real outcome that comes
         after the attempt was ended ``unknown`` is added as a ``reconciled`` row. True when the
@@ -997,7 +1012,9 @@ class Journal:
         no lease: what happened is recorded by whoever saw it."""
         if outcome not in OUTCOMES:
             raise ValueError("not an outcome")
-        extra = self._stored(Entry(status=status, latency_ms=latency_ms, detail=detail))
+        extra = self._stored(
+            Entry(status=status, latency_ms=latency_ms, detail=detail, declared=declared)
+        )
         return self._end(attempt, outcome, extra) is not _Ended.OTHER
 
     def _end(self, attempt: str, outcome: str, extra: dict[str, object]) -> _Ended:
@@ -1559,6 +1576,17 @@ class Journal:
                     return WITHHELD
             return _with_items(plan, items, room)
 
+        def across() -> bool:
+            """Whether a value the call declared lies across the target and an item, or two
+            items. A split that cannot be looked for counts as one."""
+            if not entry.items or self._split is None:
+                return False
+            try:
+                return self._split((_encodable(entry.target or ""), *map(_encodable, entry.items)))
+            except Exception:  # noqa: BLE001 - a text that cannot be looked at is not stored
+                _log.exception("a journal item was not looked at")
+                return True
+
         def shaped(value: str | None, fits: Callable[[str], bool]) -> str | None:
             nonlocal held
             if value is None:
@@ -1578,17 +1606,29 @@ class Journal:
         def word(value: str | None) -> str | None:
             return shaped(value, lambda text: _WORD.fullmatch(text) is not None)
 
+        # What MCParr names itself: no value that a call declared is looked for in it.
+        with declaring():
+            client = free("client", entry.client)
+            tool = free("tool", entry.tool)
+            instance = free("instance", entry.instance)
+        # What the app said: the entry's own declared values, and no other call's.
+        with declaring():
+            declare_for_call(entry.declared or ())
+            split = across()
+            target = WITHHELD if split else free("target", entry.target)
+            plan = WITHHELD if split else planned()
+            detail = free("detail", entry.detail)
         stored: dict[str, object] = {
             "token_id": word(entry.token_id),
             "tier": word(entry.tier),
-            "client": free("client", entry.client),
+            "client": client,
             "address": shaped(entry.address, _is_address),
-            "tool": free("tool", entry.tool),
-            "instance": free("instance", entry.instance),
+            "tool": tool,
+            "instance": instance,
             "class": word(entry.action_class),
-            "target": free("target", entry.target),
+            "target": target,
             "target_ref": self._target_ref(entry.target_ref),
-            "plan": planned(),
+            "plan": plan,
             "fingerprint": shaped(
                 entry.fingerprint, lambda text: _FINGERPRINT.fullmatch(text) is not None
             ),
@@ -1596,7 +1636,6 @@ class Journal:
             "latency_ms": None if entry.latency_ms is None else int(entry.latency_ms),
             "status": None if entry.status is None else int(entry.status),
         }
-        detail = free("detail", entry.detail)
         if held:
             detail = HELD_REMOVED if detail in (None, WITHHELD) else f"{detail}; {HELD_REMOVED}"
         stored["detail"] = detail
@@ -1730,6 +1769,7 @@ class Settler:
         status: int | None = None,
         latency_ms: int | None = None,
         detail: str | None = None,
+        declared: tuple[Literal, ...] = (),
         row_known: bool = True,
     ) -> bool:
         """True only if the outcome is in the journal. False means the change was sent and its
@@ -1743,7 +1783,12 @@ class Settler:
         def write() -> bool:
             try:
                 return self._journal.settle(
-                    attempt, outcome, status=status, latency_ms=latency_ms, detail=detail
+                    attempt,
+                    outcome,
+                    status=status,
+                    latency_ms=latency_ms,
+                    detail=detail,
+                    declared=declared,
                 )
             except Refused as error:
                 if row_known or error.code is not Code.ATTEMPT:

@@ -85,6 +85,9 @@ If an answer says one of these, **look in Sonarr** before you ask again.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
+Where Sonarr's answer was lost, MCParr reads the series once and adds what it found, if it could
+read it. That does not show whether your change did it.
+
 If the series is already the way you wanted, you are done. If not, ask again after 10 minutes. If
 the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
 
