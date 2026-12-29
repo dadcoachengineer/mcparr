@@ -69,8 +69,8 @@ MCParr refuses, and sends nothing, for:
   running, or that links to one that is not running
 - a container that is not running, or is paused or restarting
 
-It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
-It then reads the container: a restart is one that shows a newer start of the same container.
+It sends the restart once and waits for the container's stop timeout (30 seconds where it sets
+none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer start of the same container.
 Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
 the restart policy may have started it. A restart by someone else at that moment looks the same.
 After a 500, MCParr says that it cannot tell, and what it read.
@@ -144,8 +144,8 @@ here it is Sonarr.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
-Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
-it. That does not show whether your change did it.
+Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
+what it found, if it could read it. That does not show whether your change did it.
 
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
 **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
@@ -190,7 +190,7 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change. A torrent waits the same way, for any change to it.
+  undo the change. A torrent and a container wait the same way, for any change to them.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
   to all series for 60 minutes. Each other change pauses the same way, on its own.
 
