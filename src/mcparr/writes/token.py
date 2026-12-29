@@ -53,6 +53,7 @@ from typing import Final
 
 import anyio
 
+from mcparr.safety.masker import Literal, call_declared
 from mcparr.writes.classes import ActionClass, Confirmer, Tier, allows
 from mcparr.writes.spec import Plan
 
@@ -274,6 +275,9 @@ class Replay:
 
     answer: str = field(repr=False)
     sent: bool
+    declared: tuple[Literal, ...] = field(default=(), repr=False)
+    """What that call had declared sensitive, so that the answer can be masked again by the
+    setting as it is now. Kept in memory with the answer, and nowhere else."""
 
 
 @dataclass(frozen=True)
@@ -317,6 +321,7 @@ class _Entry:
     answer: str = ""
     sent: bool = False
     forget_at: float = math.inf
+    declared: tuple[Literal, ...] = field(default=(), repr=False)
 
 
 class Turn:
@@ -557,7 +562,7 @@ class PreviewStore:
             ):
                 raise PreviewInvalid
             if entry.state is _State.SETTLED:
-                yield Replay(entry.answer, entry.sent)
+                yield Replay(entry.answer, entry.sent, entry.declared)
                 return
             if entry.released is None:
                 break
@@ -641,6 +646,8 @@ class PreviewStore:
         kept = len(answer.encode("utf-8", "surrogatepass")) <= MAX_ANSWER_BYTES
         entry.answer = answer if kept else ANSWER_NOT_KEPT
         entry.state = _State.SETTLED
+        found = call_declared()
+        entry.declared = () if found is None else found.literals
         entry.plan = entry.prompt = None
         entry.forget_at = self._clock() + KEEP_SECONDS
         self._release(entry)

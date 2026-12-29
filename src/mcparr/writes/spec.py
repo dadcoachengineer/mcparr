@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from mcparr.outbound.client import Response, ServiceClient
 from mcparr.outbound.rules import ArgValue, RequestRule, Scalar
+from mcparr.safety.masker import Literal
 from mcparr.writes.classes import (
     PERSON_EFFECTS,
     ActionClass,
@@ -39,15 +40,35 @@ class ActionSpecError(ValueError):
     """An action's spec is not allowed."""
 
 
+def _literals(found: object) -> tuple[Literal, ...]:
+    if type(found) is not tuple or not all(type(one) is Literal for one in found):
+        raise TypeError("declared values are a tuple of the masker's Literal")
+    return found
+
+
 class PlanRefused(Exception):
     """An action's ``plan`` will not preview this change, and nothing may be sent for it.
     ``code`` is a short word for why. ``message`` is a fixed sentence of MCParr's own, which may
-    be shown to the caller: no text of the app goes into either."""
+    be shown to the caller: no text of the app goes into either. ``declared`` is as
+    :attr:`Plan.declared`, for what was read before the refusal. ``names`` are a few names as the
+    app gives them (the profiles that there are): the answer lists them after ``message``,
+    masked and fenced as the app's text. The journal does not get them."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        declared: tuple[Literal, ...] = (),
+        names: tuple[str, ...] = (),
+    ) -> None:
         super().__init__(message)
         self.code: Final = code
         self.message: Final = message
+        self.declared: Final = _literals(declared)
+        if type(names) is not tuple or not all(type(name) is str for name in names):
+            raise TypeError("names are a tuple of texts")
+        self.names: Final = names
 
 
 type ChangeValue = Scalar | tuple[Scalar, ...]
@@ -105,7 +126,14 @@ class Plan:
     ``person_reasons`` says why a person has to confirm this change. ``privacy`` is for an action
     on a torrent alone, and anything but ``PUBLIC``, None included, needs a person. ``items`` are
     the app's titles of the several things one change takes (episodes, albums), each shown to
-    whoever confirms. All three are part of what a later plan must find unchanged."""
+    whoever confirms. All three are part of what a later plan must find unchanged.
+
+    ``declared`` are the values this call read and knows to be sensitive (a tracker's passkeys, a
+    person's name), each with its category. MCParr masks them in every text of the call: what the
+    assistant or the person reads as the service's masking settings say (a credential always),
+    what MCParr writes down whatever they say. It is masked before anything is cut. It is not a
+    part of the fingerprint, is never stored or logged, and ``repr`` leaves it out. A value that
+    would end up in the request is the action's to refuse."""
 
     target: Target
     changes: tuple[Change, ...]
@@ -115,8 +143,10 @@ class Plan:
     person_reasons: frozenset[PersonReason] = frozenset()
     privacy: Privacy | None = None
     items: tuple[str, ...] = ()
+    declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        _literals(self.declared)
         if type(self.person_reasons) is not frozenset or not all(
             type(reason) is PersonReason for reason in self.person_reasons
         ):
@@ -166,9 +196,31 @@ class Outcome(Enum):
 
 @dataclass(frozen=True)
 class ApplyResult:
+    """How ``apply`` ended. An apply whose send raised ``WriteUnknown`` (the answer was lost) reads
+    back once and returns what it found, and never sends again. The outcome then stays unknown
+    unless ``proven`` says otherwise."""
+
     outcome: Outcome
     observed: tuple[Change, ...] = ()
-    """What the read back found, where that differs from the plan."""
+    """What the read back read, each as the thing, what was asked, and what was found. An answer
+    states as read only what is here. ``APPLIED``: each thing it read and found as asked; with
+    none, the answer says only that the change was found as asked. ``DRIFT``: each that is not as
+    asked. ``UNKNOWN``: each thing the change names that was read, as asked or not."""
+    also: tuple[Change, ...] = ()
+    """What else the app changed in the same save (a tag that a rule of the app added), from its
+    old value to its new one. Not a drift: the answer names it beside the change."""
+    proven: bool = False
+    """The read back shows that this change did it, so the outcome (applied or drift) holds also
+    where the answer to the send was lost. That the app is as asked does not show it: someone else
+    may have done it. It never outweighs a refusal."""
+    notes: tuple[str, ...] = ()
+    """Sentences of MCParr's own about what the read back shows, added to the answer. No text of
+    the app goes in."""
+    declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
+    """As :attr:`Plan.declared`, for what the read back read."""
+
+    def __post_init__(self) -> None:
+        _literals(self.declared)
 
 
 class WriteRuleLike(Protocol):
@@ -252,7 +304,12 @@ class ActionSpec:
 
     ``phrase`` begins the question to a person with what a yes does, as "Stop monitoring", for
     the plan's direction: a fixed phrase of MCParr's, never a value from the plan. Without one the
-    question begins with ``title``."""
+    question begins with ``title``.
+
+    ``unknown_statuses`` are the statuses that the app can answer with after it did some or all of
+    the change: the outcome is then unknown, never "refused". The apply catches that
+    ``WriteRefused`` and reads back once, as after a lost answer. ``refusal_notes`` is a sentence
+    of MCParr's own, by the status of such an answer or of a refusal, added to the answer."""
 
     name: str
     title: str
@@ -274,6 +331,8 @@ class ActionSpec:
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
     plan_reasons: frozenset[PersonReason] = frozenset()
+    refusal_notes: Mapping[int, str] = field(default_factory=dict)
+    unknown_statuses: frozenset[int] = frozenset()
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -318,6 +377,17 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        # 401, 403 and 405 say that the request was not let in or not taken: nothing was done.
+        if type(self.unknown_statuses) is not frozenset or not all(
+            type(status) is int and 400 <= status < 500 and status not in (401, 403, 405)
+            for status in self.unknown_statuses
+        ):
+            self._refuse("unknown_statuses are a frozenset of 4xx, but 401, 403 and 405")
+        if not all(
+            type(status) is int and 400 <= status < 500 and type(note) is str and note
+            for status, note in self.refusal_notes.items()
+        ):
+            self._refuse("refusal_notes are sentences by the status of a refusal")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

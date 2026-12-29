@@ -92,6 +92,7 @@ import weakref
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import accumulate
@@ -204,6 +205,58 @@ class Declared:
         if found is None:
             found = self._maskers[key] = Masker(self, shown=shown, held=held)
         return found
+
+
+class _CallValues:
+    """The values one call declared (:func:`declare_for_call`), and the lists made of them."""
+
+    def __init__(self) -> None:
+        self.literals: tuple[Literal, ...] = ()
+        self.made: dict[frozenset[Category], Declared] = {}
+
+
+_CALL_VALUES: contextvars.ContextVar[_CallValues | None] = contextvars.ContextVar(
+    "mcparr_call_values", default=None
+)
+
+
+@contextmanager
+def declaring() -> Iterator[None]:
+    """Within this block (a tool call, and the tasks and threads it starts) values can be declared
+    for the whole call (:func:`declare_for_call`): every text masked from then on has them hidden,
+    also the call's records and the log. They go when the block ends."""
+    token = _CALL_VALUES.set(_CallValues())
+    try:
+        yield
+    finally:
+        _CALL_VALUES.reset(token)
+
+
+def declare_for_call(literals: Iterable[Literal]) -> None:
+    """Add ``literals`` to what the call that is running declares sensitive. Outside
+    :func:`declaring` it raises, so that no value is taken and then forgotten."""
+    found = tuple(literals)
+    if not found:
+        return
+    values = _CALL_VALUES.get()
+    if values is None:
+        raise RuntimeError("a value was declared outside a call")
+    merged = tuple(dict.fromkeys((*values.literals, *found)))
+    if merged != values.literals:
+        values.literals, values.made = merged, {}
+
+
+def call_declared(shown: frozenset[Category] = frozenset()) -> Declared | None:
+    """What the call declared, without the values of the categories in ``shown``; None where that
+    is nothing. A record and the log leave nothing out."""
+    values = _CALL_VALUES.get()
+    if values is None or not values.literals:
+        return None
+    found = values.made.get(shown)
+    if found is None:
+        kept = tuple(one for one in values.literals if one.category not in shown)
+        found = values.made[shown] = Declared(kept)
+    return found if found.literals else None
 
 
 class Span(NamedTuple):
@@ -1477,9 +1530,14 @@ def mask_text(
 
 
 def mask_text_found(
-    value: str, *, lines: bool = False, found: list[bool] | None = None
+    value: str,
+    *,
+    lines: bool = False,
+    found: list[bool] | None = None,
+    declared: Declared | None = None,
 ) -> tuple[str | None, bool]:
-    """:func:`mask_text` with no cut, and whether a value that a call holds was found in the text,
+    """:func:`mask_text` with no cut, the values of ``declared`` masked too, and whether one of
+    them or a value that a call holds was found in the text,
     in any form the masker reads: for a caller that compares the answer with another where it
     was. The bool returned is True only for a value found. Where ``found`` is given, True is also
     added to it where the passes fell back to older output with no value found (see
@@ -1488,8 +1546,9 @@ def mask_text_found(
 
     def run() -> str | None:
         held = current_held()
+        masker = held_masker(held) if declared is None else declared.masker(held=held)
         masked, seen[0] = _mask_found(
-            value if lines else one_line(value), held_masker(held), held, found=found
+            value if lines else one_line(value), masker, held, found=found
         )
         return masked
 
@@ -1682,6 +1741,7 @@ def masked_whole(
     redacted_first: bool = False,
     log: bool = False,
     max_length: int | None = None,
+    declared: Declared | None = None,
 ) -> tuple[str | None, list[str]]:
     """:func:`mask_text` without the cut and the last step, and what main gave for the text (also
     without the step, which the caller puts over it) to compare the result of ours with. Where the
@@ -1698,7 +1758,7 @@ def masked_whole(
     :func:`~mcparr.safety.redact.holding_for_log`), which has a fallback of its own and gives a
     text, never the marker alone where main's log did not. The marker alone comes only from the
     masker."""
-    masked, seen = mask_text_found(text, lines=lines, found=found)
+    masked, seen = mask_text_found(text, lines=lines, found=found, declared=declared)
     held = current_held()
     # Where the masker found no value the text is masked as main masked it: it finds all that the
     # redactor's search for held values does. The log keeps the redactor's search as well.
@@ -1821,7 +1881,7 @@ def _for_log(text: str) -> str:
     stands in its place."""
     found: list[bool] = []
     with unstepped():
-        masked, _ = masked_whole(text, True, found, log=True)
+        masked, _ = masked_whole(text, True, found, log=True, declared=call_declared())
     if masked is None:
         if len(text) <= LOG_MAX_LENGTH:
             return REDACTED

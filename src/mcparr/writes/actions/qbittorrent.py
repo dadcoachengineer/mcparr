@@ -46,10 +46,12 @@ from pydantic import Field
 
 from mcparr import download_code
 from mcparr.kinds import torrents as tq
-from mcparr.kinds.common import InstanceName, text
-from mcparr.kinds.qbittorrent import _searchable, _tracker_urls
+from mcparr.kinds.common import InstanceName
+from mcparr.kinds.qbittorrent import _tracker_urls
 from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import BodyKind, _json_value
+from mcparr.safety.masker import Literal as Declare
+from mcparr.safety.masker import mask, mask_text
 from mcparr.tools.registry import ToolInput
 from mcparr.writes.classes import ActionClass, ArgKind, Confirmer, PersonReason, Privacy
 from mcparr.writes.settings import Tags
@@ -65,6 +67,7 @@ from mcparr.writes.spec import (
     PlanRefused,
     Target,
 )
+from mcparr.writes.wclient import WriteUnknown
 from mcparr.writes.wrules import Names, Text, WriteRule
 
 KIND: Final = "qbittorrent"
@@ -290,16 +293,24 @@ class _Shown:
     def __init__(self, torrent: Mapping[str, Any]) -> None:
         self._hashes = [torrent.get(key) for key in ("hash", "infohash_v1", "infohash_v2")]
         self._declared = tq.declare([dict(torrent)], tq.MAX_DECLARED, _tracker_urls)
+        # For the whole call: the harness masks these in every text of it.
+        self.declared: tuple[Declare, ...] = (
+            () if self._declared is None else self._declared.literals
+        )
 
     def plain(self, value: str) -> bool:
         """Whether ``value`` holds nothing that only this torrent's own values tell as
         sensitive."""
         if self._declared is None or len(value) > MAX_JUDGED or self._codes(value) != value:
             return False
-        # The whole value: the journal keeps far more of it than an answer shows.
-        declared = text(KIND, "torrent.name", value, max_length=_UNCUT, declared=self._declared)
-        usual = text(KIND, "torrent.name", value, max_length=_UNCUT)
-        return _searchable(declared) == _searchable(usual)
+        # The whole value: the journal keeps far more of it than an answer shows. By the masker
+        # itself, since ``text`` adds what the call has declared to both sides.
+        hidden = mask(value, self._declared)
+        return hidden is not None and hidden == mask_text(value)
+
+    def names(self, found: Sequence[str]) -> tuple[str, ...]:
+        """The app's names, for a refusal to list."""
+        return tuple(self._codes(name) for name in found)
 
     def _codes(self, value: str) -> str:
         for found in self._hashes:
@@ -316,11 +327,12 @@ def _target(download: str, torrent: Mapping[str, Any], shown: _Shown) -> Target:
     return Target(identity=f"torrent:{download}", title=shown.title(torrent["name"]))
 
 
-def _not_shown() -> PlanRefused:
+def _not_shown(shown: _Shown) -> PlanRefused:
     return PlanRefused(
         "tracker_value",
         "A category or tag of this change holds a value of the torrent's tracker address, so "
         "MCParr does not show it or change it.",
+        declared=shown.declared,
     )
 
 
@@ -410,14 +422,23 @@ async def plan_category(context: PlanContext, arguments: SetCategoryInput) -> Pl
         await client.aclose()
     if not isinstance(categories, dict):
         raise _unexpected()
-    if wanted not in categories:
-        raise PlanRefused("no_category", "qBittorrent has no category of exactly this name.")
-    if wanted.strip().casefold() == "all" or "*" in wanted or not _CATEGORY_PLACE.accepts(wanted):
-        raise PlanRefused("category_name", "MCParr never sends a category of this name.")
-    old = torrent["category"]
     shown = _Shown(torrent)
+    if wanted not in categories:
+        raise PlanRefused(
+            "no_category",
+            "qBittorrent has no category of exactly this name.",
+            declared=shown.declared,
+            names=shown.names(sorted(categories)),
+        )
+    if wanted.strip().casefold() == "all" or "*" in wanted or not _CATEGORY_PLACE.accepts(wanted):
+        raise PlanRefused(
+            "category_name",
+            "MCParr never sends a category of this name.",
+            declared=shown.declared,
+        )
+    old = torrent["category"]
     if not (shown.plain(wanted) and (not old or shown.plain(old))):
-        raise _not_shown()
+        raise _not_shown(shown)
     no_change = old == wanted
     compared: dict[str, object] = {}
     if not no_change:
@@ -426,8 +447,12 @@ async def plan_category(context: PlanContext, arguments: SetCategoryInput) -> Pl
                 "auto_tmm",
                 "Automatic torrent management is on for this torrent, or qBittorrent does not "
                 "say: another category could move its files.",
+                declared=shown.declared,
             )
-        compared = _keeps_limits(version, torrent, categories, wanted)
+        try:
+            compared = _keeps_limits(version, torrent, categories, wanted)
+        except PlanRefused as found:
+            raise PlanRefused(found.code, found.message, declared=shown.declared) from None
     return Plan(
         target=_target(arguments.download, torrent, shown),
         changes=() if no_change else (Change("category", old or None, wanted),),
@@ -440,6 +465,7 @@ async def plan_category(context: PlanContext, arguments: SetCategoryInput) -> Pl
         },
         no_change=no_change,
         privacy=_privacy(torrent),
+        declared=shown.declared,
     )
 
 
@@ -500,7 +526,8 @@ def _allowed(settings: Tags, wanted: Sequence[str]) -> None:
         raise PlanRefused(
             "tag_not_allowed",
             "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
-            "these is not there.",
+            "these is not there." + ("" if settings.allowed else " No tag is listed there."),
+            names=tuple(sorted(settings.allowed)),
         )
 
 
@@ -530,7 +557,7 @@ async def plan_tags(context: PlanContext, arguments: ChangeTagsInput) -> Plan:
     new = [*old, *changed] if adding else [tag for tag in old if tag not in changed]
     shown = _Shown(torrent)
     if not all(shown.plain(tag) for tag in (*old, *new)):
-        raise _not_shown()
+        raise _not_shown(shown)
     made = adding and any(tag not in known for tag in changed)
     return Plan(
         target=_target(arguments.download, torrent, shown),
@@ -545,6 +572,7 @@ async def plan_tags(context: PlanContext, arguments: ChangeTagsInput) -> Plan:
         no_change=not changed,
         privacy=_privacy(torrent),
         person_reasons=frozenset({PersonReason.NEW_NAME}) if made else frozenset(),
+        declared=shown.declared,
     )
 
 
@@ -602,7 +630,64 @@ async def _read_back(context: ApplyContext, instance: str, found: str) -> dict[s
     return torrents[0] if torrents else None
 
 
-_GONE: Final = ApplyResult(Outcome.DRIFT, (Change("torrent", "listed", "not listed"),))
+_GONE: Final = (Change("torrent", "there", "gone"),)
+
+
+async def _send(context: ApplyContext, instance: str, request: ExpectedRequest) -> bool:
+    """Send ``request`` once. False where the answer was lost: it may or may not have arrived."""
+    try:
+        await context.writer(instance).send(request.rule, body=request.body)
+    except WriteUnknown:
+        return False
+    return True
+
+
+def _category_found(torrent: Mapping[str, Any], asked: str) -> tuple[Change, _Shown]:
+    """The torrent's category as read. One the plan did not ask for was not judged by it."""
+    now = torrent.get("category")
+    if not isinstance(now, str):
+        raise _unexpected()
+    shown = _Shown(torrent)
+    if now and now != asked and not shown.plain(now):
+        now = _NOT_SHOWN
+    return Change("category", asked, now or None), shown
+
+
+def _tags_found(torrent: Mapping[str, Any], asked: list[str]) -> tuple[Change, _Shown]:
+    """The torrent's tags as read: the asked ones, in the asked order, where they are the same."""
+    joined = torrent.get("tags")
+    if not isinstance(joined, str):
+        raise _unexpected()
+    tags = _split(joined)
+    shown = _Shown(torrent)
+    if sorted(tags) == sorted(asked):
+        found = tuple(asked)
+    else:
+        found = tuple(tag if shown.plain(tag) else _NOT_SHOWN for tag in tags)
+    return Change("tags", tuple(asked), found), shown
+
+
+async def _result(
+    context: ApplyContext,
+    instance: str,
+    torrent_hash: str,
+    answered: bool,
+    read: Callable[[Mapping[str, Any]], tuple[Change, _Shown]],
+) -> ApplyResult:
+    """What the torrent shows after the send, read once. Without an answer the outcome stays
+    unknown whatever it shows: another program could have made it so."""
+    try:
+        torrent = await _read_back(context, instance, torrent_hash)
+        if torrent is None:
+            return ApplyResult(Outcome.DRIFT if answered else Outcome.UNKNOWN, _GONE)
+        change, shown = read(torrent)
+    except Exception:  # noqa: BLE001 - only the read back failed; what was sent stands
+        return ApplyResult(Outcome.APPLIED_UNVERIFIED if answered else Outcome.UNKNOWN)
+    if not answered:
+        outcome = Outcome.UNKNOWN
+    else:
+        outcome = Outcome.APPLIED if change.new == change.old else Outcome.DRIFT
+    return ApplyResult(outcome, (change,), declared=shown.declared)
 
 
 async def apply_category(context: ApplyContext, plan: Plan) -> ApplyResult:
@@ -611,21 +696,10 @@ async def apply_category(context: ApplyContext, plan: Plan) -> ApplyResult:
     found, category = _planned_category(plan)
     request = expected_category(plan)
     (instance,) = context.instances(KIND)
-    await context.writer(instance).send(request.rule, body=request.body)
-    try:
-        torrent = await _read_back(context, instance, found)
-        if torrent is None:
-            return _GONE
-        now = torrent.get("category")
-        if not isinstance(now, str):
-            raise _unexpected()
-    except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
-        return ApplyResult(Outcome.APPLIED_UNVERIFIED)
-    if now != category:
-        # What the torrent has now was not judged by the plan.
-        found_now = now if not now or _Shown(torrent).plain(now) else _NOT_SHOWN
-        return ApplyResult(Outcome.DRIFT, (Change("category", category, found_now or None),))
-    return ApplyResult(Outcome.APPLIED)
+    answered = await _send(context, instance, request)
+    return await _result(
+        context, instance, found, answered, lambda torrent: _category_found(torrent, category)
+    )
 
 
 async def apply_tags(context: ApplyContext, plan: Plan) -> ApplyResult:
@@ -633,22 +707,10 @@ async def apply_tags(context: ApplyContext, plan: Plan) -> ApplyResult:
     found, _, _, new = _planned_tags(plan)
     request = expected_tags(plan)
     (instance,) = context.instances(KIND)
-    await context.writer(instance).send(request.rule, body=request.body)
-    try:
-        torrent = await _read_back(context, instance, found)
-        if torrent is None:
-            return _GONE
-        now = torrent.get("tags")
-        if not isinstance(now, str):
-            raise _unexpected()
-    except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
-        return ApplyResult(Outcome.APPLIED_UNVERIFIED)
-    tags = _split(now)
-    if sorted(tags) != sorted(new):
-        shown = _Shown(torrent)
-        found_now = tuple(tag if shown.plain(tag) else _NOT_SHOWN for tag in tags)
-        return ApplyResult(Outcome.DRIFT, (Change("tags", tuple(new), found_now),))
-    return ApplyResult(Outcome.APPLIED)
+    answered = await _send(context, instance, request)
+    return await _result(
+        context, instance, found, answered, lambda torrent: _tags_found(torrent, new)
+    )
 
 
 SET_CATEGORY: Final = ActionSpec(

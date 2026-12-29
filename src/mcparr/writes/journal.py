@@ -49,7 +49,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -787,6 +787,7 @@ class Journal:
         health: Health | None = None,
         mask: Callable[[str], str] | None = None,
         holds: Callable[[str], bool] | None = None,
+        split: Callable[[Sequence[str]], bool] | None = None,
         wall: Callable[[], float] = time.time,
         disk_free: Callable[[Path], int] | None = None,
     ) -> None:
@@ -795,6 +796,7 @@ class Journal:
         self.process = process or process_name()
         self.health = health if health is not None else Health()
         self._mask = mask
+        self._split = split
         self._holds = holds
         self._wall = wall
         self._disk_free = disk_free or (lambda path: shutil.disk_usage(path).free)
@@ -1559,6 +1561,17 @@ class Journal:
                     return WITHHELD
             return _with_items(plan, items, room)
 
+        def across() -> bool:
+            """Whether a value the call declared lies across the target and an item, or two
+            items. A split that cannot be looked for counts as one."""
+            if not entry.items or self._split is None:
+                return False
+            try:
+                return self._split((_encodable(entry.target or ""), *map(_encodable, entry.items)))
+            except Exception:  # noqa: BLE001 - a text that cannot be looked at is not stored
+                _log.exception("a journal item was not looked at")
+                return True
+
         def shaped(value: str | None, fits: Callable[[str], bool]) -> str | None:
             nonlocal held
             if value is None:
@@ -1578,6 +1591,7 @@ class Journal:
         def word(value: str | None) -> str | None:
             return shaped(value, lambda text: _WORD.fullmatch(text) is not None)
 
+        split = across()
         stored: dict[str, object] = {
             "token_id": word(entry.token_id),
             "tier": word(entry.tier),
@@ -1586,9 +1600,9 @@ class Journal:
             "tool": free("tool", entry.tool),
             "instance": free("instance", entry.instance),
             "class": word(entry.action_class),
-            "target": free("target", entry.target),
+            "target": WITHHELD if split else free("target", entry.target),
             "target_ref": self._target_ref(entry.target_ref),
-            "plan": planned(),
+            "plan": WITHHELD if split else planned(),
             "fingerprint": shaped(
                 entry.fingerprint, lambda text: _FINGERPRINT.fullmatch(text) is not None
             ),

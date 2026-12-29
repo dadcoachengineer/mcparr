@@ -28,6 +28,8 @@ from mcparr.kinds.common import text
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.login import LoginGate
 from mcparr.outbound.rules import RequestList, RequestNotAllowed
+from mcparr.safety.masker import declare_for_call, declaring
+from mcparr.safety.unfence import unfence_name
 from mcparr.service import McpService, build_action_registry
 from mcparr.token_watch import TokenWatch
 from mcparr.tokens import make_token, set_token_tier
@@ -49,7 +51,7 @@ from mcparr.writes.spec import (
     Target,
     WriteSender,
 )
-from mcparr.writes.wclient import WriteClient, WriteNotSent, WriteRefused, WriteUnknown
+from mcparr.writes.wclient import WriteClient, WriteNotSent, WriteRefused
 from mcparr.writes.wrules import WriteList, build_write_request
 from writes.action_fixtures import register
 from writes.person_rig import CLIENT, Person, serving
@@ -986,6 +988,7 @@ async def test_what_came_meanwhile_and_holds_a_passkey_is_not_told(tags: bool) -
     assert result.outcome is Outcome.DRIFT
     assert PASSKEY not in str(result.observed)
     assert "(not shown)" in str(result.observed)
+    assert PASSKEY in [one.value for one in result.declared]
 
 
 @pytest.mark.parametrize("tags", [False, True])
@@ -995,7 +998,7 @@ async def test_a_torrent_gone_at_the_read_back_is_not_a_success(tags: bool) -> N
     app.faults[(*INFO, 2)] = answer(200, b"[]")
     result = await apply(app, plan)
     assert result.outcome is Outcome.DRIFT
-    assert result.observed == (Change("torrent", "listed", "not listed"),)
+    assert result.observed == (Change("torrent", "there", "gone"),)
 
 
 async def test_a_category_of_a_form_that_is_never_sent() -> None:
@@ -1013,7 +1016,7 @@ async def test_a_torrent_removed_before_the_send_answers_200_and_is_drift() -> N
     app.torrents.pop(0)
     result = await apply(app, plan)
     assert result.outcome is Outcome.DRIFT
-    assert result.observed == (Change("torrent", "listed", "not listed"),)
+    assert result.observed == (Change("torrent", "there", "gone"),)
 
 
 @pytest.mark.parametrize("tags", [False, True])
@@ -1065,16 +1068,13 @@ async def test_a_204_is_a_success() -> None:
 @pytest.mark.parametrize(
     ("fault", "error"),
     [
-        (cut(httpx.ReadError), WriteUnknown),
-        (cut(httpx.ReadTimeout), WriteUnknown),
         (cut(httpx.ConnectError), WriteNotSent),
-        (answer(500), WriteUnknown),
         (answer(400), WriteRefused),
         (answer(401), WriteRefused),
         (answer(403), WriteRefused),
         (answer(409, b"Incorrect category name"), WriteRefused),
     ],
-    ids=["cut", "timeout", "unreachable", "500", "400", "401", "403", "409"],
+    ids=["unreachable", "400", "401", "403", "409"],
 )
 @pytest.mark.parametrize("tags", [False, True])
 async def test_a_send_that_fails_is_not_sent_again(
@@ -1087,6 +1087,52 @@ async def test_a_send_that_fails_is_not_sent_again(
         await apply(app, plan)
     assert len(app.writes) == 1
     assert app.log[-1] in (ADD, SET)
+
+
+LOST = [cut(httpx.ReadError), cut(httpx.ReadTimeout), answer(500)]
+
+
+@pytest.mark.parametrize("fault", LOST, ids=["cut", "timeout", "500"])
+@pytest.mark.parametrize("done", [False, True])
+@pytest.mark.parametrize("tags", [False, True])
+async def test_a_lost_answer_is_unknown_with_what_was_read(
+    fault: Fault, done: bool, tags: bool
+) -> None:
+    app = FakeQbit()
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    if done:
+        app.torrent.update({"tags": "reviewed, keep, old"} if tags else {"category": "movies"})
+    app.faults[(*(ADD if tags else SET), 1)] = fault
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.UNKNOWN
+    assert not result.proven
+    if tags:
+        new = ("keep", "old", "reviewed")
+        assert result.observed == (Change("tags", new, new if done else ("keep", "old")),)
+    else:
+        assert result.observed == (Change("category", "movies", "movies" if done else "tv"),)
+    # One send and one read back.
+    assert len(app.writes) == 1
+    assert app.log[-2:] == [LOGIN, INFO]
+
+
+@pytest.mark.parametrize(
+    ("read", "observed"),
+    [
+        (answer(200, b"[]"), (Change("torrent", "there", "gone"),)),
+        (answer(500), ()),
+    ],
+    ids=["gone", "unread"],
+)
+async def test_a_lost_answer_and_no_torrent_to_tell_of(
+    read: Fault, observed: tuple[Change, ...]
+) -> None:
+    app = FakeQbit()
+    plan = await plan_category(app)
+    app.faults[(*SET, 1)] = cut(httpx.ReadError)
+    app.faults[(*INFO, 2)] = read
+    result = await apply(app, plan)
+    assert (result.outcome, result.observed) == (Outcome.UNKNOWN, observed)
 
 
 def test_a_plan_with_nothing_clear_to_send_sends_nothing() -> None:
@@ -1122,7 +1168,9 @@ MODEL = {SET_NAME: "model", TAGS_NAME: "model"}
 SOCKET = ("127.0.0.1",)
 
 
-def qbit_document(confirmers: dict[str, str], hosts: list[str]) -> dict[str, Any]:
+def qbit_document(
+    confirmers: dict[str, str], hosts: list[str], allowed: list[str]
+) -> dict[str, Any]:
     return {
         "instances": [
             {
@@ -1144,7 +1192,7 @@ def qbit_document(confirmers: dict[str, str], hosts: list[str]) -> dict[str, Any
             "instances": {INSTANCE: {"local": True, "actions": {SET_NAME: True, TAGS_NAME: True}}},
             "confirmers": confirmers,
             "person_clients": [CLIENT],
-            "tags": {"allowed": sorted(OWNER_TAGS)},
+            "tags": {"allowed": sorted(allowed)},
             "limits": {"cooldown_minutes": 0},
         },
     }
@@ -1161,6 +1209,7 @@ class QbitRig(Rig):
         confirmers: dict[str, str] | None = None,
         *,
         hosts: tuple[str, ...] = (),
+        allowed: list[str] | None = None,
     ) -> None:
         data_dir.mkdir(exist_ok=True)
         self.data_dir = data_dir
@@ -1169,7 +1218,13 @@ class QbitRig(Rig):
             "QBIT_PASSWORD": CREDENTIALS["password"],
         }
         register(monkeypatch, SET_CATEGORY, CHANGE_TAGS)
-        self.write(qbit_document(MODEL if confirmers is None else confirmers, list(hosts)))
+        self.write(
+            qbit_document(
+                MODEL if confirmers is None else confirmers,
+                list(hosts),
+                sorted(OWNER_TAGS) if allowed is None else allowed,
+            )
+        )
         self.db = Database(data_dir / "mcparr.db")
         for name in self.env:
             self.db.confirm_binding(f"env:{name}", "http://192.0.2.20:8080")
@@ -1193,9 +1248,9 @@ class QbitRig(Rig):
             self.service.server, lambda: self.service.runtime, tokens=lambda: self.watch.current
         )
 
-    def code(self) -> str:
+    def code(self, identifier: str = HASH) -> str:
         with download_code.deriving(self.service.runtime.credentials.install_secret):
-            found = download_code.code(HASH)
+            found = download_code.code(identifier)
         assert found is not None
         return found
 
@@ -1383,9 +1438,11 @@ async def test_the_answer_of_a_send_that_fails(
         result = await c.call({**arguments, "confirm_token": code_of(preview)}, name=SET_NAME)
     assert words in said(result), said(result)
     assert app.writes == [SET]
-    # The plan read again and the send, each with its login: none follows the refusal.
-    assert app.log.count(LOGIN) == logins + 2
-    assert app.log[-1] == SET
+    # The plan read again and the send, each with its login. After a refusal nothing follows;
+    # after a lost answer, one read.
+    lost = words == "cannot tell whether"
+    assert app.log.count(LOGIN) == logins + 2 + lost
+    assert app.log[-1] == (INFO if lost else SET)
 
 
 async def test_the_journal_holds_the_tags_in_words(
@@ -1414,3 +1471,128 @@ async def test_a_rename_of_a_torrent_whose_name_is_hidden_ends_the_code(
         result = await c.call({**arguments, "confirm_token": code_of(preview)}, name=name)
     assert result["isError"]
     assert app.writes == []
+
+
+@pytest.mark.parametrize(("name", "named"), [(SET_NAME, "movies"), (TAGS_NAME, "reviewed")])
+async def test_the_answer_names_what_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, named: str
+) -> None:
+    app = FakeQbit()
+    rig = QbitRig(tmp_path, monkeypatch, app)
+    arguments = category_call(rig) if name == SET_NAME else tags_call(rig)
+    async with rig.running() as c:
+        preview = await c.call(arguments, name=name)
+        done = await c.call({**arguments, "confirm_token": code_of(preview)}, name=name)
+    (read,) = [line for line in said(done).splitlines() if line.startswith("Read back from")]
+    assert named in read
+    assert "it was found as asked" not in read
+    assert "read_narrower" not in done["structuredContent"]
+
+
+async def test_a_lost_answer_tells_what_was_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeQbit()
+    app.faults[(*SET, 1)] = cut(httpx.ReadError)
+    rig = QbitRig(tmp_path, monkeypatch, app)
+    arguments = category_call(rig)
+    async with rig.running() as c:
+        preview = await c.call(arguments, name=SET_NAME)
+        result = await c.call({**arguments, "confirm_token": code_of(preview)}, name=SET_NAME)
+    assert "cannot tell whether qBittorrent made the change" in said(result)
+    assert "Read back from qBittorrent: category is " in said(result)
+    assert "does not show whether this change did it" in said(result)
+    assert app.writes == [SET]
+
+
+async def test_refusals_list_the_names_there_are(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL)
+    app.categories[f"x {PASSKEY}"] = category(app.version, f"x {PASSKEY}")
+    app.categories[f"c {HASH}"] = category(app.version, f"c {HASH}")
+    rig = QbitRig(tmp_path, monkeypatch, app)
+    async with rig.running() as c:
+        missing = await c.call(category_call(rig, category="nothing"), name=SET_NAME)
+        tag = await c.call(tags_call(rig, "unlisted"), name=TAGS_NAME)
+    for found in ("movies", "tv/4k", "dl-"):
+        assert found in said(missing)
+    assert PASSKEY not in said(missing)
+    no_hash(said(missing))
+    for found in OWNER_TAGS:
+        assert found in said(tag)
+    assert app.writes == []
+    assert PASSKEY not in rig.recorded() + said(tag)
+    assert "movies" not in rig.recorded()
+
+
+async def test_no_allowed_tag_is_said(tmp_path: Path) -> None:
+    app = FakeQbit()
+    with pytest.raises(PlanRefused) as caught:
+        await plan_tags(app, ["reviewed"], settings=Tags())
+    assert "No tag is listed there." in caught.value.message
+    assert caught.value.names == ()
+
+
+ODD_CATEGORY = "Films & <Series>"
+ODD_TAG = "rock & roll <live>"
+
+
+async def test_the_names_as_the_reads_give_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fenced and escaped, as ``qbittorrent_categories`` and ``qbittorrent_torrents`` show a
+    category, and sent to qBittorrent as it holds it. No read gives a torrent's tags, so the tag
+    is taken from the list that a refusal gives."""
+    other = "Shows & <Films>"
+    app = FakeQbit(tags=ODD_TAG, category=other)
+    for name in (ODD_CATEGORY, other):
+        app.categories[name] = category(app.version, name)
+    app.torrents[1]["category"] = other
+    rig = QbitRig(tmp_path, monkeypatch, app, allowed=[ODD_TAG])
+    async with rig.running() as c:
+        listed = await c.call({}, name="qbittorrent_categories")
+        torrents = await c.call({"category": other}, name="qbittorrent_torrents")
+        refused = await c.call(tags_call(rig, "unlisted", change="remove"), name=TAGS_NAME)
+        (given,) = [n for n in listed["structuredContent"]["categories"] if "Films &amp; " in n]
+        row = next(
+            item
+            for item in torrents["structuredContent"]["items"]
+            if item["download"] == rig.code()
+        )
+        tag = said(refused).split("Names: ")[1].split("<</>>")[0] + "<</>>"
+        for found in (given, row["category"], tag):
+            assert found.startswith("<<untrusted:")
+            assert "&amp;" in found
+        # The reads are not what this module's check of requests is about.
+        app.log.clear()
+        app.queries.clear()
+        app.headers.clear()
+        calls = (
+            (TAGS_NAME, {"download": row["download"], "change": "remove", "tags": [tag]}),
+            # Another torrent: a second change of one torrent has to wait.
+            (SET_NAME, {"download": rig.code(OTHER), "category": given}),
+        )
+        for name, arguments in calls:
+            preview = await c.call(arguments, name=name)
+            done = await c.call({**arguments, "confirm_token": code_of(preview)}, name=name)
+            assert done["structuredContent"]["status"] == "applied", said(done)
+    assert [dict(parse_qsl(body.decode())) for body in app.bodies] == [
+        {"hashes": HASH, "tags": ODD_TAG},
+        {"hashes": OTHER, "category": ODD_CATEGORY},
+    ]
+    # And back to the category the torrent had, by the string its row gave.
+    app.torrent["category"] = ODD_CATEGORY
+    plan = await plan_category(app, unfence_name(row["category"]))
+    assert plan.changes[0].new == other
+
+
+async def test_what_the_call_declared_does_not_make_a_value_plain() -> None:
+    """The plan is made again after a yes, in a call that holds the first one's values."""
+    app = FakeQbit(tracker=PRIVATE_URL, name=f"Made Up {PASSKEY}", tags=f"x {PASSKEY}")
+    with declaring():
+        first = await plan_category(app)
+        assert first.declared
+        declare_for_call(first.declared)
+        assert (await plan_category(app)).target == first.target
+        assert await refusal(plan_tags(app, ["reviewed"]), app) == "tracker_value"
