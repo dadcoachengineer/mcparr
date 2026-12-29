@@ -16,12 +16,14 @@ from mcparr.tools.registry import ToolInput
 from mcparr.writes.actions import arr
 from mcparr.writes.actions.arr import ArrApp, Seen
 from mcparr.writes.classes import ActionClass, ArgKind, Confirmer
+from mcparr.writes.settings import TAG_NOT_ALLOWED, unread_tags
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
     ApplyResult,
     Change,
     ExpectedRequest,
+    OwnerSetting,
     Plan,
     PlanContext,
     PlanRefused,
@@ -32,6 +34,8 @@ from mcparr.writes.wrules import IdList, Numbers, Text, WholeNumber, WriteRule, 
 MAX_TAGS: Final = 10
 MAX_LABEL: Final = 64
 LABEL: Final = "[a-z0-9-]+"
+# Sonarr and Lidarr take any label, one with a comma or a space too.
+ANY_LABEL: Final = "(?s).+"
 
 # The arguments every action of these apps ends with.
 DryRun = Annotated[bool, Field(description="true to preview alone, without a code")]
@@ -66,34 +70,34 @@ class CreateTagInput(ToolInput):
     confirm_token: ConfirmToken = None
 
 
-def _settled(context: PlanContext, instance: str, wanted: tuple[str, ...]) -> None:
+def _settled(
+    context: PlanContext, instance: str, wanted: tuple[str, ...], *, nameable: str
+) -> None:
     """Hold the owner's tag settings, in both directions. The apps store a label in lower case,
     so an allowed one is compared as ``lower()`` makes it. ``protected`` is compared with
     ``casefold()``, which only ever protects more."""
     settings = context.tags(instance)
     if settings.protected is None:
-        raise PlanRefused(
-            "tags_unread",
-            "MCParr's owner's protected tags cannot be read, so no tag is changed.",
-        )
+        raise unread_tags(settings, "writes.tags.protected")
     protected = {tag.casefold() for tag in settings.protected}
     if any(tag.casefold() in protected for tag in wanted):
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
     allowed = {tag.lower() for tag in settings.allowed}
     if any(tag.lower() not in allowed for tag in wanted):
-        # The owner's own allowed labels, those an app can have and none protects.
+        if any(place == "writes.tags.allowed" for place, _ in settings.faults):
+            raise unread_tags(settings, "writes.tags.allowed")
+        # The owner's own allowed labels, those of the form ``nameable`` and none protects.
         listed = tuple(
             sorted(
                 label
                 for label in allowed
-                if re.fullmatch(LABEL, label) and label.casefold() not in protected
+                if re.fullmatch(nameable, label) and label.casefold() not in protected
             )
         )
         none = "" if listed else " None can be changed."
         raise PlanRefused(
             "tag_not_allowed",
-            "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
-            f"these is not there.{none}",
+            f"{TAG_NOT_ALLOWED}{none}",
             names=listed,
         )
 
@@ -263,7 +267,7 @@ def change_tags_action(
     async def plan(context: PlanContext, arguments: Any) -> Plan:
         instance = arr.instance_of(context, app, arguments.instance)
         wanted = tuple(arguments.tags)
-        _settled(context, instance, wanted)
+        _settled(context, instance, wanted, nameable=ANY_LABEL if app.any_label else LABEL)
         started, app_name = await arr.read_status(context, app, instance)
         item = await arr.plan_item(
             context,
@@ -272,7 +276,7 @@ def change_tags_action(
             getattr(arguments, app.id_name),
             getattr(arguments, app.public_name),
         )
-        known = await arr.tags(context, app, instance)
+        known = await arr.app_tags(context, app, instance)
         ids: list[int] = []
         for label in wanted:
             # As the apps lower a label, so that no other tag is taken for the one named.
@@ -359,7 +363,7 @@ def change_tags_action(
             # Of the tags asked for, those the item now has, or no longer has.
             held = tuple(one for one in send if (one in item.tags) is (how == "add"))
             field = "asked_tags_on_the_item" if how == "add" else "asked_tags_off_the_item"
-            known = await arr.tags(context, app, instance)
+            known = await arr.app_tags(context, app, instance)
             change = Change(field, sent_labels, arr.labels(known, held))
             expected_now = (after - set(send)) | (set(send) & set(item.tags))
             return Seen(
@@ -382,6 +386,7 @@ def change_tags_action(
         meaning=meaning,
         phrase=phrase,
         owner_may_delegate=True,
+        owner_settings=frozenset({OwnerSetting.TAGS}),
         plan_reads=(
             "status",
             app.noun,
@@ -411,9 +416,9 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         label: str = arguments.label
         if _means_every(label):
             raise PlanRefused("reserved_label", "MCParr does not send this word as a label.")
-        _settled(context, instance, (label,))
+        _settled(context, instance, (label,), nameable=LABEL)
         started, app_name = await arr.read_status(context, app, instance)
-        known = await arr.tags(context, app, instance)
+        known = await arr.app_tags(context, app, instance)
         exists = any(one.lower() == label.lower() for one in known.values())
         return Plan(
             target=Target(identity=f"tag:{label}", title=label),
@@ -448,7 +453,7 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         label = planned(plan)
 
         async def look(instance: str) -> Seen:
-            known = await arr.tags(context, app, instance)
+            known = await arr.app_tags(context, app, instance)
             exists = label in known.values()
             made = (Change("tag", label, label),) if exists else ()
             return arr.seen(Change("tag_exists", True, exists), made=made)
@@ -469,5 +474,6 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         # A new name in the app: a person, always.
         owner_may_delegate=False,
         plan_reads=("status", "tags"),
+        owner_settings=frozenset({OwnerSetting.TAGS}),
         write_rules=(rule,),
     )

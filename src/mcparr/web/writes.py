@@ -11,16 +11,19 @@ on here either, and the view names it. The record in the journal is made with th
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import logging
+import sys
 import time
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 import yaml
 
 from mcparr import yamlstrict
-from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config
+from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config, proxy_hosts
 from mcparr.web.instances import (
     InstanceError,
     Workspace,
@@ -52,12 +55,16 @@ from mcparr.writes.settings import (
     MAX_PREVIEW_MINUTES,
     MIN_PREVIEW_MINUTES,
     PREVIEW_MINUTES,
+    RESTART_LISTS,
+    TAG_LISTS,
     TARGET_KEY,
     WriteSettings,
+    lists_of,
+    name_list_fault,
     resolve,
     weakened,
 )
-from mcparr.writes.spec import ActionSpec
+from mcparr.writes.spec import ActionSpec, OwnerSetting
 
 if TYPE_CHECKING:
     from mcparr.service import McpService
@@ -67,36 +74,40 @@ _log = logging.getLogger("mcparr.web")
 # One plain sentence for the owner on what an action can do. An action without one here shows the
 # first sentence of its description.
 OWNER_SENTENCES: Final[Mapping[str, str]] = {
-    "docker_restart_container": "Restarts one container that config.yaml lists as restartable; "
-    "work running in that app is lost.",
+    "docker_restart_container": "Restarts one container listed as restartable in Settings, "
+    "Changes (or config.yaml); work running in that app is lost.",
     "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
     "then download episodes of a series that is monitored.",
     "qbittorrent_set_category": "Sets one torrent's category; other tools may act on the category.",
-    "qbittorrent_change_tags": "Adds or removes tags of one torrent, only those in "
-    "writes.tags.allowed in config.yaml; other tools may act on a tag.",
+    "qbittorrent_change_tags": "Adds or removes tags of one torrent, only those allowed in "
+    "Settings, Changes (or config.yaml); other tools may act on a tag.",
     "seerr_decline_request": "Declines one pending request; the person who asked, and Seerr's "
     "notification channels, can be told, and MCParr can't undo it.",
     "sonarr_set_episodes_monitored": "Monitors or unmonitors episodes of a series; Sonarr's "
     "automatic checks can then download the monitored ones.",
     "sonarr_set_quality_profile": "Sets a series' quality profile; Sonarr can then download "
     "upgrades or other releases.",
-    "sonarr_change_tags": "Adds or removes a series' tags; tags steer downloads, so this can "
-    "start or drop one.",
-    "sonarr_create_tag": "Creates one tag in Sonarr, on nothing.",
+    "sonarr_change_tags": "Adds or removes a series' tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
+    "sonarr_create_tag": "Creates one tag in Sonarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
     "radarr_set_monitored": "Monitors or unmonitors one movie; Radarr's automatic checks can "
     "then download a movie that is monitored. Saving can unmatch a queued download.",
     "radarr_set_quality_profile": "Sets a movie's quality profile; Radarr can then download an "
     "upgrade or another release. Saving can unmatch a queued download.",
-    "radarr_change_tags": "Adds or removes a movie's tags; tags steer downloads, so this can "
-    "start or drop one. Saving can unmatch a queued download.",
-    "radarr_create_tag": "Creates one tag in Radarr, on nothing.",
+    "radarr_change_tags": "Adds or removes a movie's tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one."
+    " Saving can unmatch a queued download.",
+    "radarr_create_tag": "Creates one tag in Radarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
     "lidarr_set_albums_monitored": "Monitors or unmonitors albums of an artist; Lidarr's "
     "automatic checks can then download the monitored ones.",
     "lidarr_set_quality_profile": "Sets an artist's quality profile; Lidarr can then download "
     "upgrades or other releases.",
-    "lidarr_change_tags": "Adds or removes an artist's tags; tags steer downloads, so this can "
-    "start or drop one.",
-    "lidarr_create_tag": "Creates one tag in Lidarr, on nothing.",
+    "lidarr_change_tags": "Adds or removes an artist's tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
+    "lidarr_create_tag": "Creates one tag in Lidarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
 }
 
 
@@ -444,6 +455,90 @@ def _unmarked_limits(limits: object, shown: Sequence[Mapping[str, Any]]) -> list
     return found
 
 
+def _reading(actions: Mapping[str, ActionSpec], setting: OwnerSetting) -> set[str]:
+    """The kinds of app that have an action which reads ``setting``."""
+    return {action.service for action in actions.values() if setting in action.owner_settings}
+
+
+def _tags_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> dict[str, Any] | None:
+    """The owner's tag lists as written, or None where no configured app's action reads them."""
+    reading = _reading(actions, OwnerSetting.TAGS)
+    apps = sorted({app_title(i.kind) for i in ws.config.instances if i.kind in reading})
+    if not apps:
+        return None
+    written = ws.config.writes
+    found = None
+    if written is None or isinstance(written, Mapping):
+        found = lists_of(_mapping(written).get("tags"), TAG_LISTS)
+    lists = {key: [] if found is None else found[key] for key in TAG_LISTS}
+    # The changes that read the lists: the page says whether one is on.
+    changes = _reading_actions(actions, OwnerSetting.TAGS)
+    return {"apps": apps, "actions": changes, "readable": found is not None, **lists}
+
+
+def _reading_actions(actions: Mapping[str, ActionSpec], setting: OwnerSetting) -> list[str]:
+    """The names of the actions that read ``setting``."""
+    return [action.name for action in actions.values() if setting in action.owner_settings]
+
+
+@functools.cache
+def _folds() -> Mapping[str, str]:
+    """Each character that ``str.casefold`` changes, with what it gives: the page compares two
+    names the way MCParr does, also one that is typed and not saved."""
+    characters = map(chr, range(sys.maxunicode + 1))
+    return MappingProxyType({c: c.casefold() for c in characters if c.casefold() != c})
+
+
+def _proxy_names(url: str | None, names: Sequence[str]) -> list[str]:
+    hosts = proxy_hosts(url)
+    return [name for name in names if name.casefold() in hosts]
+
+
+def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[dict[str, Any]]:
+    """The container lists as written, of each instance whose app's action reads them."""
+    reading = _reading(actions, OwnerSetting.RESTARTS)
+    written = ws.config.writes
+    section = _mapping(written).get("docker")
+    whole = written is None or isinstance(written, Mapping)
+    labels = instance_labels(ws.config)
+    listed = []
+    for instance in ws.config.instances:
+        if instance.kind not in reading:
+            continue
+        found = None
+        if whole and (section is None or isinstance(section, Mapping)):
+            found = lists_of(_mapping(section).get(instance.name), RESTART_LISTS)
+        lists = {key: [] if found is None else found[key] for key in RESTART_LISTS}
+        listed.append(
+            {
+                "name": instance.name,
+                "label": labels.get(instance.name, instance.name),
+                "app": app_title(instance.kind),
+                "enabled": instance.enabled,
+                "readable": found is not None,
+                # What a container of the instance's own proxy goes by: never restarted.
+                "proxy": sorted(proxy_hosts(instance.url)),
+                # The changes that restart: the page says whether one is on.
+                "actions": [
+                    action.name
+                    for action in actions.values()
+                    if action.service == instance.kind
+                    and OwnerSetting.RESTARTS in action.owner_settings
+                ],
+                # The changes that restart and that the owner may give to the assistant.
+                "restart_actions": [
+                    action.name
+                    for action in actions.values()
+                    if action.service == instance.kind
+                    and OwnerSetting.RESTARTS in action.owner_settings
+                    and action.owner_may_delegate
+                ],
+                **lists,
+            }
+        )
+    return listed
+
+
 def page_view(
     ws: Workspace,
     actions: Mapping[str, ActionSpec],
@@ -493,7 +588,16 @@ def page_view(
             }
         )
     limits = [_limit_view(section, settings, k, v) for k, v in limits_offered(actions).items()]
+    # Only where an action reads them: an answer without them offers no list.
+    lists: dict[str, Any] = {}
+    if (tags := _tags_view(ws, actions)) is not None:
+        lists["tags"] = tags
+    if containers := _containers_view(ws, actions):
+        lists["containers"] = containers
+    if lists:
+        lists["fold"] = dict(_folds())
     return {
+        **lists,
         "revision": view["revision"],
         "has_actions": bool(actions),
         "enabled": section.get("enabled") is True,
@@ -570,11 +674,77 @@ def _set_confirmers(
     _keep(section, "confirmers", confirmers)
 
 
+def _list_change(value: object, key: str, *, containers: bool) -> list[str]:
+    """``value`` as the list to write, or InstanceError (400) naming the field ``key``."""
+    fault = "not a list of names" if value is None else None
+    fault = fault or name_list_fault(value, containers=containers)
+    if fault is not None:
+        where = (
+            f"writes.docker.{key.removeprefix('containers.')}" if containers else f"writes.{key}"
+        )
+        raise InstanceError(400, f"{where}: {fault}", field=key)
+    return list(dict.fromkeys(cast(list[str], value)))
+
+
+def _set_list(holder: dict[Any, Any], key: str, names: list[str]) -> None:
+    """An empty list is written only over one that is there: none is empty too."""
+    if names or key in holder:
+        holder[key] = names
+
+
+def _set_tags(
+    ws: Workspace, section: dict[Any, Any], value: object, actions: Mapping[str, ActionSpec]
+) -> None:
+    offered = set(TAG_LISTS) if _tags_view(ws, actions) is not None else set()
+    asked = _asked(value, offered, "tags")
+    if not asked:
+        return
+    # A list typed over what cannot be read would end the protection of every tag.
+    if lists_of(section.get("tags"), TAG_LISTS) is None:
+        raise _refuse(_CANNOT_REPLACE)
+    tags = _child(section, "tags")
+    for key, names in asked.items():
+        _set_list(tags, key, _list_change(names, f"tags.{key}", containers=False))
+    _keep(section, "tags", tags)
+
+
+def _set_containers(
+    ws: Workspace, section: dict[Any, Any], value: object, actions: Mapping[str, ActionSpec]
+) -> None:
+    reading = _reading(actions, OwnerSetting.RESTARTS)
+    instances = {i.name: i for i in ws.config.instances if i.kind in reading}
+    wanted = _asked(value, set(instances), "containers")
+    if not wanted:
+        return
+    docker = _child(section, "docker")
+    for name, change in wanted.items():
+        asked = _asked(change, set(RESTART_LISTS), name)
+        if not asked:
+            continue
+        before = lists_of(docker.get(name), RESTART_LISTS)
+        if before is None:
+            raise _refuse(_CANNOT_REPLACE)
+        entry = _child(docker, name)
+        for key, names in asked.items():
+            field = f"containers.{name}.{key}"
+            listed = _list_change(names, field, containers=True)
+            # One already in the file does not hold up a save, which may take another out.
+            new = [one for one in listed if one not in before[key]]
+            if key != "essential" and (proxy := _proxy_names(instances[name].url, new)):
+                why = f"this instance's own proxy is never restarted: {proxy[0]}"
+                raise InstanceError(400, f"writes.docker.{name}.{key}: {why}", field=field)
+            _set_list(entry, key, listed)
+        _keep(docker, name, entry)
+    _keep(section, "docker", docker)
+
+
 def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) -> dict[Any, Any]:
     """The ``writes`` section as it would be with ``patch``, the changes made on the page: the
     main switch, the switches of instances and actions of this build, who confirms the actions
-    that can be delegated, and its numbers. Raises InstanceError (400) for anything else."""
-    top = _asked(patch, {"enabled", "instances", "limits", "confirmers"}, "the change")
+    that can be delegated, its numbers, and the lists of tags and containers that an action of
+    this build reads. Raises InstanceError (400) for anything else."""
+    offers = {"enabled", "instances", "limits", "confirmers", "tags", "containers"}
+    top = _asked(patch, offers, "the change")
     if not actions:
         raise _refuse("this version has no change to switch on")
     if not top:
@@ -603,6 +773,8 @@ def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) 
         _keep(instances, name, entry)
     _keep(section, "instances", instances)
     _set_confirmers(ws, section, top.get("confirmers", {}), actions)
+    _set_tags(ws, section, top.get("tags", {}), actions)
+    _set_containers(ws, section, top.get("containers", {}), actions)
     offered = limits_offered(actions)
     numbers = _asked(top.get("limits", {}), set(offered), "limits")
     for key, value in numbers.items():

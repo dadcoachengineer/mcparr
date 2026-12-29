@@ -44,26 +44,26 @@ Changes already made stay made.
 
 ## Restarting a container
 
-`docker_restart_container` restarts one running container, named in `restartable` in
-`config.yaml`. You need [a socket proxy that allows the restart](restart-proxy.md), and the
-lists described there.
+`docker_restart_container` restarts one running container that you list under **May be
+restarted**. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+[container lists](#tags-and-containers).
 
 In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
 instance, then **Restart a container**. The token's level is **Local changes**.
 
-You confirm each restart, unless you let the assistant confirm. Even then, you confirm it for a
-container that is not in `safe_to_bounce`.
+You confirm each restart, unless you let the assistant confirm; which restarts it then may make
+without asking you is also in [the lists](#tags-and-containers).
 
 MCParr refuses, and sends nothing, for:
 
-- a name that is not in `restartable`, or is in `essential`, or looks like a container's id. For a name that is not
-  in `restartable`, the answer lists the ones that are.
+- a name that is not under **May be restarted**, or is under **Never restart**, or looks like a
+  container's id. For a name that is not listed, the answer lists the ones that are.
 - MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
   its own id, it restarts none.
 - the proxy this instance talks to: a container that answers to the host of the instance's URL (its
   name, hostname, Compose service, network alias or address), or publishes the URL's port
 - a container that mounts the Docker socket, a folder that usually holds it, or its Windows pipe.
-  A proxy recognized in none of these ways passes, so list yours in `essential`.
+  A proxy recognized in none of these ways passes, so list yours under **Never restart**.
 - images known by name as databases: PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, InfluxDB,
   Elasticsearch and variants. This reads the name alone, so a renamed image passes. A container
   whose image has no name, only an id, is refused too.
@@ -268,15 +268,50 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
   tracker address are hidden in every name, category and tag that a change shows, and a category or
   tag that holds one is not changed. Where the list holds more than MCParr can mask in one call,
   nothing is changed.
-- **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
-  `protected` is never added or removed:
+- **Tags** work only for tags you allow, under [Tags and containers](#tags-and-containers);
+  none are allowed at first. A protected tag is never added or removed.
+
+## Tags and containers
+
+**Settings, Changes** shows the tag lists when you have qBittorrent, Sonarr, Radarr or Lidarr set
+up, and the container lists for each Docker instance. Type one name per line, then save. You can
+also write them in the `writes` section of `config.yaml`:
 
 ```yaml
 writes:
   tags:
     allowed: [reviewed, keep]
     protected: [do-not-touch]
+  docker:
+    my-docker:
+      restartable: [player]
+      safe_to_bounce: [player]
+      essential: [database]
 ```
+
+`my-docker` is the name of your Docker instance in MCParr.
+
+| Setting | On the page | What it does |
+| --- | --- | --- |
+| `tags.allowed` | **Tags MCParr may change** | Only these tags are added or removed. Empty: none. |
+| `tags.protected` | **Protected tags** | These tags are never added or removed. |
+| `restartable` | **May be restarted** | Only these containers are restarted. Empty: none. |
+| `safe_to_bounce` | **Safe to restart without asking you** | See below. |
+| `essential` | **Never restart** | These are never restarted, even if in `restartable`. |
+
+If you let the assistant confirm restarts, under **Who confirms**, it can restart the containers in
+`safe_to_bounce` without asking you. All others still need your yes. A name in `safe_to_bounce`
+must also be in `restartable`.
+
+A name is taken only as it reads: one with a space at its start or end, or with a character that
+does not show, makes its list unreadable. That includes the mark some emoji carry (U+FE0F, as in
+a red heart). The page takes plain spaces and tabs off each line you type; a line with a comma is
+one tag, and the page says so. When a list changes, the Journal names what was added and what was
+removed.
+
+If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
+it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
+again.
 
 ## Sonarr, Radarr and Lidarr
 
@@ -296,8 +331,9 @@ things because of a change:
 - **A new tag** that stays on nothing is deleted by the app at its daily cleanup.
 
 A name the app has no profile for is answered with the names it has, and a tag that isn't allowed
-with the labels you allow, up to 20 of either. Tags follow the same lists as
-[a torrent's](#a-torrents-category-and-tags); these apps store a label in lower case. A tag change
+with the labels you allow, up to 20 of either. Tags follow the lists in
+[Tags and containers](#tags-and-containers); these apps store a label in lower case. Sonarr and
+Lidarr allow a comma in a label: such a label is one tag, compared whole. A tag change
 shows what it adds or removes; its preview and question also say how many others stay. No masking
 setting hides a label or a profile name, and a label can hold a person's name. A key, password,
 email or address recognized in one is still masked. Monitoring a movie, and any profile or tag

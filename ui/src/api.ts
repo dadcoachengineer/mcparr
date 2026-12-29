@@ -1129,6 +1129,36 @@ export interface ChangeRunning {
   paused_until: number | null;
 }
 
+// The lists of tags, as config.yaml has them: given only where an app set up here has a change
+// that reads them.
+export interface ChangeTags {
+  apps: string[];
+  // The changes that read these lists.
+  actions: string[];
+  // False where config.yaml holds them in a way that cannot be read: then every tag is protected.
+  readable: boolean;
+  allowed: string[];
+  protected: string[];
+}
+
+export type ContainerList = "restartable" | "safe_to_bounce" | "essential";
+
+// The lists of containers of one instance, as config.yaml has them.
+export interface ChangeContainers extends Record<ContainerList, string[]> {
+  name: string;
+  label: string;
+  app: string;
+  enabled: boolean;
+  // False where they cannot be read: then nothing is restarted.
+  readable: boolean;
+  // The changes that restart.
+  actions: string[];
+  // The names the instance's own proxy goes by, in lower case: never restarted.
+  proxy: string[];
+  // The changes that restart here and that the owner may give to the assistant.
+  restart_actions: string[];
+}
+
 export interface ChangeSettings extends ChangeRunning {
   revision: string | null;
   error?: string;
@@ -1140,6 +1170,10 @@ export interface ChangeSettings extends ChangeRunning {
   all_person: boolean;
   limits: ChangeLimit[];
   problems: string[];
+  tags?: ChangeTags;
+  containers?: ChangeContainers[];
+  // With either: how the server folds a character to compare two names (str.casefold).
+  fold?: Record<string, string>;
   // Tokens with a level above read; null where the tokens cannot be read.
   tokens_allowed: number | null;
   applied?: boolean;
@@ -1153,6 +1187,8 @@ export interface ChangePatch {
   >;
   limits?: Record<string, number>;
   confirmers?: Record<string, ChangeConfirmer>;
+  tags?: Partial<Record<"allowed" | "protected", string[]>>;
+  containers?: Record<string, Partial<Record<ContainerList, string[]>>>;
 }
 
 export function changeSettings(signal?: AbortSignal): Promise<ChangeSettings> {

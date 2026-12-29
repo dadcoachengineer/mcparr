@@ -83,7 +83,7 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import ServiceClient, ServiceError
+from mcparr.outbound.client import ResponseTooLarge, ServiceClient, ServiceError
 from mcparr.outbound.login import LoginForm, SessionHandshake
 from mcparr.outbound.rules import BodyKind, FreeStr, JsonPin, RequestList, RequestRule
 from mcparr.safety import masker
@@ -203,7 +203,8 @@ REQUESTS: Final = RequestList(
             "POST",
             PATH,
             body=BodyKind.JSON,
-            json_body=_call("torrent-get", fields=("labels",)),
+            # The trackers too: their values are masked in the labels (#661).
+            json_body=_call("torrent-get", fields=("labels", "trackers")),
         ),
         RequestRule(
             "free_space",
@@ -616,7 +617,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         returned=len(projected),
         truncated=arguments.offset + len(page) < len(matched),
         items=projected,
-        note=note,
+        note=note if arguments.download is None else tq.lookup_note(note),
     )
 
 
@@ -624,9 +625,19 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
 
 
 class Categories(tq.Categories):
-    """The distinct labels of the torrents, sorted."""
+    """The distinct labels of the torrents, sorted. They are masked as ``transmission_torrents``
+    masks them, with the tracker values of every torrent; ``note`` says so when they are all
+    hidden instead."""
 
     kind = KIND
+    note: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def text(self) -> str:
+        if self.note is None:
+            return super().text()
+        # Before the list, so that a text that is cut keeps it.
+        head, _, names = super().text().partition("\n")
+        return "\n".join((head, self.note, names))
 
 
 def _label_names(listed: Iterable[Any]) -> list[str]:
@@ -642,14 +653,27 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     client = context.client(instance)
     try:
         answer = await _ask(client, "labels")
+    except ResponseTooLarge:
+        raise TooLarge(
+            f"{KIND} instance {instance!r}: the labels and trackers of its torrents are more than "
+            "MCParr reads in one answer, so the labels are not listed. The trackers are read to "
+            "hide their passkeys. transmission_torrents reads more of each torrent and fails too; "
+            "transmission_transfer still works."
+        ) from None
     finally:
         await client.aclose()
-    names = _label_names(as_list(answer.get("torrents"), KIND, instance))
+    listed = as_list(answer.get("torrents"), KIND, instance)
+    names = _label_names(listed)
     if len(names) > MAX_LABELS:
         raise TooLarge(
             f"{KIND} instance {instance!r}: it has more than {MAX_LABELS} distinct labels"
         )
-    return Categories(instance=instance, categories=tq.category_names(KIND, names))
+    shown, note = await masking(POOL, tq.mask_categories, KIND, names, listed, _tracker_urls)
+    return Categories(
+        instance=instance,
+        categories=[n for name in names if (n := shown[name]) is not None],
+        note=note,
+    )
 
 
 # --- the status check -----------------------------------------------------------------------------

@@ -32,6 +32,7 @@ from mcparr.reload import Reloader
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.safety.redact import HeldSecrets
 from mcparr.service import WRITES_HEALTH_KEY, McpService
+from mcparr.writes import changes
 from mcparr.writes import changes as changes_module
 from mcparr.writes import journal as journal_module
 from mcparr.writes import settings as write_settings
@@ -48,6 +49,7 @@ from mcparr.writes.journal import (
 )
 from mcparr.writes.lease import Lease
 from mcparr.writes.preview import LOCKED
+from mcparr.writes.settings import Policy
 from writes.action_fixtures import action, register
 from writes.lock_waits import LockWaits
 from writes.test_tier_http import LOCAL, Server, ask, listed, message, names
@@ -865,7 +867,7 @@ async def test_only_the_part_that_holds_a_value_is_replaced(
     assert "writes.instances.[withheld].destructive: not set -> on" in plan
     assert f"writes.instances.[withheld].actions.{LOCAL}: not set -> on" in plan
     assert "writes.instances.[withheld].actions.[withheld]: not set -> on" in plan
-    assert "writes.tags.protected: not set -> [withheld], keep" in plan
+    assert "writes.tags.protected: added [withheld], keep" in plan
     assert "fake" not in plan.replace("fakearr", "")
 
 
@@ -1320,7 +1322,7 @@ async def test_a_tag_shaped_like_an_address_is_masked_in_its_row(
 ) -> None:
     writes = {"enabled": True, "tags": {"allowed": ["kids", "user@example.com", "192.0.2.7"]}}
     _, plan = recorded_with(tmp_path, monkeypatch, writes)
-    assert "writes.tags.allowed: not set -> " in plan
+    assert "writes.tags.allowed: added " in plan
     assert "kids" in plan
     assert "user@example.com" not in plan
     assert "192.0.2.7" not in plan
@@ -1613,3 +1615,65 @@ async def test_a_look_with_a_short_wait_does_not_wait_for_the_database(tmp_path:
         start = time.monotonic()
         assert server.service.journal.locked(wait=0.2) is not None
         assert time.monotonic() - start < 3
+
+
+async def test_a_list_of_more_names_than_a_save_takes_is_recorded_whole(tmp_path: Path) -> None:
+    def names(lead: str) -> list[str]:
+        return [f"{lead}{n:03}".ljust(100, "x") for n in range(200)]
+
+    boxes = {"restartable": names("r"), "safe_to_bounce": names("r"), "essential": names("e")}
+    writes = {
+        "enabled": True,
+        "tags": {"allowed": names("a"), "protected": names("p")},
+        "docker": {ARR["name"]: boxes},
+    }
+    server = started(tmp_path, writes)
+    items = [i for row in rows(tmp_path, server.setup) for i in str(row["plan"]).split("; ")]
+    listed_as = [("tags.allowed", names("a")), ("tags.protected", names("p"))]
+    listed_as += [(f"docker.{ARR['name']}.{key}", list(value)) for key, value in boxes.items()]
+    for key, every in listed_as:
+        lead = f"writes.{key}: added "
+        found = [n for i in items if i.startswith(lead) for n in i[len(lead) :].split(", ")]
+        assert found == every
+    assert not any("[cut" in item for item in items)
+    assert log_of(server.service).holds(server.service.runtime.writes)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        (["b", "a"], ["a", "c"], ["added c", "removed b"]),
+        (["b", "a"], None, ["removed b, a"]),
+        (None, ["a"], ["added a"]),
+        (["a", "b"], ["b", "a"], ["the same names, written another way"]),
+        ("every tag", ["a"], ["every tag -> listed names", "added a"]),
+        (["a"], "every tag", ["listed names -> every tag"]),
+        (None, "every tag", ["not set -> every tag"]),
+        ("every tag", None, ["every tag -> not set"]),
+    ],
+)
+def test_what_is_said_of_a_list(before: object, after: object, said: list[str]) -> None:
+    key = "writes.tags.protected"
+    old = {} if before is None else {key: before}
+    new = {} if after is None else {key: after}
+    found = changes._differences(old, new)  # type: ignore[arg-type]
+    assert [text for _, text, _ in found] == [f"{key}: {one}" for one in said]
+    assert found[-1][2] == after
+
+
+def test_every_item_of_a_long_list_leaves_fewer_to_write() -> None:
+    key = "writes.tags.allowed"
+    old: Policy = {key: [f"old-{n:03}".ljust(90, "x") for n in range(40)]}
+    new: Policy = {key: [f"new-{n:03}".ljust(90, "x") for n in range(40)]}
+    found = changes._differences(old, new)
+    assert len(found) > 4
+    for done, (_, _, stands) in enumerate(found[:-1], start=1):
+        assert stands is not None
+        left = changes._differences({key: stands}, new)
+        assert [text for _, text, _ in left] == [text for _, text, _ in found[done:]]
+
+
+def test_a_value_that_is_cut_says_so() -> None:
+    ((_, text, _),) = changes._differences({}, {"writes.acting_user.main": "u" * 900})
+    assert len(text) == 600
+    assert text.endswith(" [cut]")

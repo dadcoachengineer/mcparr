@@ -12,6 +12,7 @@ import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from mcparr.config import Instance
 from mcparr.kinds import KINDS
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestList
@@ -20,7 +21,7 @@ from mcparr.writes.actions import docker as action
 from mcparr.writes.actions.docker import RESTART_CONTAINER, RestartInput
 from mcparr.writes.classes import ActionClass, Confirmer, PersonReason
 from mcparr.writes.own_container import OwnContainer
-from mcparr.writes.settings import Restarts, Tags
+from mcparr.writes.settings import Restarts, Tags, resolve
 from mcparr.writes.spec import Change, ExpectedRequest, Outcome, Plan, PlanRefused, WriteSender
 from mcparr.writes.wclient import WriteClient
 from mcparr.writes.wrules import WriteList, build_write_request
@@ -291,6 +292,45 @@ async def test_a_name_that_is_not_listed_is_refused_before_anything_is_read() ->
     assert (await refused(app, listed("radarr"))).code == "not_restartable"
     assert (await refused(app, Restarts())).code == "not_restartable"
     assert (await refused(app, listed("Sonarr"))).code == "not_restartable"
+    assert app.log == []
+
+
+@pytest.mark.parametrize(
+    ("docker", "place", "names"),
+    [
+        (
+            {"main": {"restartable": ["sonarr"], "essential": ["my db"]}},
+            "writes.docker.main.essential",
+            ("my db",),
+        ),
+        (
+            {"main": {"restartable": ["sonarr", "radarr\u200b"]}},
+            "writes.docker.main.restartable",
+            ("radarr\\u200B",),
+        ),
+        (
+            {"main": {"safe_to_bounce": "sonarr"}},
+            "writes.docker.main.safe_to_bounce",
+            (),
+        ),
+        ({"main": {"restartible": ["sonarr"]}}, "writes.docker.main", ()),
+        ({"main": ["sonarr"]}, "writes.docker.main", ()),
+        (["sonarr"], "writes.docker", ()),
+    ],
+    ids=["essential", "restartable", "not a list", "unknown key", "not a mapping", "section"],
+)
+async def test_a_list_that_cannot_be_read_is_said_with_its_place(
+    docker: object, place: str, names: tuple[str, ...]
+) -> None:
+    app = FakeDocker()
+    instance = Instance(name="main", kind="docker", url=BASE)
+    restarts = resolve({"docker": docker}, [instance]).docker["main"]
+    refusal = await refused(app, restarts)
+    assert refusal.code == "restarts_unread"
+    assert f"cannot read {place}, so it restarts nothing there" in refusal.message
+    assert "Settings, Changes, or in config.yaml" in refusal.message
+    assert "not listed" not in refusal.message
+    assert refusal.names == names
     assert app.log == []
 
 

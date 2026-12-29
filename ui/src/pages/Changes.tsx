@@ -16,6 +16,14 @@ import {
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime, useLeaveGuard } from "../hooks";
+import {
+  ContainerLists,
+  listChanged,
+  listName,
+  namesOf,
+  savedLists,
+  TagLists,
+} from "./ChangeLists";
 import { ToolSwitch } from "./Tools";
 
 // Settings, Changes: what an assistant may change. Everything is off until it is switched on here,
@@ -23,13 +31,14 @@ import { ToolSwitch } from "./Tools";
 // its own switch all on. A change applies when it is saved. Beside a switch that lets more be
 // changed, a warning stands from the moment it is turned on.
 
-// What was changed on the page and is not saved: switches by key, numbers as typed.
+// What was changed on the page and is not saved: switches by key, numbers and lists as typed.
 interface Draft {
   switches: Record<string, boolean>;
   numbers: Record<string, string>;
+  lists: Record<string, string>;
 }
 
-const EMPTY: Draft = { switches: {}, numbers: {} };
+const EMPTY: Draft = { switches: {}, numbers: {}, lists: {} };
 const MAIN = "enabled";
 // How often a shown pause is asked for again.
 const ASK_PAUSE_MS = 30_000;
@@ -150,7 +159,11 @@ function editedKeys(settings: ChangeSettings, draft: Draft): string[] {
       return text !== undefined && text.trim() !== shownNumber(limit);
     })
     .map((limit) => limit.key);
-  return [...switches, ...numbers];
+  const offered = savedLists(settings);
+  const lists = Object.entries(draft.lists)
+    .filter(([key, text]) => listChanged(offered[key] ?? [], text) && key in offered)
+    .map(([key]) => key);
+  return [...switches, ...numbers, ...lists];
 }
 
 // A value equal to the saved one is no change: it leaves the draft, so that it cannot come back as
@@ -159,7 +172,11 @@ function pruned(settings: ChangeSettings, draft: Draft): Draft {
   const edited = new Set(editedKeys(settings, draft));
   const only = <T,>(values: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(values).filter(([key]) => edited.has(key)));
-  return { switches: only(draft.switches), numbers: only(draft.numbers) };
+  return {
+    switches: only(draft.switches),
+    numbers: only(draft.numbers),
+    lists: only(draft.lists),
+  };
 }
 
 // Only what differs from what is saved is sent.
@@ -201,7 +218,36 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
       patch.limits = { ...patch.limits, [limit.key]: value };
     }
   }
+  if (settings.tags !== undefined) {
+    for (const list of ["allowed", "protected"] as const) {
+      if (edited.has(`tags.${list}`)) {
+        patch.tags = { ...patch.tags, [list]: namesOf(draft.lists[`tags.${list}`] ?? "") };
+      }
+    }
+  }
+  for (const one of settings.containers ?? []) {
+    for (const list of ["restartable", "safe_to_bounce", "essential"] as const) {
+      const key = `containers.${one.name}.${list}`;
+      if (edited.has(key)) {
+        patch.containers = {
+          ...patch.containers,
+          [one.name]: {
+            ...patch.containers?.[one.name],
+            [list]: namesOf(draft.lists[key] ?? ""),
+          },
+        };
+      }
+    }
+  }
   return patch;
+}
+
+// The lists that differ between two reads of the page.
+function movedLists(before: ChangeSettings, after: ChangeSettings): string[] {
+  const was = savedLists(before);
+  return Object.entries(savedLists(after))
+    .filter(([key, names]) => key in was && JSON.stringify(was[key]) !== JSON.stringify(names))
+    .map(([key]) => key);
 }
 
 export function ChangesPage(): ReactNode {
@@ -217,6 +263,16 @@ export function ChangesPage(): ReactNode {
   // Where focus goes after a save: the button that was pressed is then disabled.
   const status = useRef<HTMLSpanElement>(null);
   const [landed, setLanded] = useState(false);
+  const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
+  // The lists that other saves changed under this page, until it is read or saved afresh.
+  const [moved, setMoved] = useState<string[]>([]);
+
+  // To the list the server refused, once it can be typed in again.
+  useEffect(() => {
+    if (refused !== null && !busy) {
+      document.querySelector<HTMLElement>(`[data-field="${refused.field}"]`)?.focus();
+    }
+  }, [refused, busy]);
 
   useEffect(() => {
     if (landed) {
@@ -234,6 +290,8 @@ export function ChangesPage(): ReactNode {
         setSettings(read);
         setDraft(EMPTY);
         setError(null);
+        setRefused(null);
+        setMoved([]);
         setSaved(false);
       }
     } catch (caught) {
@@ -310,16 +368,21 @@ export function ChangesPage(): ReactNode {
     }
     setBusy(true);
     setError(null);
+    setRefused(null);
     const id = ++latest.current;
     try {
       const written = await saveChangeSettings(settings.revision, patchOf(settings, draft));
       latest.current += 1;
       setSettings(written);
       setDraft(EMPTY);
+      setMoved([]);
       setSaved(true);
       setLanded(true);
     } catch (caught) {
       let message = describeError(caught);
+      if (caught instanceof ApiError && caught.field !== null) {
+        setRefused({ field: caught.field, message });
+      }
       // What is there now is read again, and what was changed here is kept beside it.
       try {
         const read = await changeSettings();
@@ -327,10 +390,19 @@ export function ChangesPage(): ReactNode {
           latest.current += 1;
           setSettings(read);
           if (read.revision !== null) {
-            setDraft((old) => pruned(read, old));
+            // First against what the page had: what said no change then, such as a list typed
+            // back or a blank line more, must not come to be one against what is there now.
+            setDraft((old) => pruned(read, pruned(settings, old)));
           }
           if (caught instanceof ApiError && caught.status === 409) {
             message = `${message}. The page has been read again: check it, then save.`;
+            const changed = movedLists(settings, read);
+            if (changed.length > 0) {
+              setMoved((old) => [...new Set([...old, ...changed])]);
+              const containers = read.containers ?? [];
+              const named = changed.map((field) => listName(field, containers)).join("; ");
+              message = `${message} Another save changed these lists: ${named}.`;
+            }
           }
         }
       } catch {
@@ -360,6 +432,35 @@ export function ChangesPage(): ReactNode {
     setDraft((old) =>
       pruned(settings, { ...old, switches: { ...old.switches, [key]: current[key] !== true } }),
     );
+  };
+
+  // Not pruned: what is typed stays as typed, also where it comes to say what is saved.
+  const change = (field: string, text: string): void => {
+    setSaved(false);
+    setError(null);
+    setRefused((old) => (old?.field === field ? null : old));
+    setDraft((old) => ({ ...old, lists: { ...old.lists, [field]: text } }));
+  };
+  const lists = { drafts: draft.lists, edited, moved, refused, disabled: busy, change };
+  const switchedOn = (actions: string[], instance?: string): boolean =>
+    current[MAIN] === true &&
+    (settings?.instances ?? []).some(
+      (one) =>
+        one.enabled &&
+        (instance === undefined || one.name === instance) &&
+        one.actions.some(
+          (action) =>
+            actions.includes(action.name) &&
+            current[classKey(one.name, action.class)] === true &&
+            current[actionKey(one.name, action.name)] === true,
+        ),
+    );
+  const delegated = (actions: string[]): { saved: boolean; form: boolean } => {
+    const saved = usable ? savedSwitches(settings) : {};
+    return {
+      saved: actions.some((action) => saved[delegateKey(action)] === true),
+      form: actions.some((action) => current[delegateKey(action)] === true),
+    };
   };
 
   return (
@@ -452,6 +553,13 @@ export function ChangesPage(): ReactNode {
             edited={edited}
             disabled={busy}
             flip={flip}
+          />
+          <TagLists settings={settings} edit={lists} on={switchedOn} />
+          <ContainerLists
+            settings={settings}
+            edit={lists}
+            delegated={delegated}
+            on={switchedOn}
           />
           <details
             className="advanced"

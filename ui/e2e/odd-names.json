@@ -1,0 +1,175 @@
+{
+  "names": [
+    {
+      "line": "pinned",
+      "sent": "pinned",
+      "taken": true
+    },
+    {
+      "line": "pin ned",
+      "sent": "pin ned",
+      "taken": true
+    },
+    {
+      "line": "Stra\u00dfe",
+      "sent": "Stra\u00dfe",
+      "taken": true
+    },
+    {
+      "line": "pinned ",
+      "sent": "pinned",
+      "taken": true
+    },
+    {
+      "line": "  pinned",
+      "sent": "pinned",
+      "taken": true
+    },
+    {
+      "line": "\tpinned\t",
+      "sent": "pinned",
+      "taken": true
+    },
+    {
+      "line": "pinned\u00a0",
+      "sent": "pinned\u00a0",
+      "taken": false
+    },
+    {
+      "line": "\u3000pinned",
+      "sent": "\u3000pinned",
+      "taken": false
+    },
+    {
+      "line": "pinned\ufeff",
+      "sent": "pinned\ufeff",
+      "taken": false
+    },
+    {
+      "line": "pin\u200bned",
+      "sent": "pin\u200bned",
+      "taken": false
+    },
+    {
+      "line": "pinned\u3164",
+      "sent": "pinned\u3164",
+      "taken": false
+    },
+    {
+      "line": "\u3164",
+      "sent": "\u3164",
+      "taken": false
+    },
+    {
+      "line": "pinned\ufe0f",
+      "sent": "pinned\ufe0f",
+      "taken": false
+    },
+    {
+      "line": "pin\u034fned",
+      "sent": "pin\u034fned",
+      "taken": false
+    },
+    {
+      "line": "pinned\u2800",
+      "sent": "pinned\u2800",
+      "taken": false
+    },
+    {
+      "line": "pinned\udb40\udd00",
+      "sent": "pinned\udb40\udd00",
+      "taken": false
+    },
+    {
+      "line": "pinned\u115f",
+      "sent": "pinned\u115f",
+      "taken": false
+    },
+    {
+      "line": "pin\u00adned",
+      "sent": "pin\u00adned",
+      "taken": false
+    }
+  ],
+  "pairs": [
+    {
+      "allowed": "pinned",
+      "protected": "Pinned",
+      "same": true
+    },
+    {
+      "allowed": "Stra\u00dfe",
+      "protected": "STRASSE",
+      "same": true
+    },
+    {
+      "allowed": "\ufb01lm",
+      "protected": "film",
+      "same": true
+    },
+    {
+      "allowed": "\u039f\u0394\u039f\u03a3",
+      "protected": "\u03bf\u03b4\u03bf\u03c2",
+      "same": true
+    },
+    {
+      "allowed": "\u017f",
+      "protected": "s",
+      "same": true
+    },
+    {
+      "allowed": "\u212a",
+      "protected": "k",
+      "same": true
+    },
+    {
+      "allowed": "\u13a0",
+      "protected": "\uab70",
+      "same": true
+    },
+    {
+      "allowed": "\u00b5",
+      "protected": "\u03bc",
+      "same": true
+    },
+    {
+      "allowed": "\u0131",
+      "protected": "i",
+      "same": false
+    },
+    {
+      "allowed": "\u0130",
+      "protected": "i",
+      "same": false
+    },
+    {
+      "allowed": "cafe\u0301",
+      "protected": "caf\u00e9",
+      "same": false
+    },
+    {
+      "allowed": "ss",
+      "protected": "s",
+      "same": false
+    }
+  ],
+  "fold": {
+    "A": "a",
+    "E": "e",
+    "P": "p",
+    "R": "r",
+    "S": "s",
+    "T": "t",
+    "\u00b5": "\u03bc",
+    "\u00df": "ss",
+    "\u0130": "i\u0307",
+    "\u017f": "s",
+    "\u0394": "\u03b4",
+    "\u039f": "\u03bf",
+    "\u03a3": "\u03c3",
+    "\u03c2": "\u03c3",
+    "\u212a": "k",
+    "\uab70": "\u13a0",
+    "\ufb01": "fi"
+  }
+}

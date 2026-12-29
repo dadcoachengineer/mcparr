@@ -653,12 +653,16 @@ def _project(
 
 
 def _project_past_goal(
-    listed: list[Any], limit: int, start: int
+    listed: list[Any], limit: int, start: int, chosen: Callable[[Mapping[str, Any]], bool]
 ) -> tuple[list[Torrent], str | None, int]:
     """:func:`_project` for only the torrents past their goal, and how many there are in all.
     Runs in a worker thread."""
     clock = _CLOCK.get()
-    reached = {id(i): _goal(i, clock).status == "reached" for i in listed if isinstance(i, dict)}
+    reached = {
+        id(i): chosen(i) and _goal(i, clock).status == "reached"
+        for i in listed
+        if isinstance(i, dict)
+    }
     shown, note = _project(listed, limit, lambda item: reached.get(id(item), False), start)
     return shown, note, sum(reached.values())
 
@@ -691,10 +695,17 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         counted = await get_json(client, "count") if unfiltered else None
     finally:
         await client.aclose()
+    wanted = listed
     if arguments.download is not None:
         # A code can't be turned back into a hash, so the torrents are read and each one's code is
-        # compared: the one that has it is the answer.
-        listed = [t for t in listed if download_code.is_for(arguments.download, _hash(t))]
+        # compared: the one that has it is the answer. The others stay in ``listed``, so that
+        # their tracker values are masked in its name too (#661).
+        wanted = [t for t in listed if download_code.is_for(arguments.download, _hash(t))]
+    chosen = {id(t) for t in wanted}
+
+    def is_wanted(item: Mapping[str, Any]) -> bool:
+        return id(item) in chosen
+
     # The thread runs in a copy of this task's context, so it sees the values held for the call,
     # and a user name it notes is noted in the same set (#300); the clock goes the same way.
     matched: int | None = None
@@ -702,11 +713,11 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     try:
         if arguments.past_goal:
             projected, note, matched = await masking(
-                POOL, _project_past_goal, listed, arguments.limit, arguments.offset
+                POOL, _project_past_goal, listed, arguments.limit, arguments.offset, is_wanted
             )
         else:
             projected, note = await masking(
-                POOL, _project, listed, arguments.limit, None, arguments.offset
+                POOL, _project, listed, arguments.limit, is_wanted, arguments.offset
             )
     finally:
         _CLOCK.reset(reset)
@@ -714,12 +725,14 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         instance=instance,
         # With a download code, or past the first page, every torrent was read, so the number that
         # has it is exact.
-        total=len(listed) if read_all and not arguments.past_goal else whole(counted),
+        total=len(wanted) if read_all and not arguments.past_goal else whole(counted),
         returned=len(projected),
-        truncated=(matched if matched is not None else len(listed))
+        truncated=(matched if matched is not None else len(wanted))
         > (arguments.offset + arguments.limit if read_all else arguments.limit),
         items=projected,
-        note=note,
+        note=note
+        if arguments.download is None
+        else tq.lookup_note(note, category_helps=arguments.category is None),
     )
 
 
@@ -733,9 +746,10 @@ class Categories(tq.CategoryUsage):
     goal, still downloading (not finished) and not checked. A torrent counts once, in its own
     category exactly: a subcategory (``tv/4k``) is not added to its parent (``tv``). Sizes are
     qBittorrent's ``size``, the files chosen for download, and ``completed`` is what of that is
-    downloaded. The sizes are an upper bound (``caution``). A torrent that a tool such as
-    qbit_manage holds at "no limit" until its own rules are met has no goal here, so it is counted
-    under ``no_goal``."""
+    downloaded. The names are masked as ``qbittorrent_torrents`` masks them, with the tracker
+    values of every torrent; ``note`` says so when they are all hidden instead. The sizes are an
+    upper bound (``caution``). A torrent that a tool such as qbit_manage holds at "no limit" until
+    its own rules are met has no goal here, so it is counted under ``no_goal``."""
 
     kind = KIND
 
@@ -755,14 +769,15 @@ def _row(item: Mapping[str, Any], clock: float | None) -> tq.Row:
 
 def _usage(
     categories: Mapping[str, Any], listed: list[dict[str, Any]], clock: float | None
-) -> tuple[tq.Usage, list[tq.Usage], int]:
-    """The usage of every torrent and of each category. Runs in a worker thread, as the torrent
-    list does."""
-    return tq.usage_of(
-        (_row(item, clock) for item in listed),
-        (name for name in categories if isinstance(name, str)),
-        lambda name: next(iter(tq.category_names(KIND, [name])), None),
-    )
+) -> tuple[list[str], tuple[tq.Usage, list[tq.Usage], int], str | None]:
+    """The category names, the usage of every torrent and of each category, and the note if the
+    names are hidden (:func:`mcparr.kinds.torrents.mask_categories`). Runs in a worker thread,
+    as the torrent list does."""
+    known = [name for name in categories if isinstance(name, str)]
+    held = [c for item in listed if isinstance(c := item.get("category"), str) and c]
+    shown, note = tq.mask_categories(KIND, [*sorted(known), *held], listed, _tracker_urls)
+    usage = tq.usage_of((_row(item, clock) for item in listed), known, shown.get)
+    return [n for name in sorted(known) if (n := shown[name]) is not None], usage, note
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -779,32 +794,35 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
             listed, unreadable, headers = None, 0, httpx.Headers()
     finally:
         await client.aclose()
-    names = tq.category_names(KIND, sorted(data))
     if listed is None:
-        # More than MCParr reads: the names, as before, and a say that the sizes were not read.
+        # More than MCParr reads: no sizes, and no name, since the values of the torrents' tracker
+        # addresses are not known.
+        hidden = [n for name in sorted(data) if (n := tq.field(KIND, "category.name", name, None))]
         return Categories(
             instance=instance,
-            categories=names,
+            categories=hidden,
             overall=None,
             by_category=[],
             categories_not_shown=0,
             unreadable=0,
             caution=tq.CAUTION,
             sizes_note=tq.SIZES_NOT_READ,
+            note=tq.NAMES_HIDDEN if hidden else None,
         )
     reset = _CLOCK.set(clock_of(headers))
     try:
-        overall, by_category, not_shown = await masking(POOL, _usage, data, listed, _CLOCK.get())
+        names, usage, note = await masking(POOL, _usage, data, listed, _CLOCK.get())
     finally:
         _CLOCK.reset(reset)
     return Categories(
         instance=instance,
         categories=names,
-        overall=overall,
-        by_category=by_category,
-        categories_not_shown=not_shown,
+        overall=usage[0],
+        by_category=usage[1],
+        categories_not_shown=usage[2],
         unreadable=unreadable,
         caution=tq.CAUTION,
+        note=note,
     )
 
 

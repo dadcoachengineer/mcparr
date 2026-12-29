@@ -50,6 +50,7 @@ from mcparr.writes.spec import (
     Change,
     ExpectedRequest,
     Outcome,
+    OwnerSetting,
     Plan,
     PlanContext,
     PlanRefused,
@@ -316,13 +317,22 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
     instance = _instance(context, arguments.instance)
     name = arguments.container
     restarts = context.restarts(instance)
+    if restarts.faults:
+        # Nothing was read, so MCParr cannot say what the owner lists.
+        place, bad = restarts.faults[0]
+        raise PlanRefused(
+            "restarts_unread",
+            f"MCParr cannot read {place}, so it restarts nothing there. Its owner can see why "
+            "under Settings, Changes, or in config.yaml.",
+            names=() if bad is None else (bad,),
+        )
     if name.casefold() in {one.casefold() for one in restarts.essential}:
         raise PlanRefused("essential", "The owner lists this container as essential.")
     if name not in restarts.restartable:
         raise PlanRefused(
             "not_restartable",
             "The owner has not listed this container as one that may be restarted "
-            "(writes.docker in config.yaml).",
+            "(Settings, Changes, or writes.docker in config.yaml).",
             # The owner's own list, so that the assistant can name one of them.
             names=tuple(
                 sorted(
@@ -637,6 +647,7 @@ RESTART_CONTAINER: Final = ActionSpec(
     meaning=meaning,
     phrase=phrase,
     plan_reads=("inspect", "containers"),
+    owner_settings=frozenset({OwnerSetting.RESTARTS}),
     write_rules=(RESTART,),
     targets_torrent=False,
     confirmer=Confirmer.PERSON,

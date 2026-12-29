@@ -82,8 +82,9 @@ away. Put nothing else on that network.
 ## Add it to MCParr
 
 In the web interface, add a Docker instance (or edit the one you have) with the URL
-`http://restart-proxy:2375`. Then add this to `config.yaml` in MCParr's data folder, keeping what
-is already under `writes`, and restart MCParr. `docker-restart` is the instance's name.
+`http://restart-proxy:2375`. Then list its containers under **Settings, Changes**. Or add this to
+`config.yaml` in MCParr's data folder, keeping what is already under `writes`, and restart MCParr.
+`docker-restart` is the instance's name.
 
 ```yaml
 writes:
@@ -94,11 +95,8 @@ writes:
       essential: [mcparr, restart-proxy]
 ```
 
-- `restartable`: only these can be restarted. The web interface has no field for this list.
-- `safe_to_bounce`: for the others in `restartable`, a person always confirms, also where you let
-  the assistant confirm.
-- `essential`: never restarted, whatever the other lists say. It matches container names, so name
-  the proxy and MCParr by what `docker ps` shows.
+What each list does is in [Changes](changes.md#tags-and-containers). **Never restart**
+(`essential`) matches container names, so name the proxy and MCParr by what `docker ps` shows.
 
 Then switch the action on as in [Changes](changes.md#restarting-a-container).
 

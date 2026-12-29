@@ -44,7 +44,7 @@ from mcparr.writes.actions.qbittorrent import (
     SetCategoryInput,
 )
 from mcparr.writes.classes import ActionClass, Confirmer, PersonReason, Privacy, Tier
-from mcparr.writes.settings import Restarts, Tags
+from mcparr.writes.settings import Restarts, Tags, resolve
 from mcparr.writes.spec import (
     ActionSpec,
     Change,
@@ -795,6 +795,38 @@ async def test_the_owners_tag_settings_hold_both_ways(
 ) -> None:
     app = FakeQbit(tags="reviewed")
     assert await refusal(plan_tags(app, ["reviewed"], change, settings=settings), app) == expected
+    assert app.log == []
+
+
+@pytest.mark.parametrize(
+    ("lists", "place", "names"),
+    [
+        (
+            {"allowed": ["reviewed"], "protected": ["kept", "\u2764\ufe0f"]},
+            "writes.tags.protected",
+            ("\u2764\\uFE0F",),
+        ),
+        (
+            {"allowed": ["reviewed", "pinned "], "protected": []},
+            "writes.tags.allowed",
+            ("pinned ",),
+        ),
+        ({"allowed": ["reviewed"], "protected": "kept"}, "writes.tags.protected", ()),
+        ({"allowed": ["reviewed"], "later": []}, "writes.tags", ()),
+    ],
+    ids=["a protected name", "an allowed name", "not a list", "an unknown key"],
+)
+async def test_a_refusal_for_an_unread_list_says_which_list_and_which_name(
+    lists: dict[str, Any], place: str, names: tuple[str, ...]
+) -> None:
+    app = FakeQbit()
+    settings = resolve({"tags": lists}).tags
+    with pytest.raises(PlanRefused) as caught:
+        await plan_tags(app, ["other"], settings=settings)
+    assert caught.value.code == "tags_unread"
+    assert f"cannot read {place}, so no tag is changed" in caught.value.message
+    assert "Settings, Changes, or in config.yaml" in caught.value.message
+    assert caught.value.names == names
     assert app.log == []
 
 

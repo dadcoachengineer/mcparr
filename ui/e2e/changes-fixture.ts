@@ -2,6 +2,10 @@
 // to show states a default install does not have. What the server refuses is tested in Python
 // (tests/writes/test_web_*.py).
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 export const LONG = "Living room television archive of everything we ever recorded, second copy";
 
 export const CHANGES = {
@@ -172,4 +176,85 @@ export const JOURNAL = {
   labels: { sonarr: "sonarr" },
   state: null as { kind: string; revision?: string } | null,
   prune_held: null as string | null,
+};
+
+// Long names, as long as the server takes, with and without a place to break at.
+const longName = (n: number): string => `container-${n}-${"x".repeat(80)}`;
+export const manyNames = (n: number): string[] =>
+  Array.from({ length: n }, (_, at) => (at % 2 === 0 ? longName(at) : `app-${at}`));
+
+// The table of odd names that the server's tests read too (tests/writes/test_web_lists.py).
+export const ODD = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "odd-names.json"), "utf8"),
+) as {
+  names: { line: string; sent: string; taken: boolean }[];
+  pairs: { allowed: string; protected: string; same: boolean }[];
+  fold: Record<string, string>;
+};
+
+// The server's table of casefold, as far as these tests need it.
+const FOLD = {
+  ...Object.fromEntries(Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (c) => [c, c.toLowerCase()])),
+  ...ODD.fold,
+};
+
+const RESTART = {
+  name: "docker_restart_container",
+  title: "Restart a container",
+  sentence: "Restarts one container.",
+  class: "local",
+  asks_a_person: true,
+  asks_anyway: null as string | null,
+  on: true,
+  in_force: false,
+};
+
+// A build that has a change of tags and a restart, on a Docker instance with a long name. Every
+// switch the lists hang on is on.
+export const LISTS = {
+  ...CHANGES,
+  enabled: true,
+  fold: FOLD,
+  instances: [
+    ...CHANGES.instances,
+    {
+      name: "docker",
+      label: "docker",
+      app: "Docker",
+      enabled: true,
+      classes: { local: true },
+      actions: [RESTART],
+    },
+  ],
+  confirmers: [
+    {
+      name: "docker_restart_container",
+      title: "Restart a container",
+      app: "Docker",
+      confirmer: "person",
+      asks_anyway: null as string | null,
+    },
+  ],
+  tags: {
+    apps: ["qBittorrent", "Sonarr"],
+    actions: ["sonarr_set_monitored"],
+    readable: true,
+    allowed: ["keep", "extra"],
+    protected: ["pinned"],
+  },
+  containers: [
+    {
+      name: "docker",
+      label: "docker",
+      app: "Docker",
+      enabled: true,
+      readable: true,
+      proxy: ["front-proxy"],
+      actions: ["docker_restart_container"],
+      restart_actions: ["docker_restart_container"],
+      restartable: ["player", "indexer"],
+      safe_to_bounce: ["player"],
+      essential: ["database"],
+    },
+  ],
 };

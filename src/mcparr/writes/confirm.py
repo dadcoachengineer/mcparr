@@ -80,6 +80,7 @@ from mcparr.writes.spec import (
     ApplyResult,
     Change,
     Outcome,
+    OwnerSetting,
     Plan,
     PlanRefused,
     person_reasons,
@@ -242,9 +243,10 @@ class _ApplyContext(PlanContext):
         kind: str,
         instance: str,
         writes: WriteSettings,
+        named: frozenset[OwnerSetting],
         sender: _Sender,
     ) -> None:
-        super().__init__(inner, kind, instance, writes)
+        super().__init__(inner, kind, instance, writes, named)
         self._sender = sender
 
     def writer(self, instance: str) -> _Sender:
@@ -884,6 +886,7 @@ class Confirms:
             action.service,
             gate.instance,
             gate.runtime.writes,
+            action.owner_settings,
             sender,
         )
         result = None

@@ -634,7 +634,7 @@ async def test_an_allowed_label_allows_no_label_that_only_folds_to_it(
         other = await c.call({**case.arguments, "tags": ["stra\u00dfe"]}, name=case.tool)
         # Nor is the other tag taken for the allowed name.
         found = await c.call({**case.arguments, "tags": ["strasse"]}, name=case.tool)
-    assert "lists in writes.tags.allowed" in said(other), said(other)
+    assert NOT_LISTED in said(other), said(other)
     assert rig.apps["sonarr"].writes == []
     assert "has no tag of one of these labels" in said(found), said(found)
 
@@ -734,9 +734,10 @@ async def test_auto_tagging_that_takes_the_asked_tag_back_is_drift(
 # --- the owner's tag settings ------------------------------------------------------------------
 
 
-UNREAD = "protected tags cannot be read"
+UNREAD = "cannot read writes.tags.protected, so no tag is changed"
+WHOLE = "cannot read writes.tags, so no tag is changed"
 PROTECTED = "owner protects one of these tags"
-NOT_LISTED = "lists in writes.tags.allowed"
+NOT_LISTED = "writes.tags.allowed in config.yaml), and one of these is not there"
 BOTH = ["anime", "keep"]
 
 
@@ -749,9 +750,9 @@ BOTH = ["anime", "keep"]
         ({"allowed": []}, NOT_LISTED),
         ({"allowed": ["kids"]}, NOT_LISTED),
         ({"allowed": ["anime"]}, NOT_LISTED),
-        ({"allowed": "anime"}, NOT_LISTED),
+        ({"allowed": "anime"}, "cannot read writes.tags.allowed, so no tag is changed"),
         ({"allowed": BOTH, "protected": "anime"}, UNREAD),
-        ({"allowed": BOTH, "unknown": []}, UNREAD),
+        ({"allowed": BOTH, "unknown": []}, WHOLE),
     ],
     ids=repr,
 )
@@ -944,3 +945,52 @@ CAPPED = {
 
 def test_the_cap_on_items_holds_for_the_actions_whose_items_are_changed() -> None:
     assert {action.name: action.items_capped for action in shipped.ACTIONS} == CAPPED
+
+
+@pytest.mark.parametrize("kind", ["sonarr", "lidarr"])
+async def test_a_label_with_a_comma_is_one_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    target = BY_TOOL[f"{kind}_change_tags"].arguments
+    arguments = {**target, "change": "add", "tags": ["tv,kids"]}
+    # Neither half is the tag: to protect or to allow "kids" says nothing of "tv,kids".
+    tags = {"allowed": ["TV,Kids"], "protected": ["tv", "kids"]}
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
+    rig.apps[kind].tags.append({"id": 4, "label": "tv,kids"})
+    async with rig.running() as c:
+        first = await c.call(arguments, name=f"{kind}_change_tags")
+        await c.call({**arguments, "confirm_token": code_of(first)}, name=f"{kind}_change_tags")
+    assert said(first).count("tv,kids") >= 1, said(first)
+    assert 4 in rig.apps[kind].item["tags"]
+    assert len(rig.apps[kind].writes) == 1
+
+
+@pytest.mark.parametrize(
+    ("tags", "words"),
+    [
+        ({"allowed": ["tv", "kids"]}, NOT_LISTED),
+        ({"allowed": ["tv,kids"], "protected": ["TV,KIDS"]}, PROTECTED),
+    ],
+    ids=["halves-allowed", "whole-protected"],
+)
+async def test_the_lists_compare_a_label_with_a_comma_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any], words: str
+) -> None:
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
+    rig.apps["sonarr"].tags.append({"id": 4, "label": "tv,kids"})
+    case = BY_TOOL["sonarr_change_tags"]
+    assert words in await refused(rig, case, {**case.arguments, "tags": ["tv,kids"]})
+
+
+@pytest.mark.parametrize(
+    ("kind", "names"),
+    [("sonarr", ["kids", "tv,kids"]), ("lidarr", ["kids", "tv,kids"]), ("radarr", ["kids"])],
+)
+async def test_the_allowed_labels_named_are_those_the_app_can_have(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, names: list[str]
+) -> None:
+    tags = {"allowed": ["tv,kids", "kids"]}
+    rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"tags": tags}))
+    case = BY_TOOL[f"{kind}_change_tags"]
+    text = await refused(rig, case, {**case.arguments, "tags": ["anime"]})
+    assert re.findall(r"\.name>>(.*?)<</>>", text) == names, text

@@ -59,7 +59,7 @@ from mcparr.safety.masker import Literal as Declare
 from mcparr.safety.masker import declare_for_call, mask, mask_text
 from mcparr.tools.registry import ToolInput
 from mcparr.writes.classes import ActionClass, ArgKind, Confirmer, PersonReason, Privacy
-from mcparr.writes.settings import Tags
+from mcparr.writes.settings import TAG_NOT_ALLOWED, Tags, unread_tags
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
@@ -67,6 +67,7 @@ from mcparr.writes.spec import (
     Change,
     ExpectedRequest,
     Outcome,
+    OwnerSetting,
     Plan,
     PlanContext,
     PlanRefused,
@@ -536,18 +537,16 @@ def _split(tags: str) -> list[str]:
 def _allowed(settings: Tags, wanted: Sequence[str]) -> None:
     """Hold the owner's tag settings, in both directions."""
     if settings.protected is None:
-        raise PlanRefused(
-            "tags_unread",
-            "MCParr's owner's protected tags cannot be read, so no tag is changed.",
-        )
+        raise unread_tags(settings, "writes.tags.protected")
     protected = {tag.casefold() for tag in settings.protected}
     if any(tag.casefold() in protected for tag in wanted):
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
     if any(tag not in settings.allowed for tag in wanted):
+        if any(place == "writes.tags.allowed" for place, _ in settings.faults):
+            raise unread_tags(settings, "writes.tags.allowed")
         raise PlanRefused(
             "tag_not_allowed",
-            "MCParr changes only the tags its owner lists in writes.tags.allowed, and one of "
-            "these is not there." + ("" if settings.allowed else " No tag is listed there."),
+            TAG_NOT_ALLOWED + ("" if settings.allowed else " No tag is listed there."),
             names=tuple(sorted(settings.allowed)),
         )
 
@@ -798,6 +797,7 @@ CHANGE_TAGS: Final = ActionSpec(
     meaning=tags_meaning,
     phrase=tags_phrase,
     plan_reads=("version", "torrents", "tags"),
+    owner_settings=frozenset({OwnerSetting.TAGS}),
     write_rules=(ADD_TAGS_RULE, REMOVE_TAGS_RULE),
     targets_torrent=True,
     plan_reasons=frozenset({PersonReason.NEW_NAME}),

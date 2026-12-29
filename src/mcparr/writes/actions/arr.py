@@ -60,6 +60,8 @@ class ArrApp:
     queue: bool = False
     """Whether a save of the editor re-reads the item's queued downloads."""
     metadata_profile: bool = False
+    any_label: bool = True
+    """Whether the app takes any text as a tag's label."""
 
 
 def instance_of(context: PlanContext, app: ArrApp, wanted: str | None) -> str:
@@ -314,7 +316,8 @@ async def checked_profiles(
     return found
 
 
-async def tags(context: PlanContext, app: ArrApp, instance: str) -> dict[int, str]:
+async def app_tags(context: PlanContext, app: ArrApp, instance: str) -> dict[int, str]:
+    """The app's own tags, label by id. Not the owner's tag settings (``context.tags``)."""
     found: dict[int, str] = {}
     for entry in await read_list(context, app, instance, "tags"):
         label = entry.get("label")

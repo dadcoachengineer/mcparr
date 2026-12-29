@@ -60,6 +60,7 @@ APP: Final = ArrApp(
     public_word="TMDB id",
     title_key="title",
     queue=True,
+    any_label=False,
 )
 
 SET_MOVIE: Final = WriteRule(

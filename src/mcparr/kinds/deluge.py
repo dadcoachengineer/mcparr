@@ -709,6 +709,8 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     on_page = {id(i) for i in page}
     ordered = [*page, *(i for i in listed if id(i) not in on_page)]
     projected, note = await masking(POOL, _project, ordered, len(page), now)
+    if arguments.download is not None:
+        note = tq.lookup_note(note)
     plugin = bool(listed) and not any("label" in i for i in listed)
     notes = [n for n in (note, _NO_LABELS if plugin else None) if n is not None]
     return Torrents(
