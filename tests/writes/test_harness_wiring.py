@@ -950,26 +950,39 @@ async def test_a_held_database_holds_a_turn_and_its_log_row_only_briefly(
     assert not harness.lease.held
 
 
-@pytest.mark.timing
 async def test_a_held_database_holds_the_close_only_briefly(
-    tmp_path: Path, registered: None, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    registered: None,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     server = server_of(tmp_path / "s")
     harness = harness_of(server.service)
     assert harness.lease.acquire()
     row = lease_row(server.setup.db)
     other = sqlite3.connect(server.setup.db.path, isolation_level=None)
+    # How long each write of the close is ready to wait for the database. Read from what it asks
+    # of SQLite and not from the clock, which a busy machine stretches.
+    waits: list[float | None] = []
+    connect = server.setup.db._connect
+
+    def asked(**given: Any) -> Any:
+        if given.get("begin", "BEGIN IMMEDIATE") == "BEGIN IMMEDIATE":
+            waits.append(given.get("busy"))
+        return connect(**given)
+
     with logging_to(server.setup.db):
         logging.getLogger("mcparr").addHandler(caplog.handler)
         try:
             other.execute("BEGIN IMMEDIATE")
-            began = time.monotonic()
-            await server.service.close_actions()
-            took = time.monotonic() - began
+            monkeypatch.setattr(server.setup.db, "_connect", asked)
+            with anyio.fail_after(60):
+                await server.service.close_actions()
+            monkeypatch.undo()
         finally:
             other.close()
     # The release and its log row, each a brief wait.
-    assert took < RELEASE_BUSY_SECONDS + BRIEF_WRITE_SECONDS + 1.0
+    assert waits == [RELEASE_BUSY_SECONDS, BRIEF_WRITE_SECONDS]
     assert not harness.lease.held
     assert lease_row(server.setup.db) == row
     assert "the write lease was not released" in [r.getMessage() for r in caplog.records]

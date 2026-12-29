@@ -544,11 +544,12 @@ def _allowed(settings: Tags, wanted: Sequence[str]) -> None:
     if any(tag not in settings.allowed for tag in wanted):
         if any(place == "writes.tags.allowed" for place, _ in settings.faults):
             raise unread_tags(settings, "writes.tags.allowed")
-        raise PlanRefused(
-            "tag_not_allowed",
-            TAG_NOT_ALLOWED + ("" if settings.allowed else " No tag is listed there."),
-            names=tuple(sorted(settings.allowed)),
-        )
+        # A protected tag is not named as one that can be changed.
+        listed = tuple(sorted(t for t in settings.allowed if t.casefold() not in protected))
+        none = "" if listed else " None can be changed."
+        if not settings.allowed:
+            none = " No tag is listed there."
+        raise PlanRefused("tag_not_allowed", TAG_NOT_ALLOWED + none, names=listed)
 
 
 async def plan_tags(context: PlanContext, arguments: ChangeTagsInput) -> Plan:

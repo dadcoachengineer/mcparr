@@ -1,0 +1,19 @@
+# Written by MCParr's interface. Comments are not kept.
+server:
+  http_transport:
+    enabled: true
+  activity_retention_days: 60
+tools:
+  overrides:
+    sonarr_calendar: disabled
+instances:
+- kind: sonarr
+  name: sonarr-main
+  url: http://127.0.0.1:{APP_PORT}
+  credential:
+    api_key:
+      stored: true
+masking:
+  services:
+    sonarr:
+      file_path: mask

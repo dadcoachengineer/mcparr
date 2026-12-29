@@ -1,7 +1,8 @@
-"""The way back: 0.5.0 and 0.6.3 run for real on a data folder that this version has used, and
+"""The way back: the older releases run for real on a data folder that this version has used, and
 this version runs on it again. Needs the git tags (releases.py).
 
 A section with changes and a token with a level are what an owner of this version would have.
+0.5.0 and 0.6.3 know neither; 0.7.1, which does, is in test_writes.py for that part.
 """
 
 from __future__ import annotations
@@ -13,7 +14,16 @@ from pathlib import Path
 import pytest
 
 from compat.folders import Folder, unpack
-from compat.releases import API_KEY, OLDER, ORIGIN, Release, Server, Sonarr, this_release
+from compat.releases import (
+    API_KEY,
+    OLDER,
+    ORIGIN,
+    PRE_WRITES,
+    Release,
+    Server,
+    Sonarr,
+    this_release,
+)
 from compat.steps import (
     ACTION,
     as_now,
@@ -41,11 +51,11 @@ def new_release() -> Release:
     return this_release()
 
 
-def fresh(data: Path, app_port: int) -> Folder:
-    """A data folder that this version made from nothing."""
+def fresh(data: Path, app_port: int, release: Release | None = None) -> Folder:
+    """A data folder that ``release``, this version unless said, made from nothing."""
     data.mkdir(mode=0o700)
     (data / "config.yaml").write_text("server:\n  http_transport:\n    enabled: true\n")
-    new = new_release()
+    new = release or new_release()
     with new.serve(data) as server:
         body = {
             "token": (data / "setup-token").read_text().strip(),
@@ -152,7 +162,7 @@ def assert_refuses_to_start(
     assert (data / "config.yaml").read_bytes() == config
 
 
-@pytest.mark.parametrize("version", OLDER)
+@pytest.mark.parametrize("version", PRE_WRITES)
 def test_a_writes_section_stops_the_older_release_until_stripped(
     tmp_path: Path, sonarr: Sonarr, older: Older, version: str
 ) -> None:
@@ -198,7 +208,7 @@ def level(data: Path, name: str) -> Tier:
     return next(t.tier for t in current_tokens(data).tokens if t.name == name)
 
 
-@pytest.mark.parametrize("version", OLDER)
+@pytest.mark.parametrize("version", PRE_WRITES)
 def test_a_token_with_a_level_can_do_no_more_in_an_older_release(
     tmp_path: Path, sonarr: Sonarr, older: Older, version: str
 ) -> None:

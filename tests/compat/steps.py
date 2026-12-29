@@ -42,12 +42,12 @@ def lost(before: dict[str, list[dict[str, Any]]], data: Path) -> list[str]:
     """The rows of ``before`` that the database in ``data`` no longer holds, each named by its
     table. A column that came since is not looked at, nor when something was last used. Nor is
     the masking policy last logged: it is one row of the present state, which a release with new
-    apps writes again."""
+    apps writes again. Nor the lease of the right to make changes, which each server takes."""
     now = rows(data)
     return [
         f"{table}: {row}"
         for table, kept in before.items()
-        if table != "masking_snapshot"
+        if table not in ("masking_snapshot", "writes_lease")
         for row in kept
         if not any(_still(row) <= _still(other) for other in now.get(table, []))
     ]
