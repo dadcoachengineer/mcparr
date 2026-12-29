@@ -1227,3 +1227,17 @@ def test_a_text_for_the_assistant_shows_only_what_the_settings_show(display_name
     assert name not in kept
     assert key not in kept
     assert ("madeupname" in beside) is (display_name == "show")
+
+
+async def test_a_hidden_name_that_is_too_long_to_show_is_asked_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is not in the line, so there is nothing to hide there and nothing to tell it by."""
+    request = {**MOVIE, "requestedBy": {**ACCOUNT, "displayName": "n" * 201}}
+    person = Person()
+    async with served(
+        tmp_path, monkeypatch, person, request_=request, masking={"display_name": "mask"}
+    ) as (_, client, app):
+        await call(client)
+    assert "whose name is too long to show" in person.asked[0]
+    assert app.writes == [POST]

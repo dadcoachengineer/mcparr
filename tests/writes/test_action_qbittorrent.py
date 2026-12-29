@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import gc
 import json
 import re
 import threading
+import weakref
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -2075,3 +2077,16 @@ def test_the_values_held_since_a_call_began_are_one_set_for_as_long_as_they_do(
     assert union is not before
     assert rig.service.held_since(before) is union
     assert "fake-replaced-key-0000" in union.values
+
+
+def test_a_union_that_is_the_first_set_itself_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kept, the set would be held by its own entry for as long as the process runs."""
+    rig = QbitRig(tmp_path, monkeypatch, FakeQbit())
+    before = HeldSecrets([*rig.service.held_now().values, "fake-replaced-key-0000"])
+    assert rig.service.held_since(before) is before
+    gone = weakref.ref(before)
+    del before
+    gc.collect()
+    assert gone() is None

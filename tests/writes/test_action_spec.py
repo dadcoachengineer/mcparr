@@ -16,6 +16,7 @@ from mcparr.outbound.rules import RequestRule
 from mcparr.writes import shipped
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect
 from mcparr.writes.spec import ActionSpecError, Change, OwnerSetting, Plan, Raw, Target
+from mcparr.writes.token import Unencodable, fingerprint
 from writes.action_fixtures import WriteRuleStub, action
 
 NOTIFY = frozenset({Effect.NOTIFY})
@@ -185,6 +186,7 @@ def test_a_plan_with_no_change_lists_none() -> None:
         ({"unknown_statuses": {404}}, "unknown_statuses"),
         ({"meaning_names_audience": True}, "meaning_names_audience"),
         ({"meaning_names_audience": 1}, "meaning_names_audience"),
+        ({"own_words": 1}, "own_words"),
     ],
 )
 def test_what_an_answer_is_worded_by_is_held_to_its_form(changed: dict[str, Any], why: str) -> None:
@@ -227,3 +229,16 @@ def test_the_facts_of_a_plan_are_read_only(change: Callable[[Any], object]) -> N
 def test_every_shipped_action_says_that_its_words_are_its_own() -> None:
     """A value an app gave would otherwise be hidden in them, and the gap would tell it."""
     assert [spec.name for spec in shipped.ACTIONS if not spec.own_words] == []
+
+
+def test_an_action_does_not_say_by_default_that_its_words_are_its_own() -> None:
+    """Without it, what a call declared is looked for in them too."""
+    assert action().own_words is False
+
+
+def test_facts_that_hold_themselves_are_refused_where_they_are_written() -> None:
+    listed: list[Any] = []
+    listed.append(listed)
+    made = plan(facts={"listed": listed})
+    with pytest.raises(Unencodable):
+        fingerprint(made)

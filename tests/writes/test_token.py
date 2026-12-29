@@ -1542,3 +1542,9 @@ async def test_previews_and_answers_of_one_list_hold_its_declared_values_once() 
     async with kept.confirming(first.token, binding()) as again:
         assert isinstance(again, Replay)
         assert again.declared is held
+    # Other values are kept as they are.
+    other = (Literal("madeup-other-0000", Category.CREDENTIAL),)
+    third = kept.issue(binding(), plan(declared=other), confirmer=Confirmer.MODEL)
+    async with kept.confirming(third.token, binding()) as turn:
+        assert isinstance(turn, Turn)
+        assert turn.plan.declared == other

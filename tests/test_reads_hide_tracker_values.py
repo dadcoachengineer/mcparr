@@ -400,3 +400,35 @@ async def test_labels_too_large_to_read_say_why_and_what_still_works() -> None:
     answers = {RPC: FakeTransmission(labeled("tracker", "movies"))}
     with pytest.raises(ToolError, match=r"labels and trackers.*transmission_transfer still works"):
         await call(small, "transmission_categories", answers)
+
+
+async def test_a_name_as_long_as_may_be_masked_is_not_why_every_name_is_hidden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    rows = labeled("tracker", "movies")
+    rows[0]["name"] = "n" * tq.MAX_NAME
+    output, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)})
+    assert isinstance(output, tr.Torrents)
+    assert output.note is not None
+    assert "may avoid" not in output.note
+
+
+async def test_a_time_that_runs_out_while_the_page_is_masked_is_advised_a_smaller_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    late = [False]
+    real = tq.field
+
+    def field(kind: str, name: str, value: object, declared: Any) -> str | None:
+        late[0] = True
+        return real(kind, name, value, declared)
+
+    now = tq._now
+    monkeypatch.setattr(tq, "field", field)
+    monkeypatch.setattr(tq, "_now", lambda: now() + (tq.DEADLINE + 1 if late[0] else 0))
+    rows = [transmission_torrent(1), transmission_torrent(2, hashString=OTHER)]
+    output, _ = await call(TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)})
+    assert isinstance(output, tr.Torrents)
+    assert output.note is not None
+    assert output.note.endswith(" A smaller limit may avoid this.")
