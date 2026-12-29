@@ -16,7 +16,14 @@ import {
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { formatTime, useLeaveGuard } from "../hooks";
-import { ContainerLists, listChanged, namesOf, savedLists, TagLists } from "./ChangeLists";
+import {
+  ContainerLists,
+  listChanged,
+  listName,
+  namesOf,
+  savedLists,
+  TagLists,
+} from "./ChangeLists";
 import { ToolSwitch } from "./Tools";
 
 // Settings, Changes: what an assistant may change. Everything is off until it is switched on here,
@@ -235,6 +242,14 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
   return patch;
 }
 
+// The lists that differ between two reads of the page.
+function movedLists(before: ChangeSettings, after: ChangeSettings): string[] {
+  const was = savedLists(before);
+  return Object.entries(savedLists(after))
+    .filter(([key, names]) => key in was && JSON.stringify(was[key]) !== JSON.stringify(names))
+    .map(([key]) => key);
+}
+
 export function ChangesPage(): ReactNode {
   const [settings, setSettings] = useState<ChangeSettings | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -249,6 +264,8 @@ export function ChangesPage(): ReactNode {
   const status = useRef<HTMLSpanElement>(null);
   const [landed, setLanded] = useState(false);
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
+  // The lists that other saves changed under this page, until it is read or saved afresh.
+  const [moved, setMoved] = useState<string[]>([]);
 
   // To the list the server refused, once it can be typed in again.
   useEffect(() => {
@@ -274,6 +291,7 @@ export function ChangesPage(): ReactNode {
         setDraft(EMPTY);
         setError(null);
         setRefused(null);
+        setMoved([]);
         setSaved(false);
       }
     } catch (caught) {
@@ -357,6 +375,7 @@ export function ChangesPage(): ReactNode {
       latest.current += 1;
       setSettings(written);
       setDraft(EMPTY);
+      setMoved([]);
       setSaved(true);
       setLanded(true);
     } catch (caught) {
@@ -375,6 +394,12 @@ export function ChangesPage(): ReactNode {
           }
           if (caught instanceof ApiError && caught.status === 409) {
             message = `${message}. The page has been read again: check it, then save.`;
+            const changed = movedLists(settings, read);
+            if (changed.length > 0) {
+              setMoved((old) => [...new Set([...old, ...changed])]);
+              const named = changed.map(listName).join("; ");
+              message = `${message} Another save changed these lists: ${named}.`;
+            }
           }
         }
       } catch {
@@ -413,7 +438,20 @@ export function ChangesPage(): ReactNode {
     setRefused((old) => (old?.field === field ? null : old));
     setDraft((old) => ({ ...old, lists: { ...old.lists, [field]: text } }));
   };
-  const lists = { drafts: draft.lists, edited, refused, disabled: busy, change };
+  const lists = { drafts: draft.lists, edited, moved, refused, disabled: busy, change };
+  const switchedOn = (actions: string[], instance?: string): boolean =>
+    current[MAIN] === true &&
+    (settings?.instances ?? []).some(
+      (one) =>
+        one.enabled &&
+        (instance === undefined || one.name === instance) &&
+        one.actions.some(
+          (action) =>
+            actions.includes(action.name) &&
+            current[classKey(one.name, action.class)] === true &&
+            current[actionKey(one.name, action.name)] === true,
+        ),
+    );
   const delegated = (actions: string[]): { saved: boolean; form: boolean } => {
     const saved = usable ? savedSwitches(settings) : {};
     return {
@@ -513,8 +551,13 @@ export function ChangesPage(): ReactNode {
             disabled={busy}
             flip={flip}
           />
-          <TagLists settings={settings} edit={lists} />
-          <ContainerLists settings={settings} edit={lists} delegated={delegated} />
+          <TagLists settings={settings} edit={lists} on={switchedOn} />
+          <ContainerLists
+            settings={settings}
+            edit={lists}
+            delegated={delegated}
+            on={switchedOn}
+          />
           <details
             className="advanced"
             open={advanced}

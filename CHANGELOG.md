@@ -18,6 +18,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - **Settings, Changes** can set which tags MCParr may change, which are protected, and which
   containers it may restart. Before, only `config.yaml` could. The page shows a list only when a
   change for one of your apps uses it.
+- The Journal names what a change to one of these lists, or to `person_clients`, added and
+  removed. A list in `config.yaml` with a name that has a space at its start or end, or a character
+  that does not show, is no longer read.
 
 **Changed:**
 

@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
-import { LISTS, LONG, manyNames } from "./changes-fixture";
+import { LISTS, LONG, manyNames, ODD } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -280,6 +280,127 @@ test("after another save the page is read again and what was typed is kept", asy
   await expect(page.getByText("1 unsaved change")).toBeVisible();
   // What the other save protected would be let go by this one, which is said.
   await expect(page.locator(".name-list .warn")).toContainText("can also change: theirs.");
+  // And which lists it changed, with what they hold now, beside what was typed.
+  await expect(page.getByRole("alert")).toContainText(
+    "Another save changed these lists: Tags MCParr may change; Protected tags.",
+  );
+  await expect(box(page, "Protected tags")).toHaveAccessibleDescription(
+    /Changed by another save\. Now saved: theirs\./,
+  );
+  await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
+    /Now saved: keep, theirs\./,
+  );
+  await expect(box(page, "May be restarted on docker")).not.toHaveAccessibleDescription(
+    /another save/,
+  );
+});
+
+test("a list of containers that another save emptied is said to hold nothing", async ({
+  page,
+}) => {
+  let now = LISTS;
+  await fake(
+    page,
+    () => now,
+    async (route) => {
+      const containers = LISTS.containers.map((one) => ({ ...one, essential: [] }));
+      now = { ...LISTS, revision: "r2", containers };
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+    },
+  );
+  await box(page, "May be restarted on docker").fill("player");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Another save changed these lists: Never restart on docker.",
+  );
+  await expect(box(page, "Never restart on docker")).toHaveAccessibleDescription(
+    /Now saved: nothing\./,
+  );
+  await page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".name-list")).not.toContainText(["another save"]);
+  await expect(page.getByText("Changed by another save")).toHaveCount(0);
+});
+
+const later = (words: string) => words.replace("Once saved", "Once its changes are on");
+const offs: [string, (answer: typeof LISTS) => typeof LISTS][] = [
+  ["the main switch", (answer) => ({ ...answer, enabled: false })],
+  [
+    "the instance",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({ ...one, enabled: false })),
+    }),
+  ],
+  [
+    "each action",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({
+        ...one,
+        actions: one.actions.map((action) => ({ ...action, on: false })),
+      })),
+    }),
+  ],
+  [
+    "each class",
+    (answer) => ({
+      ...answer,
+      instances: answer.instances.map((one) => ({ ...one, classes: { local: false } })),
+    }),
+  ],
+];
+
+for (const [off, without] of offs) {
+  test(`with ${off} off nothing is promised for the save`, async ({ page }) => {
+    await fake(page, () => without(DELEGATED));
+    for (const [name, text, warning] of WIDER) {
+      const own = box(page, name);
+      const before = await own.inputValue();
+      await own.fill(text);
+      await expect(warnings(page)).toHaveText([later(warning)]);
+      await own.fill(before);
+    }
+  });
+}
+
+test("switching the main switch on, not saved yet, makes the save the moment", async ({
+  page,
+}) => {
+  await fake(page, () => ({ ...LISTS, enabled: false }));
+  await box(page, "Tags MCParr may change").fill("keep\nextra\nmore");
+  await expect(warnings(page)).toHaveText([later(`${ALSO_CHANGE} more.`)]);
+  await page.getByRole("switch", { name: "Allow changes" }).click();
+  await expect(warnings(page).filter({ hasText: "also change" })).toHaveText([
+    `${ALSO_CHANGE} more.`,
+  ]);
+});
+
+test("a typed name is sent as typed, but for plain spaces and tabs around it", async ({
+  page,
+}) => {
+  const saves = await fake(page);
+  const allowed = box(page, "Tags MCParr may change");
+  for (const [at, one] of ODD.names.entries()) {
+    await allowed.fill(one.line);
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(saves[at]).toEqual({ tags: { allowed: [one.sent] } });
+  }
+});
+
+test("a tag is said to be protected exactly where the server would compare it so", async ({
+  page,
+}) => {
+  await fake(page);
+  for (const pair of ODD.pairs) {
+    await box(page, "Tags MCParr may change").fill(pair.allowed);
+    await box(page, "Protected tags").fill(pair.protected);
+    const note = `Never changed (listed below): ${pair.allowed}.`;
+    await expect(tags(page).getByText(note, { exact: true }), pair.allowed).toHaveCount(
+      pair.same ? 1 : 0,
+    );
+  }
 });
 
 test("lists that cannot be read are said and not offered to type over", async ({ page }) => {

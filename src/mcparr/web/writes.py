@@ -11,10 +11,13 @@ on here either, and the view names it. The record in the journal is made with th
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import logging
+import sys
 import time
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 import yaml
@@ -431,9 +434,27 @@ def _tags_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> dict[str, An
     apps = sorted({app_title(i.kind) for i in ws.config.instances if i.kind in reading})
     if not apps:
         return None
-    found = lists_of(_mapping(ws.config.writes).get("tags"), TAG_LISTS)
+    written = ws.config.writes
+    found = None
+    if written is None or isinstance(written, Mapping):
+        found = lists_of(_mapping(written).get("tags"), TAG_LISTS)
     lists = {key: [] if found is None else found[key] for key in TAG_LISTS}
-    return {"apps": apps, "readable": found is not None, **lists}
+    # The changes that read the lists: the page says whether one is on.
+    changes = _reading_actions(actions, OwnerSetting.TAGS)
+    return {"apps": apps, "actions": changes, "readable": found is not None, **lists}
+
+
+def _reading_actions(actions: Mapping[str, ActionSpec], setting: OwnerSetting) -> list[str]:
+    """The names of the actions that read ``setting``."""
+    return [action.name for action in actions.values() if setting in action.owner_settings]
+
+
+@functools.cache
+def _folds() -> Mapping[str, str]:
+    """Each character that ``str.casefold`` changes, with what it gives: the page compares two
+    names the way MCParr does, also one that is typed and not saved."""
+    characters = map(chr, range(sys.maxunicode + 1))
+    return MappingProxyType({c: c.casefold() for c in characters if c.casefold() != c})
 
 
 def _proxy_names(url: str | None, names: Sequence[str]) -> list[str]:
@@ -444,14 +465,16 @@ def _proxy_names(url: str | None, names: Sequence[str]) -> list[str]:
 def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[dict[str, Any]]:
     """The container lists as written, of each instance whose app's action reads them."""
     reading = _reading(actions, OwnerSetting.RESTARTS)
-    section = _mapping(ws.config.writes).get("docker")
+    written = ws.config.writes
+    section = _mapping(written).get("docker")
+    whole = written is None or isinstance(written, Mapping)
     labels = instance_labels(ws.config)
     listed = []
     for instance in ws.config.instances:
         if instance.kind not in reading:
             continue
         found = None
-        if section is None or isinstance(section, Mapping):
+        if whole and (section is None or isinstance(section, Mapping)):
             found = lists_of(_mapping(section).get(instance.name), RESTART_LISTS)
         lists = {key: [] if found is None else found[key] for key in RESTART_LISTS}
         listed.append(
@@ -463,6 +486,13 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
                 "readable": found is not None,
                 # What a container of the instance's own proxy goes by: never restarted.
                 "proxy": sorted(proxy_hosts(instance.url)),
+                # The changes that restart: the page says whether one is on.
+                "actions": [
+                    action.name
+                    for action in actions.values()
+                    if action.service == instance.kind
+                    and OwnerSetting.RESTARTS in action.owner_settings
+                ],
                 # The changes that restart and that the owner may give to the assistant.
                 "restart_actions": [
                     action.name
@@ -532,6 +562,8 @@ def page_view(
         lists["tags"] = tags
     if containers := _containers_view(ws, actions):
         lists["containers"] = containers
+    if lists:
+        lists["fold"] = dict(_folds())
     return {
         **lists,
         "revision": view["revision"],

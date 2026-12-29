@@ -9,12 +9,13 @@ import { InstanceName } from "../components/InstanceName";
 
 const CONTAINER_LISTS: readonly ContainerList[] = ["restartable", "safe_to_bounce", "essential"];
 
-// The names typed: one a line, without the space around it, each once.
+// The names typed: one a line, without plain spaces and tabs around it, each once. Any other
+// character is sent as typed: the server reads it, and says what it cannot take.
 export const namesOf = (text: string): string[] => [
   ...new Set(
     text
       .split("\n")
-      .map((line) => line.trim())
+      .map((line) => line.replace(/^[ \t\r]+|[ \t\r]+$/g, ""))
       .filter((line) => line !== ""),
   ),
 ];
@@ -36,6 +37,15 @@ export function savedLists(settings: ChangeSettings): Record<string, string[]> {
   return found;
 }
 
+// A list by the words above it: "tags.protected" is "Protected tags".
+export function listName(field: string): string {
+  const [section, second = "", third] = field.split(".");
+  if (section === "tags") {
+    return TAG_WORDS[second as TagList].label;
+  }
+  return `${CONTAINER_WORDS[third as ContainerList].label} on ${second}`;
+}
+
 export function listChanged(saved: string[], text: string): boolean {
   return JSON.stringify(namesOf(text)) !== JSON.stringify(namesOf(saved.join("\n")));
 }
@@ -44,6 +54,8 @@ export interface ListEdit {
   // What is typed and not saved, by field.
   drafts: Record<string, string>;
   edited: string[];
+  // The lists that another save changed since this page read them.
+  moved: string[];
   // The field the server refused at the last save, with its words.
   refused: { field: string; message: string } | null;
   disabled: boolean;
@@ -118,7 +130,12 @@ function NameList(
   const text = edit.drafts[field] ?? saved.join("\n");
   const unsaved = edit.edited.includes(field);
   const refused = edit.refused?.field === field ? besideField(edit.refused.message) : null;
-  const notes = props.notes ?? [];
+  const notes = [
+    ...(edit.moved.includes(field)
+      ? [`Changed by another save. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`]
+      : []),
+    ...(props.notes ?? []),
+  ];
   const described = [
     `${id}-hint`,
     ...(refused === null ? [] : [`${id}-error`]),
@@ -182,37 +199,55 @@ const naming = (words: string, names: string[]): string | undefined =>
 const notes = (...lines: (string | undefined)[]): string[] =>
   lines.filter((line): line is string => line !== undefined);
 
-// Case does not count for a protected tag or a container that is never restarted.
-function notIn(names: string[], held: string[]): string[] {
-  const lower = new Set(held.map((name) => name.toLowerCase()));
-  return names.filter((name) => !lower.has(name.toLowerCase()));
+// The names that are not held, compared as the server compares a protected tag, a container that
+// is never restarted and a proxy: folded by its own table (str.casefold).
+type NotIn = (names: string[], held: string[]) => string[];
+
+function notInBy(fold: Record<string, string>): NotIn {
+  const folded = (name: string): string =>
+    Array.from(name, (char) => (Object.hasOwn(fold, char) ? fold[char] : char)).join("");
+  return (names, held) => {
+    const taken = new Set(held.map(folded));
+    return names.filter((name) => !taken.has(folded(name)));
+  };
 }
 
-// The tags that can be changed with these lists.
-const changeable = (lists: Record<TagList, string[]>): string[] =>
-  notIn(lists.allowed, lists.protected);
+// "Once saved", or that a change has to be on before the lists let anything happen.
+const lead = (on: boolean): string => (on ? "Once saved" : "Once its changes are on");
+
+// Whether one of ``actions`` is on for one of the instances, as the page now has the switches.
+export type SwitchedOn = (actions: string[], instance?: string) => boolean;
 
 function tagsTold(
   saved: Record<TagList, string[]>,
   now: Record<TagList, string[]>,
+  notIn: NotIn,
+  on: boolean,
 ): Record<TagList, Told> {
+  // The tags that can be changed with these lists.
+  const changeable = (lists: Record<TagList, string[]>): string[] =>
+    notIn(lists.allowed, lists.protected);
   // What the save lets MCParr change and it could not before, under the list that does it.
   const freed = without(changeable(now), changeable(saved));
   const added = without(freed, saved.allowed);
   const both = without(now.allowed, notIn(now.allowed, now.protected));
   return {
     allowed: {
-      warning: naming("Once saved, MCParr can also change", added),
+      warning: naming(`${lead(on)}, MCParr can also change`, added),
       notes: notes(naming("Never changed (listed below)", both)),
     },
     protected: {
-      warning: naming("Once saved, MCParr can also change", without(freed, added)),
+      warning: naming(`${lead(on)}, MCParr can also change`, without(freed, added)),
     },
   };
 }
 
 // The containers MCParr may restart with these lists, and those of them that are safe.
-function restarted(lists: Record<ContainerList, string[]>, proxy: string[]): string[] {
+function restarted(
+  lists: Record<ContainerList, string[]>,
+  proxy: string[],
+  notIn: NotIn,
+): string[] {
   return notIn(notIn(lists.restartable, lists.essential), proxy);
 }
 
@@ -220,21 +255,23 @@ function containersTold(
   one: ChangeContainers,
   now: Record<ContainerList, string[]>,
   delegated: { saved: boolean; form: boolean },
+  notIn: NotIn,
+  on: boolean,
 ): Record<ContainerList, Told> {
-  const before = restarted(one, one.proxy);
-  const after = restarted(now, one.proxy);
+  const before = restarted(one, one.proxy, notIn);
+  const after = restarted(now, one.proxy, notIn);
   const freed = without(after, before);
   const added = without(freed, one.restartable);
   // Restarted without asking: only safe ones, and only while the assistant confirms.
-  const unasked = (on: boolean, lists: Record<ContainerList, string[]>, may: string[]) =>
-    on ? lists.safe_to_bounce.filter((name) => may.includes(name)) : [];
+  const unasked = (model: boolean, lists: Record<ContainerList, string[]>, may: string[]) =>
+    model ? lists.safe_to_bounce.filter((name) => may.includes(name)) : [];
   const alone = without(now.safe_to_bounce, now.restartable);
   const essential = without(now.restartable, notIn(now.restartable, now.essential));
   const own = (names: string[]): string[] => without(names, notIn(names, one.proxy));
   const widened = without(without(now.safe_to_bounce, one.safe_to_bounce), alone);
   return {
     restartable: {
-      warning: naming("Once saved, MCParr may also restart", added),
+      warning: naming(`${lead(on)}, MCParr may also restart`, added),
       notes: notes(
         naming("Never restarted (listed below)", essential),
         naming("Never restarted (this instance's own proxy)", own(now.restartable)),
@@ -242,7 +279,7 @@ function containersTold(
     },
     safe_to_bounce: {
       warning: naming(
-        "Once saved, the assistant can restart these without asking you",
+        `${lead(on)}, the assistant can restart these without asking you`,
         without(unasked(delegated.form, now, after), unasked(delegated.saved, one, before)),
       ),
       notes: notes(
@@ -254,7 +291,7 @@ function containersTold(
       ),
     },
     essential: {
-      warning: naming("Once saved, MCParr may also restart", without(freed, added)),
+      warning: naming(`${lead(on)}, MCParr may also restart`, without(freed, added)),
     },
   };
 }
@@ -266,16 +303,22 @@ const typed = (edit: ListEdit, field: string, saved: string[]): string[] =>
 const inWords = (names: string[]): string =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-export function TagLists({ settings, edit }: { settings: ChangeSettings; edit: ListEdit }) {
+export function TagLists(props: { settings: ChangeSettings; edit: ListEdit; on: SwitchedOn }) {
+  const { settings, edit } = props;
   const heading = useId();
   const tags = settings.tags;
   if (tags === undefined) {
     return null;
   }
-  const told = tagsTold(tags, {
-    allowed: typed(edit, "tags.allowed", tags.allowed),
-    protected: typed(edit, "tags.protected", tags.protected),
-  });
+  const told = tagsTold(
+    tags,
+    {
+      allowed: typed(edit, "tags.allowed", tags.allowed),
+      protected: typed(edit, "tags.protected", tags.protected),
+    },
+    notInBy(settings.fold ?? {}),
+    props.on(tags.actions),
+  );
   return (
     <section className="card" aria-labelledby={heading}>
       <h2 id={heading}>Tags</h2>
@@ -308,6 +351,8 @@ function ContainerCard(props: {
   one: ChangeContainers;
   edit: ListEdit;
   delegated: Delegated;
+  notIn: NotIn;
+  on: boolean;
 }): ReactNode {
   const { one, edit } = props;
   const heading = useId();
@@ -322,6 +367,8 @@ function ContainerCard(props: {
       essential: now("essential"),
     },
     props.delegated(one.restart_actions),
+    props.notIn,
+    props.on,
   );
   return (
     <section className="card" aria-labelledby={heading}>
@@ -360,8 +407,17 @@ export function ContainerLists(props: {
   settings: ChangeSettings;
   edit: ListEdit;
   delegated: Delegated;
+  on: SwitchedOn;
 }) {
+  const notIn = notInBy(props.settings.fold ?? {});
   return (props.settings.containers ?? []).map((one) => (
-    <ContainerCard key={one.name} one={one} edit={props.edit} delegated={props.delegated} />
+    <ContainerCard
+      key={one.name}
+      one={one}
+      edit={props.edit}
+      delegated={props.delegated}
+      notIn={notIn}
+      on={props.on(one.actions, one.name)}
+    />
   ));
 }

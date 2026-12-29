@@ -69,6 +69,8 @@ HEALTH_UNRECORDED: Final = "writes:unrecorded"
 # written in several rows.
 _ROW_CHARS: Final = 3000
 _ITEM_CHARS: Final = 600
+# How a setting's words end where they are longer than that. A list is never cut.
+_CUT: Final = " [cut]"
 # What the journal keeps of a client's name.
 _CLIENT_CHARS: Final = 100
 # The words a change is written in, which are MCParr's own and no value of anyone's.
@@ -193,21 +195,74 @@ def _differences(
     new: Policy,
     part: Callable[[str], str] = str,
     actions: Collection[str] = (),
-) -> list[tuple[str, str]]:
-    """Each setting that differs, with the words that say how. ``part`` is what each name and
-    value of them is written as, and ``actions`` the names of MCParr's own actions."""
-    found = []
+) -> list[tuple[str, str, PolicyValue | None]]:
+    """Each setting that differs: its key, the words that say how, and what the snapshot holds
+    for it once they are written (None: nothing). A list may take several, one after another.
+    ``part`` is what each name and value is written as, and ``actions`` the names of MCParr's
+    own actions."""
+    found: list[tuple[str, str, PolicyValue | None]] = []
     for key in sorted(old.keys() | new.keys()):
         before, after = old.get(key), new.get(key)
-        if type(before) is not type(after) or before != after:
-            if key.startswith(TARGET_KEY):
-                # An app's name and a digest, both MCParr's own.
-                was, now = (str(v) if v is not None else "not set" for v in (before, after))
-            else:
-                was, now = _shown(before, part), _shown(after, part)
-            text = f"{_named(key, part, actions)}: {was} -> {now}"
-            found.append((key, text[:_ITEM_CHARS]))
+        if type(before) is type(after) and before == after:
+            continue
+        if key.startswith(TARGET_KEY):
+            # An app's name and a digest, both MCParr's own.
+            was, now = (str(v) if v is not None else "not set" for v in (before, after))
+        elif isinstance(after, list) and isinstance(before, str):
+            # From "every tag" to a list: the list is then written as added to an empty one.
+            empty: list[str] = []
+            name = _named(key, part, actions)
+            found.append((key, f"{name}: {_shown(before, part)} -> listed names", empty))
+            found.extend((key, *step) for step in _list_steps(name, empty, after, part))
+            continue
+        elif isinstance(before, list) and isinstance(after, str):
+            was, now = "listed names", _shown(after, part)
+        elif isinstance(before, list) or isinstance(after, list):
+            name = _named(key, part, actions)
+            found.extend((key, *step) for step in _list_steps(name, before, after, part))
+            continue
+        else:
+            was, now = _shown(before, part), _shown(after, part)
+        text = f"{_named(key, part, actions)}: {was} -> {now}"
+        if len(text) > _ITEM_CHARS:
+            text = text[: _ITEM_CHARS - len(_CUT)] + _CUT
+        found.append((key, text, after))
     return found
+
+
+def _list_steps(
+    name: str,
+    before: PolicyValue | None,
+    after: PolicyValue | None,
+    part: Callable[[str], str],
+) -> list[tuple[str, PolicyValue | None]]:
+    """What a list of names gained and lost, in items of at most :data:`_ITEM_CHARS` characters
+    (a name longer than that stands whole in its own), each with the list as it then stands. No
+    name is left out or cut."""
+    was = before if isinstance(before, list) else []
+    now = after if isinstance(after, list) else []
+    held = list(was)
+    steps: list[tuple[str, PolicyValue | None]] = []
+    for word, changed in (
+        ("added", [n for n in now if n not in was]),
+        ("removed", [n for n in was if n not in now]),
+    ):
+        lead = f"{name}: {word} "
+        chunks: list[tuple[list[str], str]] = []
+        for item in changed:
+            shown = part(item)
+            if chunks and len(lead) + len(chunks[-1][1]) + 2 + len(shown) <= _ITEM_CHARS:
+                names, text = chunks[-1]
+                chunks[-1] = ([*names, item], f"{text}, {shown}")
+            else:
+                chunks.append(([item], shown))
+        for names, text in chunks:
+            held = [*held, *names] if word == "added" else [n for n in held if n not in names]
+            steps.append((lead + text, held))
+    if not steps:
+        return [(f"{name}: the same names, written another way", after)]
+    steps[-1] = (steps[-1][0], after)
+    return steps
 
 
 def _read(stored: str | None) -> Policy:
@@ -425,7 +480,7 @@ class ChangeLog:
                         # The journal has moved on from what it held, whatever comes of the rest.
                         self._recorded = {}
                     unverified = recorded
-                    # Each row moves the snapshot nearer: one that did not counts as not
+                    # Each row leaves fewer items to write: one that did not counts as not
                     # written, so that this ends.
                     after = _read(self._db.writes_snapshot(busy=RECORD_WAIT_SECONDS))
                     if not _same(after, new) and (
@@ -574,15 +629,15 @@ def _next_row(
     old = _read(None if stored is None else str(stored[0]))
     taken: list[str] = []
     size = 0
-    for key, text in _differences(old, new, part, actions):
+    for key, text, stands in _differences(old, new, part, actions):
         if taken and size + len(text) > _ROW_CHARS:
             break
         taken.append(text)
         size += len(text) + 2
-        if key in new:
-            old[key] = new[key]
+        if stands is None:
+            old.pop(key, None)
         else:
-            del old[key]
+            old[key] = stands
     if not taken:
         return None
     conn.execute(

@@ -196,5 +196,9 @@ If you let the assistant confirm restarts, under **Who confirms**, it can restar
 `safe_to_bounce` without asking you. All others still need your yes. A name in `safe_to_bounce`
 must also be in `restartable`.
 
+A name is taken only as it reads: one with a space at its start or end, or with a character that
+does not show, makes its list unreadable. The page takes plain spaces and tabs off each line you
+type. When a list changes, the Journal names what was added and what was removed.
+
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says so, and you fix `config.yaml` to set them again.

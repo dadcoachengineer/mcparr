@@ -193,7 +193,7 @@ async def test_a_plan_cannot_read_a_setting_its_action_does_not_name(
     async with rig.running() as c:
         result = await c.call()
     assert result["isError"]
-    assert "does not name that setting" in said(result)
+    assert "does not name that setting in owner_settings" in said(result)
     assert rig.sonarr.writes == []
 
 

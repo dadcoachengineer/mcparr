@@ -333,7 +333,9 @@ class PlanContext:
 
     def _reads(self, setting: OwnerSetting) -> None:
         if setting not in self._named:
-            raise ToolError("this action does not name that setting, so it is not read")
+            raise ToolError(
+                "this action does not name that setting in owner_settings, so it is not read"
+            )
 
     def tags(self, instance: str) -> Tags:
         self._only(instance)

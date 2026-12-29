@@ -29,6 +29,7 @@ from types import MappingProxyType
 from typing import Final, cast
 
 from mcparr.config import Instance, is_name, proxy_hosts
+from mcparr.safety.masker import ignorable
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
 from mcparr.writes.journal import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, RETENTION_DAYS
 from mcparr.writes.spec import ActionSpec, Plan, person_reasons
@@ -303,8 +304,12 @@ def name_list_fault(value: object, *, containers: bool) -> str | None:
             return "a name is empty or not text"
         if len(name) > _MAX_TEXT:
             return f"a name is longer than {_MAX_TEXT} characters"
-        if not name.isprintable():
-            return f"{_shown(name)} has a hidden character"
+        # A name is compared as written, so one that looks like another is not taken: what a
+        # reader of the file or the page sees is what is compared.
+        if name.isprintable() and name != name.strip():
+            return f"{_shown(name)} has a space at its start or end"
+        if not name.isprintable() or any(ignorable(char) for char in name):
+            return f"{ascii(name)[:40]} has a hidden character"
         if containers and not _CONTAINER.fullmatch(name):
             return (
                 f"{_shown(name)} is not a container name: use letters, digits, _ . and -, "
@@ -359,8 +364,8 @@ class _Reader:
 
     def names(self, value: object, path: str, *, containers: bool = False) -> frozenset[str]:
         """A list of names; raises ValueError where it cannot be read as one."""
-        if name_list_fault(value, containers=containers) is not None:
-            self.note(path, "not a list of names")
+        if (fault := name_list_fault(value, containers=containers)) is not None:
+            self.note(path, fault)
             raise ValueError(path)
         return frozenset(cast(list[str], value or []))
 
