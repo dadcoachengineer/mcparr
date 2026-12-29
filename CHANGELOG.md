@@ -23,8 +23,8 @@ heading to the next, as the notes of that version's GitHub Release.
   episodes it did not count (#646).
 - Changes in Sonarr, Radarr and Lidarr, each off until you switch it on: monitor or unmonitor
   episodes, movies and albums, set a quality profile, add or remove tags, and create a tag
-  ([Changes](docs/changes.md#sonarr-radarr-and-lidarr)). Tags are changed only
-  where you allow them in **Settings, Changes** (or `config.yaml`), and a tag change shows only the tags it adds or
+  ([Changes](docs/changes.md#sonarr-radarr-and-lidarr)). Tags are changed only where you allow
+  them in **Settings, Changes** (or `config.yaml`), and a tag change shows only the tags it adds or
   removes. The preview and the question also say how many others stay.
 - A series with no episodes, for which Sonarr's list sends no statistics, now reads as 0 of 0
   episodes and size 0. In `sonarr_series`, `has_file`=false and `complete`=false find it, and it

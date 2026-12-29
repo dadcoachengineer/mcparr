@@ -184,7 +184,11 @@ Each change sends one request with the keys named here and no other.
 The reads around them are `GET /api/{v}/system/status`, the one series, movie or artist by id,
 `/episode` or `/album` by its series or artist, `/tag`, `/qualityprofile`, Lidarr's
 `/metadataprofile`, and for Radarr `/queue` with `movieIds`. The credential is the same API key as
-for the reads.
+for the reads. The profile lists are `QualityProfileController.cs` in
+[Sonarr](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Profiles/Quality/QualityProfileController.cs),
+[Radarr](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Api.V3/Profiles/Quality/QualityProfileController.cs) and
+[Lidarr](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Profiles/Quality/QualityProfileController.cs), and Lidarr's
+[`MetadataProfileController.cs`](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Profiles/Metadata/MetadataProfileController.cs).
 
 What these changes show of the app, rated as `AGENTS.md` asks:
 
