@@ -71,6 +71,8 @@ add_vocabulary(
     *SUFFIXES,
     *PREFIXES,
     *HEADERS,
+    "mcp",
+    "default",
     "export",
     "set-cookie",
     "cookie",
@@ -305,12 +307,18 @@ def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+def _has_capital_or_dash(raw: bytes) -> bool:
+    return any(c == "-" or c.isupper() for c in _b64url(raw))
+
+
 @st.composite
 def shaped(draw: st.DrawFn) -> Case:
     """A secret that only its shape gives away, with no key's name before it: 32 or more hex
     digits, 20 or more letters and digits in three kinds of character that change often, or a JSON
-    Web Token. The lengths that sit on the limits (20, 32) are drawn often."""
-    kind = draw(st.sampled_from(("hex", "hex", "token", "token", "jwt")))
+    Web Token, or the random part of one of MCParr's own tokens. The lengths that sit on the
+    limits (20, 32) are drawn often."""
+    kind = draw(st.sampled_from(("hex", "hex", "token", "token", "jwt", "mcp")))
+    head = ""
     if kind == "hex":
         size = draw(st.sampled_from((32, 32, 33, 40, 64)))
         secret = draw(st.text("0123456789abcdef", min_size=size, max_size=size))
@@ -318,6 +326,10 @@ def shaped(draw: st.DrawFn) -> Case:
     elif kind == "token":
         size = draw(st.sampled_from((20, 20, 21, 24, 32, 40)))
         secret = draw(st.text(_LETTERS, min_size=size, max_size=size).filter(_looks_random))
+    elif kind == "mcp":
+        # One of MCParr's own tokens: the random part is the secret, which its prefix gives away.
+        head = draw(st.sampled_from(("mcp_default_", "mcp_k3m9q2xa_")))
+        secret = _b64url(draw(st.binary(min_size=32, max_size=32).filter(_has_capital_or_dash)))
     else:
         parts = [
             "eyJ" + _b64url(draw(st.binary(min_size=6, max_size=24))),
@@ -326,14 +338,15 @@ def shaped(draw: st.DrawFn) -> Case:
         ]
         secret = ".".join(parts)
     word = draw(st.sampled_from(("login", "failed", "retry", "lorem")))
+    secret_as_written = head + secret
     places = {
-        "bare": f"{word} {secret} {word}",
-        "id": f"id={secret}",
-        "colon": f"request: {secret}",
-        "json": json.dumps({"id": secret, "error": word}),
-        "path": f"GET /v1/{secret}/status",
-        "brackets": f"({secret}) [{secret}]",
-        "twice": f"{secret} {secret}",
+        "bare": f"{word} {secret_as_written} {word}",
+        "id": f"id={secret_as_written}",
+        "colon": f"request: {secret_as_written}",
+        "json": json.dumps({"id": secret_as_written, "error": word}),
+        "path": f"GET /v1/{secret_as_written}/status",
+        "brackets": f"({secret_as_written}) [{secret_as_written}]",
+        "twice": f"{secret_as_written} {secret_as_written}",
     }
     return places[draw(st.sampled_from(sorted(places)))], secret
 

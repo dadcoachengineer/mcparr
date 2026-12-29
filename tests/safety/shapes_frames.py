@@ -53,4 +53,6 @@ HOSTILE = {
     "ampersands in a value": ("password=a&", 90_000),
     "ampersands, each before a long name": ("token=a&" + "n" * 64, 14_000),
     "ampersands": ("&", 1_000_000),
+    "default token prefixes": ("mcp_default_", 80_000),
+    "named token prefixes": ("_mcp_abcd1234_", 70_000),
 }

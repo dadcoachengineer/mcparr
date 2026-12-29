@@ -717,35 +717,52 @@ _TRR_KEY: Final = re.compile(
 )
 
 
-# One of MCParr's own bearer tokens: ``mcp_``, an id of 8 lower-case letters and digits, ``_`` and
-# 43 characters of letters, digits, ``_`` and ``-``. Found by that prefix as the Tracearr key is,
-# with 20 or more characters after the id, or with any number where the text was cut (#464). A
-# token made before tokens had names is 43 plain characters with no prefix, so it is not told
-# apart here.
+# One of MCParr's own bearer tokens: ``mcp_``, then an id of 8 lower-case letters and digits or
+# the word ``default``, then ``_`` and 43 characters of letters, digits, ``_`` and ``-``. Found by
+# that prefix as the Tracearr key is, with 20 or more characters after it, or with any number where
+# the text was cut (#464). A ``default`` made by an older release is 43 plain characters with no
+# prefix, so it is not told apart here.
 #
-# The edge before ``mcp_`` is any character but a letter or digit, or a percent escape (``%20``,
-# ``%3D``): the escape's last character is a digit or letter, and a value right after it is still
-# a value. The run of 20 or more must hold a capital letter or a ``-``, which a file name such as
-# ``mcp_settings_backup_20241201_final.json`` does not: a made token lacks both with probability
-# ``(37/64)**43``, about 6 in 10**11 by calculation; none of 100,000 made-up values did, in the
-# tests.
+# The edge before a named one is any character but a letter or digit, or a percent escape
+# (``%20``, ``%3D``): the escape's last character is a digit or letter, and a value right after it
+# is still a value. ``mcp_default_`` needs no edge: it is found also with letters glued before it,
+# such as the ``n`` of a ``\n`` written out, where the other passes miss it more often than they
+# miss a bare run (the word ``default`` makes it look less random).
+#
+# The run of 20 or more must hold a capital letter or a ``-``, which a file name such as
+# ``mcp_settings_backup_20241201_final.json`` or ``mcp_default_settings_backup.json`` does not: a
+# made token lacks both with probability ``(37/64)**43``, about 6 in 10**11 by calculation; none
+# of 100,000 made-up values did, in the tests. The run is taken whole and then looked at: a
+# look-ahead from each ``mcp_`` in a long run took time that grew with the square of its length.
 _EDGE: Final = r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2}))"
 _MCP_TOKEN: Final = re.compile(
-    _EDGE
-    + r"mcp_[a-z0-9]{8}_(?:(?=[A-Za-z0-9_-]*[A-Z-])[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]*(?="
-    + re.escape(TRUNCATED)
-    + r"))|"
+    r"(?:mcp_default_|"
+    + _EDGE
+    + r"mcp_[a-z0-9]{8}_)([A-Za-z0-9_-]*+)|"
     + _EDGE
     + r"mcp_[a-z0-9]{0,8}(?="
     + re.escape(TRUNCATED)
     + ")"
 )
+_CAPITAL_OR_DASH: Final = re.compile(r"[A-Z-]")
+
+
+def _mcp_token(match: re.Match[str]) -> str:
+    run = match.group(1)
+    # No run: the text was cut inside the prefix.
+    if run is None or match.string.startswith(TRUNCATED, match.end()):
+        return REDACTED
+    return REDACTED if len(run) >= 20 and _CAPITAL_OR_DASH.search(run) else match.group(0)
+
+
+def _mcp_tokens(text: str) -> str:
+    return _MCP_TOKEN.sub(_mcp_token, text)
 
 
 def _prefixed_keys(text: str) -> str:
     if "trr_pub_" in text:
         text = _TRR_KEY.sub(REDACTED, text)
-    return _MCP_TOKEN.sub(REDACTED, text) if "mcp_" in text else text
+    return _mcp_tokens(text) if "mcp_" in text else text
 
 
 def _link_logins(text: str) -> str:
