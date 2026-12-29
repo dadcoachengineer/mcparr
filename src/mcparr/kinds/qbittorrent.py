@@ -797,18 +797,17 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
     if listed is None:
         # More than MCParr reads: no sizes, and no name, since the values of the torrents' tracker
         # addresses are not known.
+        hidden = [n for name in sorted(data) if (n := tq.field(KIND, "category.name", name, None))]
         return Categories(
             instance=instance,
-            categories=[
-                n for name in sorted(data) if (n := tq.field(KIND, "category.name", name, None))
-            ],
+            categories=hidden,
             overall=None,
             by_category=[],
             categories_not_shown=0,
             unreadable=0,
             caution=tq.CAUTION,
             sizes_note=tq.SIZES_NOT_READ,
-            note=tq.NAMES_HIDDEN,
+            note=tq.NAMES_HIDDEN if hidden else None,
         )
     reset = _CLOCK.set(clock_of(headers))
     try:

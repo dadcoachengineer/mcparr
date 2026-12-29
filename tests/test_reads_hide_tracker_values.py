@@ -225,6 +225,22 @@ async def test_no_name_where_the_list_is_more_than_is_read(
     assert all_hidden(output)
 
 
+async def test_no_note_about_names_where_there_is_no_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(tq, "MAX_DECLARED", 0)
+    uncategorized = [row(OTHER, "Other", category="", **address("tracker"))]
+    within, _ = await categories(uncategorized, [])
+    monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 100)
+    larger, _ = await categories(uncategorized, [])
+    assert (within.categories, within.note) == ([], None)
+    assert (larger.categories, larger.note) == ([], None)
+    assert larger.sizes_note == tq.SIZES_NOT_READ
+    unlabeled = [transmission_torrent(1, labels=[])]
+    output, _ = await transmission("transmission_categories", unlabeled)
+    assert (output.categories, output.note) == ([], None)
+
+
 async def test_a_cancelled_call_stops_between_the_names(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -274,6 +290,7 @@ async def test_a_lookups_note_gives_no_advice_to_ask_for_less(
             TRANSMISSION, "transmission_torrents", {RPC: FakeTransmission(rows)}, arguments
         )
         assert isinstance(output, tr.Torrents)
+        assert output.total == (2 if advised else 1)
         assert output.note is not None
         assert ("may avoid" in output.note) is advised
     for arguments, advised in (({}, True), ({"download": "dl-" + "a" * 9}, False)):
@@ -297,7 +314,9 @@ def labeled(secret: str, label: str) -> list[dict[str, Any]]:
     )
     return [
         transmission_torrent(1, labels=[label, "tv"], trackers=[]),
-        transmission_torrent(2, labels=[], trackers=[{"announce": url, "scrape": ""}]),
+        transmission_torrent(
+            2, labels=[], trackers=[{"announce": url, "scrape": ""}], hashString=OTHER
+        ),
     ]
 
 

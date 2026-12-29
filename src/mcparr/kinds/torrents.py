@@ -384,9 +384,12 @@ def mask_categories(
     """Each of the category names ``names`` as it is shown, masked with the values of the torrent
     list ``listed`` as the list itself masks them (:func:`list_values`), and None; or, where they
     are all hidden instead, the note that says why: where the list hides every name, the time is
-    up, or one of ``names`` is over :data:`MAX_NAME`. Runs in a worker thread."""
+    up, or one of ``names`` is over :data:`MAX_NAME`. With no name there is no note. Runs in a
+    worker thread."""
     deadline = _now() + DEADLINE
     found = dict.fromkeys(names)
+    if not found:
+        return {}, None
     declared = list_values(listed, urls, found, deadline)
     if declared is not None:
         try:
