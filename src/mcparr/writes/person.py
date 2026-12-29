@@ -42,6 +42,7 @@ from starlette.requests import HTTPConnection
 
 from mcparr import reasons
 from mcparr.safety.marker_guard import plain_markers
+from mcparr.safety.masker import Literal
 from mcparr.safety.redact import holding
 from mcparr.writes.classes import Confirmer, Tier
 from mcparr.writes.confirm import (
@@ -85,6 +86,7 @@ from mcparr.writes.preview import (
     Reply,
     Stop,
     ToAsk,
+    declared_now,
     may_delegate,
     refused,
 )
@@ -152,6 +154,8 @@ class _Question:
     ask: ToAsk
     kept: Kept
     settings: PersonSettings
+    declared: tuple[Literal, ...] = field(default=(), repr=False)
+    """What the call that asked declared: every answer about this question is kept with it."""
 
 
 class PersonConfirms:
@@ -263,7 +267,7 @@ class PersonConfirms:
         issued, binding, kept = self._previews.issue(
             call, ask.gate, ask.arguments, ask.plan, Confirmer.PERSON
         )
-        question = _Question(issued.token, binding, ask, kept, settings)
+        question = _Question(issued.token, binding, ask, kept, settings, declared_now(ask.plan))
         if call.ctx.session.protocol_version in MODERN_PROTOCOL_VERSIONS:
             self._legs = {
                 preview_id: found
@@ -333,7 +337,7 @@ class PersonConfirms:
         if prompt is None or turn.preview_id not in self._open:
             return Reply("refused", reasons.REFUSED, ANSWER_ENDED)
         if (why := self._why_void(question, level)) is not None:
-            return self._void(turn.preview_id, turn, why)
+            return self._void(turn.preview_id, turn, why, question.declared)
         return await self._turn(call, question, turn, prompt)
 
     def waits_for(self, call: Call) -> bool:
@@ -389,7 +393,7 @@ class PersonConfirms:
                 ):
                     return None
                 reply = Reply("refused", reasons.REFUSED, answer.message)
-                self._confirms.keep(found, reply)
+                self._confirms.keep(found, reply, question.declared)
                 return reply
         except PreviewInvalid:
             return None
@@ -409,7 +413,7 @@ class PersonConfirms:
             with contextlib.suppress(PreviewInvalid):  # over already: the sweeper's
                 async with self._store.confirming(question.token, question.binding) as found:
                     if not isinstance(found, Replay) and preview_id in self._open:
-                        self._void(preview_id, found, why)
+                        self._void(preview_id, found, why, question.declared)
         if voided:  # written before the next question's own row
             await self._ends_of_a_call()
 
@@ -419,10 +423,10 @@ class PersonConfirms:
             return VOIDED
         return LEVEL_CHANGED if level is not question.binding.tier else None
 
-    def _void(self, preview_id: str, turn: Turn, why: str) -> Reply:
+    def _void(self, preview_id: str, turn: Turn, why: str, declared: tuple[Literal, ...]) -> Reply:
         reply = Reply("refused", reasons.REFUSED, why)
         self._end(preview_id, "refused", detail=Reason.VOIDED.value)
-        self._confirms.keep(turn, reply)
+        self._confirms.keep(turn, reply, declared)
         return reply
 
     async def kept_answer(self, call: Call) -> Reply | None:
@@ -517,7 +521,7 @@ class PersonConfirms:
             if answer.shown and not ended:
                 reply = Reply("refused", reasons.REFUSED, QUESTION_ENDED)
             with contextlib.suppress(PreviewInvalid):
-                self._confirms.keep(turn, reply)
+                self._confirms.keep(turn, reply, question.declared)
             return reply
         assert isinstance(answer, Approved)  # noqa: S101 - the last of the four
         call.approved = True

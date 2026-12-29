@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl
 
+import anyio
 import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -54,8 +55,9 @@ from mcparr.writes.spec import (
 from mcparr.writes.wclient import WriteClient, WriteNotSent, WriteRefused
 from mcparr.writes.wrules import WriteList, build_write_request
 from writes.action_fixtures import register
-from writes.person_rig import CLIENT, Person, serving
+from writes.person_rig import CLIENT, Hanging, Person, serving
 from writes.preview_rig import Rig, code_of, said
+from writes.test_person_ends import expire, until
 
 pytestmark = pytest.mark.anyio
 
@@ -1596,3 +1598,142 @@ async def test_what_the_call_declared_does_not_make_a_value_plain() -> None:
         declare_for_call(first.declared)
         assert (await plan_category(app)).target == first.target
         assert await refusal(plan_tags(app, ["reviewed"]), app) == "tracker_value"
+
+
+REFUSALS: dict[str, tuple[dict[str, Any], str, str]] = {
+    "no_category": ({}, "category", "nothing"),
+    "category_name": ({}, "category", "new*"),
+    "auto_tmm": ({"auto_tmm": True}, "category", "movies"),
+    "share_limits_unknown": ({"ratio_limit": None}, "category", "movies"),
+    "tracker_value": ({"tags": f"x {PASSKEY}"}, "tags", "reviewed"),
+}
+
+
+@pytest.mark.parametrize("refused", REFUSALS)
+async def test_a_refusal_declares_the_torrents_tracker_values(refused: str) -> None:
+    changed, what, wanted = REFUSALS[refused]
+    app = FakeQbit(tracker=PRIVATE_URL, **changed)
+    app.categories["new*"] = category(app.version, "new*")
+    planning = plan_tags(app, [wanted]) if what == "tags" else plan_category(app, wanted)
+    with pytest.raises(PlanRefused) as caught:
+        await planning
+    assert caught.value.code == refused
+    assert PASSKEY in [one.value for one in caught.value.declared]
+
+
+@pytest.mark.parametrize("tags", [False, True])
+async def test_the_plan_and_the_read_back_declare_them(tags: bool) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL)
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.APPLIED
+    for declared in (plan.declared, result.declared):
+        assert PASSKEY in [one.value for one in declared]
+
+
+async def test_a_name_in_a_refusals_list_reads_its_hash_as_the_code() -> None:
+    app = FakeQbit()
+    app.categories[f"c {V1}"] = category(app.version, f"c {V1}")
+    with pytest.raises(PlanRefused) as caught:
+        await plan_category(app, "nothing")
+    assert f"c {code(V1)}" in caught.value.names
+
+
+async def test_a_value_the_masker_would_hide_whole_is_not_plain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(action, "mask", lambda value, declared: None)
+    monkeypatch.setattr(action, "mask_text", lambda value: None)
+    app = FakeQbit()
+    assert await refusal(plan_category(app), app) == "tracker_value"
+
+
+@pytest.mark.parametrize("tags", [False, True])
+async def test_what_came_meanwhile_and_is_plain_is_told(tags: bool) -> None:
+    app = FakeQbit()
+    app.stores = False
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    app.torrent["tags" if tags else "category"] = "a b"
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.DRIFT
+    found = result.observed[0].new
+    assert found == (("a b",) if tags else "a b")
+
+
+async def test_a_category_that_was_cleared_meanwhile() -> None:
+    app = FakeQbit()
+    app.stores = False
+    plan = await plan_category(app)
+    app.torrent["category"] = ""
+    assert (await apply(app, plan)).observed == (Change("category", "movies", None),)
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_a_read_back_that_cannot_be_read(answered: bool) -> None:
+    app = FakeQbit()
+    plan = await plan_category(app)
+    if not answered:
+        app.faults[(*SET, 1)] = cut(httpx.ReadError)
+    app.faults[(*INFO, 2)] = answer(200, b'[{"hash": "' + HASH.encode() + b'"}]')
+    result = await apply(app, plan)
+    expected = Outcome.APPLIED_UNVERIFIED if answered else Outcome.UNKNOWN
+    assert (result.outcome, result.observed) == (expected, ())
+
+
+ENDS = ["declined", "cancelled", "timed_out", "stopped"]
+
+
+@pytest.mark.parametrize("hiding", [True, False], ids=["name hidden", "declared alone"])
+@pytest.mark.parametrize("name", [SET_NAME, TAGS_NAME])
+@pytest.mark.parametrize("how", ENDS)
+async def test_a_question_that_ends_without_a_yes_keeps_the_passkey_out(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+    name: str,
+    hiding: bool,
+) -> None:
+    """The name holds the passkey. With ``hiding`` off, this module shows it in the plan as it
+    is, and what the plan declares alone has to keep it out."""
+    caplog.set_level("DEBUG")
+    if not hiding:
+        monkeypatch.setattr(action._Shown, "title", lambda self, given: given)
+    app = FakeQbit(tracker=PRIVATE_URL, name=f"Made Up {PASSKEY}")
+    rig = QbitRig(tmp_path, monkeypatch, app, confirmers={}, hosts=SOCKET)
+    arguments = category_call(rig) if name == SET_NAME else tags_call(rig)
+    waits = how in ("timed_out", "stopped")
+    answered = "decline" if how == "declined" else "cancel"
+    person = Hanging() if waits else Person(action=answered, content={})
+    assert rig.service.harness is not None
+    rig.service.harness.settle_every = 0.05
+    results: list[Any] = []
+
+    def events() -> list[object]:
+        return [row["event"] for row in rig.rows()]
+
+    async with serving(rig) as s, s.client(person) as client:
+
+        async def ask() -> None:
+            results.append(await client.call_tool(name, arguments))
+
+        if isinstance(person, Hanging):
+            async with anyio.create_task_group() as group:
+                group.start_soon(ask)
+                await person.arrived.wait()
+                if how == "timed_out":
+                    expire(s)
+                    await until(lambda: "timed_out" in events())
+                else:
+                    await rig.service.close_actions()
+                person.answer()
+        else:
+            await ask()
+    assert events()[0] == "asked"
+    assert {"stopped": "cancelled"}.get(how, how) in events()
+    assert app.writes == []
+    assert person.asked
+    for found in (rig.recorded(), str(rig.db.recent_activity()), caplog.text, *person.asked):
+        assert PASSKEY not in found
+    for result in results:
+        assert PASSKEY not in said_result(result)

@@ -178,13 +178,15 @@ Each must be proven by a test.
   own login if that one ends with a ban, an error or no answer, which store nothing newer
   (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
-- R2. **No changes unless you allow them.** MCParr can turn monitoring of a Sonarr series on or off (since
-  0.7.0), and set the category or the tags of one torrent in qBittorrent (since 0.8.0). Each change is off
-  by default. MCParr asks you in the conversation before each change, unless you let the assistant confirm;
-  some changes need a person whatever you set. Each change is sent at most once and recorded. Each change
-  sends one fixed request of its own; the request lists in R1 are for reading. Apart from these changes,
-  MCParr changes no torrent, queue, file, request or container. Sonarr may download episodes of a series
-  you monitor, and other tools may act on a torrent's category or tags.
+- R2. **No changes unless you allow them.** MCParr can make only the changes named here:
+  - Sonarr: turn monitoring of a series on or off.
+  - qBittorrent: set the category or the tags of one torrent.
+
+  Each is off by default. MCParr asks you in the conversation before each change, unless you let the
+  assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
+  recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
+  makes no other change to an app. Sonarr may download episodes of a series you monitor, and other tools
+  may act on a torrent's category or tags.
   MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that

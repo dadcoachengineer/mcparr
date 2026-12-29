@@ -9,12 +9,11 @@ Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, 
 things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tdarr and Calibre-Web.
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
-It sends no request that makes an app search an indexer, contact a tracker or rescan a library. The
-changes it can make are these: turn monitoring of a Sonarr series on or off, and set the category or
-tags of one torrent in qBittorrent. It never stops, deletes or moves a download itself. Each change
-is off by default, and MCParr asks you in the conversation before it, unless you let the assistant
-confirm. Sonarr may download episodes of a series you
-monitor, and other tools may act on a category or tag. Read
+It sends no request that makes an app search an indexer, contact a tracker or rescan a library. It
+can also make a few changes, such as turning monitoring of a Sonarr series on or off, or setting the
+category or tags of one torrent in qBittorrent. Each change is off by default, and MCParr asks you
+in the conversation before it, unless you let the assistant confirm. Sonarr may download episodes of
+a series you monitor, and other tools may act on a category or tag. Read
 [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
@@ -181,8 +180,7 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
 [`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
-tools that make changes, `sonarr_set_monitored`, `qbittorrent_set_category` and
-`qbittorrent_change_tags`, are not in that count. Each is offered only once you
+tools that make changes are not in that count. Each is offered only once you
 [switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next

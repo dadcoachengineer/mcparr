@@ -1,9 +1,12 @@
 # Changes
 
-MCParr can turn monitoring of a Sonarr series on or off (since 0.7.0), and set the category or
-tags of one torrent in qBittorrent (see [A torrent's category and tags](#a-torrents-category-and-tags)).
-Each change is off until you switch it on, is sent at most once and recorded. MCParr does not
-delete, stop or move a torrent, and changes no queue, file, request or container.
+MCParr can make the changes listed here, each off until you switch it on. Each change is sent at
+most once and recorded. MCParr asks no app to delete, stop or move a download.
+
+| App | What can change |
+| --- | --- |
+| Sonarr | Whether a series is monitored (`sonarr_set_monitored`). |
+| qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
@@ -12,30 +15,30 @@ delete, stop or move a torrent, and changes no queue, file, request or container
 
 ## Switching it on
 
-You need Sonarr set up in MCParr, and an assistant that connects over HTTP. To confirm changes
+You need the app set up in MCParr, and an assistant that connects over HTTP. To confirm changes
 yourself, it also has to [show MCParr's question](#which-programs-can-show-the-question). If it
 can't, no change is made.
 
 1. In **Settings, General**, switch on **Serve MCP over HTTP**.
 2. In **Settings, Access**, choose **Make a token** and copy it. It is shown only once. Then
    choose **Edit** beside it, set **Level** to **Local changes** and save.
-3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Sonarr,
-   then **Monitor or unmonitor a series**. Save.
+3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your app,
+   then each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
    connected, give it this token instead and reconnect. If you gave it the
    **Recommended instructions** of an older version, copy the new ones from **Home**: the old ones say
    that it can only read.
 
-After a few seconds, **Refresh** on the Changes page shows **Monitor or unmonitor a series** as
-offered, and your assistant has the tool `sonarr_set_monitored`. If not, check the steps above.
+After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
+assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
 
 ## Who confirms
 
-You do, unless you choose otherwise. Ask your assistant to monitor or unmonitor a series. MCParr
-then asks you, in the same conversation. With made-up data, the question looks like this:
+You do, unless you choose otherwise. Ask your assistant for a change. MCParr then asks you, in the
+same conversation. To unmonitor a series, with made-up data, the question looks like this:
 
 ```text
 Stop monitoring <<The Made-Up Lighthouse (2019)>> in Sonarr (sonarr-main)? Monitored goes from
@@ -73,24 +76,25 @@ ask you.
 | `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
 | `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
 | `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
-| `The target changed since the preview` | Sonarr or the series changed. Ask again. |
+| `The target changed since the preview` | The app, or what you were changing, changed. Ask again. |
 | `This change needs a person to confirm it` | Your program can't be asked. See [which programs can](#which-programs-can-show-the-question). |
-| `Sonarr refused the change` | Sonarr said no. Look in Sonarr. |
+| `Sonarr refused the change` | The app said no, and the answer names it. Look there. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
 ## When something goes wrong
 
-If an answer says one of these, **look in Sonarr** before you ask again.
+If an answer says one of these, **look in the app** before you ask again. The answer names the app;
+here it is Sonarr.
 
 - `The change may have been made.`
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
-Where Sonarr's answer was lost, MCParr reads the series once and adds what it found, if it could
-read it. That does not show whether your change did it.
+Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
+it. That does not show whether your change did it.
 
-If the series is already the way you wanted, you are done. If not, ask again after 10 minutes. If
-the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
+If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
+**Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
 
 ### The journal
 
@@ -114,15 +118,16 @@ switches, token levels, who confirms and any token you revoked. So afterward:
 
 1. Switch off **Allow changes** for at least an hour, longer if you raised the wait or the pause
    under **Advanced**.
-2. Check in Sonarr that your series are monitored the way you want.
+2. Check in your apps that what MCParr can change is the way you want it.
 3. Before you switch it on again, check **Settings, Changes**, **Settings, Access** and the
    `writes` section of `config.yaml`. Revoke again any token that came back.
 
 ## What an assistant can and cannot do
 
 Your assistant reads titles and messages that other people wrote. They can try to trick it. So read
-each question before you choose **Run**. If the assistant confirms, a tricked assistant can change
-monitoring on any series in a Sonarr you switched on, up to the limits.
+each question before you choose **Run**. If the assistant confirms, a tricked assistant can make
+the changes you switched on, such as monitoring on any series in that Sonarr, up to the limits.
+Some changes need a person whatever you set.
 
 Through MCParr it cannot change your settings. But an assistant that can run commands on the
 server, read MCParr's data folder or use your signed-in browser can get around all of this.
@@ -131,9 +136,9 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change.
+  undo the change. A torrent waits the same way, for any change to it.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
-  to all series for 60 minutes.
+  to all series for 60 minutes. Each other change pauses the same way, on its own.
 
 Most limits are under **Advanced** on the Changes page. If several MCParr servers share a data
 folder, only one of them makes changes. A copy of MCParr that your assistant starts itself
@@ -167,11 +172,10 @@ writes:
 
 ## A torrent's category and tags
 
-Switch them on as above, for your qBittorrent: **Set a torrent's category**
-(`qbittorrent_set_category`) and **Add or remove a torrent's tags** (`qbittorrent_change_tags`).
-Name the torrent by the `download` code that `qbittorrent_torrents` gives. A person confirms each
-change unless you let the assistant; for a private torrent, one MCParr can't tell about, or a new
-tag, a person always does.
+Switch on **Set a torrent's category** (`qbittorrent_set_category`) or **Add or remove a torrent's
+tags** (`qbittorrent_change_tags`) for your qBittorrent, as [above](#switching-it-on). Name the
+torrent by the `download` code that `qbittorrent_torrents` gives. For a private torrent, one MCParr
+can't tell about, or a new tag, a person confirms even if you let the assistant.
 
 - **Other tools may act on a category or tag**: Sonarr, Radarr, cleanup tools, and a program
   qBittorrent runs when a download finishes. They could move or remove the torrent later.
@@ -188,6 +192,3 @@ writes:
     allowed: [reviewed, keep]
     protected: [do-not-touch]
 ```
-
-Where qBittorrent's answer to a change was lost, MCParr reads the torrent once and adds what it
-found, if it could read it. That does not show whether your change did it.

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from mcparr.cli import tool_names
@@ -40,6 +42,7 @@ from mcparr.writes.spec import (
     Target,
 )
 from mcparr.writes.token import Replay, fingerprint
+from writes.confirm_rig import SEND
 from writes.journal_rig import started
 from writes.preview_rig import ARGUMENTS, SWITCHES, Rig, code_of, document, said
 from writes.test_preview import cooled
@@ -629,7 +632,7 @@ async def test_a_refusal_before_the_send_keeps_its_reason(
     assert_hidden(PASSKEY, rig, answer, again)
 
 
-async def test_the_reason_is_masked_also_where_the_row_is_written_later(
+async def test_an_end_the_journal_takes_later_is_masked_with_the_values_it_was_made_with(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
@@ -639,16 +642,22 @@ async def test_the_reason_is_masked_also_where_the_row_is_written_later(
     rig = rig_of(tmp_path, monkeypatch, action)
     assert rig.service.harness is not None
     settler = rig.service.harness.confirms._settler
-    handed: list[str | None] = []
-    real = settler.settle
+    real = rig.service.journal.settle
+    broken = [True]
 
-    async def keeping(*args: Any, **kwargs: Any) -> bool:
-        handed.append(kwargs["detail"])
-        return await real(*args, **kwargs)
+    def settle(*args: Any, **kwargs: Any) -> bool:
+        if broken[0]:
+            raise OSError("fake")
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(settler, "settle", keeping)
+    monkeypatch.setattr(rig.service.journal, "settle", settle)
     await confirmed(rig)
-    assert handed == ["not sent: [REDACTED] changed."]
+    assert [r["event"] for r in rig.rows()] == ["sending"]
+    # The call is over: the retry has no value but those the row takes with it.
+    broken[0] = False
+    await settler.retry()
+    assert rig.rows()[-1]["detail"] == "not sent: [REDACTED] changed."
+    assert PASSKEY not in journal(rig)
 
 
 # --- names that a refusal lists ------------------------------------------------------------------
@@ -706,3 +715,149 @@ async def test_a_long_list_of_names_is_counted(
 def test_names_are_a_tuple_of_texts(names: Any) -> None:
     with pytest.raises(TypeError):
         PlanRefused("no", "No.", names=names)
+
+
+# --- what is written down with no value of the call around ----------------------------------------
+
+
+@pytest.mark.parametrize("status", [None, 409])
+async def test_a_refusals_answer_follows_the_setting_for_a_name_and_an_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int | None
+) -> None:
+    named = Literal("Robin Quillfeather", Category.TRACKER_NAME)
+    address = "192.0.2.77"
+
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        raise PlanRefused(
+            "changed",
+            f"Asked by {named.value} at {address} with {PASSKEY}.",
+            declared=(named, Literal(address, Category.ADDRESS), SECRET),
+        )
+
+    action = replace(declaring_action(titled("T")), apply=apply)
+    for index, (masking, shown_name, shown_address) in enumerate(
+        (
+            (None, True, False),
+            ({"tracker_name": "mask"}, False, False),
+            ({"address": "show"}, True, True),
+        )
+    ):
+        data = tmp_path / str(index)
+        data.mkdir()
+        rig = rig_of(data, monkeypatch, action, masking=masking)
+        _, answer, again = await confirmed(rig)
+        for one in (answer, again):
+            assert (named.value in said(one)) is shown_name, said(one)
+            assert (address in said(one)) is shown_address, said(one)
+            assert PASSKEY not in said(one)
+        # What MCParr writes down follows no setting.
+        for value in (named.value, address, PASSKEY):
+            assert value not in journal(rig)
+
+
+def test_an_entrys_values_leave_what_mcparr_names_itself_and_are_not_in_its_repr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(titled("T")))
+    declared = tuple(Literal(v, Category.TRACKER_NAME) for v in ("sonarr-main", "a_tool", "Desk"))
+    entry = Entry(
+        client="Desk",
+        tool="a_tool",
+        instance="sonarr-main",
+        target="On sonarr-main by a_tool at Desk",
+        plan="Desk",
+        declared=declared,
+    )
+    rig.service.journal.record("refused", entry)
+    row = rig.rows()[-1]
+    assert (row["client"], row["tool"], row["instance"]) == ("Desk", "a_tool", "sonarr-main")
+    assert row["target"] == "On [REDACTED] by [REDACTED] at [REDACTED]"
+    assert row["plan"] == "[REDACTED]"
+    assert "Desk" not in repr(replace(entry, client=None, plan=None, target=None))
+
+
+@pytest.mark.parametrize("cut", ["connect", "stop"])
+async def test_the_sends_reason_wins_over_a_refusal_raised_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cut: str
+) -> None:
+    rig: Rig
+
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        (instance,) = context.instances("sonarr")
+        with contextlib.suppress(Exception):
+            body = {"seriesIds": [plan.facts["series_id"]], "monitored": False}
+            await context.writer(instance).send(SET_SERIES.name, body=body)
+        raise PlanRefused("changed", "The request is not pending any more.")
+
+    rig = rig_of(tmp_path, monkeypatch, replace(declaring_action(titled("T")), apply=apply))
+
+    async def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("fake", request=request)
+
+    rig.sonarr.faults[SEND] = refused
+    if cut == "stop":
+        # The last look before the request leaves says no.
+        confirms = rig.service.harness.confirms  # type: ignore[union-attr]
+        monkeypatch.setattr(confirms, "_why_not", lambda change: "MCParr is stopping")
+    _, answer, _ = await confirmed(rig)
+    assert said(answer).startswith("sonarr_set_monitored: Nothing was sent")
+    assert "not pending" not in said(answer)
+    assert "not pending" not in str(rig.rows()[-1]["detail"])
+
+
+async def test_notes_are_not_told_where_nothing_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
+        return ApplyResult(Outcome.FAILED, notes=("A note.",))
+
+    rig = rig_of(tmp_path, monkeypatch, replace(declaring_action(titled("T")), apply=apply))
+    _, answer, again = await confirmed(rig)
+    for one in (answer, again):
+        assert "Nothing was sent" in said(one)
+        assert "A note." not in json.dumps(one)
+    assert rig.sonarr.writes == []
+
+
+async def test_a_repeat_gives_the_notes_again_masked_by_the_setting_then(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named = Literal("Robin Quillfeather", Category.TRACKER_NAME)
+
+    def result(_: Plan) -> ApplyResult:
+        return ApplyResult(
+            Outcome.APPLIED, notes=("First note.", f"Seen by {named.value}."), declared=(named,)
+        )
+
+    rig = rig_of(tmp_path, monkeypatch, declaring_action(titled("T"), result=result))
+    async with rig.running() as client:
+        code = code_of(await client.call(dict(ARGUMENTS)))
+        sent = {**ARGUMENTS, "confirm_token": code}
+        first = await client.call(sent)
+        same = await client.call(sent)
+        config = document()
+        config["masking"] = {"services": {"sonarr": {"tracker_name": "mask"}}}
+        rig.reload(config)
+        later = await client.call(sent)
+    message = first["structuredContent"]["message"]
+    assert message.endswith("First note. Seen by Robin Quillfeather.")
+    assert same["structuredContent"]["message"].endswith(message.partition(" T: ")[2])
+    assert later["structuredContent"]["message"].endswith("First note. Seen by [REDACTED].")
+    assert named.value not in json.dumps(later)
+
+
+async def test_the_row_of_a_confirmation_that_was_cut_off_is_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    action = declaring_action(titled(f"T {PASSKEY}", declared=(SECRET,)))
+    rig = rig_of(tmp_path, monkeypatch, action)
+
+    async def breaks(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("fake")
+
+    assert rig.service.harness is not None
+    monkeypatch.setattr(rig.service.harness.confirms, "checked", breaks)
+    _, answer, again = await confirmed(rig)
+    row = rig.rows()[-1]
+    assert (row["event"], row["target"]) == ("refused", "T [REDACTED]")
+    assert_hidden(PASSKEY, rig, answer, again)
