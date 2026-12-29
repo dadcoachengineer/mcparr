@@ -11,6 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `qbittorrent_change_tags`. A category is refused where it could move files or change share
   limits. Tags work only for those listed in `writes.tags.allowed`. See
   [Changes](docs/changes.md).
+- **Restart a container** (`docker_restart_container`), off until you switch it on, for containers
+  that `config.yaml` lists. MCParr refuses some of those, such as its own and its socket proxy. It
+  needs [a proxy that passes the restart](docs/restart-proxy.md). See
+  [Changes](docs/changes.md#restarting-a-container).
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).
@@ -23,8 +27,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
-- Where the answer to a change is lost, MCParr reads the app once and says what it found. The
-  outcome stays unknown, and nothing is sent again.
+- Where the answer to a change is lost, MCParr reads the app again and says what it found. The
+  outcome stays unknown unless that proves the change, and nothing is sent again.
 - The error answer of a change follows the service's masking settings, as the error of a read
   does. A credential is never shown.
 

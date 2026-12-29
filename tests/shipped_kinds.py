@@ -15,5 +15,5 @@ from mcparr.kinds.base import ServiceKind
 
 SHIPPED_KINDS: Final[Mapping[str, ServiceKind]] = {
     name: ServiceKind(schema=KINDS[name].schema, request_list=KINDS[name].request_list, probe=None)
-    for name in ("sonarr", "qbittorrent")
+    for name in ("sonarr", "qbittorrent", "docker")
 }
