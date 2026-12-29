@@ -50,7 +50,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -62,6 +62,7 @@ import anyio.to_thread
 from mcparr.db import DB_FILE, JOURNAL_PRUNE_KEY, Database, DatabaseError
 from mcparr.files import FileTooLargeError, read_regular
 from mcparr.health import Health, Severity
+from mcparr.safety.masker import Literal, declare_for_call, declaring
 
 if TYPE_CHECKING:
     from mcparr.writes.lease import Lease
@@ -322,7 +323,11 @@ class Report:
 
 @dataclass(frozen=True, kw_only=True)
 class Entry:
-    """What a row says of a change. Free text is masked before it is stored."""
+    """What a row says of a change. Free text is masked before it is stored.
+
+    ``declared`` are the values the call that made the entry knew to be sensitive (see
+    :attr:`mcparr.writes.spec.Plan.declared`). The journal masks the entry with exactly these,
+    whoever writes it and whenever, in a call or outside one. They are never stored."""
 
     token_id: str | None = None
     tier: str | None = None
@@ -343,6 +348,7 @@ class Entry:
     latency_ms: int | None = None
     status: int | None = None
     detail: str | None = None
+    declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
 
 
 # An item that ends where a value would start, or starts as the value of a name before it.
@@ -992,6 +998,7 @@ class Journal:
         status: int | None = None,
         latency_ms: int | None = None,
         detail: str | None = None,
+        declared: tuple[Literal, ...] = (),
     ) -> bool:
         """Record how a change that was recorded as ``sending`` ended. A real outcome that comes
         after the attempt was ended ``unknown`` is added as a ``reconciled`` row. True when the
@@ -999,7 +1006,9 @@ class Journal:
         no lease: what happened is recorded by whoever saw it."""
         if outcome not in OUTCOMES:
             raise ValueError("not an outcome")
-        extra = self._stored(Entry(status=status, latency_ms=latency_ms, detail=detail))
+        extra = self._stored(
+            Entry(status=status, latency_ms=latency_ms, detail=detail, declared=declared)
+        )
         return self._end(attempt, outcome, extra) is not _Ended.OTHER
 
     def _end(self, attempt: str, outcome: str, extra: dict[str, object]) -> _Ended:
@@ -1591,18 +1600,29 @@ class Journal:
         def word(value: str | None) -> str | None:
             return shaped(value, lambda text: _WORD.fullmatch(text) is not None)
 
-        split = across()
+        # What MCParr names itself: no value that a call declared is looked for in it.
+        with declaring():
+            client = free("client", entry.client)
+            tool = free("tool", entry.tool)
+            instance = free("instance", entry.instance)
+        # What the app said: the entry's own declared values, and no other call's.
+        with declaring():
+            declare_for_call(entry.declared)
+            split = across()
+            target = WITHHELD if split else free("target", entry.target)
+            plan = WITHHELD if split else planned()
+            detail = free("detail", entry.detail)
         stored: dict[str, object] = {
             "token_id": word(entry.token_id),
             "tier": word(entry.tier),
-            "client": free("client", entry.client),
+            "client": client,
             "address": shaped(entry.address, _is_address),
-            "tool": free("tool", entry.tool),
-            "instance": free("instance", entry.instance),
+            "tool": tool,
+            "instance": instance,
             "class": word(entry.action_class),
-            "target": WITHHELD if split else free("target", entry.target),
+            "target": target,
             "target_ref": self._target_ref(entry.target_ref),
-            "plan": WITHHELD if split else planned(),
+            "plan": plan,
             "fingerprint": shaped(
                 entry.fingerprint, lambda text: _FINGERPRINT.fullmatch(text) is not None
             ),
@@ -1610,7 +1630,6 @@ class Journal:
             "latency_ms": None if entry.latency_ms is None else int(entry.latency_ms),
             "status": None if entry.status is None else int(entry.status),
         }
-        detail = free("detail", entry.detail)
         if held:
             detail = HELD_REMOVED if detail in (None, WITHHELD) else f"{detail}; {HELD_REMOVED}"
         stored["detail"] = detail
@@ -1744,6 +1763,7 @@ class Settler:
         status: int | None = None,
         latency_ms: int | None = None,
         detail: str | None = None,
+        declared: tuple[Literal, ...] = (),
         row_known: bool = True,
     ) -> bool:
         """True only if the outcome is in the journal. False means the change was sent and its
@@ -1757,7 +1777,12 @@ class Settler:
         def write() -> bool:
             try:
                 return self._journal.settle(
-                    attempt, outcome, status=status, latency_ms=latency_ms, detail=detail
+                    attempt,
+                    outcome,
+                    status=status,
+                    latency_ms=latency_ms,
+                    detail=detail,
+                    declared=declared,
                 )
             except Refused as error:
                 if row_known or error.code is not Code.ATTEMPT:

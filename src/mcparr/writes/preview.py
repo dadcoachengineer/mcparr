@@ -48,7 +48,8 @@ from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.runtime import Runtime
 from mcparr.safety.marker_guard import plain_markers
-from mcparr.safety.masker import declare_for_call
+from mcparr.safety.masker import Literal as Sensitive
+from mcparr.safety.masker import call_declared, declare_for_call
 from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
@@ -735,6 +736,7 @@ class Previews:
                 fingerprint=state,
                 detail=reason.value,
                 confirmed_by=confirmed_by,
+                declared=declared_now(plan),
             ),
         )
 
@@ -1143,6 +1145,14 @@ def _plain(value: object) -> str:
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
+    """What a row of the journal, made now, keeps to be masked with: what this call declared, and
+    what ``plan`` did."""
+    found = call_declared()
+    held = () if found is None else found.literals
+    return tuple(dict.fromkeys((*held, *(() if plan is None else plan.declared))))
 
 
 def refusal_words(service: str, found: PlanRefused) -> str:

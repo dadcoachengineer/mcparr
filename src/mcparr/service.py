@@ -1587,10 +1587,6 @@ class McpService:
         line breaks are kept."""
         return _for_assistant(text, lines=lines)
 
-    def mask_record(self, text: str) -> str:
-        """``text`` as the journal keeps it, with what the call declared."""
-        return self._record_masked(text)
-
     def validation_message(self, error: ValidationError) -> str:
         return _validation_message(error, self._held)
 
@@ -2407,7 +2403,12 @@ class McpService:
             ):
                 heading, first, rest = own_line(text)
                 text = f"{heading}{first.replace('preview again', 'call again')}{rest}"
-            result = _error_result(f"{action.name}: {text}", held, action.service, tool=action.name)
+            # Under the call's settings, as the answer of a read's error is: what the service
+            # shows is shown also in a refusal. A credential never is.
+            with shown.calling(policy, action.service, action=True):
+                result = _error_result(
+                    f"{action.name}: {text}", held, action.service, tool=action.name
+                )
             return result, reply.outcome, 0, reply.reason
         result = types.CallToolResult(
             content=[types.TextContent(type="text", text=reply.text)],
