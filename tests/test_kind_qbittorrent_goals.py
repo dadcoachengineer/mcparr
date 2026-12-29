@@ -1187,6 +1187,7 @@ def test_the_request_list_has_the_rules_it_had() -> None:
         ("count", "GET", "/api/v2/torrents/count"),
         ("categories", "GET", CATEGORIES),
         ("log", "GET", "/api/v2/log/main"),
+        ("tags", "GET", "/api/v2/torrents/tags"),
     ]
     torrents_rule = next(r for r in REQUESTS.rules if r.name == "torrents")
     assert torrents_rule.free_query == {"filter", "category", "limit"}

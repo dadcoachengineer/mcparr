@@ -481,6 +481,9 @@ def text(
     masked (see :func:`mcparr.safety.masker._after`). ``edge`` (``"start"`` or ``"end"``) also
     masks the part of a value, ``edge_least`` characters or more, at that edge of the text, where
     someone else cut it. Both need the masker's path.
+
+    The values the whole call declared (an action's plan) are added to ``declared`` here, so in
+    such a call a comparison of ``text(declared=...)`` with ``text()`` finds no difference.
     """
     if not isinstance(value, str) or value == "":
         return None

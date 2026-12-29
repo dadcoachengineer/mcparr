@@ -45,7 +45,7 @@ from mcparr.outbound.client import Response, ServiceError
 from mcparr.outbound.rules import ArgValue, RequestNotAllowed, Scalar
 from mcparr.safety.fence import FENCE_CLOSE, MARKS, same_marks
 from mcparr.safety.marker_guard import plain_markers
-from mcparr.safety.masker import declare_for_call
+from mcparr.safety.masker import Literal, declare_for_call
 from mcparr.safety.redact import holding
 from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
@@ -71,6 +71,7 @@ from mcparr.writes.preview import (
     Reply,
     Stop,
     authorization_of,
+    declared_now,
     may_delegate,
     plan_words,
     refusal_words,
@@ -197,6 +198,7 @@ class _Sender:
         self._unknown_statuses = unknown_statuses
         self._ready = ready
         self._answered = answered
+        self.wait = client.wait
         self.status: int | None = None
         self.why: str | None = None
         # The sentence of a refusal by the action itself, before its request.
@@ -887,7 +889,7 @@ class Confirms:
             sender,
         )
         result = None
-        look.scope.deadline = anyio.current_time() + self.apply_seconds
+        look.scope.deadline = anyio.current_time() + self.apply_seconds + sender.wait
         try:
             with look.scope:
                 try:
@@ -984,6 +986,11 @@ class Confirms:
         if state is SendState.REFUSED and not unsure:
             return _Ended("failed", "the app refused the change", sender.status)
         if state is not SendState.ANSWERED:
+            _log.warning(
+                "%s: its request got no answer that says what was done (HTTP %s)",
+                change.call.action.name,
+                sender.status,
+            )
             if isinstance(result, ApplyResult) and result.proven:
                 # The read back shows the change, whatever became of the answer.
                 if result.outcome is Outcome.APPLIED:
@@ -1014,12 +1021,9 @@ class Confirms:
     ) -> bool:
         """Write the outcome, with the journal's full waits; False where it still waits."""
         # What else the read back found goes beside the outcome, for the owner to see later.
-        noted = () if result is None or result.outcome is None else result.notes
+        noted = result.notes if result is not None and result.keep_notes else ()
         words = "; ".join(one for one in (ended.detail, *noted) if one) or None
         detail = self._previews.without_replaced(change.call, Entry(detail=words)).detail
-        if detail is not None:
-            # A row that waits is written after the call, without what the call declared.
-            detail = self._service.mask_record(detail)
         try:
             written = await self._settler.settle(
                 change.turn.preview_id,
@@ -1027,6 +1031,8 @@ class Confirms:
                 status=ended.status,
                 latency_ms=round((time.monotonic() - change.started) * 1000),
                 detail=detail,
+                # A row that waits is written after the call: it takes the values with it.
+                declared=declared_now(change.plan),
                 row_known=row_known,
             )
         except Exception as error:  # noqa: BLE001 - what was sent is still answered
@@ -1065,8 +1071,6 @@ class Confirms:
         reason: str | None = reasons.APP_ERROR
         extra: list[str] = []
         observed = () if result is None else result.observed
-        besides = () if result is None else result.also
-        also: list[dict[str, Any]] = []
         # Whether the read back read every planned change, as planned.
         read_all = _read_all(change.plan.changes, observed)
         if ended.outcome == "applied":
@@ -1076,8 +1080,6 @@ class Confirms:
                 f"{after} {one['field']} is {_shown(one['new'])}."
                 for one in self._found(change, observed)
             ] or [f"{after} it was found as asked."]
-            also = self._found(change, besides)
-            extra += _also(app, also)
         elif ended.outcome == "applied_unverified":
             first = (
                 f"The change was sent and {app} accepted it, but MCParr could not read it back, "
@@ -1094,8 +1096,6 @@ class Confirms:
                 f"{_shown(one['old'])}."
                 for one in self._found(change, observed)
             ]
-            also = self._found(change, besides)
-            extra += _also(app, also)
         elif ended.outcome == "unknown":
             first = (
                 f"MCParr cannot tell whether {app} made the change: the request may have reached "
@@ -1103,7 +1103,7 @@ class Confirms:
             )
             reason = sender.code
             # What it looks like, without a word on who made it so.
-            found = self._found(change, (*observed, *besides))
+            found = self._found(change, observed)
             if found:
                 extra = [
                     f"Read back from {app}: {one['field']} is {_shown(one['new'])}."
@@ -1167,8 +1167,8 @@ class Confirms:
                 "changes": said.changes,
                 **said.more(),
             }
-            if also:
-                structured["also_changed"] = also
+            if notes:
+                structured["notes"] = list(notes)
             if ended.outcome == "applied" and not read_all:
                 structured["read_narrower"] = True
         return Reply(outcome, reason, "\n".join(lines), structured)
@@ -1184,9 +1184,11 @@ class Confirms:
 
     # --- a repeat --------------------------------------------------------------------------------
 
-    def keep(self, turn: Turn, reply: Reply) -> None:
-        """End the turn with ``reply``, a refusal, as the answer a repeat of the call gets."""
-        turn.settle(_encoded(reply, "failed"))
+    def keep(self, turn: Turn, reply: Reply, declared: tuple[Literal, ...] | None = None) -> None:
+        """End the turn with ``reply``, a refusal, as the answer a repeat of the call gets. Where
+        it is about a question, ``declared`` are the question's values, kept with it in place of
+        what the call that runs declared."""
+        turn.settle(_encoded(reply, "failed"), declared)
 
     def replay(self, replay: Replay, first: str = FIRST_ANSWER) -> Reply:
         """The first call's answer, masked by what is held and set now."""
@@ -1230,7 +1232,8 @@ class Confirms:
                 title, changes = shown["target"]["title"], shown["changes"]
                 made = word == "applied" and not shown.get("read_narrower")
                 told = _message(sentence, title, changes, made=made)
-                structured.update(shown, message=f"{first} {told}")
+                again = " ".join([f"{first} {told}", *shown.get("notes", ())])
+                structured.update(shown, message=again)
         return Reply(outcome, reason, text, structured)
 
     def _shown_again(self, stored: Any, text: str) -> dict[str, Any] | None:
@@ -1318,6 +1321,7 @@ class Confirms:
                 fingerprint=state,
                 confirmed_by=confirmed_by,
                 latency_ms=latency_ms,
+                declared=declared_now(plan),
             ),
         )
 
@@ -1420,12 +1424,8 @@ def _read_all(planned: tuple[Change, ...], observed: tuple[Change, ...]) -> bool
     )
 
 
-def _also(app: str, changes: list[dict[str, Any]]) -> list[str]:
-    return [f"{app} also changed: {one['field']} is {_shown(one['new'])}." for one in changes]
-
-
 # What of a success's structured answer a repeat gets again.
-_KEPT: Final = ("target", "changes", "items", "person_needed", "also_changed", "read_narrower")
+_KEPT: Final = ("target", "changes", "items", "person_needed", "read_narrower", "notes")
 
 
 def _encoded(reply: Reply, word: str) -> str:

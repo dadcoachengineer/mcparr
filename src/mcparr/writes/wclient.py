@@ -59,6 +59,8 @@ from mcparr.writes.wrules import WriteList, WriteRule, build_write_request
 
 _log = logging.getLogger("mcparr.writes")
 
+# The longest a change may ask to wait for its answer.
+MAX_WAIT_SECONDS: Final = 300.0
 # The request's headers start to leave: the last moment at which it can still be stopped.
 _SENDING: Final = "http11.send_request_headers.started"
 
@@ -185,8 +187,14 @@ class WriteClient:
         check_base_url(base_url)
         # As JSON, so that no later change to the object reaches what a body is compared with.
         self._read = None if read is None else json.dumps(read, allow_nan=False).encode()
+        self.wait = 0.0
+        """Seconds this change may take to be answered, where the plan says more than usual."""
         self._expected: _Wire | None = None
         if expected is not None:
+            if expected.wait is not None:
+                if not 0 < expected.wait <= MAX_WAIT_SECONDS:
+                    raise ValueError(f"a change waits at most {MAX_WAIT_SECONDS:g} seconds")
+                self.wait = expected.wait
             try:
                 built = build_write_request(
                     write_list,
@@ -272,9 +280,11 @@ class WriteClient:
         request = self._request(rule_name, path, query, body)
         self._hold_to_expected(rule_name, request)
         request.headers.update(await self._sign_in())
-        request.extensions["timeout"] = httpx.Timeout(self._timeout).as_dict()
+        read = max(self._timeout, self.wait)
+        request.extensions["timeout"] = httpx.Timeout(self._timeout, read=read).as_dict()
         await anyio.lowlevel.checkpoint_if_cancelled()
-        with anyio.CancelScope(shield=True, deadline=anyio.current_time() + self._deadline):
+        longest = max(self._deadline, self.wait + self._timeout) if self.wait else self._deadline
+        with anyio.CancelScope(shield=True, deadline=anyio.current_time() + longest):
             return await self._send_once(rule_name, request)
         raise self._unknown("timed out", reasons.TIMED_OUT)
 

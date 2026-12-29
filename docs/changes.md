@@ -1,13 +1,20 @@
 # Changes
 
-MCParr can make changes in your apps: turn monitoring of a Sonarr series on or off, and
-[more in Sonarr, Radarr and Lidarr](#more-changes-in-sonarr-radarr-and-lidarr). Each is off until
-you switch it on, is sent at most once and recorded. MCParr starts no search and sends no request
-that deletes, stops or moves a torrent or a file.
+MCParr can make the changes listed here, each off until you switch it on. Each change is sent at
+most once and recorded. MCParr asks no app to delete, stop or move a download.
 
-- **Your apps may download things because of a change.** Monitoring, a quality profile and tags all
-  steer what an app grabs.
-- **Turning monitoring off does not stop downloads already started.** If one of them fails, the app
+| App | What can change |
+| --- | --- |
+| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr). |
+| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr). |
+| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr). |
+| qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
+| Docker | [A restart of a container you list](#restarting-a-container). |
+| Seerr | [A decline of a pending request](#declining-a-request). |
+
+- **Sonarr may download episodes of a series you monitor.** The change does not touch which
+  seasons or episodes are monitored.
+- **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
 
 ## Switching it on
@@ -20,23 +27,80 @@ can't, no change is made.
 2. In **Settings, Access**, choose **Make a token** and copy it. It is shown only once. Then
    choose **Edit** beside it, set **Level** to **Local changes** and save.
 3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your app,
-   then each change you want by its name, such as **Monitor or unmonitor a series**. Save.
+   then each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
    connected, give it this token instead and reconnect. If you gave it the
    **Recommended instructions** of an older version, copy the new ones from **Home**: the old ones say
    that it can only read.
 
-After a few seconds, **Refresh** on the Changes page shows what you switched on as offered, such as
-**Monitor or unmonitor a series**, and your assistant has its tool, such as `sonarr_set_monitored`.
-If not, check the steps above.
+After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
+assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
 
+## Restarting a container
+
+`docker_restart_container` restarts one running container, named in `restartable` in
+`config.yaml`. Work running in the app is lost, and a download client may contact its trackers
+again when it starts. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+lists described there.
+
+In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
+instance, then **Restart a container**. The token's level is **Local changes**.
+
+You confirm each restart, unless you let the assistant confirm. Even then, you confirm it for a
+container that is not in `safe_to_bounce`.
+
+MCParr refuses, and sends nothing, for:
+
+- a name that is not in `restartable`, or is in `essential`, or looks like a container's id. For a name that is not
+  in `restartable`, the answer lists the ones that are.
+- MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
+  its own id, it restarts none.
+- the proxy this instance talks to: a container that answers to the host of the instance's URL (its
+  name, hostname, Compose service, network alias or address), or publishes the URL's port
+- a container that mounts the Docker socket, a folder that usually holds it, or its Windows pipe.
+  A proxy recognized in none of these ways passes, so list yours in `essential`.
+- images known by name as databases: PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, InfluxDB,
+  Elasticsearch and variants. This reads the name alone, so a renamed image passes. A container
+  whose image has no name, only an id, is refused too.
+- an auto-remove container: Docker deletes it if it fails to start
+- a container whose network other containers use, or that uses the network of one that is not
+  running, or that links to one that is not running
+- a container that is not running, or is paused or restarting
+
+It sends the restart once and waits for the container's stop timeout and 30 seconds, at most 180.
+It then reads the container: a restart is one that shows a newer start of the same container.
+
+An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
+says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
+refusal; a socket proxy answers 403 or 405 when its rules do not pass the restart. Read what the
+answer says about the container. Your program may give up waiting before MCParr does; the
+**Journal** shows how it ended.
+
+## Declining a request
+
+`seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr. In
+**Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Seerr, then
+**Decline a request**. **You always confirm it:** no setting gives it to the assistant.
+
+- **The person who asked, and Seerr's notification channels, may be told,** with no reason.
+- **MCParr can't undo it.** A watchlist that Seerr syncs can request the title again.
+- **The question names no title,** since Seerr stores none with a request. Look the request up
+  first.
+- **A movie's media status is reset,** also from available. The question says where Seerr has the
+  media as processing, partly available, available or blocklisted (on Overseerr: deleted).
+- **MCParr reads the request again before it sends,** and sends nothing if it has changed or is no
+  longer pending.
+
+Seerr refuses with HTTP 403 if its CSRF protection is on, or if the key may not manage requests.
+The journal never holds the requester's name.
+
 ## Who confirms
 
 You do, unless you choose otherwise. Ask your assistant for a change. MCParr then asks you, in the
-same conversation. With made-up data, the question about a series looks like this:
+same conversation. To unmonitor a series, with made-up data, the question looks like this:
 
 ```text
 Stop monitoring <<The Made-Up Lighthouse (2019)>> in Sonarr (sonarr-main)? Monitored goes from
@@ -63,8 +127,6 @@ ask you.
 
 ## What each answer means
 
-An answer names your app. Where one names Sonarr here, yours may name another.
-
 | The answer says | What it means |
 | --- | --- |
 | `The change was made.` | Done. |
@@ -76,14 +138,15 @@ An answer names your app. Where one names Sonarr here, yours may name another.
 | `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
 | `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
 | `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
-| `The target changed since the preview` | The app or what you were changing changed. Ask again. |
+| `The target changed since the preview` | The app, or what you were changing, changed. Ask again. |
 | `This change needs a person to confirm it` | Your program can't be asked. See [which programs can](#which-programs-can-show-the-question). |
-| `Sonarr refused the change` | The app said no. Look in the app. |
+| `Sonarr refused the change` | The app said no, and the answer names it. Look there. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
 ## When something goes wrong
 
-If an answer says one of these, **look in the app** before you ask again.
+If an answer says one of these, **look in the app** before you ask again. The answer names the app;
+here it is Sonarr.
 
 - `The change may have been made.`
 - `MCParr cannot tell whether Sonarr made the change`
@@ -92,8 +155,8 @@ If an answer says one of these, **look in the app** before you ask again.
 Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
 it. That does not show whether your change did it.
 
-If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If
-the **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
+If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
+**Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
 
 ### The journal
 
@@ -117,16 +180,16 @@ switches, token levels, who confirms and any token you revoked. So afterward:
 
 1. Switch off **Allow changes** for at least an hour, longer if you raised the wait or the pause
    under **Advanced**.
-2. Check in each app that monitoring, quality profiles and tags are the way you want.
+2. Check in your apps that what MCParr can change is the way you want it.
 3. Before you switch it on again, check **Settings, Changes**, **Settings, Access** and the
    `writes` section of `config.yaml`. Revoke again any token that came back.
 
 ## What an assistant can and cannot do
 
 Your assistant reads titles and messages that other people wrote. They can try to trick it. So read
-each question before you choose **Run**. If the assistant confirms, a tricked assistant can make any
-change you switched on, to anything in that app, up to the limits: monitoring, quality profiles and
-tags, which can start downloads or drop a waiting release. A new tag is always asked of a person.
+each question before you choose **Run**. If the assistant confirms, a tricked assistant can make
+the changes you switched on, such as monitoring on any series in that Sonarr, up to the limits.
+Some changes need a person whatever you set.
 
 Through MCParr it cannot change your settings. But an assistant that can run commands on the
 server, read MCParr's data folder or use your signed-in browser can get around all of this.
@@ -134,12 +197,13 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 ## Limits
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
-- After a change, or a question that did not end in a yes, what it was about waits 10 minutes: that
-  series, movie or artist waits for every change of it, even to undo the last.
-- Within an hour, three failures, three noes or three cancelled or unanswered questions pause that
-  kind of change for 60 minutes.
+- After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
+  undo the change. A torrent waits the same way, for any change to it, and so does a Seerr request,
+  movie or artist.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
+- Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
+  to all series for 60 minutes. Each other change pauses the same way, on its own.
 
 Most limits are under **Advanced** on the Changes page. If several MCParr servers share a data
 folder, only one of them makes changes. A copy of MCParr that your assistant starts itself
@@ -171,47 +235,21 @@ writes:
     - name-as-activity-shows-it
 ```
 
-## More changes in Sonarr, Radarr and Lidarr
+## A torrent's category and tags
 
-Each has its own switch in **Settings, Changes**, under the app it changes. The steps above are the
-same, and so is who confirms, except that a new tag is always confirmed by a person.
+Switch on **Set a torrent's category** (`qbittorrent_set_category`) or **Add or remove a torrent's
+tags** (`qbittorrent_change_tags`) for your qBittorrent, as [above](#switching-it-on). Name the
+torrent by the `download` code that `qbittorrent_torrents` gives. For a private torrent, one MCParr
+can't tell about, or a new tag, a person confirms even if you let the assistant.
 
-| Change | Sonarr | Radarr | Lidarr |
-| --- | --- | --- | --- |
-| Monitor or unmonitor | a series, or up to 25 of its episodes | a movie | up to 25 albums of one artist |
-| Set the quality profile | of a series | of a movie | of an artist |
-| Add or remove tags | of a series | of a movie | of an artist |
-| Create a tag | one | one | one |
-
-A quality profile is named as the app shows it. A name the app doesn't have is answered with the
-names it does have, and a tag that isn't allowed with the labels you allow, up to 20 of either.
-
-The app's own checks can download things because of a change:
-
-- **Monitoring** lets automatic release checks grab the item. An episode or album is grabbed only
-  if its series or artist is monitored too. Unmonitoring stops no download already started.
-- **A quality profile** can make the app download upgrades or other releases.
-- **Tags** decide which indexers, download clients, delay and release profiles and notifications
-  apply, so a change can start a download or drop a waiting one.
-- **Auto tagging rules** in Sonarr and Radarr run on the same save. The answer and the Journal give
-  the number of other tags that changed, except for monitoring a whole series. These rules are not
-  held to MCParr's tag settings.
-- **In Radarr**, saving a movie that has a queued download can make Radarr lose the match, and the
-  import then waits for you.
-- **A new tag** that stays on nothing is deleted by the app at its daily cleanup.
-
-A tag change shows the tags it adds or removes and how many others stay, never the item's whole
-list. Tag labels and profile names are shown as the app has them, and no masking setting hides them:
-a label can hold a person's name, where a request app tags with one.
-
-MCParr refuses a change to an item whose stored quality profile (or, in Lidarr, metadata profile)
-the app no longer has. Set one in the app first. A change to one series, movie or artist makes it
-wait before the next change of any kind to it (see [Limits](#limits)).
-
-MCParr adds, removes and creates only the tags you list under `allowed` in `config.yaml`; none are
-listed at first. A tag under `protected` is never added or removed. Upper and lower case count as
-the same, since these apps store a label in lower case. If `protected` can't be read, no tag is
-changed.
+- **Other tools may act on a category or tag**: Sonarr, Radarr, cleanup tools, and a program
+  qBittorrent runs when a download finishes. They could move or remove the torrent later.
+- **A category is refused** when automatic torrent management is on for the torrent (files could
+  move), when the category does not exist, or when it could give the torrent other share limits or
+  another action at the limit, or MCParr can't tell. Such a limit can remove a torrent with its
+  files.
+- **Tags** work only for tags you list in `config.yaml`; none are listed at first. A tag under
+  `protected` is never added or removed:
 
 ```yaml
 writes:
@@ -219,3 +257,27 @@ writes:
     allowed: [reviewed, keep]
     protected: [do-not-touch]
 ```
+
+## Sonarr, Radarr and Lidarr
+
+Each has its own switch, as [above](#switching-it-on): whether up to 25 episodes, a movie or up to
+25 albums of one artist are monitored; the quality profile of a series, movie or artist; its tags;
+and a new tag, which a person always confirms. MCParr starts no search, but the app can download
+things because of a change:
+
+- **Monitoring** lets release checks grab the item (an episode or album only if its series or artist
+  is monitored too). Unmonitoring stops no download already started.
+- **A quality profile** can bring upgrades or other releases. **Tags** steer indexers, download
+  clients and delay profiles, so a change can start a download or drop a waiting one.
+- **Auto tagging** in Sonarr and Radarr runs on the same save and is not held to your tag settings.
+  The answer and the Journal give the number of other tags it changed, except for monitoring a
+  whole series.
+- **In Radarr**, saving a movie with a queued download can lose the match; the import then waits.
+- **A new tag** that stays on nothing is deleted by the app at its daily cleanup.
+
+A name the app has no profile for is answered with the names it has, and a tag that isn't allowed
+with the labels you allow, up to 20 of either. Tags follow the same lists as
+[a torrent's](#a-torrents-category-and-tags); these apps store a label in lower case. A tag change
+shows what it adds or removes and how many others stay. Labels and profile names are shown as the
+app has them, whatever the masking settings, and a label can hold a person's name. An item whose
+stored profile the app no longer has is refused.

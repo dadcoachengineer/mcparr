@@ -67,8 +67,15 @@ _log = logging.getLogger("mcparr.web")
 # One plain sentence for the owner on what an action can do. An action without one here shows the
 # first sentence of its description.
 OWNER_SENTENCES: Final[Mapping[str, str]] = {
+    "docker_restart_container": "Restarts one container that config.yaml lists as restartable; "
+    "work running in that app is lost.",
     "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
     "then download episodes of a series that is monitored.",
+    "qbittorrent_set_category": "Sets one torrent's category; other tools may act on the category.",
+    "qbittorrent_change_tags": "Adds or removes tags of one torrent, only those in "
+    "writes.tags.allowed in config.yaml; other tools may act on a tag.",
+    "seerr_decline_request": "Declines one pending request; the person who asked can get a "
+    "message, and MCParr can't undo it.",
     "sonarr_set_episodes_monitored": "Monitors or unmonitors episodes of a series; Sonarr's "
     "automatic checks can then download the monitored ones.",
     "sonarr_set_quality_profile": "Sets a series' quality profile; Sonarr can then download "

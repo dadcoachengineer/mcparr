@@ -455,12 +455,13 @@ class Turn:
         entry.state = _State.SENDING
         entry.sent = True
 
-    def settle(self, answer: str) -> None:
+    def settle(self, answer: str, declared: tuple[Literal, ...] | None = None) -> None:
         """Keep the answer and end the turn. Whoever waits or calls again gets it. Too late for
-        an unanswered question, it raises, and the question is handed to the sweeper."""
+        an unanswered question, it raises, and the question is handed to the sweeper.
+        ``declared`` are the values kept with the answer; with none given, the running call's."""
         self._store._expire()
         entry = self._live(_State.CONFIRMING, _State.AWAITING, _State.SENDING)
-        self._store._settle(entry, answer)
+        self._store._settle(entry, answer, declared)
 
     def _abandon(self) -> None:
         """The block was left. A turn that did not settle, park or give back uses the token
@@ -642,12 +643,16 @@ class PreviewStore:
         if released is not None:
             released.set()
 
-    def _settle(self, entry: _Entry, answer: str) -> None:
+    def _settle(
+        self, entry: _Entry, answer: str, declared: tuple[Literal, ...] | None = None
+    ) -> None:
         kept = len(answer.encode("utf-8", "surrogatepass")) <= MAX_ANSWER_BYTES
         entry.answer = answer if kept else ANSWER_NOT_KEPT
         entry.state = _State.SETTLED
-        found = call_declared()
-        entry.declared = () if found is None else found.literals
+        if declared is None:
+            found = call_declared()
+            declared = () if found is None else found.literals
+        entry.declared = declared
         entry.plan = entry.prompt = None
         entry.forget_at = self._clock() + KEEP_SECONDS
         self._release(entry)

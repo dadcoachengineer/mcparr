@@ -179,6 +179,9 @@ class ExpectedRequest:
     path: Mapping[str, ArgValue] = field(default_factory=dict)
     query: Mapping[str, Scalar] = field(default_factory=dict)
     body: Mapping[str, object] | None = None
+    wait: float | None = None
+    """Seconds to wait for the answer, for an app that answers only once the work is done (a
+    container's restart). None for the usual times. It is not a part of the request."""
 
 
 def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
@@ -214,9 +217,6 @@ class ApplyResult:
     states as read only what is here. ``APPLIED``: each thing it read and found as asked; with
     none, the answer says only that the change was found as asked. ``DRIFT``: each that is not as
     asked. ``UNKNOWN``: each thing the change names that was read, as asked or not."""
-    also: tuple[Change, ...] = ()
-    """What else the app changed in the same save (a tag that a rule of the app added), from its
-    old value to its new one. Not a drift: the answer names it beside the change."""
     proven: bool = False
     """The read back shows that this change did it, so the outcome (applied or drift) holds also
     where the answer to the send was lost. That the app is as asked does not show it: someone else
@@ -224,6 +224,8 @@ class ApplyResult:
     notes: tuple[str, ...] = ()
     """Sentences of MCParr's own about what the read back shows, added to the answer. No text of
     the app goes in."""
+    keep_notes: bool = False
+    """The Journal keeps the notes too, beside how the change ended."""
     declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
     """As :attr:`Plan.declared`, for what the read back read."""
 
@@ -317,7 +319,10 @@ class ActionSpec:
     ``unknown_statuses`` are the statuses that the app can answer with after it did some or all of
     the change: the outcome is then unknown, never "refused". The apply catches that
     ``WriteRefused`` and reads back once, as after a lost answer. ``refusal_notes`` is a sentence
-    of MCParr's own, by the status of such an answer or of a refusal, added to the answer."""
+    of MCParr's own, by the status of such an answer or of a refusal, added to the answer.
+    ``items_word`` is what a plan's ``items`` are called where they are shown ("items",
+    "details"). ``meaning_names_audience`` says that ``meaning`` already says who is told, so the
+    question does not say it again."""
 
     name: str
     title: str
@@ -339,8 +344,10 @@ class ActionSpec:
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
     plan_reasons: frozenset[PersonReason] = frozenset()
+    items_word: str = "items"
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
+    meaning_names_audience: bool = False
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -385,6 +392,8 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        if type(self.items_word) is not str or not re.fullmatch(r"[a-z]{1,20}", self.items_word):
+            self._refuse("items_word is one short word")
         # 401, 403 and 405 say that the request was not let in or not taken: nothing was done.
         if type(self.unknown_statuses) is not frozenset or not all(
             type(status) is int and 400 <= status < 500 and status not in (401, 403, 405)
@@ -396,6 +405,11 @@ class ActionSpec:
             for status, note in self.refusal_notes.items()
         ):
             self._refuse("refusal_notes are sentences by the status of a refusal")
+        if type(self.meaning_names_audience) is not bool or (
+            self.meaning_names_audience
+            and (self.meaning is None or Effect.NOTIFY not in self.effects)
+        ):
+            self._refuse("meaning_names_audience is for a meaning that says who is told")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

@@ -51,7 +51,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
-| Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
+| Platform (optional) | containers and their logs through a Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
 
 Recyclarr is included through its log (`recyclarr_last_run`), since it is a scheduled job with no API.
 Tdarr's nodes are read through the Tdarr server's API (`tdarr_nodes`); MCParr never connects to a node.
@@ -178,13 +178,25 @@ Each must be proven by a test.
   own login if that one ends with a ban, an error or no answer, which store nothing newer
   (`test_a_retry_sent_while_another_is_unanswered_sends_its_own_login`). It logs in too if that
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
-- R2. **No changes unless you allow them.** MCParr can change these: in Sonarr, Radarr and Lidarr, whether a
-  series, movie, episode or album is monitored, the quality profile and tags of a series, movie or artist,
-  and a new tag. Each is off by default. MCParr asks you in the conversation before each change, unless you
-  let the assistant confirm, which a new tag does not allow. Each change is sent at most once and recorded. Each change sends one fixed
-  request of its own; the request lists in R1 are for reading. MCParr never changes a torrent, a queue, a
-  file, a request or a container. The apps' own checks may download things because of a change, and a
-  Radarr save can make a queued download lose its match.
+- R2. **No changes unless you allow them.** MCParr can make only the changes named here:
+  - Sonarr: turn monitoring of a series on or off.
+  - Sonarr, Radarr and Lidarr: monitor or unmonitor episodes, movies and albums, set a quality
+    profile, add or remove allowed tags, and create an allowed tag (a person always confirms that).
+  - qBittorrent: set the category or the tags of one torrent.
+  - Docker: restart a container the owner listed.
+  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked.
+
+  Each is off by default. MCParr asks you in the conversation before each change, unless you let the
+  assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
+  recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
+  makes no other change to an app. Those apps may download things, or drop or unmatch a queued
+  download, because of a change, other tools
+  may act on a torrent's category or tags, and a restarted download client may contact its trackers. A
+  restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
+  MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
+  URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image
+  known by name as a database, an auto-remove one, one whose network others use and one that is not running
+  (`tests/writes/test_action_docker.py`).
   MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that
@@ -393,7 +405,7 @@ Pages:
 | Tools and Masking | One page, with a drawer for each app (#461). Closed, a drawer is one row: the app's name, how many of its tools are on, and what it shows beyond the defaults. Open, it has the app's tools (description, the requests it may send as a read-only view of the R1 list, or "reads a file", and a switch each, which is the allowlist, with a switch for all of the app's tools that changes switches only) and the kinds of value it may show the assistant, as Masked or Shown, one setting per kind (a credential has none: it is said once for every app), with a warning where a setting shows more than its default. The tools that belong to no app (`stack_find`, `stack_health`) have their own place, and show of an app nothing that the defaults or that app's setting hide. A search, filters, Open all and Close all, a count of unsaved changes and a question before leaving. One Save writes the `tools` and `masking` sections together, in one request, or neither (`PUT /api/v1/apps`; the older `PUT`s to `/api/v1/tools` and `/api/v1/settings/masking` still work); a change applies at Save with no password, and the log of masking changes is on the page. The old addresses of the two pages lead here. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off; its bearer token is made on Home), log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Access | Bearer tokens: make, edit (name or level) and revoke, with when each was made, expires and was last used. A new token is read-only, and a rename sets the level back to read-only. |
-| Settings, Changes | The switches for changes, all off by default, what the running server offers, and limits under Advanced. Each change has its own switch. |
+| Settings, Changes | The switches for changes, all off by default, what the running server offers, and limits under Advanced. Each change is switched on by itself. |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
 | System, Status | Folded into Home (its address still opens Home): version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |
@@ -585,7 +597,7 @@ One pull request each, each small enough for one review to converge:
 9. ReadMeABook, Shelfmark, Calibre-Web, OpenAudible.
 10. The Docker and Kuma modules, `stack_find`, the README and a first release.
 
-Later, not in the MVP: more changes like this one, such as requeuing a file or restarting a container. None of
+Later, not in the MVP: more changes like these, such as requeuing a file. None of
 them breaks R1. A separate design.
 
 ## 12. Decided

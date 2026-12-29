@@ -51,16 +51,19 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
+    "from mcparr.writes.actions.docker import RESTART_CONTAINER",
     "from mcparr.writes.actions.lidarr import "
     "CHANGE_ARTIST_TAGS, "
     "CREATE_LIDARR_TAG, "
     "SET_ALBUMS_MONITORED, "
     "SET_ARTIST_PROFILE",
+    "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
     "from mcparr.writes.actions.radarr import "
     "CHANGE_MOVIE_TAGS, "
     "CREATE_RADARR_TAG, "
     "SET_MOVIE_MONITORED, "
     "SET_MOVIE_PROFILE",
+    "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
     "from mcparr.writes.actions.sonarr import "
     "CHANGE_SERIES_TAGS, "
     "CREATE_SONARR_TAG, "
@@ -71,6 +74,10 @@ SHIPPED_IMPORTS = [
 ]
 SHIPPED_ACTIONS = [
     "SET_MONITORED",
+    "SET_CATEGORY",
+    "CHANGE_TAGS",
+    "RESTART_CONTAINER",
+    "DECLINE_REQUEST",
     "SET_EPISODES_MONITORED",
     "SET_SERIES_PROFILE",
     "CHANGE_SERIES_TAGS",
@@ -176,25 +183,29 @@ def test_the_shipped_list_is_a_literal() -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("= (", "= tuple(load(os.environ.get('ACTIONS'))) or ("),
-        ("\n)\n", "\n) if os.environ.get('X') else ()\n"),
-        ("\n)\n", "\n    *found(),\n)\n"),
-        ("\n)\n", "\n    build(),\n)\n"),
-        ("\n)\n", "\n    unlisted,\n)\n"),
-        ("    SET_MONITORED,\n", ""),
-        ("\n)\n", "\n)\nACTIONS += found()\n"),
-        ("\n)\n", "\n)\nACTIONS = found()\n"),
+        ("= (SHIPPED,)", "= tuple(load(os.environ.get('ACTIONS')))"),
+        ("= (SHIPPED,)", "= (SHIPPED,) if os.environ.get('X') else ()"),
+        ("= (SHIPPED,)", "= (SHIPPED, *found())"),
+        ("= (SHIPPED,)", "= (build(),)"),
+        ("= (SHIPPED,)", "= (unlisted,)"),
+        ("= (SHIPPED,)", "= (SHIPPED, unlisted)"),
+        ("= (SHIPPED,)", "= ()"),
+        ("= (SHIPPED,)", "= (SHIPPED,)\nACTIONS += found()"),
+        ("= (SHIPPED,)", "= (SHIPPED,)\nACTIONS = found()"),
         ("from typing import Final", "from typing import Final\nimport os"),
     ],
 )
 def test_the_shipped_check_sees(old: str, new: str) -> None:
     text = package()["writes/shipped.py"]
-    # The assignment and what closes it, not an import's lines.
-    at = 0 if old.startswith("from") else text.index("ACTIONS: Final")
-    head, rest = text[:at], text[at:]
-    assert old in rest
+    # The list as the file writes it, on one line or on several.
+    found = re.search(r"^ACTIONS: .*?= (\(.*?\))$", text, re.MULTILINE | re.DOTALL)
+    assert found is not None
+    literal = f"= {found.group(1)}"
+    old, new = (part.replace("= (SHIPPED,)", literal) for part in (old, new))
+    new = new.replace("SHIPPED", ", ".join(SHIPPED_ACTIONS))
+    assert text.count(old) == 1
     with pytest.raises(AssertionError):
-        check_shipped(head + rest.replace(old, new, 1))
+        check_shipped(text.replace(old, new, 1))
 
 
 def test_writes_are_off_unless_asked_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

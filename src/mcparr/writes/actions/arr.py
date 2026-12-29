@@ -401,14 +401,14 @@ async def send_once(
             found = await look(instance)
         except Exception:  # noqa: BLE001 - it stays unknown, with nothing to say
             return ApplyResult(Outcome.UNKNOWN)
-        return ApplyResult(Outcome.UNKNOWN, found.now, notes=found.notes)
+        return ApplyResult(Outcome.UNKNOWN, found.now, notes=found.notes, keep_notes=True)
     try:
         found = await look(instance)
     except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
     if found.wrong:
-        return ApplyResult(Outcome.DRIFT, found.wrong, notes=found.notes)
-    return ApplyResult(Outcome.APPLIED, found.made or found.now, notes=found.notes)
+        return ApplyResult(Outcome.DRIFT, found.wrong, notes=found.notes, keep_notes=True)
+    return ApplyResult(Outcome.APPLIED, found.made or found.now, notes=found.notes, keep_notes=True)
 
 
 def planned_item(plan: Plan, field: str) -> tuple[int, int | str, Change]:

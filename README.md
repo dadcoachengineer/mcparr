@@ -10,10 +10,13 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
 It sends no request that makes an app search an indexer, contact a tracker or rescan a library. It
-can make changes you switch on, such as monitoring, quality profiles and tags. Each is off by
-default, and MCParr asks you in the conversation before a change, unless you let the assistant
-confirm. Your apps may download things, or drop or unmatch a waiting download, because of a change.
-Read
+can also make a few changes, such as turning monitoring of a Sonarr series on or off, setting the
+category or tags of one torrent in qBittorrent, restarting a container you list, or declining a
+pending request in Seerr. Each change is off by default, and MCParr asks you in the conversation
+before it, unless you let the assistant confirm; a decline you always confirm. Sonarr, Radarr and
+Lidarr may download things, or drop or unmatch a waiting download, because of a change, other tools
+may act on a category or tag, and a restarted download
+client may contact its trackers again. Read
 [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
@@ -167,7 +170,7 @@ These show example data.
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web (also Calibre-Web Automated), OpenAudible |
-| Platform (optional) | Docker (through a read-only socket proxy), Uptime Kuma, Nginx Proxy Manager |
+| Platform (optional) | Docker (through a socket proxy), Uptime Kuma, Nginx Proxy Manager |
 
 You can run more than one of an app, like a second Radarr for 4K. Exactly what each tool reads, the
 least-privileged key it needs, and what it never returns are in
@@ -179,15 +182,14 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 `stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). Tools
-that make changes, such as `sonarr_set_monitored`, are not in that count. Each is offered only once you
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
+tools that make changes are not in that count. Each is offered only once you
 [switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next
 
-More fixes, each a named change that is off until you switch it on, like rescanning one item,
-requeueing one file or restarting a container from a list you allow. Each previews first, is
-confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
+More fixes, each a named change that is off until you switch it on, like rescanning one item or
+requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation
@@ -197,7 +199,7 @@ no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/mai
 - [The web interface](https://github.com/dadcoachengineer/mcparr/blob/main/docs/web-interface.md): signing in, instances, tools, activity and
   settings
 - [Services](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md): what every tool reads, and the credential it needs
-- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching changes on, and what their answers mean
+- [Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md): switching a change on, and what its answers mean
 - [Log export](https://github.com/dadcoachengineer/mcparr/blob/main/docs/log-export.md): sending logs to a syslog collector
 - [The hard rules](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md#6-hard-rules) (R1 to R7), each proved by a test
 - [`CHANGELOG.md`](https://github.com/dadcoachengineer/mcparr/blob/main/CHANGELOG.md): what changed in each release
