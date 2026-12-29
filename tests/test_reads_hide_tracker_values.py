@@ -1,6 +1,6 @@
 """A ``download`` lookup and the category lists of qBittorrent and Transmission hide what the
-client's plain torrent list hides: the values of every torrent's tracker addresses, wherever they
-stand (#661)."""
+client's plain torrent list hides: the values of the tracker addresses of the torrents they read,
+also of torrents they do not show (#661)."""
 
 from __future__ import annotations
 
@@ -181,8 +181,9 @@ async def test_no_name_where_the_list_hides_every_name(
     assert one.note is not None
     assert REDACTED in one.items[0].name
     output, _ = await categories(rows, names)
-    assert output.note == tq.NAMES_HIDDEN
-    assert tq.NAMES_HIDDEN in output.text()
+    why = tq.NAME_TOO_LONG.format(chars="1,000") if over == "name" else tq.NAMES_HIDDEN
+    assert output.note == why
+    assert why in output.text()
     assert len(output.categories) == 2
     assert all_hidden(output)
 
@@ -212,8 +213,14 @@ async def test_no_name_where_the_list_is_more_than_is_read(
     monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 100)
     output, _ = await categories(library("tracker"), ["tv", "movies"])
     assert isinstance(output, qb.Categories)
-    assert tq.NAMES_HIDDEN in output.text()
     assert (output.sizes_note, output.note) == (tq.SIZES_NOT_READ, tq.NAMES_HIDDEN)
+    # The whole answer: nothing in it says that names are given while another says they are hidden.
+    assert output.text().splitlines() == [
+        "qbittorrent main: 2 categories",
+        tq.CAUTION,
+        "The sizes were not read: the list of torrents is larger than MCParr reads.",
+        tq.NAMES_HIDDEN,
+    ]
     assert len(output.categories) == 2
     assert all_hidden(output)
 
@@ -252,7 +259,12 @@ async def test_a_lookups_note_gives_no_advice_to_ask_for_less(
     assert one.note is not None
     assert "smaller limit" in listed.note
     assert "smaller limit" not in one.note
-    assert listed.note.startswith(one.note)
+    # qBittorrent reads only a category's torrents where one is given.
+    assert one.note.endswith(" A category may avoid this.")
+    within, _ = await torrents(library("tracker"), download=code(), category="tv")
+    assert within.note is not None
+    assert "may avoid" not in within.note
+    assert one.note.startswith(within.note)
     rows = labeled("tracker", "movies")
     with download_code.deriving(TEST_SECRET):
         wanted = download_code.code(rows[0]["hashString"])
@@ -263,14 +275,14 @@ async def test_a_lookups_note_gives_no_advice_to_ask_for_less(
         )
         assert isinstance(output, tr.Torrents)
         assert output.note is not None
-        assert ("smaller limit" in output.note) is advised
+        assert ("may avoid" in output.note) is advised
     for arguments, advised in (({}, True), ({"download": "dl-" + "a" * 9}, False)):
         url = f"udp://{SECRETS['user']}@tracker.example.org:6969/announce"
         server = Deluge({WANTED: deluge_torrent("A", trackers=[{"url": url}])})
         output, _ = await call(DELUGE, "deluge_torrents", {"/json": server}, arguments)
         assert isinstance(output, deluge.Torrents)
         assert output.note is not None
-        assert ("smaller limit" in output.note) is advised
+        assert ("may avoid" in output.note) is advised
 
 
 # --- Transmission ---------------------------------------------------------------------------------

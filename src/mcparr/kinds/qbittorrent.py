@@ -730,7 +730,9 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
         truncated=(matched if matched is not None else len(wanted))
         > (arguments.offset + arguments.limit if read_all else arguments.limit),
         items=projected,
-        note=note if arguments.download is None else tq.lookup_note(note),
+        note=note
+        if arguments.download is None
+        else tq.lookup_note(note, category_helps=arguments.category is None),
     )
 
 
@@ -767,15 +769,15 @@ def _row(item: Mapping[str, Any], clock: float | None) -> tq.Row:
 
 def _usage(
     categories: Mapping[str, Any], listed: list[dict[str, Any]], clock: float | None
-) -> tuple[list[str], tuple[tq.Usage, list[tq.Usage], int], bool]:
-    """The category names, the usage of every torrent and of each category, and whether the names
-    are hidden (:func:`mcparr.kinds.torrents.mask_categories`). Runs in a worker thread, as the
-    torrent list does."""
+) -> tuple[list[str], tuple[tq.Usage, list[tq.Usage], int], str | None]:
+    """The category names, the usage of every torrent and of each category, and the note if the
+    names are hidden (:func:`mcparr.kinds.torrents.mask_categories`). Runs in a worker thread,
+    as the torrent list does."""
     known = [name for name in categories if isinstance(name, str)]
     held = [c for item in listed if isinstance(c := item.get("category"), str) and c]
-    shown, hidden = tq.mask_categories(KIND, [*sorted(known), *held], listed, _tracker_urls)
+    shown, note = tq.mask_categories(KIND, [*sorted(known), *held], listed, _tracker_urls)
     usage = tq.usage_of((_row(item, clock) for item in listed), known, shown.get)
-    return [n for name in sorted(known) if (n := shown[name]) is not None], usage, hidden
+    return [n for name in sorted(known) if (n := shown[name]) is not None], usage, note
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -810,7 +812,7 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         )
     reset = _CLOCK.set(clock_of(headers))
     try:
-        names, usage, hidden = await masking(POOL, _usage, data, listed, _CLOCK.get())
+        names, usage, note = await masking(POOL, _usage, data, listed, _CLOCK.get())
     finally:
         _CLOCK.reset(reset)
     return Categories(
@@ -821,7 +823,7 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         categories_not_shown=usage[2],
         unreadable=unreadable,
         caution=tq.CAUTION,
-        note=tq.NAMES_HIDDEN if hidden else None,
+        note=note,
     )
 
 

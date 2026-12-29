@@ -668,11 +668,11 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         raise TooLarge(
             f"{KIND} instance {instance!r}: it has more than {MAX_LABELS} distinct labels"
         )
-    shown, hidden = await masking(POOL, tq.mask_categories, KIND, names, listed, _tracker_urls)
+    shown, note = await masking(POOL, tq.mask_categories, KIND, names, listed, _tracker_urls)
     return Categories(
         instance=instance,
         categories=[n for name in names if (n := shown[name]) is not None],
-        note=tq.NAMES_HIDDEN if hidden else None,
+        note=note,
     )
 
 
