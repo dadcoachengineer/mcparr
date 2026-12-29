@@ -10,7 +10,7 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
 Reading sends no request that makes an app search an indexer, contact a tracker or rescan a
-library. It can also make a few changes, such as turning monitoring of a Sonarr series on or off,
+library. MCParr can also make a few changes, such as turning monitoring of a Sonarr series on or off,
 setting the category or tags of one torrent in qBittorrent, or restarting a container you list.
 Each change is off by default, and MCParr asks you in the conversation before it, unless you let the
 assistant confirm; some changes always need a person. Sonarr may download episodes of a series you
@@ -188,7 +188,8 @@ tools that make changes are not in that count. Each is offered only once you
 ## What's next
 
 More fixes, each a named change that is off until you switch it on, like rescanning one item or
-requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no arbitrary API calls, and no indexer searches. Planned, with
+requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no
+arbitrary API calls, and no indexer searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation

@@ -191,8 +191,8 @@ Each must be proven by a test.
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
   makes no other change to an app. Sonarr may download episodes of a series you monitor, and other tools
-  may act on a torrent's category or tags. A
-  restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
+  may act on a torrent's category or tags.
+  A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image
   known by name as a database, an auto-remove one, one whose network others use and one that is not running
