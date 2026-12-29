@@ -350,14 +350,9 @@ def list_values(
     declared = declare(listed, MAX_DECLARED, urls, deadline=deadline)
     if declared is None:
         return None
-    try:
-        # The masker is one step, and the first of the texts would make it: it is made and timed
-        # here.
-        declared.masker(frozenset(), current_held())
-        _check(deadline)
-    except _Late:
-        return None
-    return declared
+    # The masker is one step, and the first of the texts would make it: it is made and timed here.
+    declared.masker(frozenset(), current_held())
+    return None if _now() > deadline else declared
 
 
 def project[T: Torrent](
