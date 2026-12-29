@@ -26,7 +26,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Final
+from typing import Final, cast
 
 from mcparr.config import Instance, is_name, proxy_hosts
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
@@ -57,6 +57,8 @@ _ACTION_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _CONTAINER: Final = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 _MAX_LISTED: Final = 200
 _MAX_TEXT: Final = 100
+TAG_LISTS: Final = ("allowed", "protected")
+RESTART_LISTS: Final = ("restartable", "safe_to_bounce", "essential")
 _CLASSES: Final = {cls.value: cls for cls in ActionClass}
 _TOP: Final = frozenset(
     {
@@ -288,6 +290,43 @@ def _limit_policy(limits: object, found: Policy) -> None:
             found[f"writes.limits.{key}"] = _scalar(limits[key])
 
 
+def name_list_fault(value: object, *, containers: bool) -> str | None:
+    """Why ``value``, a list of tags or of containers, cannot be read, or None where it can."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return "not a list of names"
+    if len(value) > _MAX_LISTED:
+        return f"more than {_MAX_LISTED} names"
+    for name in value:
+        if not isinstance(name, str) or not name:
+            return "a name is empty or is no text"
+        if len(name) > _MAX_TEXT:
+            return f"a name is longer than {_MAX_TEXT} characters"
+        if not name.isprintable():
+            return f"{_shown(name)} holds a character that does not show"
+        if containers and not _CONTAINER.fullmatch(name):
+            return (
+                f"{_shown(name)} is not a container's name: it starts with a letter or a digit "
+                "and holds only letters, digits, _ . and -"
+            )
+    return None
+
+
+def lists_of(entry: object, keys: tuple[str, ...]) -> dict[str, list[str]] | None:
+    """The lists of ``writes.tags`` (``TAG_LISTS``) or of one instance under ``writes.docker``
+    (``RESTART_LISTS``) as written, or None where the reader cannot read the whole of it: then
+    every tag is protected, or nothing is restarted."""
+    if entry is None:
+        entry = {}
+    if not isinstance(entry, Mapping) or set(entry) - set(keys):
+        return None
+    containers = keys == RESTART_LISTS
+    if any(name_list_fault(entry.get(key), containers=containers) for key in keys):
+        return None
+    return {key: list(entry.get(key) or []) for key in keys}
+
+
 class _Reader:
     """Reads the parts of the section, noting what cannot be used."""
 
@@ -318,24 +357,12 @@ class _Reader:
         self.note(path, f"not a whole number from {low} to {high}, so {instead} is used")
         return instead
 
-    def names(self, value: object, path: str, pattern: re.Pattern[str] | None) -> frozenset[str]:
+    def names(self, value: object, path: str, *, containers: bool = False) -> frozenset[str]:
         """A list of names; raises ValueError where it cannot be read as one."""
-        if value is None:
-            return frozenset()
-        if (
-            not isinstance(value, list)
-            or len(value) > _MAX_LISTED
-            or not all(
-                isinstance(v, str)
-                and 0 < len(v) <= _MAX_TEXT
-                and v.isprintable()
-                and (pattern is None or pattern.fullmatch(v))
-                for v in value
-            )
-        ):
+        if name_list_fault(value, containers=containers) is not None:
             self.note(path, "not a list of names")
             raise ValueError(path)
-        return frozenset(value)
+        return frozenset(cast(list[str], value or []))
 
     def entries(self, value: object, path: str, known: set[str] | None) -> dict[str, object]:
         """A mapping keyed by instance name. An entry of an instance that is not configured is
@@ -420,29 +447,29 @@ class _Reader:
 
     def tags(self, value: object) -> Tags:
         entry = self.mapping(value, "writes.tags")
-        if entry is None or set(entry) - {"allowed", "protected"}:
+        if entry is None or set(entry) - set(TAG_LISTS):
             if entry is not None:
                 self.note("writes.tags", "an unknown key, so every tag is protected")
             return Tags(protected=None)
         allowed: frozenset[str] = frozenset()
         protected: frozenset[str] | None = None
         with contextlib.suppress(ValueError):
-            allowed = self.names(entry.get("allowed"), "writes.tags.allowed", None)
+            allowed = self.names(entry.get("allowed"), "writes.tags.allowed")
         with contextlib.suppress(ValueError):
-            protected = self.names(entry.get("protected"), "writes.tags.protected", None)
+            protected = self.names(entry.get("protected"), "writes.tags.protected")
         return Tags(allowed, protected)
 
     def restarts(self, name: str, entry: object, hosts: frozenset[str]) -> Restarts:
         path = f"writes.docker.{name}"
         found = self.mapping(entry, path)
-        keys = ("restartable", "safe_to_bounce", "essential")
-        if found is None or set(found) - set(keys):
+        if found is None or set(found) - set(RESTART_LISTS):
             if found is not None:
                 self.note(path, "an unknown key, so nothing may be restarted")
             return Restarts()
         try:
             restartable, safe, essential = (
-                self.names(found.get(key), f"{path}.{key}", _CONTAINER) for key in keys
+                self.names(found.get(key), f"{path}.{key}", containers=True)
+                for key in RESTART_LISTS
             )
         except ValueError:
             return Restarts()
@@ -514,7 +541,7 @@ def resolve(
         elif who != "person":
             read.note(f"writes.notify_confirm.{name}", "not model or person, so a person confirms")
     try:
-        person_clients = read.names(section.get("person_clients"), "writes.person_clients", None)
+        person_clients = read.names(section.get("person_clients"), "writes.person_clients")
     except ValueError:
         person_clients = frozenset()
     days = RETENTION_DAYS

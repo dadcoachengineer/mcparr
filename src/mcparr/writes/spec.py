@@ -153,6 +153,13 @@ def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
     return frozenset(found)
 
 
+class OwnerSetting(Enum):
+    """A setting of the owner's that a plan can read."""
+
+    TAGS = "tags"
+    RESTARTS = "restarts"
+
+
 class Outcome(Enum):
     APPLIED = "applied"
     APPLIED_UNVERIFIED = "applied_unverified"
@@ -274,6 +281,9 @@ class ActionSpec:
     meaning: MeaningFn | None = None
     phrase: MeaningFn | None = None
     plan_reasons: frozenset[PersonReason] = frozenset()
+    owner_settings: frozenset[OwnerSetting] = frozenset()
+    """The owner's settings the action reads. It gets no other, and the settings page shows the
+    lists only of those a shipped action names."""
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -313,6 +323,10 @@ class ActionSpec:
             isinstance(reason, PersonReason) for reason in self.plan_reasons
         ):
             self._refuse("plan_reasons are a frozenset of PersonReason")
+        if type(self.owner_settings) is not frozenset or not all(
+            isinstance(setting, OwnerSetting) for setting in self.owner_settings
+        ):
+            self._refuse("owner_settings are a frozenset of OwnerSetting")
         # Exact types: a generator is used up by the first check that reads it, and a list, or a
         # subclass of tuple or str, can change after the checks.
         if type(self.plan_reads) is not tuple or not all(

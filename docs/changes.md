@@ -59,6 +59,39 @@ yes, but it cannot check that. **The assistant can make the change without showi
 Keep your program asking before it runs a tool. If you always allow this tool, nothing may stop to
 ask you.
 
+## Tags and containers
+
+Some changes work only on the tags or containers that you list. **Settings, Changes** shows these
+lists only when your version of MCParr has such a change for an app that you have set up. Type one
+name a line, and save. You can also write them in the `writes` section of `config.yaml`:
+
+```yaml
+writes:
+  tags:
+    allowed: [keep]
+    protected: [pinned]
+  docker:
+    my-docker:
+      restartable: [player]
+      safe_to_bounce: [player]
+      essential: [database]
+```
+
+| Setting | On the page | If it is empty |
+| --- | --- | --- |
+| `tags.allowed` | **Tags MCParr may change** | No tag is changed. |
+| `tags.protected` | **Protected tags**, never added or removed | No tag is protected. |
+| `restartable` | **May be restarted** | No container is restarted. |
+| `safe_to_bounce` | **Safe to restart without asking you** | A person is asked before every restart. |
+| `essential` | **Never restart** | No name is set aside. |
+
+`safe_to_bounce` matters only if you choose **The assistant** under **Who confirms** for restarts:
+the assistant can then restart those containers without MCParr asking you. A name in it counts only
+if it is also in `restartable`. `my-docker` is the name of your Docker instance in MCParr.
+
+If MCParr can't read the tag lists, it protects every tag. If it can't read a Docker instance's
+lists, it restarts nothing there. The page then says so and does not let you type over them.
+
 ## What each answer means
 
 | The answer says | What it means |

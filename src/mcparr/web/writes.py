@@ -15,12 +15,12 @@ import json
 import logging
 import time
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
 import yaml
 
 from mcparr import yamlstrict
-from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config
+from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config, proxy_hosts
 from mcparr.web.instances import (
     InstanceError,
     Workspace,
@@ -52,12 +52,16 @@ from mcparr.writes.settings import (
     MAX_PREVIEW_MINUTES,
     MIN_PREVIEW_MINUTES,
     PREVIEW_MINUTES,
+    RESTART_LISTS,
+    TAG_LISTS,
     TARGET_KEY,
     WriteSettings,
+    lists_of,
+    name_list_fault,
     resolve,
     weakened,
 )
-from mcparr.writes.spec import ActionSpec
+from mcparr.writes.spec import ActionSpec, OwnerSetting
 
 if TYPE_CHECKING:
     from mcparr.service import McpService
@@ -416,6 +420,56 @@ def _unmarked_limits(limits: object, shown: Sequence[Mapping[str, Any]]) -> list
     return found
 
 
+def _reading(actions: Mapping[str, ActionSpec], setting: OwnerSetting) -> set[str]:
+    """The kinds of app that have an action which reads ``setting``."""
+    return {action.service for action in actions.values() if setting in action.owner_settings}
+
+
+def _tags_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> dict[str, Any] | None:
+    """The owner's tag lists as written, or None where no configured app's action reads them."""
+    reading = _reading(actions, OwnerSetting.TAGS)
+    apps = sorted({app_title(i.kind) for i in ws.config.instances if i.kind in reading})
+    if not apps:
+        return None
+    found = lists_of(_mapping(ws.config.writes).get("tags"), TAG_LISTS)
+    lists = {key: [] if found is None else found[key] for key in TAG_LISTS}
+    return {"apps": apps, "readable": found is not None, **lists}
+
+
+def _proxy_names(url: str | None, names: Sequence[str]) -> list[str]:
+    hosts = proxy_hosts(url)
+    return [name for name in names if name.casefold() in hosts]
+
+
+def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[dict[str, Any]]:
+    """The container lists as written, of each instance whose app's action reads them."""
+    reading = _reading(actions, OwnerSetting.RESTARTS)
+    section = _mapping(ws.config.writes).get("docker")
+    labels = instance_labels(ws.config)
+    listed = []
+    for instance in ws.config.instances:
+        if instance.kind not in reading:
+            continue
+        found = None
+        if section is None or isinstance(section, Mapping):
+            found = lists_of(_mapping(section).get(instance.name), RESTART_LISTS)
+        lists = {key: [] if found is None else found[key] for key in RESTART_LISTS}
+        named = dict.fromkeys(lists["restartable"] + lists["safe_to_bounce"])
+        listed.append(
+            {
+                "name": instance.name,
+                "label": labels.get(instance.name, instance.name),
+                "app": app_title(instance.kind),
+                "enabled": instance.enabled,
+                "readable": found is not None,
+                # Listed, and the instance's own proxy: never restarted.
+                "proxy": _proxy_names(instance.url, list(named)),
+                **lists,
+            }
+        )
+    return listed
+
+
 def page_view(
     ws: Workspace,
     actions: Mapping[str, ActionSpec],
@@ -465,7 +519,14 @@ def page_view(
             }
         )
     limits = [_limit_view(section, settings, k, v) for k, v in limits_offered(actions).items()]
+    # Only where an action reads them: an answer without them offers no list.
+    lists: dict[str, Any] = {}
+    if (tags := _tags_view(ws, actions)) is not None:
+        lists["tags"] = tags
+    if containers := _containers_view(ws, actions):
+        lists["containers"] = containers
     return {
+        **lists,
         "revision": view["revision"],
         "has_actions": bool(actions),
         "enabled": section.get("enabled") is True,
@@ -542,11 +603,77 @@ def _set_confirmers(
     _keep(section, "confirmers", confirmers)
 
 
+def _list_change(value: object, key: str, *, containers: bool) -> list[str]:
+    """``value`` as the list to write, or InstanceError (400) naming the field ``key``."""
+    fault = "not a list of names" if value is None else None
+    fault = fault or name_list_fault(value, containers=containers)
+    if fault is not None:
+        where = (
+            f"writes.docker.{key.removeprefix('containers.')}" if containers else f"writes.{key}"
+        )
+        raise InstanceError(400, f"{where}: {fault}", field=key)
+    return list(dict.fromkeys(cast(list[str], value)))
+
+
+def _set_list(holder: dict[Any, Any], key: str, names: list[str]) -> None:
+    """An empty list is written only over one that is there: none is empty too."""
+    if names or key in holder:
+        holder[key] = names
+
+
+def _set_tags(
+    ws: Workspace, section: dict[Any, Any], value: object, actions: Mapping[str, ActionSpec]
+) -> None:
+    offered = set(TAG_LISTS) if _tags_view(ws, actions) is not None else set()
+    asked = _asked(value, offered, "tags")
+    if not asked:
+        return
+    # A list typed over what cannot be read would end the protection of every tag.
+    if lists_of(section.get("tags"), TAG_LISTS) is None:
+        raise _refuse(_CANNOT_REPLACE)
+    tags = _child(section, "tags")
+    for key, names in asked.items():
+        _set_list(tags, key, _list_change(names, f"tags.{key}", containers=False))
+    _keep(section, "tags", tags)
+
+
+def _set_containers(
+    ws: Workspace, section: dict[Any, Any], value: object, actions: Mapping[str, ActionSpec]
+) -> None:
+    reading = _reading(actions, OwnerSetting.RESTARTS)
+    instances = {i.name: i for i in ws.config.instances if i.kind in reading}
+    wanted = _asked(value, set(instances), "containers")
+    if not wanted:
+        return
+    docker = _child(section, "docker")
+    for name, change in wanted.items():
+        asked = _asked(change, set(RESTART_LISTS), name)
+        if not asked:
+            continue
+        before = lists_of(docker.get(name), RESTART_LISTS)
+        if before is None:
+            raise _refuse(_CANNOT_REPLACE)
+        entry = _child(docker, name)
+        for key, names in asked.items():
+            field = f"containers.{name}.{key}"
+            listed = _list_change(names, field, containers=True)
+            # One already in the file does not hold up a save, which may take another out.
+            new = [one for one in listed if one not in before[key]]
+            if key != "essential" and (proxy := _proxy_names(instances[name].url, new)):
+                why = f"{proxy[0]} is this instance's own proxy, which is never restarted"
+                raise InstanceError(400, f"writes.docker.{name}.{key}: {why}", field=field)
+            _set_list(entry, key, listed)
+        _keep(docker, name, entry)
+    _keep(section, "docker", docker)
+
+
 def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) -> dict[Any, Any]:
     """The ``writes`` section as it would be with ``patch``, the changes made on the page: the
     main switch, the switches of instances and actions of this build, who confirms the actions
-    that can be delegated, and its numbers. Raises InstanceError (400) for anything else."""
-    top = _asked(patch, {"enabled", "instances", "limits", "confirmers"}, "the change")
+    that can be delegated, its numbers, and the lists of tags and containers that an action of
+    this build reads. Raises InstanceError (400) for anything else."""
+    offers = {"enabled", "instances", "limits", "confirmers", "tags", "containers"}
+    top = _asked(patch, offers, "the change")
     if not actions:
         raise _refuse("this version has no change to switch on")
     if not top:
@@ -575,6 +702,8 @@ def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) 
         _keep(instances, name, entry)
     _keep(section, "instances", instances)
     _set_confirmers(ws, section, top.get("confirmers", {}), actions)
+    _set_tags(ws, section, top.get("tags", {}), actions)
+    _set_containers(ws, section, top.get("containers", {}), actions)
     offered = limits_offered(actions)
     numbers = _asked(top.get("limits", {}), set(offered), "limits")
     for key, value in numbers.items():

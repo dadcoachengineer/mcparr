@@ -173,3 +173,32 @@ export const JOURNAL = {
   state: null as { kind: string; revision?: string } | null,
   prune_held: null as string | null,
 };
+
+// Long names, as long as the server takes, with and without a place to break at.
+const longName = (n: number): string => `container-${n}-${"x".repeat(80)}`;
+export const manyNames = (n: number): string[] =>
+  Array.from({ length: n }, (_, at) => (at % 2 === 0 ? longName(at) : `app-${at}`));
+
+// A build that has a change of tags and a restart, on a Docker instance with a long name.
+export const LISTS = {
+  ...CHANGES,
+  tags: {
+    apps: ["qBittorrent", "Sonarr"],
+    readable: true,
+    allowed: ["keep", "extra"],
+    protected: ["pinned"],
+  },
+  containers: [
+    {
+      name: "docker",
+      label: "docker",
+      app: "Docker",
+      enabled: true,
+      readable: true,
+      proxy: ["front-proxy"],
+      restartable: ["player", "indexer"],
+      safe_to_bounce: ["player"],
+      essential: ["database"],
+    },
+  ],
+};

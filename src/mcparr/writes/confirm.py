@@ -73,7 +73,7 @@ from mcparr.writes.preview import (
     plan_words,
 )
 from mcparr.writes.settings import WriteSettings
-from mcparr.writes.spec import ApplyResult, Outcome, Plan, person_reasons
+from mcparr.writes.spec import ApplyResult, Outcome, OwnerSetting, Plan, person_reasons
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
     MIN_PERSON_SECONDS,
@@ -216,9 +216,10 @@ class _ApplyContext(PlanContext):
         kind: str,
         instance: str,
         writes: WriteSettings,
+        named: frozenset[OwnerSetting],
         sender: _Sender,
     ) -> None:
-        super().__init__(inner, kind, instance, writes)
+        super().__init__(inner, kind, instance, writes, named)
         self._sender = sender
 
     def writer(self, instance: str) -> _Sender:
@@ -852,6 +853,7 @@ class Confirms:
             action.service,
             gate.instance,
             gate.runtime.writes,
+            action.owner_settings,
             sender,
         )
         result = None
