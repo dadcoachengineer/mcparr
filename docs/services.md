@@ -85,7 +85,8 @@ not checked, and no daemon or proxy was run.
   ([`container.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/container.go)), so the
   name it reports is compared with the one asked for.
 - **Errors:** an error can come after Docker has stopped the container, so after a 400 or a 409
-  MCParr says it cannot tell. A start that fails after the stop answers 400 or 500, and removes an auto-remove
+  MCParr says it cannot tell. A start that fails after the stop answers 400 or 500, and removes
+  an auto-remove
   container with its anonymous volumes
   ([`errors.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/errors.go),
   [`start.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/start.go)).
