@@ -51,7 +51,9 @@ heading to the next, as the notes of that version's GitHub Release.
   as the torrent list does (#661). On a very large library, names can be hidden, or Transmission's
   category list can give an error.
 - Deluge's label list and `qbittorrent_log` now hide those values too (#661). Both read every
-  torrent for that, and hide every name or message text where they can't.
+  torrent for that, and hide every name or message text where they can't; `note` says why. Reading
+  the log can now stop after about 10 seconds: `search_stopped` is then `time`, and `next_offset`
+  leads on.
 - Where a list hides every torrent name because it is more than MCParr can mask, it now advises a
   smaller limit or a category only where that can help. Transmission and Deluge read every torrent
   whatever they are asked.
