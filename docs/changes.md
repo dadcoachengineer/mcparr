@@ -100,11 +100,13 @@ a second restart can be sent while the first one runs.
 
 - **The person who asked, and Seerr's notification channels, may be told,** with no reason. Seerr
   asks TMDB for the title to write its message, and a synced watchlist may request the title again.
+  Such a request can be approved automatically.
 - **MCParr can't undo it.**
 - **The question names no title,** since Seerr stores none with a request. Look the request up
   first.
-- **A movie's media status is reset,** also from available. The question says where Seerr has the
-  media as processing, partly available, available or blocklisted (on Overseerr: deleted).
+- **A movie's media status is reset,** also from available; Seerr does not reset a deleted one. The
+  question says where Seerr has the media as processing, partly available, available or blocklisted
+  (on Overseerr: deleted).
 - **MCParr reads the request again before it sends,** and sends nothing if it has changed or is no
   longer pending.
 

@@ -189,8 +189,8 @@ Each must be proven by a test.
     profile, add or remove allowed tags, and create an allowed tag (a person always confirms that).
   - qBittorrent: set the category or the tags of one torrent.
   - Docker: restart a container the owner listed.
-  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. Seerr
-    asks TMDB for the title to write its message, and a synced watchlist may request the title again.
+  - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
+    synced watchlist may request the title again.
 
   Each is off by default. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
