@@ -434,7 +434,7 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
     return Plan(
         target=Target(identity=f"container:{name}", title=name),
         changes=(Change("restarted", False, True),),
-        facts={"name": name, "id": ident, "started": started, "image": image, "stop": stop},
+        facts={"name": name, "id": ident, "started": started, "stop": stop},
         person_reasons=(
             frozenset()
             if name in restarts.safe_to_bounce

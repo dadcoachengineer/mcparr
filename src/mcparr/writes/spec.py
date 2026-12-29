@@ -209,9 +209,6 @@ class ApplyResult:
     states as read only what is here. ``APPLIED``: each thing it read and found as asked; with
     none, the answer says only that the change was found as asked. ``DRIFT``: each that is not as
     asked. ``UNKNOWN``: each thing the change names that was read, as asked or not."""
-    also: tuple[Change, ...] = ()
-    """What else the app changed in the same save (a tag that a rule of the app added), from its
-    old value to its new one. Not a drift: the answer names it beside the change."""
     proven: bool = False
     """The read back shows that this change did it, so the outcome (applied or drift) holds also
     where the answer to the send was lost. That the app is as asked does not show it: someone else

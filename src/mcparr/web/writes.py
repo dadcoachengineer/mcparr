@@ -71,6 +71,9 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "work running in that app is lost.",
     "sonarr_set_monitored": "Monitors or unmonitors one series; Sonarr's automatic checks can "
     "then download episodes of a series that is monitored.",
+    "qbittorrent_set_category": "Sets one torrent's category; other tools may act on the category.",
+    "qbittorrent_change_tags": "Adds or removes tags of one torrent, only those in "
+    "writes.tags.allowed in config.yaml; other tools may act on a tag.",
 }
 
 

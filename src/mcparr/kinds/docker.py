@@ -1,4 +1,4 @@
-"""Docker (PRD sections 4 and 5): containers and allowed logs, through a read-only socket proxy.
+"""Docker (PRD sections 4 and 5): containers and allowed logs, through a filtering socket proxy.
 
 MCParr never mounts the Docker socket. The instance's URL is a socket proxy that passes GET
 requests to the Docker Engine API and refuses the rest. MCParr's own request list (R1) pins four
@@ -1567,7 +1567,7 @@ TOOLS: Final = (
     ToolSpec(
         name="docker_containers",
         title="Docker containers",
-        description="Every container, running or not, through a read-only socket proxy: each "
+        description="Every container, running or not, through a filtering socket proxy: each "
         "one's name, image, state, Docker's status summary, health, creation time, Compose project "
         "and service, and ports. The restart count needs a request for each container: "
         "docker_container has it. Never its environment, command or other labels.",

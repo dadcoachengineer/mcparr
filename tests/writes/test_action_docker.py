@@ -269,7 +269,6 @@ async def test_the_plan_reads_twice_and_says_what_would_change() -> None:
         "name": NAME,
         "id": ID,
         "started": OLD,
-        "image": "lscr.io/linuxserver/sonarr:latest",
         "stop": None,
     }
     assert plan.person_reasons == frozenset()

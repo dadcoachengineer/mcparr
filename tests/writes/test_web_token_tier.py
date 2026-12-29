@@ -95,7 +95,15 @@ async def test_what_ships_offers_one_level_above_read(tmp_path: Path) -> None:
     tokens.make_token(tmp_path, "laptop")
     assert (await listed(site))["levels"] == [
         {"tier": "read", "actions": []},
-        {"tier": "local", "actions": ["Monitor or unmonitor a series", "Restart a container"]},
+        {
+            "tier": "local",
+            "actions": [
+                "Monitor or unmonitor a series",
+                "Set a torrent's category",
+                "Add or remove a torrent's tags",
+                "Restart a container",
+            ],
+        },
     ]
     assert tier_of(site, "laptop") is Tier.READ
     assert (await put(site, "laptop", "external")).status_code == 400

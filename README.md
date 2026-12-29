@@ -9,10 +9,13 @@ Plex, and it checks Sonarr, the download queue, qBittorrent and Plex in one go, 
 things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tdarr and Calibre-Web.
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
-It sends no request that makes an app search an indexer, contact a tracker, rescan a library or
-touch a download. It can make a few changes; [docs/changes.md](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md)
-lists them. Each is off by default, and MCParr asks you in the conversation before each one, unless
-you let the assistant confirm. Sonarr may download episodes of a series you monitor.
+It sends no request that makes an app search an indexer, contact a tracker or rescan a library. It
+can also make a few changes, such as turning monitoring of a Sonarr series on or off, setting the
+category or tags of one torrent in qBittorrent, or restarting a container you list. Each change is
+off by default, and MCParr asks you in the conversation before it, unless you let the assistant
+confirm. Sonarr may download episodes of a series you monitor, other tools may act on a category or
+tag, and a restarted download client may contact its trackers again. Read
+[Changes](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md) first.
 
 > **Public beta.** Every planned service is built. Tests run against recorded
 > fixtures, never a live service, and releases have also been run against one self-hosted stack.
@@ -177,8 +180,8 @@ on and have an enabled instance of their app. A fresh server with no apps connec
 `stack_health`, `stack_find` and `stack_timeline`, and each app's tools appear when you add and
 enable an instance of it. So an MCP directory that scans an unconfigured server, like Glama, lists
 3 tools. The full list is in
-[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The tools
-that make a change, `sonarr_set_monitored` and `docker_restart_container`, are not in that count. Each is offered only once you
+[`docs/services.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/services.md). The
+tools that make changes are not in that count. Each is offered only once you
 [switch it on](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#switching-it-on).
 
 ## What's next
