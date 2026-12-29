@@ -1,17 +1,21 @@
 # Changes
 
 MCParr can make the changes listed here, each off until you switch it on. Each change is sent at
-most once and recorded. MCParr asks no app to delete, stop or move a download.
+most once and recorded. MCParr sends no app a request to delete, stop or move a download.
+Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
 | Sonarr | Whether a series is monitored (`sonarr_set_monitored`). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
+| Docker | [A restart of a container you list](#restarting-a-container). |
 
 - **Sonarr may download episodes of a series you monitor.** The change does not touch which
   seasons or episodes are monitored.
 - **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
+- **A restart loses the work running in the app.** The app then does what it does at startup,
+  such as contacting trackers or indexers or scanning its library.
 
 ## Switching it on
 
@@ -34,6 +38,56 @@ assistant has its tool (`sonarr_set_monitored` for the one above). If not, check
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
 Changes already made stay made.
+
+## Restarting a container
+
+`docker_restart_container` restarts one running container, named in `restartable` in
+`config.yaml`. You need [a socket proxy that allows the restart](restart-proxy.md), and the
+lists described there.
+
+In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for that Docker
+instance, then **Restart a container**. The token's level is **Local changes**.
+
+You confirm each restart, unless you let the assistant confirm. Even then, you confirm it for a
+container that is not in `safe_to_bounce`.
+
+MCParr refuses, and sends nothing, for:
+
+- a name that is not in `restartable`, or is in `essential`, or looks like a container's id. For a name that is not
+  in `restartable`, the answer lists the ones that are.
+- MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
+  its own id, it restarts none.
+- the proxy this instance talks to: a container that answers to the host of the instance's URL (its
+  name, hostname, Compose service, network alias or address), or publishes the URL's port
+- a container that mounts the Docker socket, a folder that usually holds it, or its Windows pipe.
+  A proxy recognized in none of these ways passes, so list yours in `essential`.
+- images known by name as databases: PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Valkey, InfluxDB,
+  Elasticsearch and variants. This reads the name alone, so a renamed image passes. A container
+  whose image has no name, only an id, is refused too.
+- an auto-remove container: Docker deletes it if it fails to start
+- a container whose network other containers use, or that uses the network of one that is not
+  running, or that links to one that is not running
+- a container that is not running, or is paused or restarting
+
+It sends the restart once and waits for the container's stop timeout (30 seconds where it sets
+none) and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer start of the same container.
+Where Docker's answer was lost, it counts only if Docker's restart count is also 0, since above 0
+the restart policy may have started it. A restart by someone else at that moment looks the same.
+After a 500, MCParr says that it cannot tell, and what it read.
+
+An error can come after Docker has already stopped the container. After a 400 or a 409, MCParr
+says that it cannot tell whether Docker made the change, and what it read. A 403, 404 or 405 is a
+refusal; a socket proxy answers 403 or 405 when its rules do not pass the restart. Read what the
+answer says about the container. Your program may give up waiting before MCParr does; the
+**Journal** shows how it ended.
+
+If you stop or restart MCParr while it waits for Docker, it ends within 7 seconds and does not
+read the container back. Where Docker has answered that it restarted it by then, the **Journal**
+shows "applied, not checked". Where Docker has not answered, it shows "unknown" after MCParr's
+next start. Nothing is sent again.
+
+If two Docker instances reach the same daemon, list a container under one of them only: otherwise
+a second restart can be sent while the first one runs.
 
 ## Who confirms
 
@@ -90,8 +144,8 @@ here it is Sonarr.
 - `MCParr cannot tell whether Sonarr made the change`
 - `The change was sent and Sonarr accepted it, but`
 
-Where the app's answer was lost, MCParr reads once more and adds what it found, if it could read
-it. That does not show whether your change did it.
+Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
+what it found, if it could read it. That does not show whether your change did it.
 
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
 **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.
@@ -136,7 +190,7 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change. A torrent waits the same way, for any change to it.
+  undo the change. A torrent and a container wait the same way, for any change to them.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
   to all series for 60 minutes. Each other change pauses the same way, on its own.
 

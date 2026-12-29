@@ -70,6 +70,7 @@ def test_the_shipped_actions_are_registered_only_where_writes_are_enabled() -> N
             "sonarr_set_monitored",
             "qbittorrent_set_category",
             "qbittorrent_change_tags",
+            "docker_restart_container",
         }
         off = build_action_registry(kinds, frozenset(), writes_enabled=False)
         assert off.names == frozenset()

@@ -10,8 +10,14 @@ from __future__ import annotations
 
 from typing import Final
 
+from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.spec import ActionSpec
 
-ACTIONS: Final[tuple[ActionSpec, ...]] = (SET_MONITORED, SET_CATEGORY, CHANGE_TAGS)
+ACTIONS: Final[tuple[ActionSpec, ...]] = (
+    SET_MONITORED,
+    SET_CATEGORY,
+    CHANGE_TAGS,
+    RESTART_CONTAINER,
+)

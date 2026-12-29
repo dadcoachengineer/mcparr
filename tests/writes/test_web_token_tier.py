@@ -101,6 +101,7 @@ async def test_what_ships_offers_one_level_above_read(tmp_path: Path) -> None:
                 "Monitor or unmonitor a series",
                 "Set a torrent's category",
                 "Add or remove a torrent's tags",
+                "Restart a container",
             ],
         },
     ]

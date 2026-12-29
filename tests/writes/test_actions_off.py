@@ -51,11 +51,12 @@ async def listed(service: McpService, mode: str) -> str:
 SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
+    "from mcparr.writes.actions.docker import RESTART_CONTAINER",
     "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
     "from mcparr.writes.actions.sonarr import SET_MONITORED",
     "from mcparr.writes.spec import ActionSpec",
 ]
-SHIPPED_ACTIONS = ["SET_MONITORED", "SET_CATEGORY", "CHANGE_TAGS"]
+SHIPPED_ACTIONS = ["SET_MONITORED", "SET_CATEGORY", "CHANGE_TAGS", "RESTART_CONTAINER"]
 
 
 def package() -> dict[str, str]:
@@ -162,7 +163,10 @@ def test_the_shipped_list_is_a_literal() -> None:
 )
 def test_the_shipped_check_sees(old: str, new: str) -> None:
     text = package()["writes/shipped.py"]
-    literal = f"= ({', '.join(SHIPPED_ACTIONS)})"
+    # The list as the file writes it, on one line or on several.
+    found = re.search(r"^ACTIONS: .*?= (\(.*?\))$", text, re.MULTILINE | re.DOTALL)
+    assert found is not None
+    literal = f"= {found.group(1)}"
     old, new = (part.replace("= (SHIPPED,)", literal) for part in (old, new))
     new = new.replace("SHIPPED", ", ".join(SHIPPED_ACTIONS))
     assert text.count(old) == 1

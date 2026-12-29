@@ -189,6 +189,7 @@ class _Sender:
         self._unknown_statuses = unknown_statuses
         self._ready = ready
         self._answered = answered
+        self.wait = client.wait
         self.status: int | None = None
         self.why: str | None = None
         # The sentence of a refusal by the action itself, before its request.
@@ -878,7 +879,7 @@ class Confirms:
             sender,
         )
         result = None
-        look.scope.deadline = anyio.current_time() + self.apply_seconds
+        look.scope.deadline = anyio.current_time() + self.apply_seconds + sender.wait
         try:
             with look.scope:
                 try:
