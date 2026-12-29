@@ -162,6 +162,10 @@ REQUESTS: Final = RequestList(
         ),
         RequestRule("diskspace", "GET", "/api/v1/diskspace"),
         RequestRule("rootfolder", "GET", "/api/v1/rootfolder"),
+        # Read by the actions that change tags or a quality profile alone.
+        RequestRule("tags", "GET", "/api/v1/tag"),
+        RequestRule("quality_profiles", "GET", "/api/v1/qualityprofile"),
+        RequestRule("metadata_profiles", "GET", "/api/v1/metadataprofile"),
         RequestRule("library", "GET", "/api/v1/artist"),
         RequestRule("artist", "GET", "/api/v1/artist/{id:int}"),
         RequestRule("albums", "GET", "/api/v1/album", free_query=frozenset({"artistId"})),

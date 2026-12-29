@@ -10,6 +10,7 @@ import pytest
 from mcparr import tokens
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
 from mcparr.db import DatabaseError
+from mcparr.writes import shipped
 from mcparr.writes.classes import ActionClass, Tier
 from mcparr.writes.journal import HEAD_FILE, KEY_FILE
 from writes.action_fixtures import action, register
@@ -95,16 +96,7 @@ async def test_what_ships_offers_one_level_above_read(tmp_path: Path) -> None:
     tokens.make_token(tmp_path, "laptop")
     assert (await listed(site))["levels"] == [
         {"tier": "read", "actions": []},
-        {
-            "tier": "local",
-            "actions": [
-                "Monitor or unmonitor a series",
-                "Set a torrent's category",
-                "Add or remove a torrent's tags",
-                "Restart a container",
-                "Decline a request",
-            ],
-        },
+        {"tier": "local", "actions": [action.title for action in shipped.ACTIONS]},
     ]
     assert tier_of(site, "laptop") is Tier.READ
     assert (await put(site, "laptop", "external")).status_code == 400

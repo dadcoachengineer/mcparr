@@ -185,6 +185,8 @@ Each must be proven by a test.
   one succeeds (`test_a_retry_sent_while_another_is_unanswered_logs_in_too_if_that_succeeds`).
 - R2. **No changes unless you allow them.** MCParr can make only the changes named here:
   - Sonarr: turn monitoring of a series on or off.
+  - Sonarr, Radarr and Lidarr: monitor or unmonitor episodes, movies and albums, set a quality
+    profile, add or remove allowed tags, and create an allowed tag (a person always confirms that).
   - qBittorrent: set the category or the tags of one torrent.
   - Docker: restart a container the owner listed.
   - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
@@ -193,8 +195,8 @@ Each must be proven by a test.
   Each is off by default. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
-  makes no other change to an app. Sonarr may download episodes of a series you monitor, and other tools
-  may act on a torrent's category or tags.
+  makes no other change to an app. Sonarr, Radarr and Lidarr may download things, or drop or unmatch
+  a queued download, because of a change, and other tools may act on a torrent's category or tags.
   A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image

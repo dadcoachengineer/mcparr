@@ -31,7 +31,7 @@ from mcparr.config import Instance, is_name, proxy_hosts
 from mcparr.safety.masker import ignorable
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
 from mcparr.writes.journal import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, RETENTION_DAYS
-from mcparr.writes.spec import ActionSpec, Plan, person_reasons
+from mcparr.writes.spec import ActionSpec, Plan, PlanRefused, person_reasons
 
 # The person settings and a preview's life. writes/elicit.py and writes/token.py hold the same
 # bounds and refuse a value outside them, so only a value inside them is handed on.
@@ -106,6 +106,28 @@ class Tags:
     protected: frozenset[str] | None = frozenset()
     # Of what cannot be read: its place in config.yaml, and the name at fault, as it can be seen.
     faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
+
+
+# The refusal of a tag that the owner does not allow, one text for every app's change of tags.
+TAG_NOT_ALLOWED: Final = (
+    "MCParr changes only the tags its owner allows in Settings, Changes (or writes.tags.allowed "
+    "in config.yaml), and one of these is not there."
+)
+
+
+def unread_tags(settings: Tags, wanted: str) -> PlanRefused:
+    """The refusal where a tag list cannot be read: which one, and the name at fault where one
+    is."""
+    place, name = next(
+        (fault for fault in settings.faults if fault[0] in (wanted, "writes.tags")),
+        (wanted, None),
+    )
+    return PlanRefused(
+        "tags_unread",
+        f"MCParr cannot read {place}, so no tag is changed. Its owner can see why under "
+        "Settings, Changes, or in config.yaml.",
+        names=() if name is None else (name,),
+    )
 
 
 @dataclass(frozen=True)

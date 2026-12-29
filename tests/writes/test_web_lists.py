@@ -56,10 +56,17 @@ def held(tmp_path: Path) -> bytes:
     return (tmp_path / "config.yaml").read_bytes()
 
 
-async def test_with_sonarr_alone_the_shipped_actions_give_no_list_and_take_none(
+async def test_with_seerr_alone_the_shipped_actions_give_no_list_and_take_none(
     tmp_path: Path,
 ) -> None:
-    site = Site(tmp_path, kinds=KINDS_USED, instances=[SHOWS], writes={"tags": TAGS})
+    seerr = {
+        "name": "asks",
+        "kind": "seerr",
+        "url": "http://192.0.2.12:5055",
+        "credential": {"api_key": {"env": "ARR_KEY"}},
+    }
+    kinds = {**KINDS_USED, "seerr": KINDS["seerr"]}
+    site = Site(tmp_path, kinds=kinds, instances=[seerr], writes={"tags": TAGS})
     answer = await view(site)
     assert answer["has_actions"] is True
     assert not {"tags", "containers"} & set(answer)
@@ -67,12 +74,52 @@ async def test_with_sonarr_alone_the_shipped_actions_give_no_list_and_take_none(
     rows = site.rows()
     for changes in (
         {"tags": {"allowed": ["new"]}},
-        {"containers": {"shows": {"restartable": ["app"]}}},
+        {"containers": {"asks": {"restartable": ["app"]}}},
     ):
         status, refused = await save(site, changes)
         assert status == 400, refused
     assert held(tmp_path) == before
     assert site.rows() == rows
+
+
+# Every change that reads the tag lists: the page asks whether one of them is on.
+TAG_CHANGES = [
+    "qbittorrent_change_tags",
+    "sonarr_change_tags",
+    "sonarr_create_tag",
+    "radarr_change_tags",
+    "radarr_create_tag",
+    "lidarr_change_tags",
+    "lidarr_create_tag",
+]
+
+
+@pytest.mark.parametrize(
+    ("kind", "app", "port"),
+    [("sonarr", "Sonarr", 8989), ("radarr", "Radarr", 7878), ("lidarr", "Lidarr", 8686)],
+)
+async def test_with_an_arr_alone_the_shipped_actions_give_the_tag_lists_and_take_them(
+    tmp_path: Path, kind: str, app: str, port: int
+) -> None:
+    arr = {
+        "name": "shows",
+        "kind": kind,
+        "url": f"http://192.0.2.10:{port}",
+        "credential": {"api_key": {"env": "ARR_KEY"}},
+    }
+    site = Site(tmp_path, kinds={**KINDS_USED, kind: KINDS[kind]}, instances=[arr])
+    answer = await view(site)
+    assert answer["tags"] == {
+        "apps": [app],
+        "actions": TAG_CHANGES,
+        "readable": True,
+        "allowed": [],
+        "protected": [],
+    }
+    assert "containers" not in answer
+    status, answer = await save(site, {"tags": {"allowed": ["reviewed"]}})
+    assert status == 200, answer
+    assert site.service.runtime.writes.tags == Tags(frozenset({"reviewed"}))
 
 
 async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_them(
@@ -89,7 +136,7 @@ async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_
     answer = await view(site)
     assert answer["tags"] == {
         "apps": ["qBittorrent"],
-        "actions": ["qbittorrent_change_tags"],
+        "actions": TAG_CHANGES,
         "readable": True,
         "allowed": [],
         "protected": [],

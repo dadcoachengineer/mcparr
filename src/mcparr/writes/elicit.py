@@ -69,7 +69,7 @@ from mcparr.safety.fence import (
 )
 from mcparr.safety.masker import MARKERS
 from mcparr.writes.classes import ActionClass, Audience, Effect, reason_sentences
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons
+from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons, stated
 from mcparr.writes.token import (
     MAX_PREVIEW_SECONDS,
     MAX_PROMPT_CHARS,
@@ -231,6 +231,7 @@ def form_schema() -> types.ElicitRequestedSchema:
 _ASKS: Final = "{phrase} {title} in {app}{instance}?"
 _ITEMS: Final = "The {word}, {count} in all: {items}."
 _GOES: Final = "{field} goes from {old} to {new}."
+_IS: Final = "{field}: {new}."
 _LASTING: Final = "This cannot be undone."
 _UNSAID: Final = "MCParr asks {app} to make this change."
 _ALSO: Final = "It also means: {effects}."
@@ -406,7 +407,9 @@ def build_prompt(
         # By type too: 5 and "5" are a change, and would read as none.
         if repr(change.old) != repr(change.new) and _alike(old) == _alike(new):
             raise PromptTooLong
-        parts.append(_GOES.format(field=named(change.field), old=old, new=new))
+        words = _IS if stated(change.old, change.new) else _GOES
+        parts.append(words.format(field=named(change.field), old=old, new=new))
+    parts += [plain(one) for one in plan.before_send]
     parts += reason_sentences(person_reasons(action, plan))
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:
         parts.append(_LASTING)

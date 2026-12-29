@@ -67,6 +67,7 @@ from mcparr.writes.spec import (
     Plan,
     PlanRefused,
     person_reasons,
+    stated,
 )
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
@@ -890,7 +891,18 @@ class Previews:
                 raise Stop(Reply("error", reasons.TIMED_OUT, f"timed out. {NOTHING}"))
             # Before anything of the plan is shown or written down.
             declare_for_call(plan.declared)
-            return self._held_to_rules(action, plan)
+            plan = self._held_to_rules(action, plan)
+            if plan.items and action.items_capped:
+                # The owner's cap on the items of one change, recorded as the other limits are.
+                count = len(plan.items)
+                subject = Subject(
+                    token_id=gate.token_id,
+                    tool=action.name,
+                    instance=gate.instance,
+                    action_class=action.cls,
+                )
+                await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
+            return plan
         except PlanRefused as found:
             declare_for_call(found.declared)
             with holding(self._service.held_since(call.began)):
@@ -1065,7 +1077,9 @@ class Previews:
             target=f"Target: {target}.",
             lines=[
                 *(
-                    f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                    f"{one['field']}: {_word(one['new'])}."
+                    if stated(one["old"], one["new"])
+                    else f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
                     for one in changes
                 ),
                 *([f"{action.items_word.capitalize()} ({len(items)}):"] if items else []),
@@ -1099,7 +1113,9 @@ class Previews:
             if status == "no_change"
             else "Preview: nothing has been changed."
         )
-        lines = [first, said.heading, said.target, *said.lines]
+        # What holds before a send alone, so no other answer says it.
+        before = [self._service.mask(one) for one in plan.before_send]
+        lines = [first, said.heading, said.target, *said.lines, *before]
         if said.meaning is not None:
             lines.append(said.meaning)
         structured: dict[str, Any] = {
@@ -1110,6 +1126,7 @@ class Previews:
             "changes": said.changes,
             "meaning": said.meaning,
             **said.more(),
+            **({"before_send": before} if before else {}),
         }
         if status == "no_change":
             structured["next_step"] = NEXT_NO_CHANGE_PERSON if person else NEXT_NO_CHANGE
@@ -1155,7 +1172,12 @@ class Described:
 def plan_words(plan: Plan) -> str:
     """The changes of ``plan`` as the journal's text holds them, for the journal to mask. Its
     items go beside them, in ``Entry.items``, so that each is masked by itself."""
-    return "; ".join(f"{one.field}: {_plain(one.old)} to {_plain(one.new)}" for one in plan.changes)
+    return "; ".join(
+        f"{one.field}: {_plain(one.new)}"
+        if stated(one.old, one.new)
+        else f"{one.field}: {_plain(one.old)} to {_plain(one.new)}"
+        for one in plan.changes
+    )
 
 
 def _plain(value: object) -> str:

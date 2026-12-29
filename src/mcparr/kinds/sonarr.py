@@ -179,6 +179,9 @@ REQUESTS: Final = RequestList(
         ),
         RequestRule("diskspace", "GET", "/api/v3/diskspace"),
         RequestRule("rootfolder", "GET", "/api/v3/rootfolder"),
+        # Read by the actions that change tags or a quality profile alone.
+        RequestRule("tags", "GET", "/api/v3/tag"),
+        RequestRule("quality_profiles", "GET", "/api/v3/qualityprofile"),
         RequestRule("library", "GET", "/api/v3/series"),
         RequestRule("series", "GET", "/api/v3/series/{id:int}"),
         RequestRule(

@@ -8,7 +8,7 @@ import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
 // Settings, Changes: the lists of tags and containers. A default install has none, since no app is
-// set up whose change reads them; a qBittorrent has the tag lists and a Docker instance the
+// set up whose change reads them; a qBittorrent or an arr has the tag lists and a Docker instance the
 // container lists; the rest is against made-up answers. What the server refuses is tested in
 // Python (tests/writes/test_web_lists.py).
 
@@ -97,6 +97,28 @@ test.describe("with the changes that ship", () => {
       "Once its changes are on, MCParr can also change: reviewed.",
     ]);
   });
+
+  for (const [kind, app] of [
+    ["sonarr", "Sonarr"],
+    ["radarr", "Radarr"],
+    ["lidarr", "Lidarr"],
+  ] as const) {
+    test(`the shipped tag changes of ${app} alone put the tag lists on the page`, async ({
+      page,
+    }) => {
+      const arr = [
+        `  - name: ${kind}`,
+        `    kind: ${kind}`,
+        "    url: http://127.0.0.1:9",
+        "    credential:",
+        "      api_key: {env: MCPARR_E2E_UNSET}",
+      ];
+      await setUp(page, arr, "Tags");
+      await expect(tags(page)).toContainText(`Used for tag changes in ${app}.`);
+      await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
+      await expect(page.locator("textarea")).toHaveCount(2);
+    });
+  }
 
   test("the shipped restart puts the container lists on the page", async ({ page }) => {
     const docker = ["  - name: dock", "    kind: docker", "    url: http://127.0.0.1:9"];

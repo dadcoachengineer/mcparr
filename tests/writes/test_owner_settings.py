@@ -44,7 +44,12 @@ def reads(*functions: Callable[..., Any]) -> frozenset[OwnerSetting]:
             continue
         seen.add(one)
         if inspect.isclass(one):
-            waiting.extend(v for v in vars(one).values() if inspect.isfunction(v))
+            # A dataclass writes methods of its own, from no file: there is nothing to read.
+            waiting.extend(
+                v
+                for v in vars(one).values()
+                if inspect.isfunction(v) and inspect.unwrap(v).__code__.co_filename != "<string>"
+            )
         tree = ast.parse(textwrap.dedent(inspect.getsource(one)))
         for node in ast.walk(tree):
             called = node.func if isinstance(node, ast.Call) else None

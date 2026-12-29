@@ -84,6 +84,7 @@ from mcparr.writes.spec import (
     Plan,
     PlanRefused,
     person_reasons,
+    stated,
 )
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
@@ -873,7 +874,7 @@ class Confirms:
                 # The end is recorded whatever happened, a cancel included.
                 with anyio.CancelScope(shield=True):
                     ended = self._judge(change, client.state, sender, look, result)
-                    written = await self._record_end(change, ended)
+                    written = await self._record_end(change, ended, result=result)
                     reply = self._said(change, ended, sender, result, written)
                     turn.settle(_encoded(reply, ended.outcome))
         return reply
@@ -1011,9 +1012,19 @@ class Confirms:
             return _Ended("unknown", "the read back could not tell", sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
 
-    async def _record_end(self, change: _Change, ended: _Ended, *, row_known: bool = True) -> bool:
+    async def _record_end(
+        self,
+        change: _Change,
+        ended: _Ended,
+        *,
+        row_known: bool = True,
+        result: ApplyResult | None = None,
+    ) -> bool:
         """Write the outcome, with the journal's full waits; False where it still waits."""
-        detail = self._previews.without_replaced(change.call, Entry(detail=ended.detail)).detail
+        # What else the read back found goes beside the outcome, for the owner to see later.
+        noted = result.notes if result is not None and result.keep_notes else ()
+        words = "; ".join(one for one in (ended.detail, *noted) if one) or None
+        detail = self._previews.without_replaced(change.call, Entry(detail=words)).detail
         try:
             written = await self._settler.settle(
                 change.turn.preview_id,
@@ -1386,7 +1397,10 @@ def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: 
     not that it happened. It never says "now": a repeat gives it later."""
     verb = " changed" if made else ""
     said = ", ".join(
-        f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}" for one in changes
+        f"{one['field']}: {_shown(one['new'])}"
+        if stated(one["old"], one["new"])
+        else f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}"
+        for one in changes
     )
     return f"{sentence} {title}: {said}." if made else f"{sentence} Asked for {title}: {said}."
 

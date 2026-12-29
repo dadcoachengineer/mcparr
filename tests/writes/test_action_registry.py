@@ -44,6 +44,7 @@ from mcparr.tools.registry import (
     ToolOutput,
     ToolSpec,
 )
+from mcparr.writes import shipped
 from mcparr.writes.argument_kinds import kind_of
 from mcparr.writes.classes import ActionClass, ArgKind
 from mcparr.writes.guard import GuardRefused, check_arguments
@@ -66,13 +67,8 @@ def test_a_good_action_is_registered() -> None:
 def test_the_shipped_actions_are_registered_only_where_writes_are_enabled() -> None:
     for kinds in (KINDS, FAKE_SERVICE_KINDS):
         on = build_action_registry(kinds, frozenset(), writes_enabled=True)
-        assert on.names == {
-            "sonarr_set_monitored",
-            "qbittorrent_set_category",
-            "qbittorrent_change_tags",
-            "docker_restart_container",
-            "seerr_decline_request",
-        }
+        assert on.names == {spec.name for spec in shipped.ACTIONS}
+        assert len(on.names) == 17
         off = build_action_registry(kinds, frozenset(), writes_enabled=False)
         assert off.names == frozenset()
 

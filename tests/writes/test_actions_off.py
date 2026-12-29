@@ -52,9 +52,24 @@ SHIPPED_IMPORTS = [
     "from __future__ import annotations",
     "from typing import Final",
     "from mcparr.writes.actions.docker import RESTART_CONTAINER",
+    "from mcparr.writes.actions.lidarr import "
+    "CHANGE_ARTIST_TAGS, "
+    "CREATE_LIDARR_TAG, "
+    "SET_ALBUMS_MONITORED, "
+    "SET_ARTIST_PROFILE",
     "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
+    "from mcparr.writes.actions.radarr import "
+    "CHANGE_MOVIE_TAGS, "
+    "CREATE_RADARR_TAG, "
+    "SET_MOVIE_MONITORED, "
+    "SET_MOVIE_PROFILE",
     "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
-    "from mcparr.writes.actions.sonarr import SET_MONITORED",
+    "from mcparr.writes.actions.sonarr import "
+    "CHANGE_SERIES_TAGS, "
+    "CREATE_SONARR_TAG, "
+    "SET_EPISODES_MONITORED, "
+    "SET_MONITORED, "
+    "SET_SERIES_PROFILE",
     "from mcparr.writes.spec import ActionSpec",
 ]
 SHIPPED_ACTIONS = [
@@ -63,6 +78,18 @@ SHIPPED_ACTIONS = [
     "CHANGE_TAGS",
     "RESTART_CONTAINER",
     "DECLINE_REQUEST",
+    "SET_EPISODES_MONITORED",
+    "SET_SERIES_PROFILE",
+    "CHANGE_SERIES_TAGS",
+    "CREATE_SONARR_TAG",
+    "SET_MOVIE_MONITORED",
+    "SET_MOVIE_PROFILE",
+    "CHANGE_MOVIE_TAGS",
+    "CREATE_RADARR_TAG",
+    "SET_ALBUMS_MONITORED",
+    "SET_ARTIST_PROFILE",
+    "CHANGE_ARTIST_TAGS",
+    "CREATE_LIDARR_TAG",
 ]
 
 
@@ -178,7 +205,7 @@ def test_the_shipped_check_sees(old: str, new: str) -> None:
     new = new.replace("SHIPPED", ", ".join(SHIPPED_ACTIONS))
     assert text.count(old) == 1
     with pytest.raises(AssertionError):
-        check_shipped(text.replace(old, new))
+        check_shipped(text.replace(old, new, 1))
 
 
 def test_writes_are_off_unless_asked_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

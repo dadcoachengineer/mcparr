@@ -83,6 +83,31 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "Settings, Changes (or config.yaml); other tools may act on a tag.",
     "seerr_decline_request": "Declines one pending request; the person who asked, and Seerr's "
     "notification channels, can be told, and MCParr can't undo it.",
+    "sonarr_set_episodes_monitored": "Monitors or unmonitors episodes of a series; Sonarr's "
+    "automatic checks can then download the monitored ones.",
+    "sonarr_set_quality_profile": "Sets a series' quality profile; Sonarr can then download "
+    "upgrades or other releases.",
+    "sonarr_change_tags": "Adds or removes a series' tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
+    "sonarr_create_tag": "Creates one tag in Sonarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
+    "radarr_set_monitored": "Monitors or unmonitors one movie; Radarr's automatic checks can "
+    "then download a movie that is monitored. Saving can unmatch a queued download.",
+    "radarr_set_quality_profile": "Sets a movie's quality profile; Radarr can then download an "
+    "upgrade or another release. Saving can unmatch a queued download.",
+    "radarr_change_tags": "Adds or removes a movie's tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one."
+    " Saving can unmatch a queued download.",
+    "radarr_create_tag": "Creates one tag in Radarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
+    "lidarr_set_albums_monitored": "Monitors or unmonitors albums of an artist; Lidarr's "
+    "automatic checks can then download the monitored ones.",
+    "lidarr_set_quality_profile": "Sets an artist's quality profile; Lidarr can then download "
+    "upgrades or other releases.",
+    "lidarr_change_tags": "Adds or removes an artist's tags, only those allowed in "
+    "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
+    "lidarr_create_tag": "Creates one tag in Lidarr, on nothing, only one allowed in "
+    "Settings, Changes (or config.yaml).",
 }
 
 

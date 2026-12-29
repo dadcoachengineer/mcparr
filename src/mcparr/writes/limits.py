@@ -138,7 +138,8 @@ _FAULTS: Final = frozenset({Limit.UNREADABLE, Limit.REWOUND, Limit.CLOCK, Limit.
 @dataclass(frozen=True)
 class Refusal:
     """Why nothing may be sent. ``ends_in`` is in seconds, None where it is not known or would
-    tell of another caller. It never holds a count or a cap."""
+    tell of another caller. It never holds a count, and no cap but that of the items of one
+    call."""
 
     limit: Limit
     ends_in: float | None = None
@@ -147,6 +148,8 @@ class Refusal:
     why: str | None = None
     """What the caller's own token did that paused this target, in MCParr's words. None for every
     other refusal, and where another caller's call is the latest."""
+    most: int | None = None
+    """For too many items in one call: the owner's cap."""
 
     @property
     def tell_owner(self) -> bool:
@@ -155,7 +158,8 @@ class Refusal:
 
     @property
     def message(self) -> str:
-        text = f"Refused by a limit: {self.limit.value}. Nothing was sent."
+        cap = "" if self.most is None else f" (at most {self.most})"
+        text = f"Refused by a limit: {self.limit.value}{cap}. Nothing was sent."
         if self.settings_unread:
             text = f"{text} Some limit settings cannot be read."
         if self.ends_in is not None:
@@ -547,7 +551,7 @@ class Limits:
         settings = self._read_settings()
         if 0 < items <= settings.bulk_max:
             return None
-        return _marked(Refusal(Limit.BULK), settings)
+        return _marked(Refusal(Limit.BULK, most=settings.bulk_max), settings)
 
     def restore_left(self, classes: Collection[ActionClass], *, person: bool) -> float | None:
         """Seconds until the last refusal for an acknowledged restore ends for actions of

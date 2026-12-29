@@ -6,13 +6,15 @@ Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
-| Sonarr | Whether a series is monitored (`sonarr_set_monitored`). |
+| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr). |
+| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr). |
+| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
 | Seerr | [A decline of a pending request](#declining-a-request). |
 
-- **Sonarr may download episodes of a series you monitor.** The change does not touch which
-  seasons or episodes are monitored.
+- **Sonarr may download episodes of a series you monitor.** Monitoring a series does not touch
+  which seasons or episodes are monitored.
 - **Turning monitoring off does not stop downloads already started.** If one of them fails, Sonarr
   may look for another.
 - **A restart loses the work running in the app.** The app then does what it does at startup,
@@ -212,8 +214,10 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
-  undo the change. A torrent and a container wait the same way, for any change to them, and so does
-  a Seerr request.
+  undo the change. A torrent and a container wait the same way, for any change to them, and so do a
+  Seerr request, a movie, an artist and a new tag.
+- One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
+  that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
   to all series for 60 minutes. Each other change pauses the same way, on its own.
 
@@ -269,9 +273,9 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
 
 ## Tags and containers
 
-**Settings, Changes** shows the tag lists when you have qBittorrent set up, and the container lists
-for each Docker instance. Type one name per line, then save. You can also write them in the
-`writes` section of `config.yaml`:
+**Settings, Changes** shows the tag lists when you have qBittorrent, Sonarr, Radarr or Lidarr set
+up, and the container lists for each Docker instance. Type one name per line, then save. You can
+also write them in the `writes` section of `config.yaml`:
 
 ```yaml
 writes:
@@ -308,3 +312,29 @@ removed.
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
 again.
+
+## Sonarr, Radarr and Lidarr
+
+Each has its own switch, as [above](#switching-it-on): whether up to 25 episodes, a movie or up to
+25 albums of one artist are monitored; the quality profile of a series, movie or artist; its tags;
+and a new tag, which a person always confirms. MCParr starts no search, but the app can download
+things because of a change:
+
+- **Monitoring** lets release checks grab the item (an episode or album only if its series or artist
+  is monitored too). Unmonitoring stops no download already started.
+- **A quality profile** can bring upgrades or other releases. **Tags** steer indexers, download
+  clients and delay profiles, so a change can start a download or drop a waiting one.
+- **Auto tagging** in Sonarr and Radarr runs on the same save and is not held to your tag settings.
+  The answer and the Journal give the number of other tags it changed, except for monitoring a
+  whole series.
+- **In Radarr**, saving a movie with a queued download can lose the match; the import then waits.
+- **A new tag** that stays on nothing is deleted by the app at its daily cleanup.
+
+A name the app has no profile for is answered with the names it has, and a tag that isn't allowed
+with the labels you allow, up to 20 of either. Tags follow the lists in
+[Tags and containers](#tags-and-containers); these apps store a label in lower case. Sonarr and
+Lidarr allow a comma in a label: such a label is one tag, compared whole. A tag change
+shows what it adds or removes; its preview and question also say how many others stay. No masking
+setting hides a label or a profile name, and a label can hold a person's name. A key, password,
+email or address recognized in one is still masked. Monitoring a movie, and any profile or tag
+change, is refused for an item whose stored profile the app no longer has.
