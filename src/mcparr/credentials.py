@@ -99,9 +99,20 @@ class CredentialFile:
         return hmac.compare_digest(digest, self.mcp_token_sha256)
 
 
+# What starts the value of a new ``default`` token. ``default`` is 7 characters and the id of a
+# named token is 8, so the value is never read as a named token's (``tokens._VALUE_ID``). One made
+# before this has no prefix and works as before: only its hash is stored.
+DEFAULT_TOKEN_PREFIX: Final = "mcp_default_"  # noqa: S105 - a prefix, no secret
+
+
+def new_default_value() -> str:
+    """The value of a new ``default`` bearer token. The log masker knows it by its prefix."""
+    return DEFAULT_TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
 def new_mcp_token(credentials: CredentialFile) -> tuple[str, CredentialFile]:
     """A new bearer token for the HTTP transport, and the credential file holding only its hash."""
-    token = secrets.token_urlsafe(32)
+    token = new_default_value()
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
     return token, dataclasses.replace(credentials, mcp_token_sha256=digest)
 

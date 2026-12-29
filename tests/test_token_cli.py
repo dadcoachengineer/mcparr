@@ -40,7 +40,7 @@ def test_plain_token_prints_the_token_alone_and_says_the_rest_on_stderr(
 ) -> None:
     assert cli(tmp_path, "token") == 0
     out, err = values(capsys)
-    assert re.fullmatch(r"[A-Za-z0-9_-]{43}\n", out)
+    assert re.fullmatch(r"mcp_default_[A-Za-z0-9_-]{43}\n", out)
     assert out.strip() not in err
     assert "named default" in err
     assert "No other token is changed" in err

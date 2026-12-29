@@ -31,6 +31,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
+- A new `default` bearer token starts with `mcp_default_`, so MCParr can tell it from other text
+  and mask it in its log. One made before has no such start and keeps working.
 - In `config.yaml`, a list of tags, containers or `person_clients` with a name that has a space at
   its start or end, or a character that does not show, is no longer read.
 - The Journal names what a change to one of these lists added and removed.

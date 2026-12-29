@@ -22,8 +22,9 @@ token, a replaced ``default`` and a renamed token are ``read``. Release 0.6.3 ig
 drops it when it writes the file. Release 0.5.0 never writes the file. So after a way back and
 forward again a token has its level again, unless an older release wrote the file in between.
 
-A token's value is ``mcp_<id>_<random>`` for a named one, and the legacy random string for
-``default``. The id is not secret. It lets the log say that a presented value names a token that is
+A token's value is ``mcp_<id>_<random>`` for a named one and ``mcp_default_<random>`` for
+``default``, or the random string alone for a ``default`` made by an older release. The id is not
+secret. It lets the log say that a presented value names a token that is
 no longer on the list, which a hash that was deleted cannot tell.
 """
 
@@ -49,6 +50,7 @@ from typing import Final, NamedTuple
 from mcparr.credentials import (
     CredentialError,
     credential_lock,
+    new_default_value,
     open_credential_file,
     replace_private_file,
     save_credential_file,
@@ -655,7 +657,7 @@ def replace_default(data_dir: Path, *, now: float | None = None) -> str:
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
         entries = _read_entries(data_dir)
-        value = secrets.token_urlsafe(32)
+        value = new_default_value()
         digest = _digest(value)
         save_credential_file(data_dir, dataclasses.replace(credentials, mcp_token_sha256=digest))
         mine = _Entry(DEFAULT_NAME, DEFAULT_NAME, None, when, None, digest[:8])

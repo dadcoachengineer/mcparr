@@ -34,6 +34,7 @@ from mcparr.tokens import (
     DEFAULT_NAME,
     MAX_TOKENS,
     TOKENS_FILE,
+    Match,
     TokenError,
     TokenSet,
     UseClock,
@@ -299,10 +300,49 @@ def test_a_renamed_token_keeps_its_value_and_id(tmp_path: Path) -> None:
 def test_a_new_value_is_masked_in_logs_as_a_token_always_was(tmp_path: Path) -> None:
     start(tmp_path)
     named = make_token(tmp_path, "laptop")
-    legacy = replace_default(tmp_path)
-    for value in (named, legacy):
+    default = replace_default(tmp_path)
+    for value in (named, default):
         assert value not in mask_for_log(f"Authorization: Bearer {value}")
         assert value not in mask_for_log(f"the call failed for {value} twice")
+
+
+# --- the value of default ----------------------------------------------------------------------
+
+
+def test_both_makers_of_a_default_value_give_it_the_prefix(tmp_path: Path) -> None:
+    start(tmp_path)
+    first, _ = new_mcp_token(open_credential_file(tmp_path, create=False))
+    second = replace_default(tmp_path)
+    for value in (first, second):
+        assert re.fullmatch(r"mcp_default_[A-Za-z0-9_-]{43}", value), "not the default form"
+
+
+def test_a_new_default_value_is_never_read_as_a_named_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start(tmp_path)
+    # A random part that looks like a named token's id and ``_``.
+    monkeypatch.setattr(
+        "mcparr.credentials.secrets.token_urlsafe", lambda nbytes: "abcd1234_" + "Z" * 34
+    )
+    old = replace_default(tmp_path)
+    monkeypatch.undo()
+    replace_default(tmp_path)
+    make_token(tmp_path, "laptop")
+    assert loaded(tmp_path).match(old, NOW) == Match()
+
+
+def test_a_default_token_made_without_a_prefix_is_still_accepted(tmp_path: Path) -> None:
+    start(tmp_path)
+    value = "fake-value-" + "0" * 32
+    held = dataclasses.replace(
+        open_credential_file(tmp_path, create=False),
+        mcp_token_sha256=hashlib.sha256(value.encode()).hexdigest(),
+    )
+    save_credential_file(tmp_path, held)
+    match = loaded(tmp_path).match(value, NOW)
+    assert match.token is not None
+    assert match.token.name == DEFAULT_NAME
 
 
 # --- the check ---------------------------------------------------------------------------------
