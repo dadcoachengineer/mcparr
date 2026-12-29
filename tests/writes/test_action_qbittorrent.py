@@ -889,6 +889,121 @@ async def test_two_cases_of_a_tag_in_one_call_are_refused(
     assert app.log == []
 
 
+LONG = [280, 300, 320, 500, 520, 990, 1001, 8000]
+
+
+def buried(length: int) -> str:
+    """A value with the passkey at its end, ``length`` characters or a little more before it."""
+    return "x " * (length // 2) + PASSKEY
+
+
+@pytest.mark.parametrize("length", LONG)
+async def test_a_passkey_far_into_a_long_value(length: int) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL, name=buried(length))
+    plan = await plan_category(app)
+    assert PASSKEY not in plan.target.title
+    app = FakeQbit(tracker=PRIVATE_URL, tags=buried(length))
+    assert await refusal(plan_tags(app, ["reviewed"]), app) == "tracker_value"
+    app = FakeQbit(tracker=PRIVATE_URL, category=buried(length))
+    app.categories[buried(length)] = category(app.version, buried(length))
+    assert await refusal(plan_category(app), app) == "tracker_value"
+
+
+async def test_a_long_name_that_holds_nothing_is_shown() -> None:
+    plan = await plan_category(FakeQbit(tracker=PRIVATE_URL, name="x " * 400))
+    assert plan.target.title == "x " * 400
+
+
+@pytest.mark.parametrize("length", [320, 500, 8000])
+@pytest.mark.parametrize("where", ["name", "tag", "category"])
+async def test_a_long_value_with_a_passkey_reaches_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    where: str,
+    length: int,
+) -> None:
+    caplog.set_level("DEBUG")
+    value = buried(length)
+    url = f"https://tracker.example.org/announce?passkey={PASSKEY}"
+    # A long tag beside the value, so that the person's question has text to cut.
+    app = FakeQbit(tracker=url, tags="old, " + "y " * 200)
+    name = SET_NAME
+    if where == "name":
+        app.torrent["name"] = value
+    elif where == "tag":
+        app.torrent["tags"] = f"old, {value}"
+        name = TAGS_NAME
+    else:
+        app.torrent["category"] = value
+        app.categories[value] = category(app.version, value)
+    rig = QbitRig(tmp_path, monkeypatch, app, confirmers={}, hosts=SOCKET)
+    arguments = category_call(rig) if name == SET_NAME else tags_call(rig)
+    person = Person()
+    async with serving(rig) as s, s.client(person) as client:
+        result = await client.call_tool(name, arguments)
+    kept = [said_result(result), rig.recorded(), caplog.text, *person.asked]
+    for found in kept:
+        assert PASSKEY not in found
+    # A long name is hidden and the change made; a tag or category is refused, with no question.
+    if where == "name":
+        assert rig.rows()
+        assert person.asked
+        assert app.writes == [SET]
+    else:
+        assert "tracker address" in said_result(result)
+        assert app.writes == []
+        assert person.asked == []
+
+
+async def test_a_name_too_long_to_judge_is_hidden() -> None:
+    plan = await plan_category(FakeQbit(name="x " * 600))
+    assert plan.target.title == action._HIDDEN_NAME
+
+
+async def test_adding_a_tag_that_holds_a_passkey_is_refused() -> None:
+    value = f"x {PASSKEY}"
+    app = FakeQbit(tracker=PRIVATE_URL)
+    settings = Tags(allowed=frozenset({value}))
+    assert await refusal(plan_tags(app, [value], settings=settings), app) == "tracker_value"
+
+
+async def test_removing_a_tag_that_holds_a_passkey_is_refused() -> None:
+    value = f"x {PASSKEY}"
+    app = FakeQbit(tracker=PRIVATE_URL, tags=f"old, {value}")
+    settings = Tags(allowed=frozenset({value}))
+    planning = plan_tags(app, [value], "remove", settings=settings)
+    assert await refusal(planning, app) == "tracker_value"
+
+
+@pytest.mark.parametrize("tags", [False, True])
+async def test_what_came_meanwhile_and_holds_a_passkey_is_not_told(tags: bool) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL)
+    app.stores = False
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    app.torrent["tags" if tags else "category"] = f"x {PASSKEY}"
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.DRIFT
+    assert PASSKEY not in str(result.observed)
+    assert "(not shown)" in str(result.observed)
+
+
+@pytest.mark.parametrize("tags", [False, True])
+async def test_a_torrent_gone_at_the_read_back_is_not_a_success(tags: bool) -> None:
+    app = FakeQbit()
+    plan = await (plan_tags(app, ["reviewed"]) if tags else plan_category(app))
+    app.faults[(*INFO, 2)] = answer(200, b"[]")
+    result = await apply(app, plan)
+    assert result.outcome is Outcome.DRIFT
+    assert result.observed == (Change("torrent", "listed", "not listed"),)
+
+
+async def test_a_category_of_a_form_that_is_never_sent() -> None:
+    app = FakeQbit()
+    app.categories["a\tb"] = category(app.version, "a\tb")
+    assert await refusal(plan_category(app, "a\tb"), app) == "category_name"
+
+
 # --- what goes wrong ----------------------------------------------------------------------------
 
 
@@ -1096,6 +1211,10 @@ def tags_call(rig: QbitRig, *tags: str, change: str = "add") -> dict[str, Any]:
     return {"download": rig.code(), "change": change, "tags": list(tags or ("reviewed",))}
 
 
+def said_result(result: Any) -> str:
+    return "\n".join(block.text for block in result.content if block.type == "text")
+
+
 def no_hash(*answers: str) -> None:
     for said_or_kept in answers:
         for found in (HASH, V1, V2):
@@ -1201,6 +1320,8 @@ async def test_a_no_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 MEANWHILE: list[tuple[str, str, Callable[[FakeQbit], object]]] = [
+    (SET_NAME, "name", lambda app: app.torrent.update(name="Another.Name")),
+    (TAGS_NAME, "name", lambda app: app.torrent.update(name="Another.Name")),
     (SET_NAME, "torrent gone", lambda app: app.torrents.pop(0)),
     (SET_NAME, "category gone", lambda app: app.categories.pop("movies")),
     (SET_NAME, "category of the torrent", lambda app: app.torrent.update(category="a b")),
@@ -1278,3 +1399,18 @@ async def test_the_journal_holds_the_tags_in_words(
         await c.call({**arguments, "confirm_token": code_of(preview)}, name=TAGS_NAME)
     assert "Change: tags from (nothing) to " in said(preview)
     assert "tags: (nothing) to keep, reviewed" in [row["plan"] for row in rig.rows()]
+
+
+@pytest.mark.parametrize("name", [SET_NAME, TAGS_NAME])
+async def test_a_rename_of_a_torrent_whose_name_is_hidden_ends_the_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    app = FakeQbit(tracker=PRIVATE_URL, name=f"One {PASSKEY}")
+    rig = QbitRig(tmp_path, monkeypatch, app)
+    arguments = category_call(rig) if name == SET_NAME else tags_call(rig)
+    async with rig.running() as c:
+        preview = await c.call(arguments, name=name)
+        app.torrent["name"] = f"Two {PASSKEY}"
+        result = await c.call({**arguments, "confirm_token": code_of(preview)}, name=name)
+    assert result["isError"]
+    assert app.writes == []

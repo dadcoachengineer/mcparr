@@ -71,6 +71,11 @@ KIND: Final = "qbittorrent"
 MAX_TAGS: Final = 10
 MAX_TAG: Final = 64
 MAX_CATEGORY: Final = 100
+# The longest name, category or tag that is judged whole. A longer one is not shown.
+MAX_JUDGED: Final = 1000
+# More room than the masked text of such a value takes, so that nothing is compared cut.
+_UNCUT: Final = 64 * MAX_JUDGED
+_NOT_SHOWN: Final = "(not shown)"
 
 _HASH_PLACE: Final = Text(r"[0-9a-f]{40}", max_length=40)
 _CATEGORY_PLACE: Final = Text(r"[^\x00-\x1f\x7f]+", max_length=MAX_CATEGORY)
@@ -289,10 +294,12 @@ class _Shown:
     def plain(self, value: str) -> bool:
         """Whether ``value`` holds nothing that only this torrent's own values tell as
         sensitive."""
-        if self._declared is None or self._codes(value) != value:
+        if self._declared is None or len(value) > MAX_JUDGED or self._codes(value) != value:
             return False
-        declared = text(KIND, "torrent.name", value, declared=self._declared)
-        return _searchable(declared) == _searchable(text(KIND, "torrent.name", value))
+        # The whole value: the journal keeps far more of it than an answer shows.
+        declared = text(KIND, "torrent.name", value, max_length=_UNCUT, declared=self._declared)
+        usual = text(KIND, "torrent.name", value, max_length=_UNCUT)
+        return _searchable(declared) == _searchable(usual)
 
     def _codes(self, value: str) -> str:
         for found in self._hashes:
@@ -615,7 +622,9 @@ async def apply_category(context: ApplyContext, plan: Plan) -> ApplyResult:
     except Exception:  # noqa: BLE001 - the change was answered; only the read back failed
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
     if now != category:
-        return ApplyResult(Outcome.DRIFT, (Change("category", category, now or None),))
+        # What the torrent has now was not judged by the plan.
+        found_now = now if not now or _Shown(torrent).plain(now) else _NOT_SHOWN
+        return ApplyResult(Outcome.DRIFT, (Change("category", category, found_now or None),))
     return ApplyResult(Outcome.APPLIED)
 
 
@@ -636,7 +645,9 @@ async def apply_tags(context: ApplyContext, plan: Plan) -> ApplyResult:
         return ApplyResult(Outcome.APPLIED_UNVERIFIED)
     tags = _split(now)
     if sorted(tags) != sorted(new):
-        return ApplyResult(Outcome.DRIFT, (Change("tags", tuple(new), tuple(tags)),))
+        shown = _Shown(torrent)
+        found_now = tuple(tag if shown.plain(tag) else _NOT_SHOWN for tag in tags)
+        return ApplyResult(Outcome.DRIFT, (Change("tags", tuple(new), found_now),))
     return ApplyResult(Outcome.APPLIED)
 
 

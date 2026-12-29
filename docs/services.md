@@ -2,8 +2,9 @@
 
 What each of MCParr's tools reads, the least-privileged credential each app accepts, and what is
 never returned. Every endpoint was confirmed in the app's own source on its default branch (read
-2026-12-16), and each row links to it. The [one change](#the-one-change-whether-sonarr-monitors-a-series)
-MCParr can make, off until you switch it on, has its own section.
+2026-12-16), and each row links to it. The changes MCParr can make, each off
+until you switch it on, have their own sections: [a Sonarr series](#the-one-change-whether-sonarr-monitors-a-series)
+and [a torrent in qBittorrent](#the-changes-to-a-torrent-its-category-and-its-tags).
 
 Every request is pinned by method, exact path and fixed query values (PRD R1). Every text value
 returned is redacted, then fenced as untrusted (R4, R5). Lists come newest first for history, and
@@ -93,7 +94,10 @@ source (GPL: read for facts only) was read at the tags `release-4.6.7`, `release
   ([`sessionimpl.cpp`](https://github.com/qbittorrent/qBittorrent/blob/release-5.3.2/src/base/bittorrent/sessionimpl.cpp)).
   MCParr compares what the two categories and their parents hold and refuses where they could
   differ for this torrent, or where an answer has a field or lacks one that the version's source
-  does not explain. 5.2.1 to 5.2.4 were not read.
+  does not explain.
+- **Versions compared:** the functions for categories, tags and share limits, over every release
+  from 4.6.7 to 5.3.2. Between the patch releases of one minor version only the caps of a torrent's
+  own limits differ (5.1.1). A later 5.3 release is taken to be like them.
 - **Private torrents:** `private` in `torrents/info`, from 5.0. 4.6.7 does not report it, so
   there a person confirms each change.
 - **Credential:** as for the reads; qBittorrent has no narrower one.
