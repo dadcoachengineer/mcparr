@@ -83,8 +83,9 @@ answer says about the container. Your program may give up waiting before MCParr 
 **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your Seerr, then
 **Decline a request**. **You always confirm it:** no setting gives it to the assistant.
 
-- **The person who asked, and Seerr's notification channels, may be told,** with no reason.
-- **MCParr can't undo it.** A watchlist that Seerr syncs can request the title again.
+- **The person who asked, and Seerr's notification channels, may be told,** with no reason. Seerr
+  asks TMDB for the title to write its message, and a synced watchlist may request the title again.
+- **MCParr can't undo it.**
 - **The question names no title,** since Seerr stores none with a request. Look the request up
   first.
 - **A movie's media status is reset,** also from available. The question says where Seerr has the

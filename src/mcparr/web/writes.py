@@ -74,8 +74,8 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "qbittorrent_set_category": "Sets one torrent's category; other tools may act on the category.",
     "qbittorrent_change_tags": "Adds or removes tags of one torrent, only those in "
     "writes.tags.allowed in config.yaml; other tools may act on a tag.",
-    "seerr_decline_request": "Declines one pending request; the person who asked can get a "
-    "message, and MCParr can't undo it.",
+    "seerr_decline_request": "Declines one pending request; the person who asked, and Seerr's "
+    "notification channels, can be told, and MCParr can't undo it.",
 }
 
 
