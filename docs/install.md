@@ -377,7 +377,7 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr` | The server: one HTTP port for the web interface and, when switched on, MCP at `/mcp`. |
 | `mcparr --stdio` | MCP over standard input and output, for a client that starts MCParr itself. Logs go to standard error. |
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
-| `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash. |
+| `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash, and it starts with `mcp_default_`. A `default` made by an earlier release has no such start and keeps working. |
 | `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
 | `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. Where a token has a level above read-only, it lists the levels too. |
 | `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |

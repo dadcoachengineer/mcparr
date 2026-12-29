@@ -108,6 +108,9 @@ def test_back_without_changes_ever_switched_on(
     folder = (
         unpack(version, data, sonarr.port) if made_by == "upgraded" else fresh(data, sonarr.port)
     )
+    if made_by == "fresh":
+        # So the older release below is served a ``default`` of the new form.
+        assert folder.tokens["default"].startswith("mcp_default_")
     new = new_release()
     with new.serve(data) as server:
         server.login(folder.password)
