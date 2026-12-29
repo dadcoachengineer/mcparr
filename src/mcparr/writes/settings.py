@@ -19,7 +19,6 @@ that is the instance's own proxy is never restarted. Both are named as problems.
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import re
@@ -105,6 +104,8 @@ class Tags:
 
     allowed: frozenset[str] = frozenset()
     protected: frozenset[str] | None = frozenset()
+    # Of what cannot be read: its place in config.yaml, and the name at fault, as it can be seen.
+    faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)
@@ -291,6 +292,28 @@ def _limit_policy(limits: object, found: Policy) -> None:
             found[f"writes.limits.{key}"] = _scalar(limits[key])
 
 
+def visible(name: str) -> str:
+    """``name`` with each character that does not show written as its code, so that a person who
+    reads it can find it."""
+    return "".join(
+        c
+        if c.isprintable() and not ignorable(c)
+        else f"\\u{ord(c):04X}"
+        if ord(c) <= 0xFFFF
+        else f"\\U{ord(c):08X}"
+        for c in name
+    )
+
+
+def _bad_name(value: object) -> str | None:
+    """The first name of a list that cannot be read, as it can be seen, or None where the fault
+    is not one name's."""
+    for name in value if isinstance(value, list) else []:
+        if isinstance(name, str) and name and name_list_fault([name], containers=False):
+            return visible(name)
+    return None
+
+
 def name_list_fault(value: object, *, containers: bool) -> str | None:
     """Why ``value``, a list of tags or of containers, cannot be read, or None where it can."""
     if value is None:
@@ -307,13 +330,13 @@ def name_list_fault(value: object, *, containers: bool) -> str | None:
         # A name is compared as written, so one that looks like another is not taken: what a
         # reader of the file or the page sees is what is compared.
         if name.isprintable() and name != name.strip():
-            return f"{_shown(name)} has a space at its start or end"
+            return f"'{visible(name)}' has a space at its start or end"
         hidden = next(
             (at for at, c in enumerate(name, 1) if not c.isprintable() or ignorable(c)), None
         )
         if hidden is not None:
             return (
-                f"{ascii(name)[:40]} has a hidden character, U+{ord(name[hidden - 1]):04X}, "
+                f"'{visible(name)}' has a hidden character, U+{ord(name[hidden - 1]):04X}, "
                 f"at position {hidden}"
             )
         if containers and not _CONTAINER.fullmatch(name):
@@ -461,14 +484,16 @@ class _Reader:
         if entry is None or set(entry) - set(TAG_LISTS):
             if entry is not None:
                 self.note("writes.tags", "an unknown key, so every tag is protected")
-            return Tags(protected=None)
-        allowed: frozenset[str] = frozenset()
-        protected: frozenset[str] | None = None
-        with contextlib.suppress(ValueError):
-            allowed = self.names(entry.get("allowed"), "writes.tags.allowed")
-        with contextlib.suppress(ValueError):
-            protected = self.names(entry.get("protected"), "writes.tags.protected")
-        return Tags(allowed, protected)
+            return Tags(protected=None, faults=(("writes.tags", None),))
+        read: dict[str, frozenset[str]] = {}
+        faults: list[tuple[str, str | None]] = []
+        for key in TAG_LISTS:
+            path = f"writes.tags.{key}"
+            try:
+                read[key] = self.names(entry.get(key), path)
+            except ValueError:
+                faults.append((path, _bad_name(entry.get(key))))
+        return Tags(read.get("allowed", frozenset()), read.get("protected"), tuple(faults))
 
     def restarts(self, name: str, entry: object, hosts: frozenset[str]) -> Restarts:
         path = f"writes.docker.{name}"

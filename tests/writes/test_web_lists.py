@@ -17,7 +17,7 @@ from mcparr.kinds import KINDS
 from mcparr.web import instances
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Confirmer
-from mcparr.writes.settings import Restarts, Tags, name_list_fault, resolve
+from mcparr.writes.settings import Restarts, Tags, name_list_fault, resolve, visible
 from mcparr.writes.spec import OwnerSetting
 from writes.action_fixtures import action, register
 from writes.test_web_changes import URL, save, view
@@ -98,6 +98,39 @@ async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_
     status, answer = await save(site, {"tags": {"allowed": ["reviewed"]}})
     assert status == 200, answer
     assert site.service.runtime.writes.tags == Tags(frozenset({"reviewed"}))
+
+
+async def test_with_docker_the_shipped_actions_give_the_container_lists_and_take_them(
+    tmp_path: Path,
+) -> None:
+    docker = {"name": "dock", "kind": "docker", "url": "http://192.0.2.11:2375"}
+    kinds = {**KINDS_USED, "docker": KINDS["docker"]}
+    site = Site(tmp_path, kinds=kinds, instances=[docker])
+    answer = await view(site)
+    (containers,) = answer["containers"]
+    assert containers["actions"] == containers["restart_actions"] == ["docker_restart_container"]
+    assert "tags" not in answer
+    status, answer = await save(site, {"containers": {"dock": {"restartable": ["player"]}}})
+    assert status == 200, answer
+    assert site.service.runtime.writes.docker["dock"].restartable == {"player"}
+
+
+async def test_the_page_is_told_which_tag_stops_the_changes(tmp_path: Path) -> None:
+    qbit = {
+        "name": "qbit",
+        "kind": "qbittorrent",
+        "url": "http://192.0.2.10:8080",
+        "credential": {"api_key": {"env": "ARR_KEY"}},
+    }
+    kinds = {**KINDS_USED, "qbittorrent": KINDS["qbittorrent"]}
+    tags = {"protected": ["kept", "\u2764\ufe0f"]}
+    site = Site(tmp_path, kinds=kinds, instances=[qbit], writes={"tags": tags})
+    answer = await view(site)
+    assert answer["tags"]["readable"] is False
+    assert (
+        "writes.tags.protected: '\u2764\\uFE0F' has a hidden character, U+FE0F, at position 2"
+        in answer["problems"]
+    )
 
 
 async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
@@ -464,7 +497,9 @@ def test_a_list_with_a_name_that_does_not_read_as_it_looks_fails_closed(odd: str
     for path in ("writes.tags.allowed", "writes.tags.protected", "writes.docker.main.essential"):
         (problem,) = [p for p in found.problems if p.startswith(f"{path}:")]
         assert why in problem
-        assert problem.isascii()
+        # The name is there to be found, with the character that does not show written out.
+        assert visible(odd) in problem
+        assert odd == odd.strip() or odd.strip() in problem
         # Where in the name it stands: an emoji's mark cannot be seen.
         if odd == odd.strip():
             assert f"U+{ord(odd[-1]):04X}, at position {len(odd)}" in problem
@@ -570,3 +605,16 @@ async def test_the_largest_save_names_every_name(tmp_path: Path, both: None) -> 
     assert answer["record_waiting"] is False
     assert site.service.change_log is not None
     assert site.service.change_log.holds(site.service.runtime.writes)
+
+
+@pytest.mark.parametrize(
+    ("name", "seen"),
+    [
+        ("pinned", "pinned"),
+        ("\u2764\ufe0f", "\u2764\\uFE0F"),
+        ("a\U000e0100", "a\\U000E0100"),
+        ("caf\u00e9\u200b", "caf\u00e9\\u200B"),
+    ],
+)
+def test_a_name_is_shown_with_what_cannot_be_seen_written_out(name: str, seen: str) -> None:
+    assert visible(name) == seen

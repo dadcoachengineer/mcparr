@@ -534,17 +534,30 @@ def _split(tags: str) -> list[str]:
     return [tag for tag in (part.strip() for part in tags.split(",")) if tag]
 
 
+def _unread(settings: Tags, wanted: str) -> PlanRefused:
+    """A tag list that cannot be read: which one, and the name at fault where one is."""
+    place, name = next(
+        (fault for fault in settings.faults if fault[0] in (wanted, "writes.tags")),
+        (wanted, None),
+    )
+    return PlanRefused(
+        "tags_unread",
+        f"MCParr cannot read {place}, so no tag is changed. Its owner can see why under "
+        "Settings, Changes, or in config.yaml.",
+        names=() if name is None else (name,),
+    )
+
+
 def _allowed(settings: Tags, wanted: Sequence[str]) -> None:
     """Hold the owner's tag settings, in both directions."""
     if settings.protected is None:
-        raise PlanRefused(
-            "tags_unread",
-            "MCParr's owner's protected tags cannot be read, so no tag is changed.",
-        )
+        raise _unread(settings, "writes.tags.protected")
     protected = {tag.casefold() for tag in settings.protected}
     if any(tag.casefold() in protected for tag in wanted):
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
     if any(tag not in settings.allowed for tag in wanted):
+        if any(place == "writes.tags.allowed" for place, _ in settings.faults):
+            raise _unread(settings, "writes.tags.allowed")
         raise PlanRefused(
             "tag_not_allowed",
             "MCParr changes only the tags its owner allows in Settings, Changes (or "

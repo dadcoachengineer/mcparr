@@ -8,8 +8,8 @@ import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
 // Settings, Changes: the lists of tags and containers. A default install has none, since no app is
-// set up whose change reads them; a qBittorrent has the tag lists; the rest is against made-up
-// answers. What the server refuses is tested in
+// set up whose change reads them; a qBittorrent has the tag lists and a Docker instance the
+// container lists; the rest is against made-up answers. What the server refuses is tested in
 // Python (tests/writes/test_web_lists.py).
 
 async function logIn(page: Page): Promise<void> {
@@ -54,29 +54,40 @@ test("a default install has no list", async ({ page }) => {
   await expect(page.locator("textarea")).toHaveCount(0);
 });
 
-// The server as it runs, with the changes it ships: a qBittorrent of its own, added by hand to
+// The server as it runs, with the changes it ships: an app of its own, added by hand to
 // config.yaml. Nothing is saved, so that the journal of the tests stays as it was.
-test.describe("with a qBittorrent set up", () => {
+test.describe("with the changes that ship", () => {
   const config = join(process.env["MCPARR_E2E_DIR"] ?? "", "config.yaml");
   let original = "";
   test.beforeEach(() => {
     original = readFileSync(config, "utf8");
     expect(original).not.toContain("instances:");
-    writeFileSync(
-      config,
-      `${original}instances:\n  - name: qbit\n    kind: qbittorrent\n    url: http://127.0.0.1:9\n    credential:\n      api_key: {env: MCPARR_E2E_UNSET}\n`,
-    );
   });
   test.afterEach(() => {
     writeFileSync(config, original);
   });
 
-  test("the shipped change of tags puts the tag lists on the page", async ({ page }) => {
+  // An address nothing answers on: no app is asked anything.
+  async function setUp(page: Page, instance: string[], region: string): Promise<void> {
+    writeFileSync(config, `${original}instances:\n${instance.join("\n")}\n`);
     await logIn(page);
     await expect(async () => {
       await page.getByRole("button", { name: "Refresh" }).click();
-      await expect(page.getByRole("heading", { name: "Tags" })).toBeVisible({ timeout: 1000 });
+      await expect(page.getByRole("heading", { name: new RegExp(`^${region}`) })).toBeVisible({
+        timeout: 1000,
+      });
     }).toPass();
+  }
+
+  test("the shipped change of tags puts the tag lists on the page", async ({ page }) => {
+    const qbit = [
+      "  - name: qbit",
+      "    kind: qbittorrent",
+      "    url: http://127.0.0.1:9",
+      "    credential:",
+      "      api_key: {env: MCPARR_E2E_UNSET}",
+    ];
+    await setUp(page, qbit, "Tags");
     await expect(tags(page)).toContainText("Used for tag changes in qBittorrent.");
     await expect(page.getByRole("heading", { name: /^Containers/ })).toHaveCount(0);
     await expect(page.locator("textarea")).toHaveCount(2);
@@ -85,6 +96,24 @@ test.describe("with a qBittorrent set up", () => {
     await expect(page.locator(".name-list .warn")).toHaveText([
       "Once its changes are on, MCParr can also change: reviewed.",
     ]);
+  });
+
+  test("the shipped restart puts the container lists on the page", async ({ page }) => {
+    const docker = ["  - name: dock", "    kind: docker", "    url: http://127.0.0.1:9"];
+    await setUp(page, docker, "Containers to restart");
+    await expect(page.getByRole("heading", { name: "Tags" })).toHaveCount(0);
+    await expect(page.locator("textarea")).toHaveCount(3);
+    await box(page, "May be restarted on dock").fill("player");
+    await expect(page.locator(".name-list .warn")).toHaveText([
+      "Once its changes are on, MCParr may also restart: player.",
+    ]);
+    await expect(box(page, "Never restart on dock")).toHaveAccessibleDescription(
+      /such as itself, a proxy it recognizes and databases it knows by name\./,
+    );
+    // The choice of who confirms a restart is on the same page.
+    await expect(
+      page.getByRole("combobox", { name: /^Who confirms: Restart a container/ }),
+    ).toBeVisible();
   });
 });
 
@@ -448,6 +477,7 @@ test("lists that cannot be read are said and not offered to type over", async ({
     containers: LISTS.containers.map((one) => ({ ...one, readable: false })),
   }));
   await expect(tags(page)).toContainText("so it changes no tags.");
+  await expect(tags(page)).toContainText("it says which list and why.");
   await expect(boxes(page)).toContainText("so it restarts nothing here.");
   await expect(page.locator("textarea")).toHaveCount(0);
 });

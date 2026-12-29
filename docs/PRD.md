@@ -10,10 +10,10 @@ download client and its helpers, request and media servers, transcoding, and the
 can make a few changes if you switch them on. A web interface in the style of the Servarr apps (Sonarr, Radarr,
 Prowlarr) configures it and shows what it has done, and it can send its own logs to any syslog collector.
 
-Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** No tool makes
-an app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
-a download. That makes it safe for users of private trackers, where an automated search or a stalled
-torrent has consequences for the account.
+Its rule, and what sets it apart: **MCParr reads only state the apps have already stored.** Reading makes
+no app search an indexer, contact a tracker, refresh metadata, test a connection, scan a library or change
+a download. A change the owner switches on does only what R2 names. That makes reading safe for users of
+private trackers, where an automated search or a stalled torrent has consequences for the account.
 
 ## 2. Problem
 
@@ -51,7 +51,7 @@ registers no tools. A kind can have several instances (for example a second Rada
 | Media server and stats | Plex, Jellyfin, Emby, Tautulli, Tracearr, Kometa, Threadfin |
 | Transcoding | Tdarr |
 | Books | ReadMeABook, Shelfmark, Calibre-Web Automated (and Calibre-Web), OpenAudible |
-| Platform (optional) | containers and their logs through a read-only Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
+| Platform (optional) | containers and their logs through a Docker socket proxy; Uptime Kuma; Nginx Proxy Manager |
 
 Recyclarr is included through its log (`recyclarr_last_run`), since it is a scheduled job with no API.
 Tdarr's nodes are read through the Tdarr server's API (`tdarr_nodes`); MCParr never connects to a node.
@@ -124,6 +124,10 @@ Each must be proven by a test.
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
   library or download, and contacts no indexer, tracker or metadata provider.
+  Exceptions, made on purpose, for changes the owner switches on (R2):
+  - Restarting a container: the app does what it does at startup, such as contacting trackers or
+    indexers or scanning its library.
+
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
   A rejected login is never retried on MCParr's own: the rejection is stored in the shared
@@ -181,12 +185,18 @@ Each must be proven by a test.
 - R2. **No changes unless you allow them.** MCParr can make only the changes named here:
   - Sonarr: turn monitoring of a series on or off.
   - qBittorrent: set the category or the tags of one torrent.
+  - Docker: restart a container the owner listed.
 
   Each is off by default. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
   makes no other change to an app. Sonarr may download episodes of a series you monitor, and other tools
   may act on a torrent's category or tags.
+  A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
+  MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
+  URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image
+  known by name as a database, an auto-remove one, one whose network others use and one that is not running
+  (`tests/writes/test_action_docker.py`).
   MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that
@@ -587,7 +597,7 @@ One pull request each, each small enough for one review to converge:
 9. ReadMeABook, Shelfmark, Calibre-Web, OpenAudible.
 10. The Docker and Kuma modules, `stack_find`, the README and a first release.
 
-Later, not in the MVP: more changes like this one, such as requeuing a file or restarting a container. None of
+Later, not in the MVP: more changes like these, such as requeuing a file. None of
 them breaks R1. A separate design.
 
 ## 12. Decided

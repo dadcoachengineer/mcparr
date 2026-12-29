@@ -98,8 +98,8 @@ const CONTAINER_WORDS: Record<ContainerList, Words> = {
   essential: {
     label: "Never restart",
     hint:
-      "Never restarted, even if listed above. MCParr also refuses itself, its proxy and " +
-      "databases it recognizes.",
+      "Never restarted, even if listed above. MCParr also refuses some others, such as itself, " +
+      "a proxy it recognizes and databases it knows by name.",
   },
 };
 
@@ -336,8 +336,8 @@ export function TagLists(props: { settings: ChangeSettings; edit: ListEdit; on: 
         ))
       ) : (
         <p className="warn measure">
-          MCParr can&apos;t read the tag lists in config.yaml, so it changes no tags. Fix the file
-          to set them here.
+          MCParr can&apos;t read the tag lists in config.yaml, so it changes no tags. Under In
+          config.yaml, above, it says which list and why. Fix the file to set them here.
         </p>
       )}
     </section>
@@ -395,8 +395,8 @@ function ContainerCard(props: {
         </>
       ) : (
         <p className="warn measure">
-          MCParr can&apos;t read these lists in config.yaml, so it restarts nothing here. Fix the
-          file to set them here.
+          MCParr can&apos;t read these lists in config.yaml, so it restarts nothing here. Under
+          In config.yaml, above, it says which list and why. Fix the file to set them here.
         </p>
       )}
     </section>

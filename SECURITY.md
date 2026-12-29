@@ -21,7 +21,7 @@ the web interface's rules in section 7. A way to break any of them is a vulnerab
 
 - making MCParr send a request that is not on a service's request list (R1), above all one that searches
   an indexer or contacts a tracker;
-- a write to a service other than a [listed change](docs/services.md#the-one-change-whether-sonarr-monitors-a-series)
+- a write to a service other than a [listed change](docs/changes.md)
   that the owner switched on, asked for with a token whose level allows it (R2), or a process
   started;
 - a change that a person is to confirm sent without a yes from the program that was asked;

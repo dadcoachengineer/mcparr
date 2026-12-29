@@ -20,6 +20,7 @@ from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.reload import Reloader
 from mcparr.service import McpService
+from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.journal import HEAD_FILE, KEY_FILE, Entry, Journal
@@ -224,6 +225,7 @@ async def test_the_interface_of_a_server_is_given_the_record_and_the_actions(
         "sonarr_set_monitored": SET_MONITORED,
         "qbittorrent_set_category": SET_CATEGORY,
         "qbittorrent_change_tags": CHANGE_TAGS,
+        "docker_restart_container": RESTART_CONTAINER,
     }
 
 

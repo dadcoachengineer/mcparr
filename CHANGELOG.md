@@ -11,6 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `qbittorrent_change_tags`. A category is refused where it could move files or change share
   limits. Tags work only for those allowed in **Settings, Changes** (`writes.tags.allowed`). See
   [Changes](docs/changes.md).
+- **Restart a container** (`docker_restart_container`), off until you switch it on, for containers
+  that you list. MCParr refuses some of those, such as its own and its socket proxy. It
+  needs [a proxy that passes the restart](docs/restart-proxy.md). See
+  [Changes](docs/changes.md#restarting-a-container).
 - `sonarr_series` filters by `status`, `monitored` and `complete`. Complete means that Sonarr
   counts at least one episode and each one it counts has a file. Each row also says how many
   episodes it did not count (#646).
@@ -18,9 +22,8 @@ heading to the next, as the notes of that version's GitHub Release.
   episodes and size 0. In `sonarr_series`, `has_file`=false and `complete`=false find it, and it
   is no longer counted as not saying its size or files, as it was in 0.7.1. `sonarr_item` and
   `stack_find` say 0 episodes instead of leaving the count out.
-
-- **Settings, Changes** sets which tags MCParr may change and which are protected, when you have
-  qBittorrent set up. `config.yaml` works too.
+- **Settings, Changes** sets which tags MCParr may change and which are protected, and which
+  containers it may restart. `config.yaml` works too.
 - The Journal names what a change to one of these lists, or to `person_clients`, added and
   removed. A list in `config.yaml` with a name that has a space at its start or end, or a character
   that does not show, is no longer read.
@@ -29,8 +32,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 - The Journal's "Another server took over" is now "MCParr took over changes". The opened
   entry and the guide say that a restart or an upgrade is the usual reason (#655).
-- Where the answer to a change is lost, MCParr reads the app once and says what it found. The
-  outcome stays unknown, and nothing is sent again.
+- Where the answer to a change is lost, MCParr reads the app again and says what it found. The
+  outcome stays unknown unless that proves the change, and nothing is sent again.
 - The error answer of a change follows the service's masking settings, as the error of a read
   does. A credential is never shown.
 
