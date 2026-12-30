@@ -555,8 +555,8 @@ class Database:
         return self._connect(begin="BEGIN", busy=busy)
 
     def check_readable(self, *, busy: float) -> None:
-        """Read a row, or raise DatabaseError. Unlike every other method it never makes the file:
-        a database that is gone is not readable, and stays gone. ``busy`` is how many seconds it
+        """Read a row, or raise DatabaseError. It does not make the file, as opening a connection
+        otherwise does: a database that is gone is not readable. ``busy`` is how many seconds it
         waits for a lock."""
         uri = f"{self.path.absolute().as_uri()}?mode=rw"
         try:

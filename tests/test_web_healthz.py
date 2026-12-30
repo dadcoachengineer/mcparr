@@ -190,6 +190,26 @@ async def test_requests_share_a_result(site: Site, monkeypatch: pytest.MonkeyPat
     assert len(reads) == 1
 
 
+async def test_a_result_of_down_is_shared_too(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = count_reads(monkeypatch)
+    there = site.db.path
+    site.db.path = site.data_dir / "gone.db"
+    assert await ask(site) == DOWN
+    site.db.path = there
+    assert await ask(site) == DOWN
+    assert len(reads) == 1
+
+
+async def test_other_slow_work_in_threads_does_not_hold_it_up(site: Site) -> None:
+    others = anyio.to_thread.current_default_thread_limiter()
+    before, others.total_tokens = others.total_tokens, 1
+    try:
+        async with others:
+            assert await ask(site) == UP
+    finally:
+        others.total_tokens = before
+
+
 async def test_a_result_is_read_anew_when_it_is_old(
     site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -302,9 +302,11 @@ HTTP switched off too.
 | Answer | Meaning |
 | --- | --- |
 | 200, `{"status":"ok"}` | MCParr answers and can read its database |
-| 503, `{"status":"unhealthy"}` | MCParr answers, but can't read its database. The reason is in its log |
+| 503, `{"status":"unhealthy"}` | MCParr answers, but can't read its database |
 
-It says nothing else: no version, names, settings or counts.
+It says nothing else: no version, names, settings or counts. For a 503, look in MCParr's log for a line
+that starts `health check failed`. If the disk doesn't answer at all, that line comes only once it
+does, or never.
 
 In Uptime Kuma, add a monitor of the type HTTP(s) with the URL `http://mcparr.example.com:9797/healthz`
 (with a `server.url_base`, that comes before `/healthz`).

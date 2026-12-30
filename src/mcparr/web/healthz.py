@@ -1,7 +1,8 @@
 """``GET {url_base}/healthz``: whether MCParr is up, for an uptime monitor (#675).
 
 It needs no login and no token, so its answer is one of two fixed bodies and says nothing else: no
-version, no name, no setting, no count and no reason. The reason is in MCParr's log.
+version, no name, no setting, no count and no reason. The reason goes to MCParr's log, for a read
+that hangs only once it ends.
 
 Up means that this process answers and that its database can be read. The apps MCParr reads are not
 asked, and their state does not count. Nor does a ``config.yaml`` that cannot be applied: MCParr
