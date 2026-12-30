@@ -3,23 +3,42 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.8.0
+
+More changes your assistant can make: in Sonarr, Radarr, Lidarr, qBittorrent, Docker and Seerr.
+Each is off until you switch it on, and MCParr asks you first unless you let the assistant confirm.
+Some always need your yes, such as declining a request, making a new tag and any change to a torrent
+on a private tracker.
+
+**Upgrading from 0.7.1:**
+
+- Change the image tag from `0.7` to `0.8` and recreate the container, or upgrade the PyPI install
+  and restart it. Then reconnect every client, so that it reads the new tools.
+- Upgrade every MCParr that shares a data folder together, and each computer that runs
+  `mcparr --stdio` by itself.
+- The data folder stays as it is, and the changes you switched on stay on. You can
+  [go back to 0.7.1](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/install.md#upgrading-to-080-and-going-back).
+- To use the new changes: tags and containers work only for the names you list under **Settings,
+  Changes**, and restarting a container also needs
+  [a socket proxy that allows the restart](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/restart-proxy.md).
+- If you go back to 0.7.1 after making a new `default` token, that token keeps working, but 0.7.1
+  is more likely to miss it if it stands alone in a log line.
 
 **Added:**
 
 - Changes in Sonarr, Radarr and Lidarr, each off until you switch it on: monitor or unmonitor
   episodes, movies and albums, set a quality profile, add or remove tags, and create a tag
-  ([Changes](docs/changes.md#sonarr-radarr-and-lidarr)). Tags are added or removed only where you
+  ([Changes](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/changes.md#sonarr-radarr-and-lidarr)). Tags are added or removed only where you
   allow them. A tag change shows the tags it adds or removes, and its preview and question say how
   many others stay.
 - Two changes for qBittorrent, each off until you switch it on: `qbittorrent_set_category` and
   `qbittorrent_change_tags`. A category is refused where it could move files or change share
   limits. Tags work only for those you allow. See
-  [Changes](docs/changes.md#a-torrents-category-and-tags).
+  [Changes](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/changes.md#a-torrents-category-and-tags).
 - **Restart a container** (`docker_restart_container`), off until you switch it on, for containers
   that you list. MCParr refuses some of those, such as its own and its socket proxy. It
-  needs [a proxy that passes the restart](docs/restart-proxy.md). See
-  [Changes](docs/changes.md#restarting-a-container).
+  needs [a proxy that passes the restart](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/restart-proxy.md). See
+  [Changes](https://github.com/dadcoachengineer/mcparr/blob/v0.8.0/docs/changes.md#restarting-a-container).
 - A change you can switch on, `seerr_decline_request`: decline a pending request in Seerr,
   Overseerr or Jellyseerr. MCParr always asks you first. The person who asked, and Seerr's
   notification channels, can be told, and MCParr can't undo it.
@@ -57,7 +76,6 @@ heading to the next, as the notes of that version's GitHub Release.
 - Where a list hides every torrent name because it is more than MCParr can mask, it now advises a
   smaller limit or a category only where that can help. Transmission and Deluge read every torrent
   whatever they are asked.
-- An error no longer hides an address that is also a display name, where your settings show both.
 - An error that quotes an app's text, after a failed change or a request that Transmission refused,
   no longer loses the end mark of that text. Where the text cannot be shown safely with its marks,
   the error says that the details are left out (#651).

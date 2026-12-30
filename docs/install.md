@@ -7,16 +7,17 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.7.1`), its minor version (`0.7`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.8.0`), its minor version (`0.8`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.7.1 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.8.0 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
-change the tag. For 0.7.0, read
+change the tag. Read [Upgrading to 0.8.0, and going back](#upgrading-to-080-and-going-back), and
+coming from 0.6 or older also
 [Upgrading to 0.7.0, and going back](#upgrading-to-070-and-going-back). Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
@@ -172,7 +173,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.7
+  ghcr.io/dadcoachengineer/mcparr:0.8
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -203,10 +204,14 @@ volume at `/config`.
 
 ## Upgrading to 0.8.0, and going back
 
-0.8.0 opens the data folder of 0.7.1 as it is, with the changes you switched on still on and the new
-ones off. 0.7.1 opens that of 0.8.0 too, without the new changes. If you ever let the assistant
-confirm one of the new ones, even if you took it back, 0.7.1 asks you before every change until you
-remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says so.
+**Upgrading** from 0.7.1 is a change of the tag from `0.7` to `0.8`, or an upgrade of the PyPI
+install. 0.8.0 opens the data folder of 0.7.1 as it is, with the changes you switched on still on
+and the new ones off. Upgrade every MCParr process that shares a data folder together.
+
+**Going back:** 0.7.1 opens the data folder of 0.8.0 too, without the new changes. If you ever let
+the assistant confirm one of the new ones, even if you took it back, 0.7.1 asks you before every
+change until you remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says
+so.
 
 ## Upgrading to 0.7.0, and going back
 
@@ -268,7 +273,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.7
+    image: ghcr.io/dadcoachengineer/mcparr:0.8
     restart: unless-stopped
     ports:
       - "9797:9797"

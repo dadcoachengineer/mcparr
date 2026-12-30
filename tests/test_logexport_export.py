@@ -312,11 +312,12 @@ async def test_a_destination_switched_off_or_changed_is_followed(db: Database) -
         add(db, "to a")
         await until(lambda: len(a.lines()) == 1)
         destinations[0] = dest(b.port)
-        await anyio.sleep(0.2)
+        await until(lambda: b.connections == 1)  # so the task that sent to a has ended
         add(db, "to b")
         await until(lambda: len(b.lines()) == 1)
         destinations[0] = dest(b.port, enabled=False)
-        await anyio.sleep(0.2)
+        # Its place goes once its task has ended.
+        await until(lambda: db.export_cursors("collector") == {})
         add(db, "to nobody")
         await anyio.sleep(0.3)
         group.cancel_scope.cancel()
