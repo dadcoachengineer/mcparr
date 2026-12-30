@@ -12,6 +12,7 @@ It sits behind the port's Host and Origin allowlists (:mod:`mcparr.http`) and ad
   ``frame-ancestors 'none'``, and ``no-store`` caching;
 - JSON only, so text from services and logs reaches the browser as data, never as HTML.
 
+``{url_base}/healthz`` says whether MCParr is up, without a login (:mod:`mcparr.web.healthz`).
 Every other path serves the built interface (``ui/``, built into ``static/``), a single page that
 routes by the URL fragment, so it works under any URL base.
 """
@@ -81,6 +82,7 @@ from mcparr.web import masking as masking_page
 from mcparr.web import settings as settings_page
 from mcparr.web import tools as tools_page
 from mcparr.web import writes as writes_page
+from mcparr.web.healthz import HEALTH_PATH, HealthCheck
 from mcparr.web.states import StateBoard
 from mcparr.writes import settings as write_settings
 from mcparr.writes.changes import ChangeLog
@@ -2086,6 +2088,7 @@ def build_api(state: WebState, static_dir: Path = STATIC_DIR) -> ASGIApp:
             route("/instances/{name}/choices/{option}", _instance_choices, ["GET"]),
             route("/instances/{name}/log-check", _check_log, ["POST"]),
             route("/instances/{name}", _delete_instance, ["DELETE"]),
+            Route(HEALTH_PATH, HealthCheck(state.db).answer, methods=["GET"]),
             Route(f"{API_PREFIX}/{{rest:path}}", api_fallback, methods=_ALL_METHODS),
             Route(API_PREFIX, api_fallback, methods=_ALL_METHODS),
             (

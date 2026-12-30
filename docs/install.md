@@ -294,6 +294,32 @@ counted per client rather than all at the proxy's address, and Activity shows ea
 address. See [the web interface](web-interface.md#signing-in) and
 [MCP over HTTP](#mcp-over-http).
 
+## Watching MCParr with an uptime monitor
+
+`GET /healthz` says whether MCParr is up. It needs no login and no token, and it works with MCP over
+HTTP switched off too.
+
+| Answer | Meaning |
+| --- | --- |
+| 200, `{"status":"ok"}` | MCParr answers and can read its database |
+| 503, `{"status":"unhealthy"}` | MCParr answers, but can't read its database. The reason is in its log |
+
+It says nothing else: no version, names, settings or counts.
+
+In Uptime Kuma, add a monitor of the type HTTP(s) with the URL `http://mcparr.example.com:9797/healthz`
+(with a `server.url_base`, that comes before `/healthz`).
+
+- **The name in the URL must be on the Host allowlist** ([above](#reaching-mcparr-from-another-machine)).
+  Otherwise the answer is a 403, which the monitor shows as down.
+- **Your apps don't count.** MCParr is up when Sonarr is down. `stack_health` and the Home page show
+  the apps.
+- **A mistake in `config.yaml` doesn't count while MCParr runs**, since it goes on with the last
+  settings that worked. Home shows the mistake. MCParr doesn't start with such a file, and
+  then the monitor shows it as down.
+- A result is given again for 5 seconds, so asking more often tells you nothing new.
+
+The image has no Docker `HEALTHCHECK`.
+
 ## The listening address
 
 The server listens on `server.bind`, `127.0.0.1` by default. `MCPARR_BIND` (an IP address, such as

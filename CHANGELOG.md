@@ -3,6 +3,14 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Added:**
+
+- `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
+  and says only whether MCParr is up
+  ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
+
 ## 0.8.0
 
 More changes your assistant can make: in Sonarr, Radarr, Lidarr, qBittorrent, Docker and Seerr.

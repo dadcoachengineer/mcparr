@@ -487,14 +487,16 @@ is generated from it, so adding a service needs no interface code.
   other file there, such as a key file you keep in the data directory, is read as before.
   A referenced value that is not a plain string (a YAML tag such as `!ENV`, a list) is refused at startup
   (R6).
-- One port serves the interface at `/`, its API at `/api/v1` (session login) and, when switched on, the
+- One port serves the interface at `/`, its API at `/api/v1` (session login), `/healthz` and, when switched on, the
   MCP Streamable HTTP transport at `/mcp` (bearer token, and Origin validation as the MCP transport
   specification requires). A Host allowlist applies to the whole port, against DNS rebinding; its entries
   are names or addresses without a port, matched against the `Host` header with its port removed. The
   Origin allowlist also applies to the whole port (the interface, `/api/v1` and `/mcp`): a request whose
   `Origin` header is not on it is refused with 403; a request without an `Origin` header (a non-browser
   MCP client) still passes the Host check and its own authentication. Its entries are full origins
-  (`scheme://host[:port]`). Both
+  (`scheme://host[:port]`). `GET /healthz` needs no login and no token, for an uptime monitor (#675): it
+  answers only `{"status":"ok"}` (200) or `{"status":"unhealthy"}` (503, the database cannot be read),
+  never a reason, a version, a name or a setting, and sends no request to an app. Both
   lists are set in Settings, General, in `config.yaml` (`server.allowed_hosts`, `server.allowed_origins`) or by
   the environment (`MCPARR_ALLOWED_HOSTS`, `MCPARR_ALLOWED_ORIGINS`, which win), so a locked-out
   interface can be fixed without it. Settings shows each list's effective value and where it comes

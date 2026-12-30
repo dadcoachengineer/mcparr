@@ -554,6 +554,18 @@ class Database:
         up. ``busy`` is as for :meth:`transaction`."""
         return self._connect(begin="BEGIN", busy=busy)
 
+    def check_readable(self, *, busy: float) -> None:
+        """Read a row, or raise DatabaseError. Unlike every other method it never makes the file:
+        a database that is gone is not readable, and stays gone. ``busy`` is how many seconds it
+        waits for a lock."""
+        uri = f"{self.path.absolute().as_uri()}?mode=rw"
+        try:
+            with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=busy)) as conn:
+                conn.execute("SELECT key FROM meta LIMIT 1").fetchone()
+        except sqlite3.Error as error:
+            code = getattr(error, "sqlite_errorname", "")
+            raise DatabaseError(f"database error: {type(error).__name__} {code}".strip()) from None
+
     # --- activity -------------------------------------------------------------------------------
 
     def marker_highs(self) -> dict[str, int]:
