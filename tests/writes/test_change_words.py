@@ -158,6 +158,17 @@ def test_a_hidden_name_is_still_looked_for_in_the_fields_name_alone() -> None:
     assert "Tags to add: <<b>>." in question("tags to add")
 
 
+def test_a_change_after_a_bare_one_is_still_in_the_question() -> None:
+    changes = (Change("restarted", False, True), Change("tags", ("a",), ("b",)))
+    question = build_prompt(
+        instance="main",
+        action=action(confirmer=Confirmer.PERSON),
+        plan=Plan(Target("1", "x"), changes, {}),
+        mask=lambda text: text,
+    )
+    assert "Tags go from <<a>> to <<b>>." in question
+
+
 def test_nothing_before_reads_as_none_in_the_journals_plan() -> None:
     made = Plan(Target("1", "x"), (Change("category", None, "rig"),), {})
     assert plan_words(made) == "category: none to rig"
