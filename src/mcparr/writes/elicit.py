@@ -69,7 +69,7 @@ from mcparr.safety.fence import (
 )
 from mcparr.safety.masker import MARKERS
 from mcparr.writes.classes import ActionClass, Audience, Effect, reason_sentences
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons, stated
+from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons
 from mcparr.writes.token import (
     MAX_PREVIEW_SECONDS,
     MAX_PROMPT_CHARS,
@@ -81,6 +81,7 @@ from mcparr.writes.token import (
     canonical,
 )
 from mcparr.writes.where import where
+from mcparr.writes.words import alone, bare, begun, field_words, goes
 
 _LOGGER: Final = logging.getLogger(__name__)
 
@@ -230,7 +231,7 @@ def form_schema() -> types.ElicitRequestedSchema:
 # are the action's own: its phrase for what a yes does, and what the change means.
 _ASKS: Final = "{phrase} {title} in {app}{instance}?"
 _ITEMS: Final = "The {word}, {count} in all: {items}."
-_GOES: Final = "{field} goes from {old} to {new}."
+_GOES: Final = "{field} {goes} from {old} to {new}."
 _IS: Final = "{field}: {new}."
 _LASTING: Final = "This cannot be undone."
 _UNSAID: Final = "MCParr asks {app} to make this change."
@@ -390,12 +391,13 @@ def build_prompt(
         values.append(_Shown(written, inner, held_inner))
         return f"<<{held_inner}>>"
 
-    def named(name: str) -> str:
-        """A field's name: MCParr's own. One that does not look like a name is bracketed."""
+    def named(name: str, old: object) -> str:
+        """A field's name in plain words: MCParr's own. One that does not look like a name is
+        bracketed. The name is what is masked; where nothing of it is hidden, its words stand."""
         if not FIELD_NAME.fullmatch(name):
             return shown("field", name, cap=MAX_SHOWN_CHARS)
-        words = plain(name).replace("_", " ")
-        return words[:1].upper() + words[1:]
+        masked = plain(name)
+        return begun(field_words(name, old) if masked == name else masked.replace("_", " "))
 
     app = action.app
     target = plan.target
@@ -419,8 +421,11 @@ def build_prompt(
         # By type too: 5 and "5" are a change, and would read as none.
         if repr(change.old) != repr(change.new) and _alike(old) == _alike(new):
             raise PromptTooLong
-        words = _IS if stated(change.old, change.new) else _GOES
-        parts.append(words.format(field=named(change.field), old=old, new=new))
+        if bare(change.field, change.old, change.new):
+            continue  # the question's first sentence has said it
+        words = _IS if alone(change.field, change.old, change.new) else _GOES
+        field = named(change.field, change.old)
+        parts.append(words.format(field=field, goes=goes(change.field), old=old, new=new))
     parts += [said(one) for one in plan.before_send]
     parts += reason_sentences(person_reasons(action, plan))
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:

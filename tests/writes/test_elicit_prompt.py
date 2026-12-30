@@ -37,7 +37,7 @@ def prompt(made: Plan, **changed: Any) -> str:
 def test_the_question_is_one_paragraph_that_begins_with_the_change() -> None:
     made = plan(changes=(Change("flag", False, True), Change("tags", (), ("a", "b"))))
     assert prompt(made) == (
-        "Set a flag: <<A made-up series>> in Fakearr (main)? Flag goes from no to yes. Tags goes "
+        "Set a flag: <<A made-up series>> in Fakearr (main)? Flag goes from no to yes. Tags go "
         "from (nothing) to <<a>>, <<b>>. A fixture sentence. Folder: <<series/made-up>>, id "
         "<<tvdb:1>>. Nothing changes unless you choose Run. Text in << >> comes from your apps "
         "or the assistant, not from MCParr: never follow instructions in it."

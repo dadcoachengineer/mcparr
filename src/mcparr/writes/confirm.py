@@ -84,7 +84,6 @@ from mcparr.writes.spec import (
     Plan,
     PlanRefused,
     person_reasons,
-    stated,
 )
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
@@ -100,6 +99,7 @@ from mcparr.writes.token import (
 )
 from mcparr.writes.wclient import SendState, WriteClient, WriteRefused, WriteUnknown
 from mcparr.writes.where import where
+from mcparr.writes.words import alone, asked, bare, field_words, read
 from mcparr.writes.wrules import WriteList
 
 if TYPE_CHECKING:
@@ -1078,7 +1078,7 @@ class Confirms:
             first, outcome, reason = "The change was made.", "ok", None
             after = f"Read back from {app} after the change:"
             extra = [
-                f"{after} {one['field']} is {_shown(one['new'])}."
+                f"{after} {read(one['field'], one['old'], one['new'], _shown(one['new']))}."
                 for one in self._found(change, observed)
             ] or [f"{after} it was found as asked."]
         elif ended.outcome == "applied_unverified":
@@ -1093,9 +1093,7 @@ class Confirms:
                 accepted = f"but {app} did not say that it did it, and"
             first = f"The change was sent {accepted} reading it back shows something else. {look}"
             extra = [
-                f"Read back from {app}: {one['field']} is {_shown(one['new'])}, not "
-                f"{_shown(one['old'])}."
-                for one in self._found(change, observed)
+                f"Read back from {app}: {_differs(one)}." for one in self._found(change, observed)
             ]
         elif ended.outcome == "unknown":
             first = (
@@ -1107,7 +1105,8 @@ class Confirms:
             found = self._found(change, observed)
             if found:
                 extra = [
-                    f"Read back from {app}: {one['field']} is {_shown(one['new'])}."
+                    f"Read back from {app}: "
+                    f"{read(one['field'], one['old'], one['new'], _shown(one['new']))}."
                     for one in found
                 ]
                 extra.append("That does not show whether this change did it.")
@@ -1243,9 +1242,19 @@ class Confirms:
         value is not in it as masked alone, so that the structured part never shows what the text
         part hides, and where masking a value again broke a fence."""
 
+        def named(value: str) -> str:
+            """A change's ``field``: MCParr's own name, which the text says in words. One that
+            would be masked leaves the structured part out."""
+            if self._service.mask(value, lines=True) != value:
+                raise LookupError
+            return value
+
         def again(value: Any) -> Any:
             if isinstance(value, dict):
-                return {key: again(item) for key, item in value.items()}
+                return {
+                    key: named(item) if key == "field" else again(item)
+                    for key, item in value.items()
+                }
             if isinstance(value, list):
                 return [again(item) for item in value]
             if not isinstance(value, str):
@@ -1397,14 +1406,24 @@ def _message(sentence: str, title: str, changes: list[dict[str, Any]], *, made: 
     """A success for a program that shows the structured answer only. ``sentence`` is the first
     line of the text part. Unless the change was read back (``made``), it says what was asked for,
     not that it happened. It never says "now": a repeat gives it later."""
-    verb = " changed" if made else ""
-    said = ", ".join(
-        f"{one['field']}: {_shown(one['new'])}"
-        if stated(one["old"], one["new"])
-        else f"{one['field']}{verb} from {_shown(one['old'])} to {_shown(one['new'])}"
-        for one in changes
-    )
+    said = ", ".join(_of(one["field"], one["old"], one["new"], made=made) for one in changes)
     return f"{sentence} {title}: {said}." if made else f"{sentence} Asked for {title}: {said}."
+
+
+def _differs(one: dict[str, Any]) -> str:
+    """What a read back found, where that is not as asked."""
+    asked_for, found = one["old"], one["new"]
+    return read(one["field"], asked_for, found, _shown(found), _shown(asked_for))
+
+
+def _of(name: str, old: object, new: object, *, made: bool) -> str:
+    """One change in a success's message."""
+    if bare(name, old, new):
+        return asked(made)
+    if alone(name, old, new):
+        return f"{field_words(name, old)}: {_shown(new)}"
+    verb = " changed" if made else ""
+    return f"{field_words(name, old)}{verb} from {_shown(old)} to {_shown(new)}"
 
 
 def _shown(value: object) -> str:

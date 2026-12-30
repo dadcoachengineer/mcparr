@@ -79,11 +79,11 @@ async def test_a_restart_is_previewed_sent_once_and_read_back(
 ) -> None:
     rig = server(tmp_path, monkeypatch)
     first, result = await restart(rig)
-    assert "Change: restarted from no to yes." in said(first)
+    assert "Change:" not in said(first)
     assert "may contact trackers or indexers or scan its library" in said(first)
     assert result["isError"] is False, said(result)
     assert said(result).startswith("The change was made.\n")
-    assert "Read back from Docker after the change: restarted is yes." in said(result)
+    assert "Read back from Docker after the change: it shows a restart." in said(result)
     assert fake.writes == [RESTART]
     assert ends(rig) == [("applied", None)]
     for text in (said(first), said(result), str(rig.rows()), str(rig.db.recent_activity())):
@@ -139,7 +139,7 @@ async def test_a_lost_answer_with_no_newer_start_says_what_was_read(
     ("then", "note"),
     [
         ({"Running": False, "Status": "exited"}, action._STOPPED),
-        ({"StartedAt": NEW}, "Read back from Docker: restarted is yes."),
+        ({"StartedAt": NEW}, "Read back from Docker: it shows a restart."),
         ({}, action._SAME_START),
         ({"StartedAt": NEW, "Running": False, "Status": "exited"}, action._STOPPED),
     ],
@@ -168,7 +168,7 @@ async def test_an_error_that_can_follow_the_stop_is_unknown_and_never_refused(
         f"reached it (HTTP {status})."
     )
     assert note in text
-    assert ("Read back from Docker: restarted is no." in text) is ("StartedAt" not in then)
+    assert ("Read back from Docker: it shows no restart." in text) is ("StartedAt" not in then)
     assert "That does not show whether this change did it." in text or "StartedAt" not in then
     assert "The change was made" not in text
     assert "refused" not in text
@@ -233,7 +233,7 @@ async def test_a_container_that_stops_again_is_told(
     assert text.startswith(
         f"{TOOL}: The change was sent and Docker accepted it, but reading it back"
     )
-    assert "Read back from Docker: running is no, not yes." in text
+    assert "Read back from Docker: the container is not running." in text
     assert action._STOPPED in text
 
 
@@ -384,8 +384,8 @@ async def test_a_newer_start_after_a_lost_answer_counts_only_with_no_policy_rest
         assert [outcome for outcome, _ in ends(rig)] == ["drift"]
         return
     assert text.startswith(f"{TOOL}: MCParr cannot tell whether Docker made the change")
-    assert "Read back from Docker: restarted is yes." in text
-    assert ("Read back from Docker: running is no." in text) is not up
+    assert "Read back from Docker: it shows a restart." in text
+    assert ("Read back from Docker: the container is not running." in text) is not up
     assert (action._STOPPED in text) is not up
     if status != 500:
         note = action._AGAIN if count == 3 else action._NO_COUNT

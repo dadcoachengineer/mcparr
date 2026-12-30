@@ -68,7 +68,6 @@ from mcparr.writes.spec import (
     Plan,
     PlanRefused,
     person_reasons,
-    stated,
 )
 from mcparr.writes.tiers import caller_tier
 from mcparr.writes.token import (
@@ -83,6 +82,7 @@ from mcparr.writes.token import (
     fingerprint,
 )
 from mcparr.writes.where import where
+from mcparr.writes.words import alone, asked, bare, begun, field_words
 from mcparr.writes.wrules import RoundTripRule, WriteList, WriteRule, build_write_request
 
 if TYPE_CHECKING:
@@ -1074,7 +1074,7 @@ class Previews:
             shown_instance = held.credentials.scrub(instance)
             title = app_text(action.service, "title", plan.target.title) or "(no title)"
             tail = app_text(action.service, "path", plan.target.path_tail)
-            changes = [
+            changes: list[dict[str, Any]] = [
                 {
                     "field": _field(action.service, change.field),
                     "old": _value(action.service, change.old),
@@ -1108,10 +1108,9 @@ class Previews:
             target=f"Target: {target}.",
             lines=[
                 *(
-                    f"{one['field']}: {_word(one['new'])}."
-                    if stated(one["old"], one["new"])
-                    else f"Change: {one['field']} from {_word(one['old'])} to {_word(one['new'])}."
+                    _line(one["field"], one["old"], one["new"])
                     for one in changes
+                    if not bare(one["field"], one["old"], one["new"])
                 ),
                 *([f"{action.items_word.capitalize()} ({len(items)}):"] if items else []),
                 *(f"- {item}" for item in items),
@@ -1203,17 +1202,22 @@ class Described:
 def plan_words(plan: Plan) -> str:
     """The changes of ``plan`` as the journal's text holds them, for the journal to mask. Its
     items go beside them, in ``Entry.items``, so that each is masked by itself."""
-    return "; ".join(
-        f"{one.field}: {_plain(one.new)}"
-        if stated(one.old, one.new)
-        else f"{one.field}: {_plain(one.old)} to {_plain(one.new)}"
-        for one in plan.changes
-    )
+    return "; ".join(_planned(one.field, one.old, one.new) for one in plan.changes)
+
+
+def _planned(name: str, old: object, new: object) -> str:
+    if bare(name, old, new):
+        return asked(made=False)
+    if alone(name, old, new):
+        return f"{field_words(name, old)}: {_plain(new)}"
+    return f"{field_words(name, old)}: {_plain(old)} to {_plain(new)}"
 
 
 def _plain(value: object) -> str:
     """A value as the journal holds it, a list item by item: written by ``repr``, a quote or a
     backslash would change a value, and the masker might not know it again."""
+    if value is None:
+        return "none"
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, tuple):
@@ -1261,6 +1265,14 @@ def _value(service: str, value: object) -> _Said:
     if isinstance(value, Collection) and not isinstance(value, str):
         return [_value(service, item) for item in value]
     return app_text(service, "value", str(value)) or "(empty)"
+
+
+def _line(name: str, old: _Said, new: _Said) -> str:
+    """One change as the preview and the answer's text say it."""
+    words = field_words(name, old)
+    if alone(name, old, new):
+        return f"{begun(words)}: {_word(new)}."
+    return f"Change: {words} from {_word(old)} to {_word(new)}."
 
 
 def _word(value: _Said) -> str:
