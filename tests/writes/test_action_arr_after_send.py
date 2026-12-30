@@ -38,6 +38,19 @@ READ = {
     "episodes_as_asked",
     "albums_as_asked",
 }
+# Each field as the texts say it.
+SAID = {
+    "monitored": "monitored",
+    "quality profile": "quality_profile",
+    "tags to add": "tags_to_add",
+    "tags to remove": "tags_to_remove",
+    "new tag": "tag",
+    "tag": "tag",
+    "asked tags on it": "asked_tags_on_the_item",
+    "asked tags no longer on it": "asked_tags_off_the_item",
+    "episodes as asked": "episodes_as_asked",
+    "albums as asked": "albums_as_asked",
+}
 OUTCOMES = ("made", "drift", "not verified", "unknown", "refused")
 CREATE = [case for case in CASES if case.tool.endswith("_create_tag")]
 NAMES = [case.tool for case in DELEGABLE]
@@ -94,9 +107,13 @@ def _asked(text: str) -> set[str]:
         # An error starts with the tool's own name.
         if re.match(r"(?:sonarr|radarr|lidarr)_\w+: ", line):
             continue
-        match = re.match(r"(?:Change: (\w+) from |([a-z_]+): )", line)
-        if match:
-            assert (match[1] or match[2]) in ASKED, line
+        match = re.match(r"(?:Change: ([a-z ]+) from |([A-Z][a-z ]+): )", line)
+        if match and match[2] not in ("Target", "Read back from"):
+            said_as = match[1] or match[2].lower()
+            if said_as not in SAID:
+                assert not match[1], line
+                continue
+            assert SAID[said_as] in ASKED, line
             found.add(line)
     return found
 
@@ -132,11 +149,18 @@ def _check(found: dict[str, Any], app: FakeArr, case: Case, preview: str, outcom
     for gone in (r"\bstays? as\b", "before_send", "other_tags", r"\b0 other"):
         assert not re.search(gone, everything), everything
     assert _asked(text) <= _asked(preview), text
-    read = re.findall(
-        r"^Read back from \w+(?: after the change)?: (\w+) is (.*?)(?:, not .*)?\.$",
+    lines = re.findall(
+        r"^Read back from \w+(?: after the change)?: (.*?)(?:, not .*)?\.$",
         _bare(text),
         re.MULTILINE,
     )
+    read = []
+    for line in lines:
+        if line in ("the tag is there", "the tag is not there"):
+            read.append(("tag_exists", "no" if "not" in line else "yes"))
+        elif line != "it was found as asked":
+            said_as, value = re.split(r" (?:is|are) ", line, maxsplit=1)
+            read.append((SAID.get(said_as, said_as), value))
     for field, value in read:
         assert field in READ, text
         assert value == _truth(app, case, field), text
@@ -214,7 +238,7 @@ async def test_no_answer_about_a_new_tag_states_one_that_was_not_read(
         done = await c.call_tool(case.tool, case.arguments)
     found = done.model_dump(by_alias=True, mode="json", exclude_none=True)
     assert app.writes == [case.request]
-    _check(found, app, case, "Change: tag from (nothing) to made-up-4k.", outcome)
+    _check(found, app, case, "New tag: made-up-4k.", outcome)
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
