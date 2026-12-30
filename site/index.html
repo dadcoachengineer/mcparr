@@ -262,7 +262,7 @@
             Each app gets its own read-only tools. Three more work across all of them:
             <code>stack_health</code> checks everything at once, <code>stack_timeline</code> says what
             has happened, and <code>stack_find</code> looks up a title everywhere. Six apps also have
-            tools that make a change, each off until you switch it on. Running a second Radarr for 4K? Add it too. Open a group for its tools.
+            tools that make a change, each off until you switch it on. Running a second Radarr for 4K? Add it too. Open a group for the tools that read; the ones that make a change are in <a href="https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md">the guide to changes</a>.
           </p>
           <div class="groups">
             <section class="group" aria-labelledby="g-library">
@@ -272,11 +272,11 @@
                 <summary>Tools</summary>
                 <dl>
                   <dt>Sonarr</dt>
-                  <dd><code>sonarr_status</code> <code>sonarr_storage</code> <code>sonarr_queue</code> <code>sonarr_history</code> <code>sonarr_missing</code> <code>sonarr_calendar</code> <code>sonarr_item</code></dd>
+                  <dd><code>sonarr_status</code> <code>sonarr_storage</code> <code>sonarr_queue</code> <code>sonarr_history</code> <code>sonarr_missing</code> <code>sonarr_calendar</code> <code>sonarr_series</code> <code>sonarr_item</code></dd>
                   <dt>Radarr</dt>
-                  <dd><code>radarr_status</code> <code>radarr_storage</code> <code>radarr_queue</code> <code>radarr_history</code> <code>radarr_missing</code> <code>radarr_calendar</code> <code>radarr_item</code></dd>
+                  <dd><code>radarr_status</code> <code>radarr_storage</code> <code>radarr_queue</code> <code>radarr_history</code> <code>radarr_missing</code> <code>radarr_calendar</code> <code>radarr_movies</code> <code>radarr_item</code></dd>
                   <dt>Lidarr</dt>
-                  <dd><code>lidarr_status</code> <code>lidarr_storage</code> <code>lidarr_queue</code> <code>lidarr_history</code> <code>lidarr_missing</code> <code>lidarr_calendar</code> <code>lidarr_item</code></dd>
+                  <dd><code>lidarr_status</code> <code>lidarr_storage</code> <code>lidarr_queue</code> <code>lidarr_history</code> <code>lidarr_missing</code> <code>lidarr_calendar</code> <code>lidarr_artists</code> <code>lidarr_item</code></dd>
                   <dt>Bazarr</dt>
                   <dd><code>bazarr_status</code> <code>bazarr_wanted</code> <code>bazarr_history</code></dd>
                   <dt>Recyclarr</dt>
@@ -304,7 +304,7 @@
                 <summary>Tools</summary>
                 <dl>
                   <dt>qBittorrent</dt>
-                  <dd><code>qbittorrent_transfer</code> <code>qbittorrent_torrents</code> <code>qbittorrent_categories</code></dd>
+                  <dd><code>qbittorrent_transfer</code> <code>qbittorrent_torrents</code> <code>qbittorrent_categories</code> <code>qbittorrent_log</code></dd>
                   <dt>Deluge</dt>
                   <dd><code>deluge_transfer</code> <code>deluge_torrents</code> <code>deluge_categories</code></dd>
                   <dt>SABnzbd</dt>
@@ -344,9 +344,9 @@
                   <dt>Plex</dt>
                   <dd><code>plex_libraries</code> <code>plex_recent</code> <code>plex_item</code> <code>plex_sessions</code> <code>plex_collections</code> <code>plex_collection</code></dd>
                   <dt>Jellyfin</dt>
-                  <dd><code>jellyfin_libraries</code> <code>jellyfin_recent</code> <code>jellyfin_item</code> <code>jellyfin_collections</code> <code>jellyfin_collection</code> <code>jellyfin_sessions</code> <code>jellyfin_history</code> <code>jellyfin_tasks</code></dd>
+                  <dd><code>jellyfin_libraries</code> <code>jellyfin_library</code> <code>jellyfin_recent</code> <code>jellyfin_item</code> <code>jellyfin_collections</code> <code>jellyfin_collection</code> <code>jellyfin_sessions</code> <code>jellyfin_history</code> <code>jellyfin_tasks</code></dd>
                   <dt>Emby</dt>
-                  <dd><code>emby_libraries</code> <code>emby_recent</code> <code>emby_item</code> <code>emby_collections</code> <code>emby_collection</code> <code>emby_sessions</code> <code>emby_history</code> <code>emby_tasks</code></dd>
+                  <dd><code>emby_libraries</code> <code>emby_library</code> <code>emby_recent</code> <code>emby_item</code> <code>emby_collections</code> <code>emby_collection</code> <code>emby_sessions</code> <code>emby_history</code> <code>emby_tasks</code></dd>
                   <dt>Tautulli</dt>
                   <dd><code>tautulli_activity</code> <code>tautulli_history</code> <code>tautulli_libraries</code></dd>
                   <dt>Tracearr</dt>
@@ -393,7 +393,7 @@
                 <summary>Tools</summary>
                 <dl>
                   <dt>Docker</dt>
-                  <dd><code>docker_containers</code> <code>docker_container</code> <code>docker_logs</code>, through a socket proxy that lets only listed requests pass</dd>
+                  <dd><code>docker_containers</code> <code>docker_container</code> <code>docker_logs</code>, through a Docker socket proxy. MCParr sends it only listed requests.</dd>
                   <dt>Uptime Kuma</dt>
                   <dd><code>kuma_status</code></dd>
                   <dt>Nginx Proxy Manager</dt>
@@ -426,7 +426,7 @@
             </li>
             <li>
               <h3><span class="rule-id">R2</span> No changes unless you allow them</h3>
-              <p>MCParr can make only the changes on its list, each off until you switch it on. It sends no app a request to delete, stop or move a download, and none to search an indexer. It runs no commands.</p>
+              <p>MCParr can make only the changes on its list, each off until you switch it on. It sends no app a request to delete, stop or move a download, and none to search an indexer. Restarting a download client does interrupt its downloads while it restarts. MCParr runs no commands.</p>
             </li>
             <li>
               <h3><span class="rule-id">R3</span> No raw URLs or queries</h3>
