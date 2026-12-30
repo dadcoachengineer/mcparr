@@ -209,8 +209,9 @@ install. 0.8.0 opens the data folder of 0.7.1 as it is, with the changes you swi
 and the new ones off. Upgrade every MCParr process that shares a data folder together.
 
 **Going back:** 0.7.1 opens the data folder of 0.8.0 too, without the new changes. If you ever let
-the assistant confirm one of the new ones, even if you took it back, 0.7.1 asks you before every change until you
-remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says so.
+the assistant confirm one of the new ones, even if you took it back, 0.7.1 asks you before every
+change until you remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says
+so.
 
 ## Upgrading to 0.7.0, and going back
 
