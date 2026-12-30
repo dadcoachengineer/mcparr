@@ -29,6 +29,7 @@ EDITOR_CASES = [c for c in ITEM_CASES if c.request[1].endswith("/editor")]
 AUTO_CASES = [c for c in EDITOR_CASES if c.kind != "lidarr"]
 NOUNS = {"sonarr": "series", "radarr": "movie", "lidarr": "artist"}
 PUBLIC = {"sonarr": "tvdbId", "radarr": "tmdbId", "lidarr": "foreignArtistId"}
+PUBLIC_SAID = {"sonarr": "TVDB id", "radarr": "TMDB id", "lidarr": "MusicBrainz id"}
 OTHER: dict[str, Any] = {
     "sonarr": 900002,
     "radarr": 800002,
@@ -406,7 +407,7 @@ async def test_a_part_stored_before_a_500_is_told(
         return httpx.Response(500, json={"message": "APPTEXT"})
 
     found = await confirmed(rig, case, lambda app: app.faults.update({case.request: one_stored}))
-    assert "episodes_as_asked is <<untrusted:sonarr.value>>1 of 2<</>>." in said(found)
+    assert "episodes as asked are <<untrusted:sonarr.value>>1 of 2<</>>." in said(found)
     assert "cannot tell whether" in said(found)
 
 
@@ -475,7 +476,7 @@ async def test_an_id_that_is_another_things_at_the_read_back_is_drift(
         app.faults[case.request] = fault
 
     found = await confirmed(rig, case, meanwhile)
-    assert f"{PUBLIC[case.kind]} is" in said(found), said(found)
+    assert f"{PUBLIC_SAID[case.kind]} is" in said(found), said(found)
     assert rig.rows()[-1]["outcome"] == "drift"
 
 
@@ -530,9 +531,9 @@ async def test_a_tag_change_shows_and_records_no_other_tag_of_the_item(
         again = await c.call(sent, name=case.tool)
     value = f"<<untrusted:{kind}.value>>kids<</>>"
     assert "3 other tags stay as they are." in said(first), said(first)
-    assert f"asked_tags_on_the_item is {value}." in said(done), said(done)
+    assert f"asked tags on it are {value}." in said(done), said(done)
     told = done["structuredContent"]["message"]
-    assert f"tags_to_add: {value}" in told, told
+    assert f"tags to add: {value}" in told, told
     for shown in (str(first), str(done), str(again), str(rig.rows())):
         assert "requester" not in shown
         assert "anime" not in shown
@@ -564,7 +565,7 @@ async def test_auto_tagging_that_adds_and_removes_tags_gives_no_planned_value_as
     found = await confirmed(rig, case, arguments=arguments)
     text = said(found)
     value = "<<untrusted:sonarr.value>>kids<</>>"
-    assert f"Read back from Sonarr after the change: asked_tags_on_the_item is {value}." in text
+    assert f"Read back from Sonarr after the change: asked tags on it are {value}." in text
     assert _note(1, 1, "Sonarr") in text
     assert "keep" not in text
     assert "anime" not in text
@@ -584,8 +585,8 @@ async def test_an_unknown_end_says_which_asked_tags_are_on_the_item(
         raise httpx.ReadTimeout("fake: no answer", request=request)
 
     found = await confirmed(rig, case, lambda _: app.faults.update({case.request: nothing_stored}))
-    assert "asked_tags_on_the_item is (nothing)." in said(found), said(found)
-    assert "tags_to_add is" not in said(found)
+    assert "asked tags on it are (nothing)." in said(found), said(found)
+    assert "tags to add are" not in said(found)
 
 
 @pytest.mark.parametrize("kind", ["sonarr", "radarr", "lidarr"])
@@ -607,7 +608,7 @@ async def test_a_third_profile_at_the_read_back_is_drift(
 
     found = await confirmed(rig, case, meanwhile)
     assert "reading it back shows something else" in said(found), said(found)
-    assert f"quality_profile is <<untrusted:{kind}.value>>Third<</>>, not " in said(found)
+    assert f"quality profile is <<untrusted:{kind}.value>>Third<</>>, not " in said(found)
     assert rig.rows()[-1]["outcome"] == "drift"
 
 
@@ -723,9 +724,9 @@ async def test_auto_tagging_that_takes_the_asked_tag_back_is_drift(
         found = await c.call(
             {**arguments, "confirm_token": code_of(first)}, name=f"{kind}_change_tags"
         )
-    field = "asked_tags_on_the_item" if change == "add" else "asked_tags_off_the_item"
+    field = "asked tags on it" if change == "add" else "asked tags no longer on it"
     assert "reading it back shows something else" in said(found), said(found)
-    assert f"{field} is (nothing), not " in said(found), said(found)
+    assert f"{field} are (nothing), not " in said(found), said(found)
     # The asked tag is not one of the other tags.
     for text in (str(found), str(rig.rows()[-1]["detail"])):
         assert not re.search(r"other tags? w(as|ere)", text), text
@@ -918,7 +919,7 @@ async def test_the_record_names_the_tags_in_words(
     await confirmed(rig, case)
     plans = [str(row["plan"]) for row in rig.rows() if row["plan"]]
     assert plans, plans
-    assert set(plans) == {"tags_to_add: anime"}, plans
+    assert set(plans) == {"tags to add: anime"}, plans
 
 
 # Whether a plan's items are things the change changes. A new action gets its line here.
