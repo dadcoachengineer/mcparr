@@ -40,6 +40,8 @@ pytestmark = pytest.mark.anyio
 
 BASE = "http://192.0.2.10:8080"
 LOG = "/api/v2/log/main"
+INFO_PATH = "/api/v2/torrents/info"
+NO_TORRENTS: list[object] = []
 FENCE = "<<untrusted:qbittorrent.log.line>>"
 CLOSE = "<</>>"
 PASSKEY = "0123456789abcdef0123456789abcdef"
@@ -69,7 +71,9 @@ async def read(
     rows: list[tuple[int, str]] | Memory, arguments: dict[str, Any] | None = None
 ) -> tuple[Log, Memory]:
     memory = rows if isinstance(rows, Memory) else Memory(rows)
-    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: memory}, arguments)
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_log", {LOG: memory, INFO_PATH: NO_TORRENTS}, arguments
+    )
     assert isinstance(output, Log)
     return output, memory
 
@@ -148,8 +152,10 @@ async def test_no_argument_turns_the_normal_switch_on(level: str | None) -> None
 
 
 async def test_the_tool_logs_in_and_reads_once() -> None:
-    output, context = await call(QBITTORRENT, "qbittorrent_log", {LOG: Memory([(WARNING, "x")])})
-    assert [r.url.path for r in context.sent] == ["/api/v2/auth/login", LOG]
+    output, context = await call(
+        QBITTORRENT, "qbittorrent_log", {LOG: Memory([(WARNING, "x")]), INFO_PATH: NO_TORRENTS}
+    )
+    assert [r.url.path for r in context.sent] == ["/api/v2/auth/login", LOG, INFO_PATH]
     assert isinstance(output, Log)
 
 
@@ -196,7 +202,10 @@ async def test_the_severity_is_filtered_here_too_if_qbittorrent_answers_every_on
         return httpx.Response(200, json=memory.rows)
 
     output, _ = await call(
-        QBITTORRENT, "qbittorrent_log", {LOG: everything}, {} if level is None else {"level": level}
+        QBITTORRENT,
+        "qbittorrent_log",
+        {LOG: everything, INFO_PATH: NO_TORRENTS},
+        {} if level is None else {"level": level},
     )
     assert isinstance(output, Log)
     assert [m.level for m in output.lines] == shown_levels
@@ -215,7 +224,9 @@ async def test_a_message_of_another_severity_than_the_one_asked_is_left_out_even
             ],
         )
 
-    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: everything}, {})
+    output, _ = await call(
+        QBITTORRENT, "qbittorrent_log", {LOG: everything, INFO_PATH: NO_TORRENTS}, {}
+    )
     assert isinstance(output, Log)
     assert shown_text(output) == ["c"]
     assert output.messages == 1
@@ -852,7 +863,10 @@ async def test_a_message_that_tells_the_assistant_what_to_do_is_fenced_as_text_f
 async def test_an_answer_that_is_no_log_is_an_error_not_an_empty_log(answer: object) -> None:
     with pytest.raises(Exception, match=r"qbittorrent|answer"):
         await call(
-            QBITTORRENT, "qbittorrent_log", {LOG: httpx.Response(200, json=answer).content}, {}
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: httpx.Response(200, json=answer).content, INFO_PATH: NO_TORRENTS},
+            {},
         )
 
 
@@ -865,7 +879,10 @@ async def test_a_message_the_tool_cannot_read_is_left_out_and_counted() -> None:
     ]
     with left_out.counting() as count:
         output, _ = await call(
-            QBITTORRENT, "qbittorrent_log", {LOG: lambda _: httpx.Response(200, json=rows)}, {}
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: lambda _: httpx.Response(200, json=rows), INFO_PATH: NO_TORRENTS},
+            {},
         )
     assert isinstance(output, Log)
     assert shown_text(output) == ["kept"]
@@ -883,7 +900,7 @@ async def test_a_missing_route_and_a_refused_login_are_said_as_what_they_mean(
         await call(
             QBITTORRENT,
             "qbittorrent_log",
-            {LOG: lambda _: httpx.Response(status, text="Forbidden")},
+            {LOG: lambda _: httpx.Response(status, text="Forbidden"), INFO_PATH: NO_TORRENTS},
             {},
         )
     assert f"HTTP {status}" in str(raised.value)
@@ -901,20 +918,28 @@ async def test_a_web_interface_that_cannot_be_reached_points_to_docker_logs(answ
     """With its web port taken qBittorrent has no web interface: the reason is in its container's
     log, which this tool cannot show."""
     with pytest.raises(ServiceError, match=r"docker_logs") as raised:
-        await call(QBITTORRENT, "qbittorrent_log", {LOG: answer}, {})
+        await call(QBITTORRENT, "qbittorrent_log", {LOG: answer, INFO_PATH: NO_TORRENTS}, {})
     assert "web port" in str(raised.value)
     assert "192.0.2" not in str(raised.value)
 
 
 async def test_a_404_names_another_program_on_the_port_too() -> None:
     with pytest.raises(NotFound, match="docker_logs"):
-        await call(QBITTORRENT, "qbittorrent_log", {LOG: lambda _: httpx.Response(404)}, {})
+        await call(
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: lambda _: httpx.Response(404), INFO_PATH: NO_TORRENTS},
+            {},
+        )
 
 
 async def test_another_failure_of_the_read_is_left_as_it_is() -> None:
     with pytest.raises(ServiceError, match="HTTP 500"):
         await call(
-            QBITTORRENT, "qbittorrent_log", {LOG: lambda _: httpx.Response(500, text="x")}, {}
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: lambda _: httpx.Response(500, text="x"), INFO_PATH: NO_TORRENTS},
+            {},
         )
 
 
@@ -926,7 +951,12 @@ async def test_a_log_too_large_to_read_says_to_ask_for_a_higher_severity(
     monkeypatch.setattr(outbound, "MAX_STREAMED_BYTES", 2000)
     rows = [(WARNING, f"message {n} " + "x" * 80) for n in range(100)]
     with pytest.raises(TooLarge, match="level"):
-        await call(QBITTORRENT, "qbittorrent_log", {LOG: Memory(rows)}, {"level": "info"})
+        await call(
+            QBITTORRENT,
+            "qbittorrent_log",
+            {LOG: Memory(rows), INFO_PATH: NO_TORRENTS},
+            {"level": "info"},
+        )
 
 
 async def test_the_whole_memory_is_read_and_a_page_of_it_costs_a_page_of_work() -> None:
@@ -1008,7 +1038,7 @@ async def test_a_message_with_nothing_to_show_has_no_text_and_no_time() -> None:
     def odd(_: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=[{"id": 0, "timestamp": 0, "type": WARNING, "message": ""}])
 
-    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: odd}, {})
+    output, _ = await call(QBITTORRENT, "qbittorrent_log", {LOG: odd, INFO_PATH: NO_TORRENTS}, {})
     assert isinstance(output, Log)
     [message] = output.lines
     assert (message.text, message.time) == (None, None)
@@ -1128,7 +1158,7 @@ def test_a_cancelled_search_stops_at_the_next_message(monkeypatch: pytest.Monkey
         {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(50)
     ]
     with pytest.raises(RuntimeError, match="cancelled"):
-        qb._window(rows, 0, 10, "zz")
+        qb._window(rows, 0, 10, "zz", [])
     assert len(seen) == 3
 
 
@@ -1140,9 +1170,9 @@ async def test_a_cancelled_search_frees_its_slot_at_once(monkeypatch: pytest.Mon
 
     real = qb._message
 
-    def slow(item: Any) -> Any:
+    def slow(item: Any, declared: Any) -> Any:
         time.sleep(0.01)
-        return real(item)
+        return real(item, declared)
 
     monkeypatch.setattr(qb, "_message", slow)
     rows = [
@@ -1151,11 +1181,11 @@ async def test_a_cancelled_search_frees_its_slot_at_once(monkeypatch: pytest.Mon
     started = time.perf_counter()
     async with anyio.create_task_group() as group:
         for _ in range(2):
-            group.start_soon(masking, qb.POOL, qb._window, rows, 0, 5, "zz")
+            group.start_soon(masking, qb.POOL, qb._window, rows, 0, 5, "zz", [])
         await anyio.sleep(0.2)
         group.cancel_scope.cancel()
     assert time.perf_counter() - started < 3
-    small = await masking(qb.POOL, qb._window, rows[:3], 0, 5, "m")
+    small = await masking(qb.POOL, qb._window, rows[:3], 0, 5, "m", [])
     assert len(small[0]) == 3
     assert time.perf_counter() - started < 4
 
@@ -1207,13 +1237,13 @@ def test_a_long_search_gives_way_to_others_between_messages(
     rows = [
         {"id": n, "type": WARNING, "timestamp": LONG_AGO, "message": f"m {n}"} for n in range(20)
     ]
-    qb._window(rows, 0, 5, "zz")
+    qb._window(rows, 0, 5, "zz", [])
     assert slept == [qb.SEARCH_REST] * 20
     slept.clear()
     monkeypatch.setattr(qb, "SEARCH_WORK", 3600.0)
-    qb._window(rows, 0, 5, "zz")
+    qb._window(rows, 0, 5, "zz", [])
     assert slept == []
-    qb._window(rows, 0, 5, None)
+    qb._window(rows, 0, 5, None, [])
     assert slept == []
 
 

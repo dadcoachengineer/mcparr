@@ -41,8 +41,9 @@ The reads, each from a ``POST /json``:
   transfer;
 - ``core.get_torrents_status`` with an empty filter and named keys: the torrents;
 - ``core.get_enabled_plugins`` and ``label.get_labels``: whether the Label plugin is on, and its
-  names (Deluge keeps answering ``label.get_labels`` with the old names after the plugin is turned
-  off, so the enabled plugins decide).
+  names, which are masked with the values of the torrents' read above (Deluge keeps answering
+  ``label.get_labels`` with the old names after the plugin is turned off, so the enabled plugins
+  decide).
 
 Never returned: a torrent's hash (the key of Deluge's answer, read to make its download code,
 :mod:`mcparr.download_code`), tracker URLs (which carry passkeys: ``trackers`` is read only to
@@ -92,7 +93,12 @@ from mcparr.kinds.common import (
 )
 from mcparr.kinds.servarr import NoOptions
 from mcparr.masking_policy import ValueKind
-from mcparr.outbound.client import Response, ServiceClient, ServiceError
+from mcparr.outbound.client import (
+    Response,
+    ResponseTooLarge,
+    ServiceClient,
+    ServiceError,
+)
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
     LoginForm,
@@ -102,7 +108,7 @@ from mcparr.outbound.login import (
 from mcparr.outbound.rules import BodyKind, FreeStr, RequestList, RequestRule
 from mcparr.safety import masker
 from mcparr.safety.urls import Budget
-from mcparr.tools.registry import AppError, ToolContext, ToolOutput, ToolSpec
+from mcparr.tools.registry import AppError, ToolContext, ToolError, ToolOutput, ToolSpec
 
 KIND: Final = "deluge"
 PATH: Final = "/json"
@@ -679,6 +685,15 @@ def _cut(listed: object, instance: str) -> list[dict[str, Any]]:
     return [item[2] for item in items]
 
 
+async def _library(client: ServiceClient, instance: str) -> list[dict[str, Any]]:
+    """Every torrent, newest first, each cut to the keys asked for. A list of every torrent is up
+    to 48 MiB and about seven times that in memory while it is parsed and cut: one such read at a
+    time for each instance."""
+    async with _lock(instance):
+        answer = await _call(client, "torrents", threaded=True)
+        return await masking(POOL, _cut, answer, instance)
+
+
 def _has_label(item: Mapping[str, Any], wanted: str | None, state: TorrentState) -> bool:
     if wanted is not None and item.get("label") != wanted:
         return False
@@ -691,12 +706,7 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
     try:
         await _daemon(client)
         paused = flag(await _call(client, "paused"))
-        # A list of every torrent is up to 48 MiB and about seven times that in memory while it is
-        # parsed and cut: one such read at a time for each instance.
-        async with _lock(instance):
-            answer = await _call(client, "torrents", threaded=True)
-            listed = await masking(POOL, _cut, answer, instance)
-            del answer
+        listed = await _library(client, instance)
     finally:
         await client.aclose()
     now = _now()
@@ -731,10 +741,19 @@ async def torrents(context: ToolContext, arguments: TorrentsInput) -> Torrents:
 
 
 class Categories(tq.Categories):
-    """Deluge's label names (the Label plugin's). ``note`` says so if the plugin is off."""
+    """Deluge's label names (the Label plugin's), masked as ``deluge_torrents`` masks them, with
+    the tracker values of every torrent. ``note`` says so if the plugin is off, or if the names are
+    all hidden instead."""
 
     kind = KIND
     note: str | None = None
+
+    def text(self) -> str:
+        if self.note is None:
+            return super().text()
+        # Before the list, so that a text that is cut keeps it.
+        head, _, names = super().text().partition("\n")
+        return "\n".join((head, self.note, names))
 
 
 async def categories(context: ToolContext, arguments: InstanceInput) -> Categories:
@@ -748,13 +767,32 @@ async def categories(context: ToolContext, arguments: InstanceInput) -> Categori
         if "Label" not in enabled:
             return Categories(instance=instance, categories=[], note=_NO_LABELS)
         try:
-            names = as_list(await _call(client, "labels", allow_unknown=True), KIND, instance)
+            answer = as_list(await _call(client, "labels", allow_unknown=True), KIND, instance)
         except _UnknownMethod:
             return Categories(instance=instance, categories=[], note=_NO_LABELS)
+        names = sorted(map(str, answer))
+        # The torrents are read for their tracker values alone (#661). Where they can't be, no
+        # name is shown.
+        listed: list[dict[str, Any]] = []
+        unread: str | None = None
+        if names:
+            try:
+                listed = await _library(client, instance)
+            except ResponseTooLarge:
+                unread = tq.NAMES_HIDDEN
+            except (ServiceError, ToolError):
+                unread = tq.NAMES_UNREAD
     finally:
         await client.aclose()
+    if unread is None:
+        shown, note = await masking(POOL, tq.mask_categories, KIND, names, listed, _tracker_urls)
+    else:
+        shown = {name: tq.field(KIND, "category.name", name, None) for name in names}
+        note = unread
     return Categories(
-        instance=instance, categories=tq.category_names(KIND, sorted(map(str, names)))
+        instance=instance,
+        categories=[n for name in names if (n := shown[name]) is not None],
+        note=note,
     )
 
 
@@ -802,12 +840,16 @@ TOOLS: Final = (
     ToolSpec(
         name="deluge_categories",
         title="Deluge labels",
-        description="Deluge's label names (the Label plugin's). Never any other setting.",
+        description=(
+            "Deluge's label names (the Label plugin's). Never any other setting. The torrents are "
+            "read to hide their trackers' passkeys and user names in the names; where that can't "
+            "be done every name is hidden, and `note` says so."
+        ),
         service=KIND,
         input_model=InstanceInput,
         output_model=Categories,
         run=categories,
-        requests=("connected", "plugins", "labels"),
+        requests=("connected", "plugins", "labels", "torrents"),
     ),
 )
 
