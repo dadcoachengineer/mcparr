@@ -45,8 +45,9 @@ and your assistant puts the answers together.
 Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
 indexer down?
 
-**New in 0.7.0:** the first change, monitoring of a Sonarr series. Not every program can show the
-question MCParr asks
+**New in 0.8.0:** more changes, each off until you switch it on: monitoring, quality profiles and
+tags in Sonarr, Radarr and Lidarr, a torrent's category and tags in qBittorrent, a container restart
+and a declined request. Not every program can show the question MCParr asks
 ([which can](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#which-programs-can-show-the-question)).
 
 ## Quickstart
@@ -63,7 +64,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.7
+    image: ghcr.io/dadcoachengineer/mcparr:0.8
     container_name: mcparr
     restart: unless-stopped
     ports:

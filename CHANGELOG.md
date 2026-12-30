@@ -3,7 +3,24 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.8.0
+
+More changes your assistant can make: in Sonarr, Radarr, Lidarr, qBittorrent, Docker and Seerr.
+Each is off until you switch it on, and MCParr asks you first unless you let the assistant confirm.
+Some always need you.
+
+**Upgrading from 0.7.1:**
+
+- Change the image tag from `0.7` to `0.8`, or upgrade the PyPI install, and recreate the container.
+  Then reconnect every client, so that it reads the new tools.
+- Upgrade every MCParr that shares a data folder together, and each computer that runs
+  `mcparr --stdio` by itself.
+- The data folder stays as it is, and the changes you switched on stay on. You can
+  [go back to 0.7.1](docs/install.md#upgrading-to-080-and-going-back).
+- To use the new changes: tags and containers work only for the names you list under **Settings,
+  Changes**, and restarting a container also needs [a second proxy](docs/restart-proxy.md).
+- If you go back to 0.7.1 after making a new `default` token, that token keeps working, but 0.7.1
+  is more likely to miss it if it stands alone in a log line.
 
 **Added:**
 
