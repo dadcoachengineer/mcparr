@@ -52,10 +52,15 @@ def count_reads(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return reads
 
 
-async def test_up_needs_no_login_or_token(site: Site) -> None:
-    assert await ask(site) == UP
-    site.admin()
-    assert await ask(site) == UP
+@pytest.mark.usefixtures("always_read")
+async def test_up_needs_no_login_or_token_and_logs_nothing(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.DEBUG, "mcparr.web"):
+        assert await ask(site) == UP
+        site.admin()
+        assert await ask(site) == UP
+    assert [r.getMessage() for r in caplog.records if r.name == "mcparr.web"] == []
 
 
 async def test_up_with_mcp_over_http_switched_off(tmp_path: Path) -> None:
@@ -209,6 +214,17 @@ async def test_a_read_that_hangs_is_down_and_holds_one_thread(
     monkeypatch.setattr(healthz, "ANSWER_SECONDS", 0.05)
     release, ended = threading.Event(), threading.Event()
     reads: list[int] = []
+    waiting: list[int] = []
+    real_read = healthz.HealthCheck._read
+
+    def read(self: healthz.HealthCheck) -> bool:
+        waiting.append(1)
+        try:
+            return real_read(self)
+        finally:
+            waiting.pop()
+
+    monkeypatch.setattr(healthz.HealthCheck, "_read", read)
     real = Database.check_readable
 
     def hangs(self: Database, *, busy: float) -> None:
@@ -229,6 +245,10 @@ async def test_a_read_that_hangs_is_down_and_holds_one_thread(
             for _ in range(5):
                 assert await ask(site) == DOWN
             assert len(reads) == 1
+            # The later reads gave up and wait for nothing: only the first is still there.
+            with anyio.fail_after(30):
+                while len(waiting) > 1:
+                    await anyio.sleep(0.01)
         finally:
             release.set()
         assert await anyio.to_thread.run_sync(ended.wait, 30)
