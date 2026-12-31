@@ -303,9 +303,9 @@ function movedWords(fields: string[], containers: ChangeContainers[]): string {
 // The page's reading of the settings; ``elsewhere`` while config.yaml has moved on under it.
 type Reading = ChangeSettings & { elsewhere?: boolean };
 
-// The page as it was, for the file's own parts, with everything the server does now taken from
-// ``read`` (no row says what is in force while the page is behind): the clock, what it offers and what keeps changes off. The revision stays the one that
-// what is not saved was made against.
+// The page as it was, for the file's own parts, with what the server does now taken from ``read``:
+// the clock, what it offers and what keeps changes off. No row says what is in force while the
+// page is behind. The revision stays the one that what is not saved was made against.
 function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
   const { offered, file_in_force, journal_locked, record_waiting, no_lease, paused_until } = read;
   const running = {
