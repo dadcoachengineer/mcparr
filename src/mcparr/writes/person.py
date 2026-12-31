@@ -79,6 +79,7 @@ from mcparr.writes.journal import LOCK_SECONDS, Entry, Journal
 from mcparr.writes.limits import SERVER_STOPPED, Limits, Reason, Subject
 from mcparr.writes.preview import (
     NOTHING,
+    TIME_LIMIT,
     Call,
     Gate,
     Kept,
@@ -137,7 +138,7 @@ def _noted(reply: Reply, *, after_yes: bool = False) -> Reply:
     if (
         PAUSE_NOTE in first
         or not (again or after_yes or kept)
-        or first.endswith((VOIDED, LEVEL_CHANGED))
+        or first.endswith((VOIDED, LEVEL_CHANGED, TIME_LIMIT))
         or first.startswith("Refused by a limit")
     ):
         return reply
@@ -426,6 +427,8 @@ class PersonConfirms:
 
     def _why_void(self, question: _Question, level: Tier) -> str | None:
         """Why no answer to ``question`` can send from a caller of ``level``, or None."""
+        if self._previews.lapsed(question.kept):
+            return TIME_LIMIT
         if self._service.runtime is not question.ask.gate.runtime:
             return VOIDED
         return LEVEL_CHANGED if level is not question.binding.tier else None
@@ -452,6 +455,13 @@ class PersonConfirms:
                 if isinstance(found, Replay):
                     await self._previews.build_replay(call, found)
                     return _noted(self._confirms.replay(found, FIRST_ANSWERED))
+                preview_id = found.preview_id
+                if preview_id in self._open and self._previews.lapsed(question.kept):
+                    # No yes can send any longer: the question ends, and the call is told why.
+                    call.instance = question.binding.instance
+                    reply = self._void(preview_id, found, TIME_LIMIT, question.declared)
+                    await self._ends_of_a_call()
+                    return reply
                 found.park()  # the question stays as it was
         except (Stop, PreviewInvalid):
             pass
@@ -577,6 +587,11 @@ class PersonConfirms:
         """Count the question against the limits and record it, right before it goes out."""
         ask, kept = question.ask, question.kept
         gate: Gate = ask.gate
+        if self._previews.lapsed(kept):
+            await self._previews.record(
+                call, Reason.GATE, gate.token_id, gate.tier, plan=ask.plan, attempt=preview_id
+            )
+            return Veto(TIME_LIMIT, Reason.GATE.value)
         subject = Subject(
             token_id=gate.token_id,
             tool=call.action.name,

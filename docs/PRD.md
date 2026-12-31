@@ -192,7 +192,9 @@ Each must be proven by a test.
   - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
     synced watchlist may request the title again.
 
-  Each is off by default. MCParr asks you in the conversation before each change, unless you let the
+  Each is off by default. The main switch, **Allow changes**, can have a time limit: 1, 4 or 24
+  hours, or until you turn it off. When the time runs out that switch alone turns off, by the
+  server's clock, and nothing previewed or asked before then is sent. MCParr asks you in the conversation before each change, unless you let the
   assistant confirm; some changes need a person whatever you set. Each change is sent at most once and
   recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr
   makes no other change to an app. Sonarr, Radarr and Lidarr may download things, or drop or unmatch

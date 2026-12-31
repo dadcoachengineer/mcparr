@@ -40,7 +40,7 @@ After a few seconds, **Refresh** on the Changes page shows the change as offered
 assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
-Changes already made stay made.
+Changes already made stay made. **Allow changes** can also have [a time limit](#a-time-limit).
 
 ## Restarting a container
 
@@ -258,6 +258,36 @@ writes:
   person_clients:
     - name-as-activity-shows-it
 ```
+
+## A time limit
+
+**Allow changes** can turn itself off. The page does not offer this yet, so set it in
+`config.yaml`, in UTC:
+
+```yaml
+writes:
+  enabled: true
+  enabled_until: "2027-01-31T18:00:00Z"
+```
+
+Without `enabled_until` there is no limit. The API of the web interface takes a `duration` of 3600,
+14400 or 86400 seconds with `"enabled": true`, or `null` for no limit, and sets the time from the
+server's clock.
+
+When the time comes:
+
+- Only **Allow changes** turns off. The switches for each app and change stay as they are.
+- A change previewed or asked before then is not sent, even if you confirm it later or turn the
+  switch on again. A change already on its way is finished and recorded.
+- The change tools leave your assistant's list, and the **Journal** says that the switch turned off
+  at its time limit. `config.yaml` is left as it is.
+
+A time that MCParr cannot read keeps changes off, and the **Changes** page shows the mistake. A
+running MCParr that has seen the time pass stays off if the clock is set back. One started after
+that reads the clock as it finds it.
+
+MCParr 0.8.1 does not know `enabled_until` and switches nothing on while it is there. Turning
+**Allow changes** off removes it.
 
 ## A torrent's category and tags
 
