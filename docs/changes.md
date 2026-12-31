@@ -29,18 +29,25 @@ can't, no change is made.
 1. In **Settings, General**, switch on **Serve MCP over HTTP**.
 2. In **Settings, Access**, choose **Make a token** and copy it. It is shown only once. Then
    choose **Edit** beside it, set **Level** to **Local changes** and save.
-3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your app,
-   then each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
+3. In **Settings, Changes**, switch on **Allow changes** and choose for how long. Open your app
+   and switch on each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
    connected, give it this token instead and reconnect. If you gave it the **Recommended
    instructions** of an older version, copy the new ones from **Home**: the old ones say that it
    can only read.
 
-After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
-assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
+After a few seconds, **Refresh** on the Changes page lists the change at the top, as offered, and
+your assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps
+above.
 
-To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
-Changes already made stay made. **Allow changes** can also have [a time limit](#a-time-limit).
+To switch it off, turn off the change or **Allow changes** and save, set the token to
+**Read only**, or revoke it. **Turn everything off** turns off **Allow changes** and every change's
+switch, and saves at once; who confirms, the lists and the limits stay. Changes already made stay
+made. **Allow changes** can also have [a time limit](#a-time-limit).
+
+In `config.yaml` each app also has a switch for each kind of change, such as `local`. The page
+writes it with the change's own switch. Where a change's own switch is on and its kind's is off,
+the page shows it as off, and turning on another change of that kind writes it as off.
 
 ## Restarting a container
 
@@ -136,7 +143,8 @@ answer for you.
 
 ### Letting the assistant confirm
 
-On the Changes page, under **Who confirms**, you can change **A person** to **The assistant**.
+On the Changes page, open the app. Beside a change that is on, under **Who confirms**, you can
+change **Me** to **The assistant**. The choice covers every instance of the app.
 MCParr then does not ask you. It tells the assistant to show you the change first and wait for your
 yes, but it cannot check that. **The assistant can make the change without showing it to you.**
 
@@ -261,8 +269,9 @@ writes:
 
 ## A time limit
 
-**Allow changes** can turn itself off. The page does not offer this yet, so set it in
-`config.yaml`, in UTC:
+**Allow changes** can turn itself off. When you switch it on, the page offers **For 1 hour**,
+**For 4 hours**, **For 24 hours** and **Until I turn it off**, and while it is on you can choose
+again. The page shows when it turns off. In `config.yaml` that time is in UTC:
 
 ```yaml
 writes:
@@ -281,6 +290,8 @@ When the time comes:
   switch on again. A change already on its way is finished and recorded.
 - The change tools leave your assistant's list, and the **Journal** says that the switch turned off
   at its time limit. `config.yaml` is left as it is.
+
+The page then shows the switch off and says it turned off at its time limit.
 
 A time that MCParr cannot read keeps changes off, and the **Changes** page shows the mistake. A
 running MCParr that has seen the time pass stays off if the clock is set back. One started after
@@ -310,9 +321,9 @@ can't tell about, or a new tag, a person confirms even if you let the assistant.
 
 ## Tags and containers
 
-**Settings, Changes** shows the tag lists when you have qBittorrent, Sonarr, Radarr or Lidarr set
-up, and the container lists for each Docker instance. Type one name per line, then save. You can
-also write them in the `writes` section of `config.yaml`:
+**Settings, Changes** shows **Tags it may use** in each qBittorrent, Sonarr, Radarr and Lidarr
+instance (one list for all of them), **Protected tags** under **Advanced**, and the container lists
+in each Docker instance. Type one name per line, then save. You can also write them in the `writes` section of `config.yaml`:
 
 ```yaml
 writes:
@@ -330,7 +341,7 @@ writes:
 
 | Setting | On the page | What it does |
 | --- | --- | --- |
-| `tags.allowed` | **Tags MCParr may change** | Only these tags are added or removed. Empty: none. |
+| `tags.allowed` | **Tags it may use** | Only these tags are added or removed. Empty: none. |
 | `tags.protected` | **Protected tags** | These tags are never added or removed. |
 | `restartable` | **May be restarted** | Only these containers are restarted. Empty: none. |
 | `safe_to_bounce` | **Safe to restart without asking you** | See below. |
@@ -348,8 +359,8 @@ removed.
 
 MCParr can refuse a name that is on your lists: one that contains a user name, password or key it
 holds, such as the tag `alex-picks` where `alex` is the user name of an app. The answer names the
-possible causes and does not say which it was. The page warns you of a saved name under **Tags MCParr
-may change** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
+possible causes and does not say which it was. The page warns you of a saved name under **Tags
+it may use** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
 case that Sonarr, Radarr and Lidarr use. It does not warn of a password or key, even one that is
 also a user name, since that would confirm a guess. A user name you changed still counts for a while
 (see **Changed credentials** under [Instances](web-interface.md#instances)).

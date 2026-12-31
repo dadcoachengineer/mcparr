@@ -6,12 +6,19 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { Page } from "@playwright/test";
+
+import { expect } from "./test";
+
 export const LONG = "Living room television archive of everything we ever recorded, second copy";
 
 export const CHANGES = {
   revision: "r1",
   has_actions: true,
   enabled: false,
+  enabled_until: null as string | null,
+  seconds_left: null as number | null,
+  time_limit_ended: false,
   offered: [] as { title: string; instances: string[] }[],
   file_in_force: true,
   journal_locked: false,
@@ -216,7 +223,8 @@ export const LISTS = {
   enabled: true,
   fold: FOLD,
   instances: [
-    ...CHANGES.instances,
+    // One Sonarr, with a change of tags that is on, so that the tag lists stand in one place.
+    { ...CHANGES.instances[1]!, name: "sonarr", label: "sonarr" },
     {
       name: "docker",
       label: "docker",
@@ -258,3 +266,14 @@ export const LISTS = {
     },
   ],
 };
+
+// Every app of the page, opened, and Advanced.
+export async function openAll(page: Page): Promise<void> {
+  await expect(page.getByRole("switch", { name: "Allow changes" })).toBeVisible();
+  for (const part of await page.locator("details.change-app, details.advanced").all()) {
+    if ((await part.getAttribute("open")) === null) {
+      await part.locator(":scope > summary").click();
+      await expect(part).toHaveAttribute("open", "");
+    }
+  }
+}

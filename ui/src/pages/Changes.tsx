@@ -1,4 +1,4 @@
-import { RefreshCw, Save } from "lucide-react";
+import { ChevronRight, RefreshCw, Save } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -15,36 +15,51 @@ import {
 } from "../api";
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
-import { formatTime, useLeaveGuard } from "../hooks";
+import { formatEnd, formatTime, useLeaveGuard } from "../hooks";
 import {
   ContainerLists,
+  type Delegated,
+  type ListEdit,
   listChanged,
   listName,
   namesOf,
   savedLists,
-  TagLists,
+  type SwitchedOn,
+  TagList,
 } from "./ChangeLists";
+import { anythingOn, everythingOff, instancePatch, switchedOn } from "./changeSwitches";
 import { ToolSwitch } from "./Tools";
 
 // Settings, Changes: what an assistant may change. Everything is off until it is switched on here,
-// and a change is offered only with the main switch, the switch of its kind on the instance and
-// its own switch all on. A change applies when it is saved. Beside a switch that lets more be
-// changed, a warning stands from the moment it is turned on.
+// and a change is offered only with Allow changes and its own switch on (and the switch of its
+// kind, which the page writes with it: changeSwitches.ts). A change applies when it is saved; "Turn
+// everything off" saves at once. A warning stands from the moment a switch that lets more be
+// changed is turned on.
 
-// What was changed on the page and is not saved: switches by key, numbers and lists as typed.
+// What was changed on the page and is not saved: switches by key, numbers and lists as typed, and
+// how long Allow changes is to be on for, in seconds or null for no limit.
 interface Draft {
   switches: Record<string, boolean>;
   numbers: Record<string, string>;
   lists: Record<string, string>;
+  duration?: number | null;
 }
 
 const EMPTY: Draft = { switches: {}, numbers: {}, lists: {} };
 const MAIN = "enabled";
-// How often a shown pause is asked for again.
+const DURATION = "duration";
+const DURATIONS: readonly (readonly [number | null, string])[] = [
+  [3600, "For 1 hour"],
+  [14400, "For 4 hours"],
+  [86400, "For 24 hours"],
+  [null, "Until I turn it off"],
+];
+// How often a shown pause is asked for again, and a failed look at the time limit.
 const ASK_PAUSE_MS = 30_000;
 // How long one such question may take. Less than a turn, so that the next one can ask.
 const ASK_LIMIT_MS = 20_000;
-const classKey = (instance: string, cls: string): string => `class ${instance} ${cls}`;
+// The longest a timer is set for: a limit written by hand can be further off than a timer takes.
+const LONGEST_WAIT_SECONDS = 3600;
 const actionKey = (instance: string, action: string): string => `action ${instance} ${action}`;
 // On means that the assistant confirms.
 const delegateKey = (action: string): string => `delegate ${action}`;
@@ -131,15 +146,12 @@ function typed(limit: ChangeLimit, text: string): number | null {
 const shownNumber = (limit: ChangeLimit): string =>
   limit.value === null ? "" : String(limit.value);
 
-// The switches as config.yaml has them.
+// The switches as the page shows what config.yaml holds.
 function savedSwitches(settings: ChangeSettings): Record<string, boolean> {
   const found: Record<string, boolean> = { [MAIN]: settings.enabled };
   for (const instance of settings.instances) {
-    for (const [cls, on] of Object.entries(instance.classes)) {
-      found[classKey(instance.name, cls)] = on;
-    }
     for (const action of instance.actions) {
-      found[actionKey(instance.name, action.name)] = action.on;
+      found[actionKey(instance.name, action.name)] = switchedOn(instance, action);
     }
   }
   // Where a person confirms everything, no choice is taken, so none can be an edit.
@@ -149,12 +161,23 @@ function savedSwitches(settings: ChangeSettings): Record<string, boolean> {
   return found;
 }
 
+// A new time for Allow changes that is on already. Turning it on is the switch's own edit.
+function durationEdited(settings: ChangeSettings, draft: Draft): boolean {
+  return (
+    settings.enabled &&
+    draft.switches[MAIN] !== false &&
+    draft.duration !== undefined &&
+    !(draft.duration === null && settings.enabled_until === null)
+  );
+}
+
 function editedKeys(settings: ChangeSettings, draft: Draft): string[] {
   const saved = savedSwitches(settings);
   // A switch the page no longer offers is no edit: nothing could send it or take it back.
   const switches = Object.entries(draft.switches)
     .filter(([key, on]) => key in saved && saved[key] !== on)
     .map(([key]) => key);
+  const duration = durationEdited(settings, draft) ? [DURATION] : [];
   const numbers = settings.limits
     .filter((limit) => {
       const text = draft.numbers[limit.key];
@@ -165,7 +188,7 @@ function editedKeys(settings: ChangeSettings, draft: Draft): string[] {
   const lists = Object.entries(draft.lists)
     .filter(([key, text]) => listChanged(offered[key] ?? [], text) && key in offered)
     .map(([key]) => key);
-  return [...switches, ...numbers, ...lists];
+  return [...switches, ...duration, ...numbers, ...lists];
 }
 
 // A value equal to the saved one is no change: it leaves the draft, so that it cannot come back as
@@ -174,10 +197,13 @@ function pruned(settings: ChangeSettings, draft: Draft): Draft {
   const edited = new Set(editedKeys(settings, draft));
   const only = <T,>(values: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(values).filter(([key]) => edited.has(key)));
+  // A time goes with Allow changes turned on here, or with a new time for it while it is on.
+  const timed = edited.has(MAIN) ? draft.switches[MAIN] === true : edited.has(DURATION);
   return {
     switches: only(draft.switches),
     numbers: only(draft.numbers),
     lists: only(draft.lists),
+    ...(timed && draft.duration !== undefined ? { duration: draft.duration } : {}),
   };
 }
 
@@ -188,23 +214,19 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
   if (edited.has(MAIN)) {
     patch.enabled = draft.switches[MAIN] === true;
   }
+  if (patch.enabled === true || edited.has(DURATION)) {
+    patch.enabled = true;
+    // For 1 hour unless another time was chosen: the first choice the page shows.
+    patch.duration = draft.duration === undefined ? 3600 : draft.duration;
+  }
   for (const instance of settings.instances) {
-    const classes: Record<string, boolean> = {};
-    const actions: Record<string, boolean> = {};
-    for (const cls of Object.keys(instance.classes)) {
-      const key = classKey(instance.name, cls);
-      if (edited.has(key)) {
-        classes[cls] = draft.switches[key] === true;
-      }
-    }
-    for (const action of instance.actions) {
+    const touched = instance.actions.flatMap((action) => {
       const key = actionKey(instance.name, action.name);
-      if (edited.has(key)) {
-        actions[action.name] = draft.switches[key] === true;
-      }
-    }
-    if (Object.keys(classes).length + Object.keys(actions).length > 0) {
-      patch.instances = { ...patch.instances, [instance.name]: { classes, actions } };
+      return edited.has(key) ? [[action.name, draft.switches[key] === true] as const] : [];
+    });
+    const one = instancePatch(instance, Object.fromEntries(touched));
+    if (one !== null) {
+      patch.instances = { ...patch.instances, [instance.name]: one };
     }
   }
   for (const choice of settings.confirmers) {
@@ -259,29 +281,41 @@ export function ChangesPage(): ReactNode {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  // The apps that stand open.
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  // What "Turn everything off" came to.
+  const [offSaid, setOffSaid] = useState("");
+  const [offError, setOffError] = useState<string | null>(null);
   // Only the latest read may set the page. It counts again when a read or a save sets it, so
   // that an answer asked for before then is dropped.
   const latest = useRef(0);
-  // Where focus goes after a save: the button that was pressed is then disabled.
+  // Where focus goes after a save: the button that was pressed may then be disabled.
   const status = useRef<HTMLSpanElement>(null);
-  const [landed, setLanded] = useState(false);
+  const offStatus = useRef<HTMLParagraphElement>(null);
+  const [landed, setLanded] = useState<"save" | "off" | null>(null);
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
   // The lists that other saves changed under this page, until it is read or saved afresh.
   const [moved, setMoved] = useState<string[]>([]);
 
-  // To the list the server refused, once it can be typed in again.
+  // To the list the server refused, once it can be typed in again: the one that stands open.
   useEffect(() => {
     if (refused !== null && !busy) {
-      document.querySelector<HTMLElement>(`[data-field="${refused.field}"]`)?.focus();
+      document.querySelector<HTMLElement>(`details[open] [data-field="${refused.field}"]`)?.focus();
     }
   }, [refused, busy]);
 
   useEffect(() => {
-    if (landed) {
-      status.current?.focus();
-      setLanded(false);
+    if (landed !== null) {
+      (landed === "save" ? status : offStatus).current?.focus();
+      setLanded(null);
     }
   }, [landed]);
+
+  const forget = (): void => {
+    setSaved(false);
+    setOffSaid("");
+    setOffError(null);
+  };
 
   const load = useCallback(async (): Promise<void> => {
     const id = ++latest.current;
@@ -295,6 +329,8 @@ export function ChangesPage(): ReactNode {
         setRefused(null);
         setMoved([]);
         setSaved(false);
+        setOffSaid("");
+        setOffError(null);
       }
     } catch (caught) {
       if (id === latest.current) {
@@ -351,9 +387,140 @@ export function ChangesPage(): ReactNode {
     };
   }, [paused]);
 
+  // Where Allow changes has a time limit, the page is read again when it is up, and when it is
+  // seen again. The wait is the server's own count of seconds, so the browser's clock has no part.
+  const current_ = useRef<ChangeSettings | null>(null);
+  current_.current = settings;
+  const until = settings?.enabled === true ? settings.enabled_until : null;
+  const secondsLeft = settings?.seconds_left ?? null;
+  useEffect(() => {
+    if (until === null || secondsLeft === null) {
+      return undefined;
+    }
+    let asking = false;
+    let left = false;
+    let timer = 0;
+    const wait = (seconds: number): void => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(
+        () => void ask(),
+        Math.min(seconds, LONGEST_WAIT_SECONDS) * 1000,
+      );
+    };
+    async function ask(): Promise<void> {
+      if (asking) {
+        return;
+      }
+      asking = true;
+      const id = latest.current;
+      const limit = new AbortController();
+      const giveUp = window.setTimeout(() => limit.abort(), ASK_LIMIT_MS);
+      let next = ASK_PAUSE_MS / 1000;
+      try {
+        const read = await changeSettings(limit.signal);
+        const before = current_.current;
+        if (!left && id === latest.current && before !== null) {
+          latest.current += 1;
+          setSettings(read);
+          if (read.revision !== null) {
+            setDraft((old) => ({ ...pruned(read, old), lists: old.lists }));
+            const changed = movedLists(before, read);
+            setMoved((old) => [...new Set([...old, ...changed])]);
+          }
+          next = (read.seconds_left ?? next - 1) + 1;
+        }
+      } catch {
+        // Asked again after a while.
+      } finally {
+        window.clearTimeout(giveUp);
+        asking = false;
+        if (!left) {
+          wait(next);
+        }
+      }
+    }
+    const seen = (): void => {
+      if (document.visibilityState === "visible") {
+        void ask();
+      }
+    };
+    wait(secondsLeft + 1);
+    document.addEventListener("visibilitychange", seen);
+    return () => {
+      left = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", seen);
+    };
+  }, [until, secondsLeft]);
+
   const usable = settings !== null && settings.revision !== null;
   const edited = usable ? editedKeys(settings, draft) : [];
   useLeaveGuard(edited.length > 0, (route) => route === "/settings/changes");
+
+  // Where the list that the server refused stands: it is opened.
+  function reveal(before: ChangeSettings, field: string): void {
+    const [section, name] = field.split(".");
+    if (field === "tags.protected") {
+      setAdvanced(true);
+      return;
+    }
+    const tagged = before.instances.filter((one) => before.tags?.apps.includes(one.app));
+    const at =
+      section === "containers"
+        ? name
+        : section === "tags"
+          ? (tagged.find((one) => open[one.name] === true) ?? tagged[0])?.name
+          : undefined;
+    if (at !== undefined) {
+      setOpen((old) => ({ ...old, [at]: true }));
+    }
+  }
+
+  // After a refused save: what is there now is read again, and what was changed here is kept
+  // beside it. Gives the words to say.
+  async function readAgain(
+    before: ChangeSettings,
+    id: number,
+    caught: unknown,
+  ): Promise<string> {
+    let message = describeError(caught);
+    try {
+      const read = await changeSettings();
+      if (id === latest.current) {
+        latest.current += 1;
+        setSettings(read);
+        // What was typed in a list that is no longer offered goes, and that is said.
+        let dropped: string[] = [];
+        if (read.revision !== null) {
+          const offered = savedLists(read);
+          const typedLists = Object.keys(pruned(before, draft).lists);
+          dropped = typedLists.filter((key) => !(key in offered));
+          // First against what the page had: what said no change then, such as a list typed
+          // back or a blank line more, must not come to be one against what is there now.
+          setDraft((old) => pruned(read, pruned(before, old)));
+        }
+        if (caught instanceof ApiError && caught.status === 409) {
+          message = `${message}. The page has been read again: check it, then save.`;
+          const changed = movedLists(before, read);
+          if (changed.length > 0) {
+            setMoved((old) => [...new Set([...old, ...changed])]);
+            const containers = read.containers ?? [];
+            const named = changed.map((field) => listName(field, containers)).join("; ");
+            message = `${message} Another save changed these lists: ${named}.`;
+          }
+        }
+        if (dropped.length > 0) {
+          const containers = before.containers ?? [];
+          const named = dropped.map((field) => listName(field, containers)).join("; ");
+          const why = "as they can't be edited here now";
+          message = `${message.replace(/\.$/, "")}. What you typed was dropped, ${why}: ${named}.`;
+        }
+      }
+    } catch {
+      // The first failure is the one to say.
+    }
+    return message;
+  }
 
   async function save(): Promise<void> {
     if (settings === null || settings.revision === null || edited.length === 0) {
@@ -371,6 +538,7 @@ export function ChangesPage(): ReactNode {
     setBusy(true);
     setError(null);
     setRefused(null);
+    forget();
     const id = ++latest.current;
     try {
       const written = await saveChangeSettings(settings.revision, patchOf(settings, draft));
@@ -379,49 +547,69 @@ export function ChangesPage(): ReactNode {
       setDraft(EMPTY);
       setMoved([]);
       setSaved(true);
-      setLanded(true);
+      setLanded("save");
     } catch (caught) {
-      let message = describeError(caught);
       if (caught instanceof ApiError && caught.field !== null) {
-        setRefused({ field: caught.field, message });
+        setRefused({ field: caught.field, message: describeError(caught) });
+        reveal(settings, caught.field);
       }
-      // What is there now is read again, and what was changed here is kept beside it.
+      setError(await readAgain(settings, id, caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Saved at once, from what is saved: nothing typed or switched here goes with it. An unsaved
+  // switch of a change, or of Allow changes, is dropped, since saving it later would turn something
+  // on again; every other unsaved edit stays.
+  async function allOff(): Promise<void> {
+    if (settings === null || settings.revision === null) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setRefused(null);
+    forget();
+    const dropSwitches = (old: Draft): Draft => ({
+      numbers: old.numbers,
+      lists: old.lists,
+      switches: Object.fromEntries(
+        Object.entries(old.switches).filter(([key]) => key.startsWith("delegate ")),
+      ),
+    });
+    const id = ++latest.current;
+    let before = settings;
+    try {
+      let written: ChangeSettings;
       try {
-        const read = await changeSettings();
-        if (id === latest.current) {
-          latest.current += 1;
-          setSettings(read);
-          // What was typed in a list that is no longer offered goes, and that is said.
-          let dropped: string[] = [];
-          if (read.revision !== null) {
-            const offered = savedLists(read);
-            const typedLists = Object.keys(pruned(settings, draft).lists);
-            dropped = typedLists.filter((key) => !(key in offered));
-            // First against what the page had: what said no change then, such as a list typed
-            // back or a blank line more, must not come to be one against what is there now.
-            setDraft((old) => pruned(read, pruned(settings, old)));
-          }
-          if (caught instanceof ApiError && caught.status === 409) {
-            message = `${message}. The page has been read again: check it, then save.`;
-            const changed = movedLists(settings, read);
-            if (changed.length > 0) {
-              setMoved((old) => [...new Set([...old, ...changed])]);
-              const containers = read.containers ?? [];
-              const named = changed.map((field) => listName(field, containers)).join("; ");
-              message = `${message} Another save changed these lists: ${named}.`;
-            }
-          }
-          if (dropped.length > 0) {
-            const containers = settings.containers ?? [];
-            const named = dropped.map((field) => listName(field, containers)).join("; ");
-            const why = "as they can't be edited here now";
-            message = `${message.replace(/\.$/, "")}. What you typed was dropped, ${why}: ${named}.`;
-          }
+        written = await saveChangeSettings(settings.revision, everythingOff(settings));
+      } catch (caught) {
+        if (!(caught instanceof ApiError && caught.status === 409)) {
+          throw caught;
         }
-      } catch {
-        // The first failure is the one to say.
+        // Another save came first. Off is off: it is written again over what is there now.
+        const read = await changeSettings();
+        if (read.revision === null) {
+          throw caught;
+        }
+        before = read;
+        written = await saveChangeSettings(read.revision, everythingOff(read));
       }
-      setError(message);
+      latest.current += 1;
+      setSettings(written);
+      const kept = pruned(written, pruned(settings, dropSwitches(draft)));
+      setDraft(kept);
+      setMoved(movedLists(settings, written));
+      const still = (written.offered?.length ?? 0) > 0;
+      const said = still
+        ? "Saved, but the server still offers what is listed here."
+        : "Everything is off.";
+      const rest = editedKeys(written, kept).length > 0 ? " Your other edits are not saved." : "";
+      setOffSaid(said + rest);
+      setLanded("off");
+    } catch (caught) {
+      setDraft(dropSwitches);
+      setOffError(`Not turned off. ${await readAgain(before, id, caught)}`);
     } finally {
       setBusy(false);
     }
@@ -442,46 +630,61 @@ export function ChangesPage(): ReactNode {
     lists: old.lists,
   });
 
-  const current = usable ? { ...savedSwitches(settings), ...draft.switches } : {};
+  const now = usable ? { ...savedSwitches(settings), ...draft.switches } : {};
   const flip = (key: string): void => {
     if (!usable) {
       return;
     }
-    setSaved(false);
+    forget();
     setDraft((old) =>
       beside(settings, old, {
         ...old,
-        switches: { ...old.switches, [key]: current[key] !== true },
+        switches: { ...old.switches, [key]: now[key] !== true },
       }),
     );
+  };
+  const choose = (duration: number | null | undefined): void => {
+    if (!usable) {
+      return;
+    }
+    forget();
+    setDraft((old) => {
+      const { duration: _, ...rest } = old;
+      return beside(settings, old, duration === undefined ? rest : { ...rest, duration });
+    });
   };
 
   // Not pruned: what is typed stays as typed, also where it comes to say what is saved.
   const change = (field: string, text: string): void => {
-    setSaved(false);
+    forget();
     setError(null);
     setRefused((old) => (old?.field === field ? null : old));
     setDraft((old) => ({ ...old, lists: { ...old.lists, [field]: text } }));
   };
-  const lists = { drafts: draft.lists, edited, moved, refused, disabled: busy, change };
-  const switchedOn = (actions: string[], instance?: string): boolean =>
-    current[MAIN] === true &&
+  const lists: ListEdit = {
+    drafts: draft.lists,
+    edited,
+    moved,
+    refused,
+    disabled: busy,
+    change,
+  };
+  const on: SwitchedOn = (actions, instance) =>
+    now[MAIN] === true &&
     (settings?.instances ?? []).some(
       (one) =>
         one.enabled &&
         (instance === undefined || one.name === instance) &&
         one.actions.some(
           (action) =>
-            actions.includes(action.name) &&
-            current[classKey(one.name, action.class)] === true &&
-            current[actionKey(one.name, action.name)] === true,
+            actions.includes(action.name) && now[actionKey(one.name, action.name)] === true,
         ),
     );
-  const delegated = (actions: string[]): { saved: boolean; form: boolean } => {
+  const delegated: Delegated = (actions) => {
     const saved = usable ? savedSwitches(settings) : {};
     return {
       saved: actions.some((action) => saved[delegateKey(action)] === true),
-      form: actions.some((action) => current[delegateKey(action)] === true),
+      form: actions.some((action) => now[delegateKey(action)] === true),
     };
   };
 
@@ -517,78 +720,85 @@ export function ChangesPage(): ReactNode {
       {settings !== null && settings.revision === null && (
         <>
           <ErrorNote message={settings.error ?? "config.yaml cannot be used"} />
-          <p className="measure">
-            The last good settings stay in force until config.yaml can be used.
-          </p>
+          <p className="measure">The last good settings stay in force.</p>
+          <OnNow settings={settings} />
+          <Warnings settings={settings} />
         </>
       )}
-      {settings !== null && <Running settings={settings} />}
       {usable && !settings.has_actions && (
         <>
+          {(settings.offered?.length ?? 0) > 0 && <OnNow settings={settings} />}
           <section className="card">
             <h2>Nothing to switch on</h2>
-            <p className="measure">
-              This version of MCParr has no change an assistant can make: its tools only read.
-            </p>
+            <p className="measure">This version of MCParr only reads.</p>
           </section>
           <ConfigProblems problems={settings.problems} />
         </>
       )}
       {usable && settings.has_actions && (
         <>
-          <Standing settings={settings} />
-          <ConfigProblems problems={settings.problems} />
-          <section className="card" aria-labelledby="all-changes">
-            <h2 id="all-changes">All changes</h2>
-            <ul className="opt-list">
-              <SwitchRow
-                label="Allow changes"
-                title="Allow changes"
-                on={current[MAIN] === true}
-                unsaved={edited.includes(MAIN)}
-                disabled={busy}
-                onFlip={() => flip(MAIN)}
-                sentence="The main switch. A change also needs its own switches below, and is offered only with all of them on."
-                warning="Once saved, an assistant whose token allows it can change your apps, wherever the switches below are on."
-              />
-            </ul>
-          </section>
-          {settings.instances.length === 0 && (
-            <p className="measure">
-              No instance of an app that has a change is set up. Add one under{" "}
-              <a href="#/instances">Instances</a>.
-            </p>
-          )}
-          {settings.instances.map((instance) => (
-            <InstanceSwitches
-              key={instance.name}
-              instance={instance}
-              current={current}
-              edited={edited}
-              disabled={busy}
-              flip={flip}
-            />
-          ))}
-          <WhoConfirms
+          <TopBox
             settings={settings}
-            current={current}
-            edited={edited}
+            on={now[MAIN] === true}
+            unsaved={edited.includes(MAIN) || edited.includes(DURATION)}
+            duration={draft.duration}
             disabled={busy}
-            flip={flip}
-          />
-          <TagLists settings={settings} edit={lists} on={switchedOn} />
-          <ContainerLists
-            settings={settings}
-            edit={lists}
-            delegated={delegated}
-            on={switchedOn}
-          />
+            onFlip={() => flip(MAIN)}
+            onDuration={choose}
+            onAllOff={() => void allOff()}
+          >
+            <p ref={offStatus} tabIndex={-1} className="off-said" role="status">
+              {offSaid}
+            </p>
+            <ErrorNote message={offError} />
+          </TopBox>
+          <ConfigProblems problems={settings.problems} />
+          <section className="card" aria-labelledby="change-apps">
+            <h2 id="change-apps">Apps</h2>
+            {settings.instances.length === 0 && (
+              <p className="measure">
+                No app with a change is set up. Add one under <a href="#/instances">Instances</a>.
+              </p>
+            )}
+            {settings.all_person && settings.confirmers.length > 0 && (
+              <p className="warn">
+                config.yaml holds a confirmer that cannot be read, so every change asks you. Correct
+                the file to choose here.
+              </p>
+            )}
+            <div className="drawers change-apps">
+              {settings.instances.map((instance) => (
+                <AppRow
+                  key={instance.name}
+                  settings={settings}
+                  instance={instance}
+                  now={now}
+                  edited={edited}
+                  disabled={busy}
+                  open={open[instance.name] === true}
+                  onOpen={(is) => setOpen((old) => ({ ...old, [instance.name]: is }))}
+                  flip={flip}
+                  lists={lists}
+                  on={on}
+                  delegated={delegated}
+                />
+              ))}
+            </div>
+          </section>
           <details
             className="advanced"
             open={advanced}
             onToggle={(event) => setAdvanced(event.currentTarget.open)}
           >
-            <summary>Advanced: limits and times</summary>
+            <summary>
+              Advanced
+              {edited.some(
+                (key) => key === "tags.protected" || settings.limits.some((one) => one.key === key),
+              ) && <span className="pill pill-warning">unsaved</span>}
+              <span className="flag flag-warning">warning</span>
+              <span className="flag flag-error">error</span>
+            </summary>
+            <TagList settings={settings} list="protected" edit={lists} on={on} />
             <form
               className="form settings"
               aria-label="Limits and times"
@@ -604,7 +814,7 @@ export function ChangesPage(): ReactNode {
                   text={draft.numbers[limit.key]}
                   disabled={busy}
                   onChange={(text) => {
-                    setSaved(false);
+                    forget();
                     setError(null);
                     setDraft((old) =>
                       beside(settings, old, {
@@ -619,104 +829,168 @@ export function ChangesPage(): ReactNode {
               <button type="submit" hidden />
             </form>
           </details>
-          <p className="hint">
-            Changes to these settings are written to the <a href="#/journal">Journal</a>. For
-            changes made on this page it also says who made them.
-          </p>
         </>
       )}
     </>
   );
 }
 
-// What the running server offers, which the switches below do not say: they show the file.
-function Running({ settings }: { settings: ChangeSettings }): ReactNode {
+// What the running server offers, which the switches do not say: they show the file.
+function OnNow({ settings }: { settings: ChangeSettings }): ReactNode {
   const offered = settings.offered;
-  if (!settings.has_actions && (offered === null || offered.length === 0)) {
-    return null;
-  }
-  if (offered === null) {
-    return <p className="measure">This process runs no server, so it offers no change.</p>;
-  }
-  const list = offered.map((one) => (
-    <li key={one.title}>
-      {one.title} on {one.instances.join(", ")}
-    </li>
-  ));
   // A file that cannot be used has its own words above.
-  const apart = settings.revision !== null && !settings.file_in_force;
+  const apart = offered !== null && settings.revision !== null && !settings.file_in_force;
+  return (
+    <section className={apart ? "on-now notice" : "on-now"} aria-label="On now">
+      {apart && (
+        <p>
+          The server is not running what config.yaml holds. If it refused the file,{" "}
+          <a href="#/system/logs">System, Logs</a> says why.
+        </p>
+      )}
+      {offered === null ? (
+        <p>This process runs no server, so it offers no change.</p>
+      ) : offered.length === 0 ? (
+        <p>Nothing is on.</p>
+      ) : (
+        <>
+          {(apart || settings.revision === null) && <p>The server still offers:</p>}
+          <ul>
+            {offered.flatMap((one) =>
+              one.instances.map((instance) => (
+                <li key={`${instance} ${one.title}`}>
+                  {instance}: {one.title.charAt(0).toLowerCase() + one.title.slice(1)}
+                </li>
+              )),
+            )}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+// What keeps changes off, or will.
+function Warnings({ settings }: { settings: ChangeSettings }): ReactNode {
   return (
     <>
-      <section className={apart ? "notice" : "card"} aria-label="What the server offers now">
-        {apart && (
-          <>
-            <h2>The server is not running what config.yaml holds</h2>
-            <p className="measure">
-              The switches below show the file. The server has not taken the file. If it refused it,{" "}
-              <a href="#/system/logs">System, Logs</a> says why.
-            </p>
-          </>
-        )}
-        {offered.length === 0 ? (
-          <p className="measure">No changes are offered right now.</p>
-        ) : (
-          <>
-            <p className="measure">
-              <strong>
-                {apart ? "The running server still offers" : "The running server offers"}
-              </strong>
-              , to a token whose level allows it:
-            </p>
-            <ul className="problems">{list}</ul>
-          </>
-        )}
-      </section>
       {settings.journal_locked && (
-        <p className="warn measure" role="status">
-          The journal takes no entry now, so no change can be made. The{" "}
-          <a href="#/journal">Journal</a> page says what is wrong and what to do.
+        <p className="warn" role="status">
+          The journal takes no entry, so nothing can be changed. See{" "}
+          <a href="#/journal">Journal</a>.
         </p>
       )}
       {!settings.journal_locked && settings.record_waiting && (
-        <p className="warn measure" role="status">
+        <p className="warn" role="status">
           A change of these settings is not in the journal yet
-          {offered.length === 0 && ", so no change is offered"}. MCParr tries again by itself.
+          {settings.offered?.length === 0 && ", so no change is offered"}. MCParr tries again by
+          itself.
         </p>
       )}
       {settings.paused_until !== null && (
-        <p className="warn measure" role="status">
+        <p className="warn" role="status">
           Changes are paused after a restored backup, until {formatTime(settings.paused_until)}.
-          Until then every change is refused. The pause ends by itself.
         </p>
       )}
       {settings.no_lease && (
-        <p className="warn measure" role="status">
-          This server does not hold the right to make changes yet, so it offers none. It asks for
-          it every few seconds, and only one server of a data folder can hold it. Refresh the page
-          to see.
+        <p className="warn" role="status">
+          This server does not hold the right to make changes yet, so it offers none. Only one server
+          of a data folder can. Refresh to check.
         </p>
       )}
     </>
   );
 }
 
-// How a change comes to be offered, and whether any token may use it.
-function Standing({ settings }: { settings: ChangeSettings }): ReactNode {
-  const tokens = settings.tokens_allowed;
-  let who = "MCParr can't read the tokens, so it can't say whether one may make changes.";
-  if (tokens === 0) {
-    who = "No token may make changes yet: a new token is read-only.";
-  } else if (tokens !== null) {
-    who = `${tokens} ${tokens === 1 ? "token has" : "tokens have"} a level that allows changes.`;
-  }
+function TopBox(props: {
+  settings: ChangeSettings;
+  // The switch as the page now has it.
+  on: boolean;
+  unsaved: boolean;
+  duration: number | null | undefined;
+  disabled: boolean;
+  onFlip: () => void;
+  onDuration: (duration: number | null | undefined) => void;
+  onAllOff: () => void;
+  children: ReactNode;
+}): ReactNode {
+  const { settings, on, unsaved, duration } = props;
+  const id = useId();
+  const pill = `${id}-pill`;
+  const ends = `${id}-ends`;
+  // On as saved: the time that runs is said, and a new one can be chosen.
+  const running = settings.enabled && on;
+  const starting = !settings.enabled && on;
+  const chosen = duration === undefined ? (starting ? "3600" : "") : String(duration);
+  const described = [...(unsaved ? [pill] : []), ...(running ? [ends] : [])];
   return (
-    <section className="card">
-      <p className="measure">
-        An assistant can make a change only where the main switch, the switch for that kind of
-        change and the change&apos;s own switch are all on. Its token must also have a level that
-        allows it, set under <a href="#/settings/access">Access</a>.
+    <section className={settings.enabled ? "top-box is-on" : "top-box"} aria-label="Changes now">
+      <div className="top-line">
+        <ToolSwitch
+          describedBy={described.length > 0 ? described.join(" ") : undefined}
+          label="Allow changes"
+          checked={on}
+          disabled={props.disabled}
+          onClick={props.onFlip}
+        />
+        <span className="top-title">Allow changes</span>
+        {running && (
+          <span id={ends}>
+            {settings.enabled_until === null
+              ? "No time limit"
+              : `Turns off ${formatEnd(new Date(settings.enabled_until))}`}
+          </span>
+        )}
+        {(running || starting) && (
+          <select
+            aria-label={starting ? "How long" : "Change when it turns off"}
+            value={chosen}
+            disabled={props.disabled}
+            onChange={(event) => {
+              const value = event.target.value;
+              props.onDuration(
+                value === "" ? undefined : value === "null" ? null : Number(value),
+              );
+            }}
+          >
+            {running && <option value="">Change time</option>}
+            {DURATIONS.map(([seconds, words]) => (
+              <option key={words} value={String(seconds)}>
+                {words}
+              </option>
+            ))}
+          </select>
+        )}
+        {unsaved && (
+          <span id={pill} className="pill pill-warning">
+            unsaved
+          </span>
+        )}
+        <button
+          type="button"
+          className="all-off"
+          disabled={props.disabled || !anythingOn(settings)}
+          onClick={props.onAllOff}
+        >
+          Turn everything off
+        </button>
+      </div>
+      <p className="ended" role="status">
+        {settings.time_limit_ended && !on ? "Turned off at its time limit." : ""}
       </p>
-      <p className="hint">{who}</p>
+      {props.children}
+      <OnNow settings={settings} />
+      <Warnings settings={settings} />
+      {settings.tokens_allowed === null && (
+        <p className="hint">
+          MCParr can&apos;t read the tokens, so it can&apos;t say whether one may make changes.
+        </p>
+      )}
+      {settings.tokens_allowed === 0 && (
+        <p className="hint">
+          No token may make changes yet. Set one under <a href="#/settings/access">Access</a>.
+        </p>
+      )}
     </section>
   );
 }
@@ -728,10 +1002,7 @@ function ConfigProblems({ problems }: { problems: string[] }): ReactNode {
   return (
     <section className="card" aria-labelledby="config-problems">
       <h2 id="config-problems">In config.yaml</h2>
-      <p className="hint measure">
-        This is in the writes section of config.yaml and cannot be used. What cannot be read never
-        switches anything on.
-      </p>
+      <p className="hint measure">These cannot be used, and switch nothing on.</p>
       <ul className="problems">
         {problems.map((problem, index) => (
           <li key={index}>
@@ -743,281 +1014,245 @@ function ConfigProblems({ problems }: { problems: string[] }): ReactNode {
   );
 }
 
-function SwitchRow(props: {
-  label: string;
-  title: ReactNode;
-  on: boolean;
-  unsaved: boolean;
-  disabled: boolean;
-  onFlip: () => void;
-  sentence: string;
-  // Said while the switch is turned on and not saved.
-  warning: string;
-  note?: ReactNode;
-  nested?: boolean;
-}): ReactNode {
-  const id = useId();
-  const pill = `${id}-pill`;
-  const note = `${id}-note`;
-  const warning = `${id}-warning`;
-  const described = [
-    ...(props.unsaved ? [pill] : []),
-    ...(props.note === undefined || props.note === null ? [] : [note]),
-    ...(props.unsaved && props.on ? [warning] : []),
-  ];
-  return (
-    <li className={props.nested === true ? "opt-row nested" : "opt-row"}>
-      <ToolSwitch
-        describedBy={described.length > 0 ? described.join(" ") : undefined}
-        label={props.label}
-        checked={props.on}
-        disabled={props.disabled}
-        onClick={props.onFlip}
-      />
-      <div className="opt-main">
-        <span className="opt-title">{props.title}</span>
-        {props.unsaved && (
-          <span id={pill} className="pill pill-warning">
-            unsaved
-          </span>
-        )}
-        <span className="opt-sentence">{props.sentence}</span>
-        {props.note !== undefined && props.note !== null && (
-          <span id={note} className="opt-state">
-            {props.note}
-          </span>
-        )}
-        <div id={warning} aria-live="polite">
-          {props.unsaved && props.on && <p className="warn">{props.warning}</p>}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-function InstanceSwitches(props: {
+// One instance: closed, its name and how many of its changes are on; open, the changes.
+function AppRow(props: {
+  settings: ChangeSettings;
   instance: ChangeInstance;
-  current: Record<string, boolean>;
+  now: Record<string, boolean>;
   edited: string[];
   disabled: boolean;
+  open: boolean;
+  onOpen: (open: boolean) => void;
   flip: (key: string) => void;
+  lists: ListEdit;
+  on: SwitchedOn;
+  delegated: Delegated;
 }): ReactNode {
-  const { instance, current, edited, disabled, flip } = props;
+  const { settings, instance, now, edited } = props;
   const heading = useId();
   const friendly = instance.label === instance.name ? null : instance.label;
+  const tagged = (one: ChangeInstance): boolean => settings.tags?.apps.includes(one.app) === true;
+  const tags = tagged(instance);
+  const containers = settings.containers?.find((one) => one.name === instance.name);
+  const on = instance.actions.filter((one) => now[actionKey(instance.name, one.name)] === true);
+  // Said wherever the warning stands inside: a choice of the assistant counts while its change is
+  // off too.
+  const assistant = instance.actions.some(
+    (one) =>
+      unasked(settings, one, now) &&
+      (on.includes(one) || settings.confirmers.some((choice) => choice.name === one.name)),
+  );
+  // The unsaved edits that stand in this row.
+  const mine = new Set([
+    ...instance.actions.flatMap((one) => [
+      actionKey(instance.name, one.name),
+      delegateKey(one.name),
+    ]),
+    ...(tags ? ["tags.allowed"] : []),
+    ...(containers === undefined
+      ? []
+      : ["restartable", "safe_to_bounce", "essential"].map(
+          (list) => `containers.${instance.name}.${list}`,
+        )),
+  ]);
+  const unsaved = edited.filter((key) => mine.has(key)).length;
   return (
-    <section className="card" aria-labelledby={heading}>
-      <h2 id={heading} className="opt-heading">
-        <InstanceName id={instance.name} label={friendly} app={instance.app} />
-      </h2>
-      {!instance.enabled && (
-        <p className="hint">This instance is disabled, so none of its changes is offered.</p>
-      )}
-      <ul className="opt-list">
-        {Object.keys(instance.classes).map((cls) => {
-          const key = classKey(instance.name, cls);
-          const [title, sentence] = classWords(cls);
-          return [
-            <SwitchRow
-              key={key}
-              label={`${instance.label}: ${title.toLowerCase()}`}
-              title={title}
-              on={current[key] === true}
-              unsaved={edited.includes(key)}
-              disabled={disabled}
-              onFlip={() => flip(key)}
-              sentence={`${sentence} Each one below still has its own switch.`}
-              warning={`Once saved, the changes below that are switched on can be offered for ${instance.label}.`}
-            />,
-            ...instance.actions
-              .filter((action) => action.class === cls)
-              .map((action) => {
-                const own = actionKey(instance.name, action.name);
-                return (
-                  <ActionRow
-                    key={own}
-                    instance={instance}
-                    action={action}
-                    on={current[own] === true}
-                    unsaved={edited.includes(own)}
-                    asksAPerson={
-                      current[delegateKey(action.name)] === undefined
-                        ? action.asks_a_person
-                        : current[delegateKey(action.name)] !== true
-                    }
-                    state={actionState(props, action)}
-                    disabled={disabled}
-                    onFlip={() => flip(own)}
-                  />
-                );
-              }),
-          ];
-        })}
-      </ul>
-    </section>
+    <details
+      className={on.length === 0 ? "drawer change-app idle" : "drawer change-app"}
+      aria-labelledby={heading}
+      open={props.open}
+      onToggle={(event) => props.onOpen(event.currentTarget.open)}
+    >
+      <summary className="drawer-summary change-summary">
+        <ChevronRight className="chevron" size={16} aria-hidden />
+        <span id={heading} className="app-name">
+          <InstanceName id={instance.name} label={friendly} app={instance.app} />
+        </span>
+        <span className="flags">
+          {!instance.enabled && <span className="flag">disabled</span>}
+          {assistant && <span className="flag">assistant confirms</span>}
+          {unsaved > 0 && <span className="pill pill-warning">{unsaved} unsaved</span>}
+          <span className="flag flag-warning">warning</span>
+          <span className="flag flag-error">error</span>
+        </span>
+        <span className="app-tools">{on.length === 0 ? "Off" : `${on.length} on`}</span>
+      </summary>
+      <div className="drawer-body">
+        {!instance.enabled && (
+          <p className="hint app-note">This app is disabled, so none of its changes is offered.</p>
+        )}
+        <ul className="change-list">
+          {instance.actions.map((action) => {
+            const key = actionKey(instance.name, action.name);
+            const choice = settings.confirmers.find((one) => one.name === action.name);
+            return (
+              <ActionRow
+                key={action.name}
+                instance={instance}
+                action={action}
+                choice={choice}
+                several={settings.instances.filter((one) => one.app === instance.app).length > 1}
+                on={now[key] === true}
+                unsaved={edited.includes(key)}
+                delegated={unasked(settings, action, now)}
+                choiceUnsaved={edited.includes(delegateKey(action.name))}
+                allPerson={settings.all_person}
+                state={actionState(instance, action, now, edited)}
+                disabled={props.disabled}
+                onFlip={() => props.flip(key)}
+                onDelegate={() => props.flip(delegateKey(action.name))}
+              />
+            );
+          })}
+        </ul>
+        {tags && (
+          <TagList
+            settings={settings}
+            list="allowed"
+            edit={props.lists}
+            on={props.on}
+            of={instance.label}
+            note={
+              settings.instances.filter(tagged).length > 1 ? "Same list for every app." : undefined
+            }
+          />
+        )}
+        {containers !== undefined && (
+          <ContainerLists
+            settings={settings}
+            one={containers}
+            edit={props.lists}
+            delegated={props.delegated}
+            on={props.on}
+          />
+        )}
+      </div>
+    </details>
   );
 }
 
-// What stands between an action switched on here and its being offered; null while it is off or
-// a switch it hangs on is not saved.
-function actionState(
-  props: { instance: ChangeInstance; current: Record<string, boolean>; edited: string[] },
+// Whether the assistant confirms a change as the page now has it: by the owner's choice where
+// there is one, else as the server says.
+function unasked(
+  settings: ChangeSettings,
   action: ChangeAction,
+  now: Record<string, boolean>,
+): boolean {
+  return settings.confirmers.some((one) => one.name === action.name)
+    ? now[delegateKey(action.name)] === true
+    : !action.asks_a_person;
+}
+
+// What the running server does with a change that its switches do not say; null where they do, or
+// while one of them is not saved.
+function actionState(
+  instance: ChangeInstance,
+  action: ChangeAction,
+  now: Record<string, boolean>,
+  edited: string[],
 ): string | null {
-  const { instance, current, edited } = props;
-  const byClass = classKey(instance.name, action.class);
-  const own = actionKey(instance.name, action.name);
-  if ([MAIN, byClass, own].some((key) => edited.includes(key))) {
+  const key = actionKey(instance.name, action.name);
+  if (edited.includes(MAIN) || edited.includes(key)) {
     return null;
   }
+  const wanted = now[MAIN] === true && now[key] === true;
   if (action.in_force) {
-    return [MAIN, byClass, own].every((key) => current[key] === true)
-      ? "Offered to a token whose level allows it."
-      : "Off in config.yaml, but the running server still offers it.";
+    return wanted ? null : "Off in config.yaml, but the running server still offers it.";
   }
-  if (current[own] !== true) {
-    return null;
-  }
-  if (current[MAIN] !== true) {
-    return "Not offered: the main switch is off.";
-  }
-  if (current[byClass] !== true) {
-    return `Not offered: ${classWords(action.class)[0].toLowerCase()} are off here.`;
-  }
-  if (!instance.enabled) {
-    return "Not offered: the instance is disabled.";
-  }
-  return "Not offered by the running server.";
+  return wanted && instance.enabled ? "Not offered by the running server." : null;
 }
 
 function ActionRow(props: {
   instance: ChangeInstance;
   action: ChangeAction;
+  // Who confirms it, for every instance of its app; undefined where that cannot be chosen.
+  choice: ChangeChoice | undefined;
+  several: boolean;
   on: boolean;
   unsaved: boolean;
-  asksAPerson: boolean;
+  delegated: boolean;
+  choiceUnsaved: boolean;
+  allPerson: boolean;
   state: string | null;
   disabled: boolean;
   onFlip: () => void;
+  onDelegate: () => void;
 }): ReactNode {
-  const { instance, action } = props;
+  const { instance, action, choice, delegated } = props;
+  const id = useId();
+  const pill = `${id}-pill`;
+  const note = `${id}-note`;
+  const warning = `${id}-warning`;
+  const about = `${id}-about`;
+  const turnedOn = props.unsaved && props.on;
+  const described = [
+    ...(props.unsaved ? [pill] : []),
+    ...(props.state === null ? [] : [note]),
+    ...(turnedOn ? [warning] : []),
+  ];
+  // A choice of the assistant stays in view while its change is off: turning it on would use it.
+  const chooses = choice !== undefined && (props.on || delegated || props.choiceUnsaved);
+  // The assistant confirms: said wherever that can come to be used.
+  const warns = delegated && (chooses || props.on);
+  const except = choice === undefined ? action.asks_anyway : choice.asks_anyway;
   return (
-    <SwitchRow
-      nested
-      label={`${instance.label}: ${action.title}`}
-      title={
-        <>
-          {action.title} <code>{action.name}</code>
-        </>
-      }
-      on={props.on}
-      unsaved={props.unsaved}
-      disabled={props.disabled}
-      onFlip={props.onFlip}
-      sentence={action.sentence}
-      warning={
-        props.asksAPerson
-          ? `Once saved, an assistant can ask to do this to ${instance.label}. A person is asked before it is sent.`
-          : action.asks_anyway === null
-            ? `Once saved, an assistant can do this to ${instance.label} without MCParr asking you: it previews, then sends the same call with the preview's code. Keep your client asking before it runs a tool.`
-            : `Once saved, an assistant can do this to ${instance.label}: it previews, then sends the same call with the preview's code. MCParr does not ask you, except ${action.asks_anyway}. Keep your client asking before it runs a tool.`
-      }
-      note={props.state}
-    />
-  );
-}
-
-// One choice for each change that may be delegated, which covers every instance of its app.
-function WhoConfirms(props: {
-  settings: ChangeSettings;
-  current: Record<string, boolean>;
-  edited: string[];
-  disabled: boolean;
-  flip: (key: string) => void;
-}): ReactNode {
-  const { settings, current, edited } = props;
-  const heading = useId();
-  if (settings.confirmers.length === 0) {
-    return null;
-  }
-  return (
-    <section className="card" aria-labelledby={heading}>
-      <h2 id={heading}>Who confirms</h2>
-      <p className="measure">
-        A change is previewed, then confirmed, before it is sent. Each choice here covers every
-        instance of the app.
-      </p>
-      {settings.all_person && (
-        <p className="warn measure">
-          config.yaml holds a confirmer that cannot be read, so a person confirms every change.
-          Correct that file to choose here.
-        </p>
+    <li className="change-row">
+      <ToolSwitch
+        describedBy={described.length > 0 ? described.join(" ") : undefined}
+        label={`${instance.label}: ${action.title}`}
+        checked={props.on}
+        disabled={props.disabled}
+        onClick={props.onFlip}
+      />
+      <div className="change-title">
+        <span className="opt-title">{action.title}</span>
+        {props.unsaved && (
+          <span id={pill} className="pill pill-warning">
+            unsaved
+          </span>
+        )}
+      </div>
+      {chooses && (
+        <div className="change-who">
+          <label className="inline">
+            Who confirms
+            <select
+              aria-label={`Who confirms: ${choice.title} (${choice.app})`}
+              aria-describedby={warns ? about : undefined}
+              value={delegated ? "model" : "person"}
+              disabled={props.disabled || props.allPerson}
+              onChange={(event) => {
+                if ((event.target.value === "model") !== delegated) {
+                  props.onDelegate();
+                }
+              }}
+            >
+              <option value="person">Me</option>
+              <option value="model">The assistant</option>
+            </select>
+          </label>
+          {props.choiceUnsaved && <span className="pill pill-warning">unsaved</span>}
+          {props.several && <span className="hint">For every {choice.app}.</span>}
+        </div>
       )}
-      <ul className="opt-list">
-        {settings.confirmers.map((choice) => {
-          const key = delegateKey(choice.name);
-          return (
-            <ConfirmerRow
-              key={choice.name}
-              choice={choice}
-              delegated={current[key] === true}
-              unsaved={edited.includes(key)}
-              disabled={props.disabled || settings.all_person}
-              onFlip={() => props.flip(key)}
-            />
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-function ConfirmerRow(props: {
-  choice: ChangeChoice;
-  delegated: boolean;
-  unsaved: boolean;
-  disabled: boolean;
-  onFlip: () => void;
-}): ReactNode {
-  const { choice, delegated } = props;
-  const about = useId();
-  return (
-    <li className="opt-row choice">
-      <div className="opt-main">
-        <span className="opt-title">
-          {choice.title} <code>{choice.name}</code>
-        </span>
-        {props.unsaved && <span className="pill pill-warning">unsaved</span>}
-        <select
-          aria-label={`Who confirms: ${choice.title} (${choice.app})`}
-          aria-describedby={about}
-          value={delegated ? "model" : "person"}
-          disabled={props.disabled}
-          onChange={(event) => {
-            if ((event.target.value === "model") !== delegated) {
-              props.onFlip();
-            }
-          }}
-        >
-          <option value="person">A person</option>
-          <option value="model">The assistant</option>
-        </select>
+      {choice === undefined && props.on && action.asks_a_person && (
+        <span className="change-who hint">Always asks me</span>
+      )}
+      <div className="change-notes">
+        {props.state !== null && (
+          <span id={note} className="opt-state app-note">
+            {props.state}
+          </span>
+        )}
+        <div id={warning} aria-live="polite">
+          {turnedOn && <p className="warn">{action.sentence}</p>}
+        </div>
         <div id={about} aria-live="polite">
-          {delegated ? (
-            <p className="warn">
-              The assistant can make this change without showing the preview to anybody. MCParr
-              does not ask you
-              {choice.asks_anyway === null ? "" : `, except ${choice.asks_anyway}`}. Keep your client
-              asking before it runs a tool.
+          {warns && (
+            <p className="warn confirms">
+              MCParr won&apos;t ask you{except === null ? "" : `, except ${except}`}. The assistant
+              can do this without showing anybody. Keep your client asking before it runs a tool.
             </p>
-          ) : (
-            <span className="opt-sentence">
-              MCParr asks you in a program that can show the question, and sends the change only on
-              a yes. MCParr takes that from an older one only if its name is in
-              writes.person_clients in config.yaml; a current one needs no setting. Where the
-              question can&apos;t be shown, the change is not made. A program can also answer by
-              itself.
-            </span>
           )}
         </div>
       </div>

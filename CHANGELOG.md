@@ -5,11 +5,17 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
-- **Allow changes** can have a time limit: `writes.enabled_until` in `config.yaml`, a UTC time, or a
-  `duration` of 1, 4 or 24 hours in the web interface's API. The page offers no choice yet. When the
-  time runs out only that switch turns off, and nothing previewed or asked before then is sent.
-  MCParr 0.8.1 switches nothing on while the key is there
+- **Settings, Changes** is new. At the top: **Allow changes**, what is on now, and **Turn
+  everything off**, which saves at once. Below, one line for each app opens to its changes, who
+  confirms each, and its tags or containers. Protected tags and limits are under **Advanced**.
+- **Allow changes** can turn itself off after 1, 4 or 24 hours, or stay on until you turn it off.
+  The page offers 1 hour first. MCParr 0.8.1 switches nothing on while a time limit is set
   ([changes](docs/changes.md#a-time-limit)).
+- The switch for each kind of change is gone from the page: switching on a change now switches on
+  its kind too. A change that was on under a kind that was off shows as off, and stays off until you
+  switch it on.
+- **Tags MCParr may change** is now **Tags it may use**, and **A person** under **Who confirms** is
+  now **Me**.
 
 ## 0.8.1
 

@@ -125,6 +125,9 @@ function settingWords(
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
   }
+  if (key === "writes.enabled_until") {
+    return ["Time limit of Allow changes", "none"];
+  }
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
     const [, instance = "", name = ""] = action;
@@ -191,6 +194,10 @@ function settingLines(plan: string, labels: Record<string, string>): string[] {
       return values.includes("not set")
         ? []
         : [`the name ${name} now stands for another app or address`];
+    }
+    // The end of a time limit, which nobody saved.
+    if (key === "writes.enabled" && values[1] === "off at its time limit") {
+      return ["Allow changes turned off at its time limit"];
     }
     const [words, unset] = settingWords(key, labels);
     const who = CONFIRMER_KEY.test(key);

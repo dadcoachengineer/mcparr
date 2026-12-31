@@ -1,11 +1,11 @@
 import { type ReactNode, useId } from "react";
 
 import type { ChangeContainers, ChangeSettings, ContainerList } from "../api";
-import { InstanceName } from "../components/InstanceName";
 
 // The lists of tags and containers on Settings, Changes. A name a line. The page is given a list
 // only where a change that reads it can be made here, and a list that config.yaml holds in a way
-// that cannot be read is not offered to type over.
+// that cannot be read is not offered to type over. The tags that may be used and the containers
+// stand with their app, the protected tags under Advanced.
 
 const CONTAINER_LISTS: readonly ContainerList[] = ["restartable", "safe_to_bounce", "essential"];
 
@@ -43,7 +43,7 @@ export function listName(field: string, containers: ChangeContainers[]): string 
   if (section === "tags") {
     return TAG_WORDS[second as TagList].label;
   }
-  // The instance by the name its card shows.
+  // The instance by the name its row shows.
   const label = containers.find((one) => one.name === second)?.label ?? second;
   return `${CONTAINER_WORDS[third as ContainerList].label} on ${label}`;
 }
@@ -73,35 +73,27 @@ interface Words {
 
 export const TAG_WORDS: Record<TagList, Words> = {
   allowed: {
-    label: "Tags MCParr may change",
-    hint:
-      "Spell each tag as the app does. MCParr adds or removes only these. Empty: MCParr " +
-      "changes no tags.",
+    label: "Tags it may use",
+    hint: "One per line, spelled as in the app. Empty: no tag changes.",
   },
   protected: {
     label: "Protected tags",
-    hint:
-      "MCParr never adds or removes these, even if also listed above. Empty: no tag is " +
-      "protected.",
+    hint: "One per line. Never added or removed, even if it may use them.",
   },
 };
 
 export const CONTAINER_WORDS: Record<ContainerList, Words> = {
   restartable: {
     label: "May be restarted",
-    hint: "MCParr restarts only these. Empty: MCParr restarts nothing.",
+    hint: "One per line, as Docker shows it. Empty: nothing is restarted.",
   },
   safe_to_bounce: {
     label: "Safe to restart without asking you",
-    hint:
-      "If you let the assistant confirm restarts, it can restart these without asking you. " +
-      "All others still need your yes. A name here must also be under May be restarted.",
+    hint: "Used only when the assistant confirms. All others ask you.",
   },
   essential: {
     label: "Never restart",
-    hint:
-      "Never restarted, even if listed above. MCParr also refuses some others, such as itself, " +
-      "a proxy it recognizes and databases it knows by name.",
+    hint: "MCParr also refuses some others, such as itself, a proxy it recognizes and databases it knows by name.",
   },
 };
 
@@ -126,6 +118,7 @@ function NameList(
     saved: string[];
     // Told to a screen reader after the label, where the page has several of a kind.
     of?: string;
+    shared?: string | undefined;
     edit: ListEdit;
   },
 ): ReactNode {
@@ -157,6 +150,7 @@ function NameList(
       </div>
       <span id={`${id}-hint`} className="opt-sentence">
         {words.hint}
+        {props.shared !== undefined && ` ${props.shared}`}
       </span>
       <textarea
         id={id}
@@ -254,7 +248,7 @@ function tagsTold(
     allowed: {
       warning: naming(`${lead(on)}, MCParr can also change`, added),
       stuck: stuckNames(refused, now.allowed),
-      notes: [...oneTag(now.allowed), ...notes(naming("Never changed (listed below)", both))],
+      notes: [...oneTag(now.allowed), ...notes(naming("Never changed (protected)", both))],
     },
     protected: {
       warning: naming(`${lead(on)}, MCParr can also change`, without(freed, added)),
@@ -321,16 +315,28 @@ function containersTold(
 const typed = (edit: ListEdit, field: string, saved: string[]): string[] =>
   namesOf(edit.drafts[field] ?? saved.join("\n"));
 
-// "a", "a and b", "a, b and c".
-const inWords = (names: string[]): string =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
-export function TagLists(props: { settings: ChangeSettings; edit: ListEdit; on: SwitchedOn }) {
-  const { settings, edit } = props;
-  const heading = useId();
+// Of the two tag lists, the one asked for.
+export function TagList(props: {
+  settings: ChangeSettings;
+  list: TagList;
+  edit: ListEdit;
+  on: SwitchedOn;
+  // The instance it stands with, for a screen reader.
+  of?: string;
+  // Said where the same list stands with more than one app.
+  note?: string | undefined;
+}): ReactNode {
+  const { settings, edit, list } = props;
   const tags = settings.tags;
   if (tags === undefined) {
     return null;
+  }
+  if (!tags.readable) {
+    return (
+      <p className="warn">
+        MCParr can&apos;t read the tag lists, so it changes no tags. See In config.yaml, above.
+      </p>
+    );
   }
   const told = tagsTold(
     tags,
@@ -341,45 +347,39 @@ export function TagLists(props: { settings: ChangeSettings; edit: ListEdit; on: 
     notInBy(settings.fold ?? {}),
     props.on(tags.actions),
     tags.refused,
-  );
+  )[list];
   return (
-    <section className="card" aria-labelledby={heading}>
-      <h2 id={heading}>Tags</h2>
-      <p className="measure">Used for tag changes in {inWords(tags.apps)}. One tag per line.</p>
-      {tags.readable ? (
-        (["allowed", "protected"] as const).map((list) => (
-          <NameList
-            key={list}
-            field={`tags.${list}`}
-            words={TAG_WORDS[list]}
-            saved={tags[list]}
-            edit={edit}
-            {...told[list]}
-          />
-        ))
-      ) : (
-        <p className="warn measure">
-          MCParr can&apos;t read the tag lists in config.yaml, so it changes no tags. Under In
-          config.yaml, above, it says which list and why. Fix the file to set them here.
-        </p>
-      )}
-    </section>
+    <NameList
+      field={`tags.${list}`}
+      words={TAG_WORDS[list]}
+      saved={tags[list]}
+      edit={edit}
+      shared={props.note}
+      {...(props.of === undefined ? {} : { of: props.of })}
+      {...told}
+    />
   );
 }
 
 // Whether the assistant confirms any of these changes, as saved and as the page now has it.
 export type Delegated = (actions: string[]) => { saved: boolean; form: boolean };
 
-function ContainerCard(props: {
+export function ContainerLists(props: {
+  settings: ChangeSettings;
   one: ChangeContainers;
   edit: ListEdit;
   delegated: Delegated;
-  notIn: NotIn;
-  on: boolean;
+  on: SwitchedOn;
 }): ReactNode {
   const { one, edit } = props;
-  const heading = useId();
-  const friendly = one.label === one.name ? null : one.label;
+  if (!one.readable) {
+    return (
+      <p className="warn">
+        MCParr can&apos;t read the container lists, so it restarts nothing here. See In
+        config.yaml, above.
+      </p>
+    );
+  }
   const now = (list: ContainerList): string[] =>
     typed(edit, `containers.${one.name}.${list}`, one[list]);
   const told = containersTold(
@@ -390,57 +390,18 @@ function ContainerCard(props: {
       essential: now("essential"),
     },
     props.delegated(one.restart_actions),
-    props.notIn,
-    props.on,
+    notInBy(props.settings.fold ?? {}),
+    props.on(one.actions, one.name),
   );
-  return (
-    <section className="card" aria-labelledby={heading}>
-      <h2 id={heading} className="opt-heading">
-        Containers to restart: <InstanceName id={one.name} label={friendly} app={one.app} />
-      </h2>
-      {!one.enabled && (
-        <p className="hint">This instance is disabled, so none of its changes is offered.</p>
-      )}
-      {one.readable ? (
-        <>
-          <p className="measure">One container name per line, as Docker shows it.</p>
-          {CONTAINER_LISTS.map((list) => (
-            <NameList
-              key={list}
-              field={`containers.${one.name}.${list}`}
-              words={CONTAINER_WORDS[list]}
-              saved={one[list]}
-              of={one.label}
-              edit={edit}
-              {...told[list]}
-            />
-          ))}
-        </>
-      ) : (
-        <p className="warn measure">
-          MCParr can&apos;t read these lists in config.yaml, so it restarts nothing here. Under
-          In config.yaml, above, it says which list and why. Fix the file to set them here.
-        </p>
-      )}
-    </section>
-  );
-}
-
-export function ContainerLists(props: {
-  settings: ChangeSettings;
-  edit: ListEdit;
-  delegated: Delegated;
-  on: SwitchedOn;
-}) {
-  const notIn = notInBy(props.settings.fold ?? {});
-  return (props.settings.containers ?? []).map((one) => (
-    <ContainerCard
-      key={one.name}
-      one={one}
-      edit={props.edit}
-      delegated={props.delegated}
-      notIn={notIn}
-      on={props.on(one.actions, one.name)}
+  return CONTAINER_LISTS.map((list) => (
+    <NameList
+      key={list}
+      field={`containers.${one.name}.${list}`}
+      words={CONTAINER_WORDS[list]}
+      saved={one[list]}
+      of={one.label}
+      edit={edit}
+      {...told[list]}
     />
   ));
 }

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { CHANGES, ENTRIES, JOURNAL, LONG, PRUNE_HELD } from "./changes-fixture";
+import { CHANGES, ENTRIES, JOURNAL, LONG, openAll, PRUNE_HELD } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -59,8 +59,9 @@ test("on a default install every switch is off and nothing is offered", async ({
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
   await expect(page.locator('[role="switch"][aria-checked="true"]')).toHaveCount(0);
-  await expect(page.getByText("No changes are offered right now.")).toBeVisible();
+  await expect(page.getByText("Nothing is on.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Turn everything off" })).toBeDisabled();
   await expect(page.locator(".warn")).toHaveCount(0);
 });
 
@@ -94,18 +95,22 @@ test("Journal follows Activity and Changes follows Access", async ({ page }) => 
 test("a switch warns while unsaved, and only what was changed is sent", async ({ page }) => {
   const saves = await fakeChanges(page);
   await logIn(page, "/settings/changes");
+  await openAll(page);
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
   const own = page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" });
-  await expect(page.locator(".opt-main .warn")).toHaveCount(0);
+  const warnings = app(page, /^sonarr/).locator(".change-notes .warn");
+  await expect(warnings).toHaveCount(0);
   // By keyboard.
   await main.focus();
   await page.keyboard.press("Space");
   await expect(main).toHaveAttribute("aria-checked", "true");
   await own.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".opt-main .warn")).toHaveCount(2);
-  await expect(page.locator(".opt-main .warn").last()).toContainText("without MCParr asking you");
+  // What the change can do, and that nobody is asked.
+  await expect(warnings).toHaveCount(2);
+  await expect(warnings.first()).toContainText("Sonarr's automatic checks can then download");
+  await expect(warnings.last()).toContainText("MCParr won't ask you.");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Saved", { exact: true })).toBeVisible();
@@ -114,7 +119,10 @@ test("a switch warns while unsaved, and only what was changed is sent", async ({
       revision: "r1",
       changes: {
         enabled: true,
-        instances: { sonarr: { classes: {}, actions: { sonarr_set_monitored: true } } },
+        duration: 3600,
+        instances: {
+          sonarr: { classes: { local: true }, actions: { sonarr_set_monitored: true } },
+        },
       },
     },
   ]);
@@ -136,42 +144,43 @@ const choiceOf = (confirmer: string) => ({
 const PERSON = choiceOf("person");
 
 const WHO = "Who confirms: Monitor or unmonitor a series (Sonarr)";
+const app = (page: Page, name: RegExp) => page.getByRole("group", { name });
 
 test("one choice for every instance says who confirms, and warns of the assistant", async ({
   page,
 }) => {
   const saves = await fakeChanges(page, PERSON);
   await logIn(page, "/settings/changes");
-  const card = page.getByRole("region", { name: "Who confirms" });
-  await expect(card).toContainText("Each choice here covers every instance of the app.");
-  // Two instances, one choice.
-  await expect(card.getByRole("combobox")).toHaveCount(1);
-  const choice = card.getByRole("combobox", { name: WHO });
+  await openAll(page);
+  const first = app(page, /^sonarr/);
+  const second = app(page, /second copy/);
+  // Shown where the change is on: in one app of the two so far, and said to be for both.
+  await expect(page.getByRole("combobox", { name: WHO })).toHaveCount(1);
+  await expect(second.locator(".change-who")).toContainText("For every Sonarr.");
+  const choice = second.getByRole("combobox", { name: WHO });
   await expect(choice).toHaveValue("person");
-  await expect(choice.locator("option")).toHaveText(["A person", "The assistant"]);
-  await expect(card.locator(".warn")).toHaveCount(0);
-  await expect(card).toContainText("in a program that can show the question");
-  await expect(card).toContainText("only if its name is in writes.person_clients");
-  await expect(card).toContainText("a current one needs no setting");
-  // The text has the row's width, not the column a switch would stand in.
-  await page.setViewportSize({ width: 360, height: 800 });
-  expect((await card.locator(".opt-main").boundingBox())?.width).toBeGreaterThan(250);
-  expect(await overflow(page)).toBe(0);
+  await expect(choice.locator("option")).toHaveText(["Me", "The assistant"]);
+  await expect(second.locator(".change-notes .warn")).toHaveCount(0);
   await choice.selectOption("model");
-  await expect(card.locator(".warn")).toContainText(
-    "can make this change without showing the preview to anybody",
+  await expect(second.locator(".change-notes .warn")).toContainText(
+    "The assistant can do this without showing anybody.",
   );
   await expect(page.getByText("1 unsaved change")).toBeVisible();
-  // The switch's own warning follows the choice that is about to be saved.
-  await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
-  await expect(page.locator(".opt-main .warn").first()).toContainText("without MCParr asking you");
-  await choice.selectOption("person");
-  await expect(page.locator(".opt-main .warn")).toContainText("A person is asked before");
-  await choice.selectOption("model");
+  // It covers the other instance too, which shows it although its change is off.
+  const other = first.getByRole("combobox", { name: WHO });
+  await expect(other).toHaveValue("model");
+  await expect(first.locator(".change-notes .warn")).toContainText("MCParr won't ask you.");
+  await first.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
+  await other.selectOption("person");
+  await expect(choice).toHaveValue("person");
+  await expect(page.locator(".change-notes .warn")).toHaveText(/Sonarr's automatic checks/);
+  await other.selectOption("model");
   await page.getByRole("button", { name: "Save" }).click();
   expect(saves.map((save) => save.changes)).toEqual([
     {
-      instances: { sonarr: { classes: {}, actions: { sonarr_set_monitored: true } } },
+      instances: {
+        sonarr: { classes: { local: true }, actions: { sonarr_set_monitored: true } },
+      },
       confirmers: { sonarr_set_monitored: "model" },
     },
   ]);
@@ -180,9 +189,15 @@ test("one choice for every instance says who confirms, and warns of the assistan
 test("a saved choice of the assistant stays warned of, and can be taken back", async ({ page }) => {
   const saves = await fakeChanges(page, choiceOf("model"));
   await logIn(page, "/settings/changes");
-  const card = page.getByRole("region", { name: "Who confirms" });
-  await expect(card.locator(".warn")).toContainText("without showing the preview to anybody");
-  await card.getByRole("combobox", { name: WHO }).selectOption("person");
+  // Said while the app is closed.
+  await expect(app(page, /second copy/).locator(":scope > summary")).toContainText(
+    "assistant confirms",
+  );
+  await openAll(page);
+  const row = app(page, /second copy/);
+  await expect(row.locator(".change-notes .warn")).toContainText("without showing anybody");
+  await row.getByRole("combobox", { name: WHO }).selectOption("person");
+  await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
   await page.getByRole("button", { name: "Save" }).click();
   expect(saves.map((save) => save.changes)).toEqual([
     { confirmers: { sonarr_set_monitored: "person" } },
@@ -195,65 +210,79 @@ const WHEN =
   "private tracker, or when MCParr can't tell whether the torrent's tracker is private, or " +
   "when the owner has not marked this container as safe to restart";
 
-for (const width of [320, 1280]) {
-  test(`both warnings say when a person is still asked, uncut at ${width}`, async ({ page }) => {
-    const answer = choiceOf("model");
-    await fakeChanges(page, {
-      ...answer,
-      confirmers: answer.confirmers.map((choice) => ({ ...choice, asks_anyway: WHEN })),
-      instances: answer.instances.map((instance) => ({
-        ...instance,
-        actions: instance.actions.map((action) => ({ ...action, asks_anyway: WHEN })),
-      })),
-    });
-    await page.setViewportSize({ width, height: 900 });
-    await logIn(page, "/settings/changes");
-    const who = page.getByRole("region", { name: "Who confirms" }).locator(".warn");
-    await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
-    const row = page.locator(".opt-main .warn").first();
-    for (const warning of [who, row]) {
-      await expect(warning).toContainText(`MCParr does not ask you, except ${WHEN}.`);
+// Where the owner chooses who confirms, and where the assistant does and there is no choice.
+const ASSISTANT = {
+  "a choice": {
+    ...choiceOf("model"),
+    confirmers: choiceOf("model").confirmers.map((choice) => ({ ...choice, asks_anyway: WHEN })),
+  },
+  "no choice": {
+    ...CHANGES,
+    instances: CHANGES.instances.map((instance) => ({
+      ...instance,
+      actions: instance.actions.map((action) => ({ ...action, asks_anyway: WHEN })),
+    })),
+  },
+};
+
+for (const [how, answer] of Object.entries(ASSISTANT)) {
+  for (const width of [320, 1280]) {
+    test(`the warning says when a person is still asked, uncut, ${how}, ${width}`, async ({
+      page,
+    }) => {
+      await fakeChanges(page, answer);
+      await page.setViewportSize({ width, height: 900 });
+      await logIn(page, "/settings/changes");
+      await openAll(page);
+      const warning = app(page, /second copy/).locator(".change-notes .warn");
+      await expect(warning).toContainText(`MCParr won't ask you, except ${WHEN}.`);
       await expect(warning).toContainText("Keep your client asking before it runs a tool.");
-      await expect(warning).not.toContainText("without MCParr asking you");
       const cut = await warning.evaluate((box) => [
         box.scrollWidth - box.clientWidth,
         box.scrollHeight - box.clientHeight,
       ]);
       expect(cut).toEqual([0, 0]);
-    }
-    expect(await overflow(page)).toBe(0);
-  });
+      // The text has the row's width, not the column of the switch.
+      expect((await warning.boundingBox())?.width).toBeGreaterThan(200);
+      expect(await overflow(page)).toBe(0);
+    });
+  }
 }
 
-test("with no reason to ask a person the warnings read as before", async ({ page }) => {
+test("with no reason to ask a person the warning reads in full", async ({ page }) => {
   await fakeChanges(page, choiceOf("model"));
   await logIn(page, "/settings/changes");
-  await expect(page.getByRole("region", { name: "Who confirms" }).locator(".warn")).toHaveText(
-    "The assistant can make this change without showing the preview to anybody. MCParr does " +
-      "not ask you. Keep your client asking before it runs a tool.",
-  );
-  await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
-  await expect(page.locator(".opt-main .warn").first()).toHaveText(
-    "Once saved, an assistant can do this to sonarr without MCParr asking you: it previews, " +
-      "then sends the same call with the preview's code. Keep your client asking before it " +
-      "runs a tool.",
+  await openAll(page);
+  await expect(app(page, /second copy/).locator(".change-notes .warn")).toHaveText(
+    "MCParr won't ask you. The assistant can do this without showing anybody. Keep your client " +
+      "asking before it runs a tool.",
   );
 });
 
 test("a change that cannot be delegated shows no choice", async ({ page }) => {
-  await fakeChanges(page);
+  const always = {
+    ...CHANGES,
+    instances: CHANGES.instances.map((instance) => ({
+      ...instance,
+      actions: instance.actions.map((action) => ({ ...action, asks_a_person: true })),
+    })),
+  };
+  await fakeChanges(page, always);
   await logIn(page, "/settings/changes");
-  await expect(page.getByRole("heading", { name: "All changes" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Who confirms" })).toHaveCount(0);
+  await openAll(page);
   await expect(page.getByRole("combobox")).toHaveCount(0);
+  await expect(page.getByText("Who confirms")).toHaveCount(0);
+  await expect(app(page, /second copy/).getByText("Always asks me")).toBeVisible();
+  // Said where the change is on, not where it is off.
+  await expect(page.getByText("Always asks me")).toHaveCount(1);
 });
 
 test("no choice is taken while a person confirms everything", async ({ page }) => {
   await fakeChanges(page, { ...PERSON, all_person: true });
   await logIn(page, "/settings/changes");
-  const card = page.getByRole("region", { name: "Who confirms" });
-  await expect(card).toContainText("so a person confirms every change");
-  await expect(card.getByRole("combobox", { name: WHO })).toBeDisabled();
+  await openAll(page);
+  await expect(page.getByText("so every change asks you")).toBeVisible();
+  await expect(page.getByRole("combobox", { name: WHO })).toBeDisabled();
 });
 
 test("a choice not yet saved is dropped where a person comes to confirm everything", async ({
@@ -275,17 +304,18 @@ test("a choice not yet saved is dropped where a person comes to confirm everythi
     await route.fulfill({ json: now });
   });
   await logIn(page, "/settings/changes");
-  const card = page.getByRole("region", { name: "Who confirms" });
+  await openAll(page);
+  const card = app(page, /second copy/);
   const choice = card.getByRole("combobox", { name: WHO });
   const save = page.getByRole("button", { name: "Save" });
   await choice.selectOption("model");
   await save.click();
   await expect(page.getByRole("alert")).toContainText("has been read again");
-  await expect(card).toContainText("so a person confirms every change");
+  await expect(page.getByText("so every change asks you")).toBeVisible();
   await expect(choice).toBeDisabled();
   await expect(choice).toHaveValue("person");
   await expect(card.getByText("unsaved")).toHaveCount(0);
-  await expect(card).not.toContainText("without showing the preview");
+  await expect(card).not.toContainText("without showing anybody");
   await expect(page.getByText(/unsaved change/)).toHaveCount(0);
   await expect(save).toBeDisabled();
   await page.getByRole("switch", { name: "Allow changes" }).click();
@@ -298,6 +328,7 @@ test("a choice not yet saved is dropped where a person comes to confirm everythi
 test("a switch of an instance that is gone is no longer counted as unsaved", async ({ page }) => {
   await alwaysStale(page, CHANGES, { ...CHANGES, revision: "r2", instances: [] });
   await logIn(page, "/settings/changes");
+  await openAll(page);
   await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("has been read again");
@@ -308,17 +339,45 @@ test("a switch of an instance that is gone is no longer counted as unsaved", asy
 test("switching off warns of nothing", async ({ page }) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
-  await page.getByRole("switch", { name: `${LONG}: local changes` }).click();
+  await openAll(page);
+  await page.getByRole("switch", { name: `${LONG}: Monitor or unmonitor a series` }).click();
   await expect(page.getByText("1 unsaved change")).toBeVisible();
-  await expect(page.locator(".opt-main .warn")).toHaveCount(0);
+  await expect(page.locator(".change-notes .warn")).toHaveCount(0);
 });
 
 test("a switched-on change says why it is not offered", async ({ page }) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
-  await expect(page.getByText("Not offered: the main switch is off.")).toBeVisible();
+  // Allow changes is off: the switch says it, and nothing is on.
+  await expect(app(page, /second copy/).locator(":scope > summary")).toContainText("1 on");
+  await expect(page.getByText("Nothing is on.")).toBeVisible();
   await expect(page.getByText(/No token may make changes yet/)).toBeVisible();
 });
+
+for (const [why, answer, said] of [
+  ["the server", { ...CHANGES, enabled: true }, "Not offered by the running server."],
+  [
+    "a disabled app",
+    {
+      ...CHANGES,
+      enabled: true,
+      instances: CHANGES.instances.map((one) => ({ ...one, enabled: false })),
+    },
+    "This app is disabled, so none of its changes is offered.",
+  ],
+] as const) {
+  test(`a change that is on and not offered is said, for ${why}`, async ({ page }) => {
+    await fakeChanges(page, answer);
+    await logIn(page, "/settings/changes");
+    const summary = app(page, /second copy/).locator(":scope > summary");
+    // The closed line shows that there is something inside.
+    await expect(summary).toContainText(why === "a disabled app" ? "disabled" : "warning", {
+      useInnerText: true,
+    });
+    await openAll(page);
+    await expect(app(page, /second copy/).getByText(said)).toBeVisible();
+  });
+}
 
 const OFFERED = [{ title: "Monitor or unmonitor a series", instances: [LONG] }];
 
@@ -343,11 +402,13 @@ test("what the running server still offers is said above a file that says off", 
 }) => {
   await fakeChanges(page, STILL_OFFERED);
   await logIn(page, "/settings/changes");
-  const now = page.getByRole("region", { name: "What the server offers now" });
-  await expect(now).toHaveClass("notice");
+  const now = page.getByRole("region", { name: "On now" });
+  await expect(now).toHaveClass("on-now notice");
   await expect(now).toContainText("The server is not running what config.yaml holds");
-  await expect(now).toContainText("The running server still offers");
-  await expect(now.getByRole("listitem")).toHaveText([`Monitor or unmonitor a series on ${LONG}`]);
+  await expect(now).toContainText("The server still offers:");
+  await expect(now.getByRole("listitem")).toHaveText([`${LONG}: monitor or unmonitor a series`]);
+  await expect(app(page, /second copy/).locator(":scope > summary .flag-warning")).toBeVisible();
+  await openAll(page);
   await expect(page.getByText("Off in config.yaml, but the running server")).toBeVisible();
   await expect(page.getByText(/no change is offered/)).toHaveCount(0);
 });
@@ -355,9 +416,9 @@ test("what the running server still offers is said above a file that says off", 
 test("a locked journal is said, with nothing about trying again", async ({ page }) => {
   await fakeChanges(page, { ...CHANGES, journal_locked: true, record_waiting: true });
   await logIn(page, "/settings/changes");
-  await expect(page.getByText("The journal takes no entry now")).toBeVisible();
+  await expect(page.getByText("The journal takes no entry")).toBeVisible();
   await expect(page.getByText(/tries again/)).toHaveCount(0);
-  await expect(page.getByText("No changes are offered right now.")).toBeVisible();
+  await expect(page.getByText("Nothing is on.")).toBeVisible();
 });
 
 test("a record that waits and a right held elsewhere are each said", async ({ page }) => {
@@ -381,7 +442,7 @@ test("a config.yaml that cannot be used says what stays in force", async ({ page
   });
   await logIn(page, "/settings/changes");
   await expect(page.getByText("The last good settings stay in force")).toBeVisible();
-  await expect(page.getByText("The running server offers")).toBeVisible();
+  await expect(page.getByText("The server still offers:")).toBeVisible();
   await expect(page.getByRole("switch")).toHaveCount(0);
 });
 
@@ -392,7 +453,7 @@ test("limits are under a closed fold, with units, bounds and a warning when wide
   await logIn(page, "/settings/changes");
   const perHour = page.getByLabel("Local changes per hour");
   await expect(perHour).toBeHidden();
-  await page.getByText("Advanced: limits and times").click();
+  await page.locator(".advanced > summary").click();
   await expect(perHour).toHaveValue("60");
   await expect(perHour).toHaveAccessibleDescription("Default 60. From 0 to 10000.");
   await perHour.fill("20");
@@ -433,7 +494,7 @@ test("no limit is the widest there is, whichever way a number widens", async ({ 
     }),
   );
   await logIn(page, "/settings/changes");
-  await page.getByText("Advanced: limits and times").click();
+  await page.locator(".advanced > summary").click();
   await page.getByLabel("Wait before the same item changes again").fill("5");
   await page.getByLabel("Local changes per hour").fill("9000");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
@@ -452,7 +513,7 @@ test("a number that cannot be read counts as the strictest, so writing one can w
     }),
   );
   await logIn(page, "/settings/changes");
-  await page.getByText("Advanced: limits and times").click();
+  await page.locator(".advanced > summary").click();
   await page.getByLabel("Keep journal entries for").fill("365");
   await page.getByLabel("Local changes per hour").fill("1");
   await page.getByLabel("Pause after repeated failures").fill("60");
@@ -568,7 +629,7 @@ for (const what of ["switch", "number"] as const) {
     const saves = await alwaysStale(page, on, off);
     await logIn(page, "/settings/changes");
     const main = page.getByRole("switch", { name: "Allow changes" });
-    await page.getByText("Advanced: limits and times").click();
+    await page.locator(".advanced > summary").click();
     const previews = page.getByLabel("Previews per hour");
     await page.getByLabel("Local changes per day").fill("200");
     // Put back last: a later edit would tidy what is unsaved by itself.
@@ -594,7 +655,7 @@ test("a value that the page read again holds already leaves what is unsaved", as
   await alwaysStale(page, CHANGES, on, { ...CHANGES, revision: "r3" });
   await logIn(page, "/settings/changes");
   const main = page.getByRole("switch", { name: "Allow changes" });
-  await page.getByText("Advanced: limits and times").click();
+  await page.locator(".advanced > summary").click();
   await page.getByLabel("Local changes per day").fill("200");
   await main.click();
   const save = page.getByRole("button", { name: "Save" });
@@ -610,13 +671,15 @@ test("a value that the page read again holds already leaves what is unsaved", as
 test("a switch is described by its pill, its state and its warning", async ({ page }) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
+  await openAll(page);
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).not.toHaveAttribute("aria-describedby", /./);
   await main.click();
-  await expect(main).toHaveAccessibleDescription(/^unsaved Once saved, an assistant/);
-  const archive = page.getByRole("switch", { name: `${LONG}: Monitor or unmonitor a series` });
+  await expect(main).toHaveAccessibleDescription("unsaved");
   await main.click();
-  await expect(archive).toHaveAccessibleDescription("Not offered: the main switch is off.");
+  const own = page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" });
+  await own.click();
+  await expect(own).toHaveAccessibleDescription(/^unsaved Monitors or unmonitors one series/);
 });
 
 test("a row names the action, and a change of a level who made it", async ({ page }) => {
@@ -651,6 +714,7 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
     "writes.tags.protected: every tag -> listed names",
     "writes.docker.box.restartable: added web",
     "writes.acting_user.seerr: not set -> 3",
+    "writes.enabled_until: not set -> 2027-01-31 18:00:00 UTC",
   ].join("; ");
   const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
   const edited = {
@@ -669,16 +733,38 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
     "Shows, local changes: off -> on",
     "Who confirms, sonarr_set_monitored: A person -> The assistant",
-    "Tags MCParr may change: added kids",
+    "Tags it may use: added kids",
     "Protected tags: every tag -> listed names",
     "May be restarted on Server: added web",
     // The page has no words for this one.
     "writes.acting_user.seerr: not set -> 3",
+    "Time limit of Allow changes: none -> 2027-01-31 18:00:00 UTC",
   ]);
   // Who saved it is there, so where from says nothing new; without that it stays.
   await expect(entries.first()).not.toContainText("source: web");
   await entries.nth(1).locator("summary").click();
   await expect(entries.nth(1)).toContainText("source: web");
+});
+
+test("the end of a time limit is said in words", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const ended = {
+    ...config,
+    steps: [
+      {
+        ...config.steps[0]!,
+        client: null,
+        plan: "writes.enabled: on -> off at its time limit",
+        detail: "source: time limit",
+      },
+    ],
+  };
+  await fakeJournal(page, { ...JOURNAL, entries: [ended] });
+  await logIn(page, "/journal");
+  await expect(page.locator(".drawer summary")).toContainText(
+    "Allow changes turned off at its time limit",
+  );
+  await expect(page.locator(".drawer summary")).not.toContainText("->");
 });
 
 test("a name or a key the page doesn't expect never blanks the Journal", async ({ page }) => {
@@ -1130,7 +1216,7 @@ test("raising a level warns, lowering does not, and default stays read-only", as
 });
 
 for (const scheme of ["light", "dark"] as const) {
-  for (const width of [360, 1280]) {
+  for (const width of [320, 390, 1280]) {
     test(`long names fit, ${scheme} at ${width}`, async ({ page }) => {
       await page.addInitScript((kept) => window.localStorage.setItem("mcparr.theme", kept), scheme);
       await page.setViewportSize({ width, height: 900 });
@@ -1145,7 +1231,8 @@ for (const scheme of ["light", "dark"] as const) {
       await logIn(page, "/settings/changes");
       const drawn = await page.locator("html").getAttribute("data-theme");
       expect(drawn === "light").toBe(scheme === "light");
-      await page.getByText("Advanced: limits and times").click();
+      expect(await overflow(page)).toBeLessThanOrEqual(0);
+      await openAll(page);
       await page.getByLabel("Local changes per hour").fill("90");
       await page.getByRole("switch", { name: "Allow changes" }).click();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
@@ -1206,7 +1293,7 @@ for (const [clock, ahead] of [
     await logIn(page, "/settings/changes");
     const note = page.getByText(/paused after a restored backup/);
     await expect(note).toBeVisible();
-    await page.getByText("Advanced: limits and times").click();
+    await page.locator(".advanced > summary").click();
     const perHour = page.getByLabel("Local changes per hour");
     await perHour.fill("12");
     const first = asked;

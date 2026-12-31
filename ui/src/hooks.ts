@@ -176,6 +176,26 @@ export function formatTime(epochSeconds: number, chosen: Formats = formats): str
   return `${date}, ${time}`;
 }
 
+// A time of day to the minute, with its date where that is not today: when Allow changes turns off.
+export function formatEnd(when: Date, chosen: Formats = formats): string {
+  const hourCycle = chosen.time === "24h" ? { hourCycle: "h23" as const } : {};
+  const hour12 = chosen.time === "12h" ? { hour12: true } : {};
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: chosen.time === "24h" ? "2-digit" : "numeric",
+    minute: "2-digit",
+    ...hourCycle,
+    ...hour12,
+  }).format(when);
+  if (when.toDateString() === new Date().toDateString()) {
+    return `at ${time}`;
+  }
+  const date =
+    chosen.date === "iso"
+      ? `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`
+      : localeDate.format(when);
+  return `${date} at ${time}`;
+}
+
 export function useFormats(): [Formats, (next: Formats) => void] {
   const [current, setCurrent] = useState<Formats>(formats);
   const choose = useCallback((next: Formats) => {
