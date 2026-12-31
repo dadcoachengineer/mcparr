@@ -2042,6 +2042,9 @@ class McpService:
 
         A value a Test used stays held, unless the reload turned holding off or an instance now
         has the value (#281)."""
+        # A time limit that ran out under the old settings is seen before they are gone, so
+        # that nothing previewed before it is sent by the new ones.
+        _ = self.runtime.writes.ended
         self.runtime = runtime
         self._keep_names()
         self.unsaved.prune(

@@ -12,18 +12,28 @@ instance's switch for the action's class, and the instance's switch for the acti
 name. Nothing else switches one on: not ``tools.default``, not a wildcard, and not the class
 switch alone, so an action that a later release adds stays off.
 
-Nothing in the section stops a start (PRD rule R6). A ``model`` confirmer for an action that
+``writes.enabled_until`` limits the main switch in time: a UTC time at which changes turn off, the
+other switches left as they are. Whether it has passed is asked of the clock each time the switch is
+read (:attr:`WriteSettings.enabled`), and an end once seen stays ended for this process, so a clock
+set back does not switch changes on again. A quoted time that cannot be read keeps changes off. An
+impossible one without quotes (30 February, 24:00) is a YAML mistake: the whole file is refused
+before this reader sees it, as with any other.
+
+Nothing :func:`resolve` reads stops a start (PRD rule R6). A ``model`` confirmer for an action that
 cannot be delegated, a destructive one included, leaves the person to confirm, and a restart target
 that is the instance's own proxy is never restarted. Both are named as problems.
 """
 
 from __future__ import annotations
 
+import calendar
 import copy
 import hashlib
 import re
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Final, cast
 
@@ -53,6 +63,23 @@ INSTANCE_SECTIONS: Final = ("instances", "docker", "acting_user", "notify_confir
 # In the record, which instance a name stood for when its entry was recorded.
 TARGET_KEY: Final = "writes.instance_is."
 
+# How long the main switch can be turned on for from the page, in seconds: 1, 4 and 24 hours.
+DURATIONS: Final = (3600, 14400, 86400)
+UNTIL_KEY: Final = "enabled_until"
+# What the record holds for the main switch once its time has run out.
+ENDED_VALUE: Final = "off at its time limit"
+# The refusal of a change after that.
+ENDED_AT_LIMIT: Final = (
+    "Allow changes turned off at its time limit. Turn it on again under Settings, Changes."
+)
+# What the journal says of a change that the end stopped between its row ``sending`` and its
+# request. No pause starts on it.
+NOT_SENT_AT_LIMIT: Final = f"not sent: {ENDED_AT_LIMIT.removesuffix('.')}"
+_UTC_TIME: Final = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
+# The end times this process has seen pass, and how many it has seen.
+_ENDED: set[float] = set()
+_ENDS_SEEN: list[float] = []
+
 _ACTION_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _CONTAINER: Final = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")
 _MAX_LISTED: Final = 200
@@ -63,6 +90,7 @@ _CLASSES: Final = {cls.value: cls for cls in ActionClass}
 _TOP: Final = frozenset(
     {
         "enabled",
+        UNTIL_KEY,
         "instances",
         "limits",
         "confirmers",
@@ -88,6 +116,65 @@ _PERSON_KEYS: Final = ("preview_minutes", "elicit_seconds", "min_person_ms")
 
 type PolicyValue = bool | int | str | list[str]
 type Policy = dict[str, PolicyValue]
+
+
+def _clock() -> float:
+    """The wall clock, read where a decision is made."""
+    return time.time()
+
+
+def _has_ended(until: float) -> bool:
+    """Whether ``until`` has passed, now or at any earlier look of this process."""
+    if until in _ENDED:
+        return True
+    if _clock() < until:
+        return False
+    _ENDED.add(until)
+    _ENDS_SEEN.append(until)
+    return True
+
+
+def ends_seen() -> int:
+    """How many time limits this process has seen run out: a preview that saw fewer than there
+    are now was made before the switch turned off."""
+    return len(_ENDS_SEEN)
+
+
+def new_end(seconds: int) -> str:
+    """The end of a time limit of ``seconds`` from now, as ``writes.enabled_until`` holds it: what
+    a save writes. A new save starts a new limit, whatever ended before."""
+    end = datetime.fromtimestamp(int(_clock()) + seconds, UTC)
+    _ENDED.discard(end.timestamp())
+    return end.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc_time(value: object) -> float | None:
+    """``value`` as a Unix time, or None where it is not a time that says it is in UTC. YAML
+    reads an unquoted time as a time, a quoted one as text."""
+    if isinstance(value, str):
+        if not _UTC_TIME.fullmatch(value):
+            return None
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
+        return None
+    try:
+        # Whole seconds, counted as an integer: as a float, the last fraction of 9999 rounds up
+        # to the year 10000, which nothing can show.
+        until = float(calendar.timegm(value.utctimetuple()))
+        shown_time(until)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return until
+
+
+def shown_time(until: float) -> str:
+    """``until`` as a person reads it."""
+    # Not strftime, which does not give every year four digits on every system.
+    shown = datetime.fromtimestamp(until, UTC).replace(tzinfo=None)
+    return f"{shown.isoformat(sep=' ')} UTC"
 
 
 @dataclass(frozen=True)
@@ -151,7 +238,10 @@ class WriteSettings:
     """The settings of changes as they are in force. The default is what an installation without
     the section has: nothing on."""
 
-    enabled: bool = False
+    # ``writes.enabled`` as written, and the time it turns off, None where it has no limit.
+    # Whether changes are on now is :attr:`enabled`.
+    switch_on: bool = False
+    until: float | None = None
     instances: Mapping[str, InstanceSwitches] = field(default_factory=dict)
     # Actions that a person confirms by the owner's choice.
     person_actions: frozenset[str] = frozenset()
@@ -174,6 +264,24 @@ class WriteSettings:
     problems: tuple[str, ...] = ()
     # Each configured instance's app and a digest of its address.
     targets: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def ended(self) -> bool:
+        """Whether the main switch has turned off at its time limit."""
+        return self.switch_on and self.until is not None and _has_ended(self.until)
+
+    @property
+    def seconds_left(self) -> int | None:
+        """The whole seconds until the main switch turns off, 0 once it has; None where it is
+        off as written or has no limit."""
+        if not self.switch_on or self.until is None:
+            return None
+        return 0 if self.ended else int(self.until - _clock())
+
+    @property
+    def enabled(self) -> bool:
+        """Whether the main switch is in force now, by the clock."""
+        return self.switch_on and not self.ended
 
     @property
     def wants_changes(self) -> bool:
@@ -213,8 +321,10 @@ class WriteSettings:
         """Everything in force that differs from the default, one value per setting: what a
         record of a change compares. Empty where there is no section."""
         found: Policy = {}
-        if self.enabled:
-            found["writes.enabled"] = True
+        if self.switch_on:
+            found["writes.enabled"] = ENDED_VALUE if self.ended else True
+            if self.until is not None:
+                found[f"writes.{UNTIL_KEY}"] = shown_time(self.until)
         for name, switches in self.instances.items():
             for cls in switches.classes:
                 found[f"writes.instances.{name}.{cls.value}"] = True
@@ -575,6 +685,15 @@ def resolve(
     enabled = False
     if "enabled" in section:
         enabled = read.flag(section["enabled"], "writes.enabled") and not unknown
+    until: float | None = None
+    if UNTIL_KEY in section:
+        until = _utc_time(section[UNTIL_KEY])
+        if until is None:
+            read.note(
+                f"writes.{UNTIL_KEY}",
+                "not a UTC time such as 2026-01-31T18:00:00Z, so changes are off",
+            )
+            enabled = False
     switches = {
         name: read.switches(
             name,
@@ -635,7 +754,8 @@ def resolve(
         elif not (isinstance(key, str) and (key in _CLASSES or key in _LIMIT_KEYS)):
             read.note("writes.limits", f"unknown key {_shown(key)} is ignored")
     return WriteSettings(
-        enabled=enabled,
+        switch_on=enabled,
+        until=until,
         instances=switches,
         person_actions=person_actions,
         model_actions=model_actions,
