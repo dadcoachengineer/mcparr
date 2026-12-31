@@ -39,6 +39,9 @@ import { ToolSwitch } from "./Tools";
 //
 // What is typed or switched and not saved was made against one revision of config.yaml. Another
 // revision is never taken over it without a word: the next save would undo what someone else saved.
+// Meanwhile the page keeps the files' own parts as they were, takes what the server does now from
+// the new reading, says once that config.yaml changed elsewhere, and says nothing on a row that
+// would compare the old file with the new server.
 
 // What was changed on the page and is not saved: switches by key, numbers and lists as typed, and
 // how long Allow changes is to be on for, in seconds or null for no limit.
@@ -287,21 +290,26 @@ function movedFields(before: ChangeSettings, after: ChangeSettings): string[] {
   return [...lists, ...numbers];
 }
 
-// Which of them another save changed, in words; nothing where it changed none.
+// Which of them changed, in words; nothing where none did.
 function movedWords(fields: string[], containers: ChangeContainers[]): string {
   const isList = (field: string): boolean => /^(tags|containers)\./.test(field);
   const lists = fields.filter(isList).map((field) => listName(field, containers));
   const limits = fields.filter((field) => !isList(field)).map((field) => limitWords(field).label);
   const said = (what: string, names: string[]): string =>
-    names.length === 0 ? "" : ` Another save changed these ${what}: ${names.join("; ")}.`;
+    names.length === 0 ? "" : ` These ${what} changed: ${names.join("; ")}.`;
   return said("lists", lists) + said("limits", limits);
 }
 
-// The page as it was, with what the clock and the running server change, and nothing else of
-// the file: the revision stays the one that what is not saved was made against.
-function timeOnly(old: ChangeSettings, read: ChangeSettings): ChangeSettings {
+// The page's reading of the settings; ``elsewhere`` while config.yaml has moved on under it.
+type Reading = ChangeSettings & { elsewhere?: boolean };
+
+// The page as it was, for the file's own parts, with everything the server does now taken from
+// ``read`` (no row says what is in force while the page is behind): the clock, what it offers and what keeps changes off. The revision stays the one that
+// what is not saved was made against.
+function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
   const { offered, file_in_force, journal_locked, record_waiting, no_lease, paused_until } = read;
   const running = {
+    elsewhere: true,
     offered,
     file_in_force,
     journal_locked,
@@ -309,16 +317,44 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): ChangeSettings {
     no_lease,
     paused_until,
   };
-  // A file that cannot be used says nothing of the switch.
+  // A file that cannot be used says nothing of the rest.
   if (read.revision === null) {
     return { ...old, ...running };
   }
-  const { enabled, enabled_until, seconds_left, time_limit_ended } = read;
-  return { ...old, ...running, enabled, enabled_until, seconds_left, time_limit_ended };
+  const { enabled, enabled_until, seconds_left, time_limit_ended, tokens_allowed, problems } = read;
+  const instances = old.instances.map((instance) => {
+    const found = read.instances.find((one) => one.name === instance.name);
+    return { ...instance, enabled: found?.enabled ?? instance.enabled };
+  });
+  const limits = old.limits.map((limit) => ({
+    ...limit,
+    in_force: read.limits.find((one) => one.key === limit.key)?.in_force ?? limit.in_force,
+  }));
+  return {
+    ...old,
+    ...running,
+    enabled,
+    enabled_until,
+    seconds_left,
+    time_limit_ended,
+    tokens_allowed,
+    problems,
+    instances,
+    limits,
+  };
 }
 
+// Whether a time chosen on the page, and not saved, goes when ``after`` is what is there.
+function timeDropped(before: ChangeSettings, after: ChangeSettings, draft: Draft): boolean {
+  return (
+    pruned(before, draft).duration !== undefined &&
+    pruned(after, pruned(before, draft)).duration === undefined
+  );
+}
+const TIME_DROPPED = "The time you chose was dropped.";
+
 export function ChangesPage(): ReactNode {
-  const [settings, setSettings] = useState<ChangeSettings | null>(null);
+  const [settings, setSettings] = useState<Reading | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -335,6 +371,8 @@ export function ChangesPage(): ReactNode {
   // What "Turn everything off" came to.
   const [offSaid, setOffSaid] = useState("");
   const [offError, setOffError] = useState<string | null>(null);
+  // A chosen time that a reading dropped.
+  const [lost, setLost] = useState(false);
   // Only the latest read may set the page. It counts again when a read or a save sets it, so
   // that an answer asked for before then is dropped.
   const latest = useRef(0);
@@ -365,6 +403,7 @@ export function ChangesPage(): ReactNode {
     setSaved(false);
     setOffSaid("");
     setOffError(null);
+    setLost(false);
   };
 
   const load = useCallback(async (): Promise<void> => {
@@ -381,6 +420,7 @@ export function ChangesPage(): ReactNode {
         setSaved(false);
         setOffSaid("");
         setOffError(null);
+        setLost(false);
       }
     } catch (caught) {
       if (id === latest.current) {
@@ -483,6 +523,11 @@ export function ChangesPage(): ReactNode {
           const kept = same ? read : timeOnly(before, read);
           const unsaved =
             before.revision !== null && editedKeys(kept, drafted.current).length > 0;
+          if (kept.revision !== null && before.revision !== null) {
+            if (timeDropped(before, kept, drafted.current)) {
+              setLost(true);
+            }
+          }
           if (same || unsaved) {
             setSettings(kept);
             if (kept.revision !== null) {
@@ -544,50 +589,67 @@ export function ChangesPage(): ReactNode {
   }
 
   // After a refused save: what is there now is read again, and what was changed here is kept
-  // beside it. Gives the words to say.
+  // beside it. Gives the words to say, which end in what to do next, and the reading where one
+  // was taken.
   async function readAgain(
     before: ChangeSettings,
     id: number,
     caught: unknown,
-  ): Promise<string> {
+    what: "save" | "turn off",
+  ): Promise<{ message: string; read: ChangeSettings | null }> {
     let message = describeError(caught);
+    const add = (words: string): void => {
+      message = `${message.replace(/\.$/, "")}.${words}`;
+    };
+    let taken: ChangeSettings | null = null;
     try {
       const read = await changeSettings();
       if (id === latest.current) {
         latest.current += 1;
+        taken = read;
         setSettings(read);
         // What was typed in a list that is no longer offered goes, and that is said.
         let dropped: string[] = [];
+        let remaining = true;
         if (read.revision !== null) {
           const offered = savedLists(read);
           const typedLists = Object.keys(pruned(before, draft).lists);
           dropped = typedLists.filter((key) => !(key in offered));
+          remaining = editedKeys(read, pruned(read, pruned(before, draft))).length > 0;
           // First against what the page had: what said no change then, such as a list typed
           // back or a blank line more, must not come to be one against what is there now.
           setDraft((old) => pruned(read, pruned(before, old)));
         }
-        // Another save, whatever the failure was: said, since the page now shows its file.
+        // Said whatever the failure was, since the page now shows the file as it is. Only a
+        // refusal as old says that it was someone else: an answer that was lost may hide a save
+        // of this page that was written.
         const refusedAsOld = caught instanceof ApiError && caught.status === 409;
         if (refusedAsOld || read.revision !== before.revision) {
-          const why = refusedAsOld ? "" : " Another save came first.";
-          message = `${message.replace(/\.$/, "")}.${why} The page has been read again: check it, then save.`;
+          const said = refusedAsOld ? "The page has been read again" : "config.yaml has changed";
+          const check = refusedAsOld ? "check it" : "check the page";
+          const next =
+            what === "turn off" ? "try again" : remaining ? `${check}, then save` : check;
+          add(` ${said}: ${next}.`);
           if (read.revision !== null) {
             const changed = movedFields(before, read);
             setMoved((old) => [...new Set([...old, ...changed])]);
             message += movedWords(changed, read.containers ?? []);
           }
         }
+        if (what === "save" && read.revision !== null && timeDropped(before, read, draft)) {
+          add(` ${TIME_DROPPED}`);
+        }
         if (dropped.length > 0) {
           const containers = before.containers ?? [];
           const named = dropped.map((field) => listName(field, containers)).join("; ");
           const why = "as they can't be edited here now";
-          message = `${message.replace(/\.$/, "")}. What you typed was dropped, ${why}: ${named}.`;
+          add(` What you typed was dropped, ${why}: ${named}.`);
         }
       }
     } catch {
       // The first failure is the one to say.
     }
-    return message;
+    return { message, read: taken };
   }
 
   async function save(): Promise<void> {
@@ -621,7 +683,7 @@ export function ChangesPage(): ReactNode {
         setRefused({ field: caught.field, message: describeError(caught) });
         reveal(settings, caught.field);
       }
-      setError(await readAgain(settings, id, caught));
+      setError((await readAgain(settings, id, caught, "save")).message);
     } finally {
       hold(false);
     }
@@ -678,14 +740,25 @@ export function ChangesPage(): ReactNode {
         said += " Your other edits are not saved.";
       }
       if (after) {
-        const named = movedWords(changed, written.containers ?? []);
-        said += named || (unsaved ? " Another save came first: check them." : "");
+        said += movedWords(changed, written.containers ?? []) || " config.yaml had changed too.";
       }
       setOffSaid(said);
       setLanded("off");
     } catch (caught) {
       // Against what the edits were made on, not what a second try read.
-      setOffError(`Not turned off. ${await readAgain(settings, id, caught)}`);
+      const { message, read } = await readAgain(settings, id, caught, "turn off");
+      if (read === null) {
+        setOffError(`Couldn't confirm that changes are off. ${message}`);
+      } else if (read.revision !== null && !anythingOn(read)) {
+        // Off after all: the write landed and its answer was lost, or someone else did it.
+        const kept = pruned(read, pruned(settings, dropSwitches(draft)));
+        setDraft(kept);
+        const unsaved = editedKeys(read, kept).length > 0;
+        setOffSaid(`Changes are off.${unsaved ? " Your other edits are not saved." : ""}`);
+        setLanded("off");
+      } else {
+        setOffError(`Not turned off. ${message}`);
+      }
     } finally {
       hold(false);
     }
@@ -740,7 +813,8 @@ export function ChangesPage(): ReactNode {
   const lists: ListEdit = {
     drafts: draft.lists,
     edited,
-    moved,
+    // What was noted as changed is old news once it has changed again.
+    moved: settings?.elsewhere === true ? [] : moved,
     refused,
     disabled: busy,
     change,
@@ -823,6 +897,8 @@ export function ChangesPage(): ReactNode {
               }),
             )}
             unsaved={edited.includes(MAIN) || edited.includes(DURATION)}
+            anyUnsaved={edited.length > 0}
+            lost={lost}
             duration={draft.duration}
             disabled={busy}
             onFlip={() => flip(MAIN)}
@@ -842,7 +918,7 @@ export function ChangesPage(): ReactNode {
                 No app with a change is set up. Add one under <a href="#/instances">Instances</a>.
               </p>
             )}
-            {settings.all_person && settings.confirmers.length > 0 && (
+            {!settings.elsewhere && settings.all_person && settings.confirmers.length > 0 && (
               <p className="warn">
                 config.yaml holds a confirmer that cannot be read, so every change asks you. Correct
                 the file to choose here.
@@ -877,7 +953,7 @@ export function ChangesPage(): ReactNode {
               {edited.some(
                 (key) => key === "tags.protected" || settings.limits.some((one) => one.key === key),
               ) && <span className="pill pill-warning">unsaved</span>}
-              <span className="flag flag-moved">changed elsewhere</span>
+              <span className="flag flag-moved">changed</span>
               <span className="flag flag-warning">warning</span>
               <span className="flag flag-error">error</span>
             </summary>
@@ -895,7 +971,8 @@ export function ChangesPage(): ReactNode {
                   key={limit.key}
                   limit={limit}
                   text={draft.numbers[limit.key]}
-                  moved={moved.includes(limit.key)}
+                  moved={lists.moved.includes(limit.key)}
+                  elsewhere={settings.elsewhere === true}
                   disabled={busy}
                   onChange={(text) => {
                     forget();
@@ -1022,10 +1099,13 @@ function Warnings({ settings }: { settings: ChangeSettings }): ReactNode {
 }
 
 function TopBox(props: {
-  settings: ChangeSettings;
+  settings: Reading;
   // The switch as the page now has it.
   on: boolean;
   unsaved: boolean;
+  // Whether anything at all on the page is not saved, and whether a chosen time was dropped.
+  anyUnsaved: boolean;
+  lost: boolean;
   duration: number | null | undefined;
   disabled: boolean;
   onFlip: () => void;
@@ -1058,7 +1138,10 @@ function TopBox(props: {
           <span id={ends}>
             {settings.enabled_until === null
               ? "No time limit"
-              : `Turns off ${formatEnd(new Date(settings.enabled_until))}`}
+              : // With no seconds left to count, the file holds a time that nothing is running to.
+                `${settings.seconds_left === null ? "Time limit" : "Turns off"} ${formatEnd(
+                  new Date(settings.enabled_until),
+                )}`}
           </span>
         )}
         {(running || starting) && (
@@ -1089,7 +1172,8 @@ function TopBox(props: {
         <button
           type="button"
           className="all-off"
-          disabled={props.disabled || !anythingOn(settings)}
+          // Where the file has moved on, what is on in it is not known here.
+          disabled={props.disabled || (!settings.elsewhere && !anythingOn(settings))}
           onClick={props.onAllOff}
         >
           Turn everything off
@@ -1097,6 +1181,14 @@ function TopBox(props: {
       </div>
       <p className="ended" role="status">
         {settings.time_limit_ended && !on ? "Turned off at its time limit." : ""}
+      </p>
+      <p className="ended" role="status">
+        {settings.elsewhere
+          ? `Changed elsewhere. ${props.anyUnsaved ? "Save or refresh" : "Refresh"} to see it.`
+          : ""}
+      </p>
+      <p className="ended" role="status">
+        {props.lost ? TIME_DROPPED : ""}
       </p>
       {props.children}
       <OnNow settings={settings} on={on} turningOn={props.turningOn} />
@@ -1136,7 +1228,7 @@ function ConfigProblems({ problems }: { problems: string[] }): ReactNode {
 
 // One instance: closed, its name and how many of its changes are on; open, the changes.
 function AppRow(props: {
-  settings: ChangeSettings;
+  settings: Reading;
   instance: ChangeInstance;
   now: Record<string, boolean>;
   edited: string[];
@@ -1196,11 +1288,14 @@ function AppRow(props: {
           {!instance.enabled && <span className="flag">disabled</span>}
           {assistant && <span className="flag">assistant confirms</span>}
           {unsaved > 0 && <span className="pill pill-warning">{unsaved} unsaved</span>}
-          <span className="flag flag-moved">changed elsewhere</span>
+          <span className="flag flag-moved">changed</span>
           <span className="flag flag-warning">warning</span>
           <span className="flag flag-error">error</span>
         </span>
-        <span className="app-tools">{on.length === 0 ? "Off" : `${on.length} on`}</span>
+        {/* No count of a file that is no longer the file. */}
+        <span className="app-tools">
+          {settings.elsewhere ? "" : on.length === 0 ? "Off" : `${on.length} on`}
+        </span>
       </summary>
       <div className="drawer-body">
         {!instance.enabled && (
@@ -1222,7 +1317,7 @@ function AppRow(props: {
                 delegated={unasked(settings, action, now)}
                 choiceUnsaved={edited.includes(delegateKey(action.name))}
                 allPerson={settings.all_person}
-                state={actionState(instance, action, now, edited)}
+                state={settings.elsewhere ? null : actionState(instance, action, now, edited)}
                 disabled={props.disabled}
                 onFlip={() => props.flip(key)}
                 onDelegate={() => props.flip(delegateKey(action.name))}
@@ -1388,8 +1483,9 @@ function ActionRow(props: {
 function LimitField(props: {
   limit: ChangeLimit;
   text: string | undefined;
-  // Another save changed it under this page.
+  // It changed in config.yaml under this page.
   moved: boolean;
+  elsewhere: boolean;
   disabled: boolean;
   onChange: (text: string) => void;
 }): ReactNode {
@@ -1427,14 +1523,17 @@ function LimitField(props: {
           {wrong
             ? `A whole number from ${limit.min} to ${limit.max}.`
             : `Default ${limit.default}. From ${limit.min} to ${limit.max}.`}
-          {limit.state === "off" && " Switched off in config.yaml: there is no limit."}
-          {limit.state === "unreadable" &&
+          {!props.elsewhere &&
+            limit.state === "off" &&
+            " Switched off in config.yaml: there is no limit."}
+          {!props.elsewhere &&
+            limit.state === "unreadable" &&
             " config.yaml holds a value here that cannot be read, so it is not used as written."}
         </span>
       </label>
       {props.moved && (
         <p className="opt-state moved">
-          Changed by another save. Now saved: {shownNumber(limit) || "no limit"}.
+          Changed. Now saved: {shownNumber(limit) || "no limit"}.
         </p>
       )}
       <div aria-live="polite">{widens && <p className="warn">{words.warning}</p>}</div>

@@ -377,10 +377,10 @@ test("after another save the page is read again and what was typed is kept", asy
   await expect(page.locator(".name-list .warn")).toContainText("can also change: theirs.");
   // And which lists it changed, with what they hold now, beside what was typed.
   await expect(page.getByRole("alert")).toContainText(
-    "Another save changed these lists: Tags it may use; Protected tags.",
+    "These lists changed: Tags it may use; Protected tags.",
   );
   await expect(box(page, "Protected tags")).toHaveAccessibleDescription(
-    /Changed by another save\. Now saved: theirs\./,
+    /Changed\. Now saved: theirs\./,
   );
   await expect(box(page, "Tags it may use")).toHaveAccessibleDescription(
     /Now saved: keep, theirs\./,
@@ -413,7 +413,7 @@ for (const [how, after, name] of NO_LONGER_OFFERED) {
     await box(page, name).fill("mine");
     await save(page).click();
     await expect(page.getByRole("alert")).toContainText(
-      `then save. What you typed was dropped, as they can't be edited here now: ${name}.`,
+      `check it. What you typed was dropped, as they can't be edited here now: ${name}.`,
     );
     await expect(page.getByText(/unsaved change/)).toHaveCount(0);
   });
@@ -521,7 +521,7 @@ test("a list of containers that another save emptied is said to hold nothing", a
   await box(page, "May be restarted on docker").fill("player");
   await save(page).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Another save changed these lists: Never restart on The Docker box.",
+    "These lists changed: Never restart on The Docker box.",
   );
   await expect(box(page, "Never restart on The Docker box")).toHaveAccessibleDescription(
     /Now saved: nothing\./,

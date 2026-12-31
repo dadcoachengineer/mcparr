@@ -128,7 +128,7 @@ function NameList(
   const unsaved = edit.edited.includes(field);
   const refused = edit.refused?.field === field ? besideField(edit.refused.message) : null;
   const moved = edit.moved.includes(field)
-    ? `Changed by another save. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`
+    ? `Changed. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`
     : null;
   const notes = [...(moved === null ? [] : [moved]), ...(props.notes ?? [])];
   const described = [
@@ -330,6 +330,10 @@ export function TagList(props: {
     return null;
   }
   if (!tags.readable) {
+    // Not said of a file that has changed since.
+    if ("elsewhere" in settings) {
+      return null;
+    }
     return (
       <p className="warn">
         MCParr can&apos;t read the tag lists, so it changes no tags. See In config.yaml, above.
@@ -371,6 +375,9 @@ export function ContainerLists(props: {
 }): ReactNode {
   const { one, edit } = props;
   if (!one.readable) {
+    if ("elsewhere" in props.settings) {
+      return null;
+    }
     return (
       <p className="warn">
         MCParr can&apos;t read the container lists, so it restarts nothing here. See In

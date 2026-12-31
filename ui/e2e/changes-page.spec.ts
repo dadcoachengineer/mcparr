@@ -540,18 +540,18 @@ for (const [what, edit] of Object.entries(EDITS)) {
       );
       expect(state.puts.map((put) => put.revision)).toEqual(["r1"]);
       await expect(page.getByRole("alert")).toContainText(
-        "Another save changed these lists: Protected tags; Never restart on docker.",
+        "These lists changed: Protected tags; Never restart on docker.",
       );
       await expect(page.getByRole("alert")).toContainText(
-        "Another save changed these limits: Previews per hour.",
+        "These limits changed: Previews per hour.",
       );
-      await expect(summary(page, /^docker/i)).toContainText("changed elsewhere", {
+      await expect(summary(page, /^docker/i)).toContainText("changed", {
         useInnerText: true,
       });
       await expect(page.locator(".advanced > summary .flag-moved")).toBeVisible();
       await expect(summary(page, /^sonarr/i).locator(".flag-moved")).toBeHidden();
       await expect(page.locator(".limit .moved")).toHaveText(
-        "Changed by another save. Now saved: 7.",
+        "Changed. Now saved: 7.",
       );
     });
   }
@@ -587,7 +587,7 @@ test("the end of the time after another save shows the switch off, and keeps the
   expect(state.puts.map((put) => put.revision)).toEqual(["r1"]);
 });
 
-test("a refused save that is not for an old revision still tells of another save", async ({
+test("a refused save that is not for an old revision still says that config.yaml changed", async ({
   page,
 }) => {
   await fake(page, ON, async (state, route) => {
@@ -598,9 +598,9 @@ test("a refused save that is not for an old revision still tells of another save
   await page.getByLabel("Previews per hour").fill("20");
   await save(page).click();
   await expect(page.getByRole("alert")).toContainText(
-    "Another save came first. The page has been read again: check it, then save.",
+    "config.yaml has changed: check the page, then save.",
   );
-  await expect(page.getByRole("alert")).toContainText("limits: Previews per hour.");
+  await expect(page.getByRole("alert")).toContainText("limits changed: Previews per hour.");
 });
 
 test("everything off over another save says what that save changed", async ({ page }) => {
@@ -616,8 +616,8 @@ test("everything off over another save says what that save changed", async ({ pa
   await page.getByRole("textbox", { name: "Protected tags" }).fill("mine");
   await allOff(page).click();
   await expect(page.getByRole("status").filter({ hasText: "Changes are off." })).toHaveText(
-    "Changes are off. Your other edits are not saved. Another save changed these lists: " +
-      "Protected tags; Never restart on docker. Another save changed these limits: " +
+    "Changes are off. Your other edits are not saved. These lists changed: " +
+      "Protected tags; Never restart on docker. These limits changed: " +
       "Previews per hour.",
   );
   await expect(summary(page, /^docker/i).locator(".flag-moved")).toBeVisible();
@@ -647,7 +647,8 @@ for (const how of ["at once", "after another save"]) {
     await expect(page.getByText("2 unsaved changes")).toBeVisible();
     if (how === "after another save") {
       // Against what the page was, not what the second try read.
-      await expect(said).toContainText("lists: Protected tags; Never restart on docker.");
+      await expect(said).toContainText("lists changed: Protected tags; Never restart on docker.");
+      await expect(said).toContainText("config.yaml has changed: try again.");
     }
     expect(state.puts).toHaveLength(how === "at once" ? 1 : 2);
   });
@@ -675,7 +676,451 @@ for (const what of ["a save", "turning everything off"]) {
     expect(state.reads).toBe(reads);
     answer();
     // Its own reading after the failure lands, and says what it found.
-    await expect(page.getByRole("alert")).toContainText("has been read again");
+    await expect(page.getByRole("alert")).toContainText("config.yaml has changed");
+  });
+}
+
+// --- everything off drops what was switched on and not saved -----------------------------------
+
+const offOf = (now: ChangeSettings, revision: string, offered: ChangeSettings["offered"] = []) => ({
+  ...now,
+  revision,
+  enabled: false,
+  enabled_until: null,
+  seconds_left: null,
+  offered,
+  instances: now.instances.map((one) => ({
+    ...one,
+    classes: Object.fromEntries(Object.keys(one.classes).map((cls) => [cls, false])),
+    actions: one.actions.map((action) => ({ ...action, on: false, in_force: false })),
+  })),
+});
+
+test("everything off drops a change switched on and not saved", async ({ page }) => {
+  const first = { ...CHANGES, instances: [instanceWith(true, [true, false], false)] };
+  await fake(page, first, async (state, route) => {
+    state.now = offOf(first as unknown as ChangeSettings, "r2");
+    await route.fulfill({ json: state.now });
+  });
+  await openAll(page);
+  const b = page.getByRole("switch", { name: "app: b" });
+  await b.click();
+  await allOff(page).click();
+  await expect(page.getByText("Changes are off.")).toBeVisible();
+  await expect(b).toHaveAttribute("aria-checked", "false");
+  await expect(save(page)).toBeDisabled();
+});
+
+test("everything off drops Allow changes switched on with a time", async ({ page }) => {
+  const first = { ...CHANGES, instances: [instanceWith(true, [true, false], false)] };
+  await fake(page, first, async (state, route) => {
+    state.now = offOf(first as unknown as ChangeSettings, "r2");
+    await route.fulfill({ json: state.now });
+  });
+  await main(page).click();
+  await page.getByRole("combobox", { name: "How long" }).selectOption("14400");
+  await allOff(page).click();
+  await expect(page.getByText("Changes are off.")).toBeVisible();
+  await expect(main(page)).toHaveAttribute("aria-checked", "false");
+  await expect(save(page)).toBeDisabled();
+});
+
+// --- what is said after a failure, or when something goes ----------------------------------------
+
+test("everything off over a save of switches alone says that something was saved", async ({
+  page,
+}) => {
+  const newer = { ...ON, revision: "r2" };
+  await fake(page, ON, async (state, route) => {
+    if (state.puts.length === 1) {
+      state.now = newer;
+      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      return;
+    }
+    await route.fulfill({ json: offOf(newer as unknown as ChangeSettings, "r3") });
+  });
+  await allOff(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes are off." })).toHaveText(
+    "Changes are off. config.yaml had changed too.",
+  );
+});
+
+test("everything off whose answer is lost after the write says that changes are off", async ({
+  page,
+}) => {
+  await fake(page, ON, async (state, route) => {
+    state.now = offOf(ON as unknown as ChangeSettings, "r2");
+    await route.fulfill({ status: 502, json: { error: "no answer" } });
+  });
+  await allOff(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes are off." })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("where neither the save nor the reading answers, everything off is not confirmed", async ({
+  page,
+}) => {
+  let down = false;
+  await fake(page, ON);
+  await expect(allOff(page)).toBeEnabled();
+  await page.route("**/api/v1/settings/writes", async (route) => {
+    down = down || route.request().method() === "PUT";
+    await (down ? route.abort() : route.fallback());
+  });
+  await allOff(page).click();
+  await expect(page.getByRole("region", { name: "Changes now" }).getByRole("alert")).toContainText(
+    "Couldn't confirm that changes are off.",
+  );
+});
+
+const OVER = {
+  "the limit ended": ENDED,
+  "another save turned changes off": {
+    ...ON,
+    revision: "r2",
+    enabled: false,
+    enabled_until: null,
+    seconds_left: null,
+    offered: [],
+  },
+};
+
+for (const [why, after] of Object.entries(OVER)) {
+  test(`a chosen time that goes because ${why} is said`, async ({ page }) => {
+    const state = await fake(page, ON);
+    await page.getByRole("combobox", { name: "Change when it turns off" }).selectOption("14400");
+    state.now = after;
+    await comeBack(page);
+    await expect(page.getByText("The time you chose was dropped.")).toBeVisible();
+    await expect(save(page)).toBeDisabled();
+  });
+}
+
+test("a chosen time that a refused save drops is said", async ({ page }) => {
+  await fake(page, ON, async (state, route) => {
+    state.now = OVER["another save turned changes off"];
+    await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+  });
+  await page.getByRole("combobox", { name: "Change when it turns off" }).selectOption("14400");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("The time you chose was dropped.");
+});
+
+test("an end that nothing runs to is said, and can be taken away", async ({ page }) => {
+  const state = await fake(page, { ...ON, seconds_left: null, offered: [] });
+  const top = page.getByRole("region", { name: "Changes now" });
+  await expect(top).toContainText("Time limit ");
+  await expect(top).not.toContainText("Turns off");
+  await page
+    .getByRole("combobox", { name: "Change when it turns off" })
+    .selectOption({ label: "Until I turn it off" });
+  await save(page).click();
+  await expect.poll(() => state.puts.length).toBe(1);
+  expect(state.puts[0]?.changes).toEqual({ enabled: true, duration: null });
+});
+
+// --- the reading at the end of the time, and on coming back --------------------------------------
+
+test("a reading leaves what is typed in a list as typed", async ({ page }) => {
+  const state = await fake(page, ON);
+  await openAll(page);
+  const tags = page.getByRole("textbox", { name: "Protected tags" });
+  await page.getByLabel("Previews per hour").fill("20");
+  await tags.fill("pinned\n");
+  const reads = state.reads;
+  await comeBack(page);
+  await expect.poll(() => state.reads).toBe(reads + 1);
+  await page.waitForTimeout(200);
+  await expect(tags).toHaveValue("pinned\n");
+});
+
+test("a file that cannot be used, read under an unsaved edit, leaves the page", async ({
+  page,
+}) => {
+  const state = await fake(page, ON);
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("20");
+  state.now = {
+    ...CHANGES,
+    revision: null,
+    error: "config.yaml cannot be read",
+    enabled: false,
+    instances: [],
+    limits: [],
+    offered: ON.offered,
+  };
+  await comeBack(page);
+  await expect(page.getByText("Changed elsewhere.")).toBeVisible();
+  await expect(main(page)).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("region", { name: "Changes now" })).toContainText("Turns off");
+  await expect(page.getByLabel("Previews per hour")).toHaveValue("20");
+});
+
+test("an older answer of the pause does not undo a later reading", async ({ page }) => {
+  const paused = (at: number) => ({ ...ON, paused_until: at });
+  let release: () => void = () => {};
+  let hold = false;
+  const state = await fake(page, paused(1_930_003_600));
+  await expect(page.getByText(/paused after a restored backup/)).toBeVisible();
+  const first = await page.getByText(/paused after a restored backup/).innerText();
+  await page.route("**/api/v1/settings/writes", async (route) => {
+    if (!hold) {
+      await route.fallback();
+      return;
+    }
+    hold = false;
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    await route.fulfill({ json: paused(1_930_003_600) });
+  });
+  state.now = paused(1_930_007_200);
+  hold = true;
+  // Both ask at once: the pause first, whose answer is held back.
+  await comeBack(page);
+  const line = page.getByText(/paused after a restored backup/);
+  await expect(line).not.toHaveText(first);
+  const later = await line.innerText();
+  release();
+  await page.waitForTimeout(300);
+  await expect(line).toHaveText(later);
+});
+
+test("a reading taken whole forgets what was noted as changed", async ({ page }) => {
+  const state = await fake(page, ON, refusesOld);
+  await openAll(page);
+  const previews = page.getByLabel("Previews per hour");
+  await previews.fill("20");
+  state.now = THEIRS;
+  await save(page).click();
+  await expect(page.locator(".limit .moved")).toHaveCount(1);
+  await previews.fill("7");
+  await expect(save(page)).toBeDisabled();
+  state.now = { ...THEIRS, revision: "r3" };
+  await comeBack(page);
+  await expect(page.locator(".moved")).toHaveCount(0);
+});
+
+test("behind the file, no line of the old one is said", async ({ page }) => {
+  const off = offOf(ON as unknown as ChangeSettings, "r1");
+  const first = {
+    ...ON,
+    instances: off.instances,
+    offered: [],
+    all_person: true,
+    confirmers: [
+      { name: "x", title: "X", app: "Sonarr", confirmer: "person", asks_anyway: null },
+    ],
+    tags: { ...ON.tags, readable: false },
+    containers: ON.containers.map((one) => ({ ...one, readable: false })),
+    limits: ON.limits.map((one) =>
+      one.key === "preview_per_hour" ? { ...one, state: "off" } : one,
+    ),
+  };
+  const state = await fake(page, first);
+  await openAll(page);
+  const said = [
+    /a confirmer that cannot be read/,
+    /can.t read the tag lists/,
+    /can.t read the container lists/,
+    /Switched off in config\.yaml: there is no limit/,
+  ];
+  for (const line of said) {
+    await expect(page.getByText(line).first()).toBeVisible();
+  }
+  await page.getByLabel("Previews per day").or(page.getByLabel("Previews per hour")).first().fill("20");
+  state.now = { ...first, revision: "r2", enabled: false, seconds_left: null };
+  await comeBack(page);
+  await expect(page.getByText("Changed elsewhere.")).toBeVisible();
+  for (const line of said) {
+    await expect(page.getByText(line)).toHaveCount(0);
+  }
+  // Nothing is on in the page's own file, and what is in the new one is not known here.
+  await expect(allOff(page)).toBeEnabled();
+});
+
+test("a reading under an unsaved edit takes all that the server now says", async ({ page }) => {
+  const state = await fake(page, { ...ON, tokens_allowed: 1 });
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("400");
+  const wide = page.locator(".limit .warn");
+  await expect(wide).toHaveCount(1);
+  state.now = {
+    ...THEIRS,
+    tokens_allowed: 0,
+    problems: ["writes.made_up: not known"],
+    instances: THEIRS.instances.map((one) => ({ ...one, enabled: false })),
+    limits: ON.limits.map((one) =>
+      one.key === "preview_per_hour" ? { ...one, in_force: 1000 } : one,
+    ),
+  };
+  await comeBack(page);
+  await expect(page.getByText(/No token may make changes yet/)).toBeVisible();
+  await expect(page.getByText("writes.made_up: not known")).toBeVisible();
+  await expect(summary(page, /^sonarr/i)).toContainText("disabled");
+  await expect(wide).toHaveCount(0);
+});
+
+test("what was noted as changed goes once the file has changed again", async ({ page }) => {
+  const state = await fake(page, ON, refusesOld);
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("20");
+  state.now = THEIRS;
+  await save(page).click();
+  await expect(page.locator(".limit .moved")).toHaveCount(1);
+  state.now = { ...THEIRS, revision: "r3" };
+  await comeBack(page);
+  await expect(page.getByText("Changed elsewhere.")).toBeVisible();
+  await expect(page.locator(".moved")).toHaveCount(0);
+});
+
+// --- every line, in each state -------------------------------------------------------------------
+
+// Saved as it was, another save, what it left on, whether the server offers a change, and what
+// reads it: the lines shown are held against what the server holds now.
+const STALE_ROW = "Off in config.yaml, but the running server still offers it.";
+const IDLE_ROW = "Not offered by the running server.";
+
+function stateOf(
+  revision: string,
+  on: "on" | "off" | "ended",
+  offers: boolean,
+): ChangeSettings {
+  const enabled = on === "on";
+  const base = instanceWith(true, [true, false], false);
+  const instance = {
+    ...base,
+    actions: base.actions.map((one) => ({ ...one, in_force: offers && one.name === "a" })),
+  };
+  return {
+    ...(CHANGES as unknown as ChangeSettings),
+    revision,
+    enabled,
+    enabled_until: on === "off" ? null : "2031-03-04T15:40:00Z",
+    seconds_left: on === "off" ? null : on === "ended" ? 0 : 100_000,
+    time_limit_ended: on === "ended",
+    offered: offers ? [{ title: "Change a", instances: ["app"] }] : [],
+    file_in_force: !(offers && !enabled),
+    instances: [instance],
+  };
+}
+
+for (const trigger of ["a reading", "refresh", "save", "everything off"]) {
+  test(`every line holds after ${trigger}`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await logIn(page);
+    page.on("dialog", (dialog) => void dialog.accept());
+    let cases = 0;
+    for (const unsaved of [false, true]) {
+      for (const newer of [false, true]) {
+        for (const on of ["on", "off", "ended"] as const) {
+          for (const offers of [false, true]) {
+            // Save needs an edit. With nothing on and a limit, the page reads by itself only
+            // where it was on.
+            if (trigger === "save" && !unsaved) {
+              continue;
+            }
+            if (trigger === "a reading" && !newer && on === "off") {
+              continue;
+            }
+            const said = JSON.stringify({ trigger, unsaved, newer, on, offers });
+            // Where nothing else was saved, the page began from the same file.
+            const was = newer || on === "ended" ? "on" : on;
+            let now = stateOf("r1", was, offers);
+            let reads = 0;
+            await page.unrouteAll({ behavior: "wait" });
+            await page.route("**/api/v1/settings/writes", async (route) => {
+              const request = route.request();
+              if (request.method() !== "PUT") {
+                reads += 1;
+              } else {
+                const sent = request.postDataJSON() as { revision: string; changes: unknown };
+                if (sent.revision !== now.revision) {
+                  await route.fulfill({ status: 409, json: { error: "stale", code: "stale" } });
+                  return;
+                }
+                if (trigger === "everything off") {
+                  now = offOf(now, "r9", now.offered) as ChangeSettings;
+                  now.file_in_force = !offers;
+                  now.instances = now.instances.map((one) => ({
+                    ...one,
+                    actions: one.actions.map((a) => ({
+                      ...a,
+                      in_force: offers && a.name === "a",
+                    })),
+                  }));
+                }
+              }
+              await route.fulfill({ json: now });
+            });
+            await page.goto("about:blank");
+            await page.goto("./#/settings/changes");
+            await openAll(page);
+            const previews = page.getByLabel("Previews per hour");
+            if (unsaved) {
+              await previews.fill("20");
+            }
+            now = stateOf(newer ? "r2" : "r1", on, offers);
+            const before = reads;
+            if (trigger === "a reading") {
+              await comeBack(page);
+              await expect.poll(() => reads, said).toBeGreaterThan(before);
+            } else if (trigger === "refresh") {
+              await page.getByRole("button", { name: "Refresh" }).click();
+              await expect.poll(() => reads, said).toBeGreaterThan(before);
+            } else if (trigger === "save") {
+              await save(page).click();
+              await (newer
+                ? expect(page.getByRole("alert"), said).toContainText("read again")
+                : expect(page.getByText("Saved", { exact: true }), said).toBeVisible());
+            } else {
+              await allOff(page).click();
+              await expect(
+                page.getByRole("status").filter({
+                  hasText: offers ? "still offers what is listed" : "Changes are off.",
+                }),
+                said,
+              ).toBeVisible();
+            }
+            // The page is behind the file only where a reading found an edit in the way.
+            const behind = trigger === "a reading" && unsaved && newer;
+            const top = page.getByRole("region", { name: "Changes now" });
+            await expect(main(page), said).toHaveAttribute("aria-checked", String(now.enabled));
+            await expect(page.getByText("Changed elsewhere."), said).toHaveCount(behind ? 1 : 0);
+            if (behind) {
+              await expect(top, said).toContainText("Save or refresh to see it.");
+            }
+            await expect(onNow(page), said).toHaveText(offers ? ["App: change a"] : []);
+            await expect(page.getByText(LINES[0]), said).toHaveCount(
+              !offers && !now.enabled ? 1 : 0,
+            );
+            await expect(page.getByText(LINES[1]), said).toHaveCount(
+              !offers && now.enabled ? 1 : 0,
+            );
+            await expect(page.getByText("Turned off at its time limit."), said).toHaveCount(
+              now.time_limit_ended ? 1 : 0,
+            );
+            await expect(top.getByText(/^Turns off /), said).toHaveCount(now.enabled ? 1 : 0);
+            const a = now.instances[0]?.actions[0];
+            const shown = (await page
+              .getByRole("switch", { name: "app: a" })
+              .getAttribute("aria-checked")) === "true";
+            const wanted = now.enabled && shown;
+            await expect(page.getByText(STALE_ROW), said).toHaveCount(
+              !behind && a?.in_force === true && !wanted ? 1 : 0,
+            );
+            await expect(page.getByText(IDLE_ROW), said).toHaveCount(
+              !behind && a?.in_force === false && wanted ? 1 : 0,
+            );
+            await expect(summary(page, /^app/i).locator(".app-tools"), said).toHaveText(
+              behind ? "" : shown ? "1 on" : "Off",
+            );
+            cases += 1;
+          }
+        }
+      }
+    }
+    expect(cases).toBe(trigger === "save" ? 12 : trigger === "a reading" ? 20 : 24);
   });
 }
 

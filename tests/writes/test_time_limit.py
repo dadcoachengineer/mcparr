@@ -769,6 +769,23 @@ def test_turning_on_with_no_duration_keeps_an_end_still_to_come(
     assert written(rig)["enabled_until"] == end
 
 
+def test_an_end_the_file_holds_is_said_where_nothing_runs_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    """A key this version does not know keeps changes off. The page is still given the end, so
+    that "no limit" is a choice that takes it away, and no seconds to count."""
+    rig = site(tmp_path, monkeypatch, clock)
+    end = stamp(clock.now + HOUR)
+    text = yaml.safe_dump(document({**SWITCHES, "enabled_until": end, "from_later": 1}))
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    rig.service.use(rig.load())
+    assert not rig.service.runtime.writes.enabled
+    assert switch(rig) == (True, end, None, False)
+    save(rig, {"enabled": True, "duration": None})
+    assert "enabled_until" not in written(rig)
+    assert switch(rig) == (True, None, None, False)
+
+
 def test_a_time_written_unquoted_survives_a_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:

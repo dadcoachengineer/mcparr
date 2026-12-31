@@ -570,10 +570,12 @@ def _mark_refused(
 
 def _main_switch(section: Mapping[Any, Any], settings: WriteSettings) -> dict[str, Any]:
     """The main switch as the page is given it. It is as the file has it, except that one that
-    its time limit keeps off reads as off, so that turning it on is a change to save."""
+    its time limit keeps off reads as off, so that turning it on is a change to save. The end is
+    the one the file holds also where something else keeps changes off, so that it can be taken
+    away; ``seconds_left`` is None there, since nothing is running to it."""
     ended = settings.ended
     unread = UNTIL_KEY in section and settings.until is None
-    until = settings.until if settings.switch_on else None
+    until = settings.until if section.get("enabled") is True else None
     return {
         "enabled": section.get("enabled") is True and not (ended or unread),
         # The end of the limit, whether or not it has passed; None where there is none.
