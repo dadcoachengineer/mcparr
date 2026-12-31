@@ -315,6 +315,14 @@ a red heart). The page takes plain spaces and tabs off each line you type; a lin
 one tag, and the page says so. When a list changes, the Journal names what was added and what was
 removed.
 
+MCParr can refuse a name that is on your lists: one that contains a user name, password or key it
+holds, such as the tag `alex-picks` where `alex` is the user name of an app. The answer names the
+possible causes and does not say which it was. The page warns you of a name under **Tags MCParr may
+change** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
+case that Sonarr, Radarr and Lidarr use. It does not warn of a password or key, even one that is
+also a user name, since that would confirm a guess. A user name you changed still counts for a while
+(see **Changed credentials** under [Instances](web-interface.md#instances)).
+
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
 again.

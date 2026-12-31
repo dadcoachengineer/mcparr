@@ -56,7 +56,12 @@ from mcparr.safety.redact import HeldSecrets, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
-from mcparr.writes.guard import GuardRefused, check_arguments, check_request
+from mcparr.writes.guard import (
+    CHECK_FAILED,
+    GuardRefused,
+    check_arguments,
+    check_request,
+)
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
@@ -816,7 +821,7 @@ class Previews:
         plan: Plan | None = None,
         state: str | None = None,
     ) -> Stop:
-        if found.where == "the check, which failed":
+        if found.where == CHECK_FAILED:
             _log.error("%s: the guard's own check failed, so it refused", call.action.name)
         await self.record(
             call,
@@ -827,7 +832,7 @@ class Previews:
             state=state,
             said=f"guard: {found.where}",
         )
-        return refused(f"Not allowed in {found.where}. {NOTHING}")
+        return refused(str(found))
 
     async def _guard_arguments(self, call: Call, gate: Gate, arguments: ToolInput) -> None:
         request = call.ctx.request

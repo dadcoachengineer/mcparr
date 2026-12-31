@@ -1729,9 +1729,38 @@ async def test_the_guard_looks_again_at_the_arguments(
         result = await c.call(confirmed(code))
         again = await c.call(confirmed(code))
     assert rig.sonarr.writes == []
-    assert said(result).startswith(f"{NAME}: Not allowed in ")
-    assert said(result).endswith("Nothing was sent.")
+    assert said(result) == refusal("the argument tvdb_id")
     assert "This is the answer kept from the first call with this code." in said(again)
+
+
+def refusal(where: str) -> str:
+    return (
+        f"{NAME}: Not allowed in {where}. The text there may contain a user name, password or "
+        "key that MCParr stores, or characters or a size it does not accept. The owner's allowed "
+        "lists may not be the cause. Nothing was sent."
+    )
+
+
+async def test_the_guard_looks_again_at_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = "900002"
+    confirming: list[bool] = []
+
+    def expected(plan: Plan) -> ExpectedRequest:
+        if not confirming:
+            return sonarr.expected_request(plan)
+        body = {"seriesIds": [int(held)], "monitored": False}
+        return ExpectedRequest(rule=sonarr.SET_SERIES.name, body=body)
+
+    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, expected=expected))
+    async with running(rig) as c:
+        code = await previewed(c)
+        confirming.append(True)
+        rig.service.login_locks.sessions.hold(held)
+        result = await c.call(confirmed(code))
+    assert rig.sonarr.writes == []
+    assert said(result) == refusal("the request body")
 
 
 @pytest.mark.parametrize("why", ["no expected", "no client"])

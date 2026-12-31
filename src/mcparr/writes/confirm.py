@@ -654,7 +654,7 @@ class Confirms:
                 authorization=authorization_of(request),
             )
         except GuardRefused as found:
-            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+            await self._end(call, gate, turn, str(found))
         call.guard_passed = True
 
     async def _locked(
@@ -722,7 +722,7 @@ class Confirms:
         try:
             expected, writes, read = await self._previews.request_of(call, gate, fresh)
         except GuardRefused as found:
-            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+            await self._end(call, gate, turn, str(found))
         except Stop as stop:
             await self._end(call, gate, turn, stop.reply.text, outcome="error")
         look = _Look(lambda: self._why_not(change))
