@@ -541,11 +541,16 @@ class ChangeLog:
         if not settings.ended:
             return False
         with self._lock:
-            until = settings.policy()[_UNTIL]
+            new = settings.policy()
+            until = new[_UNTIL]
 
             def stands() -> bool:
+                # The end changes the switch and nothing else. Where the journal holds anything
+                # else that differs, another process recorded it since: a row from here would
+                # say that it was changed back, which nobody did.
                 stored = _read(self._db.writes_snapshot(busy=RECORD_WAIT_SECONDS))
-                return stored.get(_UNTIL) == until and current()
+                differ = {k for k in stored.keys() | new.keys() if stored.get(k) != new.get(k)}
+                return differ <= {_SWITCH} and current()
 
             if self._recorded.get(_UNTIL) != until or self._recorded.get(_SWITCH) is not True:
                 return False

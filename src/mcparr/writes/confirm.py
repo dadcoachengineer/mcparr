@@ -78,7 +78,7 @@ from mcparr.writes.preview import (
     refusal_words,
     row_words,
 )
-from mcparr.writes.settings import ENDED_AT_LIMIT, WriteSettings
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
     Change,
@@ -838,8 +838,7 @@ class Confirms:
             return "MCParr is stopping"
         # By the clock, right before the request leaves: a send already under way is finished.
         if self._previews.lapsed(change.kept):
-            # The answer ends it with a full stop of its own.
-            return ENDED_AT_LIMIT.removesuffix(".")
+            return NOT_SENT_AT_LIMIT.removeprefix("not sent: ")
         if (
             service.runtime is not gate.runtime
             or service.change_log is None
@@ -1176,6 +1175,8 @@ class Confirms:
             why = (ended.detail or "").removeprefix("not sent: ")
             first = f"Nothing was sent: {why}{status}."
             reason = sender.code if sender.why is not None else reasons.REFUSED
+            if ended.detail == NOT_SENT_AT_LIMIT:
+                reason = reasons.SWITCHED_OFF
             if self._service.stopping:
                 reason = reasons.STOPPED
         # The action's own sentence for this status, where the change was not simply made.

@@ -279,6 +279,7 @@ When the time comes:
 - Only **Allow changes** turns off. The switches for each app and change stay as they are.
 - A change previewed or asked before then is not sent, even if you confirm it later or turn the
   switch on again. A change already on its way is finished and recorded.
+- A change that the end stops starts no pause for its target or its tool.
 - The change tools leave your assistant's list, and the **Journal** says that the switch turned off
   at its time limit. `config.yaml` is left as it is.
 
@@ -287,7 +288,9 @@ running MCParr that has seen the time pass stays off if the clock is set back. O
 that reads the clock as it finds it.
 
 MCParr 0.8.1 does not know `enabled_until` and switches nothing on while it is there. Turning
-**Allow changes** off removes it.
+**Allow changes** off before the end removes it, and so does a save of `"enabled": false` through the
+API, before or after the end. After the end the page already shows the switch off and the line stays:
+remove it by hand before you go back to 0.8.1.
 
 ## A torrent's category and tags
 

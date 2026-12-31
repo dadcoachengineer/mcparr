@@ -579,7 +579,7 @@ def _main_switch(section: Mapping[Any, Any], settings: WriteSettings) -> dict[st
         # The end of the limit, whether or not it has passed; None where there is none.
         "enabled_until": None
         if until is None
-        else datetime.fromtimestamp(until, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        else f"{datetime.fromtimestamp(until, UTC).replace(tzinfo=None).isoformat()}Z",
         "seconds_left": settings.seconds_left,
         "time_limit_ended": ended,
     }
