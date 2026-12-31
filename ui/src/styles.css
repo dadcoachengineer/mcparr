@@ -1859,9 +1859,14 @@ button.danger {
   font-size: 13px;
 }
 /* What a closed part holds that asks to be looked at is said on its line. */
+.flag-moved,
 .flag-warning,
 .flag-error {
   display: none;
+}
+.change-app:has(.moved) > summary .flag-moved,
+.advanced:has(.moved) > summary .flag-moved {
+  display: inline;
 }
 .change-app:has(.warn:not(.confirms), .app-note) > summary .flag-warning,
 .advanced:has(.warn) > summary .flag-warning {

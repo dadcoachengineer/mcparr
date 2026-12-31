@@ -45,6 +45,11 @@ To switch it off, turn off the change or **Allow changes** and save, set the tok
 switch, and saves at once; who confirms, the lists and the limits stay. Changes already made stay
 made. **Allow changes** can also have [a time limit](#a-time-limit).
 
+A change in `config.yaml` that this version of MCParr does not know is not reached by **Turn
+everything off** or by the page's switches: its own switch stays as written. After an update that
+knows it, it is on if **Allow changes** and its kind's switch are. The page names it under
+**In config.yaml**, to be removed by hand.
+
 In `config.yaml` each app also has a switch for each kind of change, such as `local`. The page
 writes it with the change's own switch. Where a change's own switch is on and its kind's is off,
 the page shows it as off, and turning on another change of that kind writes it as off.

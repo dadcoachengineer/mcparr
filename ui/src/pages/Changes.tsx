@@ -5,6 +5,7 @@ import {
   ApiError,
   type ChangeAction,
   type ChangeChoice,
+  type ChangeContainers,
   type ChangeInstance,
   type ChangeLimit,
   type ChangePatch,
@@ -33,8 +34,11 @@ import { ToolSwitch } from "./Tools";
 // Settings, Changes: what an assistant may change. Everything is off until it is switched on here,
 // and a change is offered only with Allow changes and its own switch on (and the switch of its
 // kind, which the page writes with it: changeSwitches.ts). A change applies when it is saved; "Turn
-// everything off" saves at once. A warning stands from the moment a switch that lets more be
-// changed is turned on.
+// everything off" saves at once. A change that is switched on says what it can do until it is
+// saved; a warning stands where the assistant confirms and by a limit that is made wider.
+//
+// What is typed or switched and not saved was made against one revision of config.yaml. Another
+// revision is never taken over it without a word: the next save would undo what someone else saved.
 
 // What was changed on the page and is not saved: switches by key, numbers and lists as typed, and
 // how long Allow changes is to be on for, in seconds or null for no limit.
@@ -268,12 +272,49 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
   return patch;
 }
 
-// The lists that differ between two reads of the page.
-function movedLists(before: ChangeSettings, after: ChangeSettings): string[] {
+// The lists and numbers that differ between two reads of the page.
+function movedFields(before: ChangeSettings, after: ChangeSettings): string[] {
   const was = savedLists(before);
-  return Object.entries(savedLists(after))
+  const lists = Object.entries(savedLists(after))
     .filter(([key, names]) => key in was && JSON.stringify(was[key]) !== JSON.stringify(names))
     .map(([key]) => key);
+  const numbers = (after.limits ?? [])
+    .filter((limit) => {
+      const old = (before.limits ?? []).find((one) => one.key === limit.key);
+      return old !== undefined && (old.value !== limit.value || old.state !== limit.state);
+    })
+    .map((limit) => limit.key);
+  return [...lists, ...numbers];
+}
+
+// Which of them another save changed, in words; nothing where it changed none.
+function movedWords(fields: string[], containers: ChangeContainers[]): string {
+  const isList = (field: string): boolean => /^(tags|containers)\./.test(field);
+  const lists = fields.filter(isList).map((field) => listName(field, containers));
+  const limits = fields.filter((field) => !isList(field)).map((field) => limitWords(field).label);
+  const said = (what: string, names: string[]): string =>
+    names.length === 0 ? "" : ` Another save changed these ${what}: ${names.join("; ")}.`;
+  return said("lists", lists) + said("limits", limits);
+}
+
+// The page as it was, with what the clock and the running server change, and nothing else of
+// the file: the revision stays the one that what is not saved was made against.
+function timeOnly(old: ChangeSettings, read: ChangeSettings): ChangeSettings {
+  const { offered, file_in_force, journal_locked, record_waiting, no_lease, paused_until } = read;
+  const running = {
+    offered,
+    file_in_force,
+    journal_locked,
+    record_waiting,
+    no_lease,
+    paused_until,
+  };
+  // A file that cannot be used says nothing of the switch.
+  if (read.revision === null) {
+    return { ...old, ...running };
+  }
+  const { enabled, enabled_until, seconds_left, time_limit_ended } = read;
+  return { ...old, ...running, enabled, enabled_until, seconds_left, time_limit_ended };
 }
 
 export function ChangesPage(): ReactNode {
@@ -281,6 +322,12 @@ export function ChangesPage(): ReactNode {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // True while a save or a refresh is on its way, at once: no other read may land meanwhile.
+  const held = useRef(false);
+  const hold = (is: boolean): void => {
+    held.current = is;
+    setBusy(is);
+  };
   const [saved, setSaved] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   // The apps that stand open.
@@ -296,7 +343,8 @@ export function ChangesPage(): ReactNode {
   const offStatus = useRef<HTMLParagraphElement>(null);
   const [landed, setLanded] = useState<"save" | "off" | null>(null);
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
-  // The lists that other saves changed under this page, until it is read or saved afresh.
+  // The lists and numbers that other saves changed under this page, until it is read or saved
+  // afresh.
   const [moved, setMoved] = useState<string[]>([]);
 
   // To the list the server refused, once it can be typed in again: the one that stands open.
@@ -393,6 +441,8 @@ export function ChangesPage(): ReactNode {
   // seen again. The wait is the server's own count of seconds, so the browser's clock has no part.
   const current_ = useRef<ChangeSettings | null>(null);
   current_.current = settings;
+  const drafted = useRef(draft);
+  drafted.current = draft;
   const until = settings?.enabled === true ? settings.enabled_until : null;
   const secondsLeft = settings?.seconds_left ?? null;
   useEffect(() => {
@@ -413,6 +463,11 @@ export function ChangesPage(): ReactNode {
       if (asking) {
         return;
       }
+      // A save reads for itself, and says what it found: asked after it.
+      if (held.current) {
+        wait(1);
+        return;
+      }
       asking = true;
       const id = latest.current;
       const limit = new AbortController();
@@ -421,13 +476,23 @@ export function ChangesPage(): ReactNode {
       try {
         const read = await changeSettings(limit.signal);
         const before = current_.current;
+        // A save begun since this was asked counts latest up, so its answer is dropped here.
         if (!left && id === latest.current && before !== null) {
           latest.current += 1;
-          setSettings(read);
-          if (read.revision !== null) {
-            setDraft((old) => ({ ...pruned(read, old), lists: old.lists }));
-            const changed = movedLists(before, read);
-            setMoved((old) => [...new Set([...old, ...changed])]);
+          const same = read.revision === before.revision;
+          const kept = same ? read : timeOnly(before, read);
+          const unsaved =
+            before.revision !== null && editedKeys(kept, drafted.current).length > 0;
+          if (same || unsaved) {
+            setSettings(kept);
+            if (kept.revision !== null) {
+              setDraft((old) => ({ ...pruned(kept, old), lists: old.lists }));
+            }
+          } else {
+            // Nothing is unsaved: the page is what the file now holds.
+            setSettings(read);
+            setDraft(EMPTY);
+            setMoved([]);
           }
           next = (read.seconds_left ?? next - 1) + 1;
         }
@@ -501,14 +566,15 @@ export function ChangesPage(): ReactNode {
           // back or a blank line more, must not come to be one against what is there now.
           setDraft((old) => pruned(read, pruned(before, old)));
         }
-        if (caught instanceof ApiError && caught.status === 409) {
-          message = `${message}. The page has been read again: check it, then save.`;
-          const changed = movedLists(before, read);
-          if (changed.length > 0) {
+        // Another save, whatever the failure was: said, since the page now shows its file.
+        const refusedAsOld = caught instanceof ApiError && caught.status === 409;
+        if (refusedAsOld || read.revision !== before.revision) {
+          const why = refusedAsOld ? "" : " Another save came first.";
+          message = `${message.replace(/\.$/, "")}.${why} The page has been read again: check it, then save.`;
+          if (read.revision !== null) {
+            const changed = movedFields(before, read);
             setMoved((old) => [...new Set([...old, ...changed])]);
-            const containers = read.containers ?? [];
-            const named = changed.map((field) => listName(field, containers)).join("; ");
-            message = `${message} Another save changed these lists: ${named}.`;
+            message += movedWords(changed, read.containers ?? []);
           }
         }
         if (dropped.length > 0) {
@@ -537,7 +603,7 @@ export function ChangesPage(): ReactNode {
       setError("Correct the numbers marked under Advanced, then save.");
       return;
     }
-    setBusy(true);
+    hold(true);
     setError(null);
     setRefused(null);
     forget();
@@ -557,18 +623,18 @@ export function ChangesPage(): ReactNode {
       }
       setError(await readAgain(settings, id, caught));
     } finally {
-      setBusy(false);
+      hold(false);
     }
   }
 
-  // Saved at once, from what is saved: nothing typed or switched here goes with it. An unsaved
-  // switch of a change, or of Allow changes, is dropped, since saving it later would turn something
-  // on again; every other unsaved edit stays.
+  // Saved at once, from what is saved: nothing typed or switched here goes with it. Once it is
+  // saved, an unsaved switch of a change, or of Allow changes, is dropped, since saving it later
+  // would turn something on again; every other unsaved edit stays. Where it fails, all stay.
   async function allOff(): Promise<void> {
     if (settings === null || settings.revision === null) {
       return;
     }
-    setBusy(true);
+    hold(true);
     setError(null);
     setRefused(null);
     forget();
@@ -580,9 +646,9 @@ export function ChangesPage(): ReactNode {
       ),
     });
     const id = ++latest.current;
-    let before = settings;
     try {
       let written: ChangeSettings;
+      let after = false;
       try {
         written = await saveChangeSettings(settings.revision, everythingOff(settings));
       } catch (caught) {
@@ -594,26 +660,34 @@ export function ChangesPage(): ReactNode {
         if (read.revision === null) {
           throw caught;
         }
-        before = read;
+        after = true;
         written = await saveChangeSettings(read.revision, everythingOff(read));
       }
       latest.current += 1;
       setSettings(written);
       const kept = pruned(written, pruned(settings, dropSwitches(draft)));
       setDraft(kept);
-      setMoved(movedLists(settings, written));
+      const changed = after ? movedFields(settings, written) : [];
+      setMoved((old) => [...new Set([...old, ...changed])]);
       const still = (written.offered?.length ?? 0) > 0;
-      const said = still
+      let said = still
         ? "Saved, but the server still offers what is listed here."
-        : "Everything is off.";
-      const rest = editedKeys(written, kept).length > 0 ? " Your other edits are not saved." : "";
-      setOffSaid(said + rest);
+        : "Changes are off.";
+      const unsaved = editedKeys(written, kept).length > 0;
+      if (unsaved) {
+        said += " Your other edits are not saved.";
+      }
+      if (after) {
+        const named = movedWords(changed, written.containers ?? []);
+        said += named || (unsaved ? " Another save came first: check them." : "");
+      }
+      setOffSaid(said);
       setLanded("off");
     } catch (caught) {
-      setDraft(dropSwitches);
-      setOffError(`Not turned off. ${await readAgain(before, id, caught)}`);
+      // Against what the edits were made on, not what a second try read.
+      setOffError(`Not turned off. ${await readAgain(settings, id, caught)}`);
     } finally {
-      setBusy(false);
+      hold(false);
     }
   }
 
@@ -622,8 +696,8 @@ export function ChangesPage(): ReactNode {
       return;
     }
     // No switch is taken while the answer that would replace it is on its way.
-    setBusy(true);
-    void load().finally(() => setBusy(false));
+    hold(true);
+    void load().finally(() => hold(false));
   }
 
   // As pruned, but for the lists: what is typed in one stays as typed while another field is used.
@@ -803,6 +877,7 @@ export function ChangesPage(): ReactNode {
               {edited.some(
                 (key) => key === "tags.protected" || settings.limits.some((one) => one.key === key),
               ) && <span className="pill pill-warning">unsaved</span>}
+              <span className="flag flag-moved">changed elsewhere</span>
               <span className="flag flag-warning">warning</span>
               <span className="flag flag-error">error</span>
             </summary>
@@ -820,6 +895,7 @@ export function ChangesPage(): ReactNode {
                   key={limit.key}
                   limit={limit}
                   text={draft.numbers[limit.key]}
+                  moved={moved.includes(limit.key)}
                   disabled={busy}
                   onChange={(text) => {
                     forget();
@@ -1120,6 +1196,7 @@ function AppRow(props: {
           {!instance.enabled && <span className="flag">disabled</span>}
           {assistant && <span className="flag">assistant confirms</span>}
           {unsaved > 0 && <span className="pill pill-warning">{unsaved} unsaved</span>}
+          <span className="flag flag-moved">changed elsewhere</span>
           <span className="flag flag-warning">warning</span>
           <span className="flag flag-error">error</span>
         </span>
@@ -1127,7 +1204,7 @@ function AppRow(props: {
       </summary>
       <div className="drawer-body">
         {!instance.enabled && (
-          <p className="hint app-note">This app is disabled, so none of its changes is offered.</p>
+          <p className="hint">This app is disabled, so none of its changes is offered.</p>
         )}
         <ul className="change-list">
           {instance.actions.map((action) => {
@@ -1311,6 +1388,8 @@ function ActionRow(props: {
 function LimitField(props: {
   limit: ChangeLimit;
   text: string | undefined;
+  // Another save changed it under this page.
+  moved: boolean;
   disabled: boolean;
   onChange: (text: string) => void;
 }): ReactNode {
@@ -1344,7 +1423,7 @@ function LimitField(props: {
           />
           <span className="unit">{words.unit}</span>
         </span>
-        <span className="hint" id={hint}>
+        <span className={wrong ? "hint field-error" : "hint"} id={hint}>
           {wrong
             ? `A whole number from ${limit.min} to ${limit.max}.`
             : `Default ${limit.default}. From ${limit.min} to ${limit.max}.`}
@@ -1353,6 +1432,11 @@ function LimitField(props: {
             " config.yaml holds a value here that cannot be read, so it is not used as written."}
         </span>
       </label>
+      {props.moved && (
+        <p className="opt-state moved">
+          Changed by another save. Now saved: {shownNumber(limit) || "no limit"}.
+        </p>
+      )}
       <div aria-live="polite">{widens && <p className="warn">{words.warning}</p>}</div>
     </div>
   );

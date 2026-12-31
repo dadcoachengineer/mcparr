@@ -127,12 +127,10 @@ function NameList(
   const text = edit.drafts[field] ?? saved.join("\n");
   const unsaved = edit.edited.includes(field);
   const refused = edit.refused?.field === field ? besideField(edit.refused.message) : null;
-  const notes = [
-    ...(edit.moved.includes(field)
-      ? [`Changed by another save. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`]
-      : []),
-    ...(props.notes ?? []),
-  ];
+  const moved = edit.moved.includes(field)
+    ? `Changed by another save. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`
+    : null;
+  const notes = [...(moved === null ? [] : [moved]), ...(props.notes ?? [])];
   const described = [
     `${id}-hint`,
     ...(refused === null ? [] : [`${id}-error`]),
@@ -174,7 +172,7 @@ function NameList(
       {notes.length > 0 && (
         <div id={`${id}-notes`}>
           {notes.map((note) => (
-            <p key={note} className="opt-state">
+            <p key={note} className={note === moved ? "opt-state moved" : "opt-state"}>
               {note}
             </p>
           ))}

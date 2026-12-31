@@ -110,7 +110,7 @@ test("on for an hour, then everything off, keeps who confirms and the tags", asy
   expect(end - before).toBeLessThan(3620_000);
   await expect(page.getByRole("region", { name: "Changes now" })).toContainText("Turns off");
   await page.getByRole("button", { name: "Turn everything off" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Everything is off." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Changes are off." })).toBeVisible();
   const after = written();
   expect(after).not.toContain("enabled_until");
   expect(after).toMatch(/^ {2}enabled: false$/m);
@@ -139,7 +139,7 @@ test("at a real time limit the page turns itself off, and the journal says so", 
   // The end leaves config.yaml as it is. "Turn everything off" takes the old time away.
   expect(written()).toContain("enabled_until");
   await page.getByRole("button", { name: "Turn everything off" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Everything is off." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Changes are off." })).toBeVisible();
   expect(written()).not.toContain("enabled_until");
   await page.goto("./#/journal");
   await expect(async () => {

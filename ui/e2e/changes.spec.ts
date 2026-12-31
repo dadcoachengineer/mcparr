@@ -374,6 +374,10 @@ for (const [why, answer, said] of [
     await expect(summary).toContainText(why === "a disabled app" ? "disabled" : "warning", {
       useInnerText: true,
     });
+    // Disabled says enough: "warning" beside it is kept for a real one.
+    if (why === "a disabled app") {
+      await expect(summary.locator(".flag-warning")).toBeHidden();
+    }
     await openAll(page);
     await expect(app(page, /second copy/).getByText(said)).toBeVisible();
   });
