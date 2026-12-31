@@ -435,6 +435,17 @@ code {
   color: var(--muted);
 }
 
+/* A quiet line on every page while changes can be made: one line, no warning color. */
+.changes-on {
+  margin: 0 -20px;
+  padding: 4px 20px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Shown when the server's version changed under an open page (#184). */
 .update-banner {
   display: flex;

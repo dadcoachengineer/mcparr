@@ -510,9 +510,27 @@ async def _session(request: Request, state: WebState) -> Response:
 # --- System -------------------------------------------------------------------------------------
 
 
+def _changes_on(state: WebState) -> dict[str, Any] | None:
+    """What the line "Changes are on" on every page goes by: not None only while the server
+    offers a change that can be made, so not while changes are paused. None also where that
+    can't be told, and then the pages say nothing. Reads the disk."""
+    if state.running is None:
+        return None
+    try:
+        running = state.running()
+    except Exception as error:  # noqa: BLE001 - the status is answered whatever fails here
+        _log.warning("whether changes are on was not read (%s)", type(error).__name__)
+        return None
+    if not running.offered or running.paused_until is not None:
+        return None
+    return {"until": running.ends, "seconds_left": running.seconds_left}
+
+
 async def _status(request: Request, state: WebState) -> Response:
+    changes = await anyio.to_thread.run_sync(_changes_on, state)
     return JSONResponse(
         {
+            "changes": changes,
             "version": __version__,
             "python": platform.python_version(),
             "platform": f"{platform.system()} {platform.machine()}".strip(),

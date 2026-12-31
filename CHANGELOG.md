@@ -17,6 +17,7 @@ heading to the next, as the notes of that version's GitHub Release.
 - Where changes are on but your assistant is offered no tool for them, `stack_health` now says why:
   the token's level, the `default` token, or stdio
   ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
+- While changes are on, every page says so in one line that leads to **Settings, Changes**.
 
 **Changed:**
 
@@ -32,6 +33,8 @@ heading to the next, as the notes of that version's GitHub Release.
   switch it on.
 - **Tags MCParr may change** is now **Tags it may use**, and **A person** under **Who confirms** is
   now **Me**.
+- The **Journal** says its short words, such as `gate` and `guard: …`, as sentences. What is
+  stored does not change.
 
 **Fixed:**
 

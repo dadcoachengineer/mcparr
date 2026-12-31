@@ -317,9 +317,10 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
     no_lease,
     paused_until,
   };
+  const { error: _, ...kept } = old;
   // A file that cannot be used says nothing of the rest.
   if (read.revision === null) {
-    return { ...old, ...running };
+    return { ...kept, ...running, error: read.error ?? "config.yaml cannot be used" };
   }
   const { enabled, enabled_until, seconds_left, time_limit_ended, tokens_allowed, problems } = read;
   const instances = old.instances.map((instance) => {
@@ -331,7 +332,7 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
     in_force: read.limits.find((one) => one.key === limit.key)?.in_force ?? limit.in_force,
   }));
   return {
-    ...old,
+    ...kept,
     ...running,
     enabled,
     enabled_until,
@@ -379,7 +380,8 @@ export function ChangesPage(): ReactNode {
   // Where focus goes after a save: the button that was pressed may then be disabled.
   const status = useRef<HTMLSpanElement>(null);
   const offStatus = useRef<HTMLParagraphElement>(null);
-  const [landed, setLanded] = useState<"save" | "off" | null>(null);
+  const offFailed = useRef<HTMLDivElement>(null);
+  const [landed, setLanded] = useState<"save" | "off" | "not off" | null>(null);
   const [refused, setRefused] = useState<{ field: string; message: string } | null>(null);
   // The lists and numbers that other saves changed under this page, until it is read or saved
   // afresh.
@@ -394,7 +396,8 @@ export function ChangesPage(): ReactNode {
 
   useEffect(() => {
     if (landed !== null) {
-      (landed === "save" ? status : offStatus).current?.focus();
+      const places = { save: status, off: offStatus, "not off": offFailed };
+      places[landed].current?.focus();
       setLanded(null);
     }
   }, [landed]);
@@ -572,7 +575,13 @@ export function ChangesPage(): ReactNode {
 
   const usable = settings !== null && settings.revision !== null;
   const edited = usable ? editedKeys(settings, draft) : [];
-  useLeaveGuard(edited.length > 0, (route) => route === "/settings/changes");
+  // Unsaved, also where a file that can't be used hides it.
+  const unsaved =
+    edited.length > 0 ||
+    (!usable &&
+      (draft.duration !== undefined ||
+        [draft.switches, draft.numbers, draft.lists].some((one) => Object.keys(one).length > 0)));
+  useLeaveGuard(unsaved, (route) => route === "/settings/changes");
 
   // Where the list that the server refused stands: it is opened.
   function reveal(before: ChangeSettings, field: string): void {
@@ -624,6 +633,9 @@ export function ChangesPage(): ReactNode {
           // First against what the page had: what said no change then, such as a list typed
           // back or a blank line more, must not come to be one against what is there now.
           setDraft((old) => pruned(read, pruned(before, old)));
+        } else {
+          // Hidden with the page, and still asked about: only what is an edit is kept.
+          setDraft((old) => pruned(before, old));
         }
         // Said whatever the failure was, since the page now shows the file as it is. Only a
         // refusal as old says that it was someone else: an answer that was lost may hide a save
@@ -765,13 +777,16 @@ export function ChangesPage(): ReactNode {
       } else {
         setOffError(`Not turned off. ${message}`);
       }
+      if (read === null || read.revision === null || anythingOn(read)) {
+        setLanded("not off");
+      }
     } finally {
       hold(false);
     }
   }
 
   function refresh(): void {
-    if (edited.length > 0 && !window.confirm("Refreshing drops your unsaved changes. Continue?")) {
+    if (unsaved && !window.confirm("Refreshing drops your unsaved changes. Continue?")) {
       return;
     }
     // No switch is taken while the answer that would replace it is on its way.
@@ -874,7 +889,12 @@ export function ChangesPage(): ReactNode {
       </PageToolbar>
       <ErrorNote message={error} />
       {/* Its place is in the box, which is not there without a file that can be read. */}
-      {!(usable && settings.has_actions) && <ErrorNote message={offError} />}
+      {!(usable && settings.has_actions) && (
+        <div ref={offFailed} tabIndex={-1}>
+          <ErrorNote message={offError} />
+        </div>
+      )}
+      {usable && settings.error !== undefined && <ErrorNote message={settings.error} />}
       {settings !== null && settings.revision === null && (
         <>
           <ErrorNote message={settings.error ?? "config.yaml cannot be used"} />
@@ -916,7 +936,9 @@ export function ChangesPage(): ReactNode {
             <p ref={offStatus} tabIndex={-1} className="off-said" role="status">
               {offSaid}
             </p>
-            <ErrorNote message={offError} />
+            <div ref={offFailed} tabIndex={-1}>
+              <ErrorNote message={offError} />
+            </div>
           </TopBox>
           <ConfigProblems problems={settings.problems} />
           <section className="card" aria-labelledby="change-apps">

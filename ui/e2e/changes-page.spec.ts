@@ -909,7 +909,89 @@ test("a file that cannot be used, read under an unsaved edit, leaves the page", 
   await expect(main(page)).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("region", { name: "Changes now" })).toContainText("Turns off");
   await expect(page.getByLabel("Previews per hour")).toHaveValue("20");
+  await expect(page.getByRole("alert")).toHaveText("config.yaml cannot be read");
+  // Readable again: the file's error goes.
+  state.now = THEIRS;
+  await comeBack(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+const UNUSABLE = {
+  ...CHANGES,
+  revision: null,
+  error: "config.yaml cannot be read",
+  instances: [],
+  limits: [],
+};
+
+test("behind the file with no time limit, it is read on coming back and not on a timer", async ({
+  page,
+}) => {
+  await page.clock.install({ time: Date.now() });
+  const off = { ...ON, enabled: false, enabled_until: null, seconds_left: null, offered: [] };
+  // Another save turns changes off, and no limit is left to wait for.
+  const state = await fake(page, ON);
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("20");
+  state.now = { ...off, revision: "r2" };
+  await comeBack(page);
+  await expect(page.getByText("Changed elsewhere.")).toBeVisible();
+  const reads = state.reads;
+  await page.clock.runFor(600_000);
+  expect(state.reads).toBe(reads);
+  await comeBack(page);
+  await expect.poll(() => state.reads).toBe(reads + 1);
+  await page.waitForTimeout(200);
+  await page.clock.runFor(600_000);
+  expect(state.reads).toBe(reads + 1);
+});
+
+test("a failed turn-everything-off with a file that cannot be used is where focus goes", async ({
+  page,
+}) => {
+  await fake(page, ON, async (state, route) => {
+    state.now = UNUSABLE;
+    await route.fulfill({ status: 500, json: { error: "the change could not be written" } });
+  });
+  await allOff(page).click();
+  await expect(page.locator(":focus")).toContainText("Not turned off.");
+});
+
+for (const [typed, questions] of [
+  ["an edit", 2],
+  ["no edit", 0],
+] as const) {
+  test(`with a file that cannot be used, ${typed} is asked about ${questions} times`, async ({
+    page,
+  }) => {
+    await fake(page, ON, async (state, route) => {
+      state.now = UNUSABLE;
+      await route.fulfill({ status: 409, json: { error: "stale", code: "stale" } });
+    });
+    await openAll(page);
+    if (typed === "an edit") {
+      await page.getByLabel("Previews per hour").fill("20");
+      await save(page).click();
+    } else {
+      // A line more in a list says nothing new.
+      await page.getByRole("textbox", { name: "Protected tags" }).fill("pinned\n");
+      await allOff(page).click();
+    }
+    await expect(page.getByText("config.yaml cannot be read").first()).toBeVisible();
+    const asked: string[] = [];
+    page.on("dialog", (dialog) => {
+      asked.push(dialog.message());
+      void dialog.dismiss();
+    });
+    // Before leaving, and before Refresh.
+    await page.getByRole("link", { name: "Home", exact: true }).click();
+    await page.evaluate(() => window.location.assign("#/settings/changes"));
+    if (questions > 0) {
+      await page.getByRole("button", { name: "Refresh" }).click();
+    }
+    await expect.poll(() => asked.length).toBe(questions);
+  });
+}
 
 test("an older answer of the pause does not undo a later reading", async ({ page }) => {
   const paused = (at: number) => ({ ...ON, paused_until: at });

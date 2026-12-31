@@ -196,6 +196,20 @@ export function formatEnd(when: Date, chosen: Formats = formats): string {
   return `${date} at ${time}`;
 }
 
+// ``formatEnd`` to read after "until": today the time alone, and "tomorrow" for the next day of
+// the calendar, which a count of hours does not give.
+export function formatUntil(when: Date, chosen: Formats = formats): string {
+  const said = formatEnd(when, chosen);
+  const time = said.slice(said.lastIndexOf("at ") + 3);
+  if (said.startsWith("at ")) {
+    return time;
+  }
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const next = when.toDateString() === tomorrow.toDateString();
+  return next ? `${time} tomorrow` : said.replace(" at ", " ");
+}
+
 export function useFormats(): [Formats, (next: Formats) => void] {
   const [current, setCurrent] = useState<Formats>(formats);
   const choose = useCallback((next: Formats) => {

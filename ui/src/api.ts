@@ -71,6 +71,9 @@ export interface SystemStatus {
   data_directory: string;
   started_at: number;
   health: HealthMessage[];
+  // Not null only while the server offers a change that can be made. The end of its time limit
+  // as a Unix time, and the whole seconds to it by the server's clock; both null with no limit.
+  changes: { until: number | null; seconds_left: number | null } | null;
 }
 
 export type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
@@ -95,6 +98,9 @@ let csrfToken: string | null = null;
 // (it expired, or was ended elsewhere), so the page goes back to the login (#17). Not for the
 // login itself, whose 401 is a wrong password, or for the session check, which asks exactly that.
 let signedOut: (() => void) | null = null;
+// How often a session began on this page. A refusal counts only for a request sent since the last
+// time: an older one says nothing of the new session.
+let logins = 0;
 const ASKS_FOR_LOGIN = new Set(["login", "session"]);
 
 export function whenSignedOut(handler: (() => void) | null): void {
@@ -129,6 +135,13 @@ export function notAppliedNow(): boolean {
   return notApplied;
 }
 
+// Told after anything but a reading was answered: what the status says may have changed with it.
+let saved: (() => void) | null = null;
+
+export function whenSaved(tell: (() => void) | null): void {
+  saved = tell;
+}
+
 // ``notice`` false for a save whose own dialog says it (the token's).
 async function request<T>(
   method: Method,
@@ -151,8 +164,12 @@ async function request<T>(
   if (signal !== undefined) {
     init.signal = signal;
   }
+  const sentIn = logins;
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
+    if (method !== "GET" && path !== "logout") {
+      saved?.();
+    }
     return undefined as T;
   }
   const data: unknown = await response.json().catch(() => null);
@@ -162,7 +179,7 @@ async function request<T>(
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path)) {
+    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentIn === logins) {
       csrfToken = null;
       signedOut?.();
     }
@@ -204,12 +221,20 @@ async function request<T>(
       setNotApplied(!applied);
     }
   }
+  if (method !== "GET" && !ASKS_FOR_LOGIN.has(path) && path !== "logout") {
+    saved?.();
+  }
   return data as T;
 }
 
 function remember(session: Session): Session {
   csrfToken = session.csrf_token;
   return session;
+}
+
+function loggedIn(session: Session): Session {
+  logins += 1;
+  return remember(session);
 }
 
 export async function currentSession(): Promise<Session | null> {
@@ -237,11 +262,11 @@ export async function setupRequired(): Promise<boolean> {
 }
 
 export async function setup(token: string, username: string, password: string): Promise<Session> {
-  return remember(await request<Session>("POST", "setup", { token, username, password }));
+  return loggedIn(await request<Session>("POST", "setup", { token, username, password }));
 }
 
 export async function login(username: string, password: string): Promise<Session> {
-  return remember(await request<Session>("POST", "login", { username, password }));
+  return loggedIn(await request<Session>("POST", "login", { username, password }));
 }
 
 export async function logout(): Promise<void> {
@@ -249,8 +274,30 @@ export async function logout(): Promise<void> {
   csrfToken = null;
 }
 
-export function systemStatus(): Promise<SystemStatus> {
-  return request<SystemStatus>("GET", "system/status");
+// Whether an answer is a whole status: a body that was cut off, or is something else, is not.
+function isStatus(value: unknown): value is SystemStatus {
+  const found = (value ?? {}) as Record<string, unknown>;
+  const changes = found["changes"];
+  return (
+    ["version", "python", "platform", "data_directory"].every(
+      (key) => typeof found[key] === "string",
+    ) &&
+    typeof found["started_at"] === "number" &&
+    Array.isArray(found["health"]) &&
+    found["health"].every((one) => typeof one === "object" && one !== null) &&
+    // A server from before the line has no ``changes``.
+    (changes === undefined ||
+      changes === null ||
+      (typeof changes === "object" && "seconds_left" in changes))
+  );
+}
+
+export async function systemStatus(): Promise<SystemStatus> {
+  const found = await request<unknown>("GET", "system/status");
+  if (!isStatus(found)) {
+    throw new Error("the answer is not a status");
+  }
+  return found;
 }
 
 export function systemLogs(level: LogLevel, before: number | null): Promise<LogPage> {
@@ -859,7 +906,7 @@ export async function changeLogin(
   if (newPassword !== null) {
     body["new_password"] = newPassword;
   }
-  return remember(await request<Session>("PUT", "settings/login", body));
+  return loggedIn(await request<Session>("PUT", "settings/login", body));
 }
 
 // --- settings, logging: the syslog destinations the logs are exported to (PRD section 8).
