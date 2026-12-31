@@ -3,6 +3,17 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- **Test** of an app that can't be reached now writes the "can't be reached" line alone, not a
+  second line after it. A Test soon after, within that line's minute, still writes its own
+  ([#688](https://github.com/dadcoachengineer/mcparr/issues/688)).
+- A refused change that lists allowed names, such as tags or containers, now leaves out a name
+  that holds a value MCParr stores or that it would partly hide, and only counts it
+  ([#689](https://github.com/dadcoachengineer/mcparr/issues/689)).
+
 ## 0.8.1
 
 A save could remove an app's stored login. This release fixes that, and makes refusals and problems

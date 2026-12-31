@@ -34,6 +34,7 @@ from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.kinds.base import ServiceKind
+from mcparr.outbound import down
 from mcparr.outbound.rules import RequestList
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
@@ -452,14 +453,80 @@ async def test_test_of_a_saved_instance_uses_its_stored_value(site: Site) -> Non
     assert site.net.requests[-1].headers["x-api-key"] == SECRET
 
 
-async def test_test_reports_an_unreachable_instance(site: Site) -> None:
+async def test_test_reports_an_unreachable_instance(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
     site.state.transport = httpx.MockTransport(down)
-    async with site.client() as c:
-        result = await c.post("/api/v1/instances/test", json={"instance": arr()})
+    with caplog.at_level(logging.INFO, logger="mcparr"):
+        async with site.client() as c:
+            result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json()["state"] == "unreachable"
+    # No "can't be reached" line knows this one, so the Test's line is not left out (#688).
+    logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
+    assert logged == ["instance main tested: unreachable [unreachable] (unreachable)"]
+
+
+def _refused_connection(request: httpx.Request) -> httpx.Response:
+    try:
+        raise ConnectionRefusedError(61, "refused")
+    except ConnectionRefusedError as cause:
+        raise httpx.ConnectError("all attempts failed") from cause
+
+
+def _never_answered(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("x", request=request)
+
+
+@pytest.mark.parametrize(
+    ("handler", "what", "reason"),
+    [
+        (_refused_connection, "connection refused", "unreachable"),
+        (_never_answered, "timed out", "timed out"),
+    ],
+    ids=["refused", "timed out"],
+)
+async def test_a_test_of_an_app_that_is_down_is_one_log_line(
+    site: Site,
+    caplog: pytest.LogCaptureFixture,
+    handler: Callable[[httpx.Request], httpx.Response],
+    what: str,
+    reason: str,
+) -> None:
+    """#688. The "can't be reached" line is one a minute, so a later Test within that minute,
+    which gets none, keeps its own line: each Test leaves one, also after one that worked."""
+    down.line._last.clear()
+    up, gone = site.state.transport, httpx.MockTransport(handler)
+    said: list[list[tuple[int, str]]] = []
+    answers = []
+    with caplog.at_level(logging.DEBUG, logger="mcparr"):
+        async with site.client() as c:
+            for transport in (gone, gone, up, gone):
+                site.state.transport = transport
+                caplog.clear()
+                result = await c.post("/api/v1/instances/test", json={"instance": arr()})
+                answers.append((result.json()["state"], result.json()["detail"]))
+                said.append(
+                    [
+                        (r.levelno, r.getMessage())
+                        for r in caplog.records
+                        if "tested:" in r.getMessage() or "reached:" in r.getMessage()
+                    ]
+                )
+    down.line._last.clear()
+    line = (logging.WARNING, f"fakearr (main): can't be reached: {what}")
+    tested = f"instance main tested: unreachable [{reason}] ({reason})"
+    worked = (logging.INFO, "instance main tested: ok")
+    assert said == [
+        [line, (logging.DEBUG, tested)],
+        [(logging.INFO, tested)],
+        [worked],
+        [(logging.INFO, tested)],
+    ]
+    # The page is told the same each time.
+    assert answers == [("unreachable", reason)] * 2 + [("ok", None), ("unreachable", reason)]
 
 
 async def test_a_failed_test_is_logged_with_its_reason(

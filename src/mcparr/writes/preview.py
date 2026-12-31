@@ -52,7 +52,7 @@ from mcparr.safety import shown
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.masker import Literal as Sensitive
 from mcparr.safety.masker import call_declared, declare_for_call
-from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.safety.redact import HeldSecrets, current_held, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
@@ -61,6 +61,7 @@ from mcparr.writes.guard import (
     GuardRefused,
     check_arguments,
     check_request,
+    refused_names,
 )
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
@@ -1286,16 +1287,42 @@ def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
     return tuple(dict.fromkeys((*held, *(() if plan is None else plan.declared))))
 
 
+def _listed(service: str, name: str, held: HeldSecrets) -> str | None:
+    """``name`` as a refusal lists it, or None where it is left out: it holds a value MCParr
+    stores, or the masker hides some of it. A name with a marker in it would tell which one
+    holds such a value, and what stands beside it (#689)."""
+    if refused_names([name], held):
+        return None
+    words = app_text(service, "name", name) or "(no name)"
+    hidden = plain_markers(words).count("[REDACTED") > name.count("[REDACTED")
+    return None if hidden else words
+
+
 def refusal_words(service: str, found: PlanRefused) -> str:
-    """The sentence of an action's refusal, with the app's names that it lists. Call it after the
-    refusal's declared values are declared."""
+    """The sentence of an action's refusal, with the names that it lists, from the owner's lists
+    or from the app. Call it after the refusal's declared values are declared, with the call's
+    values held. A name that cannot be shown is only counted."""
     if not found.names:
         return found.message
-    shown = [
-        app_text(service, "name", name) or "(no name)" for name in found.names[:MAX_REFUSAL_NAMES]
-    ]
-    more = len(found.names) - len(shown)
+    held = current_held() or HeldSecrets(())
+    shown: list[str] = []
+    hidden = read = 0
+    for name in found.names:
+        if len(shown) == MAX_REFUSAL_NAMES:
+            break
+        read += 1
+        if (words := _listed(service, name, held)) is None:
+            hidden += 1
+        else:
+            shown.append(words)
+    if not shown:
+        if hidden == 1:
+            return f"{found.message} There is 1 name, and MCParr can't show it."
+        return f"{found.message} There are {hidden} names, and MCParr can't show any of them."
+    more = len(found.names) - read
     rest = f", and {more} more" if more else ""
+    if hidden:
+        rest += f", and {hidden}{'' if more else ' more'} that MCParr can't show"
     return f"{found.message} Names: {', '.join(shown)}{rest}."
 
 
