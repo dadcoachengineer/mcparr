@@ -71,15 +71,32 @@ _DEPTH: Final = 2
 # Threads for the checks of all calls together.
 POOL: Final = anyio.CapacityLimiter(2)
 _JOINED: Final = "the text arguments together"
+CHECK_FAILED: Final = "the check, which failed"
+_NO_TOKEN: Final = "the request's bearer token, which could not be read"  # noqa: S105 - a place
+# Said of every refusal of a text, whatever was found, so that it answers no guess of a value.
+_WHY: Final = (
+    "The text there may hold something MCParr keeps private, or characters or a size it does "
+    "not accept, so the owner's allowed lists may not be the cause."
+)
+_WHY_FAILED: Final = (
+    "MCParr's check of what may be sent failed, so it refused. The owner's allowed lists may not "
+    "be the cause."
+)
 
 
 class GuardRefused(Exception):
     """A call is refused and nothing was sent. ``where`` names an argument or a part of the
-    request; neither it nor the message holds any value."""
+    request; neither it nor the message, which is what a caller is told, holds any value."""
 
     def __init__(self, where: str) -> None:
         self.where = where
-        super().__init__(f"Not allowed in {where}. Nothing was sent.")
+        if where == CHECK_FAILED:
+            said = f"Not allowed. {_WHY_FAILED}"
+        elif where == _NO_TOKEN:
+            said = f"Not allowed in {where}."
+        else:
+            said = f"Not allowed in {where}. {_WHY}"
+        super().__init__(f"{said} Nothing was sent.")
 
 
 # Decoders: each gives what a text may stand for, or the text itself where it holds no such code.
@@ -197,16 +214,27 @@ def _deeper(text: str) -> tuple[str, ...]:
 def _search(units: Sequence[_Unit], held: HeldSecrets, caller: _Caller) -> str | None:
     """Where the first unit is that holds the caller's token or a held value; None if none."""
     if not caller.forms:
-        return "the request's bearer token, which could not be read"
+        return _NO_TOKEN
     views = [(where, _views(text)) for where, text in units]
     # The token first, everywhere: the search for held values remembers the runs it reads.
     for where, texts in views:
         if any(form in read for text in texts for read in _deeper(text) for form in caller.forms):
             return where
     for where, texts in views:
-        if any(held.extent(text)[0] for text in texts):
+        if _holds_stored(texts, held):
             return where
     return None
+
+
+def _holds_stored(views: Sequence[str], held: HeldSecrets) -> bool:
+    return any(held.extent(text)[0] for text in views)
+
+
+def refused_names(names: Sequence[str], held: HeldSecrets) -> list[str]:
+    """Those of ``names`` that are refused as an argument for holding a value of ``held``: what
+    the interface warns the owner of. It reads each name as :func:`check_arguments` does. It
+    answers whether a text holds a value, so give it only values that a yes may tell of."""
+    return [name for name in names if held and _holds_stored(_views(name), held)]
 
 
 # ---- arguments
@@ -367,12 +395,12 @@ async def _in_thread(check: Callable[[], str | None], caller: _Caller) -> str | 
         try:
             return check()
         except Exception:  # noqa: BLE001 - whatever fails is a refusal; it may hold a value
-            return "the check, which failed"
+            return CHECK_FAILED
 
     try:
         return await anyio.to_thread.run_sync(guarded, limiter=POOL)
     except Exception:  # noqa: BLE001 - a thread that cannot be started is a refusal too
-        return "the check, which failed"
+        return CHECK_FAILED
     finally:
         caller.forms = ()
 

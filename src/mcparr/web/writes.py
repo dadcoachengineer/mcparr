@@ -24,6 +24,7 @@ import yaml
 
 from mcparr import yamlstrict
 from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config, proxy_hosts
+from mcparr.safety.redact import HeldSecrets
 from mcparr.web.instances import (
     InstanceError,
     Workspace,
@@ -38,6 +39,7 @@ from mcparr.web.instances import (
 from mcparr.web.masking import title_of as app_title
 from mcparr.writes.changes import ChangeLog
 from mcparr.writes.classes import ActionClass, Confirmer, may_ask_clauses, may_ask_words
+from mcparr.writes.guard import refused_names
 from mcparr.writes.journal import (
     MAX_RETENTION_DAYS,
     MIN_RETENTION_DAYS,
@@ -298,6 +300,9 @@ class Running(NamedTuple):
     lease: bool
     # The Unix time the pause after a restored backup ends, or None where there is none.
     paused_until: float | None = None
+    # The values it stores only as a user name: a name that holds one is refused in every change,
+    # and the page warns of it. No password or key: a warning would confirm a guess of one.
+    user_names: frozenset[str] = frozenset()
 
 
 def running_state(service: McpService) -> Running:
@@ -312,7 +317,8 @@ def running_state(service: McpService) -> Running:
     left = None
     if service.harness is not None:
         left = service.harness.restore_left()
-    return Running(config, offered, lease, None if left is None else time.time() + left)
+    until = None if left is None else time.time() + left
+    return Running(config, offered, lease, until, service.runtime.held_user_names())
 
 
 def _form(value: object) -> str:
@@ -539,6 +545,16 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
     return listed
 
 
+def _mark_refused(lists: Mapping[str, Any], user_names: frozenset[str]) -> None:
+    """Add to each card of lists the saved names that the guard refuses for a stored user name:
+    the tags that may be changed, and the containers that may be restarted."""
+    held = HeldSecrets(user_names, user_names=user_names)
+    if (tags := lists.get("tags")) is not None:
+        tags["refused"] = refused_names(tags["allowed"], held)
+    for one in lists.get("containers", ()):
+        one["refused"] = refused_names(one["restartable"], held)
+
+
 def page_view(
     ws: Workspace,
     actions: Mapping[str, ActionSpec],
@@ -596,6 +612,7 @@ def page_view(
         lists["containers"] = containers
     if lists:
         lists["fold"] = dict(_folds())
+    _mark_refused(lists, frozenset() if running is None else running.user_names)
     return {
         **lists,
         "revision": view["revision"],

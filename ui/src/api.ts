@@ -1139,12 +1139,16 @@ export interface ChangeTags {
   readable: boolean;
   allowed: string[];
   protected: string[];
+  // Saved names under allowed that every change is refused for: each holds a stored user name.
+  refused?: string[];
 }
 
 export type ContainerList = "restartable" | "safe_to_bounce" | "essential";
 
 // The lists of containers of one instance, as config.yaml has them.
 export interface ChangeContainers extends Record<ContainerList, string[]> {
+  // As ChangeTags.refused, of the names under restartable.
+  refused?: string[];
   name: string;
   label: string;
   app: string;

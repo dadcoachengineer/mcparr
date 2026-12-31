@@ -638,6 +638,23 @@ test("a tag is said to be protected exactly where the server would compare it so
   }
 });
 
+test("a saved name that holds a stored user name is warned of while it is typed", async ({
+  page,
+}) => {
+  await fake(page, () => ({
+    ...LISTS,
+    tags: { ...LISTS.tags, refused: ["extra"] },
+    containers: LISTS.containers.map((one) => ({ ...one, refused: ["indexer"] })),
+  }));
+  const said = "MCParr refuses every change with a name that holds a user name it stores for an app";
+  await expect(warnings(page)).toHaveText([`${said}: extra.`, `${said}: indexer.`]);
+  await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
+    new RegExp(`${said}: extra`),
+  );
+  await box(page, "Tags MCParr may change").fill("keep");
+  await expect(warnings(page)).toHaveText([`${said}: indexer.`]);
+});
+
 test("lists that cannot be read are said and not offered to type over", async ({ page }) => {
   await fake(page, () => ({
     ...LISTS,
