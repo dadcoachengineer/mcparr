@@ -46,7 +46,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcparr import __version__, reasons
 from mcparr import tokens as tokens_mod
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import NAME_RULE, Config, ConfigError
+from mcparr.config import NAME_RULE, Config, ConfigError, part_label
 from mcparr.credentials import (
     CredentialError,
     CredentialFile,
@@ -1783,6 +1783,12 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         return _instance_error(error)
     assert change.instance is not None  # noqa: S101 - plan_save always returns the instance
     _log.info("instance %s saved", change.instance.name)
+    # A stored value the save took away is said, by its part's label and never its value (#682).
+    had = ws.credentials.stored.get(previous, {}) if previous is not None else {}
+    for part in sorted(set(had) - set(change.stored)):
+        _log.info(
+            "instance %s: the save removed its stored %s", change.instance.name, part_label(part)
+        )
     return JSONResponse(
         {
             "revision": revision,

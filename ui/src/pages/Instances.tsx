@@ -124,6 +124,28 @@ function partLabel(kind: Kind, name: string): string {
   return kind.credential_parts.find((part) => part.name === name)?.label ?? name;
 }
 
+// The sentence for stored values a Save would remove (#682): a part with one whose source is now
+// anything but a stored value. Null if there is none.
+function removalWarning(
+  kind: Kind,
+  instance: Instance | null,
+  sources: Record<string, SourceForm>,
+): string | null {
+  const labels = kind.credential_parts
+    .filter((part) => {
+      const view = instance?.credential[part.name];
+      return view?.source === "stored" && view.set && sources[part.name]?.source !== "stored";
+    })
+    // In the middle of a sentence: "User name" is "user name", and "API key" stays.
+    .map(({ label }) => label.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase()));
+  const last = labels.pop();
+  if (last === undefined) {
+    return null;
+  }
+  const all = labels.length === 0 ? last : `${labels.join(", ")} and ${last}`;
+  return `Saving removes the stored ${all}.`;
+}
+
 function sourceDraft(form: SourceForm): SourceDraft | null {
   switch (form.source) {
     case "none":
@@ -957,8 +979,18 @@ function InstanceEditor({
   };
 
   const sending = mark("url").invalid ? null : newAddress();
+  const removal = removalWarning(kind, instance, sources);
+  const removalId = useId();
   const footer = (
     <>
+      {/* There before it says anything, so that a screen reader hears it arrive. */}
+      <div className="removal-warning" aria-live="polite" aria-atomic="true">
+        {removal !== null && (
+          <p className="warn-line" id={removalId}>
+            {removal}
+          </p>
+        )}
+      </div>
       {original !== null &&
         (confirmDelete ? (
           <>
@@ -989,7 +1021,13 @@ function InstanceEditor({
       <button type="button" onClick={onClose}>
         Cancel
       </button>
-      <button type="submit" form="instance-form" className="primary" disabled={busy}>
+      <button
+        type="submit"
+        form="instance-form"
+        className="primary"
+        disabled={busy}
+        aria-describedby={removal !== null ? removalId : undefined}
+      >
         Save
       </button>
     </>

@@ -650,6 +650,86 @@ for (const mode of ["basic", "advanced"] as const) {
   });
 }
 
+// --- the warning before a stored login is removed (#682) ------------------------------------------
+
+const STORED = { source: "stored", set: true };
+
+function withStored(credential: Record<string, unknown>): FakeInstances {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, credential }];
+  return fake;
+}
+
+test("leaving a stored login out of a Save is said first, until it is undone", async ({ page }) => {
+  const fake = withStored({ username: STORED, api_key: STORED });
+  await open(page, fake);
+  const dialog = await edit(page);
+  // The live region is there before it says anything, or a screen reader may not hear it.
+  const region = dialog.locator(".removal-warning");
+  await expect(region).toHaveAttribute("aria-live", "polite");
+  await expect(region).toBeEmpty();
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(save).not.toHaveAttribute("aria-describedby");
+
+  const source = dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source");
+  await source.selectOption("none");
+  await expect(region).toHaveText("Saving removes the stored user name.");
+  await expect(save).toHaveAccessibleDescription("Saving removes the stored user name.");
+  await source.selectOption("stored");
+  await expect(region).toBeEmpty();
+  expect(fake.writes()).toEqual([]);
+
+  // No confirmation: the Save sends what was chosen.
+  await source.selectOption("none");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({ api_key: { source: "stored" } });
+});
+
+for (const source of ["env", "file"] as const) {
+  test(`a stored login changed to ${source} is said to be removed`, async ({ page }) => {
+    await open(page, withStored({ username: STORED, api_key: STORED }));
+    const dialog = await edit(page);
+    const region = dialog.locator(".removal-warning");
+    const key = dialog.getByRole("group", { name: "API key" }).getByLabel("Source");
+    await key.selectOption(source);
+    await expect(region).toHaveText("Saving removes the stored API key.");
+    await dialog
+      .getByRole("group", { name: "User name (optional)" })
+      .getByLabel("Source")
+      .selectOption(source);
+    await expect(region).toHaveText("Saving removes the stored user name and API key.");
+  });
+}
+
+test("a login that is not stored by MCParr is removed with no such warning", async ({ page }) => {
+  await open(page, withStored({ username: { source: "env", env: "FAKE_USER" }, api_key: STORED }));
+  const dialog = await edit(page);
+  await dialog
+    .getByRole("group", { name: "User name (optional)" })
+    .getByLabel("Source")
+    .selectOption("none");
+  await expect(dialog.locator(".removal-warning")).toBeEmpty();
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the removal warning is readable at 390 pixels, ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, withStored({ api_key: STORED }));
+    await page.evaluate((name) => (document.documentElement.dataset["theme"] = name), theme);
+    const dialog = await edit(page);
+    await dialog.getByRole("group", { name: "API key" }).getByLabel("Source").selectOption("env");
+    const warning = dialog.getByText("Saving removes the stored API key.");
+    await warning.scrollIntoViewIfNeeded();
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    // On its own line, above the Save button.
+    const box = await warning.boundingBox();
+    const save = await dialog.getByRole("button", { name: "Save" }).boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(save!.y);
+    await page.screenshot({ path: testInfo.outputPath(`removal-${theme}.png`) });
+  });
+}
+
 // --- the kind picker (#102) ----------------------------------------------------------------------
 
 // Groups whose order (the server's group_rank) is not their alphabetical order.

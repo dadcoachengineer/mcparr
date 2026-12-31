@@ -746,6 +746,16 @@ label.inline {
 .spacer {
   flex: 1;
 }
+/* A line of its own above the buttons. Empty, it stays for screen readers and takes no room. */
+.removal-warning {
+  flex-basis: 100%;
+}
+.removal-warning:empty {
+  margin-bottom: -10px;
+}
+.removal-warning .warn-line {
+  margin: 0;
+}
 /* A form: each field on a row, its label in a column to the left of the input, and any hint
    under the input; stacked on a narrow screen. */
 .form {
