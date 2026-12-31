@@ -105,7 +105,7 @@ export function RecordRows({ field, value, onChange, mark }: RecordRowsProps): R
               {marks.map(
                 (here) =>
                   here.message !== null && (
-                    <p key={here.id} className="field-error" id={here.id} role={here.alert ? "alert" : undefined}>
+                    <p key={here.id} className="field-error" id={here.id}>
                       {here.message}
                     </p>
                   ),
@@ -130,7 +130,7 @@ export function RecordRows({ field, value, onChange, mark }: RecordRowsProps): R
           {field.addLabel}
         </button>
         {group.message !== null && (
-          <p className="field-error" id={group.id} role={group.alert ? "alert" : undefined}>
+          <p className="field-error" id={group.id}>
             {group.message}
           </p>
         )}

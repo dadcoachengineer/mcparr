@@ -10,9 +10,10 @@ heading to the next, as the notes of that version's GitHub Release.
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
-- **Settings, Changes** warns of a name under **Tags MCParr may change** or **May be restarted**
+- **Settings, Changes** warns of a saved name under **Tags MCParr may change** or **May be restarted**
   that contains a user name MCParr stores, since a change with it can be refused
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
+- A warning before a save that removes a stored login, such as "Saving removes the stored API key."
 
 **Changed:**
 
@@ -20,12 +21,23 @@ heading to the next, as the notes of that version's GitHub Release.
   that MCParr stores, or characters or a size it does not accept, so your allowed lists may not be
   the cause
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
+- In an app's form, why a save failed now shows beside **Save**, and the buttons stay in view as
+  you scroll.
 
 **Fixed:**
 
 - The Journal now records a change refused because a tag or a container is not on your lists, with
   the reason and what was asked for, masked
   ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
+- Saving an app under **Instances**, even just its new name, removed its stored login if the app's
+  login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
+  to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
+  ([#682](https://github.com/dadcoachengineer/mcparr/issues/682)).
+
+  **If you have edited one of those five apps, check it after you update.** Open it under
+  **Instances** with **Show advanced** off: a login that is stored says so, such as "API key is
+  set". If yours is gone, type it again and save. Home may not show it: an app that answers without
+  a login still says **Working**, as Threadfin always does.
 
 ## 0.8.0
 

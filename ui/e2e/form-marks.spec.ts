@@ -125,7 +125,9 @@ test("a mark goes away when its field is changed, and the others stay", async ({
     "aria-invalid",
     "true",
   );
-  await expect(dialog.getByText("Timeout: must be at most 600")).toBeVisible();
+  await expect(
+    dialog.locator(".modal-body").getByText("Timeout: must be at most 600"),
+  ).toBeVisible();
 });
 
 test("two wrong fields are both marked, the focus is on the first in the page, and one alert counts them", async ({
@@ -214,7 +216,7 @@ test("a field that Basic mode does not show says so and offers Show advanced, wh
   });
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(
-    dialog.getByText("An environment variable is not valid."),
+    dialog.locator(".modal-body").getByText("An environment variable is not valid."),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Show advanced" }).click();
   const field = dialog.getByLabel("Variable name");
@@ -222,7 +224,7 @@ test("a field that Basic mode does not show says so and offers Show advanced, wh
   await expect(field).toHaveAttribute("aria-invalid", "true");
 });
 
-test("an error that belongs to no field stands at the top of the form", async ({
+test("an error that belongs to no field stands beside Save", async ({
   page,
 }) => {
   const fake = new FakeInstances();
@@ -232,18 +234,16 @@ test("an error that belongs to no field stands at the top of the form", async ({
     body: { error: "This kind of app is not known." },
   };
   await dialog.getByRole("button", { name: "Save" }).click();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toHaveText("This kind of app is not known.");
-  const top = await alert.boundingBox();
-  const first = await dialog.getByLabel("Friendly name").boundingBox();
-  expect(top?.y).toBeLessThan(first?.y ?? 0);
+  await expect(dialog.locator(".modal-footer").getByRole("alert")).toHaveText(
+    "This kind of app is not known.",
+  );
   await expect(dialog.getByLabel("URL")).toHaveAttribute(
     "aria-invalid",
     "false",
   );
 });
 
-test("an answer without the list of fields is still shown, above the form", async ({
+test("an answer without the list of fields is still shown", async ({
   page,
 }) => {
   const fake = new FakeInstances();

@@ -318,8 +318,8 @@ removed.
 
 MCParr can refuse a name that is on your lists: one that contains a user name, password or key it
 holds, such as the tag `alex-picks` where `alex` is the user name of an app. The answer names the
-possible causes and does not say which it was. The page warns you of a name under **Tags MCParr may
-change** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
+possible causes and does not say which it was. The page warns you of a saved name under **Tags MCParr
+may change** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
 case that Sonarr, Radarr and Lidarr use. It does not warn of a password or key, even one that is
 also a user name, since that would confirm a guess. A user name you changed still counts for a while
 (see **Changed credentials** under [Instances](web-interface.md#instances)).

@@ -254,7 +254,7 @@ test("a refused row that the basic view hides is said, and marked once it is sho
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog.getByRole("alert")).toContainText(message);
   await expect(list(dialog)).toHaveCount(0);
-  await dialog.getByRole("alert").getByRole("button", { name: "Show advanced" }).click();
+  await dialog.locator(".modal-body").getByRole("button", { name: "Show advanced" }).click();
   await expect(code(dialog, 2)).toBeFocused();
   await expect(code(dialog, 2)).toHaveAttribute("aria-invalid", "true");
   await expect(code(dialog, 2)).toHaveAccessibleDescription(message);
