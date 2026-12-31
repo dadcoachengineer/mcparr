@@ -36,6 +36,9 @@ can't, no change is made.
    instructions** of an older version, copy the new ones from **Home**: the old ones say that it
    can only read.
 
+A new token is read-only. Its session shows no tool for making changes, and `stack_health` says
+that changes are on but its level allows none of them.
+
 After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
 assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 

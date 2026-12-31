@@ -10,6 +10,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
+- Where changes are switched on but your assistant is offered no tool for them, `stack_health`
+  now says why: the token's level, the `default` token, or stdio. It also says so in
+  `changes_withheld` ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
 
 ## 0.8.0
 

@@ -80,6 +80,24 @@ _install_read = threading.Lock()
 CALL_TRANSPORT: Final[ContextVar[Literal["http", "stdio"] | None]] = ContextVar(
     "mcparr_call_transport", default=None
 )
+# Why the caller of a call of ``stack_health`` is offered no change tool although changes are
+# switched on (#680): its token's level, the default token, or stdio. The service sets it for each
+# call; None where there is nothing to say.
+type ChangesWithheld = Literal["token_level", "default_token", "stdio"]
+CALL_CHANGES: Final[ContextVar[ChangesWithheld | None]] = ContextVar(
+    "mcparr_call_changes", default=None
+)
+_WITHHELD: Final[Mapping[ChangesWithheld, str]] = {
+    "token_level": "Changes are switched on, but this token's level allows none of them, so no "
+    "tool for making changes is offered. To use one, set the token's Level under Settings, "
+    "Access in MCParr, then reconnect.",
+    "default_token": "Changes are switched on, but this token always stays read-only, so no tool "
+    "for making changes is offered. To make changes, connect with another token and set its "
+    "Level under Settings, Access in MCParr.",
+    "stdio": "Changes are switched on, but MCParr makes none over stdio, so no tool for making "
+    "them is offered. To make changes, connect over HTTP with a token and set its Level under "
+    "Settings, Access in MCParr.",
+}
 # Where a call of ``stack_health`` collects what each probe gave, for the snapshots (#537).
 # The instances whose places are read in this call: those whose last look is six hours old.
 _DUE: ContextVar[frozenset[tuple[str, str]] | None] = ContextVar("mcparr_health_due", default=None)
@@ -183,6 +201,14 @@ class StackHealth(ToolOutput):
         "in the settings, so they are not offered; a tool of an app with no instance is not "
         "counted. Counted over every instance, also when the call asked for one",
     )
+    # Spelled out, so that the schema holds the values in place, as for ``transport``.
+    changes_withheld: Literal["token_level", "default_token", "stdio"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set when changes are switched on and this caller is offered no tool for "
+        "them: token_level (the token's level allows none), default_token (that token always "
+        "stays read-only) or stdio (no change is made over stdio)",
+    )
     instances: list[InstanceHealth]
     messages: list[Message]
     only: str | None = Field(
@@ -257,9 +283,9 @@ class StackHealth(ToolOutput):
         )
 
     def own_notes(self) -> list[str]:
-        """How MCParr was reached and how many tools are switched off, as the text writes it and
-        ``notes`` holds it for a client that reads the structured part alone; empty where there is
-        nothing to say."""
+        """How MCParr was reached, how many tools are switched off and why no change tool is
+        offered, as the text writes it and ``notes`` holds it for a client that reads the
+        structured part alone; empty where there is nothing to say."""
         said: list[str] = []
         if self.transport == "stdio":
             said.append("Reached over stdio, with the settings of the computer it runs on.")
@@ -271,6 +297,8 @@ class StackHealth(ToolOutput):
                 f"{counted(self.tools_switched_off, 'tool')} of the apps set up here {are} "
                 f"switched off in the settings, so {they} not offered."
             )
+        if self.changes_withheld is not None:
+            said.append(_WITHHELD[self.changes_withheld])
         return said
 
     def text(self) -> str:
@@ -898,6 +926,7 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             installed_version=installed,
             transport=CALL_TRANSPORT.get(),
             tools_switched_off=switched_off,
+            changes_withheld=CALL_CHANGES.get(),
             instances=[r for r in named if r is not None],
             messages=messages,
             only=only,

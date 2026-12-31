@@ -186,13 +186,26 @@ SERIES_CHANGES = (
 _UNCLEAR: Final = ("(no size, date or flag)", "(no size, date, flag, status or episode numbers)")
 
 
+# ``stack_health`` says why a caller is offered no change tool (#680).
+_SWITCHED_OFF: Final = '"title":"Tools Switched Off","type":"integer"},'
+_WITHHELD: Final = (
+    '"changes_withheld":{"anyOf":[{"enum":["token_level","default_token","stdio"],"type":"string"},'
+    '{"type":"null"}],"default":null,"description":"Set when changes are switched on and this '
+    "caller is offered no tool for them: token_level (the token's level allows none), "
+    "default_token (that token always stays read-only) or stdio (no change is made over "
+    'stdio)","title":"Changes Withheld"},'
+)
+
+
 def as_now(text: str) -> str:
     """``text``, a list of tools as an older release sent it, with what has been changed on
     purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself,
     and ``sonarr_series`` got three filters and a field (#646), and the library lists' note on
-    what could not be answered names two more. Nothing else of the list may differ."""
+    what could not be answered names two more, and ``stack_health`` got ``changes_withheld`` (#680).
+    Nothing else of the list may differ."""
     for old, new in (*SERIES_CHANGES, _UNCLEAR):
         text = text.replace(old, new)
+    text = text.replace(_SWITCHED_OFF, _SWITCHED_OFF + _WITHHELD)
     text = text.replace(
         '"title":"Sonarr series"},"description":"One series by',
         '"title":"Sonarr series details"},"description":"One series by',
