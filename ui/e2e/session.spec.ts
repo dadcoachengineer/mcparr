@@ -143,3 +143,15 @@ test("a status poll refused for want of a login leaves no error for the next log
     release();
   }
 });
+
+test("a session found at a reload, then ended, goes back to the login", async ({ page }) => {
+  await logIn(page);
+  await page.goto("./#/system/logs");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Logs" })).toBeAttached();
+  await page.route("**/api/v1/system/logs?**", (route) =>
+    route.fulfill({ status: 401, json: { error: "login required" } }),
+  );
+  await page.getByLabel("Level").selectOption("ERROR");
+  await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+});
