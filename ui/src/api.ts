@@ -815,8 +815,13 @@ export function tokenList(): Promise<TokenList> {
 }
 
 // The token comes back once, in this answer only.
-export function makeToken(name: string, expires: TokenExpiry, revision: string): Promise<MadeToken> {
-  return request<MadeToken>("POST", "settings/tokens", { name, expires, revision }, false);
+export function makeToken(
+  name: string,
+  expires: TokenExpiry,
+  tier: Tier,
+  revision: string,
+): Promise<MadeToken> {
+  return request<MadeToken>("POST", "settings/tokens", { name, expires, tier, revision }, false);
 }
 
 export function renameToken(name: string, to: string, revision: string): Promise<TokenList> {
