@@ -1,0 +1,137 @@
+"""The Journal page has words for each of MCParr's own short words a row of the journal can hold
+(``ui/src/pages/journalWords.ts``). The words are read from the source that writes them."""
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+from mcparr.writes import confirm, guard, journal, limits, person, settings
+
+ROOT = Path(__file__).resolve().parents[1]
+WRITES = ROOT / "src/mcparr/writes"
+PAGE = (ROOT / "ui/src/pages/journalWords.ts").read_text(encoding="utf-8")
+JOURNAL_PAGE = (ROOT / "ui/src/pages/Journal.tsx").read_text(encoding="utf-8")
+NOT_SENT = "not sent: "
+
+
+def table(source: str, name: str) -> set[str]:
+    """The keys of the object ``name`` in ``source``."""
+    body = source.split(f"const {name}: Record<string, string> = {{", 1)[1].split("\n};", 1)[0]
+    found = re.findall(r'^  (?:"((?:[^"\\]|\\.)*)"|([a-z_]+)):', body, re.MULTILINE)
+    return {quoted or bare for quoted, bare in found}
+
+
+def text(node: ast.expr, module: str) -> str | None:
+    """The text ``node`` stands for, where it is one written out or a name of one."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id.isupper():
+        found = getattr(__import__(f"mcparr.writes.{module}", fromlist=[node.id]), node.id, None)
+        return found if isinstance(found, str) else None
+    return None
+
+
+def written(module: str) -> set[str]:
+    """What ``module`` gives a row to say: the end of a change, why a request did not leave or
+    got no answer, and a row's ``detail``."""
+    tree = ast.parse((WRITES / f"{module}.py").read_text(encoding="utf-8"))
+    found: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            position = {"_Ended": 1, "_not_sent": 0, "_unknown": 0, "WriteRefused": 2}.get(called)
+            if position is not None and len(node.args) > position:
+                found.append(node.args[position])
+            if called == "_close" and module == "journal" and len(node.args) > 1:
+                found.append(node.args[1])
+            found += [one.value for one in node.keywords if one.arg == "detail"]
+        elif isinstance(node, ast.Assign):
+            names = [getattr(one, "attr", getattr(one, "id", "")) for one in node.targets]
+            wanted = {"confirm": ("why", "reason"), "wclient": ("reason",), "journal": ("detail",)}
+            if names[0] in wanted.get(module, ()):
+                found.append(node.value)
+            if isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Tuple):
+                pairs = zip(node.targets[0].elts, node.value.elts, strict=True)
+                found += [value for name, value in pairs if getattr(name, "attr", "") == "why"]
+        elif isinstance(node, ast.Dict):
+            found += [
+                value
+                for key, value in zip(node.keys, node.values, strict=False)
+                if isinstance(key, ast.Constant) and key.value == "detail"
+            ]
+        elif isinstance(node, ast.FunctionDef) and node.name == "_why_not":
+            found += [
+                one.value
+                for one in ast.walk(node)
+                if isinstance(one, ast.Return) and one.value is not None
+            ]
+    said = {value for one in found if (value := text(one, module)) is not None}
+    return {one.removeprefix(NOT_SENT) for one in said}
+
+
+def notes() -> set[str]:
+    words = {reason.value for reason in limits.Reason}
+    for module in ("changes", "confirm", "journal", "person", "preview", "wclient"):
+        words |= written(module)
+    words |= {
+        confirm.UNANSWERED_DRIFT,
+        confirm.ERROR_DRIFT,
+        confirm.ANSWERED_WITH_ERROR,
+        person.STOPPED,
+        person.CUT_OFF,
+        limits.SERVER_STOPPED,
+        journal.HELD_REMOVED,
+        settings.NOT_SENT_AT_LIMIT.removeprefix(NOT_SENT),
+        "source: web",
+        "source: file",
+        "source: time limit",
+    }
+    # A whole sentence is an answer to the caller, which needs no words; the time limit's too.
+    return {one for one in words if not one.endswith(".") and "Turn it on again" not in one}
+
+
+def test_the_search_finds_the_words() -> None:
+    """A search that found nothing would pass the test below."""
+    found = notes()
+    assert len(found) > 40
+    for one in ("unreachable", "MCParr is stopping", "the read back differs", "voided"):
+        assert one in found
+    assert "reviewed by the owner" in found
+    assert "the journal was busy, so preview again" in found
+    assert "the head file was not written" in found
+
+
+def test_every_note_has_words() -> None:
+    assert sorted(notes() - table(PAGE, "NOTES")) == []
+
+
+def test_every_place_of_the_safety_check_has_words() -> None:
+    tree = ast.parse((WRITES / "guard.py").read_text(encoding="utf-8"))
+    places = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.fullmatch(r"the request (path|query|body)", node.value)
+    }
+    assert len(places) == 3
+    places |= {guard._JOINED, guard.CHECK_FAILED, guard._NO_TOKEN}
+    assert sorted(places - table(PAGE, "GUARD")) == []
+    assert 'where = f"the argument {name}"' in (WRITES / "guard.py").read_text(encoding="utf-8")
+    assert 'const ARGUMENT = "the argument ";' in PAGE
+
+
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("EVENT_NAMES", {*journal.RECORDED_EVENTS, "sending", "settled", "reconciled", "config"}),
+        ("OUTCOMES", set(journal.OUTCOMES)),
+        ("CONFIRMED", {confirm.CONFIRMED_BY, person.CONFIRMED_BY}),
+    ],
+)
+def test_events_outcomes_and_who_confirmed_have_words(name: str, words: set[str]) -> None:
+    body = JOURNAL_PAGE.split(f"const {name}: Record<string, string> = {{", 1)[1]
+    keys = re.findall(r'(?:^  |\{ )(?:"([^"]+)"|([a-z_]+)):', body.split("};", 1)[0], re.M)
+    assert sorted(words - {quoted or bare for quoted, bare in keys}) == []

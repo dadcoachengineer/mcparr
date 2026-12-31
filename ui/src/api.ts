@@ -71,6 +71,9 @@ export interface SystemStatus {
   data_directory: string;
   started_at: number;
   health: HealthMessage[];
+  // Not null only while the server offers a change that can be made. The end of its time limit
+  // as a Unix time, and the whole seconds to it by the server's clock; both null with no limit.
+  changes: { until: number | null; seconds_left: number | null } | null;
 }
 
 export type LogLevel = "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
@@ -130,6 +133,13 @@ export function notAppliedNow(): boolean {
 }
 
 // ``notice`` false for a save whose own dialog says it (the token's).
+// Told after anything but a reading was answered: what the status says may have changed with it.
+let saved: (() => void) | null = null;
+
+export function whenSaved(tell: (() => void) | null): void {
+  saved = tell;
+}
+
 async function request<T>(
   method: Method,
   path: string,
@@ -153,6 +163,9 @@ async function request<T>(
   }
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
+    if (method !== "GET" && path !== "logout") {
+      saved?.();
+    }
     return undefined as T;
   }
   const data: unknown = await response.json().catch(() => null);
@@ -204,6 +217,9 @@ async function request<T>(
       setNotApplied(!applied);
     }
   }
+  if (method !== "GET" && !ASKS_FOR_LOGIN.has(path) && path !== "logout") {
+    saved?.();
+  }
   return data as T;
 }
 
@@ -249,8 +265,8 @@ export async function logout(): Promise<void> {
   csrfToken = null;
 }
 
-export function systemStatus(): Promise<SystemStatus> {
-  return request<SystemStatus>("GET", "system/status");
+export function systemStatus(signal?: AbortSignal): Promise<SystemStatus> {
+  return request<SystemStatus>("GET", "system/status", undefined, true, signal);
 }
 
 export function systemLogs(level: LogLevel, before: number | null): Promise<LogPage> {

@@ -755,9 +755,9 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
     "Quickest yes that counts, in milliseconds: default -> 2000",
   ]);
   // Who saved it is there, so where from says nothing new; without that it stays.
-  await expect(entries.first()).not.toContainText("source: web");
+  await expect(entries.first()).not.toContainText("Saved in this interface.");
   await entries.nth(1).locator("summary").click();
-  await expect(entries.nth(1)).toContainText("source: web");
+  await expect(entries.nth(1)).toContainText("Saved in this interface.");
 });
 
 test("the end of a time limit is said in words", async ({ page }) => {
@@ -906,7 +906,7 @@ test("a takeover says that a restart is the usual reason", async ({ page }) => {
   const opened = entries.first().locator(".drawer-body");
   await expect(opened).toContainText("normal if MCParr was restarted or upgraded");
   await expect(opened).toContainText("a second MCParr may be using the same data folder");
-  await expect(opened).toContainText("taken over at 2026-01-02 03:04:05 UTC");
+  await expect(opened).toContainText("Changes were taken over at 2026-01-02 03:04:05 UTC.");
   // Another kind of entry has no such note.
   await entries.nth(1).locator("summary").click();
   await expect(entries.nth(1).locator(".steps")).toBeVisible();
@@ -1465,4 +1465,47 @@ test("a page that was left asks for no pause", async ({ page }) => {
   await page.clock.runFor(120_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(asked).toBe(before);
+});
+
+test("the journal says its short words as sentences, and keeps one it does not know", async ({
+  page,
+}) => {
+  const [first] = JOURNAL.entries;
+  const base = first!.steps[0]!;
+  const refused = (id: number, plan: string | null, detail: string) => ({
+    ...first!,
+    id,
+    attempt: `w${id}`,
+    steps: [{ ...base, event: "refused", outcome: null, plan, target: null, detail }],
+  });
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [
+      refused(11, "guard: the argument label", "gate"),
+      refused(12, "guard: the request body", "voided; held_value_removed"),
+      refused(13, null, "not sent: unreachable"),
+      refused(14, "guard: a new place", "a_new_word"),
+      refused(15, null, "the head was row 5 abc; the database ends at row 3 def"),
+      refused(16, null, "not sent: a new reason"),
+    ],
+  });
+  await logIn(page, "/journal");
+  for (const summary of await page.locator(".drawer summary").all()) {
+    await summary.click();
+  }
+  const said = page.locator(".drawer-body");
+  await expect(said.nth(0)).toContainText("The safety check refused it in the argument “label”.");
+  await expect(said.nth(0)).toContainText("Refused before anyone was asked or anything was sent.");
+  await expect(said.nth(0)).not.toContainText("guard:");
+  await expect(said.nth(1)).toContainText("The safety check refused it in the body of the request.");
+  await expect(said.nth(1)).toContainText(
+    "the settings, the token's level or the time changed. A stored password or key was removed",
+  );
+  await expect(said.nth(2)).toContainText("Not sent. The app could not be reached.");
+  await expect(said.nth(3)).toContainText("guard: a new place");
+  await expect(said.nth(3)).toContainText("a_new_word");
+  await expect(said.nth(4)).toContainText(
+    "The newest entry is now number 3. Before, it was number 5.",
+  );
+  await expect(said.nth(5)).toContainText("not sent: a new reason");
 });

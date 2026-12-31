@@ -717,3 +717,56 @@ async def test_the_pause_after_a_restored_backup_is_said_with_its_end(
     held = {m["key"]: m for m in found}
     assert held["fake:ends"]["until"] == answer["paused_until"]
     assert "until" not in held["fake:stays"]
+
+
+# --- what the line on every page goes by --------------------------------------------------------
+
+
+async def changes_on(site: Site) -> Any:
+    async with site.client() as c:
+        answer = await c.get("/api/v1/system/status")
+        assert answer.status_code == 200, answer.text
+        return answer.json()["changes"]
+
+
+async def test_the_status_says_changes_are_on_only_while_one_is_offered(
+    tmp_path: Path, one_action: None
+) -> None:
+    site = Site(tmp_path)
+    assert await changes_on(site) is None
+    # The switch alone, with no change under it, offers nothing.
+    await save(site, {"enabled": True})
+    assert await changes_on(site) is None
+    await save(site, ALL_ON)
+    assert await changes_on(site) == {"until": None, "seconds_left": None}
+    await save(site, {"enabled": False})
+    assert await changes_on(site) is None
+
+
+async def test_the_status_gives_the_end_of_the_time(tmp_path: Path, one_action: None) -> None:
+    site = Site(tmp_path)
+    await save(site, {**ALL_ON, "duration": 3600})
+    found = await changes_on(site)
+    assert 3500 < found["seconds_left"] <= 3600
+    assert abs(found["until"] - time.time() - 3600) < 100
+
+
+@pytest.mark.parametrize("how", ["paused", "not read", "no server"])
+async def test_the_status_says_nothing_where_a_change_cannot_be_made(
+    tmp_path: Path, one_action: None, how: str
+) -> None:
+    site = Site(tmp_path)
+    await save(site, ALL_ON)
+    running = site.state.running
+    assert running is not None
+    now = running()
+
+    def broken() -> page.Running:
+        raise DatabaseError("made up")
+
+    site.state.running = {
+        "paused": lambda: now._replace(paused_until=time.time() + 60),
+        "not read": broken,
+        "no server": None,
+    }[how]
+    assert await changes_on(site) is None

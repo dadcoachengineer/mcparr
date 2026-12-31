@@ -166,7 +166,7 @@ export const ENTRIES = [
     id: 4,
     attempt: "a1",
     needs_look: false,
-    steps: [step("refused", { confirmed_by: null, detail: "limit: changes per hour" })],
+    steps: [step("refused", { confirmed_by: null, detail: "limit" })],
   },
 ];
 

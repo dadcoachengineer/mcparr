@@ -21,8 +21,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useSyncExternalStore } from "react";
 
-import { notAppliedNow, watchNotApplied } from "../api";
-import type { Route, Theme } from "../hooks";
+import { notAppliedNow, type SystemStatus, watchNotApplied } from "../api";
+import { formatUntil, type Route, type Theme } from "../hooks";
 import { Brand } from "./Brand";
 
 interface NavItem {
@@ -75,6 +75,7 @@ interface LayoutProps {
   route: Route;
   username: string;
   healthCount: number;
+  changes: SystemStatus["changes"];
   // The server's version when it differs from the one this page loaded with, else null.
   updatedTo: string | null;
   theme: Theme;
@@ -84,7 +85,7 @@ interface LayoutProps {
 }
 
 export function Layout(props: LayoutProps): ReactNode {
-  const { route, username, healthCount, updatedTo, theme, onTheme, onLogout, children } = props;
+  const { route, username, healthCount, changes, updatedTo, theme, onTheme, onLogout, children } = props;
   return (
     <div className="app">
       <header className="header">
@@ -181,6 +182,16 @@ export function Layout(props: LayoutProps): ReactNode {
         </div>
       </nav>
       <main className="content">
+        {/* Settings, Changes says it at its top. Not a live region: it is read in its place. */}
+        {changes !== null && route !== "/settings/changes" && (
+          <p className="changes-on">
+            <a href="#/settings/changes">
+              {changes.until === null
+                ? "Changes are on"
+                : `Changes are on until ${formatUntil(new Date(changes.until * 1000))}`}
+            </a>
+          </p>
+        )}
         {updatedTo !== null && (
           <div className="update-banner" role="status">
             <span>MCParr was updated to {updatedTo}. Reload to use the new version.</span>

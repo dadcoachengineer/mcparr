@@ -196,6 +196,17 @@ export function formatEnd(when: Date, chosen: Formats = formats): string {
   return `${date} at ${time}`;
 }
 
+// ``formatEnd`` to read after "until": the time alone for the next day's worth, which says when.
+export function formatUntil(when: Date, chosen: Formats = formats): string {
+  const said = formatEnd(when, chosen);
+  const time = said.slice(said.lastIndexOf("at ") + 3);
+  if (said.startsWith("at ")) {
+    return time;
+  }
+  const soon = when.getTime() - Date.now() < 86_400_000;
+  return soon ? `${time} tomorrow` : said.replace(" at ", " ");
+}
+
 export function useFormats(): [Formats, (next: Formats) => void] {
   const [current, setCurrent] = useState<Formats>(formats);
   const choose = useCallback((next: Formats) => {

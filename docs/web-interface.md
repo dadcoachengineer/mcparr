@@ -30,6 +30,10 @@ trusted proxy. Without that setting the header is ignored, because any client ca
 Refused logins are written to MCParr's log at most once a minute, with a count of the ones in
 between (#12).
 
+While changes are on, every page but **Settings, Changes** says **Changes are on**, with the time
+they turn off where there is one, and leads there. It is there only while the running server
+offers a change: not while changes are paused, or where the page can't tell.
+
 ## Home
 
 **Home** is the first page and the one that opens after signing in. The address of the old Status
@@ -506,6 +510,7 @@ for changes, and token levels changed in this interface. A fresh install's journ
 The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
 look**. An entry opens to its steps, with the values as they were stored, masked. A change of
 settings names switches, lists and limits as the Changes page does, and an action by its tool.
+MCParr's short notes are shown as sentences; one the page does not know is shown as stored.
 **Check the journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
 change whose outcome is not known. It changes nothing in the app. After a backup was restored on
 purpose, the page has a button to say so. An altered or damaged journal has no repair here: restore

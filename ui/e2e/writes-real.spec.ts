@@ -134,6 +134,17 @@ test("at a real time limit the page turns itself off, and the journal says so", 
     "      actions: {sonarr_set_monitored: true}",
   ]);
   await expect(main(page)).toHaveAttribute("aria-checked", "true");
+  // The line on every other page, from what this server really offers, goes at the end by itself.
+  await expect(async () => {
+    await page.goto("./#/activity");
+    await page.goto("./#/home");
+    await page.reload();
+    await expect(page.locator(".changes-on")).toContainText("Changes are on until", {
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 8000 });
+  await expect(page.locator(".changes-on")).toHaveCount(0, { timeout: 20_000 });
+  await page.goto("./#/settings/changes");
   await expect(main(page)).toHaveAttribute("aria-checked", "false", { timeout: 20_000 });
   await expect(page.getByText("Turned off at its time limit.")).toBeVisible();
   // The end leaves config.yaml as it is. "Turn everything off" takes the old time away.

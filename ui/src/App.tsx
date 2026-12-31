@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -8,6 +8,7 @@ import {
   type SystemStatus,
   setupRequired,
   systemStatus,
+  whenSaved,
   whenSignedOut,
 } from "./api";
 import { Layout } from "./components/Layout";
@@ -35,6 +36,10 @@ type Gate =
 const STATUS_REFRESH_MS = 30_000;
 // How often a page that could not reach MCParr at load tries again, as after a restart.
 const RETRY_MS = 10_000;
+// A status that does not come in this time is one that could not be read.
+const STATUS_LIMIT_MS = 20_000;
+// A longer wait than a browser's timer holds is left to the readings.
+const LONGEST_TIMER_SECONDS = 86_400 * 7;
 
 export function App(): ReactNode {
   const [gate, setGate] = useState<Gate>({ kind: "loading" });
@@ -64,19 +69,32 @@ export function App(): ReactNode {
     }
   }, []);
 
+  // Only the latest reading of the status counts: an older one may say that changes are on.
+  const asked = useRef(0);
   const refreshStatus = useCallback(async (): Promise<void> => {
+    const id = ++asked.current;
+    const limit = new AbortController();
+    const giveUp = window.setTimeout(() => limit.abort(), STATUS_LIMIT_MS);
     try {
-      const next = await systemStatus();
+      const next = await systemStatus(limit.signal);
+      if (id !== asked.current) {
+        return;
+      }
       setStatus(next);
       setLoadedVersion((loaded) => loaded ?? next.version);
       setStatusError(null);
     } catch (caught) {
+      if (id !== asked.current) {
+        return;
+      }
       // A 401 has already gone back to the login; it is no status error to show after it.
       if (caught instanceof ApiError && caught.status === 401) {
         return;
       }
       setStatusError("the status could not be loaded");
       await decide();
+    } finally {
+      window.clearTimeout(giveUp);
     }
   }, [decide]);
 
@@ -108,8 +126,36 @@ export function App(): ReactNode {
     }
     void refreshStatus();
     const timer = window.setInterval(() => void refreshStatus(), STATUS_REFRESH_MS);
-    return () => window.clearInterval(timer);
+    // Also when the page is seen again, and after a save here.
+    const seen = (): void => {
+      if (document.visibilityState === "visible") {
+        void refreshStatus();
+      }
+    };
+    document.addEventListener("visibilitychange", seen);
+    whenSaved(() => void refreshStatus());
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", seen);
+      whenSaved(null);
+    };
   }, [gate.kind, refreshStatus]);
+
+  // At the end of the time the line goes, whatever the next reading says.
+  const secondsLeft = status?.changes?.seconds_left ?? null;
+  useEffect(() => {
+    if (secondsLeft === null || secondsLeft > LONGEST_TIMER_SECONDS) {
+      return undefined;
+    }
+    const timer = window.setTimeout(
+      () => {
+        setStatus((old) => old && { ...old, changes: null });
+        void refreshStatus();
+      },
+      (secondsLeft + 1) * 1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [status, secondsLeft, refreshStatus]);
 
   const onSession = (session: Session): void => setGate({ kind: "in", session });
   const signedOut = (): void => {
@@ -151,6 +197,8 @@ export function App(): ReactNode {
           route={route}
           username={gate.session.username}
           healthCount={status?.health.filter((m) => m.severity !== "info").length ?? 0}
+          // Nothing is said from a status that could not be read again.
+          changes={statusError === null ? (status?.changes ?? null) : null}
           updatedTo={
             status !== null && loadedVersion !== null && status.version !== loadedVersion
               ? status.version

@@ -307,6 +307,10 @@ class Running(NamedTuple):
     # The values it stores only as a user name: a name that holds one is refused in every change,
     # and the page warns of it. No password or key: a warning would confirm a guess of one.
     user_names: frozenset[str] = frozenset()
+    # When Allow changes turns off, as a Unix time and as whole seconds from now; None where it
+    # has no time limit or is off.
+    ends: float | None = None
+    seconds_left: int | None = None
 
 
 def running_state(service: McpService) -> Running:
@@ -322,7 +326,17 @@ def running_state(service: McpService) -> Running:
     if service.harness is not None:
         left = service.harness.restore_left()
     until = None if left is None else time.time() + left
-    return Running(config, offered, lease, until, service.runtime.held_user_names())
+    runtime = service.runtime
+    writes = runtime.writes
+    return Running(
+        config,
+        offered,
+        lease,
+        until,
+        runtime.held_user_names(),
+        writes.until if writes.switch_on else None,
+        writes.seconds_left,
+    )
 
 
 def _form(value: object) -> str:

@@ -20,6 +20,7 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { TIER_NAMES, TIERS } from "../token";
 import { CONTAINER_WORDS, TAG_WORDS } from "./ChangeLists";
 import { classWords, limitWords } from "./Changes";
+import { changeWords, noteWords } from "./journalWords";
 
 // The journal: every change sent to an app, refused or asked about, and every change of what may
 // be changed, newest first. A change is one entry that opens to its steps. Its texts were masked
@@ -221,7 +222,7 @@ const planLines = (step: JournalStep, labels: Record<string, string>): string[] 
     ? []
     : step.event === "config"
       ? settingLines(step.plan, labels)
-      : [step.plan];
+      : [changeWords(step.plan)];
 
 const eventName = (event: string): string => EVENT_NAMES[event] ?? event;
 
@@ -605,7 +606,9 @@ function Step(props: {
       "Note",
       step.event === "config" && step.detail === "source: web" && props.step.client !== null
         ? null
-        : step.detail,
+        : step.detail === null
+          ? null
+          : noteWords(step.detail),
     ],
   ];
   return (
