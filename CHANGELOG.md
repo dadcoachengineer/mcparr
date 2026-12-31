@@ -10,8 +10,8 @@ heading to the next, as the notes of that version's GitHub Release.
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
-- **Settings, Changes** warns of a saved tag or container name that holds a user name MCParr
-  stores, since a change with it can be refused
+- **Settings, Changes** warns of a name under **Tags MCParr may change** or **May be restarted**
+  that contains a user name MCParr stores, since a change with it can be refused
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
 
 **Changed:**

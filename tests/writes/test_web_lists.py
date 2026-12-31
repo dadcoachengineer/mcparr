@@ -14,6 +14,7 @@ from fake_kinds import FAKE_SERVICE_KINDS
 from test_service import ARR
 
 from mcparr.kinds import KINDS
+from mcparr.runtime import carry_changed
 from mcparr.web import instances
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Confirmer
@@ -216,8 +217,9 @@ async def test_the_warning_comes_with_the_save_and_follows_the_stored_name(
     assert status == 200, answer
     assert answer["tags"]["refused"] == ["exname-test"]
     site.env["QB_USER"] = "othername"
-    await site.reload()
-    assert (await view(site))["tags"]["refused"] == ["othername"]
+    # As a running server reloads: the old name is still held for a while.
+    site.service.use(carry_changed(site.service.runtime, site.load()))
+    assert (await view(site))["tags"]["refused"] == ["exname-test", "othername"]
 
 
 @pytest.mark.parametrize(
@@ -257,6 +259,14 @@ async def test_no_warning_answers_a_guess_of_a_password(tmp_path: Path) -> None:
     status, answer = await save(site, {"tags": {"allowed": ["fake-qb-password-0000"]}})
     assert status == 200, answer
     assert answer["tags"]["refused"] == []
+
+
+async def test_no_warning_of_a_user_name_that_is_also_a_password(tmp_path: Path) -> None:
+    site = with_a_login(tmp_path, tags={"allowed": ["exname-test"]})
+    assert (await view(site))["tags"]["refused"] == ["exname-test"]
+    site.env["QB_PASS"] = "exname"
+    await site.reload()
+    assert (await view(site))["tags"]["refused"] == []
 
 
 async def test_the_warning_holds_nothing_stored_beyond_what_was_typed(tmp_path: Path) -> None:
