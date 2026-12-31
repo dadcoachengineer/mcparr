@@ -16,8 +16,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
-- A change refused for its text now says that the text may hold something MCParr keeps private, or
-  characters or a size it does not accept, so your allowed lists may not be the cause
+- A change refused for its text now says that the text may contain a user name, password or key
+  that MCParr stores, or characters or a size it does not accept, so your allowed lists may not be
+  the cause
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
 
 ## 0.8.0

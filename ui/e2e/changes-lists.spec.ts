@@ -638,7 +638,7 @@ test("a tag is said to be protected exactly where the server would compare it so
   }
 });
 
-test("a saved name that holds a stored user name is warned of while it is typed", async ({
+test("a saved name with a stored user name is warned of until it is taken out", async ({
   page,
 }) => {
   await fake(page, () => ({

@@ -313,10 +313,15 @@ removed.
 
 MCParr refuses a change whose text holds a password, key or user name that it stores, even where
 your lists allow the name. So a tag such as `alex-picks` can't be used if `alex` is the user name
-MCParr stores for an app. The answer says that the text may hold something MCParr keeps private,
-and does not say which. The page warns you of a saved name under **Tags MCParr may change** or
-**May be restarted** that holds a stored user name. It does not warn of a stored password or key,
-since a warning would confirm a guess of one.
+MCParr stores for an app. The answer says that the text may contain a user name, password or key
+that MCParr stores, and does not say which. The page warns you of a saved name under **Tags MCParr
+may change** or **May be restarted** that holds a stored user name. It does not warn of a stored
+password or key, since a warning would confirm a guess of one. So it does not warn where the same
+value is a stored user name and also a stored password or key.
+
+A user name you changed counts for as long as MCParr keeps removing the old value from answers: 30
+days unless `server.changed_credentials_held_days` says otherwise (see
+**Changed credentials** under [Instances](web-interface.md#instances)).
 
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them

@@ -75,8 +75,8 @@ CHECK_FAILED: Final = "the check, which failed"
 _NO_TOKEN: Final = "the request's bearer token, which could not be read"  # noqa: S105 - a place
 # Said of every refusal of a text, whatever was found, so that it answers no guess of a value.
 _WHY: Final = (
-    "The text there may hold something MCParr keeps private, or characters or a size it does "
-    "not accept, so the owner's allowed lists may not be the cause."
+    "The text there may contain a user name, password or key that MCParr stores, or characters "
+    "or a size it does not accept. The owner's allowed lists may not be the cause."
 )
 _WHY_FAILED: Final = (
     "MCParr's check of what may be sent failed, so it refused. The owner's allowed lists may not "

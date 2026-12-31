@@ -684,8 +684,8 @@ async def test_the_refusal_names_the_argument_and_never_the_value() -> None:
 
 
 WHY = (
-    "The text there may hold something MCParr keeps private, or characters or a size it does "
-    "not accept, so the owner's allowed lists may not be the cause."
+    "The text there may contain a user name, password or key that MCParr stores, or characters "
+    "or a size it does not accept. The owner's allowed lists may not be the cause."
 )
 
 
