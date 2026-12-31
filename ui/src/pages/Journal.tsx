@@ -104,6 +104,14 @@ const CONTAINERS_KEY = /^writes\.docker\.(.+)\.([a-z_]+)$/;
 const LIMIT_KEY =
   /^writes\.(?:limits\.((?:local|external|indexer|destructive)\.per_(?:hour|day)|[a-z_]+)|(journal_retention_days))$/;
 
+// The limits that only config.yaml sets, which the Changes page has no field for.
+const FILE_LIMITS: Record<string, string> = {
+  prompt_per_hour: "Questions to you per hour",
+  bulk_max: "Most items in one change",
+  elicit_seconds: "Seconds to answer a question",
+  min_person_ms: "Quickest yes that counts, in milliseconds",
+};
+
 const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
 
 // An object's own entry, so that a name such as "constructor" finds nothing inherited.
@@ -124,6 +132,9 @@ function settingWords(
 ): readonly [string, string | null] {
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
+  }
+  if (key === "writes.enabled_until") {
+    return ["Time limit of Allow changes", "none"];
   }
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
@@ -156,7 +167,7 @@ function settingWords(
   const limit = LIMIT_KEY.exec(key);
   if (limit !== null) {
     const name = limit[1] ?? limit[2] ?? "";
-    const { label } = limitWords(name);
+    const label = own(FILE_LIMITS, name) ?? limitWords(name).label;
     if (label !== name) {
       return [label, "default"];
     }
@@ -191,6 +202,10 @@ function settingLines(plan: string, labels: Record<string, string>): string[] {
       return values.includes("not set")
         ? []
         : [`the name ${name} now stands for another app or address`];
+    }
+    // The end of a time limit, which nobody saved.
+    if (key === "writes.enabled" && values[1] === "off at its time limit") {
+      return ["Allow changes turned off at its time limit"];
     }
     const [words, unset] = settingWords(key, labels);
     const who = CONFIRMER_KEY.test(key);

@@ -713,8 +713,9 @@ server.
 ### Changes
 
 **Changes**, under Settings, is where you switch changes on ([how](changes.md#switching-it-on)).
-There is one: whether Sonarr monitors a series. Above the switches, the page says what the running
-server offers. Limits and times are under **Advanced**. Under **Who confirms**, a person is the
-default ([what that means](changes.md#who-confirms)). These settings apply when you save, with no
-password. After you confirm a restored backup, changes pause for a while, and this page and Home say
-until when.
+At the top: **Allow changes**, when it turns off, what the running server offers, and **Turn
+everything off**, which saves at once. Below, one line for each app says **Off** or how many of its
+changes are on; open it for a switch for each change, **Who confirms** (**Me** is the default,
+[what that means](changes.md#who-confirms)) and the tags or containers it works on. Protected tags
+and limits are under **Advanced**. Other settings apply when you save, with no password. After you
+confirm a restored backup, changes pause for a while, and this page and Home say until when.

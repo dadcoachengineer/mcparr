@@ -1168,7 +1168,13 @@ export interface ChangeSettings extends ChangeRunning {
   revision: string | null;
   error?: string;
   has_actions: boolean;
+  // Allow changes as config.yaml has it, but off where its time limit keeps it off.
   enabled: boolean;
+  // The end of the time limit, a UTC time, whether or not it has passed; null where none.
+  enabled_until: string | null;
+  // The whole seconds to it by the server's clock, 0 once it has passed; null where none.
+  seconds_left: number | null;
+  time_limit_ended: boolean;
   instances: ChangeInstance[];
   confirmers: ChangeChoice[];
   // True where config.yaml holds a confirmer that cannot be read: a person confirms everything.
@@ -1186,6 +1192,8 @@ export interface ChangeSettings extends ChangeRunning {
 
 export interface ChangePatch {
   enabled?: boolean;
+  // With enabled: true, how long it is on for, in seconds; null for no limit.
+  duration?: number | null;
   instances?: Record<
     string,
     { classes?: Record<string, boolean>; actions?: Record<string, boolean> }

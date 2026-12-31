@@ -192,8 +192,8 @@ Each must be proven by a test.
   - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
     synced watchlist may request the title again.
 
-  Each is off by default. The main switch, **Allow changes**, can have a time limit: 1, 4 or 24 hours on the
-  page's API, or a time written in `config.yaml`; without one it is on until you turn it off. When the time
+  Each is off by default. The main switch, **Allow changes**, can have a time limit: 1, 4 or 24 hours chosen on the
+  page, or a time written in `config.yaml`; without one it is on until you turn it off. When the time
   runs out that switch alone turns off, by the server's clock, and nothing previewed or asked before then is
   sent. MCParr asks you in the conversation before each change, unless you let the assistant confirm; some
   changes need a person whatever you set. Each change is sent at most once and recorded. Each sends one
@@ -413,7 +413,7 @@ Pages:
 | Tools and Masking | One page, with a drawer for each app (#461). Closed, a drawer is one row: the app's name, how many of its tools are on, and what it shows beyond the defaults. Open, it has the app's tools (description, the requests it may send as a read-only view of the R1 list, or "reads a file", and a switch each, which is the allowlist, with a switch for all of the app's tools that changes switches only) and the kinds of value it may show the assistant, as Masked or Shown, one setting per kind (a credential has none: it is said once for every app), with a warning where a setting shows more than its default. The tools that belong to no app (`stack_find`, `stack_health`) have their own place, and show of an app nothing that the defaults or that app's setting hide. A search, filters, Open all and Close all, a count of unsaved changes and a question before leaving. One Save writes the `tools` and `masking` sections together, in one request, or neither (`PUT /api/v1/apps`; the older `PUT`s to `/api/v1/tools` and `/api/v1/settings/masking` still work); a change applies at Save with no password, and the log of masking changes is on the page. The old addresses of the two pages lead here. |
 | Settings, General | Bind address, port and URL base (these three apply at the next restart), the allowed Host names and Origins (section 8), the login, the HTTP transport (on or off; its bearer token is made on Home), log level, retention of activity (default 30 days) and of application-log records (default 14 days), and how long a changed credential's old value is still removed from answers (default 30 days). |
 | Settings, Access | Bearer tokens: make, edit (name or level) and revoke, with when each was made, expires and was last used. A new token is read-only, and a rename sets the level back to read-only. |
-| Settings, Changes | The switches for changes, all off by default, what the running server offers, and limits under Advanced. Each change is switched on by itself. The lists of tags and containers that changes work on. |
+| Settings, Changes | Allow changes with its time limit, what the running server offers, and Turn everything off. A drawer for each app with a switch for each change, all off by default, who confirms it, and the tags or containers it works on. Protected tags and limits under Advanced. |
 | Settings, Logging | Log export destinations (section 8): add, edit, switch off, and a Test button that sends one test message. |
 | Settings, UI | Theme (dark, light, follow the system), date and time formats. |
 | System, Status | Folded into Home (its address still opens Home): version, runtime, data directory, and health messages (an unreachable instance, a credential the app rejects, a tool switched on whose instance is missing, a credential value short enough to mask ordinary words, a user name found in text MCParr returned or logged, a server process that isn't the MCParr release installed on disk). |

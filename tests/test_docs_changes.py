@@ -85,9 +85,9 @@ def test_the_field_and_its_choices_are_the_forms() -> None:
 
 def test_who_confirms_is_named_as_the_changes_page_names_it() -> None:
     page = (ROOT / "ui" / "src" / "pages" / "Changes.tsx").read_text(encoding="utf-8")
-    for heading in ("<h2 id={heading}>Who confirms</h2>", ">A person<", ">The assistant<"):
-        assert heading in page
-    assert "under **Who confirms**, you can change **A person** to **The assistant**" in FLAT
+    for said in ("\n            Who confirms\n", ">Me<", ">The assistant<"):
+        assert said in page
+    assert "under **Who confirms**, you can change **Me** to **The assistant**" in FLAT
 
 
 def test_the_limits_in_the_text_are_the_codes() -> None:
@@ -163,16 +163,21 @@ def test_the_labels_are_the_interfaces() -> None:
     changes, journal_page = _ui("pages/Changes.tsx"), _ui("pages/Journal.tsx")
     assert "Serve MCP over HTTP at /mcp" in _ui("pages/Settings.tsx")
     assert 'label="Allow changes"' in changes
+    for words in ("For 1 hour", "For 4 hours", "For 24 hours", "Until I turn it off"):
+        assert f'"{words}"' in changes
+        assert f"**{words}**" in FLAT, words
+    assert "\n          Turn everything off\n" in changes
     assert 'local: ["Local changes",' in changes
     assert 'local: "Local changes",' in _ui("token.ts")
     assert 'read: "Read only",' in _ui("token.ts")
-    assert "<summary>Advanced: limits and times</summary>" in changes
+    assert "<summary>\n              Advanced\n" in changes
     assert "I&apos;ve looked at it" in journal_page
     assert "Check the journal" in journal_page
     assert 'lease: "MCParr took over changes",' in journal_page
     for label in (
         "Serve MCP over HTTP",
         "Allow changes",
+        "Turn everything off",
         "Local changes",
         "Read only",
         SET_MONITORED.title,
