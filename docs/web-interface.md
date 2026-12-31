@@ -285,12 +285,10 @@ The Instances page edits `config.yaml` and the credential file for you.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.
-- **A save keeps a stored login** that you didn't touch, in both views. To remove one, turn on
-  **Show advanced** and set its **Source** to **Not set**. That is also how to change qBittorrent
-  from a user name and password to an API key, or back: set the old one to **Not set**. A change to
-  an environment variable or a file removes the stored value too. Before such a save, a line above
-  the buttons says what goes, such as "Saving removes the stored API key.", and a screen reader
-  reads it out. There is no second question. MCParr's log names what was removed, never its value.
+- **A save keeps a stored login** you didn't touch. To remove one, turn on **Show advanced** and set
+  its **Source** to **Not set**. A change to an environment variable or a file removes it too. The
+  page warns you before such a save. To change qBittorrent from a user name and password to an API
+  key, or back, set the old one to **Not set**.
 
 **Saving.** Each change is checked the way a start would check it before it's written, and the
 previous file is kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are

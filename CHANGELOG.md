@@ -10,32 +10,19 @@ heading to the next, as the notes of that version's GitHub Release.
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
-- A warning before a save that removes a login MCParr has stored, such as "Saving removes the
-  stored API key."
+- A warning before a save that removes a stored login, such as "Saving removes the stored API key."
 
 **Fixed:**
 
-- Saving an app under **Instances** removed its stored login, without a word, where the app's login
-  is optional. Any save of that app did it, such as a new name. This hit Uptime Kuma,
-  Transmission, Tdarr, Threadfin and Shelfmark, in every version from 0.1.0 to 0.8.0 that has the
-  app. qBittorrent had the same fault, but there the save was refused ("Give exactly one
-  credential"), so nothing was removed. A login read from an environment variable or a file was not
-  affected. A save now keeps a stored login
+- Saving an app under **Instances**, even just its new name, removed its stored login if the app's
+  login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
+  to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
   ([#682](https://github.com/dadcoachengineer/mcparr/issues/682)).
 
-  **Check these apps after you update.** The page can't bring a removed login back, so type it
-  again.
-
-  - Open **Home**. Uptime Kuma, Transmission, Tdarr or Shelfmark may have lost its login if it says
-    **Login refused**.
-  - An app that answers without a login still says **Working**. Open it under **Instances** with
-    **Show advanced** off. A stored login says that it is set, such as "API key is set". If you had
-    one and the form doesn't say so, type it again and save.
-  - Always check Threadfin this way. Home says **Working** for it without its user name and
-    password.
-
-  To change qBittorrent from a user name and password to an API key, or back, turn on **Show
-  advanced** and set **Source** of the old login to **Not set**.
+  **If you have edited one of those five apps, check it after you update.** Open it under
+  **Instances** with **Show advanced** off: a login that is stored says so, such as "API key is
+  set". If yours is gone, type it again and save. Home may not show it: an app that answers without
+  a login still says **Working**, as Threadfin always does.
 
 ## 0.8.0
 
