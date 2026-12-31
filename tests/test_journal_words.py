@@ -33,9 +33,31 @@ def text(node: ast.expr, module: str) -> str | None:
     return None
 
 
-def written(module: str) -> set[str]:
-    """What ``module`` gives a row to say: the end of a change, why a request did not leave or
-    got no answer, and a row's ``detail``."""
+# Every f-string that makes a note, ``{}`` where a value goes, with a note it makes. A new one fails
+# until it is listed here and the page has words for it. None: it only joins or prefixes notes,
+# which the page takes apart.
+PATTERNS: dict[str, str | None] = {
+    "{}; {}": None,
+    "not sent: {}": None,
+    "source: {}": None,
+    "taken over at {}": "taken over at 2026-01-02 03:04:05 UTC",
+    "the head was {}; the database ends at row {} {}": (
+        "the head was row 5 ab12; the database ends at row 3 cd34"
+    ),
+    "row {} {}": None,
+    "removed {} rows through row {}": "removed 12 rows through row 40",
+    "the head was one row behind, at row {}": "the head was one row behind, at row 9",
+}
+MODULES = ("changes", "confirm", "journal", "person", "preview", "wclient")
+
+
+def shape(node: ast.JoinedStr) -> str:
+    return "".join(str(one.value) if isinstance(one, ast.Constant) else "{}" for one in node.values)
+
+
+def places(module: str) -> list[ast.expr]:
+    """Where ``module`` gives a row something to say: the end of a change, why a request did not
+    leave or got no answer, and a row's ``detail``."""
     tree = ast.parse((WRITES / f"{module}.py").read_text(encoding="utf-8"))
     found: list[ast.expr] = []
     for node in ast.walk(tree):
@@ -52,6 +74,14 @@ def written(module: str) -> set[str]:
             wanted = {"confirm": ("why", "reason"), "wclient": ("reason",), "journal": ("detail",)}
             if names[0] in wanted.get(module, ()):
                 found.append(node.value)
+            # ``row["detail"] = ...``
+            found += [
+                node.value
+                for one in node.targets
+                if isinstance(one, ast.Subscript)
+                and isinstance(one.slice, ast.Constant)
+                and one.slice.value == "detail"
+            ]
             if isinstance(node.targets[0], ast.Tuple) and isinstance(node.value, ast.Tuple):
                 pairs = zip(node.targets[0].elts, node.value.elts, strict=True)
                 found += [value for name, value in pairs if getattr(name, "attr", "") == "why"]
@@ -67,13 +97,18 @@ def written(module: str) -> set[str]:
                 for one in ast.walk(node)
                 if isinstance(one, ast.Return) and one.value is not None
             ]
-    said = {value for one in found if (value := text(one, module)) is not None}
+    return found
+
+
+def written(module: str) -> set[str]:
+    """The notes that ``module`` writes out."""
+    said = {value for one in places(module) if (value := text(one, module)) is not None}
     return {one.removeprefix(NOT_SENT) for one in said}
 
 
 def notes() -> set[str]:
     words = {reason.value for reason in limits.Reason}
-    for module in ("changes", "confirm", "journal", "person", "preview", "wclient"):
+    for module in MODULES:
         words |= written(module)
     words |= {
         confirm.UNANSWERED_DRIFT,
@@ -105,6 +140,25 @@ def test_the_search_finds_the_words() -> None:
 
 def test_every_note_has_words() -> None:
     assert sorted(notes() - table(PAGE, "NOTES")) == []
+
+
+def test_every_note_made_from_values_has_words() -> None:
+    found = {
+        shape(one)
+        for module in MODULES
+        for place in places(module)
+        for one in ast.walk(place)
+        if isinstance(one, ast.JoinedStr)
+    }
+    # ``was``, the head a restore was accepted over, is made before the note that holds it.
+    found.add("row {} {}")
+    assert 'f"row {old.id} {old.mac}"' in (WRITES / "journal.py").read_text(encoding="utf-8")
+    assert sorted(found ^ set(PATTERNS)) == []
+    expressions = [
+        re.compile(one) for one in re.findall(r"^const [A-Z_]+ = /(.+)/;$", PAGE, re.MULTILINE)
+    ]
+    for sample in filter(None, PATTERNS.values()):
+        assert any(one.search(sample) for one in expressions), sample
 
 
 def test_every_place_of_the_safety_check_has_words() -> None:

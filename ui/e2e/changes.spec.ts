@@ -1534,6 +1534,12 @@ test("the journal says its short words as sentences, and keeps one it does not k
       refused(14, "guard: a new place", "a_new_word"),
       refused(15, null, "the head was row 5 abc; the database ends at row 3 def"),
       refused(16, null, "not sent: a new reason"),
+      refused(17, null, "the head was none; the database ends at row 3 def"),
+      refused(18, null, "the head was one row behind, at row 9"),
+      refused(19, null, "removed 12 rows through row 40"),
+      refused(20, null, "removed 1 rows through row 41"),
+      refused(21, null, "after_token; too_fast; elicit_error; limit; source: file"),
+      refused(22, null, "not sent: the row was not read; the read back failed"),
     ],
   });
   await logIn(page, "/journal");
@@ -1546,13 +1552,28 @@ test("the journal says its short words as sentences, and keeps one it does not k
   await expect(said.nth(0)).not.toContainText("guard:");
   await expect(said.nth(1)).toContainText("The safety check refused it in the body of the request.");
   await expect(said.nth(1)).toContainText(
-    "the settings, the token's level or the time changed. A stored password or key was removed",
+    "No longer valid: the settings or the token's level changed, or the time limit was reached. A stored",
   );
   await expect(said.nth(2)).toContainText("Not sent. The app could not be reached.");
   await expect(said.nth(3)).toContainText("guard: a new place");
   await expect(said.nth(3)).toContainText("a_new_word");
   await expect(said.nth(4)).toContainText(
-    "The newest entry is now number 3. Before, it was number 5.",
+    "Accepted: the journal ended at entry 3. The head file named entry 5.",
+  );
+  await expect(said.nth(6)).toContainText(
+    "Accepted: the journal ended at entry 3. The head file could not be read.",
+  );
+  await expect(said.nth(7)).toContainText(
+    "The head file was one entry behind. The journal ended at entry 9.",
+  );
+  await expect(said.nth(8)).toContainText("Removed 12 old entries, up to entry 40.");
+  await expect(said.nth(9)).toContainText("Removed 1 old entry, up to entry 41.");
+  await expect(said.nth(10)).toContainText(
+    "Refused after its preview was used. The answer came too fast to be a person's. " +
+      "The question to a person failed. Refused by a limit. Read from the configuration.",
+  );
+  await expect(said.nth(11)).toContainText(
+    "Not sent. The journal failed while this was being recorded. The check after it failed.",
   );
   await expect(said.nth(5)).toContainText("not sent: a new reason");
 });

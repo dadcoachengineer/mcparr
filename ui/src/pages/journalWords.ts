@@ -1,37 +1,44 @@
 // What the journal's rows hold in MCParr's own short words, said for the owner. Rows are stored as
 // they are; only the page translates, and a word it does not know is shown as it is.
-// tests/test_journal_words.py reads the server's words and fails for one that is not here.
+//
+// One word can be stored in several places, so each sentence says only what is true at all of
+// them. tests/test_journal_words.py collects the words written out in src/mcparr/writes, and the
+// f-strings there that make a note, and fails for one that has nothing here. It cannot collect
+// text made elsewhere and passed on: what an action notes about its read back or why it refused
+// a plan, and why a login failed. Those are shown as stored.
 
 // The parts of a row's note, as src/mcparr/writes writes them.
 const NOTES: Record<string, string> = {
   // Why a change was refused.
-  limit: "A limit was reached.",
+  limit: "Refused by a limit.",
   gate: "Refused before anyone was asked or anything was sent.",
-  after_token: "Refused after it was confirmed.",
-  too_fast: "The yes came too fast to be a person's.",
+  after_token: "Refused after its preview was used.",
+  too_fast: "The answer came too fast to be a person's.",
   bad_answer: "The answer to the question could not be used.",
-  elicit_error: "The question could not be put to a person.",
+  elicit_error: "The question to a person failed.",
   no_form: "The client can't show a question, so nobody was asked.",
   prompt_fatigue: "Too many questions went unanswered, so nobody was asked.",
-  voided: "No answer counted any more: the settings, the token's level or the time changed.",
+  voided:
+    "No longer valid: the settings or the token's level changed, or the time limit was reached.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",
   "the call was cut off": "The assistant's call was cut off.",
   "MCParr is stopping": "MCParr was stopping.",
-  "the change ended before its request was sent": "It ended before anything was sent.",
-  "the row was not read": "The journal could not be read.",
-  "the head file was not written": "The journal could not be written.",
+  "the change ended before its request was sent": "It ended before its request was sent.",
+  "the row was not read": "The journal failed while this was being recorded.",
+  "the head file was not written": "The journal's head file could not be written.",
   "MCParr's journal could not be written": "The journal could not be written.",
-  "lease lost before the request was sent": "Another server took over before it was sent.",
+  "lease lost before the request was sent":
+    "MCParr no longer held the right to make changes before it was sent.",
   "Allow changes turned off at its time limit": "Allow changes turned off at its time limit.",
   "MCParr's settings changed": "The settings changed.",
   "this caller may no longer make this change": "The token may no longer make this change.",
   "this caller's level changed, so preview again": "The token's level changed.",
   "this question has ended, so call again": "The question had run out.",
   "this preview ended, so preview again": "The preview had run out.",
-  "this server no longer holds the write lease": "Another server had taken over changes.",
+  "this server no longer holds the write lease": "MCParr no longer held the right to make changes.",
   "the journal takes no change, so preview again": "The journal took no entry.",
-  "the journal was busy, so preview again": "The journal was busy.",
+  "the journal was busy, so preview again": "The journal was busy or could not be read.",
   "the request was not the previewed one": "The request was not the one previewed.",
   "the request could not be built": "The request could not be built.",
   "the change is no longer allowed": "The change was no longer allowed.",
@@ -55,11 +62,11 @@ const NOTES: Record<string, string> = {
     "The app did not answer, and reading it again shows something else.",
   "the read back differs": "Reading it again shows something else than planned.",
   "the read back could not tell": "Reading it again could not tell what happened.",
-  "the read back failed": "It could not be read again to check it.",
+  "the read back failed": "The check after it failed.",
   "reviewed by the owner": "You looked at it.",
   held_value_removed: "A stored password or key was removed from this entry.",
   "source: web": "Saved in this interface.",
-  "source: file": "Changed in config.yaml.",
+  "source: file": "Read from the configuration.",
   "source: time limit": "Turned off by MCParr at the time limit.",
 };
 
@@ -89,9 +96,26 @@ export function changeWords(plan: string): string {
   return said === undefined ? plan : `The safety check refused it ${said}.`;
 }
 
+// The notes that hold a number or a time.
 const TAKEN_OVER = /^taken over at (.+)$/;
 const RESTORED = /^the head was (?:none|row (\d+) \S+); the database ends at row (\d+) \S+$/;
+const BEHIND = /^the head was one row behind, at row (\d+)$/;
+const PRUNED = /^removed (\d+) rows through row (\d+)$/;
 const NOT_SENT = "not sent: ";
+
+// What a restore was accepted over: it is told whole, since it holds a "; " of its own.
+function restoreWords(note: string): string | undefined {
+  const found = RESTORED.exec(note);
+  if (found === null) {
+    return undefined;
+  }
+  const [, named, ends] = found;
+  const head =
+    named === undefined
+      ? "The head file could not be read."
+      : `The head file named entry ${named}.`;
+  return `Accepted: the journal ended at entry ${ends}. ${head}`;
+}
 
 function partWords(part: string): string | undefined {
   if (part.startsWith(NOT_SENT)) {
@@ -99,15 +123,26 @@ function partWords(part: string): string | undefined {
     return why === undefined ? undefined : `Not sent. ${why}`;
   }
   const taken = TAKEN_OVER.exec(part);
-  return taken === null ? own(NOTES, part) : `Changes were taken over at ${taken[1]}.`;
+  if (taken !== null) {
+    return `Changes were taken over at ${taken[1]}.`;
+  }
+  const behind = BEHIND.exec(part);
+  if (behind !== null) {
+    return `The head file was one entry behind. The journal ended at entry ${behind[1]}.`;
+  }
+  const pruned = PRUNED.exec(part);
+  if (pruned !== null) {
+    const [, count, through] = pruned;
+    const entries = count === "1" ? "entry" : "entries";
+    return `Removed ${count} old ${entries}, up to entry ${through}.`;
+  }
+  return own(NOTES, part);
 }
 
 export function noteWords(note: string): string {
-  const restored = RESTORED.exec(note);
-  if (restored !== null) {
-    const [, was, now] = restored;
-    const before = was === undefined ? "There was none before" : `Before, it was number ${was}`;
-    return `The newest entry is now number ${now}. ${before}.`;
+  const restored = restoreWords(note);
+  if (restored !== undefined) {
+    return restored;
   }
   // Parts are joined with "; ", and one may hold that itself: what is not known stays as written.
   return note

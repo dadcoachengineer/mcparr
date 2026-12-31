@@ -98,6 +98,8 @@ let csrfToken: string | null = null;
 // (it expired, or was ended elsewhere), so the page goes back to the login (#17). Not for the
 // login itself, whose 401 is a wrong password, or for the session check, which asks exactly that.
 let signedOut: (() => void) | null = null;
+// How often someone has logged in on this page.
+let logins = 0;
 const ASKS_FOR_LOGIN = new Set(["login", "session"]);
 
 export function whenSignedOut(handler: (() => void) | null): void {
@@ -161,6 +163,7 @@ async function request<T>(
   if (signal !== undefined) {
     init.signal = signal;
   }
+  const sentAfter = logins;
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
     if (method !== "GET" && path !== "logout") {
@@ -175,7 +178,8 @@ async function request<T>(
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path)) {
+    // Not for a request from before the latest login: it says nothing of the new session.
+    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentAfter === logins) {
       csrfToken = null;
       signedOut?.();
     }
@@ -228,6 +232,11 @@ function remember(session: Session): Session {
   return session;
 }
 
+function loggedIn(session: Session): Session {
+  logins += 1;
+  return remember(session);
+}
+
 export async function currentSession(): Promise<Session | null> {
   try {
     return remember(await request<Session>("GET", "session"));
@@ -253,11 +262,11 @@ export async function setupRequired(): Promise<boolean> {
 }
 
 export async function setup(token: string, username: string, password: string): Promise<Session> {
-  return remember(await request<Session>("POST", "setup", { token, username, password }));
+  return loggedIn(await request<Session>("POST", "setup", { token, username, password }));
 }
 
 export async function login(username: string, password: string): Promise<Session> {
-  return remember(await request<Session>("POST", "login", { username, password }));
+  return loggedIn(await request<Session>("POST", "login", { username, password }));
 }
 
 export async function logout(): Promise<void> {
@@ -265,8 +274,30 @@ export async function logout(): Promise<void> {
   csrfToken = null;
 }
 
-export function systemStatus(signal?: AbortSignal): Promise<SystemStatus> {
-  return request<SystemStatus>("GET", "system/status", undefined, true, signal);
+// Whether an answer is a whole status: a body that was cut off, or is something else, is not.
+function isStatus(value: unknown): value is SystemStatus {
+  const found = (value ?? {}) as Record<string, unknown>;
+  const changes = found["changes"];
+  return (
+    ["version", "python", "platform", "data_directory"].every(
+      (key) => typeof found[key] === "string",
+    ) &&
+    typeof found["started_at"] === "number" &&
+    Array.isArray(found["health"]) &&
+    found["health"].every((one) => typeof one === "object" && one !== null) &&
+    // A server from before the line has no ``changes``.
+    (changes === undefined ||
+      changes === null ||
+      (typeof changes === "object" && "seconds_left" in changes))
+  );
+}
+
+export async function systemStatus(): Promise<SystemStatus> {
+  const found = await request<unknown>("GET", "system/status");
+  if (!isStatus(found)) {
+    throw new Error("the answer is not a status");
+  }
+  return found;
 }
 
 export function systemLogs(level: LogLevel, before: number | null): Promise<LogPage> {

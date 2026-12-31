@@ -17,8 +17,51 @@ interface Fake {
   next: ((route: Route) => Promise<void>) | null;
 }
 
-async function start(page: Page, changes: Changes, where = "journal"): Promise<Fake> {
-  const state: Fake = { changes, reads: 0, next: null };
+// A whole status.
+const status = (changes: Changes, more: Record<string, unknown> = {}) => ({
+  version: "0.0.0",
+  python: "3.12",
+  platform: "made up",
+  data_directory: "/data",
+  started_at: 1_700_000_000,
+  health: [] as unknown[],
+  changes,
+  ...more,
+});
+
+interface Held {
+  route: () => Route | null;
+  answer: (json: object) => Promise<void>;
+}
+
+// Holds the next reading until the test answers it.
+function hold(state: Fake): Held {
+  let taken: Route | null = null;
+  state.next = async (route) => {
+    taken = route;
+  };
+  return {
+    route: () => taken,
+    answer: async (json) => {
+      await expect.poll(() => taken).not.toBeNull();
+      await taken!.fulfill(json);
+    },
+  };
+}
+
+async function logIn(page: Page): Promise<void> {
+  await page.getByLabel("Username").fill("admin");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Log in" }).click();
+}
+
+async function start(
+  page: Page,
+  changes: Changes,
+  where = "journal",
+  first: Fake["next"] = null,
+): Promise<Fake> {
+  const state: Fake = { changes, reads: 0, next: first };
   await page.route("**/api/v1/system/status", async (route) => {
     state.reads += 1;
     const next = state.next;
@@ -27,22 +70,10 @@ async function start(page: Page, changes: Changes, where = "journal"): Promise<F
       await next(route);
       return;
     }
-    await route.fulfill({
-      json: {
-        version: "0.0.0",
-        python: "3.12",
-        platform: "made up",
-        data_directory: "/data",
-        started_at: 1_700_000_000,
-        health: [],
-        changes: state.changes,
-      },
-    });
+    await route.fulfill({ json: status(state.changes) });
   });
   await page.goto("./");
-  await page.getByLabel("Username").fill("admin");
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.getByRole("button", { name: "Log in" }).click();
+  await logIn(page);
   await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
   await page.goto(`./#/${where}`);
   await expect.poll(() => state.reads).toBeGreaterThan(0);
@@ -103,6 +134,27 @@ test("the end of the time is said, with the day where it is not today", async ({
   await expect(line(page)).not.toContainText(" at ");
 });
 
+test.describe("in a zone that sets its clocks forward", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  test("tomorrow is the next day of the calendar, not the next 24 hours", async ({ page }) => {
+    // The night of 2031-03-08 to 03-09 loses an hour.
+    await page.clock.install({ time: new Date("2031-03-08T23:30:00-05:00") });
+    const at = (when: string) => ({ until: Date.parse(when) / 1000, seconds_left: 80_000 });
+    const state = await start(page, at("2031-03-10T00:10:00-04:00"));
+    await expect(line(page)).toContainText("Mar 10, 2031");
+    await expect(line(page)).not.toContainText("tomorrow");
+    state.changes = at("2031-03-09T23:50:00-04:00");
+    await seenAgain(page);
+    await expect(line(page)).toContainText("tomorrow");
+    // A time that has passed, as a stale answer can name.
+    state.changes = at("2031-03-07T15:00:00-05:00");
+    await seenAgain(page);
+    await expect(line(page)).toContainText("Mar 7, 2031");
+    await expect(line(page)).not.toContainText("tomorrow");
+  });
+});
+
 test("at the end of the time the line goes, also when no reading answers", async ({ page }) => {
   await page.clock.install({ time: Date.now() });
   const state = await start(page, { until: Date.now() / 1000 + 10, seconds_left: 10 });
@@ -149,38 +201,212 @@ test("a status that cannot be read leaves no line and no error", async ({ page }
   await expect(line(page)).toBeVisible();
 });
 
-test("a status that does not answer takes the line away", async ({ page }) => {
+test("a slow reading that a later one has passed leaves the line", async ({ page }) => {
   await page.clock.install({ time: Date.now() });
   const state = await start(page, ON);
   await expect(line(page)).toBeVisible();
-  state.next = () => new Promise<void>(() => {});
+  const held = hold(state);
   await seenAgain(page);
+  await expect.poll(held.route).not.toBeNull();
+  const before = state.reads;
+  await seenAgain(page);
+  await expect.poll(() => state.reads).toBeGreaterThan(before);
   await page.clock.runFor(21_000);
+  await expect(line(page)).toBeVisible({ timeout: 1000 });
+});
+
+// Every request for the session: what a failed reading asks, and a slow one must not.
+function sessionReads(page: Page): { count: number } {
+  const seen = { count: 0 };
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/v1/session")) {
+      seen.count += 1;
+    }
+  });
+  return seen;
+}
+
+test("a reading that takes long takes the line away, and its answer brings it back", async ({
+  page,
+}) => {
+  await page.clock.install({ time: Date.now() });
+  const state = await start(page, ON);
+  await expect(line(page)).toBeVisible();
+  const sessions = sessionReads(page);
+  const held = hold(state);
+  await seenAgain(page);
+  await page.clock.runFor(19_000);
+  await expect(line(page)).toBeVisible();
+  await page.clock.runFor(2_000);
+  await expect(line(page)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(sessions.count).toBe(0);
+  await held.answer({ json: status(ON) });
+  await expect(line(page)).toBeVisible();
+});
+
+test("a clock jump while a reading is under way leaves the page whole", async ({ page }) => {
+  await page.clock.install({ time: Date.now() });
+  const state = await start(page, ON, "home");
+  await expect(line(page)).toBeVisible();
+  const held = hold(state);
+  await seenAgain(page);
+  await expect.poll(held.route).not.toBeNull();
+  await page.clock.fastForward("05:00");
+  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh" }).first()).toBeVisible();
+  await expect(page.getByText("the status could not be loaded")).toHaveCount(0);
+});
+
+const NOT_A_STATUS = ['{"vers', "null", "{}", JSON.stringify(status(ON, { health: "none" }))];
+
+for (const body of NOT_A_STATUS) {
+  test(`an answer that is no whole status is a failed reading: ${body.slice(0, 20)}`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const broken = (route: Route) => route.fulfill({ contentType: "application/json", body });
+    // The first reading of the page, then a later one.
+    const state = await start(page, ON, "home", broken);
+    await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+    await seenAgain(page);
+    await expect(line(page)).toBeVisible();
+    state.next = broken;
+    await seenAgain(page);
+    await expect(line(page)).toHaveCount(0);
+    await expect(page.getByText("the status could not be loaded").first()).toBeVisible();
+    await seenAgain(page);
+    await expect(line(page)).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
+
+test("a status from a server without the line is still a status", async ({ page }) => {
+  const state = await start(page, ON);
+  await expect(line(page)).toBeVisible();
+  const old = status(null, { version: "9.9.9" }) as Record<string, unknown>;
+  delete old["changes"];
+  state.next = (route) => route.fulfill({ json: old });
+  await seenAgain(page);
+  await expect(page.getByText("MCParr was updated to 9.9.9.")).toBeVisible();
   await expect(line(page)).toHaveCount(0);
 });
 
-test("an older answer does not bring the line back", async ({ page }) => {
+test("when every answer comes after the next reading, health and the version still arrive", async ({
+  page,
+}) => {
+  await page.clock.install({ time: Date.now() });
   const state = await start(page, ON);
   await expect(line(page)).toBeVisible();
-  let release: () => Promise<void> = async () => {};
-  state.next = async (route) => {
-    await new Promise<void>((done) => {
-      release = async () => {
-        await route.fulfill({
-          json: { version: "0.0.0", health: [], changes: ON },
-        });
-        done();
-      };
-    });
-  };
+  const first = hold(state);
   await seenAgain(page);
-  await expect.poll(() => state.next).toBeNull();
+  await expect.poll(first.route).not.toBeNull();
+  const second = hold(state);
+  await page.clock.runFor(31_000);
+  await expect.poll(second.route).not.toBeNull();
+  const health = [{ severity: "warning", source: "made up", message: "made up" }];
+  await first.answer({ json: status(ON, { version: "9.9.9", health }) });
+  await expect(page.getByText("MCParr was updated to 9.9.9.")).toBeVisible();
+  await expect(page.locator(".badge")).toContainText("1");
+  // Only a reading with none asked after it says whether changes are on.
+  await expect(line(page)).toHaveCount(0);
+  await second.answer({ json: status(ON) });
+  await expect(line(page)).toBeVisible();
+});
+
+test("an older answer does not replace a newer one", async ({ page }) => {
+  const state = await start(page, ON);
+  await expect(line(page)).toBeVisible();
+  const held = hold(state);
+  await seenAgain(page);
+  await expect.poll(held.route).not.toBeNull();
   state.changes = null;
   await seenAgain(page);
   await expect(line(page)).toHaveCount(0);
-  await release();
+  await held.answer({ json: status(ON, { version: "9.9.9" }) });
   await page.waitForTimeout(300);
   await expect(line(page)).toHaveCount(0);
+  await expect(page.getByText("MCParr was updated")).toHaveCount(0);
+});
+
+// Stands in for the server's sign-out, so that the session the other tests use stays.
+async function fakeLogout(page: Page): Promise<void> {
+  await page.route("**/api/v1/logout", (route) => route.fulfill({ status: 204 }));
+}
+
+for (const answer of [
+  { json: status(ON, { version: "9.9.9" }) },
+  { status: 500, json: { error: "made up" } },
+]) {
+  test(`after Log out a reading under way counts for nothing: ${answer.status ?? 200}`, async ({
+    page,
+  }) => {
+    const state = await start(page, ON);
+    await expect(line(page)).toBeVisible();
+    await fakeLogout(page);
+    const held = hold(state);
+    await seenAgain(page);
+    await expect.poll(held.route).not.toBeNull();
+    await page.getByRole("button", { name: "Log out" }).click();
+    await expect(page.getByLabel("Username")).toBeVisible();
+    await held.answer(answer);
+    await page.waitForTimeout(300);
+    await expect(page.getByLabel("Username")).toBeVisible();
+    // Nothing of it is there after the next login, while that one's readings are not answered.
+    await page.route("**/api/v1/system/status", () => {});
+    await logIn(page);
+    await expect(page.getByRole("heading", { name: "Journal" })).toBeAttached();
+    await expect(line(page)).toHaveCount(0);
+    await expect(page.getByText("MCParr was updated")).toHaveCount(0);
+  });
+}
+
+test("a refusal of a reading from before the login leaves the new session", async ({ page }) => {
+  const state = await start(page, ON);
+  await expect(line(page)).toBeVisible();
+  await fakeLogout(page);
+  const held = hold(state);
+  await seenAgain(page);
+  await expect.poll(held.route).not.toBeNull();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await logIn(page);
+  await expect(line(page)).toBeVisible();
+  await held.answer({ status: 401, json: { error: "made up" } });
+  await page.waitForTimeout(300);
+  await expect(page.getByLabel("Username")).toHaveCount(0);
+  await expect(line(page)).toBeVisible();
+});
+
+test("a session asked for before a sign-out does not log the page back in", async ({ page }) => {
+  const state = await start(page, ON);
+  await expect(line(page)).toBeVisible();
+  await fakeLogout(page);
+  let asked: Route | null = null;
+  await page.route("**/api/v1/session", (route) => {
+    asked = route;
+  });
+  // A failed reading asks who is logged in, and the answer comes after the sign-out.
+  state.next = (route) => route.fulfill({ status: 500, json: { error: "made up" } });
+  await seenAgain(page);
+  await expect.poll(() => asked).not.toBeNull();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page.getByLabel("Username")).toBeVisible();
+  await (asked as Route | null)!.fulfill({ json: { username: "admin", csrf_token: "made-up" } });
+  await page.waitForTimeout(300);
+  await expect(page.getByLabel("Username")).toBeVisible();
+});
+
+test("a time longer than a timer can hold keeps the line, with no run of readings", async ({
+  page,
+}) => {
+  await page.clock.install({ time: Date.now() });
+  const state = await start(page, { until: Date.now() / 1000 + 1e9, seconds_left: 1e9 });
+  await expect(line(page)).toBeVisible();
+  const before = state.reads;
+  await page.clock.runFor(5_000);
+  await expect(line(page)).toBeVisible();
+  expect(state.reads).toBe(before);
 });
 
 for (const theme of ["dark", "light"]) {
