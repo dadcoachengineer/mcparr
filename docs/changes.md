@@ -36,6 +36,9 @@ can't, no change is made.
    instructions** of an older version, copy the new ones from **Home**: the old ones say that it
    can only read.
 
+A new token is read-only. Its session shows no tool for making changes, and `stack_health` says
+that changes are on but its level allows none of them.
+
 After a few seconds, **Refresh** on the Changes page shows the change as offered, and your
 assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 
@@ -149,6 +152,7 @@ ask you.
 | The answer says | What it means |
 | --- | --- |
 | `The change was made.` | Done. |
+| `The question was answered with Run.` | Added where you were asked and the change may have been sent. It does not show that a person answered. A change the assistant confirmed does not say it. |
 | `The question was answered with Do not run.` | The form came back with **Do not run**. Nothing was sent. |
 | `The program declined the question.` | Your program said no. Some do so without asking you. |
 | `The form came back without a choice.` | Neither **Run** nor **Do not run** was chosen. Nothing was sent. |
@@ -174,6 +178,11 @@ here it is Sonarr.
 
 Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
 what it found, if it could read it. That does not show whether your change did it.
+
+A change that was made and read back says what was done. Where the reading did not show every
+part as asked for, such as a quality profile renamed in the meantime, the answer says
+`Asked for` in place of that, and a program that reads the structured answer finds
+`read_narrower`.
 
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
 **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.

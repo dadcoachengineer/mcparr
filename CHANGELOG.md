@@ -12,6 +12,17 @@ heading to the next, as the notes of that version's GitHub Release.
   time runs out only that switch turns off, and nothing previewed or asked before then is sent.
   MCParr 0.8.1 switches nothing on while the key is there
   ([changes](docs/changes.md#a-time-limit)).
+- Where changes are on but your assistant is offered no tool for them, `stack_health` now says why:
+  the token's level, the `default` token, or stdio
+  ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
+
+**Changed:**
+
+- After a change that MCParr asked you about, the answer says that the question was answered with
+  **Run**. It does not claim that a person answered. A change the assistant confirmed does not say
+  it ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
+- The refusal for a container under **Never restart** now uses those words, not "essential"
+  ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
 
 **Fixed:**
 
@@ -22,6 +33,9 @@ heading to the next, as the notes of that version's GitHub Release.
   that MCParr would refuse for a stored user name, password or key in it, or would partly hide, and
   only counts it
   ([#689](https://github.com/dadcoachengineer/mcparr/issues/689)).
+- A tag change in Sonarr, Radarr or Lidarr that was read back as asked now says which tags were
+  added or removed. Before, it said what was asked for
+  ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
 
 ## 0.8.1
 

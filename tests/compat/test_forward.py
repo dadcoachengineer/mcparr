@@ -171,6 +171,33 @@ def steady(text: str) -> str:
     return TIMING.sub(r"\g<1>0", text)
 
 
+# Where changes are on, stack_health says why a caller without them has no change tool (#680).
+WITHHELD = {
+    "default_token": "Changes are switched on, but this token always stays read-only, so no tool "
+    "for making changes is offered. To make changes, connect with another token and set its "
+    "Level under Settings, Access in MCParr.",
+    "stdio": "Changes are switched on, but MCParr makes none over stdio, so no tool for making "
+    "them is offered. To make changes, connect over HTTP with a token and set its Level under "
+    "Settings, Access in MCParr.",
+}
+
+
+def without_the_note(answer: str, why: str) -> str:
+    """A ``stack_health`` answer without what it says of changes, which has to be there: as a line
+    of the text, and in ``notes`` and ``changes_withheld`` of the structured result, both as sent
+    and as copied into the text."""
+    said = re.escape(json.dumps(WITHHELD[why])[1:-1])
+    quote = r'\\?"'
+    for pattern, times in (
+        (rf"{quote}changes_withheld{quote}: ?{quote}{why}{quote}, ?", 2),
+        (rf", ?{quote}{said}{quote}", 2),
+        (rf"\\n{said}", 1),
+    ):
+        answer, found = re.subn(pattern, "", answer)
+        assert found == times, pattern
+    return answer
+
+
 def as_version(text: str, version: str) -> str:
     """``text`` of 0.6.3 with ``version`` for its own. Only for the older release's answers, so
     that a wrong version in this one's shows."""
@@ -201,6 +228,8 @@ def test_stdio_answers_as_0_6_3_and_never_has_the_action(
     with new.serve(folder.path) as server:
         await_offered(server, given)
     switched = [steady(line) for line in stdio(new, folder.path, era, *CALLS)]
+    health = 2 + [name for name, _ in CALLS].index("stack_health")
+    switched[health] = without_the_note(switched[health], "stdio")
     assert switched == before
 
 
@@ -226,7 +255,11 @@ def test_a_token_without_a_level_is_answered_as_by_0_6_3(
         with new.serve(folder.path) as server:
             server.login(folder.password)
             switch_changes(server, True)
-    assert answers_of(new, folder.path) == before
+    answered = answers_of(new, folder.path)
+    if switched_on:
+        health = [name for name, _ in CALLS].index("stack_health")
+        answered[health] = without_the_note(answered[health], "default_token")
+    assert answered == before
 
 
 @pytest.mark.parametrize("missing", ["main", "class", "action", "level"])

@@ -85,6 +85,7 @@ from mcparr.safety.redact import (
 )
 from mcparr.safety.unfence import unfence_arguments, unfence_name
 from mcparr.stop import ANSWERED_KEY
+from mcparr.tokens import DEFAULT_NAME
 from mcparr.tools.find import STACK_FIND
 from mcparr.tools.fit import MAX_RESULT_BYTES as MAX_RESULT_BYTES
 from mcparr.tools.fit import fit, hold_back, page_note, too_large
@@ -103,7 +104,13 @@ from mcparr.tools.registry import (
     UnknownInstance,
     result_text,
 )
-from mcparr.tools.stack import CALL_TRANSPORT, StackSources, stack_health_tool
+from mcparr.tools.stack import (
+    CALL_CHANGES,
+    CALL_TRANSPORT,
+    ChangesWithheld,
+    StackSources,
+    stack_health_tool,
+)
 from mcparr.tools.timeline import READS as TIMELINE_READS
 from mcparr.tools.timeline import stack_timeline_tool
 from mcparr.writes import shipped
@@ -2112,6 +2119,32 @@ class McpService:
             _log_action_failure("the actions were not listed", error)
             return []
 
+    def _changes_withheld(
+        self, ctx: ServerRequestContext[Any], over_http: bool
+    ) -> ChangesWithheld | None:
+        """Why the caller is offered no change tool although changes are switched on for an
+        enabled instance, for ``stack_health`` (#680); None where its level allows one, or where
+        nothing is switched on. It reads the settings and ``shipped.ACTIONS``, so that a stdio
+        process, which has no action of its own, can say it too."""
+        try:
+            runtime = self.runtime
+            on = [
+                action
+                for action in shipped.ACTIONS
+                if runtime.writes.instances_on(action, runtime.config.instances)
+            ]
+            if not on:
+                return None
+            if not over_http:
+                return "stdio"
+            tier = caller_tier(ctx.request)
+            if any(allows(tier, action.cls) for action in on):
+                return None
+            return "default_token" if _call_token(ctx)[0] == DEFAULT_NAME else "token_level"
+        except Exception as error:  # noqa: BLE001 - a note must not cost the answer
+            _log_action_failure("the note on changes was left out", error)
+            return None
+
     async def _list_tools(
         self, ctx: ServerRequestContext[Any], _: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
@@ -2183,6 +2216,9 @@ class McpService:
         answered = ctx.request.scope.get(ANSWERED_KEY) if over_http and ctx.request else None
         token = _answered.set(answered)
         transport_token = CALL_TRANSPORT.set("http" if over_http else "stdio")
+        changes_token = CALL_CHANGES.set(
+            self._changes_withheld(ctx, over_http) if params.name == "stack_health" else None
+        )
         try:
             # Numbered markers are for a result a client reads over HTTP: a stdio process has
             # numbers of its own, which no page of the server could look up (#333).
@@ -2311,6 +2347,7 @@ class McpService:
             finally:
                 _answered.reset(token)
                 CALL_TRANSPORT.reset(transport_token)
+                CALL_CHANGES.reset(changes_token)
 
     def _unoffered(self, name: str, ours: bool) -> tuple[str, str, types.CallToolResult]:
         """The answer to a name that no offered tool has. A tool of MCParr's that is not offered
