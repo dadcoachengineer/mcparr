@@ -646,7 +646,7 @@ test("a saved name that holds a stored user name is warned of while it is typed"
     tags: { ...LISTS.tags, refused: ["extra"] },
     containers: LISTS.containers.map((one) => ({ ...one, refused: ["indexer"] })),
   }));
-  const said = "MCParr refuses every change with a name that holds a user name it stores for an app";
+  const said = "Can't be used, since it contains a user name MCParr stores";
   await expect(warnings(page)).toHaveText([`${said}: extra.`, `${said}: indexer.`]);
   await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
     new RegExp(`${said}: extra`),

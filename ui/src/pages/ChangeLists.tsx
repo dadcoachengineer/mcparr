@@ -204,7 +204,7 @@ const naming = (words: string, names: string[]): string | undefined =>
 // The names still typed that the server refuses, of those it has read.
 const stuckNames = (refused: string[] | undefined, now: string[]): string | undefined =>
   naming(
-    "MCParr refuses every change with a name that holds a user name it stores for an app",
+    "Can't be used, since it contains a user name MCParr stores",
     now.filter((name) => refused?.includes(name)),
   );
 
