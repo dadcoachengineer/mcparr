@@ -132,7 +132,6 @@ export function notAppliedNow(): boolean {
   return notApplied;
 }
 
-// ``notice`` false for a save whose own dialog says it (the token's).
 // Told after anything but a reading was answered: what the status says may have changed with it.
 let saved: (() => void) | null = null;
 
@@ -140,6 +139,7 @@ export function whenSaved(tell: (() => void) | null): void {
   saved = tell;
 }
 
+// ``notice`` false for a save whose own dialog says it (the token's).
 async function request<T>(
   method: Method,
   path: string,

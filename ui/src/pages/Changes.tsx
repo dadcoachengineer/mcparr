@@ -317,8 +317,8 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
     no_lease,
     paused_until,
   };
-  // A file that cannot be used says nothing of the rest.
   const { error: _, ...kept } = old;
+  // A file that cannot be used says nothing of the rest.
   if (read.revision === null) {
     return { ...kept, ...running, error: read.error ?? "config.yaml cannot be used" };
   }
